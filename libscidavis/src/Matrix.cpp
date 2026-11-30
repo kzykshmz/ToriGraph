@@ -31,6 +31,7 @@
 #include "Matrix.h"
 #include "ApplicationWindow.h"
 #include "future/matrix/MatrixView.h"
+#include "future/table/AsciiTableImportFilter.h"
 #include "ScriptEdit.h"
 
 #include <QtGlobal>
@@ -216,6 +217,9 @@ void Matrix::setText(int row, int col, const QString &new_text)
     bool ok = true;
     QLocale locale;
     double res = locale.toDouble(new_text, &ok);
+    // full-width digits typed with the Japanese IME ("１２３") are a number, not a formula
+    if (!ok)
+        ok = AsciiTableImportFilter::parseNumberToken(new_text.trimmed(), res);
     if (ok)
         d_future_matrix->setCell(row, col, res);
     else {

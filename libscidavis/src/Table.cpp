@@ -132,7 +132,11 @@ bool parseTableDoubleToken(const QString &s, double &outVal)
     QString alt = s;
     alt.replace(QLatin1Char(','), QLatin1Char('.'));
     outVal = QLocale::c().toDouble(alt, &ok);
-    return ok;
+    if (ok)
+        return true;
+    // As the text import reads them: full-width digits from Japanese Excel ("１２３", "－４．５")
+    // and Fortran exponents ("1.0D+00").
+    return AsciiTableImportFilter::parseNumberToken(s.trimmed(), outVal);
 }
 
 void registerTableWorksheetTranslations()
@@ -2571,8 +2575,38 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     normalized.replace("\r\n", "\n");
     normalized.replace('\r', '\n');
 
-    auto splitLogicalRecords = [](const QString &src) -> QStringList {
-        if (!src.contains(QLatin1Char('"')))
+    // Excel copies a cell that starts with a double quote but holds no line break as it is
+    // ("abc, 5" ...). Such an unterminated quote must not swallow the following cells and rows
+    // into one field: when the quotes do not close, they are read as ordinary characters.
+    bool literalQuotes = false;
+    if (normalized.contains(QLatin1Char('"'))) {
+        bool inQuotes = false;
+        bool atFieldStart = true;
+        const int n = normalized.size();
+        for (int i = 0; i < n; ++i) {
+            const QChar ch = normalized.at(i);
+            if (inQuotes) {
+                if (ch == QLatin1Char('"')) {
+                    if (i + 1 < n && normalized.at(i + 1) == QLatin1Char('"'))
+                        ++i;
+                    else
+                        inQuotes = false;
+                }
+            } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t')
+                       || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
+                atFieldStart = true;
+            } else if (atFieldStart && ch == QLatin1Char('"')) {
+                inQuotes = true;
+                atFieldStart = false;
+            } else if (ch != QLatin1Char(' ')) {
+                atFieldStart = false;
+            }
+        }
+        literalQuotes = inQuotes;
+    }
+
+    auto splitLogicalRecords = [literalQuotes](const QString &src) -> QStringList {
+        if (literalQuotes || !src.contains(QLatin1Char('"')))
             return src.split(QLatin1Char('\n'));
         QStringList out;
         int recStart = 0;
@@ -2607,10 +2641,10 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         return out;
     };
 
-    auto hasUnquotedChar = [](const QString &src, QChar target) -> bool {
+    auto hasUnquotedChar = [literalQuotes](const QString &src, QChar target) -> bool {
         if (!src.contains(target))
             return false;
-        if (!src.contains(QLatin1Char('"')))
+        if (literalQuotes || !src.contains(QLatin1Char('"')))
             return true;
         bool inQuotes = false;
         bool atFieldStart = true;
@@ -2639,8 +2673,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         return false;
     };
 
-    auto splitDelimitedLine = [](const QString &line, QChar sep) -> QStringList {
-        if (!line.contains(QLatin1Char('"'))) {
+    auto splitDelimitedLine = [literalQuotes](const QString &line, QChar sep) -> QStringList {
+        if (literalQuotes || !line.contains(QLatin1Char('"'))) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
             return line.split(sep, Qt::KeepEmptyParts);
 #else
@@ -2707,8 +2741,11 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     bool hasComma = !hasTab && hasUnquotedChar(normalized, QLatin1Char(','));
     bool hasSemicolon = !hasTab && !hasComma && hasUnquotedChar(normalized, QLatin1Char(';'));
 
+    // A number that overflows a double ("1e400") is a missing value, as in the text import;
+    // read as text it would make a header of the first row or a text column of the column.
     auto isMissingToken = [](const QString &s) -> bool {
-        return AsciiTableImportFilter::isMissingDataToken(s);
+        return AsciiTableImportFilter::isMissingDataToken(s)
+                || AsciiTableImportFilter::isOverflowNumberToken(s.trimmed());
     };
 
     auto isGroupedNumberToken = [](const QString &tok) -> bool {
@@ -2996,8 +3033,11 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                     }
                 }
 
+                const bool hadRowFormulas = !colPtr->formulaIntervals().isEmpty();
                 for (const Interval<int> &iv : runs) {
                     const int span = iv.size();
+                    if (hadRowFormulas)
+                        colPtr->setFormula(iv, QString()); // as typing a value (see below)
                     if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
                         if (isMissing || dropAsInvalid) {
                             colPtr->setInvalid(iv, true);
@@ -3207,6 +3247,13 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             k = kEnd + 1;
         }
     };
+    // Pasted values replace the row formulas of the cells they land in, as typing a value into a
+    // cell does (TableModel::setData); otherwise the next recalculation of the column silently
+    // overwrites the pasted values with formula results.
+    auto clearPastedRowFormulas = [&](Column *colPtr) {
+        if (!colPtr->formulaIntervals().isEmpty())
+            colPtr->setFormula(Interval<int>(startRow, startRow + dataRowCount - 1), QString());
+    };
     int droppedTextCells = 0;
     for (int c = 0; c < pastedCols && dataRowCount > 0; ++c) {
         int targetCol = startCol + c;
@@ -3262,6 +3309,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
                 colPtr->replaceValues(startRow, values);
                 markInvalidRuns(colPtr, startRow, invalid);
+                clearPastedRowFormulas(colPtr);
                 continue;
             }
             invalid.fill(false);
@@ -3279,6 +3327,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             colPtr->asStringColumn()->replaceTexts(startRow, cells);
             markInvalidRuns(colPtr, startRow, invalid);
         }
+        clearPastedRowFormulas(colPtr);
     }
 
     deselectAll();

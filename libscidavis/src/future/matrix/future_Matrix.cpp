@@ -32,6 +32,7 @@
 #include "Matrix.h"
 #include "core/future_Folder.h"
 #include "matrixcommands.h"
+#include "table/AsciiTableImportFilter.h"
 #include "lib/ActionManager.h"
 #include "lib/XmlStreamReader.h"
 #include "IconLoader.h"
@@ -286,12 +287,14 @@ void Matrix::copySelection()
 
     WAIT_CURSOR;
     QString output_str;
+    // full precision: the decimal format with 16 decimals would copy 1.2e-20 as zero
+    const char copyFormat =
+            d_matrix_private->numericFormat() == 'f' ? 'g' : d_matrix_private->numericFormat();
 
     for (int r = 0; r < rows; r++) {
         for (int c = 0; c < cols; c++) {
             if (d_view->isCellSelected(first_row + r, first_col + c))
-                output_str += QLocale().toString(cell(first_row + r, first_col + c),
-                                                 d_matrix_private->numericFormat(),
+                output_str += QLocale().toString(cell(first_row + r, first_col + c), copyFormat,
                                                  16); // copy with max. precision
             if (c < cols - 1)
                 output_str += "\t";
@@ -376,6 +379,9 @@ void Matrix::pasteIntoSelection()
                         double val = loc.toDouble(token, &ok);
                         if (!ok)
                             val = cLoc.toDouble(token, &ok);
+                        // full-width digits ("１２３") and Fortran exponents, as the import
+                        if (!ok)
+                            ok = AsciiTableImportFilter::parseNumberToken(token, val);
                         setCell(first_row + r, first_col + c, ok ? val : 0.0);
                     }
                 }

@@ -176,7 +176,7 @@ switch ($Action) {
                     $allModularIds += [int]$matches[1]
                 }
             }
-            $serialClipboardSet = @(47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75)
+            $serialClipboardSet = @(47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 120)
             $bucket0Suites = @($allModularIds | Where-Object { $serialClipboardSet -contains $_ })
             $parallelIds = @($allModularIds | Where-Object { $serialClipboardSet -notcontains $_ })
 

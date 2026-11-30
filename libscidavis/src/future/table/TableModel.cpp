@@ -73,6 +73,13 @@ bool parseLocaleOrCScalar(const QString &trimmed, double *outVal)
             return true;
         }
     }
+    // full-width digits typed with the Japanese IME ("１２３", "－４．５") and Fortran exponents,
+    // as the text import and the clipboard paste read them
+    if (AsciiTableImportFilter::parseNumberToken(trimmed, val)) {
+        if (outVal)
+            *outVal = val;
+        return true;
+    }
     return false;
 }
 

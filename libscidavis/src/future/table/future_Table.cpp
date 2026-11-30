@@ -163,6 +163,13 @@ QString quoteTsvCell(const QString &raw)
     esc.replace(QLatin1Char('"'), QLatin1String("\"\""));
     return QLatin1Char('"') + esc + QLatin1Char('"');
 }
+
+//! Number format for copying a cell at full precision. The decimal format with 16 decimals
+//! would copy small values as zero (1.2e-20 -> "0.0000000000000000"), so it is copied in 'g'.
+char copyNumberFormat(char displayFormat)
+{
+    return displayFormat == 'f' ? 'g' : displayFormat;
+}
 } // anonymous namespace
 
 bool Table::d_default_comment_visibility = true;
@@ -700,9 +707,10 @@ void Table::copySelection()
                         noSeparators.setNumberOptions(noSeparators.numberOptions()
                                                       | QLocale::OmitGroupSeparator);
                         // convert using modified locale
-                        cellOut = noSeparators.toString(col_ptr->valueAt(first_row + r),
-                                                        out_fltr->numericFormat(),
-                                                        16); // copy with max. precision
+                        cellOut = noSeparators.toString(
+                                col_ptr->valueAt(first_row + r),
+                                copyNumberFormat(out_fltr->numericFormat()),
+                                16); // copy with max. precision
                     }
                 } else {
                     if (!col_ptr->isInvalid(first_row + r)
@@ -774,8 +782,8 @@ void Table::copySelectionWithHeaders()
                     if (!col_ptr->isInvalid(r) && col_ptr->rowCount() > r) {
                         Double2StringFilter *out_fltr =
                                 static_cast<Double2StringFilter *>(col_ptr->outputFilter());
-                        cellOut = noSeparators.toString(col_ptr->valueAt(r),
-                                                        out_fltr->numericFormat(), 16);
+                        cellOut = noSeparators.toString(
+                                col_ptr->valueAt(r), copyNumberFormat(out_fltr->numericFormat()), 16);
                     }
                 } else if (!col_ptr->isInvalid(r) && col_ptr->rowCount() > r) {
                     cellOut = text(r, c);
