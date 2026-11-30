@@ -91,6 +91,19 @@ void ScalePicker::flushPendingWheelUndo()
     }
 }
 
+void ScalePicker::commitAxisPanUndo()
+{
+    d_axis_panning = false;
+    const QString snap = d_pan_undo_snapshot;
+    d_pan_undo_snapshot.clear();
+    if (snap.isEmpty())
+        return;
+    if (Graph *g = graph()) {
+        if (MultiLayer *ml = g->multiLayerParent())
+            ml->pushUndoSnapshot(tr("Pan Axis"), snap, 701);
+    }
+}
+
 bool ScalePicker::eventFilter(QObject *object, QEvent *e)
 {
     if (d_inline_scale_edit && object == d_inline_scale_edit.data()) {
@@ -209,10 +222,12 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
         }
         if (ke->key() == Qt::Key_Escape) {
             if (d_axis_panning) {
-                d_axis_panning = false;
+                // The axis already moved with each MouseMove: end the pan as one undo step
+                // and keep the still-held button from re-arming a new pan (whose snapshot
+                // would start mid-pan and make the first part un-undoable).
+                commitAxisPanUndo();
                 d_left_click_pending = false;
-                d_press_on_title = false;
-                d_pan_undo_snapshot.clear();
+                d_press_on_title = true;
                 scale->unsetCursor();
                 return true;
             }
@@ -346,6 +361,8 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
             return true;
         } else if (me->button() == Qt::RightButton) {
             d_left_click_pending = false;
+            if (d_axis_panning)
+                commitAxisPanUndo();
             d_axis_panning = false;
             d_press_on_title = false;
             mouseRightClicked(scale, pos);
@@ -439,13 +456,7 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
             d_left_click_pending = false;
             d_press_on_title = false;
             updateScaleHoverCursor(scale, me->pos());
-            if (Graph *g = graph()) {
-                if (MultiLayer *ml = g->multiLayerParent()) {
-                    if (!d_pan_undo_snapshot.isEmpty())
-                        ml->pushUndoSnapshot(tr("Pan Axis"), d_pan_undo_snapshot, 701);
-                }
-            }
-            d_pan_undo_snapshot.clear();
+            commitAxisPanUndo();
             return true;
         }
         d_press_on_title = false;

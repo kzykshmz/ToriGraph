@@ -77,6 +77,8 @@ public:
     void cancelInlineScaleEditor();
     bool hasActiveInlineScaleEditor() const { return !d_inline_scale_edit.isNull(); }
     void flushPendingWheelUndo();
+    //! Ends an axis pan and pushes its undo step (if the pan changed anything).
+    void commitAxisPanUndo();
 
     bool titleSelected() { return d_title_selected; };
     void selectTitle(QwtScaleWidget *scale, bool select = true);

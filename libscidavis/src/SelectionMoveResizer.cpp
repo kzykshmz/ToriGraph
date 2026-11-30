@@ -102,7 +102,8 @@ SelectionMoveResizer::~SelectionMoveResizer()
 
 void SelectionMoveResizer::add(Legend *target)
 {
-    if (d_scheduled_delete || !target || (QWidget *)target->plot()->canvas() != parent())
+    if (d_scheduled_delete || !target || (QWidget *)target->plot()->canvas() != parent()
+        || d_legend_markers.contains(target))
         return;
     d_legend_markers << target;
 
@@ -115,7 +116,8 @@ void SelectionMoveResizer::add(Legend *target)
 }
 void SelectionMoveResizer::add(ArrowMarker *target)
 {
-    if (d_scheduled_delete || !target || (QWidget *)target->plot()->canvas() != parent())
+    if (d_scheduled_delete || !target || (QWidget *)target->plot()->canvas() != parent()
+        || d_line_markers.contains(target))
         return;
     d_line_markers << target;
 
@@ -128,7 +130,8 @@ void SelectionMoveResizer::add(ArrowMarker *target)
 }
 void SelectionMoveResizer::add(ImageMarker *target)
 {
-    if (d_scheduled_delete || !target || (QWidget *)target->plot()->canvas() != parent())
+    if (d_scheduled_delete || !target || (QWidget *)target->plot()->canvas() != parent()
+        || d_image_markers.contains(target))
         return;
     d_image_markers << target;
 
@@ -142,7 +145,9 @@ void SelectionMoveResizer::add(ImageMarker *target)
 
 void SelectionMoveResizer::add(QWidget *target)
 {
-    if (d_scheduled_delete || !target || target->parentWidget() != parent())
+    // A target listed twice would be moved / resized twice by operateOnTargets().
+    if (d_scheduled_delete || !target || target->parentWidget() != parent()
+        || d_widgets.contains(target))
         return;
     d_widgets << target;
     target->installEventFilter(this);
@@ -566,13 +571,21 @@ void SelectionMoveResizer::operateOnTargets()
             continue;
         const QRect oldGeom = i->geometry();
         const QRect newGeom = operateOn(oldGeom);
+        Graph *g = qobject_cast<Graph *>(i);
+        const bool ctrlFontScale = g && ctrlHeld && isWidgetResize && oldGeom.width() > 10
+                && oldGeom.height() > 10 && newGeom.width() > 10 && newGeom.height() > 10;
+        // Ctrl+resize scales the fonts explicitly below; Graph::resizeEvent() must not scale
+        // them a second time when "auto-scale fonts" is on.
+        const bool prevAutoScaleFonts = g ? g->autoscaleFonts() : false;
+        if (ctrlFontScale && prevAutoScaleFonts)
+            g->setAutoscaleFonts(false);
         i->setGeometry(newGeom);
+        if (ctrlFontScale && prevAutoScaleFonts)
+            g->setAutoscaleFonts(true);
         // ugly hack
         // see Graph::setIgnoreResizeEvents() and Graph::resizeEvent()
-        Graph *g = qobject_cast<Graph *>(i);
         if (g) {
-            if (ctrlHeld && isWidgetResize && oldGeom.width() > 10 && oldGeom.height() > 10
-                && newGeom.width() > 10 && newGeom.height() > 10) {
+            if (ctrlFontScale) {
                 const double rx = double(newGeom.width()) / double(oldGeom.width());
                 const double ry = double(newGeom.height()) / double(oldGeom.height());
                 const double ratio = (isSideHandle && (d_op == Resize_E || d_op == Resize_W))
@@ -714,6 +727,7 @@ void SelectionMoveResizer::mousePressEvent(QMouseEvent *me)
         me->ignore();
         return;
     }
+    d_suppress_drag_until_release = false;
     d_op_start = me->pos();
     d_op_dp = QPoint(0, 0);
     d_drag_threshold_passed = false;
@@ -756,7 +770,8 @@ void SelectionMoveResizer::mouseMoveEvent(QMouseEvent *me)
         me->ignore();
         return;
     }
-    if (d_op == None && d_bounding_rect.contains(me->pos()) && (me->buttons() & Qt::LeftButton)) {
+    if (d_op == None && !d_suppress_drag_until_release && d_bounding_rect.contains(me->pos())
+        && (me->buttons() & Qt::LeftButton)) {
         d_op = Move;
         d_op_start = me->pos();
         d_op_dp = QPoint(0, 0);
@@ -818,6 +833,8 @@ void SelectionMoveResizer::mouseReleaseEvent(QMouseEvent *me)
         me->ignore();
         return;
     }
+    if (me->button() == Qt::LeftButton)
+        d_suppress_drag_until_release = false;
     if (me->button() != Qt::LeftButton || d_op == None || d_op_start == QPoint(-1, -1))
         return QWidget::mouseReleaseEvent(me);
 
@@ -894,8 +911,28 @@ void SelectionMoveResizer::keyPressEvent(QKeyEvent *ke)
             ke->ignore();
             break;
         }
-        operateOnTargets();
-        d_op = None;
+        {
+            // Enter while dragging commits the drag like a release: one undo step, and
+            // the still-held button must not start a second drag on the next move.
+            const bool moved = d_drag_threshold_passed;
+            const bool wasResize = (d_op != Move);
+            const QString beforeSnap = d_undo_before_snapshot;
+            d_drag_threshold_passed = false;
+            d_undo_before_snapshot.clear();
+            d_suppress_drag_until_release = true;
+            if (moved)
+                operateOnTargets();
+            d_op = None;
+            d_op_dp = QPoint(0, 0);
+            if (moved) {
+                if (MultiLayer *ml = owningMultiLayer()) {
+                    if (!beforeSnap.isEmpty())
+                        ml->pushUndoSnapshot(wasResize ? tr("Resize Object") : tr("Move Object"),
+                                             beforeSnap);
+                }
+            }
+            repaint();
+        }
         ke->accept();
         break;
     case Qt::Key_Escape: {
@@ -904,6 +941,7 @@ void SelectionMoveResizer::keyPressEvent(QKeyEvent *ke)
             d_op_dp = QPoint(0, 0);
             d_drag_threshold_passed = false;
             d_undo_before_snapshot.clear();
+            d_suppress_drag_until_release = true;
             repaint();
             ke->accept();
             return;

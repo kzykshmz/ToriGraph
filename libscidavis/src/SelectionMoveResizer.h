@@ -226,6 +226,9 @@ private:
     //! Difference between current and start position during operation.
     QPoint d_op_dp;
     bool d_drag_threshold_passed = false;
+    //! Set when Enter/Esc ended a mouse drag while the button is still held: further moves
+    //! must not restart a Move until the button is released (or pressed again).
+    bool d_suppress_drag_until_release = false;
     bool d_in_key_nudge = false;
     bool d_defer_self_delete = false;
     bool d_scheduled_delete = false;

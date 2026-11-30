@@ -266,6 +266,10 @@ public:
     void endSuppressUndo();
     bool isUndoSuppressed() const { return d_undo_suppress_depth > 0; }
     QString captureUndoSnapshot();
+    //! Pushes the wheel-zoom undo steps that are still waiting for their 300 ms timer (canvas
+    //! and axis wheel of every layer), so they land on the stack before the next undo / redo
+    //! or the next gesture's "before" snapshot.
+    void flushPendingWheelUndo();
     void pushUndoSnapshot(const QString &label, const QString &beforeSnapshot, int mergeId = -1);
 
     //! A layer as a snapshot restore rebuilds it: its id (Graph::layerId()), the last curve
@@ -601,6 +605,7 @@ private:
     QPointer<SelectionMoveResizer> d_layers_selector;
     QUndoStack *d_undo_stack = nullptr;
     bool d_is_restoring_snapshot = false;
+    bool d_flushing_wheel_undo = false;
     //! recent captureUndoSnapshot() texts with the layer identities then (newest first)
     QList<QPair<QString, QVector<LayerIdentity>>> d_captured_identities;
     //! the last curve key each layer id gave out, also of layers no longer here

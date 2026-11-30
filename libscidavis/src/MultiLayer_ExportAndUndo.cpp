@@ -1485,6 +1485,9 @@ QString MultiLayer::captureUndoSnapshot()
 {
     if (d_is_restoring_snapshot || d_undo_suppress_depth > 0)
         return QString();
+    // A wheel zoom still waiting for its timer must become its own step first; otherwise it
+    // would be pushed later with this gesture's change folded into its "after" state.
+    flushPendingWheelUndo();
     const QString snapshot = saveToString(QString());
     // remembered for pushUndoSnapshot() (and a restore of this text), which then rebuilds these
     // layers as the same layers
@@ -1492,6 +1495,27 @@ QString MultiLayer::captureUndoSnapshot()
     while (d_captured_identities.size() > 16)
         d_captured_identities.removeLast();
     return snapshot;
+}
+
+void MultiLayer::flushPendingWheelUndo()
+{
+    if (d_is_restoring_snapshot || d_flushing_wheel_undo)
+        return;
+    d_flushing_wheel_undo = true;
+    QList<QPointer<Graph>> layers;
+    for (QWidget *gw : graphsList) {
+        if (auto *g = qobject_cast<Graph *>(gw))
+            layers << QPointer<Graph>(g);
+    }
+    for (const QPointer<Graph> &g : layers) {
+        if (!g)
+            continue;
+        if (Plot *p = g->plotWidget())
+            p->flushPendingWheelUndo();
+        if (g && g->scalePicker)
+            g->scalePicker->flushPendingWheelUndo();
+    }
+    d_flushing_wheel_undo = false;
 }
 
 QVector<MultiLayer::LayerIdentity> MultiLayer::layerIdentities()

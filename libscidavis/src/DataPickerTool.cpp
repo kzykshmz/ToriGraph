@@ -131,9 +131,12 @@ DataPickerTool::~DataPickerTool()
 void DataPickerTool::append(const QPoint &pos)
 {
     int dist = 99999, point_index = -1;
+    // The tool acts on a data point (mask, remove, move, read): hit-test the points
+    // themselves. closestCurve() measures the distance to the line between two points and
+    // then returns the nearer end, which can lie far from the cursor.
     const int curve = (d_mode == Unmask)
             ? d_graph->plotWidget()->closestDataPoint(pos, dist, point_index, true, true)
-            : d_graph->plotWidget()->closestCurve(pos.x(), pos.y(), dist, point_index);
+            : d_graph->plotWidget()->closestDataPoint(pos, dist, point_index);
     const int pixelTol = 10;
     if (curve < 0 || dist >= pixelTol) {
         setSelection(NULL, 0);
@@ -142,6 +145,14 @@ void DataPickerTool::append(const QPoint &pos)
     setSelection((QwtPlotCurve *)d_graph->plotWidget()->curve(curve), point_index);
     if (!d_selected_curve)
         return;
+    // setSelection() returns early for the same point; the axes may have been rescaled or
+    // the window resized since, so the drag must start from the point's current pixel.
+    if (d_mode == Move && d_selected_point >= 0
+        && d_selected_point < d_selected_curve->dataSize()) {
+        d_move_target_pos =
+                QPoint(plot()->transform(xAxis(), d_selected_curve->x(d_selected_point)),
+                       plot()->transform(yAxis(), d_selected_curve->y(d_selected_point)));
+    }
 
     QwtPlotPicker::append(transform(QwtDoublePoint(d_selected_curve->x(d_selected_point),
                                                    d_selected_curve->y(d_selected_point))));
@@ -558,12 +569,25 @@ bool DataPickerTool::end(bool ok)
         }
         return QwtPlotPicker::end(false);
     }
-    if (d_mode == Move && d_selected_curve) {
-        const double new_x_val = d_graph->plotWidget()->invTransform(d_selected_curve->xAxis(),
-                                                                     d_move_target_pos.x());
-        const double new_y_val = d_graph->plotWidget()->invTransform(d_selected_curve->yAxis(),
-                                                                     d_move_target_pos.y());
-        movePointTo(new_x_val, new_y_val);
+    if (d_mode == Move && d_selected_curve && d_selected_point >= 0
+        && d_selected_point < d_selected_curve->dataSize()) {
+        Plot *pw = d_graph->plotWidget();
+        const double origX = d_selected_curve->x(d_selected_point);
+        const double origY = d_selected_curve->y(d_selected_point);
+        // The target is held in whole pixels: a coordinate that did not move (plain click,
+        // the fixed axis of a vertical / horizontal move, keys 2/8/4/6) keeps its exact value
+        // instead of being rewritten with the pixel-rounded one.
+        const bool xSame = (d_move_target_pos.x() == pw->transform(d_selected_curve->xAxis(), origX));
+        const bool ySame = (d_move_target_pos.y() == pw->transform(d_selected_curve->yAxis(), origY));
+        if (!(xSame && ySame)) {
+            const double new_x_val = xSame
+                    ? origX
+                    : pw->invTransform(d_selected_curve->xAxis(), d_move_target_pos.x());
+            const double new_y_val = ySame
+                    ? origY
+                    : pw->invTransform(d_selected_curve->yAxis(), d_move_target_pos.y());
+            movePointTo(new_x_val, new_y_val);
+        }
     }
     return QwtPlotPicker::end(ok);
 }

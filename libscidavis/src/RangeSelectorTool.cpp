@@ -154,7 +154,9 @@ bool sameAbscissa(double a, double b, double scale)
 void RangeSelectorTool::pointSelected(const QPoint &pos)
 {
     int dist, point;
-    const int curve_key = d_graph->plotWidget()->closestCurve(pos.x(), pos.y(), dist, point);
+    // Hit-test the data points: closestCurve() measures the distance to the line between
+    // two points and returns the nearer end, which can be far from the cursor.
+    const int curve_key = d_graph->plotWidget()->closestDataPoint(pos, dist, point);
     if (curve_key < 0 || dist >= 10) // 10 pixels tolerance
         return;
     QwtPlotCurve *curve = (QwtPlotCurve *)d_graph->plotWidget()->curve(curve_key);

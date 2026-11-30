@@ -2004,6 +2004,9 @@ void ApplicationWindow::undo()
     const bool nonInteractive = isNonInteractiveContext(this);
     ScopedUndoReplayGuard replayGuard(this);
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw)) {
+        // A wheel zoom from the last 300 ms is not on the stack yet: push it first so Undo
+        // reverts the zoom instead of the step before it.
+        ml->flushPendingWheelUndo();
         if (ml->undoStack() && ml->undoStack()->canUndo()) {
             if (!nonInteractive)
                 QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
@@ -2077,6 +2080,8 @@ void ApplicationWindow::redo()
     const bool nonInteractive = isNonInteractiveContext(this);
     ScopedUndoReplayGuard replayGuard(this);
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw)) {
+        // Pushing a pending wheel zoom clears the redo stack, as any new step does.
+        ml->flushPendingWheelUndo();
         if (ml->undoStack() && ml->undoStack()->canRedo()) {
             if (!nonInteractive)
                 QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
