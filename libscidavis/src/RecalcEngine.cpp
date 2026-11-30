@@ -1368,8 +1368,22 @@ bool RecalcManager::executeLink(RecalcLink &link)
     // title of the output being replaced.
     const QString preferredTitle =
             !link.desiredOutTitle.isEmpty() ? link.desiredOutTitle : oldOutTitle;
-    if (!preferredTitle.isEmpty() && preferredTitle != primaryTitle
-        && g->curve(preferredTitle) == nullptr
+    // The previous output is still on the graph here (it is retired below, after the downstream
+    // links are rebound), so its title does not count as taken: it is being handed over.
+    auto preferredTitleTaken = [&]() -> bool {
+        for (int i = 0; i < g->curves(); ++i) {
+            QwtPlotItem *it = g->plotItem(i);
+            if (!it || it->title().text() != preferredTitle)
+                continue;
+            auto *holder = dynamic_cast<QwtPlotCurve *>(it);
+            if (holder && (holder == oldOutCurve || oldExtraCurves.contains(holder))
+                && !addedCurves.contains(holder))
+                continue;
+            return true;
+        }
+        return false;
+    };
+    if (!preferredTitle.isEmpty() && preferredTitle != primaryTitle && !preferredTitleTaken()
         && dynamic_cast<FunctionCurve *>(newPrimary) != nullptr) {
         newPrimary->setTitle(preferredTitle);
         primaryTitle = preferredTitle;
