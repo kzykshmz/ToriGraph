@@ -423,16 +423,37 @@ QImage captureGraph3DOleImage(Graph3D *g3d)
     return fb;
 }
 
-QByteArray synthesizeDibFromEmf(const QByteArray &emfBytes, QSize fallbackPx)
+/*!
+ * CF_DIB made on demand from the EMF. It is drawn at 300 dpi of the graph's physical size
+ * (extentHm, the EMF frame), lowered so that the longer side stays within 2400 px, with one scale
+ * for both sides, and the header states the resolution it was really drawn at. It used to be
+ * twice the window's pixel size with each side clamped separately while the header said 300 dpi:
+ * a pasted bitmap came out at about 2/3 of the graph's size, and very wide or tall graphs were
+ * squashed.
+ */
+QByteArray synthesizeDibFromEmf(const QByteArray &emfBytes, SIZEL extentHm)
 {
     HENHMETAFILE hemf = SciDAVisEmf::createHemfFromBytes(emfBytes);
     if (!hemf)
         return {};
-    // 64-bit: the pixel size comes from the meta stream of the storage and may be huge.
-    const int w = static_cast<int>(std::clamp<qint64>(
-            fallbackPx.width() > 0 ? qint64(fallbackPx.width()) * 2 : 1000, 100, 2400));
-    const int h = static_cast<int>(std::clamp<qint64>(
-            fallbackPx.height() > 0 ? qint64(fallbackPx.height()) * 2 : 1000, 100, 2400));
+    if (extentHm.cx <= 0 || extentHm.cy <= 0) {
+        ENHMETAHEADER hdr{};
+        if (GetEnhMetaFileHeader(hemf, sizeof(hdr), &hdr) != 0)
+            extentHm = SIZEL{ hdr.rclFrame.right - hdr.rclFrame.left,
+                              hdr.rclFrame.bottom - hdr.rclFrame.top };
+    }
+    if (extentHm.cx <= 0 || extentHm.cy <= 0) {
+        DeleteEnhMetaFile(hemf);
+        return {};
+    }
+    const double wIn = double(extentHm.cx) / 2540.0;
+    const double hIn = double(extentHm.cy) / 2540.0;
+    double dpi = 300.0;
+    if (std::max(wIn, hIn) * dpi > 2400.0)
+        dpi = 2400.0 / std::max(wIn, hIn);
+    const int w = std::max(16, static_cast<int>(std::lround(wIn * dpi)));
+    const int h = std::max(16, static_cast<int>(std::lround(hIn * dpi)));
+    const LONG dpm = static_cast<LONG>(std::lround(dpi / 0.0254));
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = w;
@@ -441,8 +462,8 @@ QByteArray synthesizeDibFromEmf(const QByteArray &emfBytes, QSize fallbackPx)
     bmi.bmiHeader.biBitCount = 32;
     bmi.bmiHeader.biCompression = BI_RGB;
     bmi.bmiHeader.biSizeImage = static_cast<DWORD>(w * h * 4);
-    bmi.bmiHeader.biXPelsPerMeter = 11811; // 300 DPI
-    bmi.bmiHeader.biYPelsPerMeter = 11811;
+    bmi.bmiHeader.biXPelsPerMeter = dpm;
+    bmi.bmiHeader.biYPelsPerMeter = dpm;
     void *bits = nullptr;
     HDC screenDc = GetDC(nullptr);
     HDC memDc = CreateCompatibleDC(screenDc);
@@ -454,7 +475,9 @@ QByteArray synthesizeDibFromEmf(const QByteArray &emfBytes, QSize fallbackPx)
         std::memset(bits, 0xFF, static_cast<size_t>(w) * static_cast<size_t>(h) * 4);
         HGDIOBJ oldObj = SelectObject(memDc, hBmp);
         RECT rc{ 0, 0, w, h };
-        PlayEnhMetaFile(memDc, hemf, &rc);
+        // EMF+ like the PNG beside it (translucent fills, anti-aliasing); GDI records otherwise
+        if (!SciDAVisEmf::drawHemfWithGdiplus(memDc, hemf, rc))
+            PlayEnhMetaFile(memDc, hemf, &rc);
         GdiFlush();
         SelectObject(memDc, oldObj);
         out.resize(static_cast<int>(sizeof(BITMAPINFOHEADER)) + w * h * 4);
@@ -1930,7 +1953,8 @@ public:
             if (f->cfFormat == CF_DIB) {
                 if (m_payload.dibBytes.isEmpty() && !m_payload.emfBytes.isEmpty()) {
                     m_payload.dibBytes =
-                            synthesizeDibFromEmf(m_payload.emfBytes, m_payload.pixelSize);
+                            synthesizeDibFromEmf(m_payload.emfBytes,
+                                                 naturalPayloadExtentHm(m_payload));
                 }
                 if (m_payload.dibBytes.isEmpty())
                     return E_FAIL;
@@ -2797,7 +2821,8 @@ QByteArray renderEmfToPng(const QByteArray &emfBytes, SIZEL extentHm, int *outDp
                 gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
                 gfx.SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
                 gfx.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-                gfx.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
+                // sRGB blending as on screen (HighQuality = gamma-corrected, lightens translucency)
+                gfx.SetCompositingQuality(Gdiplus::CompositingQualityAssumeLinear);
                 gfx.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
                 if (gfx.DrawImage(&meta, Gdiplus::Rect(0, 0, w, h)) == Gdiplus::Ok) {
                     gfx.Flush(Gdiplus::FlushIntentionSync);

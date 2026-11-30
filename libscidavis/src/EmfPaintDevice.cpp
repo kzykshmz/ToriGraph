@@ -45,7 +45,12 @@ public:
                          int dpiY)
         : QPaintEngine(QPaintEngine::PrimitiveTransform | QPaintEngine::PainterPaths
                        | QPaintEngine::Antialiasing | QPaintEngine::AlphaBlend
-                       | QPaintEngine::ConstantOpacity | QPaintEngine::PaintOutsidePaintEvent),
+                       | QPaintEngine::ConstantOpacity | QPaintEngine::PaintOutsidePaintEvent
+                       // Pattern fills reach drawPath() (fillOpaque()) instead of QPainter
+                       // emulating them, which rasterised the whole primitive - the outline
+                       // included - at the logical (screen) resolution, so hatched bars pasted
+                       // into PowerPoint had blurred 96 dpi edges.
+                       | QPaintEngine::PatternBrush | QPaintEngine::PatternTransform),
           m_gfx(gfx),
           m_logicalPx(logicalPx),
           m_targetPxF(targetPxF),
@@ -166,7 +171,11 @@ public:
         m_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
         m_gfx->SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
         m_gfx->SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-        m_gfx->SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
+        // Not CompositingQualityHighQuality: GDI+ blends that in linear light (gamma corrected),
+        // and the setting is recorded into the EMF+ stream, so every translucent fill (the
+        // histogram's default alpha-165 bars, area fills, pills) came out much lighter in
+        // PowerPoint/Word and in the PNG than on screen, where Qt blends sRGB values directly.
+        m_gfx->SetCompositingQuality(Gdiplus::CompositingQualityAssumeLinear);
         m_gfx->SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
 
         if (m_hasClip && !m_deviceClipPath.isEmpty()) {
@@ -217,42 +226,155 @@ public:
             pen.SetMiterLimit(static_cast<Gdiplus::REAL>(std::max(1.0, m_pen.miterLimit())));
         }
 
-        switch (m_pen.style()) {
-        case Qt::DashLine:
-            pen.SetDashStyle(Gdiplus::DashStyleDash);
-            break;
-        case Qt::DotLine:
-            pen.SetDashStyle(Gdiplus::DashStyleDot);
-            break;
-        case Qt::DashDotLine:
-            pen.SetDashStyle(Gdiplus::DashStyleDashDot);
-            break;
-        case Qt::DashDotDotLine:
-            pen.SetDashStyle(Gdiplus::DashStyleDashDotDot);
-            break;
-        case Qt::CustomDashLine: {
-            const QVector<qreal> pat = m_pen.dashPattern();
-            if (!pat.isEmpty()) {
-                std::vector<Gdiplus::REAL> dashes;
-                dashes.reserve(static_cast<size_t>(pat.size()) * 2);
-                for (qreal seg : pat)
-                    dashes.push_back(static_cast<Gdiplus::REAL>(std::max(0.1, double(seg))));
-                if (dashes.size() % 2 == 1) {
-                    const size_t n = dashes.size();
-                    for (size_t k = 0; k < n; ++k)
-                        dashes.push_back(dashes[k]);
-                }
-                pen.SetDashPattern(dashes.data(), static_cast<INT>(dashes.size()));
-                pen.SetDashOffset(static_cast<Gdiplus::REAL>(m_pen.dashOffset()));
-            } else {
-                pen.SetDashStyle(Gdiplus::DashStyleSolid);
-            }
-            break;
-        }
-        default:
+        // Dashed and dotted lines use Qt's own pattern (QPen::dashPattern() also gives it for the
+        // predefined styles): GDI+'s DashStyleDash/Dot/... are 3-1 / 1-1 patterns, while Qt draws
+        // 4-2 / 1-2, so dotted lines came out about twice as dense as on screen. Qt also strokes
+        // every dash with the pen's cap, so a square or round cap makes each dash one pen width
+        // longer and each gap one width shorter; GDI+ ends dashes with the (flat or round) dash cap
+        // inside the dash length, so the pattern is adjusted by that width here.
+        const QVector<qreal> pat =
+                (m_pen.style() == Qt::SolidLine || m_pen.style() == Qt::NoPen)
+                ? QVector<qreal>()
+                : m_pen.dashPattern();
+        if (pat.isEmpty()) {
             pen.SetDashStyle(Gdiplus::DashStyleSolid);
-            break;
+        } else {
+            const double capExtent = (m_pen.capStyle() == Qt::FlatCap) ? 0.0 : 1.0;
+            std::vector<Gdiplus::REAL> dashes;
+            dashes.reserve(static_cast<size_t>(pat.size()) * 2);
+            for (int k = 0; k < pat.size(); ++k) {
+                const double seg = double(pat.at(k)) + ((k % 2 == 0) ? capExtent : -capExtent);
+                dashes.push_back(static_cast<Gdiplus::REAL>(std::max(0.05, seg)));
+            }
+            if (dashes.size() % 2 == 1) // as QPen::setDashPattern(): a missing gap is 1
+                dashes.push_back(static_cast<Gdiplus::REAL>(std::max(0.05, 1.0 - capExtent)));
+            pen.SetDashPattern(dashes.data(), static_cast<INT>(dashes.size()));
+            pen.SetDashOffset(static_cast<Gdiplus::REAL>(m_pen.dashOffset()));
         }
+    }
+
+    //! Qt::HorPattern ... Qt::DiagCrossPattern: drawn as vector lines (fillHatchVector()).
+    bool isHatchBrush() const
+    {
+        const Qt::BrushStyle s = m_brush.style();
+        return s >= Qt::HorPattern && s <= Qt::DiagCrossPattern;
+    }
+
+    //! Dense dot patterns and textures: drawn as a supersampled raster tile. Qt scales patterns
+    //! with the painter's transform, which GDI+ hatch brushes (fixed 8x8 pixels of whatever
+    //! device plays the EMF) cannot do. The outline stays a vector stroke either way.
+    bool brushNeedsRaster() const
+    {
+        const Qt::BrushStyle s = m_brush.style();
+        return (s >= Qt::Dense1Pattern && s <= Qt::Dense7Pattern) || s == Qt::TexturePattern;
+    }
+
+    /*!
+     * Fills devPath with the opaque hatch of m_brush as Qt draws it: one pattern pixel wide lines
+     * every 8 pattern pixels, in the coordinates of the path (so they scale with the page like
+     * on screen), clipped to the path. Returns false when it cannot (the caller rasterises).
+     */
+    bool fillHatchVector(const QPainterPath &rawPath, const QPainterPath &devPath) const
+    {
+        const Qt::BrushStyle st = m_brush.style();
+        const bool hor = (st == Qt::HorPattern || st == Qt::CrossPattern);
+        const bool ver = (st == Qt::VerPattern || st == Qt::CrossPattern);
+        const bool bdiag = (st == Qt::BDiagPattern || st == Qt::DiagCrossPattern); // rising
+        const bool fdiag = (st == Qt::FDiagPattern || st == Qt::DiagCrossPattern); // falling
+        if (!m_gfx || !(hor || ver || bdiag || fdiag))
+            return false;
+        const QTransform devXf = m_transform * QTransform::fromScale(m_scaleX, m_scaleY);
+        bool invertible = false;
+        const QTransform inv = devXf.inverted(&invertible);
+        if (!invertible)
+            return false;
+        QRectF devBr = devPath.boundingRect().intersected(QRectF(QPointF(0.0, 0.0), m_targetPxF));
+        if (m_hasClip && !m_deviceClipPath.isEmpty())
+            devBr = devBr.intersected(m_deviceClipPath.boundingRect());
+        if (devBr.isEmpty())
+            return true; // nothing of it is visible
+        const QRectF rawBr = rawPath.boundingRect().adjusted(-1.0, -1.0, 1.0, 1.0);
+        const QRectF r = inv.mapRect(devBr.adjusted(-2.0, -2.0, 2.0, 2.0)).intersected(rawBr);
+        if (r.isEmpty())
+            return true;
+        constexpr double kStep = 8.0;
+        const double nLines = (hor ? r.height() : 0.0) + (ver ? r.width() : 0.0)
+                + ((bdiag ? 1.0 : 0.0) + (fdiag ? 1.0 : 0.0)) * (r.width() + r.height());
+        if (!std::isfinite(nLines) || nLines / kStep > 20000.0)
+            return false;
+
+        QPainterPath hatch; // horizontal and vertical lines
+        QPainterPath diag;  // diagonal lines
+        if (hor) {
+            for (double y = std::floor(r.top() / kStep) * kStep; y <= r.bottom(); y += kStep) {
+                hatch.moveTo(r.left(), y + 0.5);
+                hatch.lineTo(r.right(), y + 0.5);
+            }
+        }
+        if (ver) {
+            for (double x = std::floor(r.left() / kStep) * kStep; x <= r.right(); x += kStep) {
+                hatch.moveTo(x + 0.5, r.top());
+                hatch.lineTo(x + 0.5, r.bottom());
+            }
+        }
+        if (bdiag) { // x + y = c
+            for (double c = std::floor((r.left() + r.top()) / kStep) * kStep;
+                 c <= r.right() + r.bottom() + kStep; c += kStep) {
+                diag.moveTo(c - r.top(), r.top());
+                diag.lineTo(c - r.bottom(), r.bottom());
+            }
+        }
+        if (fdiag) { // y - x = c
+            for (double c = std::floor((r.top() - r.right()) / kStep) * kStep;
+                 c <= r.bottom() - r.left() + kStep; c += kStep) {
+                diag.moveTo(r.top() - c, r.top());
+                diag.lineTo(r.bottom() - c, r.bottom());
+            }
+        }
+
+        Gdiplus::GraphicsPath clipGp;
+        buildGdiplusPath(devPath, clipGp, true);
+        const QColor c = m_brush.color();
+        const double tScale = std::hypot(m_transform.m11(), m_transform.m12());
+        const double w = (tScale > 0.0 ? tScale : 1.0) * 0.5 * (m_scaleX + m_scaleY);
+        const Gdiplus::GraphicsState saved = m_gfx->Save();
+        m_gfx->SetClip(&clipGp, Gdiplus::CombineModeIntersect);
+        m_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        // A pattern line is one pixel wide across a row of the 8x8 tile, so a diagonal one is
+        // 1/sqrt(2) pixel wide measured across the line.
+        const double kInvSqrt2 = 0.70710678118654752;
+        const std::pair<const QPainterPath *, double> sets[2] = { { &hatch, w },
+                                                                  { &diag, w * kInvSqrt2 } };
+        for (const auto &set : sets) {
+            if (set.first->isEmpty())
+                continue;
+            Gdiplus::GraphicsPath lineGp;
+            buildGdiplusPath(devXf.map(*set.first), lineGp, false);
+            Gdiplus::Pen pen(Gdiplus::Color(255, c.red(), c.green(), c.blue()),
+                             static_cast<Gdiplus::REAL>(std::max(0.25, set.second)));
+            pen.SetLineCap(Gdiplus::LineCapFlat, Gdiplus::LineCapFlat, Gdiplus::DashCapFlat);
+            m_gfx->DrawPath(&pen, &lineGp);
+        }
+        m_gfx->Restore(saved);
+        return true;
+    }
+
+    //! Fills with the opaque m_brush: solid as a GDI+ fill, hatches as vector lines, dense
+    //! patterns and textures as a raster tile.
+    void fillOpaque(const QPainterPath &rawPath, const QPainterPath &devPath) const
+    {
+        if (isHatchBrush() && fillHatchVector(rawPath, devPath))
+            return;
+        // The pattern itself has no finer detail than its pixels; 2x keeps the tile (stored twice,
+        // as EMF+ image and GDI AlphaBlend) about half the size of the 3x used for translucency.
+        if ((isHatchBrush() || brushNeedsRaster())
+            && blendTranslucentPath(rawPath, devPath, true, false, 2.0))
+            return;
+        Gdiplus::GraphicsPath gpFill;
+        buildGdiplusPath(devPath, gpFill, true);
+        m_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        std::unique_ptr<Gdiplus::Brush> gbrush = createGdiplusBrush(255);
+        m_gfx->FillPath(gbrush.get(), &gpFill);
     }
 
     std::unique_ptr<Gdiplus::Brush> createGdiplusBrush(int alpha = 255) const
@@ -449,7 +571,7 @@ public:
     }
 
     bool blendTranslucentPath(const QPainterPath &rawPath, const QPainterPath &devPath, bool doFill,
-                              bool doStroke) const
+                              bool doStroke, double supersample = 3.0) const
     {
         if ((!doFill && !doStroke) || !m_gfx || devPath.elementCount() <= 0)
             return false;
@@ -476,7 +598,7 @@ public:
         if (dstW <= 0 || dstH <= 0)
             return false;
 
-        double ss = 3.0;
+        double ss = std::max(1.0, supersample);
         const double maxDim = double(std::max(dstW, dstH));
         if (maxDim * ss > 2048.0)
             ss = std::max(1.0, 2048.0 / maxDim);
@@ -585,15 +707,10 @@ public:
                     return;
             } else {
                 if (hasBrush) {
-                    if (translucentBrush) {
+                    if (translucentBrush)
                         blendTranslucentPath(path, devPath, true, false);
-                    } else {
-                        Gdiplus::GraphicsPath gpFill;
-                        buildGdiplusPath(devPath, gpFill, true);
-                        m_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-                        std::unique_ptr<Gdiplus::Brush> gbrush = createGdiplusBrush(255);
-                        m_gfx->FillPath(gbrush.get(), &gpFill);
-                    }
+                    else
+                        fillOpaque(path, devPath);
                 }
                 if (hasPen) {
                     if (translucentPen) {
@@ -612,7 +729,10 @@ public:
         }
 
         m_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        if (hasBrush) {
+        if (hasBrush && brushAlpha == 255) {
+            fillOpaque(path, devPath);
+            m_gfx->SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        } else if (hasBrush) {
             Gdiplus::GraphicsPath gpFill;
             buildGdiplusPath(devPath, gpFill, true);
             std::unique_ptr<Gdiplus::Brush> gbrush = createGdiplusBrush(brushAlpha);
@@ -642,7 +762,8 @@ public:
         if (!hasBrush && !hasPen)
             return;
 
-        if ((hasBrush && brushAlpha < 255) || (hasPen && penAlpha < 255)) {
+        if ((hasBrush && (brushAlpha < 255 || brushNeedsRaster() || isHatchBrush()))
+            || (hasPen && penAlpha < 255)) {
             QPainterPath path;
             path.setFillRule(mode == WindingMode ? Qt::WindingFill : Qt::OddEvenFill);
             path.moveTo(points[0]);
@@ -810,7 +931,9 @@ public:
                                   && std::fabs(m_transform.m21()) < 1e-9
                                   && m_transform.isAffine());
 
-        if (axisAligned && (!hasBrush || brushAlpha == 255) && (!hasPen || penAlpha == 255)) {
+        if (axisAligned
+            && (!hasBrush || (brushAlpha == 255 && !brushNeedsRaster() && !isHatchBrush()))
+            && (!hasPen || penAlpha == 255)) {
             const Gdiplus::PointF pTL = mapPointF(rect.topLeft());
             const Gdiplus::PointF pBR = mapPointF(rect.bottomRight());
             const Gdiplus::RectF er(std::min(pTL.X, pBR.X), std::min(pTL.Y, pBR.Y),
@@ -1358,7 +1481,8 @@ bool drawHemfWithGdiplus(HDC dc, HENHMETAFILE hemf, const RECT &rc)
     gfx.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
     gfx.SetPixelOffsetMode(Gdiplus::PixelOffsetModeDefault);
     gfx.SetInterpolationMode(Gdiplus::InterpolationModeHighQualityBicubic);
-    gfx.SetCompositingQuality(Gdiplus::CompositingQualityHighQuality);
+    // sRGB blending as on screen (HighQuality = gamma-corrected, lightens translucency)
+    gfx.SetCompositingQuality(Gdiplus::CompositingQualityAssumeLinear);
     gfx.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAlias);
 
     Gdiplus::Metafile meta(hemf, FALSE);
@@ -1481,7 +1605,9 @@ QByteArray imageToDibBytes(const QImage &src)
     {
         QPainter p(&rgb);
         p.setRenderHints(QPainter::Antialiasing | QPainter::SmoothPixmapTransform, true);
-        p.drawImage(0, 0, src);
+        // Pixel for pixel: drawImage(0, 0, src) draws a devicePixelRatio 1.5 image at 2/3 of
+        // its pixel size, leaving the rest of the bitmap white.
+        p.drawImage(QRect(QPoint(0, 0), src.size()), src);
     }
 
     const int w = rgb.width();
@@ -1489,8 +1615,12 @@ QByteArray imageToDibBytes(const QImage &src)
     const int stride = w * 4;
     const int imageSize = stride * h;
 
-    const int dpmX = (src.dotsPerMeterX() > 0) ? src.dotsPerMeterX() : 3780;
-    const int dpmY = (src.dotsPerMeterY() > 0) ? src.dotsPerMeterY() : 3780;
+    // devicePixelRatio > 1 (a grab on a scaled display): as many more pixels per inch
+    const double dpr = std::max(1.0, double(src.devicePixelRatioF()));
+    const int dpmX = static_cast<int>(
+            std::lround(((src.dotsPerMeterX() > 0) ? src.dotsPerMeterX() : 3780) * dpr));
+    const int dpmY = static_cast<int>(
+            std::lround(((src.dotsPerMeterY() > 0) ? src.dotsPerMeterY() : 3780) * dpr));
 
     BITMAPINFOHEADER bih{};
     bih.biSize = sizeof(BITMAPINFOHEADER);
@@ -1526,8 +1656,14 @@ OleRenderedGraph renderFromImage(const QImage &img)
 
     // E6: the physical extent follows the image's own resolution. The fallback raster is
     // rendered at 300 dpi; assuming 96 dpi here made the pasted object ~3.1x too large.
-    const double dpiX = (valid.dotsPerMeterX() > 0) ? valid.dotsPerMeterX() * 0.0254 : 96.0;
-    const double dpiY = (valid.dotsPerMeterY() > 0) ? valid.dotsPerMeterY() * 0.0254 : 96.0;
+    // A grab of a widget on a scaled display (QOpenGLWidget::grabFramebuffer() of a 3D graph at
+    // 150 %) holds devicePixelRatio device pixels per logical pixel: its size on the page is the
+    // logical size, not 1.5x that.
+    const double dpr = std::max(1.0, double(valid.devicePixelRatioF()));
+    const double dpiX =
+            ((valid.dotsPerMeterX() > 0) ? valid.dotsPerMeterX() * 0.0254 : 96.0) * dpr;
+    const double dpiY =
+            ((valid.dotsPerMeterY() > 0) ? valid.dotsPerMeterY() * 0.0254 : 96.0) * dpr;
     const LONG widthHm = std::max(
             1000L, static_cast<LONG>(std::lround(valid.width() * 2540.0 / std::max(36.0, dpiX))));
     const LONG heightHm = std::max(

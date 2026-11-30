@@ -87,6 +87,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 114, "runSuite114DeepSwarmAuditRegressions", &runSuite114DeepSwarmAuditRegressions },
     { 115, "runSuite115Campaign2SwarmAuditRegressions", &runSuite115Campaign2SwarmAuditRegressions },
     { 116, "runSuite116OleServerPersistenceRegressions", &runSuite116OleServerPersistenceRegressions },
+    { 117, "runSuite117ClipboardEmfRegressions", &runSuite117ClipboardEmfRegressions },
     { 118, "runSuite118PptxZeroComRegressions", &runSuite118PptxZeroComRegressions },
     { 119, "runSuite119GraphMouseKeyboardInteraction", &runSuite119GraphMouseKeyboardInteraction },
     { 120, "runSuite120WorksheetClipboardAndKeys", &runSuite120WorksheetClipboardAndKeys },
@@ -5657,6 +5658,9 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
         return 1;
     mw->savedProject();
     if (runSuite116OleServerPersistenceRegressions(mw) != 0)
+        return 1;
+    mw->savedProject();
+    if (runSuite117ClipboardEmfRegressions(mw) != 0)
         return 1;
     mw->savedProject();
     if (runSuite118PptxZeroComRegressions(mw) != 0)
