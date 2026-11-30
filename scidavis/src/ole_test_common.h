@@ -696,5 +696,6 @@ int runSuite113SwarmAuditRegressions(ApplicationWindow *mw);
 int runSuite114DeepSwarmAuditRegressions(ApplicationWindow *mw);
 int runSuite115Campaign2SwarmAuditRegressions(ApplicationWindow *mw);
 int runSuite116OleServerPersistenceRegressions(ApplicationWindow *mw);
+int runSuite118PptxZeroComRegressions(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

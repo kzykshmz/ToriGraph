@@ -775,27 +775,54 @@ def _xml_escape_attr(val: str) -> str:
     )
 
 
+_TOP_CNVPR_XPATH = (
+    "./*[local-name()='nvSpPr' or local-name()='nvPicPr' or local-name()='nvGraphicFramePr'"
+    " or local-name()='nvGrpSpPr' or local-name()='nvCxnSpPr']/*[local-name()='cNvPr']"
+)
+
+
+def _top_level_cnvpr(shape_el: Any) -> Optional[Any]:
+    """``<p:cNvPr>`` of a direct child of ``<p:spTree>`` (not of the preview ``<p:pic>``).
+
+    PowerPoint saves an OLE object as ``<mc:AlternateContent>`` holding the frame twice
+    (``mc:Choice Requires="v"`` and ``mc:Fallback``); the frame inside it is the shape.
+    """
+    local = shape_el.tag.rsplit("}", 1)[-1] if isinstance(shape_el.tag, str) else ""
+    if local == "AlternateContent":
+        for branch in ("Choice", "Fallback"):
+            for inner in shape_el.xpath(f"./*[local-name()='{branch}']/*"):
+                cnv_list = inner.xpath(_TOP_CNVPR_XPATH)
+                if cnv_list:
+                    return cnv_list[0]
+        return None
+    cnv_list = shape_el.xpath(_TOP_CNVPR_XPATH)
+    return cnv_list[0] if cnv_list else None
+
+
 def _find_shape_element_on_slide(
     sp_tree: Any,
     *,
     shape_name: Optional[str] = None,
     graph_name: Optional[str] = None,
 ) -> Optional[Any]:
-    """Locate a direct child shape of ``sp_tree`` matching ``shape_name`` or ToriGraph alt_text."""
+    """Locate a direct child shape of ``sp_tree`` matching ``shape_name`` or ToriGraph alt_text.
+
+    An OLE frame that PowerPoint re-saved inside ``<mc:AlternateContent>`` is found too; the
+    ``AlternateContent`` element is returned so that replacing it removes both branches.
+    """
     target_alt = f"{TORIGRAPH_ALT_PREFIX}{graph_name}" if graph_name else None
     target_ole_name = f"{TORIGRAPH_SHAPE_PREFIX}{graph_name}" if graph_name else None
 
     for child in list(sp_tree):
+        if not isinstance(child.tag, str):
+            continue  # comments / processing instructions
         local = child.tag.rsplit("}", 1)[-1] if "}" in child.tag else child.tag
         if local in ("nvGrpSpPr", "grpSpPr"):
             continue
         # Only inspect top-level cNvPr of this shape (not nested preview <p:pic> inside <p:oleObj>)
-        cnv_list = child.xpath(
-            "./*[local-name()='nvSpPr' or local-name()='nvPicPr' or local-name()='nvGraphicFramePr' or local-name()='nvGrpSpPr' or local-name()='nvCxnSpPr']/*[local-name()='cNvPr']"
-        )
-        if not cnv_list:
+        cnv = _top_level_cnvpr(child)
+        if cnv is None:
             continue
-        cnv = cnv_list[0]
         nm = cnv.get("name", "")
         descr = cnv.get("descr", "")
         if shape_name is not None:
@@ -828,9 +855,19 @@ def _embed_shape_impl(
 
     insert_idx: Optional[int] = None
     old_rids: set[str] = set()
+    old_shape_id: Optional[int] = None
     if replace_element is not None and replace_element in sp_tree:
         insert_idx = list(sp_tree).index(replace_element)
         old_rids = _collect_referenced_rids(replace_element)
+        # The replacement keeps the shape id: animations (<p:spTgt spid=...>) and other
+        # references to the old shape would otherwise point at nothing, and PowerPoint
+        # then asks to repair the file.
+        top_cnv = _top_level_cnvpr(replace_element)
+        if top_cnv is not None:
+            try:
+                old_shape_id = int(top_cnv.get("id", ""))
+            except ValueError:
+                old_shape_id = None
         sp_tree.remove(replace_element)
         _drop_unreferenced_rels(slide.part, sp_tree, old_rids)
 
@@ -860,8 +897,13 @@ def _embed_shape_impl(
             max_id = max(max_id, int(cnv.get("id", "1")))
         except ValueError:
             pass
-    shape_id = max_id + 1
-    pic_id = max_id + 2
+    if old_shape_id is not None and old_shape_id > 0:
+        max_id = max(max_id, old_shape_id)
+        shape_id = old_shape_id
+        pic_id = max_id + 1
+    else:
+        shape_id = max_id + 1
+        pic_id = max_id + 2
 
     eff_name = shape_name or f"{TORIGRAPH_SHAPE_PREFIX}{graph_name}"
     alt_text = f"{TORIGRAPH_ALT_PREFIX}{graph_name}"
@@ -1002,10 +1044,42 @@ def _pick_blank_slide_layout(prs: Any) -> Any:
     return best
 
 
+P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+
+
+def _add_slide_to_last_section(prs: Any, slide: Any) -> None:
+    """List a new slide in the last section of a deck that uses sections (PowerPoint 2010+).
+
+    python-pptx only adds ``<p:sldId>``; a slide missing from ``<p14:sectionLst>`` is not
+    in any section.  ``PptxExport.cpp`` (insertSlideIds) does the same.
+    """
+    pres_el = prs.part._element
+    sections = pres_el.xpath(
+        "./*[local-name()='extLst']/*[local-name()='ext']/*[local-name()='sectionLst']"
+        f"[namespace-uri()='{P14_NS}']/*[local-name()='section']"
+    )
+    if not sections:
+        return
+    sld_id = str(slide.slide_id)
+    last = sections[-1]
+    lst = last.find(f"{{{P14_NS}}}sldIdLst")
+    if lst is None:
+        lst = last.makeelement(f"{{{P14_NS}}}sldIdLst", {})
+        ext_lst = last.find(f"{{{P14_NS}}}extLst")  # CT_Section: (sldIdLst?, extLst?)
+        if ext_lst is not None:
+            ext_lst.addprevious(lst)
+        else:
+            last.append(lst)
+    if not any(e.get("id") == sld_id for e in lst):
+        new_el = lst.makeelement(f"{{{P14_NS}}}sldId", {"id": sld_id})
+        lst.append(new_el)
+
+
 def _add_clean_blank_slide(prs: Any, title_text: Optional[str] = None) -> Any:
     """Append a blank slide (stripping inherited layout placeholders) and optional Arial slide title."""
     pptx, _, _, _ = _import_pptx()
     slide = prs.slides.add_slide(_pick_blank_slide_layout(prs))
+    _add_slide_to_last_section(prs, slide)
     sp_tree = slide.shapes._spTree
     for child in list(sp_tree):
         if child.xpath(".//*[local-name()='ph']"):
@@ -1859,12 +1933,15 @@ def export_graphs_to_pptx(
         prs = pptx.Presentation(os.fspath(out_path))
     else:
         prs = pptx.Presentation()
+        # Exact EMU of PowerPoint's "Widescreen" / "Standard (4:3)" sizes, the same as
+        # PptxExport.cpp (Inches(13.333) gave 12191695 EMU, which PowerPoint shows as a
+        # custom size).
         if widescreen:
-            prs.slide_width = pptx.util.Inches(13.333)
-            prs.slide_height = pptx.util.Inches(7.5)
+            prs.slide_width = pptx.util.Emu(12192000)
+            prs.slide_height = pptx.util.Emu(6858000)
         else:
-            prs.slide_width = pptx.util.Inches(10.0)
-            prs.slide_height = pptx.util.Inches(7.5)
+            prs.slide_width = pptx.util.Emu(9144000)
+            prs.slide_height = pptx.util.Emu(6858000)
 
     slide_w = int(prs.slide_width)
     slide_h = int(prs.slide_height)
@@ -2250,12 +2327,10 @@ def export_graphs_to_pptx(
                                 )
 
                         # Preserve existing cNvPr name if customized
-                        cnv_existing = existing_el.xpath(
-                            "./*[local-name()='nvGraphicFramePr' or local-name()='nvPicPr' or local-name()='nvSpPr']/*[local-name()='cNvPr']"
-                        )
+                        cnv_existing = _top_level_cnvpr(existing_el)
                         keep_name = (
-                            cnv_existing[0].get("name")
-                            if cnv_existing and cnv_existing[0].get("name")
+                            cnv_existing.get("name")
+                            if cnv_existing is not None and cnv_existing.get("name")
                             else None
                         )
                         pl = _place_built_item(

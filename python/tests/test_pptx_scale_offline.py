@@ -669,6 +669,145 @@ def test_pptx_preset_scale_does_not_enlarge_graph3d(emf_bytes, tmp_path):
     assert all(abs(p["effective_scale"] - 1.2) < 1e-3 for p in res_s["placements"])
 
 
+_P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+_MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
+_P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+
+
+def _resave_ole_frames_like_powerpoint(src, dst):
+    """Wrap every OLE frame in mc:AlternateContent (Choice with spid, Fallback with preview),
+    as PowerPoint 2010+ writes embedded objects when it saves the deck."""
+    import copy
+
+    import pptx
+    from lxml import etree
+
+    prs = pptx.Presentation(str(src))
+    for sl in prs.slides:
+        tree = sl.shapes._spTree
+        for gf in [c for c in tree if etree.QName(c).localname == "graphicFrame"]:
+            idx = list(tree).index(gf)
+            ac = etree.Element(f"{{{_MC_NS}}}AlternateContent", nsmap={"mc": _MC_NS})
+            choice = etree.SubElement(
+                ac, f"{{{_MC_NS}}}Choice", nsmap={"v": "urn:schemas-microsoft-com:vml"}
+            )
+            choice.set("Requires", "v")
+            fallback = etree.SubElement(ac, f"{{{_MC_NS}}}Fallback")
+            in_choice = copy.deepcopy(gf)
+            ole = in_choice.find(f".//{{{_P_NS}}}oleObj")
+            ole.set("spid", "_x0000_s1026")
+            ole.remove(ole.find(f"{{{_P_NS}}}pic"))
+            choice.append(in_choice)
+            fallback.append(copy.deepcopy(gf))
+            tree.remove(gf)
+            tree.insert(idx, ac)
+    prs.save(str(dst))
+
+
+def test_pptx_replace_finds_frames_resaved_by_powerpoint(emf_bytes, tmp_path):
+    """replace=True / replace=[(slide, name)] after the deck was saved in PowerPoint.
+
+    PowerPoint re-saves an OLE frame inside <mc:AlternateContent>; the update must replace
+    it in place instead of adding new slides (replace=True) or failing (named replace).
+    """
+    import pptx
+
+    base = tmp_path / "base.pptx"
+    export_graphs_to_pptx(FakeSession(emf_bytes), base, ["Graph1", "Graph2"], per_slide=2)
+    saved = tmp_path / "saved_in_powerpoint.pptx"
+    _resave_ole_frames_like_powerpoint(base, saved)
+
+    out = tmp_path / "updated.pptx"
+    res = export_graphs_to_pptx(
+        FakeSession(emf_bytes), out, ["Graph1", "Graph2"], deck=saved, replace=True
+    )
+    assert res["replaced_count"] == 2, res
+    assert res["slide_count"] == 1, "replace=True must not add slides"
+    tree = pptx.Presentation(str(out)).slides[0].shapes._spTree
+    frames = tree.xpath("./*[local-name()='graphicFrame' or local-name()='AlternateContent']")
+    assert len(frames) == 2 and all(f.tag == f"{{{_P_NS}}}graphicFrame" for f in frames)
+
+    out2 = tmp_path / "named.pptx"
+    res2 = export_graphs_to_pptx(
+        FakeSession(emf_bytes), out2, ["Graph1"], deck=saved,
+        replace=[(1, "ToriGraphOLE:Graph1")],
+    )
+    assert res2["replaced_count"] == 1 and res2["slide_count"] == 1
+
+
+def test_pptx_replace_keeps_shape_id_for_animations(emf_bytes, tmp_path):
+    """An animation (<p:spTgt spid=...>) on a replaced graph still points at a shape."""
+    import pptx
+    from lxml import etree
+
+    base = tmp_path / "base.pptx"
+    # two graphs: the animated one is not the shape with the highest id
+    export_graphs_to_pptx(FakeSession(emf_bytes), base, ["Graph1", "Graph2"], per_slide=2)
+    prs = pptx.Presentation(str(base))
+    sl = prs.slides[0]
+    spid = [s for s in sl.shapes if s.name == "ToriGraphOLE:Graph1"][0].shape_id
+    sl._element.append(etree.fromstring(
+        f'<p:timing xmlns:p="{_P_NS}"><p:tnLst><p:par><p:cTn id="1" dur="indefinite" '
+        'nodeType="tmRoot"><p:childTnLst><p:set><p:cBhvr><p:cTn id="2" dur="1"/><p:tgtEl>'
+        f'<p:spTgt spid="{spid}"/></p:tgtEl><p:attrNameLst><p:attrName>style.visibility'
+        '</p:attrName></p:attrNameLst></p:cBhvr><p:to><p:strVal val="visible"/></p:to></p:set>'
+        "</p:childTnLst></p:cTn></p:par></p:tnLst></p:timing>"
+    ))
+    animated = tmp_path / "animated.pptx"
+    prs.save(str(animated))
+
+    out = tmp_path / "updated.pptx"
+    res = export_graphs_to_pptx(FakeSession(emf_bytes), out, ["Graph1"], deck=animated, replace=True)
+    assert res["replaced_count"] == 1
+    root = pptx.Presentation(str(out)).slides[0]._element
+    ids = [int(c.get("id")) for c in root.iter(f"{{{_P_NS}}}cNvPr")]
+    assert len(ids) == len(set(ids)), f"duplicate shape ids {ids}"
+    targets = [int(t.get("spid")) for t in root.iter(f"{{{_P_NS}}}spTgt")]
+    assert targets == [spid] and spid in ids, f"animation target {targets} not in {ids}"
+
+
+def test_pptx_new_slides_join_last_section(emf_bytes, tmp_path):
+    """New slides of a deck with sections are listed in the last section (as PptxExport.cpp)."""
+    import pptx
+    from lxml import etree
+
+    base = tmp_path / "sections.pptx"
+    prs = pptx.Presentation()
+    first = prs.slides.add_slide(prs.slide_layouts[6])
+    ext_lst = etree.SubElement(prs.part._element, f"{{{_P_NS}}}extLst")
+    ext_lst.append(etree.fromstring(
+        f'<p:ext xmlns:p="{_P_NS}" uri="{{521415D9-36F7-43E2-AB2F-B90AF26B5E84}}">'
+        f'<p14:sectionLst xmlns:p14="{_P14_NS}">'
+        '<p14:section name="Intro" id="{11111111-2222-3333-4444-555555555555}">'
+        f'<p14:sldIdLst><p14:sldId id="{first.slide_id}"/></p14:sldIdLst></p14:section>'
+        '<p14:section name="Results" id="{11111111-2222-3333-4444-666666666666}"/>'
+        "</p14:sectionLst></p:ext>"
+    ))
+    prs.save(str(base))
+
+    out = tmp_path / "out.pptx"
+    export_graphs_to_pptx(FakeSession(emf_bytes), out, ["Graph1", "Graph2"], deck=base)
+    pres = pptx.Presentation(str(out))
+    main_ids = [s.slide_id for s in pres.slides]
+    sections = pres.part._element.findall(f".//{{{_P14_NS}}}section")
+    in_last = [int(e.get("id")) for e in sections[-1].iter(f"{{{_P14_NS}}}sldId")]
+    in_any = sorted(int(e.get("id")) for e in pres.part._element.iter(f"{{{_P14_NS}}}sldId"))
+    assert len(main_ids) == 3 and in_last == main_ids[1:], (main_ids, in_last)
+    assert in_any == sorted(main_ids)
+
+
+def test_pptx_new_deck_has_exact_powerpoint_slide_size(emf_bytes, tmp_path):
+    """16:9 = 12192000 x 6858000 EMU and 4:3 = 9144000 x 6858000 EMU, as PptxExport.cpp."""
+    import pptx
+
+    export_graphs_to_pptx(FakeSession(emf_bytes), tmp_path / "w.pptx", ["Graph1"])
+    export_graphs_to_pptx(FakeSession(emf_bytes), tmp_path / "s.pptx", ["Graph1"], widescreen=False)
+    w = pptx.Presentation(str(tmp_path / "w.pptx"))
+    s = pptx.Presentation(str(tmp_path / "s.pptx"))
+    assert (int(w.slide_width), int(w.slide_height)) == (12192000, 6858000)
+    assert (int(s.slide_width), int(s.slide_height)) == (9144000, 6858000)
+
+
 if __name__ == "__main__":
     test_export_graphs_to_pptx_scale_effective_pt_and_warnings(make_emf(8333, 8333))
     print("ALL OK")
