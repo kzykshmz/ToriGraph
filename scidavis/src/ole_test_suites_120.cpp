@@ -125,10 +125,38 @@ QString copyToText120(F copyAction)
     return QString();
 }
 
+//! Accepts ShortcutOverride on the worksheet view, so that the key press itself reaches the
+//! view (Table::eventFilter) instead of a menu shortcut of some other window.
+//! A key sent to a widget still goes through Qt's shortcut map first, and the map resolves
+//! window shortcuts against the focus window. In a full single-process run the harness window
+//! of the earlier suites is visible and focused, so its Edit actions (Ctrl+V / Ctrl+X / Delete)
+//! took the key and acted on that window's own active worksheet. In the app the worksheet's own
+//! window is the focused one and its shortcut reaches the same worksheet, so this is only a
+//! test precondition.
+struct NoForeignShortcut120 : QObject
+{
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        if (e->type() == QEvent::ShortcutOverride) {
+            e->accept();
+            return true;
+        }
+        return false;
+    }
+};
+
+void sendKey120(QWidget *target, Qt::Key key, Qt::KeyboardModifiers mods)
+{
+    NoForeignShortcut120 noShortcut;
+    target->installEventFilter(&noShortcut);
+    QKeyEvent ev(QEvent::KeyPress, key, mods);
+    QApplication::sendEvent(target, &ev);
+    target->removeEventFilter(&noShortcut);
+}
+
 void sendCtrlKey120(QWidget *target, Qt::Key key)
 {
-    QKeyEvent ev(QEvent::KeyPress, key, Qt::ControlModifier);
-    QApplication::sendEvent(target, &ev);
+    sendKey120(target, key, Qt::ControlModifier);
 }
 
 bool near120(double a, double b)
@@ -365,8 +393,7 @@ int runSuite120WorksheetClipboardAndKeys(ApplicationWindow * /*mw*/)
             // Delete clears the selection; one Undo restores
             t->deselectAll();
             t->setCellsSelected(0, 1, 1, 1, true);
-            QKeyEvent del(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
-            QApplication::sendEvent(view, &del);
+            sendKey120(view, Qt::Key_Delete, Qt::NoModifier);
             CHECK120(t->column(1)->isInvalid(0) && t->column(1)->isInvalid(1), "120e: Delete");
             us->undo();
             CHECK120(near120(t->cell(0, 1), 10.0) && near120(t->cell(1, 1), 20.0),
