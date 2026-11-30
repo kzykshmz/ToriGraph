@@ -536,7 +536,7 @@ int runSuite116OleServerPersistenceRegressions(ApplicationWindow * /*mw*/)
                      "116f: zero extent in meta produced an empty extent");
         }
 
-        // Absurd pixel size in the meta stream: the on-demand DIB is capped at 2400 px instead of
+        // Absurd pixel size in the meta stream: the on-demand DIB keeps a sane size instead of
         // overflowing int (2 * INT_MAX) into a 100 px picture.
         ComPtr<IStorage> huge = newMemStorage116();
         if (huge) {
@@ -560,7 +560,11 @@ int runSuite116OleServerPersistenceRegressions(ApplicationWindow * /*mw*/)
                     BITMAPINFOHEADER bih{};
                     std::memcpy(&bih, GlobalLock(med.hGlobal), sizeof(bih));
                     GlobalUnlock(med.hGlobal);
-                    CHECK116(bih.biWidth == 2400 && std::abs(bih.biHeight) == 2400,
+                    // The DIB follows the physical size of the EMF frame (Suite 117d), so a
+                    // huge pixel size must neither shrink it to a sliver nor blow it up.
+                    const int dibW = bih.biWidth;
+                    const int dibH = std::abs(bih.biHeight);
+                    CHECK116(dibW >= 200 && dibH >= 200 && std::max(dibW, dibH) <= 2400,
                              "116f: synthesized DIB is " << bih.biWidth << "x" << bih.biHeight
                                                          << " for a huge meta pixel size");
                     ReleaseStgMedium(&med);
