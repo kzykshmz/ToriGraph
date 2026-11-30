@@ -428,8 +428,11 @@ QByteArray synthesizeDibFromEmf(const QByteArray &emfBytes, QSize fallbackPx)
     HENHMETAFILE hemf = SciDAVisEmf::createHemfFromBytes(emfBytes);
     if (!hemf)
         return {};
-    const int w = std::clamp(fallbackPx.width() > 0 ? fallbackPx.width() * 2 : 1000, 100, 2400);
-    const int h = std::clamp(fallbackPx.height() > 0 ? fallbackPx.height() * 2 : 1000, 100, 2400);
+    // 64-bit: the pixel size comes from the meta stream of the storage and may be huge.
+    const int w = static_cast<int>(std::clamp<qint64>(
+            fallbackPx.width() > 0 ? qint64(fallbackPx.width()) * 2 : 1000, 100, 2400));
+    const int h = static_cast<int>(std::clamp<qint64>(
+            fallbackPx.height() > 0 ? qint64(fallbackPx.height()) * 2 : 1000, 100, 2400));
     BITMAPINFO bmi{};
     bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     bmi.bmiHeader.biWidth = w;
@@ -741,7 +744,10 @@ void ensureRenderedPayload(OleGraphPayload *payload)
         payload->emfBytes = rg.emfBytes;
         payload->dibBytes = rg.dibBytes;
         payload->pixelSize = rg.pixelSize;
-        payload->extentHm = rg.extentHm;
+        // Keep the size of the object on the slide; only an object without one takes the size
+        // of the placeholder picture.
+        if (payload->extentHm.cx <= 0 || payload->extentHm.cy <= 0)
+            payload->extentHm = rg.extentHm;
     }
 }
 
@@ -1270,6 +1276,8 @@ public:
 
     HRESULT STDMETHODCALLTYPE GetClientSite(IOleClientSite **site) override
     {
+        if (!site)
+            return E_POINTER;
         return m_site.CopyTo(site);
     }
 
@@ -2313,7 +2321,14 @@ HRESULT savePayloadToStorage(IStorage *stg, const OleGraphPayload &payload)
         hr = writeStreamBytes(stg, L"SciDAVisEmf", payload.emfBytes);
         if (FAILED(hr))
             return hr;
+    } else {
+        // Never leave the picture of an earlier save next to the new project.
+        stg->DestroyElement(L"SciDAVisEmf");
     }
+    // Versions before 80b52e8c also stored an uncompressed "SciDAVisDib" stream. Saving into such
+    // a storage again must not keep it: it shows the graph as it was before this save (the DIB
+    // is synthesized from the EMF on demand). A failure only leaves the unused stream behind.
+    stg->DestroyElement(L"SciDAVisDib");
     return S_OK;
 }
 
@@ -2327,6 +2342,8 @@ HRESULT loadPayloadFromStorage(IStorage *stg, OleGraphPayload *outPayload)
     if (FAILED(hr))
         return STG_E_INVALIDHEADER;
 
+    // No extent until the meta stream supplies a valid one (see the fallbacks below).
+    p.extentHm = SIZEL{ 0, 0 };
     QByteArray metaBytes;
     if (SUCCEEDED(readStreamBytes(stg, L"SciDAVisMeta", &metaBytes)) && !metaBytes.isEmpty()) {
         QJsonDocument doc = QJsonDocument::fromJson(metaBytes);
@@ -2334,8 +2351,8 @@ HRESULT loadPayloadFromStorage(IStorage *stg, OleGraphPayload *outPayload)
             QJsonObject obj = doc.object();
             p.targetWindow = obj.value(QStringLiteral("targetWindow")).toString();
             p.targetLayer = obj.value(QStringLiteral("targetLayer")).toInt(0);
-            LONG wHm = static_cast<LONG>(obj.value(QStringLiteral("widthHm")).toInt(15000));
-            LONG hHm = static_cast<LONG>(obj.value(QStringLiteral("heightHm")).toInt(11250));
+            LONG wHm = static_cast<LONG>(obj.value(QStringLiteral("widthHm")).toInt(0));
+            LONG hHm = static_cast<LONG>(obj.value(QStringLiteral("heightHm")).toInt(0));
             if (wHm > 0 && hHm > 0 && wHm <= 1000000 && hHm <= 1000000)
                 p.extentHm = SIZEL{ wHm, hHm };
             int wPx = obj.value(QStringLiteral("widthPx")).toInt(500);
@@ -2346,11 +2363,25 @@ HRESULT loadPayloadFromStorage(IStorage *stg, OleGraphPayload *outPayload)
     }
 
     readStreamBytes(stg, L"SciDAVisEmf", &p.emfBytes);
-    readStreamBytes(stg, L"SciDAVisDib", &p.dibBytes);
+    if (!p.emfBytes.isEmpty()) {
+        // A damaged or truncated picture stream is drawn again from the project below instead
+        // of making Draw / GetData fail for as long as the object exists.
+        if (HENHMETAFILE hemf = SciDAVisEmf::createHemfFromBytes(p.emfBytes))
+            DeleteEnhMetaFile(hemf);
+        else
+            p.emfBytes.clear();
+    }
+    // The "SciDAVisDib" stream of older versions is not read: 80b52e8c and later updated
+    // the EMF without removing it, so it can show an earlier state of the graph. CF_DIB is
+    // synthesized from the EMF instead.
 
+    if (!p.emfBytes.isEmpty() && (p.extentHm.cx <= 0 || p.extentHm.cy <= 0))
+        p.extentHm = naturalPayloadExtentHm(p); // meta stream missing or unreadable
     if (p.emfBytes.isEmpty()) {
         ensureRenderedPayload(&p);
     }
+    if (p.extentHm.cx <= 0 || p.extentHm.cy <= 0)
+        p.extentHm = SIZEL{ 15000, 11250 };
     *outPayload = std::move(p);
     return S_OK;
 }
