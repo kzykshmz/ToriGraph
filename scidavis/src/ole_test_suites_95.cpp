@@ -412,19 +412,25 @@ int runSuite95FitDataDriven(ApplicationWindow *mw)
         for (const QString &base : { QStringLiteral("none"), QStringLiteral("linear") }) {
             const QJsonObject r = analyze(base, QJsonObject{ { "peak_count", 4 } });
             const std::vector<double> c = peakCenters(r);
-            CHECK_COND(c.size() == 4, "95d: peak_count=4 (" << base.toStdString() << ") returned "
-                                                            << c.size() << " peaks");
+            // A surplus peak whose amplitude the non-negative refit drives to zero is dropped
+            // (it used to survive as a +A / -A pair reported with abs()), so 3 peaks are fine.
+            CHECK_COND(c.size() == 3 || c.size() == 4, "95d: peak_count=4 ("
+                                                               << base.toStdString() << ") returned "
+                                                               << c.size() << " peaks");
             for (double v : c) {
                 CHECK_COND(std::isfinite(v) && v >= 20.0 && v <= 40.0,
                            "95d: peak_count=4 (" << base.toStdString() << ") centre " << v
                                                  << " is outside the data range [20, 40]");
             }
             // The surplus peak may split one of the real ones; the fit itself must stay good.
-            CHECK_COND(r.value("r2").toDouble() > 0.99 && hasCenterNear(c, 26.2, 0.05)
-                               && hasCenterNear(c, 33.0, 0.05),
-                       "95d: peak_count=4 (" << base.toStdString() << "): centres " << c[0]
-                                             << ", " << c[1] << ", " << c[2] << ", " << c[3]
-                                             << " r2=" << r.value("r2").toDouble());
+            QString centres;
+            for (double v : c)
+                centres += QString::number(v) + QStringLiteral(" ");
+            CHECK_COND(r.value("r2").toDouble() > 0.99 && hasCenterNear(c, 25.0, 0.5)
+                               && hasCenterNear(c, 26.2, 0.05) && hasCenterNear(c, 33.0, 0.05),
+                       "95d: peak_count=4 (" << base.toStdString() << "): centres "
+                                             << centres.toStdString()
+                                             << "r2=" << r.value("r2").toDouble());
         }
     }
 
