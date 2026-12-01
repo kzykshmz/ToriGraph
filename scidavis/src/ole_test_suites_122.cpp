@@ -387,11 +387,27 @@ MultiLayer *makeGraph122(ApplicationWindow *w, const QString &name, Variant122 v
     return ml;
 }
 
+//! What the screen shows of the layer: new layers are transparent (the page colour shows
+//! through), so the plot is grabbed through its page widget, not on its own (a lone grab of a
+//! transparent widget turns to black in RGB32).
 QImage screenImage122(Graph *g)
 {
     g->replot();
     QApplication::processEvents();
-    return g->plotWidget()->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    Plot *plot = g->plotWidget();
+    QWidget *page = g->parentWidget();
+    if (!page)
+        return plot->grab().toImage().convertToFormat(QImage::Format_RGB32);
+    const QRect r(plot->mapTo(page, QPoint(0, 0)), plot->size());
+    QImage img = page->grab(r).toImage().convertToFormat(QImage::Format_ARGB32);
+    img.setDevicePixelRatio(1.0);
+    // Anything still not opaque is shown over the window background (white page).
+    QImage out(img.size(), QImage::Format_RGB32);
+    out.fill(Qt::white);
+    QPainter p(&out);
+    p.drawImage(0, 0, img);
+    p.end();
+    return out;
 }
 
 //! The page as the PNG export writes it (96 dpi, opaque).
