@@ -1340,6 +1340,8 @@ public:
     bool confirmCloseFolder, confirmCloseNotes;
     bool canvasFrameOn, titleOn, autoSave, drawBackbones, allAxesOn, autoscale2DPlots,
             antialiasing2DPlots;
+    //! Default of Graph::setDataInFront for new 2D layers (settings key "/DataInFront").
+    bool dataInFront2DPlots = true;
     int majTicksStyle, minTicksStyle, legendFrameStyle, autoSaveTime, axesLineWidth,
             canvasFrameWidth;
     QColor legendBackground, legendTextColor, defaultArrowColor;

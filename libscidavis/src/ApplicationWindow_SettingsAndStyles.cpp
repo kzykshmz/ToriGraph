@@ -2582,6 +2582,7 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     autoScaleFonts = migrateToriGraphStyle ? false : settings.value("/AutoScaleFonts", false).toBool();
     autoResizeLayers = migrateToriGraphStyle ? true : settings.value("/AutoResizeLayers", true).toBool();
     antialiasing2DPlots = migrateToriGraphStyle ? true : settings.value("/Antialiasing", true).toBool();
+    dataInFront2DPlots = settings.value("/DataInFront", true).toBool();
     d_scale_plots_on_print = settings.value("/ScaleLayersOnPrint", false).toBool();
     d_print_cropmarks = settings.value("/PrintCropmarks", false).toBool();
 
@@ -2984,6 +2985,7 @@ void ApplicationWindow::saveSettings()
     settings.setValue("/AutoScaleFonts", autoScaleFonts);
     settings.setValue("/AutoResizeLayers", autoResizeLayers);
     settings.setValue("/Antialiasing", antialiasing2DPlots);
+    settings.setValue("/DataInFront", dataInFront2DPlots);
     settings.setValue("/ScaleLayersOnPrint", d_scale_plots_on_print);
     settings.setValue("/PrintCropmarks", d_print_cropmarks);
 
@@ -3974,6 +3976,7 @@ struct CopiedLayerFormatSpec
     QColor canvasBackground = QColor(Qt::white);
     QColor backgroundColor = QColor(Qt::white);
     bool antialiasing = true;
+    bool dataInFront = true;
 
     bool hasGrid = false;
     bool gridXEnabled = false;
@@ -4097,6 +4100,7 @@ static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
     spec.canvasBackground = g->plotWidget()->canvasBackground();
     spec.backgroundColor = g->plotWidget()->paletteBackgroundColor();
     spec.antialiasing = g->antialiasing();
+    spec.dataInFront = g->dataInFront();
 
     if (Grid *gr = g->grid()) {
         spec.hasGrid = true;
@@ -4269,6 +4273,7 @@ static void applyLayerFormatNonDestructive(
         if (!linkedOverlay || dstG->plotWidget()->paletteBackgroundColor().alpha() > 0)
             dstG->setBackgroundColor(spec.backgroundColor);
         dstG->setAntialiasing(spec.antialiasing, false);
+        dstG->setDataInFront(spec.dataInFront, false);
 
         if (!isPoleFig && !linkedOverlay && spec.hasGrid && dstG->grid()) {
             Grid *gr = dstG->grid();

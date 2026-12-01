@@ -942,6 +942,11 @@ public slots:
     bool antialiasing() { return d_antialiasing; };
     //! Enables/Disables antialiasing of plot items.
     void setAntialiasing(bool on = true, bool update = true);
+    //! データ点を軸より手前に表示: 枠線・軸線・内向き目盛りに重なるシンボルを、欠けずに
+    //! それらの上に描く (Plot::setDataInFront)。新規レイヤーは既定でオン、保存値のない古い
+    //! プロジェクトはオフ (従来の描き方) で開く。保存キーは <ToriDataInFront val="0|1"/>。
+    void setDataInFront(bool on, bool update = true);
+    bool dataInFront() const;
 
     void deselect();
     void print(QPainter *, const QRect &rect,

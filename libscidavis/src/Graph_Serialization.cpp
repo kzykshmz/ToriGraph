@@ -1039,6 +1039,7 @@ QString Graph::saveToString(bool saveAsTemplate)
         }
 
         s += QString("<ToriAutoscaleFonts val=\"%1\"/>\n").arg(autoScaleFonts ? 1 : 0);
+        s += QString("<ToriDataInFront val=\"%1\"/>\n").arg(dataInFront() ? 1 : 0);
 
         const QString unitFmtStr = (d_axis_unit_format == Column::UnitFormat::ISIJSlash)
                 ? QStringLiteral("ISIJSlash")
@@ -1433,6 +1434,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     d_plot->setMargin(plot->margin());
 
     setAntialiasing(g->antialiasing());
+    setDataInFront(g->dataInFront(), false);
     autoScaleFonts = g->autoscaleFonts();
 
     setBackgroundColor(plot->paletteBackgroundColor());
@@ -2704,6 +2706,11 @@ bool Graph::restorePhase5Tag(const QString &line)
 
     if (s.startsWith("<ToriAutoscaleFonts")) {
         autoScaleFonts = (attrs.value("val", "0").toInt() != 0);
+        return true;
+    }
+
+    if (s.startsWith("<ToriDataInFront")) {
+        setDataInFront(attrs.value("val", "0").toInt() != 0, false);
         return true;
     }
 

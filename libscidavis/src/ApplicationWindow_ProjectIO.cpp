@@ -3673,6 +3673,9 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                 // overwrite these two colours below.
                 ag->setBackgroundColor(QColor(Qt::white));
                 ag->setCanvasBackground(QColor(Qt::white));
+                // A layer saved before "data points in front of the axes" existed has no
+                // <ToriDataInFront> tag: keep drawing it as it was saved (frame over the data).
+                ag->setDataInFront(false, false);
             }
             continue;
         }

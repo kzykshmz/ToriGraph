@@ -79,6 +79,34 @@ public:
     using QwtPlotCurve::draw;
     void draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
               const QRect &canvasRect) const override;
+    //! In an EdgeSymbolPass::OnlyEdge pass only the symbols are drawn (no line, fill or mask
+    //! marks); otherwise as QwtPlotCurve::draw.
+    void draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
+              int to) const override;
+
+    //! データ点を軸より手前に描く (Graph::dataInFront) ための 2 段描き。
+    //! Plot::drawItems はまず SkipEdge で全項目を描き (枠線・内向き目盛りの帯に掛かる
+    //! シンボルは描かない)、枠と目盛りを描いてから OnlyEdge でその帯のシンボルだけを描く。
+    //! 帯は「内側の矩形 (枠線と内向き目盛りが届かない範囲)」からはみ出すかどうかで決めるので、
+    //! 各シンボルはどちらか一方の段で 1 回だけ描かれる (半透明でも濃くならない)。
+    enum class EdgeSymbolPass { Off, SkipEdge, OnlyEdge };
+    struct EdgeSymbolPassScope
+    {
+        //!  keepPainterClip: symbols do not widen the painter's clip beyond the canvas
+        //! (the screen overlay clips to the area outside the canvas widget).
+        EdgeSymbolPassScope(EdgeSymbolPass pass, const QRectF &innerRect,
+                            bool keepPainterClip = false);
+        ~EdgeSymbolPassScope();
+        EdgeSymbolPassScope(const EdgeSymbolPassScope &) = delete;
+        EdgeSymbolPassScope &operator=(const EdgeSymbolPassScope &) = delete;
+        EdgeSymbolPass prevPass;
+        QRectF prevInner;
+        bool prevKeepClip;
+    };
+    static EdgeSymbolPass edgeSymbolPass();
+    //! Plain line / symbol curves (also function curves) take part in the edge pass; bars,
+    //! histograms, box, pie, vector and error bar curves keep their usual drawing.
+    bool takesPartInEdgeSymbolPass() const;
 
     QwtDoubleRect boundingRect() const override;
 
@@ -129,6 +157,25 @@ protected:
                    int from, int to) const override;
     void drawSymbols(QPainter *p, const QwtSymbol &symbol, const QwtScaleMap &xMap,
                      const QwtScaleMap &yMap, int from, int to) const override;
+
+    //! Edge pass filter for one drawSymbols() call (see EdgeSymbolPass).
+    struct EdgeSymbolFilter
+    {
+        int mode = 0; //!< 0 = draw all, 1 = skip edge symbols, 2 = only edge symbols
+        QRectF inner;
+        double pad = 0.0; //!< half the symbol outline width
+        bool accept(double cx, double cy, double w, double h) const
+        {
+            if (mode == 0)
+                return true;
+            const double hw = 0.5 * w + pad;
+            const double hh = 0.5 * h + pad;
+            const bool edge = !(cx - hw >= inner.left() && cx + hw <= inner.right()
+                                && cy - hh >= inner.top() && cy + hh <= inner.bottom());
+            return (mode == 1) ? !edge : edge;
+        }
+    };
+    EdgeSymbolFilter edgeSymbolFilter(double symbolPenWidth) const;
 
     int d_type;
     double d_stack_dx;

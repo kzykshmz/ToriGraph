@@ -31,6 +31,11 @@
 #include "Plot.h"
 #include "ScaleDraw.h"
 #include "Spectrogram.h"
+#include "BoxCurve.h"
+#include "QwtBarCurve.h"
+#include "QwtErrorPlotCurve.h"
+#include "QwtPieCurve.h"
+#include "VectorCurve.h"
 #include <limits>
 #include "core/column/Column.h"
 #include "core/datatypes/DateTime2StringFilter.h"
@@ -787,6 +792,10 @@ void DataCurve::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleM
         }
     }
 
+    // The mask marks belong to the first pass; the edge pass only adds symbols.
+    if (edgeSymbolPass() == EdgeSymbolPass::OnlyEdge)
+        return;
+
     painter->save();
     painter->setRenderHint(QPainter::Antialiasing, true);
     const double sc = renderPenScale();
@@ -1528,6 +1537,88 @@ void PlotCurve::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleM
     d_canvas_rect = prev;
 }
 
+namespace {
+PlotCurve::EdgeSymbolPass s_edgeSymbolPass = PlotCurve::EdgeSymbolPass::Off;
+QRectF s_edgeSymbolInner;
+bool s_edgeKeepPainterClip = false;
+} // namespace
+
+PlotCurve::EdgeSymbolPassScope::EdgeSymbolPassScope(EdgeSymbolPass pass, const QRectF &innerRect,
+                                                    bool keepPainterClip)
+    : prevPass(s_edgeSymbolPass), prevInner(s_edgeSymbolInner), prevKeepClip(s_edgeKeepPainterClip)
+{
+    s_edgeSymbolPass = pass;
+    s_edgeSymbolInner = innerRect;
+    s_edgeKeepPainterClip = keepPainterClip;
+}
+
+PlotCurve::EdgeSymbolPassScope::~EdgeSymbolPassScope()
+{
+    s_edgeSymbolPass = prevPass;
+    s_edgeSymbolInner = prevInner;
+    s_edgeKeepPainterClip = prevKeepClip;
+}
+
+PlotCurve::EdgeSymbolPass PlotCurve::edgeSymbolPass()
+{
+    return s_edgeSymbolPass;
+}
+
+bool PlotCurve::takesPartInEdgeSymbolPass() const
+{
+    if (dynamic_cast<const QwtBarCurve *>(this) || dynamic_cast<const QwtErrorPlotCurve *>(this)
+        || dynamic_cast<const BoxCurve *>(this) || dynamic_cast<const QwtPieCurve *>(this)
+        || dynamic_cast<const VectorCurve *>(this))
+        return false;
+    switch (d_type) {
+    case Graph::VerticalBars:
+    case Graph::HorizontalBars:
+    case Graph::Histogram:
+    case Graph::Box:
+    case Graph::Pie:
+    case Graph::VectXYXY:
+    case Graph::VectXYAM:
+    case Graph::ErrorBars:
+        return false;
+    default:
+        return true;
+    }
+}
+
+PlotCurve::EdgeSymbolFilter PlotCurve::edgeSymbolFilter(double symbolPenWidth) const
+{
+    EdgeSymbolFilter f;
+    // An empty inner rectangle (tiny canvas) makes every symbol an edge symbol.
+    if (s_edgeSymbolPass == EdgeSymbolPass::Off || !takesPartInEdgeSymbolPass())
+        return f;
+    f.mode = (s_edgeSymbolPass == EdgeSymbolPass::SkipEdge) ? 1 : 2;
+    f.inner = s_edgeSymbolInner;
+    f.pad = 0.5 * qMax(1.0, symbolPenWidth);
+    return f;
+}
+
+void PlotCurve::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
+                     int to) const
+{
+    if (s_edgeSymbolPass != EdgeSymbolPass::OnlyEdge) {
+        QwtPlotCurve::draw(painter, xMap, yMap, from, to);
+        return;
+    }
+    // Edge pass: the line, fill and mask marks were drawn in the first pass; only the symbols
+    // lying on the frame / axis lines are drawn again here (see EdgeSymbolPass).
+    const int n = dataSize();
+    if (!painter || n <= 0 || symbol().style() == QwtSymbol::NoSymbol
+        || !takesPartInEdgeSymbolPass())
+        return;
+    from = qMax(0, from);
+    to = (to < 0) ? (n - 1) : qMin(to, n - 1);
+    if (from > to)
+        return;
+    painter->save();
+    drawSymbols(painter, symbol(), xMap, yMap, from, to);
+    painter->restore();
+}
+
 void PlotCurve::drawCurve(QPainter *painter, int style, const QwtScaleMap &xMap,
                           const QwtScaleMap &yMap, int from, int to) const
 {
@@ -2092,6 +2183,7 @@ void PlotCurve::drawSymbols(QPainter *painter, const QwtSymbol &sym, const QwtSc
     painter->setBrush(sym.brush());
     QPen symPen = scaleFractionalPenForLayout(sym.pen(), dispScale);
     painter->setPen(symPen);
+    const EdgeSymbolFilter edgeFilter = edgeSymbolFilter(symPen.widthF());
 
     const QSize layoutSz = QwtPainter::metricsMap().screenToLayout(sym.size());
     const double w = (dispScale != 1.0) ? (double(sym.size().width()) * dispScale)
@@ -2109,7 +2201,7 @@ void PlotCurve::drawSymbols(QPainter *painter, const QwtSymbol &sym, const QwtSc
             ? QRectF(QPointF(d_canvas_rect.left() - 1.5, d_canvas_rect.top() - 1.5),
                      QPointF(d_canvas_rect.right() + 0.5, d_canvas_rect.bottom() + 0.5))
             : QRectF();
-    const bool expandClip = hasCanvasBounds && painter->hasClipping();
+    const bool expandClip = hasCanvasBounds && painter->hasClipping() && !s_edgeKeepPainterClip;
     if (expandClip) {
         painter->save();
         const double symPenW = qMax(1.0, painter->pen().widthF());
@@ -2154,7 +2246,8 @@ void PlotCurve::drawSymbols(QPainter *painter, const QwtSymbol &sym, const QwtSc
             const int step = d_symbol_skip;
             for (int k = 0; k < totalValid; ++k) {
                 if (k == 0 || k == totalValid - 1 || (k % step) == 0) {
-                    if (validPts[k].inBox)
+                    if (validPts[k].inBox
+                        && edgeFilter.accept(validPts[k].cx, validPts[k].cy, w, h))
                         drawSymbolShapeF(painter, sym.style(), validPts[k].cx, validPts[k].cy, w, h);
                 }
             }
@@ -2175,8 +2268,9 @@ void PlotCurve::drawSymbols(QPainter *painter, const QwtSymbol &sym, const QwtSc
             for (int k = 0; k < totalValid; ++k) {
                 if (!validPts[k].inBox)
                     continue;
-                if (effSkip <= 1 || visOrd == 0 || visOrd == visCount - 1
-                    || (visOrd % effSkip) == 0) {
+                if ((effSkip <= 1 || visOrd == 0 || visOrd == visCount - 1
+                     || (visOrd % effSkip) == 0)
+                    && edgeFilter.accept(validPts[k].cx, validPts[k].cy, w, h)) {
                     drawSymbolShapeF(painter, sym.style(), validPts[k].cx, validPts[k].cy, w, h);
                 }
                 ++visOrd;
@@ -2237,7 +2331,8 @@ void PlotCurve::drawSymbols(QPainter *painter, const QwtSymbol &sym, const QwtSc
                     continue;
             }
         }
-        drawSymbolShapeF(painter, sym.style(), cx, cy, w, h);
+        if (edgeFilter.accept(cx, cy, w, h))
+            drawSymbolShapeF(painter, sym.style(), cx, cy, w, h);
         lastDrawn = QPointF(cx, cy);
     }
 
@@ -2374,6 +2469,7 @@ void DataCurve::drawSymbols(QPainter *painter, const QwtSymbol &sym, const QwtSc
     if (testRenderHint(QwtPlotItem::RenderAntialiased))
         painter->setRenderHint(QPainter::Antialiasing, true);
     QPen basePen = scaleFractionalPenForLayout(sym.pen(), dispScale);
+    const EdgeSymbolFilter edgeFilter = edgeSymbolFilter(basePen.widthF());
     const bool whiteHollow = Graph::isSymbolWhiteHollow(sym);
     const bool noFill = (sym.brush().style() == Qt::NoBrush);
     const QSize layoutSz = QwtPainter::metricsMap().screenToLayout(sym.size());
@@ -2415,6 +2511,8 @@ void DataCurve::drawSymbols(QPainter *painter, const QwtSymbol &sym, const QwtSc
                 w = h = qMax(1.0, px * pxToLayout);
             }
         }
+        if (!edgeFilter.accept(cx, cy, w, h))
+            continue;
         QPen pen = basePen;
         if (whiteHollow) {
             pen.setColor(fill);

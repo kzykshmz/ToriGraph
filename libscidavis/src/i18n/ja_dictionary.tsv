@@ -1893,6 +1893,8 @@ Draw Line	直線の描画
 Draw Significance Brackets on Active Graph	アクティブグラフに有意差ブラケットを描画
 Draw arrow	矢印を描画
 Draw backbones	軸線 (バックボーン) を描画
+Draw data points in front of a&xes	データ点を軸より手前に描画(&X)
+Draw data points in front of axes	データ点を軸より手前に描画
 Draw line	直線を描画
 Drop Columns onto Graph	列をグラフへドロップ追加
 Drop Error Bars	エラーバーをドロップ追加
@@ -3132,6 +3134,7 @@ New Table (Workbook)	新規ワークシート (ワークブック)
 New Window	新規ウィンドウ
 New curve	新規曲線
 New curves style	新規曲線のスタイル
+New layers draw symbols lying on the frame or axis lines on top of them, without cutting them off	新しいレイヤーでは、枠線や軸線の上にあるシンボルを欠けずにそれらより手前に描きます
 New matrix	新規行列
 New table	新規ワークシート
 New theme name	新しいテーマ名
@@ -4477,6 +4480,7 @@ Symbol Opacity (%):	シンボルの不透明度 (%):
 Symbol Size	シンボルサイズ
 Symbol Size:	シンボルサイズ:
 Symbol size	シンボルサイズ
+Symbols lying on the frame or axis lines are drawn on top of them, without being cut off	枠線や軸線の上にあるシンボルを、欠けずにそれらより手前に描きます
 Sync Across All Layers	全レイヤー間で同期
 T&itle	タイトル(&I)
 T&wo-Way ANOVA && Interaction Plot...	二元配置分散分析・交互作用プロット(&W)...

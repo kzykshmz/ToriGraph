@@ -266,6 +266,9 @@ Graph::Graph(QWidget *parent, QString name, Qt::WindowFlags f) : QWidget(parent,
     }
 
     d_plot = new Plot(this);
+    // New layers draw the data points in front of the frame / axis lines. A project saved
+    // without the setting opens with it off (ApplicationWindow::openGraph), as drawn before.
+    d_plot->setDataInFront(true);
     {
         QFont initTitleFnt("Arial", 18, QFont::Normal, false);
         initTitleFnt.setHintingPreference(QFont::PreferNoHinting);
@@ -1485,6 +1488,20 @@ void Graph::setAntialiasing(bool on, bool update)
 
     if (update)
         d_plot->replot();
+}
+
+void Graph::setDataInFront(bool on, bool update)
+{
+    if (!d_plot || d_plot->dataInFront() == on)
+        return;
+    d_plot->setDataInFront(on);
+    if (update)
+        d_plot->replot();
+}
+
+bool Graph::dataInFront() const
+{
+    return d_plot && d_plot->dataInFront();
 }
 
 bool Graph::focusNextPrevChild(bool next)

@@ -2245,6 +2245,7 @@ void ApplicationWindow::setPreferences(Graph *g)
     g->setAutoscaleFonts(autoScaleFonts);
     g->setIgnoreResizeEvents(!autoResizeLayers);
     g->setAntialiasing(antialiasing2DPlots);
+    g->setDataInFront(dataInFront2DPlots);
 
     if (d_restored_graph_settings.valid && !g->isPiePlot() && !g->isTernaryPlot()
         && !g->isPolarPlot()) {

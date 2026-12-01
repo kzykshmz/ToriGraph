@@ -802,9 +802,15 @@ void PlotDialog::initLayerPage()
     boxAntialiasing = new QCheckBox(tr("Antialiasing"));
     box4Layout->addWidget(boxAntialiasing, 1, 0, 1, 2);
 
+    boxDataInFront = new QCheckBox(tr("Draw data points in front of axes"));
+    boxDataInFront->setObjectName(QStringLiteral("boxDataInFront"));
+    boxDataInFront->setToolTip(tr("Symbols lying on the frame or axis lines are drawn on top "
+                                  "of them, without being cut off"));
+    box4Layout->addWidget(boxDataInFront, 2, 0, 1, 2);
+
     boxAll = new QCheckBox(tr("Apply to all layers"));
-    box4Layout->addWidget(boxAll, 2, 0, 1, 2);
-    box4Layout->setRowStretch(3, 1);
+    box4Layout->addWidget(boxAll, 3, 0, 1, 2);
+    box4Layout->setRowStretch(4, 1);
 
     QGroupBox *boxGeom = new QGroupBox(tr("Geometry"));
     QGridLayout *geomLayout = new QGridLayout(boxGeom);
@@ -888,6 +894,7 @@ void PlotDialog::initLayerPage()
     connect(boxCanvasTransparency, SIGNAL(valueChanged(int)), this,
             SLOT(updateCanvasTransparency(int)));
     connect(boxAntialiasing, SIGNAL(toggled(bool)), this, SLOT(updateAntialiasing(bool)));
+    connect(boxDataInFront, SIGNAL(toggled(bool)), this, SLOT(updateAntialiasing(bool)));
     connect(boxMargin, SIGNAL(valueChanged(int)), this, SLOT(changeMargin(int)));
     connect(boxBorderColor, SIGNAL(changed(QColor)), this, SLOT(pickBorderColor(QColor)));
     connect(boxBackgroundColor, SIGNAL(changed(QColor)), this, SLOT(pickBackgroundColor(QColor)));
@@ -2331,6 +2338,7 @@ void PlotDialog::setActiveLayer(LayerItem *item)
     boxCanvasColor->setColor(c);
 
     boxAntialiasing->setChecked(g->antialiasing());
+    boxDataInFront->setChecked(g->dataInFront());
 
     QRect geom = g->geometry();
     boxLayerX->setValue(geom.x());
@@ -2970,6 +2978,7 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
             g->setCanvasBackground(c);
 
             g->setAntialiasing(boxAntialiasing->isChecked());
+            g->setDataInFront(boxDataInFront->isChecked(), false);
             if (presetVal >= 0)
                 g->applyFramePreset(static_cast<Graph::FramePreset>(presetVal));
             g->replot();

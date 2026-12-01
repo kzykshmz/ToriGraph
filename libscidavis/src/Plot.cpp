@@ -244,6 +244,47 @@ protected:
 private:
     Plot *d_plot = nullptr;
 };
+
+//! データ点を軸より手前に描くときの画面用の上掛け。キャンバスは自分の縁で描画を切るので、
+//! 枠線上のシンボルのうちキャンバスの外へはみ出す部分はキャンバスでは描けない。キャンバスを
+//! 少し広げた範囲に重ね、枠線・目盛りに掛かるシンボルの「キャンバスの外の部分」だけをここで
+//! 描く (キャンバスの内側はキャンバス自身が描くので重ね塗りしない。マウスは下へ素通し)。
+//! 印刷・書き出しはキャンバスの縁で切らないので、この上掛けは使わない。
+class PlotDataEdgeOverlay : public QWidget
+{
+public:
+    explicit PlotDataEdgeOverlay(Plot *plot) : QWidget(plot), d_plot(plot)
+    {
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setFocusPolicy(Qt::NoFocus);
+        hide();
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        if (!d_plot || !d_plot->dataInFrontApplies())
+            return;
+        QwtPlotCanvas *cv = d_plot->canvas();
+        if (!cv)
+            return;
+        QPainter painter(this);
+        const QPoint off = cv->geometry().topLeft() - geometry().topLeft();
+        painter.translate(off);
+        painter.setClipRegion(QRegion(QRect(-off, size()))
+                              - QRegion(QRect(QPoint(0, 0), cv->size())));
+        QwtScaleMap maps[QwtPlot::axisCnt];
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            maps[a] = d_plot->canvasMap(a);
+        const QRect rect = cv->contentsRect();
+        d_plot->drawEdgeDataSymbols(&painter, rect, maps,
+                                    d_plot->edgeSymbolInnerRect(&painter, rect), true);
+    }
+
+private:
+    Plot *d_plot = nullptr;
+};
 } // namespace
 
 double Plot::printDeviceScale()
@@ -416,6 +457,7 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
             sw->installEventFilter(this);
     }
     d_axis_title_overlay = new PlotAxisTitleOverlay(this);
+    d_data_edge_overlay = new PlotDataEdgeOverlay(this);
 
     // New layers are not filled (like Origin's "None"): the layer background and the canvas
     // background are white at 0 % opacity, so the page colour shows through on screen and the
@@ -553,7 +595,16 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
         }
     }
 
-    QwtPlot::drawItems(painter, rect, map, pfilter);
+    // データ点を軸より手前に: 枠線・目盛りの帯に掛かるシンボルはここでは描かず、枠と目盛りの
+    // 後で描く (画面ではキャンバスの外へはみ出す部分を上掛けの PlotDataEdgeOverlay が描く)。
+    const bool dataFront = dataInFrontApplies();
+    const QRectF edgeInner = dataFront ? edgeSymbolInnerRect(painter, rect) : QRectF();
+    {
+        PlotCurve::EdgeSymbolPassScope edgeScope(dataFront ? PlotCurve::EdgeSymbolPass::SkipEdge
+                                                           : PlotCurve::EdgeSymbolPass::Off,
+                                                 edgeInner);
+        QwtPlot::drawItems(painter, rect, map, pfilter);
+    }
 
     for (int i = 0; i < QwtPlot::axisCnt; i++) {
         if (!axisEnabled(i))
@@ -779,6 +830,9 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
         painter->setClipping(clp);
     }
 
+    if (dataFront)
+        drawEdgeDataSymbols(painter, rect, map, edgeInner);
+
     if (g && isScreenWidgetPainter(painter)) {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);
@@ -945,6 +999,154 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
 
         painter->restore();
     }
+}
+
+void Plot::setDataInFront(bool on)
+{
+    if (d_data_in_front == on)
+        return;
+    d_data_in_front = on;
+    updateDataEdgeOverlay();
+    if (canvas())
+        canvas()->update();
+}
+
+bool Plot::dataInFrontApplies() const
+{
+    if (!d_data_in_front)
+        return false;
+    const Graph *g = qobject_cast<const Graph *>(parent());
+    return g && !g->isTernaryPlot() && !g->isPolarPlot() && !g->isPiePlot()
+            && !g->isPoleFigurePlot();
+}
+
+QRectF Plot::edgeSymbolInnerRect(const QPainter *painter, const QRect &rect) const
+{
+    Graph *g = qobject_cast<Graph *>(parent());
+    const double devScale = axisDecorationScale(painter);
+    // The frame line (axes backbones) is drawn inside rect, lw wide.
+    const double frameW =
+            (g && g->axesBackbones()) ? qMax(1.0, double(axesLinewidth()) * devScale) : 0.0;
+    const double minLen = qMax(1.0, double(minTickLength) * devScale);
+    const double majLen = qMax(1.0, double(majTickLength) * devScale);
+    auto inwardLen = [&](int axis) -> double {
+        if (!axisEnabled(axis))
+            return 0.0;
+        const ScaleDraw *sd = dynamic_cast<const ScaleDraw *>(axisScaleDraw(axis));
+        if (!sd)
+            return 0.0;
+        const int maj = sd->majorTicksStyle();
+        const int mn = sd->minorTicksStyle();
+        double len = 0.0;
+        if (maj == ScaleDraw::In || maj == ScaleDraw::Both)
+            len = majLen;
+        if (mn == ScaleDraw::In || mn == ScaleDraw::Both)
+            len = qMax(len, minLen);
+        return len;
+    };
+    double left = inwardLen(QwtPlot::yLeft);
+    double right = inwardLen(QwtPlot::yRight);
+    double bottom = inwardLen(QwtPlot::xBottom);
+    const double topLen = inwardLen(QwtPlot::xTop);
+    double top = topLen;
+    // A colour scale on the right / top axis gets the left / bottom ticks mirrored (drawItems).
+    if (g && g->hasColorScaleOnAxis(QwtPlot::yRight))
+        right = left;
+    if (g && g->hasColorScaleOnAxis(QwtPlot::xTop))
+        top = bottom;
+    // One extra pixel for the antialiased edge of the frame line and the ticks.
+    const double aa = 1.0;
+    QRectF inner(QPointF(double(rect.left()) + frameW + left + aa,
+                         double(rect.top()) + frameW + top + aa),
+                 QPointF(double(rect.right()) - frameW - right - aa,
+                         double(rect.bottom()) - frameW - bottom - aa));
+    if (!inner.isValid()) {
+        // Tiny canvas: every symbol counts as an edge symbol.
+        inner = QRectF(QRectF(rect).center(), QSizeF(0.0, 0.0));
+    }
+    return inner;
+}
+
+void Plot::drawEdgeDataSymbols(QPainter *painter, const QRect &rect,
+                               const QwtScaleMap map[axisCnt], const QRectF &inner,
+                               bool keepPainterClip) const
+{
+    if (!painter)
+        return;
+    PlotCurve::EdgeSymbolPassScope edgeScope(PlotCurve::EdgeSymbolPass::OnlyEdge, inner,
+                                             keepPainterClip);
+    const QwtPlotItemList &items = itemList();
+    for (QwtPlotItem *item : items) {
+        if (!item || !item->isVisible() || item->rtti() != QwtPlotItem::Rtti_PlotCurve)
+            continue;
+        const PlotCurve *pc = dynamic_cast<const PlotCurve *>(item);
+        if (!pc || pc->symbol().style() == QwtSymbol::NoSymbol
+            || !pc->takesPartInEdgeSymbolPass())
+            continue;
+        // Skip curves whose symbols all lie well inside (the pass would only transform points).
+        const QwtDoubleRect br = pc->boundingRect();
+        if (br.isValid()) {
+            const QwtScaleMap &xm = map[pc->xAxis()];
+            const QwtScaleMap &ym = map[pc->yAxis()];
+            const QRectF pr = QRectF(QPointF(xm.xTransform(br.left()), ym.xTransform(br.top())),
+                                     QPointF(xm.xTransform(br.right()),
+                                             ym.xTransform(br.bottom())))
+                                      .normalized();
+            const QwtSymbol &sym = pc->symbol();
+            double half = 0.5 * double(qMax(sym.size().width(), sym.size().height()));
+            if (const DataCurve *dc = dynamic_cast<const DataCurve *>(pc)) {
+                if (dc->hasPointColorMap())
+                    half = qMax(half, 0.5 * dc->pointColorMap().sizeMaxPx);
+            }
+            half = (half + qMax(1.0, sym.pen().widthF())) * qMax(1.0, pc->renderPenScale()) + 2.0;
+            if (std::isfinite(pr.left()) && std::isfinite(pr.right()) && std::isfinite(pr.top())
+                && std::isfinite(pr.bottom())
+                && inner.adjusted(half, half, -half, -half).contains(pr))
+                continue;
+        }
+        painter->save();
+        painter->setRenderHint(QPainter::Antialiasing,
+                               item->testRenderHint(QwtPlotItem::RenderAntialiased));
+        pc->draw(painter, map[pc->xAxis()], map[pc->yAxis()], rect);
+        painter->restore();
+    }
+}
+
+void Plot::updateDataEdgeOverlay()
+{
+    QWidget *ov = d_data_edge_overlay;
+    if (!ov)
+        return;
+    QwtPlotCanvas *cv = canvas();
+    if (!cv || !dataInFrontApplies()) {
+        ov->hide();
+        return;
+    }
+    // Room outside the canvas for the largest symbol (half size + outline).
+    const double zoom = qBound(0.25, d_display_font_scale, 4.0);
+    double halfMax = 0.0;
+    for (QwtPlotItem *item : itemList()) {
+        if (!item || item->rtti() != QwtPlotItem::Rtti_PlotCurve)
+            continue;
+        const PlotCurve *pc = dynamic_cast<const PlotCurve *>(item);
+        if (!pc || pc->symbol().style() == QwtSymbol::NoSymbol)
+            continue;
+        const QwtSymbol &sym = pc->symbol();
+        const double outline = qMax(1.0, sym.pen().widthF());
+        double half = 0.5 * double(qMax(sym.size().width(), sym.size().height())) + outline;
+        if (const DataCurve *dc = dynamic_cast<const DataCurve *>(pc)) {
+            if (dc->hasPointColorMap())
+                half = qMax(half, 0.5 * dc->pointColorMap().sizeMaxPx + outline);
+        }
+        halfMax = qMax(halfMax, half);
+    }
+    const int pad = qMax(4, int(std::ceil(halfMax * zoom)) + 3);
+    const QRect geom = cv->geometry().adjusted(-pad, -pad, pad, pad);
+    if (ov->geometry() != geom)
+        ov->setGeometry(geom);
+    ov->show();
+    ov->raise();
+    ov->update();
 }
 
 void Plot::drawInwardTicks(QPainter *painter, const QRect &rect, const QwtScaleMap &map, int axis,
@@ -1356,6 +1558,8 @@ void Plot::updateLayout()
             d_axis_title_overlay->hide();
         }
     }
+
+    updateDataEdgeOverlay();
 
     if (g)
         g->updateSelectionOverlayGeometry();

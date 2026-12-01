@@ -167,6 +167,21 @@ public:
     //! a 160 % page-zoom preview is geometrically similar to the 100 % export.
     double axisDecorationScale(const QPainter *painter) const;
 
+    //! データ点を軸より手前に描く: 枠線・軸線・内向き目盛りに重なるシンボルを、欠けずに
+    //! それらの上に描く (オフなら従来どおり枠線と目盛りが上、画面ではキャンバスの縁で切れる)。
+    void setDataInFront(bool on);
+    bool dataInFront() const { return d_data_in_front; }
+    //! The option is on and the layer has a rectangular frame (not ternary / polar / pie).
+    bool dataInFrontApplies() const;
+    //! Inner part of the canvas rectangle  rect that the frame line and the inward ticks do
+    //! not reach; symbols sticking out of it are drawn after the frame (PlotCurve::EdgeSymbolPass).
+    QRectF edgeSymbolInnerRect(const QPainter *painter, const QRect &rect) const;
+    //! Second pass of drawItems: draws only the symbols sticking out of  inner. On screen an
+    //! overlay widget also draws their parts outside the canvas widget, which cuts at its border.
+    void drawEdgeDataSymbols(QPainter *painter, const QRect &rect,
+                             const QwtScaleMap map[axisCnt], const QRectF &inner,
+                             bool keepPainterClip = false) const;
+
 protected:
     void drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map[axisCnt],
                    const QwtPlotPrintFilter &pfilter) const override;
@@ -204,11 +219,15 @@ private:
     QFont unzoomFont(const ZoomFontSlot &slot, const QFont &shown) const;
     //! True when \a painter paints the on-screen widget (not an export / print device).
     bool isScreenWidgetPainter(const QPainter *painter) const;
+    //! Shows / places the screen overlay that draws the edge symbols over the canvas border.
+    void updateDataEdgeOverlay();
 
     double d_display_font_scale = 1.0;
     ZoomFontSlot d_zoom_axis_font[axisCnt];
     ZoomFontSlot d_zoom_axis_title_font[axisCnt];
     ZoomFontSlot d_zoom_title_font;
     QPointer<QWidget> d_axis_title_overlay;
+    bool d_data_in_front = false;
+    QPointer<QWidget> d_data_edge_overlay;
 };
 #endif

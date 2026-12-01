@@ -178,6 +178,7 @@ private:
     QLabel *lblScriptingLanguage;
     QComboBox *boxScriptingLanguage;
     QCheckBox *boxAntialiasing, *boxAutoscale3DPlots, *boxTableComments;
+    QCheckBox *boxDataInFront;
     QGroupBox *groupBoxUpdates = nullptr;
     QCheckBox *boxUpdatePreRelease = nullptr;
     QPushButton *btnCheckUpdatesNow = nullptr;

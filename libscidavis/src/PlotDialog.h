@@ -239,6 +239,7 @@ private:
     QWidget *curvePlotTypeBox, *layerPage, *piePage, *fontsPage, *printPage;
     QTreeWidget *listBox;
     QCheckBox *boxAntialiasing, *boxAll, *boxScaleLayers, *boxPrintCrops;
+    QCheckBox *boxDataInFront;
     ColorButton *boxBorderColor, *boxBackgroundColor, *boxCanvasColor;
     QSpinBox *boxBackgroundTransparency, *boxCanvasTransparency, *boxBorderWidth, *boxMargin;
     QSpinBox *boxRadius, *boxPieLineWidth;

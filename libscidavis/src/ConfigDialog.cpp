@@ -318,6 +318,11 @@ void ConfigDialog::initPlotsPage()
     boxFrame->setChecked(app->canvasFrameOn);
     optionsLayout->addWidget(boxFrame, 3, 0);
 
+    boxDataInFront = new QCheckBox();
+    boxDataInFront->setObjectName(QStringLiteral("boxDataInFront"));
+    boxDataInFront->setChecked(app->dataInFront2DPlots);
+    optionsLayout->addWidget(boxDataInFront, 3, 1);
+
     labelFrameWidth = new QLabel();
     optionsLayout->addWidget(labelFrameWidth, 4, 0);
     boxFrameWidth = new QSpinBox();
@@ -926,6 +931,10 @@ void ConfigDialog::languageChange()
     boxScaleFonts->setText(tr("Scale &Fonts"));
     boxAutoscaling->setText(tr("Auto&scaling"));
     boxAntialiasing->setText(tr("Antia&liasing"));
+    boxDataInFront->setText(tr("Draw data points in front of a&xes"));
+    boxDataInFront->setToolTip(
+            tr("New layers draw symbols lying on the frame or axis lines on top of them, "
+               "without cutting them off"));
 
     boxMajTicks->clear();
     boxMajTicks->addItem(tr("None"));
@@ -1200,6 +1209,7 @@ bool ConfigDialog::applySettings()
     app->drawBackbones = boxBackbones->isChecked();
     app->axesLineWidth = boxLineWidth->value();
     app->defaultPlotMargin = boxMargin->value();
+    app->dataInFront2DPlots = boxDataInFront->isChecked();
     app->setGraphDefaultSettings(boxAutoscaling->isChecked(), boxScaleFonts->isChecked(),
                                  boxResize->isChecked(), boxAntialiasing->isChecked());
     // 2D plots page: curves tab
