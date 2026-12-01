@@ -2660,6 +2660,16 @@ void GraphInspectorDock::retranslateUi()
         d_combo_tick_dir->setItemText(2, tr("Both Sides"));
         d_combo_tick_dir->setItemText(3, tr("None"));
     }
+    if (d_lbl_tick_major_len)
+        d_lbl_tick_major_len->setText(tr("Major Tick Length:"));
+    if (d_spin_tick_major_len)
+        d_spin_tick_major_len->setToolTip(
+                tr("Length of the major ticks, shared by all four axes of the layer"));
+    if (d_lbl_tick_minor_len)
+        d_lbl_tick_minor_len->setText(tr("Minor Tick Length:"));
+    if (d_spin_tick_minor_len)
+        d_spin_tick_minor_len->setToolTip(tr("Length of the minor ticks, shared by all four axes "
+                                             "of the layer (not longer than the major ticks)"));
     if (d_lbl_tick_format)
         d_lbl_tick_format->setText(tr("Format:"));
     if (d_combo_tick_format && d_combo_tick_format->count() >= 5) {

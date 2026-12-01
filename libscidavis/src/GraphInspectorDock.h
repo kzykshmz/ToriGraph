@@ -200,6 +200,8 @@ private:
     void applyAxisBreakFromUi(bool fromBreakEdits = false);
     void applyTickFormatFromUi(int mergeId = -1);
     void applyTickDivideFromUi(bool fromLineEdit = false);
+    void applyTickLengthFromUi();
+    void updateTickLengthLimits();
     void refreshCategoryColumnCombo();
     void applyCategoryColumnFromUi();
     void resolveRichTarget(RichTargetMode mode, QLineEdit *&outLine, QPlainTextEdit *&outPlain) const;
@@ -400,6 +402,11 @@ private:
     QLabel *d_sec_axis_ticks_lbl = nullptr;
     QLabel *d_lbl_tick_dir = nullptr;
     QComboBox *d_combo_tick_dir = nullptr;
+    // 目盛りの長さ (px)。Plot が層ごとに 1 組だけ持つ値 (AxesDialog の Major/Minor ticks length と同じ)
+    QLabel *d_lbl_tick_major_len = nullptr;
+    QSpinBox *d_spin_tick_major_len = nullptr;
+    QLabel *d_lbl_tick_minor_len = nullptr;
+    QSpinBox *d_spin_tick_minor_len = nullptr;
     QLabel *d_lbl_tick_format = nullptr;
     QComboBox *d_combo_tick_format = nullptr;
     QLabel *d_lbl_tick_prec = nullptr;

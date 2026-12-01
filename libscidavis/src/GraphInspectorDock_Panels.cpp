@@ -1195,6 +1195,34 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     tickGrid->addWidget(d_lbl_tick_dir, 0, 0);
     tickGrid->addWidget(d_combo_tick_dir, 0, 1);
 
+    // 目盛りの長さ (px)。AxesDialog の「主目盛り長 / 副目盛り長」と同じ範囲 (0..1000) と意味で、
+    // 層の 4 軸に共通の値 (Plot::minorTickLength / majorTickLength) を Graph::changeTicksLength で変える。
+    // 副目盛り ≤ 主目盛りの制約も AxesDialog に合わせる (updateTickLengthLimits)。
+    d_lbl_tick_major_len = new QLabel(page);
+    d_spin_tick_major_len = new QSpinBox(page);
+    d_spin_tick_major_len->setObjectName(QStringLiteral("InspectorMajorTickLengthSpin"));
+    d_spin_tick_major_len->setRange(0, 1000);
+    d_spin_tick_major_len->setSuffix(QStringLiteral(" px"));
+    d_spin_tick_major_len->setKeyboardTracking(false);
+    d_lbl_tick_minor_len = new QLabel(page);
+    d_spin_tick_minor_len = new QSpinBox(page);
+    d_spin_tick_minor_len->setObjectName(QStringLiteral("InspectorMinorTickLengthSpin"));
+    d_spin_tick_minor_len->setRange(0, 1000);
+    d_spin_tick_minor_len->setSuffix(QStringLiteral(" px"));
+    d_spin_tick_minor_len->setKeyboardTracking(false);
+    connect(d_spin_tick_major_len, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        if (!d_syncing_props)
+            applyTickLengthFromUi();
+    });
+    connect(d_spin_tick_minor_len, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        if (!d_syncing_props)
+            applyTickLengthFromUi();
+    });
+    tickGrid->addWidget(d_lbl_tick_major_len, 1, 0);
+    tickGrid->addWidget(d_spin_tick_major_len, 1, 1);
+    tickGrid->addWidget(d_lbl_tick_minor_len, 2, 0);
+    tickGrid->addWidget(d_spin_tick_minor_len, 2, 1);
+
     d_lbl_tick_format = new QLabel(page);
     d_combo_tick_format = new QComboBox(page);
     d_combo_tick_format->addItem(QString(), int(Plot::Automatic));    // 0: Automatic
@@ -1207,8 +1235,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                 if (!d_syncing_props)
                     applyTickFormatFromUi(-1);
             });
-    tickGrid->addWidget(d_lbl_tick_format, 1, 0);
-    tickGrid->addWidget(d_combo_tick_format, 1, 1);
+    tickGrid->addWidget(d_lbl_tick_format, 3, 0);
+    tickGrid->addWidget(d_combo_tick_format, 3, 1);
 
     d_lbl_tick_prec = new QLabel(page);
     d_spin_tick_prec = new QSpinBox(page);
@@ -1218,8 +1246,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
         if (!d_syncing_props)
             applyTickFormatFromUi(kMergeTickPrec);
     });
-    tickGrid->addWidget(d_lbl_tick_prec, 2, 0);
-    tickGrid->addWidget(d_spin_tick_prec, 2, 1);
+    tickGrid->addWidget(d_lbl_tick_prec, 4, 0);
+    tickGrid->addWidget(d_spin_tick_prec, 4, 1);
 
     d_lbl_tick_divide = new QLabel(page);
     d_combo_tick_divide = new QComboBox(page);
@@ -1238,8 +1266,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                 applyTickDivideFromUi(true);
         });
     }
-    tickGrid->addWidget(d_lbl_tick_divide, 3, 0);
-    tickGrid->addWidget(d_combo_tick_divide, 3, 1);
+    tickGrid->addWidget(d_lbl_tick_divide, 5, 0);
+    tickGrid->addWidget(d_combo_tick_divide, 5, 1);
 
     d_lbl_category_col = new QLabel(page);
     d_combo_category_col = new QComboBox(page);
@@ -1247,8 +1275,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
         if (!d_syncing_props)
             applyCategoryColumnFromUi();
     });
-    tickGrid->addWidget(d_lbl_category_col, 4, 0);
-    tickGrid->addWidget(d_combo_category_col, 4, 1);
+    tickGrid->addWidget(d_lbl_category_col, 6, 0);
+    tickGrid->addWidget(d_combo_category_col, 6, 1);
 
     d_chk_major_grid = new QCheckBox(page);
     d_chk_minor_grid = new QCheckBox(page);
@@ -1279,8 +1307,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     connect(d_chk_minor_grid, &QCheckBox::toggled, this,
             [applyGridToggle](bool) { applyGridToggle(); });
 
-    tickGrid->addWidget(d_chk_major_grid, 5, 0);
-    tickGrid->addWidget(d_chk_minor_grid, 5, 1);
+    tickGrid->addWidget(d_chk_major_grid, 7, 0);
+    tickGrid->addWidget(d_chk_minor_grid, 7, 1);
     lay->addLayout(tickGrid);
 
     // Unit Format & Arial Font Sizes (Axis title & symbol chips are placed at the top)

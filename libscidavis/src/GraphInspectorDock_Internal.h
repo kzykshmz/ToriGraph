@@ -52,6 +52,7 @@ inline constexpr int kMergeAxisTitle = 3203;
 inline constexpr int kMergeAxisTitlePt = 3204;
 inline constexpr int kMergeAxisTickPt = 3205;
 inline constexpr int kMergeTickPrec = 3206;
+inline constexpr int kMergeTickLength = 3207;
 inline constexpr int kMergeCurveWidth = 3301;
 inline constexpr int kMergeSymSize = 3302;
 inline constexpr int kMergeCurveOpacity = 3303;

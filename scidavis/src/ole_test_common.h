@@ -700,5 +700,6 @@ int runSuite117ClipboardEmfRegressions(ApplicationWindow *mw);
 int runSuite118PptxZeroComRegressions(ApplicationWindow *mw);
 int runSuite119GraphMouseKeyboardInteraction(ApplicationWindow *mw);
 int runSuite120WorksheetClipboardAndKeys(ApplicationWindow *mw);
+int runSuite124InspectorTickLength(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

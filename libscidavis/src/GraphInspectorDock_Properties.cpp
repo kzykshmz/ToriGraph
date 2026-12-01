@@ -544,6 +544,17 @@ void GraphInspectorDock::syncAxisControls()
         if (tdIdx >= 0)
             d_combo_tick_dir->setCurrentIndex(tdIdx);
 
+        if (d_spin_tick_major_len && d_spin_tick_minor_len) {
+            QSignalBlocker bMajLen(d_spin_tick_major_len);
+            QSignalBlocker bMinLen(d_spin_tick_minor_len);
+            // 制約を外してから現在の層の値を入れ、そのあと制約を付け直す
+            d_spin_tick_major_len->setRange(0, qMax(1000, pw->majorTickLength()));
+            d_spin_tick_minor_len->setRange(0, qMax(1000, pw->minorTickLength()));
+            d_spin_tick_major_len->setValue(pw->majorTickLength());
+            d_spin_tick_minor_len->setValue(pw->minorTickLength());
+            updateTickLengthLimits();
+        }
+
         if (d_combo_tick_format) {
             const int fmt = pw->axisLabelFormat(ax);
             const int fmtIdx = d_combo_tick_format->findData(fmt);
@@ -1739,6 +1750,38 @@ void GraphInspectorDock::applyTickFormatFromUi(int mergeId)
         d_combo_tick_divide->setEditText(QString::number(engFactor, 'g', 8));
     }
     d_target_ml->pushUndoSnapshot(tr("Change Tick Format"), before, mergeId);
+}
+
+void GraphInspectorDock::updateTickLengthLimits()
+{
+    // AxesDialog::changeMinorTicksLength / changeMajorTicksLength と同じ「副目盛り ≤ 主目盛り」。
+    // 既存の値がこの順に並んでいない (古いファイル由来) ときも、表示を黙って切り詰めないよう
+    // 実際の値を含む範囲にとどめる。
+    if (!d_spin_tick_major_len || !d_spin_tick_minor_len)
+        return;
+    QSignalBlocker bMaj(d_spin_tick_major_len);
+    QSignalBlocker bMin(d_spin_tick_minor_len);
+    const int maj = d_spin_tick_major_len->value();
+    const int mnr = d_spin_tick_minor_len->value();
+    d_spin_tick_major_len->setMinimum(qMin(mnr, maj));
+    d_spin_tick_minor_len->setMaximum(qMax(mnr, maj));
+}
+
+void GraphInspectorDock::applyTickLengthFromUi()
+{
+    const QVector<Graph *> targets = targetLayersForScope();
+    if (d_syncing_props || !d_target_ml || targets.isEmpty() || !d_spin_tick_major_len
+        || !d_spin_tick_minor_len)
+        return;
+    updateTickLengthLimits();
+    const int maj = d_spin_tick_major_len->value();
+    const int mnr = d_spin_tick_minor_len->value();
+    const QString before = d_target_ml->captureUndoSnapshot();
+    for (Graph *lg : targets) {
+        if (lg)
+            lg->changeTicksLength(mnr, maj); // 4 軸共通。replot と modifiedGraph まで行う
+    }
+    d_target_ml->pushUndoSnapshot(tr("Change Tick Length"), before, kMergeTickLength);
 }
 
 void GraphInspectorDock::applyTickDivideFromUi(bool fromLineEdit)
