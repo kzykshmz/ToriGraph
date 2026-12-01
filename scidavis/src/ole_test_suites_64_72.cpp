@@ -453,7 +453,16 @@ int runSuite65E11ExtraGraphTypes(ApplicationWindow *mw)
         mlBand->resize(700, 600);
         g->replot();
         QwtPlotCanvas *cv = g->plotWidget()->canvas();
-        const QImage img = cv->grab().toImage();
+        // New graphs have no canvas fill (Suite 123): on screen the white page shows through,
+        // so the grab of the canvas alone is laid over white as the window shows it.
+        QImage canvasGrab = cv->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        canvasGrab.setDevicePixelRatio(1.0);
+        QImage img(canvasGrab.size(), QImage::Format_ARGB32);
+        img.fill(Qt::white);
+        {
+            QPainter onPage(&img);
+            onPage.drawImage(0, 0, canvasGrab);
+        }
         const Plot *pw = g->plotWidget();
         const double dpr = cv->width() > 0 ? double(img.width()) / double(cv->width()) : 1.0;
         auto px = [&](double x, double y) {
@@ -1440,7 +1449,16 @@ int runSuite67Density2DAndPoleFigure(ApplicationWindow *mw)
         g->replot();
         QwtPlotCanvas *cv = g->plotWidget()->canvas();
         std::cout << "[INFO] 67c: canvas " << cv->width() << " x " << cv->height() << " px\n";
-        const QImage img = cv->grab().toImage();
+        // New graphs have no canvas fill (Suite 123): on screen the white page shows through,
+        // so the grab of the canvas alone is laid over white as the window shows it.
+        QImage canvasGrab = cv->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+        canvasGrab.setDevicePixelRatio(1.0);
+        QImage img(canvasGrab.size(), QImage::Format_ARGB32);
+        img.fill(Qt::white);
+        {
+            QPainter onPage(&img);
+            onPage.drawImage(0, 0, canvasGrab);
+        }
         const Plot *pw = g->plotWidget();
         const double dpr = cv->width() > 0 ? double(img.width()) / double(cv->width()) : 1.0;
         auto px = [&](double x, double y) {

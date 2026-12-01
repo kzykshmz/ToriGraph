@@ -417,14 +417,19 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
     }
     d_axis_title_overlay = new PlotAxisTitleOverlay(this);
 
+    // New layers are not filled (like Origin's "None"): the layer background and the canvas
+    // background are white at 0 % opacity, so the page colour shows through on screen and the
+    // layer adds no box of its own to PNG/PDF/EMF output. Choosing 100 % in Plot Details gives
+    // plain white. Saved projects keep their colours: the project reader starts every layer
+    // white before it reads the "Background" / "CanvasBackground" lines.
     QColor background = QColor(Qt::white);
-    background.setAlpha(255);
+    background.setAlpha(0);
 
     QPalette cg;
     cg.setColor(QPalette::Window, background);
     setPalette(cg);
 
-    setAutoFillBackground(true);
+    setAutoFillBackground(false);
 
     setCanvasBackground(background);
     setFocusPolicy(Qt::StrongFocus);

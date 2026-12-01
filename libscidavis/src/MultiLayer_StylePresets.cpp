@@ -398,8 +398,10 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     gr->enableAxis(a, false);
                 gr->drawAxesBackbones(false);
             }
-            gr->setBackgroundColor(QColor(Qt::white));
-            gr->setCanvasBackground(QColor(Qt::white));
+            // Presets use the same unfilled layer as a new graph (white at 0 % opacity), so the
+            // page colour shows through and a slide or figure gets no extra white box.
+            gr->setBackgroundColor(QColor(255, 255, 255, 0));
+            gr->setCanvasBackground(QColor(255, 255, 255, 0));
         } else if (isInset) {
             gr->setBackgroundColor(QColor(255, 255, 255, 0));
             gr->setCanvasBackground(QColor(Qt::white));

@@ -3667,6 +3667,12 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                                              fList[4].toInt());
                 ag->blockSignals(true);
                 ag->enableAutoscaling(autoscale2DPlots);
+                // New layers start unfilled, but layers read from a file keep the old white
+                // default: a project or template that has no "Background" / "CanvasBackground"
+                // line was drawn on white when it was saved, and the lines that are present
+                // overwrite these two colours below.
+                ag->setBackgroundColor(QColor(Qt::white));
+                ag->setCanvasBackground(QColor(Qt::white));
             }
             continue;
         }

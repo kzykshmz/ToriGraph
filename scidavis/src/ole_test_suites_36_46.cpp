@@ -368,8 +368,10 @@ int runSuite37DuotoneIconsAndTheme(ApplicationWindow *mw)
                        && g37->axisFont(QwtPlot::yLeft).family() == "Arial"
                        && g37->legend() != nullptr
                        && g37->legend()->font().family() == "Arial"
-                       && g37->plotWidget()->canvasBackground() == QColor(Qt::white),
-               "ModernUiTheme altered Graph/MultiLayer Arial fonts or white canvas background!");
+                       // New graphs have no canvas fill (white at 0 %, Suite 123); the theme
+                       // must not paint one in.
+                       && g37->plotWidget()->canvasBackground() == QColor(255, 255, 255, 0),
+               "ModernUiTheme altered Graph/MultiLayer Arial fonts or the unfilled canvas background!");
 
     return 0;
 }
