@@ -329,6 +329,7 @@ def test_timeout_vs_disconnect_and_reconnect(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_batch_read_error_on_new_readonly_rpcs_and_pptx(tmp_path: Path) -> None:
     """BatchReadError must fire on row_stats, determinant, check_updates, and pptx reads."""
+    pytest.importorskip("pptx")  # export_graphs_to_pptx needs python-pptx before its batch guard
     t = MockTransport([])
     s = Session(t)
     tbl = s.table("Data1")
@@ -733,7 +734,7 @@ def test_single_str_and_int_column_coercion() -> None:
 
 
 def test_coerce_tabular_input_col_names_rename_reorder_subset() -> None:
-    import numpy as np
+    np = pytest.importorskip("numpy")
 
     # Dict renaming
     cols, order, *_ = tg_client._coerce_tabular_input(
