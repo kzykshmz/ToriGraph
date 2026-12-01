@@ -81,6 +81,12 @@
 #include <QPair>
 #include <QSet>
 #include <QVector>
+#include <QGuiApplication>
+#include <QScreen>
+#include <QScrollBar>
+#include <QStyle>
+#include "Graph.h"
+#include "MultiLayer.h"
 #include <cmath>
 
 namespace {
@@ -109,6 +115,19 @@ void registerPlotDialogTranslations()
           "ページのサイズ・単位・DPI・背景色・ズーム・フィットは「ページ設定」で変更します。" },
     };
     for (const Pair &p : extra)
+        ToriGraphFullJapaneseTranslator::registerExtraTranslation(QString::fromUtf8(p.en),
+                                                                  QString::fromUtf8(p.ja));
+    // Layer page: position and size refer to the layer frame.
+    static const Pair frameExtra[] = {
+        { "Position of the top-left corner of the layer frame on the page (pixels).",
+          "ページ上でのレイヤー枠の左上の位置 (ピクセル) です。" },
+        { "Width and height of the layer frame (the plot area enclosed by the axes). Tick labels "
+          "and axis titles are added outside it.",
+          "レイヤー枠 (軸で囲まれた描画領域) の幅と高さです。"
+          "目盛りラベルと軸タイトルはその外側に付きます。" },
+        { "Width / height of the layer frame.", "レイヤー枠の幅 / 高さです。" },
+    };
+    for (const Pair &p : frameExtra)
         ToriGraphFullJapaneseTranslator::registerExtraTranslation(QString::fromUtf8(p.en),
                                                                   QString::fromUtf8(p.ja));
 }
@@ -848,6 +867,7 @@ void PlotDialog::initLayerPage()
     boxFramePreset->addItem(tr("Zero-Crossed"), (int)Graph::FrameZeroCrossed);
     geomLayout->addWidget(boxFramePreset, 3, 1, 1, 2);
     geomLayout->setRowStretch(4, 1);
+    initLayerFrameControls();
 
     QGroupBox *boxLink = new QGroupBox(tr("Link Axes Scales"));
     QGridLayout *linkLayout = new QGridLayout(boxLink);
@@ -2340,16 +2360,26 @@ void PlotDialog::setActiveLayer(LayerItem *item)
     boxAntialiasing->setChecked(g->antialiasing());
     boxDataInFront->setChecked(g->dataInFront());
 
-    QRect geom = g->geometry();
-    boxLayerX->setValue(geom.x());
-    boxLayerY->setValue(geom.y());
-    boxLayerW->setValue(qMax(20, geom.width()));
-    boxLayerH->setValue(qMax(20, geom.height()));
-
-    if (d_ml) {
-        boxKeepAspect->setChecked(d_ml->keepAspectRatio());
-        boxAspectRatio->setValue(d_ml->targetAspectRatio());
+    // Position and size are those of the layer frame (the plot area the axes enclose), not of
+    // the whole layer widget with its tick labels and axis titles.
+    QRect frame = MultiLayer::layerFrameRect(g);
+    if (!frame.isValid())
+        frame = g->geometry();
+    {
+        QScopedValueRollback<bool> linking(d_linkingFrameSize, true);
+        boxLayerX->setValue(frame.x());
+        boxLayerY->setValue(frame.y());
+        boxLayerW->setValue(qMax(20, frame.width()));
+        boxLayerH->setValue(qMax(20, frame.height()));
+        if (d_ml) {
+            boxKeepAspect->setChecked(d_ml->keepAspectRatio());
+            boxAspectRatio->setValue(d_ml->targetAspectRatio());
+        }
     }
+    d_layerFrameLoaded = QRect(boxLayerX->value(), boxLayerY->value(), boxLayerW->value(),
+                               boxLayerH->value());
+    d_layerAspectLoaded = boxAspectRatio->value();
+    d_layerKeepLoaded = boxKeepAspect->isChecked();
     boxFramePreset->setCurrentIndex(0);
 
     int parentIdx = -1;
@@ -2952,8 +2982,17 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
     }
 
     if (tabsToCommit.contains(layerPage)) {
-        d_ml->setTargetAspectRatio(boxAspectRatio->value());
-        d_ml->setKeepAspectRatio(boxKeepAspect->isChecked());
+        // Only what was edited is applied: re-arranging the page on every Apply moved layers
+        // the user had placed by hand.
+        const bool keepAspect = boxKeepAspect->isChecked();
+        const double aspect = boxAspectRatio->value();
+        const QRect newFrame(boxLayerX->value(), boxLayerY->value(), boxLayerW->value(),
+                             boxLayerH->value());
+        const bool frameEdited = (newFrame != d_layerFrameLoaded);
+        if (keepAspect != d_layerKeepLoaded)
+            d_ml->setKeepAspectRatio(keepAspect);
+        if (!frameEdited && std::fabs(aspect - d_layerAspectLoaded) > 1e-9)
+            d_ml->setTargetAspectRatio(aspect);
 
         int presetVal = boxFramePreset->currentData().toInt();
         QWidgetList allPlots = d_ml->graphPtrs();
@@ -2985,11 +3024,6 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
         };
 
         if (selG) {
-            QRect newRect(boxLayerX->value(), boxLayerY->value(), boxLayerW->value(),
-                          boxLayerH->value());
-            if (selG->geometry() != newRect)
-                selG->setGeometry(newRect);
-
             if (!boxAll->isChecked())
                 applyLayerVisuals(selG);
 
@@ -3014,6 +3048,26 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
             for (int i = 0; i < allPlots.count(); i++)
                 applyLayerVisuals(qobject_cast<Graph *>(allPlots.at(i)));
         }
+
+        // The frame goes last: margin, border and frame preset above move the plot area.
+        if (selG && frameEdited && MultiLayer::layerFrameRect(selG) != newFrame) {
+            MultiLayer::setLayerFrameRect(selG, newFrame);
+            // The page's layer canvas size and aspect follow the frame, as after resizing the
+            // layer with the mouse, so a later re-arrangement keeps the size entered here.
+            const QRect got = MultiLayer::layerFrameRect(selG);
+            if (!selG->linkedParentLayer() && !d_ml->isInsetLayer(selG) && got.height() > 0) {
+                const double ratio =
+                        keepAspect ? aspect : double(got.width()) / double(got.height());
+                d_ml->syncAspectRatioAfterManualResize(ratio, got.width(), got.height(), false);
+            }
+        }
+        if (selG) {
+            const QRect now = MultiLayer::layerFrameRect(selG);
+            d_layerFrameLoaded = QRect(now.x(), now.y(), qMax(20, now.width()),
+                                       qMax(20, now.height()));
+        }
+        d_layerAspectLoaded = d_ml->targetAspectRatio();
+        d_layerKeepLoaded = d_ml->keepAspectRatio();
         d_ml->notifyChanges();
         anyHandled = true;
     }
@@ -4297,4 +4351,151 @@ int CurveTreeItem::plotItemStyle() const
     if (d_curve->rtti() == QwtPlotItem::Rtti_PlotCurve)
         return static_cast<const QwtPlotCurve *>(d_curve)->style();
     return -1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Layer frame geometry and the dialog's opening size
+// ---------------------------------------------------------------------------------------------
+
+void PlotDialog::initLayerFrameControls()
+{
+    boxLayerX->setObjectName(QStringLiteral("PlotDialogLayerFrameX"));
+    boxLayerY->setObjectName(QStringLiteral("PlotDialogLayerFrameY"));
+    boxLayerW->setObjectName(QStringLiteral("PlotDialogLayerFrameWidth"));
+    boxLayerH->setObjectName(QStringLiteral("PlotDialogLayerFrameHeight"));
+    boxKeepAspect->setObjectName(QStringLiteral("PlotDialogLayerKeepAspect"));
+    boxAspectRatio->setObjectName(QStringLiteral("PlotDialogLayerAspectRatio"));
+
+    const QString posTip =
+            tr("Position of the top-left corner of the layer frame on the page (pixels).");
+    const QString sizeTip = tr("Width and height of the layer frame (the plot area enclosed by the "
+                               "axes). Tick labels and axis titles are added outside it.");
+    boxLayerX->setToolTip(posTip);
+    boxLayerY->setToolTip(posTip);
+    boxLayerW->setToolTip(sizeTip);
+    boxLayerH->setToolTip(sizeTip);
+    boxAspectRatio->setToolTip(tr("Width / height of the layer frame."));
+
+    // With "Keep aspect ratio" the other side of the frame follows the one typed.
+    connect(boxLayerW, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int w) {
+        if (d_linkingFrameSize || d_loadingUi || !boxKeepAspect->isChecked())
+            return;
+        const double ratio = boxAspectRatio->value();
+        if (ratio <= 0.0)
+            return;
+        QScopedValueRollback<bool> linking(d_linkingFrameSize, true);
+        boxLayerH->setValue(qMax(20, qRound(w / ratio)));
+    });
+    connect(boxLayerH, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int h) {
+        if (d_linkingFrameSize || d_loadingUi || !boxKeepAspect->isChecked())
+            return;
+        const double ratio = boxAspectRatio->value();
+        if (ratio <= 0.0)
+            return;
+        QScopedValueRollback<bool> linking(d_linkingFrameSize, true);
+        boxLayerW->setValue(qMax(20, qRound(h * ratio)));
+    });
+    connect(boxAspectRatio, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            [this](double ratio) {
+                if (d_linkingFrameSize || d_loadingUi || !boxKeepAspect->isChecked()
+                    || ratio <= 0.0)
+                    return;
+                QScopedValueRollback<bool> linking(d_linkingFrameSize, true);
+                boxLayerH->setValue(qMax(20, qRound(boxLayerW->value() / ratio)));
+            });
+    // Locking takes the frame's current proportions.
+    connect(boxKeepAspect, &QCheckBox::toggled, this, [this](bool on) {
+        if (d_linkingFrameSize || d_loadingUi || !on || boxLayerH->value() <= 0)
+            return;
+        QScopedValueRollback<bool> linking(d_linkingFrameSize, true);
+        boxAspectRatio->setValue(double(boxLayerW->value()) / double(boxLayerH->value()));
+    });
+}
+
+void PlotDialog::setVisible(bool visible)
+{
+    if (visible && !d_initialSizeFitted && !isVisible()) {
+        d_initialSizeFitted = true;
+        fitInitialSizeToContents();
+    }
+    QDialog::setVisible(visible);
+}
+
+void PlotDialog::fitInitialSizeToContents()
+{
+    ensurePolished();
+    if (QLayout *lay = layout())
+        lay->activate();
+    QStyle *st = style();
+    const int sbW = st ? st->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this) : 18;
+    const int fw = st ? st->pixelMetric(QStyle::PM_DefaultFrameWidth, nullptr, this) : 2;
+
+    // Left: every item of the tree readable without a horizontal scroll bar.
+    int leftW = d_leftTreePanel ? d_leftTreePanel->minimumSizeHint().width() : 210;
+    if (listBox) {
+        listBox->ensurePolished();
+        listBox->doItemsLayout();
+        // (QTreeView makes the override protected; it includes the item indentation.)
+        int textW = static_cast<QAbstractItemView *>(listBox)->sizeHintForColumn(0);
+        if (listBox->header())
+            textW = qMax(textW, listBox->header()->sectionSizeHint(0));
+        const int treeW = textW + 2 * listBox->frameWidth() + sbW + 8;
+        int marginsW = 0;
+        if (d_leftTreePanel && d_leftTreePanel->layout()) {
+            const QMargins m = d_leftTreePanel->layout()->contentsMargins();
+            marginsW = m.left() + m.right();
+        }
+        leftW = qMax(leftW, treeW + marginsW);
+    }
+    if (d_leftTreePanel)
+        leftW = qMax(leftW, d_leftTreePanel->minimumWidth());
+
+    // Right: the tab pages shown, and the layer page whichever item is selected.
+    QSize rightSz = privateTabWidget ? privateTabWidget->sizeHint() : QSize(525, 400);
+    if (layerPage && privateTabWidget) {
+        const int tabBarH =
+                privateTabWidget->tabBar() ? privateTabWidget->tabBar()->sizeHint().height() : 24;
+        const QSize layerNeed = layerPage->sizeHint() + QSize(2 * fw + 6, tabBarH + 2 * fw + 6);
+        rightSz = rightSz.expandedTo(layerNeed);
+    }
+    QScrollArea *contentScroll =
+            findChild<QScrollArea *>(QStringLiteral("PlotDialogContentScrollArea"));
+    const int scrollFrame = contentScroll ? 2 * contentScroll->frameWidth() : 0;
+    rightSz += QSize(scrollFrame + 4, scrollFrame + 4);
+
+    const int handleW = d_mainSplitter ? d_mainSplitter->handleWidth() : 6;
+    QSize need(leftW + handleW + rightSz.width(),
+               qMax(rightSz.height(),
+                    d_leftTreePanel ? d_leftTreePanel->sizeHint().height() : 0));
+    if (QLayout *lay = layout()) {
+        // The rest of the dialog: margins, separator and button row.
+        const QSize total = lay->totalSizeHint();
+        const QSize splitHint = d_mainSplitter ? d_mainSplitter->sizeHint() : QSize();
+        const QMargins m = lay->contentsMargins();
+        need.setWidth(qMax(total.width(), need.width() + m.left() + m.right()));
+        need.setHeight(need.height() + qMax(0, total.height() - splitHint.height()));
+    }
+    need = need.expandedTo(QSize(780, 520));
+
+    // Never larger than the screen (same allowance as ToriUx::fitWindowToAvailableScreen).
+    QScreen *scr = nullptr;
+    if (QWidget *pw = parentWidget())
+        scr = pw->window()->screen();
+    if (!scr)
+        scr = screen();
+    if (!scr)
+        scr = QGuiApplication::primaryScreen();
+    if (scr) {
+        const QRect avail = scr->availableGeometry();
+        need = need.boundedTo(QSize(qMax(200, avail.width() - 24), qMax(150, avail.height() - 48)));
+    }
+    need = need.expandedTo(minimumSize());
+    resize(need);
+    if (d_mainSplitter) {
+        const QMargins lm = layout() ? layout()->contentsMargins() : QMargins(10, 10, 10, 10);
+        const int mainW = need.width() - lm.left() - lm.right();
+        const int l = qMin(leftW, qMax(d_leftTreePanel ? d_leftTreePanel->minimumWidth() : 0,
+                                       mainW - handleW - 200));
+        d_mainSplitter->setSizes({ l, qMax(200, mainW - handleW - l) });
+    }
 }

@@ -240,6 +240,7 @@ if( WIN32 )
     "src/ole_test_suites_118.cpp"
     "src/ole_test_suites_119.cpp"
     "src/ole_test_suites_120.cpp"
+    "src/ole_test_suites_121.cpp"
     "src/ole_test_suites_122.cpp"
     "src/ole_test_suites_123.cpp"
     "src/ole_test_suites_124.cpp"
@@ -266,7 +267,7 @@ if( WIN32 )
 
   # Register modular regression suites (36..124, note: 54 was never allocated) with CTest
   foreach( _sid RANGE 36 124 )
-    if( NOT _sid EQUAL 54 AND NOT _sid EQUAL 121 )
+    if( NOT _sid EQUAL 54 )
       add_test(
         NAME "ole_suite_${_sid}"
         COMMAND scidavis_ole_test "--suite=${_sid}"

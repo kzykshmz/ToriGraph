@@ -91,6 +91,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 118, "runSuite118PptxZeroComRegressions", &runSuite118PptxZeroComRegressions },
     { 119, "runSuite119GraphMouseKeyboardInteraction", &runSuite119GraphMouseKeyboardInteraction },
     { 120, "runSuite120WorksheetClipboardAndKeys", &runSuite120WorksheetClipboardAndKeys },
+    { 121, "runSuite121PlotDialogLayerFrameGeometry", &runSuite121PlotDialogLayerFrameGeometry },
     { 122, "runSuite122DataPointsInFrontOfAxes", &runSuite122DataPointsInFrontOfAxes },
     { 123, "runSuite123TransparentGraphBackgroundDefault", &runSuite123TransparentGraphBackgroundDefault },
     { 124, "runSuite124InspectorTickLength", &runSuite124InspectorTickLength },
@@ -5673,6 +5674,9 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
         return 1;
     mw->savedProject();
     if (runSuite120WorksheetClipboardAndKeys(mw) != 0)
+        return 1;
+    mw->savedProject();
+    if (runSuite121PlotDialogLayerFrameGeometry(mw) != 0)
         return 1;
     mw->savedProject();
     if (runSuite122DataPointsInFrontOfAxes(mw) != 0)

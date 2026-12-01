@@ -73,6 +73,8 @@ public:
                    const QFont &legendfont);
     void insertColumnsList(const QStringList &names) { columnNames = names; };
     void setMultiLayer(MultiLayer *ml);
+    //! Opens large enough for the tree item names and the tab pages (within the screen).
+    void setVisible(bool visible) override;
 
 public slots:
     void showAll(bool all);
@@ -313,9 +315,17 @@ private:
     QLabel *labelPageSize, *labelPageZoom;
     QPushButton *btnOpenPageSetup;
 
+    // Position / size of the layer frame (the plot area the axes enclose), in page pixels.
     QSpinBox *boxLayerX, *boxLayerY, *boxLayerW, *boxLayerH;
     QCheckBox *boxKeepAspect;
     QDoubleSpinBox *boxAspectRatio;
+    QRect d_layerFrameLoaded;
+    double d_layerAspectLoaded = 0.0;
+    bool d_layerKeepLoaded = false;
+    bool d_linkingFrameSize = false;
+    bool d_initialSizeFitted = false;
+    void initLayerFrameControls();
+    void fitInitialSizeToContents();
     QComboBox *boxFramePreset;
     QComboBox *boxLinkParentLayer, *boxLinkXMode, *boxLinkYMode;
     QLineEdit *editLinkXFormula, *editLinkYFormula;

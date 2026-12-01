@@ -898,6 +898,50 @@ void MultiLayer::setLayerCanvasSize(int w, int h)
         d_target_aspect_ratio = (double)w / (double)h;
 }
 
+QRect MultiLayer::layerFrameRect(Graph *g)
+{
+    if (!g || !g->plotWidget() || !g->plotWidget()->plotLayout())
+        return QRect();
+    Plot *p = g->plotWidget();
+    p->updateLayout();
+    const QRect cr = p->plotLayout()->canvasRect();
+    if (cr.width() <= 0 || cr.height() <= 0)
+        return QRect();
+    return cr.translated(g->pos() + p->pos());
+}
+
+void MultiLayer::setLayerFrameRect(Graph *g, const QRect &frame)
+{
+    if (!g || !g->plotWidget() || !g->plotWidget()->plotLayout() || frame.width() <= 0
+        || frame.height() <= 0)
+        return;
+    Plot *p = g->plotWidget();
+    // A frame size must not rescale the fonts (Graph::resizeEvent would with autoscaleFonts).
+    const bool savedAutoFonts = g->autoscaleFonts();
+    g->setAutoscaleFonts(false);
+    // The decorations depend a little on the frame size (tick labels come and go), so the
+    // layer rectangle is corrected until the frame itself has the size asked for.
+    for (int iter = 0; iter < 6; ++iter) {
+        p->updateLayout();
+        const QRect cr = p->plotLayout()->canvasRect();
+        if (cr.width() <= 0 || cr.height() <= 0)
+            break;
+        const int left = p->x() + cr.left();
+        const int top = p->y() + cr.top();
+        const int right = g->width() - (left + cr.width());
+        const int bottom = g->height() - (top + cr.height());
+        const QRect geo(frame.x() - left, frame.y() - top, qMax(40, frame.width() + left + right),
+                        qMax(40, frame.height() + top + bottom));
+        if (geo == g->geometry())
+            break;
+        g->setGeometry(geo);
+        p->resize(geo.size() - QSize(p->x(), p->y()));
+    }
+    p->updateLayout();
+    g->setAutoscaleFonts(savedAutoFonts);
+    g->refreshMarkerPixelCaches();
+}
+
 void MultiLayer::setKeepAspectRatio(bool keep)
 {
     if (d_keep_aspect_ratio == keep)
@@ -1348,6 +1392,23 @@ void MultiLayer::setPageZoom(double factor)
             }
         }
         gr->setProperty(kZoomBaseGeomProp, base);
+        // The frame (plot area) at 100 %, taken the same way as the layer rectangle.
+        QRectF baseFrame;
+        {
+            const QRect curFrame = layerFrameRect(gr);
+            const QVariant bfV = gr->property(kZoomBaseFrameProp);
+            const QVariant afV = gr->property(kZoomAppliedFrameProp);
+            const bool sameSize = appliedV.isValid() && bfV.isValid() && afV.isValid()
+                    && appliedV.toRect().size() == gRect.size();
+            const QPoint moved =
+                    sameSize ? gRect.topLeft() - appliedV.toRect().topLeft() : QPoint();
+            if (sameSize && afV.toRect().translated(moved) == curFrame) {
+                baseFrame = bfV.toRectF().translated(moved.x() / prevZoom, moved.y() / prevZoom);
+            } else if (curFrame.isValid()) {
+                baseFrame = baseRect(curFrame);
+            }
+        }
+        gr->setProperty(kZoomBaseFrameProp, baseFrame.isValid() ? QVariant(baseFrame) : QVariant());
         // The 60 px minimum is for the view only; the 100 % rectangle keeps its own size.
         const QRect scaledRect(qRound(base.x() * d_page_zoom), qRound(base.y() * d_page_zoom),
                                qMax(60, qRound(base.width() * d_page_zoom)),
@@ -1357,6 +1418,19 @@ void MultiLayer::setPageZoom(double factor)
         // The text grows with the page like under a magnifier; the stored pt stay as they are.
         gr->plotWidget()->setDisplayFontScale(d_page_zoom);
         gr->plotWidget()->updateAxes();
+        // Tick lengths, pen widths and spacing stay in pixels, so the decorations do not grow
+        // exactly with the zoom and the frame came out of shape (a square 208 x 208 frame was
+        // 375 x 365 at 160 %). The frame itself is magnified exactly; the layer rectangle takes
+        // up the difference.
+        if (baseFrame.isValid() && !gr->linkedParentLayer()
+            && base.width() * d_page_zoom >= 60 && base.height() * d_page_zoom >= 60) {
+            const QRect targetFrame(qRound(baseFrame.x() * d_page_zoom),
+                                    qRound(baseFrame.y() * d_page_zoom),
+                                    qRound(baseFrame.width() * d_page_zoom),
+                                    qRound(baseFrame.height() * d_page_zoom));
+            if (targetFrame.width() >= 20 && targetFrame.height() >= 20)
+                setLayerFrameRect(gr, targetFrame);
+        }
         gr->plotWidget()->replot();
         gr->setIgnoreResizeEvents(savedIgnore[i]);
     }
@@ -1385,6 +1459,8 @@ void MultiLayer::setPageZoom(double factor)
                 pl->updateLayout();
                 gr->refreshMarkerPixelCaches();
             }
+            const QRect fr = layerFrameRect(gr);
+            gr->setProperty(kZoomAppliedFrameProp, fr.isValid() ? QVariant(fr) : QVariant());
         }
     }
     lastSize = canvas ? canvas->size() : newCanvasSize;

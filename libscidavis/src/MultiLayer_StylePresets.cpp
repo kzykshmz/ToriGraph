@@ -328,6 +328,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         if (Graph *gr = qobject_cast<Graph *>(graphsList.at(i))) {
             gr->setProperty(kZoomAppliedGeomProp, QVariant());
             gr->setProperty(kZoomBaseGeomProp, QVariant());
+            gr->setProperty(kZoomBaseFrameProp, QVariant());
+            gr->setProperty(kZoomAppliedFrameProp, QVariant());
         }
     }
     setPageSizePhysical(pageW, pageH, UnitMm, targetDpi);

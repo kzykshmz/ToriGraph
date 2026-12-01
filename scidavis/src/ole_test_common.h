@@ -700,6 +700,7 @@ int runSuite117ClipboardEmfRegressions(ApplicationWindow *mw);
 int runSuite118PptxZeroComRegressions(ApplicationWindow *mw);
 int runSuite119GraphMouseKeyboardInteraction(ApplicationWindow *mw);
 int runSuite120WorksheetClipboardAndKeys(ApplicationWindow *mw);
+int runSuite121PlotDialogLayerFrameGeometry(ApplicationWindow *mw);
 int runSuite122DataPointsInFrontOfAxes(ApplicationWindow *mw);
 int runSuite123TransparentGraphBackgroundDefault(ApplicationWindow *mw);
 int runSuite124InspectorTickLength(ApplicationWindow *mw);

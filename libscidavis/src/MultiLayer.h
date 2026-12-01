@@ -398,6 +398,11 @@ public slots:
 
     QSize layerCanvasSize() { return QSize(l_canvas_width, l_canvas_height); };
     void setLayerCanvasSize(int w, int h);
+    //! The frame of layer \a g (its plot area, enclosed by the axes) in page coordinates.
+    static QRect layerFrameRect(Graph *g);
+    //! Moves and resizes layer \a g so that its frame becomes \a frame; the tick labels and
+    //! axis titles stay outside it and keep their font size.
+    static void setLayerFrameRect(Graph *g, const QRect &frame);
 
     int horizontalAlignement() { return hor_align; };
     int verticalAlignement() { return vert_align; };
@@ -690,6 +695,9 @@ private:
     QList<QPointer<Graph>> prevLayers;
     QVector<QRect> prevLayerGeometry;
     QVector<QSize> prevPlotSize;
+    // setPageZoom()'s per-layer zoom state (100 % rectangle and frame, last applied ones), put
+    // back with the geometry so the next zoom starts from the same state as before the export.
+    QVector<QVector<QVariant>> prevZoomProps;
     // Per layer (prevLayers): the axes whose autoscale is paused for the export. Autoscaling
     // adds the symbol size in pixels to the data range (PlotCurve::boundingRect), so redrawing
     // at the smaller 100 % canvas could widen an axis by a tick step (-3..2 became -4..2) and

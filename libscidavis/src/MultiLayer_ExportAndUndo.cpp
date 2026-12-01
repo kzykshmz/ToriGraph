@@ -177,6 +177,10 @@ ScopedUnzoomForExport::ScopedUnzoomForExport(MultiLayer *target) : ml(target)
             prevLayers << QPointer<Graph>(gr);
             prevLayerGeometry << gr->geometry();
             prevPlotSize << gr->plotWidget()->size();
+            prevZoomProps << QVector<QVariant>{ gr->property(kZoomBaseGeomProp),
+                                                gr->property(kZoomAppliedGeomProp),
+                                                gr->property(kZoomBaseFrameProp),
+                                                gr->property(kZoomAppliedFrameProp) };
             // Keep the on-screen ranges while the page is at 100 %: an autoscaled axis is held
             // at its current division (see pausedAutoAxes) and autoscales again on restore.
             Plot *pl = gr->plotWidget();
@@ -248,6 +252,19 @@ void ScopedUnzoomForExport::restoreNow()
             gr->plotWidget()->replot();
             gr->setIgnoreResizeEvents(ign);
             moved = true;
+        }
+        // The layers are back on their rectangles; so is the zoom state that goes with them
+        // (setPageZoom() above may have given a layer a rectangle a pixel off, which would make
+        // the next zoom take the layer as resized and start from other 100 % rectangles).
+        for (int i = 0; i < prevLayers.size() && i < prevZoomProps.size(); ++i) {
+            Graph *gr = prevLayers.at(i);
+            if (!gr)
+                continue;
+            const QVector<QVariant> &zp = prevZoomProps.at(i);
+            gr->setProperty(kZoomBaseGeomProp, zp.value(0));
+            gr->setProperty(kZoomAppliedGeomProp, zp.value(1));
+            gr->setProperty(kZoomBaseFrameProp, zp.value(2));
+            gr->setProperty(kZoomAppliedFrameProp, zp.value(3));
         }
         ml->l_canvas_width = prevLayerCanvasW;
         ml->l_canvas_height = prevLayerCanvasH;
