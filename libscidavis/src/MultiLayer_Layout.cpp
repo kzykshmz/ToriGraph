@@ -1407,6 +1407,13 @@ void MultiLayer::setPageZoom(double factor)
             } else if (curFrame.isValid()) {
                 baseFrame = baseRect(curFrame);
             }
+            // Whole pixels at 100 %: a whole-pixel frame comes back unchanged from a zoom of 100 %
+            // or more (|rounding| / zoom < 0.5), so taking it again from the zoomed frame (after an
+            // Undo, a reload or an export) gives the same 100 % frame. A fractional one moved
+            // the 100 % frame by a pixel (89.65 -> 90 before, 143 / 1.6 = 89.38 -> 89 after).
+            if (baseFrame.isValid())
+                baseFrame = QRectF(qRound(baseFrame.x()), qRound(baseFrame.y()),
+                                   qRound(baseFrame.width()), qRound(baseFrame.height()));
         }
         gr->setProperty(kZoomBaseFrameProp, baseFrame.isValid() ? QVariant(baseFrame) : QVariant());
         // The 60 px minimum is for the view only; the 100 % rectangle keeps its own size.
