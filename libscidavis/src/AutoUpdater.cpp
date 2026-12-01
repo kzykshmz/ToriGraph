@@ -2445,6 +2445,19 @@ QString AutoUpdater::writeWindowsStagingUpdaterScript(const QString &downloadedF
     psScript += QStringLiteral("# ToriGraph Staged Windows Auto-Updater\r\n");
     psScript += QStringLiteral("Set-StrictMode -Version Latest\r\n");
     psScript += QStringLiteral("$ErrorActionPreference = 'Stop'\r\n\r\n");
+    // Started from PowerShell 7 (or from ToriGraph launched there), Windows PowerShell 5.1
+    // inherits PSModulePath with the PowerShell 7 modules first and then cannot load
+    // Microsoft.PowerShell.Security (Get-AuthenticodeSignature) and the like: use the module
+    // folders of Windows PowerShell itself.
+    psScript += QStringLiteral(
+            "if ($PSVersionTable.PSEdition -eq 'Desktop') {\r\n"
+            "    $env:PSModulePath = @(\r\n"
+            "        (Join-Path ([Environment]::GetFolderPath('MyDocuments')) "
+            "'WindowsPowerShell\\Modules'),\r\n"
+            "        (Join-Path $env:ProgramFiles 'WindowsPowerShell\\Modules'),\r\n"
+            "        (Join-Path $PSHOME 'Modules')\r\n"
+            "    ) -join ';'\r\n"
+            "}\r\n\r\n");
     psScript += QStringLiteral("$DownloadedFile = %1\r\n").arg(psSingleQuote(pkgPath));
     psScript += QStringLiteral("$TargetInstallDir = %1\r\n").arg(psSingleQuote(installDir));
     psScript += QStringLiteral("$ExeName = %1\r\n").arg(psSingleQuote(binaryName));
