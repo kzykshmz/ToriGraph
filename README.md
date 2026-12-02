@@ -6,9 +6,9 @@
 [![Release](https://img.shields.io/github/v/release/kzykshmz/ToriGraph?label=Download%20Installer)](https://github.com/kzykshmz/ToriGraph/releases/latest)
 [![License: GPL v2+](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)](#installation-windows)
-[![Python SDK](https://img.shields.io/badge/Python%20SDK-3.8%2B-3776AB.svg)](python/README.md)
+[![Python SDK](https://img.shields.io/badge/Python%20SDK-3.8%2B-3776AB.svg)](python/README.en.md)
 
-**ToriGraph** is an open-source scientific plotting and data analysis application derived from [SciDAVis](https://github.com/SciDAVis/scidavis), extended for publication-grade figures, materials science workflows, native Windows PowerPoint OLE embedding (`ToriGraph.Graph.1`), and headless Python / AI-agent automation.
+**ToriGraph** is an open-source scientific plotting and data analysis application derived from [SciDAVis](https://github.com/SciDAVis/scidavis) (descended from QtiPlot 0.9-rc2), extended for publication-grade figures, materials science workflows, native Windows PowerPoint OLE embedding (`ToriGraph.Graph.1`), and headless Python / AI-agent automation.
 
 ![ToriGraph Workspace (English UI)](screenshots/torigraph_en.png)
 
@@ -17,21 +17,45 @@
 ## Key Features
 
 - **Publication-Ready 2D & 3D Graphing**
-  - Default 2D styling tailored for journal submission: square frame, inward ticks on all four sides, Arial typography, and crisp high-DPI PNG / PDF / SVG / EMF+ vector output.
-  - 40+ scientific plot types including scatter/line, stacked Y-offset, dual/multi-layer, linked/inset zoom layers, box/violin/jitter, ternary, waterfall, spectrogram, contour, Weibull probability paper, and 3D surfaces.
-  - Direct canvas manipulation, Origin-style Plot Details / Graph Inspector dock, color palette manager, mini-toolbar, and page-level undo/redo.
+  - Journal-ready 2D defaults (v3.0.1): square frame, inward ticks on all four sides, Arial typography, transparent layer/canvas backgrounds (0% opacity white), and data points drawn in front of axes.
+  - Built-in style presets (`isij_85mm`, `lab_slide_83mm`, `slide_28pt`, `journal_2col_175mm`), 40+ scientific plot types (scatter/line, stacked Y-offset, dual/multi-layer, linked/inset zoom layers, box/violin/jitter, ternary, waterfall, spectrogram, contour, Weibull probability paper, XRD pole figures, and 3D surfaces), and crisp export to high-DPI PNG, TIFF (LZW), PDF, SVG (mm), EMF+, and `.pptx` *(EPS/PS export is not supported in Qt5 builds)*.
+  - Direct canvas manipulation, Origin-style Plot Details (frame-based geometry) and Graph Inspector dock, color palette manager, mini-toolbar, and page-level undo/redo.
 - **Native Windows PowerPoint OLE Integration (`ToriGraph.Graph.1`)**
   - Copy and embed editable vector graphs directly into Microsoft PowerPoint slides and double-click to re-open and edit them in ToriGraph.
-  - Supports **Zero-COM `.pptx` generation** via the Python SDK (`to_pptx`), embedding editable OLE graphs without launching PowerPoint or touching the clipboard.
+  - **Zero-COM `.pptx` generation** via both the GUI (**Send to PowerPoint…**) and the Python SDK (`to_pptx`), writing OpenXML `.pptx` packages with OLE2 CFB + EMF previews without launching PowerPoint or touching the clipboard.
 - **Materials Science & Spectroscopy Workbench**
-  - Peak analyzer with automatic peak detection, multi-peak nonlinear fitting (58+ built-in models, constrained/weighted/robust fitting), baseline subtraction, and peak integration.
-  - Built-in analyses for tensile testing (Young's modulus, 0.2% offset yield stress, UTS, Kocks–Mecking work-hardening), XRD / spectroscopy, EIS (Nyquist/Bode), Arrhenius & Tauc plots, Weibull reliability analysis, Savitzky–Golay / LOWESS / Whittaker smoothing, FFT, and graph digitization.
-  - Worksheet Long Name / Units / `F(x)=` dynamic recalculation, 20 built-in materials science & metal mechanics sample datasets / multi-window project packs, and import support for instrument CSV/RAS and legacy Origin project files (`.opj` / `.opju`).
-- **Full Bilingual UI (Japanese / English) & Built-In Auto-Updater**
-  - Complete built-in Japanese and English interface with instant switching and unified modern ribbon + dock layout.
-  - Built-in GitHub Releases auto-updater with SHA-256 verification and silent in-place update support.
+  - Multi-peak nonlinear fitting (58 built-in models + 5 GSL plugins; 11 peak profiles and 5 baseline modes including ALS; constrained, weighted, and robust fitting) and peak integration.
+  - Built-in analyses for tensile testing (Young's modulus, 0.2% offset yield stress, UTS, Kocks–Mecking work-hardening), XRD (Scherrer, Williamson–Hall, Kα2 stripping, pole figures), Kissinger TDS/DSC, EIS (Nyquist/Bode), Arrhenius & Tauc plots, Weibull reliability analysis, Savitzky–Golay / LOWESS / Whittaker smoothing, FFT/wavelets, and graph digitization.
+  - Multi-sheet workbooks with Long Name / Units / `F(x)=` dynamic recalculation ("Green Lock"), 20 built-in materials science & metal mechanics sample datasets, native multi-sheet `.xlsx` / `.xlsm` import, instrument formats (CSV, TSV, TXT, DAT, RAS, XY, XYE, UXD, CHI, MPT, DTA), and Origin project import (`.opju` built-in; `.opj` / `.ogw` / `.ogm` / `.ogg` / `.org` via `-DORIGIN_IMPORT=ON`).
+- **Bilingual UI (English / Japanese), Built-In Quick Guide & Auto-Updater**
+  - Complete English and Japanese interface with instant live switching (`7,622` dictionary entries), unified ribbon + dock layout, and built-in **F1 Quick Guide** ([manual/index.en.html](manual/index.en.html) / [manual/index.html](manual/index.html)).
+  - Built-in GitHub Releases auto-updater with URL allow-list, mandatory SHA-256 verification, and Windows Authenticode checks.
 - **Headless Python Automation SDK (`torigraph`)**
-  - Zero-dependency pure-Python 3.8+ JSON-RPC 2.0 client ([python/README.md](python/README.md)) supporting NumPy, Pandas (`attrs["units"]` / `attrs["long_names"]`), Polars, atomic batching (`with app.batch():`), self-healing layout (`auto_layout()`), and reproducible script export (`to_python_script()`).
+  - Zero-dependency pure-Python 3.8+ JSON-RPC 2.0 client ([python/README.en.md](python/README.en.md) | [日本語](python/README.md)) exposing 236 cataloged methods (`ping` + 235 dotted methods across 12 domains), supporting NumPy, Pandas (`attrs["units"]` / `attrs["long_names"]`), Polars, atomic batching (`with app.batch():`), self-healing layout (`auto_layout()`), and reproducible script export (`to_python_script()`).
+
+---
+
+## Documentation Hub
+
+Browse the full documentation portal in [docs/README.md](docs/README.md) or jump directly to a guide:
+
+| Guide / Reference | Language | Description |
+| --- | --- | --- |
+| [Documentation Hub](docs/README.md) | EN / JA | Complete documentation index organized by user role |
+| [Getting Started](docs/getting-started.md) | EN | Installation, UI tour, data import, plotting, and export |
+| [Getting Started (日本語)](docs/getting-started.ja.md) | JA | インストール、UI ツアー、データ取込・作図・書き出し入門 |
+| [Features & Analysis Reference](docs/features-and-analysis.md) | EN | Plot types, 58+5 fit models, MultiPeakFit, MatSci workbench, stats |
+| [PowerPoint OLE & Zero-COM `.pptx`](docs/powerpoint-ole.md) | EN | Embedding, double-click re-editing, `to_pptx()`, and OLE repair |
+| [Origin Migration Guide](docs/origin-migration.md) | EN | `.opju`/`.opj` import and Origin-to-ToriGraph workflow mapping |
+| [CLI & Automation Reference](docs/cli-and-automation.md) | EN | CLI flags, environment variables, JSON-RPC 2.0, and 12-domain API |
+| [Python SDK Reference (English)](python/README.en.md) | EN | `torigraph` client API, `to_pptx()`, batching, and layout helpers |
+| [Python SDK Reference (日本語)](python/README.md) | JA | Python 自動化 SDK `torigraph` 完全リファレンス |
+| [Troubleshooting & FAQ](docs/troubleshooting.md) | EN | OLE registration, encoding, HiDPI, OpenGL, and compatibility fixes |
+| [Architecture Overview](docs/architecture.md) | EN | System components, OLE/PPTX dataflow, test suites, and CI/CD |
+| [Building & Packaging Guide](INSTALL.md) | EN | Windows (`micromamba` / `vcpkg`), Linux/macOS builds, and installers |
+| [Contributing Guide](CONTRIBUTING.md) | EN | Dev workflow, regression suites, ASan, static hygiene, and i18n |
+| [Changelog](ChangeLog.md) | EN / JA | Release notes (`v3.0.1`, `v3.0.0`, `v2.4.0`) and compatibility notes |
+| [Security Policy](SECURITY.md) | EN | Supported versions, security model, and private reporting |
 
 ---
 
@@ -43,7 +67,7 @@ Download the latest **`ToriGraph-<version>-win64-setup.exe`** from **[GitHub Rel
 
 The integrated installer sets up everything in one step (per-user installation by default, **no administrator privileges required**):
 
-- **ToriGraph** desktop application (all Qt5 / GSL / muParser runtimes, fit plugins, and Japanese/English translations bundled)
+- **ToriGraph** desktop application (all Qt5 / GSL / muParser runtimes, fit plugins, built-in F1 Quick Guide, and English/Japanese translations bundled)
 - **Windows OLE Server (`ToriGraph.Graph.1`)** registration for PowerPoint / Word double-click in-place graph re-editing
 - **Python Automation SDK (`torigraph`)** installed offline into your detected Python 3.8+ environment, plus `TORIGRAPH_EXE` and user `PATH` setup
 - **`.sciprj` project file association** and Start Menu repair shortcuts
@@ -90,10 +114,11 @@ with tg.launch(headless=True) as app:
 
     g = app.plot_xy(df, "Time", "Signal", style="line", lw=1.8, color="#0072B2")
     g.export("figure1.png", dpi=600)
-    g.to_pptx("slides.pptx", preset="slide_28pt")
+    # lab_slide_83mm (83.3x83.3 mm, 12.9 pt Arial) is auto-placed at 140% (= 18 pt on slide)
+    g.to_pptx("slides.pptx", preset="lab_slide_83mm")
 ```
 
-See [python/README.md](python/README.md) for the full SDK guide.
+See [python/README.en.md](python/README.en.md) ([日本語版](python/README.md)) for the full SDK guide.
 
 ### 3. Settings: Back Up, Move to Another PC, Lab Defaults
 
@@ -104,25 +129,34 @@ See [python/README.md](python/README.md) for the full SDK guide.
 
 ## Building from Source
 
-### Prerequisites (Windows / MSVC)
+### Developer Workflow (`scripts/dev.ps1`, Recommended on Windows)
 
-- CMake 3.16+ and Visual Studio (C++17)
-- Qt 5 (5.12+ / 5.15: Core, Gui, Widgets, Svg, Network, PrintSupport, Xml, OpenGL, LinguistTools)
-- GSL, muParser, zlib (e.g., via `vcpkg`)
-- Git submodules (`3rdparty/qwt5-qt5`, `3rdparty/liborigin`)
-
-### Build Steps
+With the local `.deps` toolchain (`micromamba` + Ninja + PCH + `sccache`) configured per [INSTALL.md](INSTALL.md), `scripts/dev.ps1` handles MSVC `VSLANG=1033`, `TORIGRAPH_NO_OLE_REGISTER=1`, testing, ASan, and lint gates automatically:
 
 ```powershell
 git clone --recursive https://github.com/kzykshmz/ToriGraph.git
 cd ToriGraph
 
+# Incremental Release build (CMakePresets.json "release" preset)
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
+
+# Run C++ regression suites, Python SDK tests, or quality gates
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 py-test
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 lint
+```
+
+### Standard CMake / `vcpkg` Build (Windows / MSVC)
+
+Requires CMake 3.16+, Visual Studio (C++17), Qt 5 (5.12+ / 5.15: Core, Gui, Widgets, Svg, Network, PrintSupport, Xml, OpenGL, LinguistTools), GSL, muParser, zlib, and Git submodules (`3rdparty/qwt5-qt5`, `3rdparty/liborigin`):
+
+```powershell
 cmake -B build -DCMAKE_TOOLCHAIN_FILE=<path-to-vcpkg>/scripts/buildsystems/vcpkg.cmake `
-  -DORIGIN_IMPORT=ON -DBUILD_TESTS=ON
+  -DORIGIN_IMPORT=ON -DBUILD_QWT=ON -DBUILD_QWTPLOT3D=ON
 cmake --build build --config Release --parallel
 ```
 
-For other platforms and build options, see [INSTALL.md](INSTALL.md).
+For Linux/macOS builds, CMake options, and installer packaging, see [INSTALL.md](INSTALL.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

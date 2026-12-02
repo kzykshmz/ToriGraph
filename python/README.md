@@ -1,9 +1,13 @@
 # ToriGraph Python Automation SDK (`torigraph`)
 
-`torigraph` は、科学グラフ作成・データ解析ソフトウェア **ToriGraph** の**すべての操作**を Python スクリプトおよび AI エージェントからヘッドレス・非対話・決定論的に自動実行するための公式クライアント SDK です。
+[English](README.en.md) | **日本語**
+
+関連ドキュメント: [ToriGraph 本体 README (日本語)](../README.ja.md) · [CLI & 自動化リファレンス](../docs/cli-and-automation.md) · [PowerPoint OLE & `.pptx` ガイド](../docs/powerpoint-ole.md)
+
+`torigraph` は、科学グラフ作成・データ解析ソフトウェア **ToriGraph** の**すべての操作**を Python スクリプトおよび AI エージェントからヘッドレス・非対話・毎回同じ結果が得られるよう再現性高く自動実行するための公式クライアント SDK です。
 
 - **コア依存ゼロ（`to_pptx` 除く）**: `import torigraph as tg` およびすべてのグラフ作成・解析 RPC は Python 3.8+ 標準ライブラリのみで即時ロードされます（PowerPoint `.pptx` 生成機能 `to_pptx()` を呼び出す場合のみ追加で `python-pptx` パッケージが必要です）。
-- **NumPy / Pandas / Polars / `pathlib.Path` ゼロフリクション対応**: `np.ndarray`, `pd.DataFrame`（`df.attrs["units"]` / `"long_names"` 自動保持・往復変換）, `pl.DataFrame` をダックタイピングで直接入出力できます。
+- **NumPy / Pandas / Polars / `pathlib.Path` 変換不要の直接入出力**: `np.ndarray`, `pd.DataFrame`（`df.attrs["units"]` / `"long_names"` 自動保持・往復変換）, `pl.DataFrame` をダックタイピングで直接入出力できます。
 - **Zero-COM PowerPoint ネイティブ OLE デッキ生成 (`to_pptx`)**: `POWERPNT.EXE` や OS クリップボードに一切触れずに、PowerPoint 上でダブルクリック再編集可能な `ToriGraph.Graph.1` ベクター OLE スライド（`.pptx`）を生成・差分更新します（要 `python-pptx`）。
 - **AI エージェント自律機能**: 単一往復・失敗時自動ロールバックの `with app.batch():`、自己修復レイアウト `g.auto_layout()`、グラフからの再現スクリプト逆生成 `g.to_python_script()`、および全 RPC 自己発見カタログ `app.describe_api()` を備えています。
 
@@ -54,11 +58,11 @@ Loopback TCP 接続では `rpc.auth` トークン認証が行われます。ト�
 
 ### 待ち時間・再接続と版の照合
 
-- `launch(timeout=30)` の `timeout` は起動待ち(接続できるまで)の秒数です。各呼び出しの応答待ちは別で、既定は `tg.DEFAULT_RPC_TIMEOUT`(120 秒)です。
+- `launch(timeout=30)` の `timeout` は起動待ち（接続できるまで）の秒数です。各呼び出しの応答待ちは別で、既定は `tg.DEFAULT_RPC_TIMEOUT`（120 秒）です。
 - 重い処理だけ待ち時間を延ばすときは `app.call("analysis.xxx", ..., rpc_timeout=600)`、セッション全体なら `tg.launch(rpc_timeout=600)` または `app.rpc_timeout = 600` とします。
 - 応答は JSON-RPC の `id` で照合します。待ち時間を過ぎると `ToriGraphTimeoutError`（`TransportError` のサブクラス）、相手側切断や通信断では `ToriGraphDisconnectedError`（`TransportError` のサブクラス）が発生し、遅れて届いた応答を取り違えないようその接続は無効化されます。
 - `connect` / `connect_or_launch` / `launch` で開いたセッションは `app.reconnect()` で同じエンドポイントへ再接続でき、ToriGraph 側のウィンドウ・テーブル・グラフはそのまま保持されます。
-- 接続時にアプリと SDK の版を照合し、違えば `tg.ToriGraphVersionWarning` を出します(`check_version=False` で省略)。アプリに同梱の SDK(`scripts/install-python-sdk.ps1`)を入れ直すと一致します。
+- 接続時にアプリと SDK の版を照合し、違えば `tg.ToriGraphVersionWarning` を出します（`check_version=False` で省略）。アプリに同梱の SDK（`scripts/install-python-sdk.ps1`）を入れ直すと一致します。
 
 ### テスト
 
@@ -100,7 +104,7 @@ with tg.launch(headless=True) as app:
 
     # DataFrame から直接プロット（単位・Long Name も自動反映）
     g = app.plot_xy(df, "Strain", "Stress", style="line", lw=1.8, color="#0072B2")
-    g.isij_style()  # ISIJ 85mm 幅・内向き目盛・非ボールド Arial 一括適用
+    g.isij_style()  # ISIJ 85mm 幅・内向き目盛り・非ボールド Arial 一括適用
 
     # ヤング率 E・0.2%耐力・引張強さ UTS + Kocks-Mecking (dσ_t/dε_t vs σ_t または Considère) 加工硬化解析
     tensile = g.analyze_tensile(offset=0.002, plot_construction=True)
@@ -169,7 +173,7 @@ with tg.launch(headless=True) as app:
         g.isij_style()
         g.add_reference_line(value=180.0, orientation="horizontal", label="Target HV")
 
-    # はみ出し・目盛衝突・凡例/コールアウト重なり・パネル不揃いを 1 コールで自動解消
+    # はみ出し・目盛り衝突・凡例/コールアウト重なり・パネル不揃いを 1 コールで自動解消
     g.auto_layout(pad_fraction=0.05, allow_outside_legend=True)
 
     # 現在のグラフからスタンドアロン実行可能な Python スクリプトを逆生成
@@ -219,7 +223,7 @@ with tg.launch(headless=True) as app:
 
 ## 4. AI エージェント自己発見・幾何レイアウト診断・実機ラボデータ読込
 
-### A. 自己発見 API カタログ (`app.describe_api`)
+### A. API カタログの自動取得（自己発見: `app.describe_api`）
 
 全 RPC メソッドの引数型・デフォルト値・列挙値・Python SDK シグネチャ・呼び出し例を JSON で即時取得できます。不正な列名や選択肢を渡した場合は `tg.RpcError`（`-32602`）の `err.available` に有効な候補一覧が返り、先頭 10 件は例外メッセージ `str(err)` にも表示されます。
 
@@ -231,7 +235,7 @@ spec = app.describe_api("graph.auto_layout")    # 単一メソッドの詳細ス
 
 ### B. 1 コール幾何・視覚診断 (`g.inspect()` / `g.diagnose_layout()`)
 
-`g.inspect()` はページ寸法・グリッド・各レイヤのピクセル矩形・主目盛座標と表示ラベル・曲線の有効点数とクリッピング率・凡例/コールアウト境界を一括返却し、以下の決定論的レイアウト警告を検出します（`g.auto_layout()` で自動解消可能）:
+`g.inspect()` はページ寸法・グリッド・各レイヤーのピクセル矩形・主目盛り座標と表示ラベル・曲線の有効点数とクリッピング率・凡例/コールアウト境界を一括返却し、以下の決定論的レイアウト警告を検出します（`g.auto_layout()` で自動解消可能）:
 
 - `EMPTY_CURVE` / `CURVE_CLIPPED_BY_AXIS` / `NONPOSITIVE_DATA_ON_LOG_AXIS`
 - `LEGEND_OVERLAPS_DATA` / `CALLOUT_OVERLAPS_LEGEND` / `CALLOUT_OVERLAPS_DATA`
@@ -246,25 +250,25 @@ spec = app.describe_api("graph.auto_layout")    # 単一メソッドの詳細ス
 
 ## 5. API の名前: RPC 名と SDK 名
 
-ToriGraph 本体が受け付ける命令(RPC)と、この SDK のメソッドは名前が別に付いています。
+ToriGraph 本体が受け付ける命令（RPC）と、この SDK のメソッドは名前が別に付いています。
 
-- **RPC 名**は `domain.name` の形(例: `table.set_column_data`)。どの RPC も `app.call("table.set_column_data", table="Data1", col="A", data=[...])` か `app.table.set_column_data(...)` で直接呼べます。一覧と引数は `app.describe_api()` で取れます。
-- **SDK 名**は Python から使うときの名前です。プロキシ(`TableProxy` など)では対象が決まっているので `get_`・`_data`・`table` などを省いた短い名前にし(`tbl.set_column()`、`tbl.info()`)、解析は `analyze_*`、作図は `plot_*` にそろえています。それ以外は RPC 名の後半と同じです(`app.fit_linear()` = `analysis.fit_linear`)。
-- 同じ働きの名前が複数あったものは 1 つに決め、ほかは**非推奨の別名**として残しました。古いスクリプトはそのまま動きますが、呼ぶと `DeprecationWarning` が出ます(スクリプトを直接実行したときは画面に表示されます)。下の表の右の列が別名です。警告を例外にして洗い出すには `python -W error::DeprecationWarning script.py` とします。
+- **RPC 名**は `domain.name` の形（例: `table.set_column_data`）。どの RPC も `app.call("table.set_column_data", table="Data1", col="A", data=[...])` か `app.table.set_column_data(...)` で直接呼べます。一覧と引数は `app.describe_api()` で取れます。
+- **SDK 名**は Python から使うときの名前です。プロキシ（`TableProxy` など）では対象が決まっているので `get_`・`_data`・`table` などを省いた短い名前にし（`tbl.set_column()`、`tbl.info()`）、解析は `analyze_*`、作図は `plot_*` にそろえています。それ以外は RPC 名の後半と同じです（`app.fit_linear()` = `analysis.fit_linear`）。
+- 同じ働きの名前が複数あったものは 1 つに決め、ほかは**非推奨の別名**として残しました。古いスクリプトはそのまま動きますが、呼ぶと `DeprecationWarning` が出ます（スクリプトを直接実行したときは画面に表示されます）。下の表の右の列が別名です。警告を例外にして洗い出すには `python -W error::DeprecationWarning script.py` とします。
 
-主な対応(全部は下の折りたたみ表):
+主な対応（全部は下の折りたたみ表）:
 
 | RPC 名 | SDK の名前 | 非推奨の別名 |
 |---|---|---|
 | `table.get_info` | `tbl.info()` | `get_info` |
 | `table.set_column_data` | `tbl.set_column()` | `set_column_data`, `set_col` |
-| `table.get_column_data` | `tbl.get_column()`(値のリストを返す) | `get_column_data`, `get_col` |
+| `table.get_column_data` | `tbl.get_column()`（値のリストを返す） | `get_column_data`, `get_col` |
 | `table.set_column_meta` / `table.get_column_meta` | `tbl.set_meta()` / `tbl.get_meta()` | `set_column_meta` / `get_column_meta` |
 | `table.column_stats` | `tbl.stats()` | `column_stats` |
-| (SDK 内で処理) | `tbl.get_data_dict()` | `to_dict` |
+| （SDK 内で処理） | `tbl.get_data_dict()` | `to_dict` |
 | `graph.auto_layout` | `g.auto_layout()` | `fix_layout` |
 | `graph.add_inset_layer` | `g.add_inset()` | `add_inset_layer` |
-| `graph.to_python` | `g.to_python()`(辞書)/ `g.to_python_script()`(文字列) | `app.export_python_script` |
+| `graph.to_python` | `g.to_python()`（辞書）/ `g.to_python_script()`（文字列） | `app.export_python_script` |
 | `curvemath.offset_yield` | `analyze_tensile()` | `offset_yield` |
 | `curvemath.kocks_mecking` | `analyze_work_hardening()` | `kocks_mecking` |
 | `curvemath.kissinger` | `app.analyze_kissinger()` | `kissinger`, `kissinger_plot` |
@@ -276,7 +280,7 @@ ToriGraph 本体が受け付ける命令(RPC)と、この SDK のメソッドは
 
 ### 型情報
 
-パッケージに `py.typed` を置いています(PEP 561)。エディタや mypy で引数の型と説明が出ます。よく使う `fit_linear`・`fit_nonlinear`・`smooth`・`fft`・`plot_xy`・`g.export`・`to_pptx` は引数を明示し、説明(docstring)を付けました。そのほかのメソッドで `**kwargs` だけのものは、RPC の引数をそのまま渡します(`app.describe_api("signal.fft_filter")` で確認)。
+パッケージに `py.typed` を置いています（PEP 561）。エディタや mypy で引数の型と説明が出ます。よく使う `fit_linear`・`fit_nonlinear`・`smooth`・`fft`・`plot_xy`・`g.export`・`to_pptx` は引数を明示し、説明（docstring）を付けました。そのほかのメソッドで `**kwargs` だけのものは、RPC の引数をそのまま渡します（`app.describe_api("signal.fft_filter")` で確認）。
 
 ### `plot_xy` のデータの渡し方
 
@@ -287,27 +291,29 @@ g = app.plot_xy(x=t, y=[y1, y2], y_err=[e1, e2])       # 同じ x に複数の�
 g = app.plot_xy(strain, stress)                        # 位置引数でも可(従来どおり)
 ```
 
-2 番目の位置引数は本来 X 列の指定ですが、1 番目と 2 番目がどちらも配列のときだけ「X の値・Y の値」と読みます。配列のときに 3 番目の位置引数(`y_cols`)を渡すと、誤差や形式の指定と取り違えないよう `TypeError` にしています(誤差は `y_err=`、形式は `style=`)。
+2 番目の位置引数は本来 X 列の指定ですが、1 番目と 2 番目がどちらも配列のときだけ「X の値・Y の値」と読みます。配列のときに 3 番目の位置引数（`y_cols`）を渡すと、誤差や形式の指定と取り違えないよう `TypeError` にしています（誤差は `y_err=`、形式は `style=`）。
 
 ### UI の言語
 
-`tg.launch()` と `tg.connect_or_launch()` の `language` の既定は `None` で、起動した ToriGraph の言語を変えません(利用者の設定のまま。新しく入れた PC では日本語)。以前の既定 `"ja"` は、英語で使っている人の画面をスクリプトが黙って日本語に切り替え、その設定が次の起動にも残ることがありました。グラフの文字列を言語に合わせたいスクリプトは `language="ja"` か `"en"` を明示してください。`tg.connect()` で既存のセッションにつないだときは、言語は変えません。
+`tg.launch()` と `tg.connect_or_launch()` の `language` の既定は `None` で、起動した ToriGraph の言語を変えません（利用者の設定のまま。新規インストール直後では日本語）。以前の既定 `"ja"` は、英語で使っている人の画面をスクリプトが黙って日本語に切り替え、その設定が次の起動にも残ることがありました。グラフの文字列を言語に合わせたいスクリプトは `language="ja"` か `"en"` を明示してください。`tg.connect()` で既存のセッションにつないだときは、言語は変えません。
 
 ### スタイルプリセット (`isij_style` / `lab_slide_style` / `slide_style`)
 
-- `g.isij_style()` (`isij_85mm`): ISIJ 論文単欄向け（幅 85 mm・内向き目盛）。
-- `g.lab_slide_style()` (`lab_slide_83mm`, **スライド推奨**): 研究室スライド向け（幅 83.3 mm・文字 12.9 pt）。`to_pptx()` で `scale=` や幅付き `box=` を省略すると自動で 140 %（スライド上 18 pt）で配置されます（事前に `g.lab_slide_style()` / `g.apply_style_preset("lab_slide_83mm")` を適用してから `to_pptx()` を呼んだ場合も同様）。
-- `g.slide_style()` (`slide_28pt`): 従来の大判スライドプリセット（幅 185 mm・文字 28 pt）。全面大判の 28 pt 図が必要な場合のみ使います。
+- `g.isij_style()`（`isij_85mm`）: ISIJ 論文単欄向け（幅 85 mm・内向き目盛り）。
+- `g.lab_slide_style()`（`lab_slide_83mm`、**スライド推奨**）: 研究室スライド向け（幅 83.3 mm・文字 12.9 pt）。`to_pptx()` で `scale=` や幅付き `box=` を省略すると自動で 140 %（スライド上 18 pt）で配置されます（事前に `g.lab_slide_style()` / `g.apply_style_preset("lab_slide_83mm")` を適用してから `to_pptx()` を呼んだ場合も同様）。
+- `g.slide_style()`（`slide_28pt`）: 従来の大判スライドプリセット（幅 185 mm・文字 28 pt）。全面大判の 28 pt 図が必要な場合のみ使います。
 
 ### 戻り値とテーブル作成の補足
 
 - `app.plot_histogram_cumulative()`・`app.plot_density2d(plot=True)`・`app.plot_pole_figure(plot=True)` は他の `plot_*` と同様に `GraphProxy` を返します（詳細結果辞書は `g.result` で参照可能、`plot=False` 時は解析 `dict` を返します）。解析と作図を兼ねる `app.plot_vasp_dos()` / `app.plot_vasp_bands()` / `app.plot_vasp_band_dos()` はメタデータを含む `dict` を返します。
-- `app.create_table(df, designations=["X", "Y", "yErr"])` のように列役割をリストで指定した場合も、列順に従って `{列名: 役割}` へ変換して設定されます（誤差棒や Z 列が X/Y に上書きされません）。
+- `app.create_table(df, designations=["X", "Y", "yErr"])` のように列役割をリストで指定した場合も、列順に従って `{列名: 役割}` へ変換して設定されます（エラーバーや Z 列が X/Y に上書きされません）。
 - `app.workbook("Book1")` で `WorkbookProxy` を取得でき、`app.workbook.create(...)` のようなドット呼び出しや `app.new_workbook()` / `app.list_workbooks()` も利用できます。
 
 ### 全メソッドの対応表
 
-<details><summary>`Session`(`app`): 145 メソッド</summary>
+`Session` には下記の 145 メソッドに加えて、3 つの読取専用プロパティ（`app.endpoint`・`app.process`・`app.usable`）があります。
+
+<details><summary>`Session`（`app`）: 145 メソッド</summary>
 
 | RPC 名 | SDK の名前 | 非推奨の別名 |
 |---|---|---|
@@ -448,6 +454,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 | `table.paste_tsv` | `app.paste_tsv()` |  |
 | `workbook.create` | `app.new_workbook()` |  |
 | `workbook.list` | `app.list_workbooks()` |  |
+| (任意 RPC) | `app.call()` |  |
 | (SDK 内で処理) | `app.close()` |  |
 | (SDK 内で処理) | `app.plot_bars()` |  |
 | (SDK 内で処理) | `app.plot_heatmap()` |  |
@@ -458,7 +465,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 </details>
 
-<details><summary>`TableProxy`(`tbl = app.table("名前")`): 28 メソッド</summary>
+<details><summary>`TableProxy`（`tbl = app.table("名前")`）: 28 メソッド</summary>
 
 | RPC 名 | SDK の名前 | 非推奨の別名 |
 |---|---|---|
@@ -493,7 +500,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 </details>
 
-<details><summary>`MatrixProxy`(`m = app.matrix("名前")`): 20 メソッド</summary>
+<details><summary>`MatrixProxy`（`m = app.matrix("名前")`）: 20 メソッド</summary>
 
 | RPC 名 | SDK の名前 | 非推奨の別名 |
 |---|---|---|
@@ -520,7 +527,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 </details>
 
-<details><summary>`GraphProxy`(`g = app.graph("名前")`): 73 メソッド</summary>
+<details><summary>`GraphProxy`（`g = app.graph("名前")`）: 73 メソッド</summary>
 
 | RPC 名 | SDK の名前 | 非推奨の別名 |
 |---|---|---|
@@ -600,7 +607,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 </details>
 
-<details><summary>`WorkbookProxy`(`wb = app.workbook("名前")`): 9 メソッド</summary>
+<details><summary>`WorkbookProxy`（`wb = app.workbook("名前")`）: 9 メソッド</summary>
 
 | RPC 名 | SDK の名前 | 非推奨の別名 |
 |---|---|---|
@@ -620,28 +627,28 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 ## 6. `to_python_script` の再現範囲
 
-`g.to_python_script()`(RPC `graph.to_python`)は、グラフを描き直す Python スクリプトを作ります。描き直すのは見た目(データ・曲線・軸・注釈)で、解析やフィットの計算はやり直しません。描き直せない要素がグラフにあると、スクリプトの冒頭に `# 未再現: ...` のコメントが並びます。実行する前にそこを見て、必要なら手で合わせてください。
+`g.to_python_script()`（RPC `graph.to_python`）は、グラフを描き直す Python スクリプトを作ります。描き直すのは見た目（データ・曲線・軸・注釈）で、解析やフィットの計算はやり直しません。描き直せない要素がグラフにあると、スクリプトの冒頭に `# 未再現: ...` のコメントが並びます。実行する前にそこを見て、必要なら手で合わせてください。
 
 | 要素 | 再現 | 補足 |
 |---|---|---|
-| ワークシートのデータ・単位・Long Name・列の役割・数式・マスク | する | `embed_data="inline"`(既定)。`"csv"` は CSV に書き出して読み込み、`"reference"` は既存のワークシートを名前で参照 |
-| 行列(値・座標範囲・数式) | する | |
+| ワークシートのデータ・単位・Long Name・列の役割・数式・マスク | する | `embed_data="inline"`（既定）。`"csv"` は CSV に書き出して読み込み、`"reference"` は既存のワークシートを名前で参照 |
+| 行列（値・座標範囲・数式） | する | |
 | 折れ線・散布図・線+シンボル・スプライン・面・ステップ・ドロップライン | する | 曲線の色・線幅・線種・シンボルと大きさ・中抜き・間引き・表示/非表示 |
 | 関数曲線 | する | |
-| エラーバー | する | 向き(x / y) |
-| エラーバンド | する | `g.add_error_band`(非対称のバンドも) |
-| 2 軸(右 Y 軸) | する | 2 本目以降の曲線を右軸に付ける。1 本目の曲線が右軸のときは `# 未再現` |
-| 棒グラフ(縦・横) | 一部 | 種類とカテゴリ名は再現。棒を横に並べるずらし量は `# 未再現` |
-| 積み上げ棒・100% 積み上げ | しない | 棒が重なって描かれる(`# 未再現`)。`app.plot_stacked_bars` で作り直す |
-| ヒストグラム(パネル積み重ねを含む)・箱ひげ・バイオリン・円・極座標・三角図 | する | |
-| 複数レイヤー・連動レイヤー・挿入図(インセット)・パネルラベル | する | |
-| 軸(範囲・対数・反転・刻み・題・文字の大きさ・目盛りの向き・ラベルの回転)・軸の省略・カテゴリ名・グリッド | する | |
+| エラーバー | する | 向き（x / y） |
+| エラーバンド | する | `g.add_error_band`（非対称のバンドも） |
+| 2 軸（右 Y 軸） | する | 2 本目以降の曲線を右軸に付ける。1 本目の曲線が右軸のときは `# 未再現` |
+| 棒グラフ（縦・横） | 一部 | 種類とカテゴリ名は再現。棒を横に並べるずらし量は `# 未再現` |
+| 積み上げ棒・100% 積み上げ | しない | 棒が重なって描かれる（`# 未再現`）。`app.plot_stacked_bars` で作り直す |
+| ヒストグラム（パネル積み重ねを含む）・箱ひげ・バイオリン・円・極座標・三角図 | する | |
+| 複数レイヤー・連動レイヤー・挿入図（インセット）・パネルラベル | する | |
+| 軸（範囲・対数・反転・刻み・題・文字の大きさ・目盛りの向き・ラベルの回転）・軸の省略・カテゴリ名・グリッド | する | |
 | 参照線・塗りつぶし帯・凡例・文字・矢印・ページの大きさ | する | |
 | スタイルプリセット | する | そのセッションで最後に当てたプリセットを `g.apply_style_preset` で当て、その後に個々の設定で今の値に合わせる。プロジェクトを開き直した後は記録がないので出ない |
-| カラーマップ(等高線・行列の図) | 一部 | 行列、カラーバーの範囲と水準数 |
+| カラーマップ（等高線・行列の図） | 一部 | 行列、カラーバーの範囲と水準数 |
 | 3D グラフ | 一部 | データ・題・回転・正射影だけ。色・軸範囲などは `# 未再現` |
-| ウォーターフォール・スタックオフセット | しない | 曲線のずらし(`# 未再現`)。`g.set_stack_offsets` で付け直す |
-| ベクトル図 | しない | 矢印ではなく点を結んだ線になる(`# 未再現`) |
-| 値で色を変える散布図・確率目盛り(対数正規・Gumbel・ワイブル)・独自の目盛りラベル | しない | `# 未再現` |
+| ウォーターフォール・スタックオフセット | しない | 曲線のずらし（`# 未再現`）。`g.set_stack_offsets` で付け直す |
+| ベクトル図 | しない | 矢印ではなく点を結んだ線になる（`# 未再現`） |
+| 値で色を変える散布図・確率目盛り（対数正規・Gumbel・ワイブル）・独自の目盛りラベル | しない | `# 未再現` |
 | フィット | しない | フィット曲線は数値データとして描き直す。フィットの条件と結果のパラメータは `# 未再現` |
-| 解析結果(0.2% 耐力、XRD、TDS などの数値) | しない | 図に描かれた補助線や注釈は描き直すが、計算はしない |
+| 解析結果（0.2% 耐力、XRD、TDS などの数値） | しない | 図に描かれた補助線や注釈は描き直すが、計算はしない |

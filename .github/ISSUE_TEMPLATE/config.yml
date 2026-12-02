@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Documentation Hub / ドキュメント案内
+    url: https://github.com/kzykshmz/ToriGraph/blob/main/docs/README.md
+    about: Browse user guides, Origin migration notes, PowerPoint OLE guide, and Python SDK docs / ガイド・FAQ・SDK リファレンスを確認する
+  - name: Troubleshooting Guide / トラブルシューティング
+    url: https://github.com/kzykshmz/ToriGraph/blob/main/docs/troubleshooting.md
+    about: Check common solutions for DPI scaling, OLE, .pptx, font, and import issues / よくある不具合と対処法を確認する
+  - name: Security Advisories / 脆弱性報告
+    url: https://github.com/kzykshmz/ToriGraph/security/advisories/new
+    about: Report security vulnerabilities privately (do not open a public issue) / セキュリティ上の脆弱性は公開 Issue ではなくこちらから非公開で報告してください

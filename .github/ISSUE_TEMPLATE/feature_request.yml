@@ -1,0 +1,55 @@
+name: "Feature Request / 機能要望"
+description: "Suggest an enhancement, plot type, analysis tool, or workflow improvement / 新機能やワークフロー改善を提案する"
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make ToriGraph better for scientific plotting, analysis, or PowerPoint/Python automation? Describe your workflow below (English or Japanese).
+        グラフ描画・解析・PowerPoint 連携・Python 自動化などに関する改善提案を歓迎します（日本語・英語どちらでも構いません）。
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component / 対象コンポーネント"
+      options:
+        - "GUI"
+        - "Plotting & Inspector"
+        - "Curve Fitting & Peak Analysis"
+        - "MatSci Workbench"
+        - "Python SDK & JSON-RPC"
+        - "PowerPoint OLE & .pptx"
+        - "File Import (.xlsx / .opju / .opj / CSV)"
+        - "Auto-Updater & Installer"
+        - "Documentation / Other"
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem_context
+    attributes:
+      label: "Problem & Workflow Context / 課題と利用シーン"
+      description: "What task or research workflow is currently difficult or slow? / 現在の研究・データ解析作業でどのような点が不便・非効率ですか？"
+      placeholder: "When analyzing XRD / tensile / EIS data, I often need to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_solution
+    attributes:
+      label: "Proposed Solution / 提案する解決策"
+      description: "Describe the desired UI behavior, plot styling, analysis output, or Python API. / 希望する UI 挙動、グラフ書式、解析出力、または Python API 設計を記入してください。"
+      placeholder: "Add an option / RPC method / preset that..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: references
+    attributes:
+      label: "Sample Data or Origin / Python Workflow Reference / サンプルデータや Origin・Python での参考手順"
+      description: "Optional: include example data format, an OriginPro equivalent workflow, or a Python snippet illustrating how you would use this feature. / 任意：データ形式の例、OriginPro の対応機能、または想定する Python コード例があれば記入してください。"
+      placeholder: "e.g., In OriginPro this is done via..., or in Python I'd like to call..."
+    validations:
+      required: false

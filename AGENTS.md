@@ -6,7 +6,7 @@
 
 - **C++ / Qt5 コア**: `libscidavis/`（静的ライブラリ）＋ `scidavis/`（実行ファイル `ToriGraph.exe` および自動回帰テスト `scidavis_ole_test.exe`）＋ `fitPlugins/`（GSL フィットプラグイン群）。
 - **Python JSON-RPC 2.0 SDK**: `python/torigraph/`（標準ライブラリのみで動作するクライアント `client.py` と Zero-COM ネイティブ OLE スライド生成 `pptx.py`）。
-- **バージョンの単一情報源**: ルート `CMakeLists.txt` の `project(scidavis VERSION x.y.z)` が唯一の正本。変更時は `python/torigraph/__init__.py` の `__version__` と `TORIGRAPH_RELEASE_DATE` を同時に更新し、`python scripts/check_version.py` で検証する。
+- **バージョンの単一情報源**: ルート `CMakeLists.txt` の `project(scidavis VERSION x.y.z)` と `TORIGRAPH_RELEASE_DATE` が唯一の正本。変更時は `python/torigraph/__init__.py` の `__version__` も同時に更新し、`python scripts/check_version.py` で検証する。
 - **日本語翻訳辞書**: `libscidavis/src/I18nJapanese.cpp` および `libscidavis/src/i18n/`。変更後は必ず `python scripts/check_ja_glossary.py` を通す。
 
 ## 2. 標準ビルド・テスト・解析コマンド（`scripts/dev.ps1`）
@@ -17,12 +17,13 @@
 # 1. CMake 構成＋インクリメンタルビルド（Release + PCH + sccache + 分離 PDB）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
 
-# 2. C++ 個別スイート高速実行（Suites 36..78 は任意の番号をカンマ区切りで指定可）
+# 2. C++ 個別スイート高速実行（Suites 36..124 は任意の番号をカンマ区切りで指定可、54 は欠番）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 40,77,78
 
-# 3. C++ 全スイート一括回帰実行（Suites 1..78）
+# 3. C++ 全スイート一括回帰実行（Suites 1..124、54 欠番・計 123 スイート）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Parallel
 
 # 4. MSVC AddressSanitizer（Use-After-Free / ヒープ破壊検査、build-asan/ に分離ビルド）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 asan -Suite 78
@@ -30,10 +31,14 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 asan -Suite 78
 # 5. Python SDK 並列テスト（pytest-xdist + Hypothesis + 視覚回帰テスト）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 py-test
 
-# 6. バージョン整合・日本語用語集・Ruff リンター一括チェック
+# 6. バージョン整合・日本語用語集・静的衛生検査 (check_static_hygiene.py)・Ruff リンター一括チェック
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 lint
 
-# 7. C++ 静的解析 / フォーマット（変更ファイル対象）
+# 7. 統合検証ゲート（lint + build + test + py-test / ASan 並列重複実行）
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 gate
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 gate-parallel
+
+# 8. C++ 静的解析 / フォーマット（変更ファイル対象）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 format
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 cppcheck -Files libscidavis/src/Foo.cpp
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 tidy -Files libscidavis/src/Foo.cpp
@@ -48,7 +53,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 tidy -Files libscidavis
 3. **PowerPoint / クリップボード安全条件**:
    - 自動テストや SDK から既存の `POWERPNT.EXE` や Origin インスタンスを強制終了しない。OLE `.pptx` 出力は Zero-COM（`torigraph.pptx` / `PptxExport.cpp`）を使う。
 4. **テスト追加場所**:
-   - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と 6 つの翻訳単位（`ole_test.cpp` および `ole_test_suites_36_46.cpp` 〜 `ole_test_suites_73_78.cpp`）に分割されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイルまたは末尾のモジュールに追加して `ole_test_common.h` と `kModularSuites[]`（および `scidavis/CMakeLists.txt` の CTest 範囲）に登録する。
+   - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と 52 の翻訳単位（`ole_test.cpp`、グループ化ファイル `ole_test_suites_36_46.cpp` 〜 `ole_test_suites_73_78.cpp`、および個別ファイル `ole_test_suites_79.cpp` 〜 `ole_test_suites_124.cpp`）に分割されており、Suites `1..35`（インライン）＋ Suites `36..124`（`54` は欠番、88 モジュラースイート、計 123 スイート）で構成されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイル（例: `ole_test_suites_125.cpp`）に追加して `ole_test_common.h`、`kModularSuites[]`、および `scidavis/CMakeLists.txt`（`OLE_TEST_SRCS` と CTest 範囲）に登録する。
 5. **Git 運用と通知**:
    - 作業前後で `git status` と `origin/main` との競合有無を確認する。
    - **`git push` はユーザーから明示的に頼まれたときだけ行う。**

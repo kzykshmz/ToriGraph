@@ -1,0 +1,89 @@
+name: "Bug Report / バグ報告"
+description: "Report a bug or unexpected behavior in ToriGraph / ToriGraph の不具合を報告する"
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting an issue in ToriGraph! Please check the [Troubleshooting Guide](https://github.com/kzykshmz/ToriGraph/blob/main/docs/troubleshooting.md) first if you haven't already.
+        バグ報告ありがとうございます。再現手順と環境情報をできるだけ具体的に記入してください（日本語・英語どちらでも構いません）。
+
+  - type: input
+    id: version
+    attributes:
+      label: "ToriGraph Version / バージョン"
+      description: "Found in Help -> About ToriGraph or `ToriGraph.exe --version` / ヘルプ → ToriGraph について で確認できます"
+      placeholder: "e.g., 3.0.1"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: "Install Method / インストール方法"
+      options:
+        - "Windows Installer (.exe)"
+        - "Portable ZIP (.zip)"
+        - "Source Build"
+        - "Python SDK (pip)"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: "OS, Display DPI & UI Language / OS・画面 DPI・表示言語"
+      description: "Please include OS version, monitor DPI scaling, and ToriGraph UI language (`ja` or `en`). / OS・DPI 倍率・UI 言語 (`ja`/`en`) を記入してください。"
+      placeholder: "e.g., Windows 11 23H2, 150% DPI, ja"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: "Component / 対象コンポーネント"
+      options:
+        - "GUI"
+        - "Plotting & Inspector"
+        - "Curve Fitting & Peak Analysis"
+        - "MatSci Workbench"
+        - "Python SDK & JSON-RPC"
+        - "PowerPoint OLE & .pptx"
+        - "File Import (.xlsx / .opju / .opj / CSV)"
+        - "Auto-Updater & Installer"
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: "Reproduction Steps or Python Script / 再現手順または Python スクリプト"
+      description: "Clear steps to reproduce the issue, or a minimal Python SDK script. / 不具合を再現できる手順、または最小の Python スクリプトを記入してください。"
+      placeholder: |
+        1. Open ToriGraph and create a new Table...
+        2. Run ...
+        3. Observe ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected_vs_actual
+    attributes:
+      label: "Expected vs Actual Behavior / 期待される動作と実際の動作"
+      description: "Describe what you expected to happen and what actually happened (including error messages). / 本来どう動くべきか、実際には何が起きたか（エラーメッセージ含む）を記入してください。"
+      placeholder: |
+        Expected: ...
+        Actual: ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs_and_files
+    attributes:
+      label: "Logs, Screenshots & Sample Data / ログ・スクリーンショット・サンプルデータ"
+      description: "Attach screenshots or paste relevant error logs (avoid confidential lab data; anonymize sample files if sharing). / スクリーンショットやエラーログがあれば添付・貼り付けしてください（機密データは伏せてください）。"
+      placeholder: "Paste logs or drag-and-drop screenshots / anonymized sample files here..."
+    validations:
+      required: false
