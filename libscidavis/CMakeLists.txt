@@ -502,8 +502,6 @@ target_compile_definitions( libscidavis PUBLIC
   LEGACY_CODE_0_2_x
   SCRIPTING_CONSOLE
   SCRIPTING_DIALOG
-  SEARCH_FOR_UPDATES
-  DOWNLOAD_LINKS
   )
 
 if( WIN32 )
