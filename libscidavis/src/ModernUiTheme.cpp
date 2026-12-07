@@ -641,6 +641,11 @@ static const ExactMapEntry kExactObjectNameMap[] = {
     { "actioncheckupdates", "update-check" },
     { "actionshowhelp", "help" },
     { "actionabout", "help" },
+    // Help menu items of GUI improvements 10-12; matched by name so that the tooltip word
+    // "print" (the shortcut list can be printed) does not give them the printer icon.
+    { "actionshowkeyboardshortcuts", "search-command" },
+    { "actionshowgraphguide", "help" },
+    { "actionshowusagerecords", "col-stats" },
     { "actionshowexplorer", "explorer" },
     { "actionshowlog", "log-window" },
     { "actionshowconsole", "python-console" },

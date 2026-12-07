@@ -89,7 +89,7 @@ void retranslate(ApplicationWindow *app)
     }
     if (QAction *a = app->findChild<QAction *>(QLatin1String(kActUsage),
                                                Qt::FindDirectChildrenOnly)) {
-        a->setText(trA("&Usage Records..."));
+        a->setText(trA("Usage &Records..."));
         a->setToolTip(trA("Summary of the usage record kept on this PC (off by default)"));
     }
     ToriShortcuts::applySavedOverrides(app);
@@ -172,7 +172,7 @@ void UserAssistConfigGroup::retranslateUi()
                              "the time, to show frequent and unused commands. Values, file "
                              "names and typed text are not recorded, and nothing is sent over "
                              "the network."));
-    d_btn_summary->setText(tr("&Usage Records..."));
+    d_btn_summary->setText(tr("Usage &Records..."));
 }
 
 void UserAssistConfigGroup::changeEvent(QEvent *e)

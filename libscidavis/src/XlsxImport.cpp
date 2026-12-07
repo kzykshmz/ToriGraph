@@ -2026,7 +2026,7 @@ void registerTranslations()
         "1 つのファイルのシートを 1 つのブックにまとめる (シートのタブ)");
     reg("Off: every sheet becomes a separate worksheet window.",
         "オフ: シートごとに別々のワークシートのウィンドウになります。");
-    reg("Import &Excel Workbook (.xlsx)...", "Excel ブックを読み込む (.xlsx)(&E)...");
+    reg("Import Excel Wor&kbook (.xlsx)...", "Excel ブックを読み込む (.xlsx)(&K)...");
     reg("Import Excel Workbook (.xlsx)...", "Excel ブックを読み込む (.xlsx)...");
     reg("Import every sheet of an Excel workbook (.xlsx) as worksheets",
         "Excel ブック (.xlsx) の各シートをワークシートとして読み込む");

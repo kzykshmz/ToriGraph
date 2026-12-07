@@ -1,7 +1,9 @@
 #include "ole_test_common.h"
 #include "ConfigDialog.h"
 #include "FirstRunGuide.h"
+#include "I18nJapanese.h"
 #include "ModernRibbonAndHud.h"
+#include "ModernUiTheme.h"
 #include "ShortcutManager.h"
 #include "UsageLog.h"
 #include "UserAssist.h"
@@ -529,6 +531,54 @@ int runSuite135UserAssist(ApplicationWindow *)
             CHECK135(!log->isEnabled(), "135j: switch did not turn the record off");
         }
         delete cd;
+    }
+
+    // ---- 135h: fixes from the hands-on check of 2026-12-07 ---------------------------------
+    {
+        // Help menu icons are chosen by name: the tooltip of the shortcut list mentions
+        // printing and once gave it the printer icon.
+        const struct
+        {
+            const char *name;
+            const char *icon;
+        } helpIcons[] = { { "actionShowKeyboardShortcuts", "search-command" },
+                          { "actionShowGraphGuide", "help" },
+                          { "actionShowUsageRecords", "col-stats" } };
+        for (const auto &hi : helpIcons) {
+            QAction *a = act135(window, hi.name);
+            const QString id = a ? ModernUiTheme::semanticIconForAction(a) : QString();
+            CHECK135(id == QLatin1String(hi.icon),
+                     "135h: " << hi.name << " icon is '" << id.toStdString() << "'");
+        }
+
+        // The key field of the shortcut list: Qt resets its placeholder to "Press shortcut"
+        // after every edit, so the Japanese comes from our dictionary (looked up for any context).
+        CHECK135(ToriGraphFullJapaneseTranslator::lookupJapanese(QStringLiteral("Press shortcut"))
+                         == QString::fromUtf8("\xE6\x96\xB0\xE3\x81\x97\xE3\x81\x84\xE3\x82\xAD"
+                                              "\xE3\x83\xBC\xE3\x82\x92\xE6\x8A\xBC\xE3\x81\x97"
+                                              "\xE3\x81\xA6\xE3\x81\x8F\xE3\x81\xA0\xE3\x81\x95"
+                                              "\xE3\x81\x84"),
+                 "135h: no Japanese for the key field placeholder");
+        CHECK135(ToriGraphFullJapaneseTranslator::lookupJapanese(QStringLiteral("Usage &Records..."))
+                         .contains(QStringLiteral("(&R)")),
+                 "135h: Usage Records menu item lost its Alt+R in Japanese");
+
+        // View menu: one Undo history entry (the docked panel), not the old dialog as well.
+        auto inAMenu = [](QAction *a) {
+            if (!a)
+                return false;
+            for (QWidget *w : a->associatedWidgets()) {
+                if (qobject_cast<QMenu *>(w))
+                    return true;
+            }
+            return false;
+        };
+        QAction *panel = act135(window, "actionShowUndoHistoryPanel");
+        if (!panel)
+            panel = window->findChild<QAction *>(QStringLiteral("actionShowUndoHistoryPanel"));
+        CHECK135(inAMenu(panel), "135h: Undo history panel is not in the View menu");
+        CHECK135(!inAMenu(act135(window, "actionShowHistory")),
+                 "135h: the old Undo/Redo History dialog is still in a menu next to the panel");
     }
 
     log->setEnabled(previousLogEnabled, false);

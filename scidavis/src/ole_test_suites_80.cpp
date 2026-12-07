@@ -2479,6 +2479,7 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
             if (!menu)
                 return std::make_pair(false, QStringLiteral("null menu: ") + label);
             QMap<QChar, QString> seen;
+            QStringList dups;
             static const QRegularExpression reEn(QStringLiteral("(?:^|[^&])&([A-Za-z])"));
             static const QRegularExpression reJa(QStringLiteral("\\(&([A-Za-z])\\)"));
             for (const QAction *act : menu->actions()) {
@@ -2497,16 +2498,16 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
                 for (const QString &l : letters) {
                     const QChar ch = l.at(0);
                     if (seen.contains(ch)) {
-                        return std::make_pair(
-                                false,
-                                QStringLiteral("%1: duplicate Alt+%2 between '%3' and '%4'")
-                                        .arg(label, ch, seen.value(ch), txt));
+                        dups << QStringLiteral("%1: duplicate Alt+%2 between '%3' and '%4'")
+                                        .arg(label, ch, seen.value(ch), txt);
+                        continue;
                     }
                     seen.insert(ch, txt);
                 }
             }
-            return std::make_pair(true, QString());
+            return std::make_pair(dups.isEmpty(), dups.join(QStringLiteral("; ")));
         };
+        QStringList dupProblems;
         for (const QString &lang : QStringList{ QStringLiteral("en"), QStringLiteral("ja") }) {
             w80->switchToLanguage(lang);
             QCoreApplication::processEvents();
@@ -2536,7 +2537,35 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
             const auto subRes =
                     checkMenuNoDupMnemonics(pasteSpecial, QStringLiteral("PasteSpecial/") + lang);
             CHECK_COND(subRes.first, "80f-mnem: " << subRes.second.toUtf8().constData());
+
+            // Every menu of the menu bar and every submenu (Help gained items from several
+            // features, and Alt+U ended up on two of them).
+            std::function<void(const QMenu *, const QString &, int)> walk =
+                    [&](const QMenu *menu, const QString &path, int depth) {
+                        if (!menu || depth > 6)
+                            return;
+                        const auto res = checkMenuNoDupMnemonics(menu, path);
+                        if (!res.first)
+                            dupProblems << res.second;
+                        for (const QAction *a : menu->actions()) {
+                            if (a && a->menu())
+                                walk(a->menu(),
+                                     path + QLatin1Char('/') + QString(a->text()).remove(QLatin1Char('&')),
+                                     depth + 1);
+                        }
+                    };
+            if (w80->menuBar()) {
+                for (QAction *topAct : w80->menuBar()->actions()) {
+                    if (topAct && topAct->menu())
+                        walk(topAct->menu(),
+                             lang + QLatin1Char(':') + QString(topAct->text()).remove(QLatin1Char('&')),
+                             0);
+                }
+            }
         }
+        CHECK_COND(dupProblems.isEmpty(),
+                   "80f-mnem-all: " << dupProblems.size() << " menu(s) with duplicate Alt keys:\n  "
+                                    << dupProblems.join(QStringLiteral("\n  ")).toUtf8().constData());
 
         // GraphDigitizer calibration labels must have buddies so '&&' renders as single '&'
         w80->switchToLanguage(QStringLiteral("en"));

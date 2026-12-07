@@ -5764,6 +5764,8 @@ void ApplicationWindow::showHistory()
 
     const int index = targetStack->index();
     QUndoView *undo_view = new QUndoView(targetStack, dialog);
+    // Qt's default "<empty>" is not translated; use the wording of the Undo history panel.
+    undo_view->setEmptyLabel(tr("(Initial state)"));
 
     layout->addWidget(undo_view);
     layout->addWidget(button_box);
