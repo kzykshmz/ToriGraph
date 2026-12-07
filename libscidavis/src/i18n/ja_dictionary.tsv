@@ -7989,3 +7989,6 @@ m^2: superscript / T_m: subscript	m^2 で上付き、T_m で下付き	CanvasInli
 Frame set %1 mm, drawn %2 mm	描画枠 指定 %1 mm → 実際 %2 mm	MultiLayer
 Unit of the page size. For a page in mm, cm or inches, px only shows the size in pixels (96 per inch); the page keeps its unit.	ページの大きさの単位。mm・cm・inch のページで px を選んでも、ピクセル (1 inch = 96) で表示するだけで、ページの単位は変わらない。	GraphInspectorDock
 The legend is outside the frame, so the page width was set to %1 mm instead of %2 mm.	凡例を枠の外に置いたため、ページ幅を %2 mm でなく %1 mm にしました。	MultiLayer
+Other (%1)	その他 (%1)
+Custom Dash	独自の破線
+Error Bar &Format...	エラーバーの書式(&F)...

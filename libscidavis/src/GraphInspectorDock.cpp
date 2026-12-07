@@ -1366,6 +1366,9 @@ void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
     MultiLayer *prevTarget = d_target_ml;
     d_target_ml = ml;
     d_last_legend_focus_edit = nullptr;
+    // Item 5: "Edit all curves together" belongs to the graph it was ticked on.
+    if (ml != prevTarget)
+        releaseCurveApplyAllIfMoved(ml, nullptr, Graph::GraphSelection());
     if (ml)
         connectMultiLayerSignals(ml);
 

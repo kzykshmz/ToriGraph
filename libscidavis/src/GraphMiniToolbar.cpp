@@ -8,6 +8,7 @@
 #include "AxesDialog.h"
 #include "ColorHistory.h"
 #include "CanvasInlineTextEditor.h"
+#include "CurveStyleOps.h"
 #include "ExtraPlotTypes.h"
 #include "FormatPainter.h"
 #include "Graph.h"
@@ -1985,20 +1986,6 @@ QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const 
     if (!d_graph || ApplicationWindow::isNonInteractiveContext(d_graph))
         return QColor();
 
-    Graph::registerPaletteTranslations();
-    const QString defName = Graph::defaultCurvePaletteName();
-    const QList<QColor> defColors = Graph::paletteColors(defName);
-    const bool defIsOkabe = (Graph::canonicalPaletteName(defName) == Graph::okabeItoPaletteName());
-    const QString altName =
-            defIsOkabe ? Graph::toriGraphStandardPaletteName() : Graph::okabeItoPaletteName();
-    const QList<QColor> altColors =
-            defIsOkabe ? Graph::toriGraphStandardColors() : Graph::okabeItoColors();
-    const QList<QColor> basicColors = {
-        QColor(0x00, 0x00, 0x00), QColor(0x33, 0x41, 0x55), QColor(0x64, 0x74, 0x8B),
-        QColor(0x94, 0xA3, 0xB8), QColor(0xFF, 0xFF, 0xFF), QColor(0xDC, 0x26, 0x26),
-        QColor(0x1D, 0x4E, 0xD8), QColor(0x15, 0x80, 0x3D)
-    };
-
     QMenu menu;
     QColor chosen;
 
@@ -2043,12 +2030,9 @@ QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const 
         vlay->addLayout(grid);
     };
 
-    const QString defDisplay = QCoreApplication::translate("Graph", defName.toUtf8().constData());
-    const QString altDisplay = QCoreApplication::translate("Graph", altName.toUtf8().constData());
-    addRow(QCoreApplication::translate("ColorHistory", "Recent colors"), ColorHistory::recent(8));
-    addRow(defDisplay, defColors);
-    addRow(altDisplay, altColors);
-    addRow(tr("Grayscale & Basic"), basicColors);
+    // The same rows as the curve context menu's colour submenu (CurveStyleOps).
+    for (const CurveStyleOps::ColorGroup &grp : CurveStyleOps::seriesColorGroups(8))
+        addRow(grp.title, grp.colors);
 
     QWidgetAction *wa = new QWidgetAction(&menu);
     wa->setDefaultWidget(panel);

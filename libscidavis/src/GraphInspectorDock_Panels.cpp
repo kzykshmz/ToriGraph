@@ -44,6 +44,7 @@
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "CanvasInlineTextEditor.h"
+#include "CurveStyleOps.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "ScaleDraw.h"
@@ -1784,7 +1785,12 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     // Item 8: color, line width, line style and symbol shape / size can go to every curve.
     d_chk_curve_apply_all = new QCheckBox(page);
     d_chk_curve_apply_all->setObjectName(QStringLiteral("InspectorCurveApplyAll"));
-    connect(d_chk_curve_apply_all, &QCheckBox::toggled, this, [this](bool) {
+    connect(d_chk_curve_apply_all, &QCheckBox::toggled, this, [this](bool on) {
+        // Item 5: remember where it was ticked; another curve or graph turns it off again.
+        Graph *g = activeLayer();
+        d_apply_all_page = on ? d_target_ml : nullptr;
+        d_apply_all_layer = (on && d_target_ml && g) ? d_target_ml->layersList().indexOf(g) : -1;
+        d_apply_all_curve_key = (on && g) ? selectedCurveKey(g, g->currentSelection()) : -1;
         if (!d_syncing_props)
             syncCurveControls();
     });
@@ -1834,82 +1840,15 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     return;
                 }
                 const QString before = d_target_ml->captureUndoSnapshot();
-                const QPen savedPen = cv->pen();
-                const QwtSymbol savedSym = cv->symbol();
-                const int savedYAxis = cv->yAxis();
-
-                int resolvedCi = ci;
                 if (d_app)
                     d_app->invalidateModelessGraphDialogs(d_target_ml);
-                int ebBefore = 0;
-                if (DataCurve *dc = dynamic_cast<DataCurve *>(cv)) {
-                    const int oldType = g->curveType(ci);
-                    const bool barTransition =
-                            ((targetType == Graph::VerticalBars
-                              || targetType == Graph::HorizontalBars)
-                             != (oldType == Graph::VerticalBars
-                                 || oldType == Graph::HorizontalBars));
-                    if (barTransition) {
-                        for (DataCurve *eb : dc->errorBarsList()) {
-                            const int ebi = g->curveIndex(eb);
-                            if (ebi >= 0 && ebi < ci)
-                                ++ebBefore;
-                        }
-                    }
-                }
-                g->setCurveType(ci, targetType, true);
-                resolvedCi = qBound(0, ci - ebBefore, qMax(0, g->curves() - 1));
+                // Shared with the curve context menu: the colour, width and symbol stay.
+                const int resolvedCi = CurveStyleOps::convertCurveTypeKeepingStyle(
+                        g, ci, targetType, d_chk_sym_hollow->isChecked());
                 Graph::GraphSelection sel;
                 sel.kind = Graph::GraphSelection::Curve;
-                sel.primaryId = resolvedCi;
+                sel.primaryId = resolvedCi >= 0 ? resolvedCi : ci;
                 g->setCurrentSelection(sel, false);
-                cv = g->curve(resolvedCi);
-                if (cv) {
-                    cv->setYAxis(savedYAxis);
-                    const bool usesLine =
-                            (targetType == Graph::Line || targetType == Graph::LineSymbols
-                             || targetType == Graph::Spline || targetType == Graph::HorizontalSteps
-                             || targetType == Graph::VerticalSteps
-                             || targetType == Graph::VerticalDropLines
-                             || targetType == Graph::Area);
-                    if (usesLine) {
-                        QPen p = savedPen;
-                        if (p.style() == Qt::NoPen)
-                            p.setStyle(Qt::SolidLine);
-                        if (p.width() <= 0)
-                            p.setWidth(2);
-                        cv->setPen(p);
-                    }
-                    if (targetType == Graph::Scatter || targetType == Graph::LineSymbols
-                        || targetType == Graph::Spline) {
-                        if (targetType == Graph::Scatter || targetType == Graph::LineSymbols) {
-                            QwtSymbol s = savedSym;
-                            if (s.style() == QwtSymbol::NoSymbol) {
-                                const QColor col = savedPen.color().isValid() ? savedPen.color()
-                                                                              : QColor(Qt::black);
-                                s.setStyle(QwtSymbol::Ellipse);
-                                s.setSize(QSize(8, 8));
-                                s.setPen(QPen(col, qMax(1, savedPen.width())));
-                                s.setBrush(d_chk_sym_hollow->isChecked() ? QBrush(QColor(Qt::white))
-                                                                         : QBrush(col));
-                            }
-                            cv->setSymbol(s);
-                        } else if (savedSym.style() != QwtSymbol::NoSymbol) {
-                            cv->setSymbol(savedSym);
-                        }
-                    } else if (targetType == Graph::Line || targetType == Graph::HorizontalSteps
-                               || targetType == Graph::VerticalSteps
-                               || targetType == Graph::VerticalDropLines) {
-                        QwtSymbol s = cv->symbol();
-                        s.setStyle(QwtSymbol::NoSymbol);
-                        cv->setSymbol(s);
-                    }
-                    if (targetType == Graph::Area) {
-                        QColor fillCol = cv->pen().color();
-                        fillCol.setAlpha(65);
-                        cv->setBrush(QBrush(fillCol));
-                    }
-                }
                 g->reconstructLegend();
                 g->updatePlot();
                 d_target_ml->pushUndoSnapshot(tr("Change Curve Plot Style"), before);
@@ -2036,6 +1975,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     return;
                 const auto ps = static_cast<Qt::PenStyle>(d_combo_line_pen->itemData(idx).toInt());
                 const QString before = d_target_ml->captureUndoSnapshot();
+                bool shownOther = false;
                 for (int ci : targets) {
                     QwtPlotCurve *cv = g->curve(ci);
                     if (!cv)
@@ -2059,11 +1999,16 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                                 cv->setStyle(QwtPlotCurve::Lines);
                         }
                     }
+                    // Item 4: a line-only curve keeps symbols so it does not vanish.
+                    if (ps == Qt::NoPen && CurveStyleOps::ensureCurveVisible(g, ci, false))
+                        shownOther = true;
                 }
                 g->updatePlot();
                 emit g->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Line Pen Style"), before);
                 refreshObjectTree();
+                if (shownOther)
+                    syncCurveControls();
             });
 
     d_lbl_curve_opacity = new QLabel(d_curve_regular_wrap);
@@ -2137,6 +2082,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_sym_shape = new QLabel(d_curve_regular_wrap);
     d_combo_sym_shape = new QComboBox(d_curve_regular_wrap);
+    d_combo_sym_shape->setObjectName(QStringLiteral("InspectorCurveSymbolShape"));
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Ellipse));
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Rect));
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Diamond));
@@ -2161,6 +2107,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                         static_cast<QwtSymbol::Style>(d_combo_sym_shape->itemData(idx).toInt());
                 const QString before = d_target_ml->captureUndoSnapshot();
                 const bool many = targets.size() > 1;
+                bool shownOther = false;
                 for (int ci : targets) {
                     QwtPlotCurve *cv = g->curve(ci);
                     if (!cv)
@@ -2192,11 +2139,16 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                         }
                     }
                     cv->setSymbol(sym);
+                    // Item 4: a scatter curve whose symbols are taken away draws its line.
+                    if (st == QwtSymbol::NoSymbol && CurveStyleOps::ensureCurveVisible(g, ci, true))
+                        shownOther = true;
                 }
                 g->updatePlot();
                 emit g->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Symbol Shape"), before);
                 refreshObjectTree();
+                if (shownOther)
+                    syncCurveControls();
             });
 
     d_lbl_sym_size = new QLabel(d_curve_regular_wrap);

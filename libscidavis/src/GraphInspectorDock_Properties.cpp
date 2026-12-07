@@ -44,6 +44,7 @@
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "CanvasInlineTextEditor.h"
+#include "CurveStyleOps.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "ScaleDraw.h"
@@ -836,18 +837,51 @@ void GraphInspectorDock::syncCurveControls()
 
         const double lw = lp.widthF() > 0.0 ? lp.widthF() : double(qMax(1, lp.width()));
         d_spin_line_width->setValue(qBound(0.5, lw, double(PlotStyleLimits::kLineWidthMax)));
-        const int penIdx = d_combo_line_pen->findData(int(lp.style()));
-        if (penIdx >= 0)
-            d_combo_line_pen->setCurrentIndex(penIdx);
+        // Item 18: a value the list does not have (set elsewhere, e.g. a custom dash pattern) is
+        // shown as "Other (...)" so the field never keeps the previous curve's value.
+        while (d_combo_line_pen->count() > 6)
+            d_combo_line_pen->removeItem(6);
+        int penIdx = d_combo_line_pen->findData(int(lp.style()));
+        if (penIdx < 0) {
+            const QString what = (lp.style() == Qt::CustomDashLine) ? tr("Custom Dash")
+                                                                    : QString::number(int(lp.style()));
+            d_combo_line_pen->addItem(tr("Other (%1)").arg(what), int(lp.style()));
+            penIdx = d_combo_line_pen->count() - 1;
+        }
+        d_combo_line_pen->setCurrentIndex(penIdx);
 
         if (d_spin_curve_opacity) {
             const int alpha = col.isValid() ? col.alpha() : 255;
             d_spin_curve_opacity->setValue(qBound(0, qRound(alpha * 100.0 / 255.0), 100));
         }
 
-        const int symIdx = d_combo_sym_shape->findData(int(sym.style()));
-        if (symIdx >= 0)
-            d_combo_sym_shape->setCurrentIndex(symIdx);
+        // Item 18: Qwt's plain Triangle draws the same as the up triangle of the list; other
+        // shapes the list does not have show as "Other (...)" instead of the previous curve's.
+        while (d_combo_sym_shape->count() > 12)
+            d_combo_sym_shape->removeItem(12);
+        const int symStyle = (sym.style() == QwtSymbol::Triangle) ? int(QwtSymbol::UTriangle)
+                                                                  : int(sym.style());
+        int symIdx = d_combo_sym_shape->findData(symStyle);
+        if (symIdx < 0) {
+            QString what;
+            switch (sym.style()) {
+            case QwtSymbol::Star2:
+                what = tr("Star 2");
+                break;
+            case QwtSymbol::HLine:
+                what = tr("Horizontal Line");
+                break;
+            case QwtSymbol::VLine:
+                what = tr("Vertical Line");
+                break;
+            default:
+                what = QString::number(int(sym.style()));
+                break;
+            }
+            d_combo_sym_shape->addItem(tr("Other (%1)").arg(what), int(sym.style()));
+            symIdx = d_combo_sym_shape->count() - 1;
+        }
+        d_combo_sym_shape->setCurrentIndex(symIdx);
         d_spin_sym_size->setValue(sym.size().width() > 0 ? sym.size().width() : 8);
         if (d_spin_sym_skip) {
             QSignalBlocker bSkip(d_spin_sym_skip);
@@ -2851,41 +2885,44 @@ bool GraphInspectorDock::curveEditTargetsMany(Graph *g) const
 void GraphInspectorDock::applySeriesColorToCurve(QwtPlotCurve *cv, const QColor &chosen,
                                                  bool linkSym)
 {
-    if (!cv || !chosen.isValid())
+    // Shared with the curve context menu (item 7: error bars are part of the series colour).
+    CurveStyleOps::applySeriesColor(cv, chosen, linkSym);
+}
+
+long GraphInspectorDock::selectedCurveKey(Graph *layer, const Graph::GraphSelection &sel) const
+{
+    if (!layer
+        || (sel.kind != Graph::GraphSelection::Curve
+            && sel.kind != Graph::GraphSelection::ErrorBars))
+        return -1;
+    const int master = resolveMasterCurveIndex(layer, sel.primaryId);
+    return (master >= 0 && master < layer->curves()) ? layer->curveKey(master) : -1;
+}
+
+void GraphInspectorDock::releaseCurveApplyAllIfMoved(MultiLayer *page, Graph *layer,
+                                                     const Graph::GraphSelection &sel)
+{
+    if (!d_chk_curve_apply_all || !d_chk_curve_apply_all->isChecked())
         return;
-    QPen lp = cv->pen();
-    lp.setColor(chosen);
-    cv->setPen(lp);
-
-    if (linkSym) {
-        QwtSymbol sym = cv->symbol();
-        const bool wasHollow = Graph::isSymbolWhiteHollow(sym);
-        QPen sp = sym.pen();
-        sp.setColor(chosen);
-        sym.setPen(sp);
-        if (wasHollow)
-            sym.setBrush(QBrush(QColor(Qt::white)));
-        else if (sym.brush().style() != Qt::NoBrush)
-            sym.setBrush(QBrush(chosen));
-        cv->setSymbol(sym);
-        // Error bars are part of the series colour too (item 7).
-        if (auto *dc = dynamic_cast<DataCurve *>(cv)) {
-            for (DataCurve *eb : dc->errorBarsList()) {
-                if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb)) {
-                    QColor ec = chosen;
-                    ec.setAlpha(255);
-                    er->setColor(ec);
-                }
-            }
-        }
-    }
-
-    if (cv->brush().style() != Qt::NoBrush) {
-        QColor areaCol = chosen;
-        const int curAlpha = cv->brush().color().alpha();
-        areaCol.setAlpha(curAlpha > 0 && curAlpha < 255 ? curAlpha : 65);
-        cv->setBrush(QBrush(areaCol));
-    }
+    // Undo / Redo rebuild the layers and their selection: that is not the user picking anything.
+    if (page && (page->isRestoringSnapshot() || (layer && !page->layersList().contains(layer))))
+        return;
+    bool moved = !page || page != d_apply_all_page.data();
+    if (!moved && layer)
+        moved = page->layersList().indexOf(layer) != d_apply_all_layer;
+    // Picking a curve (another one, or one at all after ticking with none picked) means the
+    // next edit is meant for that curve. Clicking empty canvas or an axis keeps the box.
+    if (!moved && layer
+        && (sel.kind == Graph::GraphSelection::Curve
+            || sel.kind == Graph::GraphSelection::ErrorBars))
+        moved = selectedCurveKey(layer, sel) != d_apply_all_curve_key;
+    if (!moved)
+        return;
+    QSignalBlocker block(d_chk_curve_apply_all);
+    d_chk_curve_apply_all->setChecked(false);
+    d_apply_all_page = nullptr;
+    d_apply_all_layer = -1;
+    d_apply_all_curve_key = -1;
 }
 
 void GraphInspectorDock::relabelJournalTemplates(QMenu *menu, RichTargetMode mode)

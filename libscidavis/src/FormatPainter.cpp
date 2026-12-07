@@ -6,6 +6,7 @@
 #include "FormatPainter.h"
 
 #include "ApplicationWindow.h"
+#include "CurveStyleOps.h"
 #include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
 #include "IconLoader.h"
@@ -508,6 +509,9 @@ bool FormatPainter::putCurve(Graph *g, int index, const CurveFormat &f)
     g->setCurveSymbol(index, f.symbol);
     if (f.hollow)
         g->setCurveSymbolHollow(index, true);
+    // A line-only format pasted on a scatter curve would leave nothing drawn (no line, no
+    // symbol): draw the copied line instead (item 4).
+    CurveStyleOps::ensureCurveVisible(g, index, f.symbol.style() == QwtSymbol::NoSymbol, true);
     if (f.hasErrorColor) {
         for (int i = 0; i < g->curves(); ++i) {
             auto *er = dynamic_cast<QwtErrorPlotCurve *>(g->curve(i));

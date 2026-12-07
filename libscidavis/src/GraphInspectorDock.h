@@ -240,6 +240,13 @@ private:
     void onObjectTreeSelectionChanged();
     void restoreTreeMultiCurveSelection();
     void applySeriesColorToCurve(QwtPlotCurve *cv, const QColor &chosen, bool linkSym);
+    //! The curve picked in \a layer's selection \a sel (error bars count for their curve), as a
+    //! curve key, or -1.
+    long selectedCurveKey(Graph *layer, const Graph::GraphSelection &sel) const;
+    //! Turns "Edit all curves together" off when the graph window, the layer or the picked curve
+    //! is no longer the one it was ticked on (item 5).
+    void releaseCurveApplyAllIfMoved(MultiLayer *page, Graph *layer,
+                                     const Graph::GraphSelection &sel);
     void applyFontFamilyFromUi(const QString &family);
     void refreshFontFamilyCombo(const QString &current);
     QString currentLayerFontFamily(Graph *g) const;
@@ -482,6 +489,11 @@ private:
     // --- Page 2: Curve / Series / ErrorBar / Heatmap Controls ---
     QLabel *d_lbl_active_curve_name = nullptr;
     QCheckBox *d_chk_curve_apply_all = nullptr; //!< edits on this page go to every curve
+    //! Where "Edit all curves together" was ticked (graph window, layer, curve picked then);
+    //! picking another curve or going to another graph turns it off again (item 5).
+    QPointer<MultiLayer> d_apply_all_page;
+    int d_apply_all_layer = -1;
+    long d_apply_all_curve_key = -1;
     QVector<long> d_multi_curve_keys;           //!< curves picked together in the object tree
     QPointer<Graph> d_multi_curve_layer;
     QWidget *d_curve_regular_wrap = nullptr;

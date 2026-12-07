@@ -846,6 +846,23 @@ void Graph::contextMenuEvent(QContextMenuEvent *e)
 
     const double dpr = qMax(1.0, double(d_plot ? d_plot->devicePixelRatioF() : 1.0));
     const int hitTolerance = qMax(10, qRound(10.0 * dpr));
+    // Curves drawn on top of each other: the curve picked there (clicking the same place again
+    // steps through them) stays the target of the menu while it passes under the cursor, rather
+    // than the nearest one.
+    if (d_selection.kind == GraphSelection::Curve && d_selection.primaryId >= 0
+        && d_selection.primaryId < n_curves) {
+        const long selKey = curveKey(d_selection.primaryId);
+        if (selKey >= 0 && selKey != curve) {
+            for (const QPair<int, int> &hit : d_plot->curvesNearInteractive(pos, hitTolerance)) {
+                if (hit.first == selKey) {
+                    curve = selKey;
+                    c = d_plot->curve(int(selKey));
+                    dist = 0;
+                    break;
+                }
+            }
+        }
+    }
     if (c && dist < hitTolerance)
         emit showCurveContextMenu(curve);
     else
