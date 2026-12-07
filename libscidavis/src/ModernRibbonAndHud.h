@@ -59,6 +59,7 @@ class QWidget;
 class QIdentityProxyModel;
 
 class ApplicationWindow;
+class Graph;
 class ModernRibbonBar;
 class MultiLayer;
 class MyWidget;
@@ -335,6 +336,10 @@ public:
     FocusCanvasHudOverlay *focusHudOverlay() const;
     FocusTableDrawer *focusTableDrawer() const;
 
+    static bool isAxisLog10(const Graph *g, int axisId);
+    static void toggleAxisLog10(MultiLayer *ml, Graph *g, int axisId, ApplicationWindow *app);
+    static void autoAdjustGraphMargins(MultiLayer *ml, ApplicationWindow *app);
+
 public slots:
     void openCommandPalette();
 
@@ -411,6 +416,7 @@ private:
     void refreshButtonIcons();
     void updateTabStackHeight();
     void updateHeaderResponsiveness();
+    void importDataUnified();
     void importOpjInteractive();
     void invokeAppToggleLanguage();
     void applyWorksheetColumnRole(int roleCode);
@@ -437,12 +443,18 @@ private:
     QToolButton *d_btn_lang_switch = nullptr;
     QToolButton *d_btn_help_guide = nullptr;
     QLabel *d_context_pill = nullptr;
+    QToolButton *d_btn_hdr_explorer = nullptr;
+    QToolButton *d_btn_hdr_log = nullptr;
+    QToolButton *d_btn_hdr_inspector = nullptr;
+    QToolButton *d_btn_hdr_minimize = nullptr;
 
     QToolButton *d_btn_auto_recalc = nullptr;
     QAction *d_act_add_column = nullptr;
     QAction *d_act_explorer = nullptr;
     QAction *d_act_results_log = nullptr;
     QAction *d_act_inspector = nullptr;
+    QToolButton *d_btn_preset_isij = nullptr;
+    QToolButton *d_btn_preset_slide = nullptr;
     QToolButton *d_btn_lock_aspect = nullptr;
     QToolButton *d_btn_export_copy_ole = nullptr;
     QToolButton *d_btn_plot_3d = nullptr;
@@ -460,6 +472,7 @@ private:
     QVector<RibbonButtonBinding> d_button_bindings;
     QVector<RibbonMenuActionBinding> d_menu_action_bindings;
     QHash<QString, QPointer<QToolButton>> d_action_buttons;
+    QVector<QPair<QString, QPointer<QToolButton>>> d_extra_action_buttons;
     bool d_advanced_domain_visible = true;
     QVector<RibbonGroupInfo> d_groups;
     bool d_minimized = false;

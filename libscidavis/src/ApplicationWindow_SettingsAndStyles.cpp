@@ -1124,11 +1124,11 @@ void registerApplicationWindowJapaneseStrings()
             "新しいバージョンのToriGraph (%1) が利用可能です。今すぐダウンロードしますか？");
 
         // Round 2: High-DPI Page Copy, Interactive Stack Offsets, On-Canvas Baseline Anchors, Gadgets & Domain Analysis
-        add("Cop&y Page as Image (High-DPI PNG)", "ページを高解像度画像としてコピー (300 DPI PNG)(&Y)");
-        add("Copy Page as Image (High-DPI PNG)", "ページを高解像度画像としてコピー (300 DPI PNG)");
+        add("Cop&y as Image (High-DPI PNG)", "画像としてコピー (高解像度 PNG)(&Y)");
+        add("Copy as Image (High-DPI PNG)", "画像としてコピー (高解像度 PNG)");
         add("Ctrl+Alt+C", "Ctrl+Alt+C");
-        add("Copy active graph page to clipboard as a 300 DPI PNG image",
-            "アクティブなグラフページを300 DPI PNG画像としてクリップボードへコピー");
+        add("Copy active graph page to clipboard as a high-resolution PNG image",
+            "アクティブなグラフページを高解像度 PNG 画像としてクリップボードへコピー");
         add("Copied %1 as 300 DPI PNG (%2 x %3 px) to clipboard.",
             "%1 を 300 DPI PNG画像 (%2 x %3 px) としてクリップボードにコピーしました。");
         add("2D &Cross-Section Profile Gadget (Image / Heatmap)",
@@ -2245,7 +2245,7 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     show_windows_policy =
             (ShowWindowsPolicy)settings.value("/ShowWindowsPolicy", ApplicationWindow::ActiveFolder)
                     .toInt();
-    setTabbedWorkspaceView(settings.value("/TabbedWorkspaceView", false).toBool());
+    setTabbedWorkspaceView(settings.value("/TabbedWorkspaceView", true).toBool());
     d_saved_workspace_layout_mode =
             settings.value("/WorkspaceLayoutMode",
                            isTabbedWorkspaceView() ? QStringLiteral("tabbed")
@@ -2744,8 +2744,8 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     /* ----------------- end group 3D Plots --------------------------- */
 
     settings.beginGroup("/Fitting");
-    fit_output_precision = settings.value("/OutputPrecision", 15).toInt();
-    pasteFitResultsToPlot = settings.value("/PasteResultsToPlot", false).toBool();
+    fit_output_precision = settings.value("/OutputPrecision", 4).toInt();
+    pasteFitResultsToPlot = settings.value("/PasteResultsToPlot", true).toBool();
     writeFitResultsToLog = settings.value("/WriteResultsToLog", true).toBool();
     generateUniformFitPoints = settings.value("/GenerateFunction", true).toBool();
     fitPoints = settings.value("/Points", 100).toInt();

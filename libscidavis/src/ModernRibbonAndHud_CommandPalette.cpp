@@ -557,6 +557,62 @@ static QString computeActionDisabledReason(const QAction *act, ApplicationWindow
             return CommandPalettePopup::tr("Requires a plotted curve on the active graph");
     }
 
+    if (obj == QLatin1String("actionundo"))
+        return CommandPalettePopup::tr("Nothing to undo in the active window");
+    if (obj == QLatin1String("actionredo"))
+        return CommandPalettePopup::tr("Nothing to redo in the active window");
+    if (obj == QLatin1String("actionpasteselection"))
+        return CommandPalettePopup::tr("Clipboard is empty or incompatible with the active window");
+    if (obj.startsWith(QLatin1String("actionpasteformat"))
+        || obj == QLatin1String("actionpastegraphformat")) {
+        if (!activeMl) {
+            return CommandPalettePopup::tr(
+                    "Requires a graph window (click a graph or plot data first)");
+        }
+        return CommandPalettePopup::tr("Copy a graph format first (Copy Format, Ctrl+Shift+C)");
+    }
+    if (obj == QLatin1String("actionclearallmasks")) {
+        if (!activeMl) {
+            return CommandPalettePopup::tr(
+                    "Requires a graph window (click a graph or plot data first)");
+        }
+        return CommandPalettePopup::tr("No masked data points on the active graph");
+    }
+    if (obj == QLatin1String("actioncurvefullrange")) {
+        if (!activeMl) {
+            return CommandPalettePopup::tr(
+                    "Requires a graph window (click a graph or plot data first)");
+        }
+        return CommandPalettePopup::tr("No curve with a restricted data range");
+    }
+    if (obj == QLatin1String("actionresetstackoffsets")) {
+        if (!activeMl) {
+            return CommandPalettePopup::tr(
+                    "Requires a graph window (click a graph or plot data first)");
+        }
+        return CommandPalettePopup::tr("No stack offsets to reset on the active graph");
+    }
+    if (obj == QLatin1String("actiondeletelayer")) {
+        if (!activeMl) {
+            return CommandPalettePopup::tr(
+                    "Requires a graph window (click a graph or plot data first)");
+        }
+        return CommandPalettePopup::tr("Requires a graph with multiple layers");
+    }
+    if (obj == QLatin1String("actioncopygraphole")
+        || obj == QLatin1String("actioncopypageimage")
+        || obj == QLatin1String("actionexportgraph")
+        || obj == QLatin1String("actionexportallgraphs")
+        || obj == QLatin1String("actionexportpdf")
+        || obj == QLatin1String("actionbatchplot")
+        || obj == QLatin1String("actionsavetemplate")) {
+        if (!activeMl && !active3d) {
+            return CommandPalettePopup::tr(
+                    "Requires a graph window (click a graph or plot data first)");
+        }
+        return CommandPalettePopup::tr("Currently unavailable in this view context");
+    }
+
     if (comb.contains(QLatin1String("graph")) || comb.contains(QLatin1String("layer"))
         || comb.contains(QLatin1String("axis")) || comb.contains(QLatin1String("axes"))
         || comb.contains(QLatin1String("legend")) || comb.contains(QLatin1String("grid"))
@@ -1136,6 +1192,47 @@ void CommandPalettePopup::refreshCommands()
                     }
                 },
                 74);
+        addCanvasEntry(
+                QStringLiteral("canvas.toggle_log_x"), tr("Toggle X Axis Log10 Scale"),
+                QString::fromUtf8("log log10 scale x axis linear logarithmic "
+                                  "X\xE8\xBB\xB8 \xE5\xAF\xBE\xE6\x95\xB0 \xE3\x82\xB9\xE3\x82\xB1\xE3\x83\xBC\xE3\x83\xAB"),
+                QStringLiteral("axis-scale"),
+                [this](MultiLayer *ml, Graph *g) {
+                    const auto sel = g->currentSelection();
+                    const int ax = ((sel.kind == Graph::GraphSelection::Axis
+                                     || sel.kind == Graph::GraphSelection::AxisTitle)
+                                    && (sel.primaryId == QwtPlot::xBottom
+                                        || sel.primaryId == QwtPlot::xTop))
+                            ? sel.primaryId
+                            : QwtPlot::xBottom;
+                    ModernRibbonBar::toggleAxisLog10(ml, g, ax, d_app.data());
+                },
+                78);
+        addCanvasEntry(
+                QStringLiteral("canvas.toggle_log_y"), tr("Toggle Y Axis Log10 Scale"),
+                QString::fromUtf8("log log10 scale y axis linear logarithmic "
+                                  "Y\xE8\xBB\xB8 \xE5\xAF\xBE\xE6\x95\xB0 \xE3\x82\xB9\xE3\x82\xB1\xE3\x83\xBC\xE3\x83\xAB"),
+                QStringLiteral("axis-scale"),
+                [this](MultiLayer *ml, Graph *g) {
+                    const auto sel = g->currentSelection();
+                    const int ax = ((sel.kind == Graph::GraphSelection::Axis
+                                     || sel.kind == Graph::GraphSelection::AxisTitle)
+                                    && (sel.primaryId == QwtPlot::yLeft
+                                        || sel.primaryId == QwtPlot::yRight))
+                            ? sel.primaryId
+                            : QwtPlot::yLeft;
+                    ModernRibbonBar::toggleAxisLog10(ml, g, ax, d_app.data());
+                },
+                78);
+        addCanvasEntry(
+                QStringLiteral("canvas.auto_margins"), tr("Auto-Adjust Margins & Layout"),
+                QString::fromUtf8("margin margins layout lint clip overlap auto adjust "
+                                  "\xE4\xBD\x99\xE7\x99\xBD \xE3\x83\xAC\xE3\x82\xA4\xE3\x82\xA2\xE3\x82\xA6\xE3\x83\x88 \xE8\x87\xAA\xE5\x8B\x95\xE8\xAA\xBF\xE6\x95\xB4"),
+                QStringLiteral("fit-page"),
+                [this](MultiLayer *ml, Graph *) {
+                    ModernRibbonBar::autoAdjustGraphMargins(ml, d_app.data());
+                },
+                76);
     }
 
     if (d_app) {
