@@ -27,3 +27,4 @@ __pycache__/
 .ntfy-auto
 
 
+python/tests/_output/
