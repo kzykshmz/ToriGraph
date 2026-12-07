@@ -3037,6 +3037,14 @@ void AxesDialog::onAxisUnitFormatChanged(int index)
                 QSignalBlocker b(boxTitle);
                 boxTitle->setText(previewTitle);
             }
+        } else {
+            // A typed title is rewritten too, as the inspector does (audit item 24).
+            const QString typed = boxTitle->toPlainText();
+            const QString rewritten = Graph::rewriteTitleUnitFormat(typed, fmt);
+            if (rewritten != typed) {
+                QSignalBlocker b(boxTitle);
+                boxTitle->setPlainText(rewritten);
+            }
         }
         captureAxisRowFromUi(curRow);
         d_stagedAxes[curRow].unitDisplayMode = index;
@@ -3055,6 +3063,15 @@ void AxesDialog::onAxisUnitFormatChanged(int index)
             const QString previewTitle = previewAutoAxisTitle(axisId, fmt);
             if (!previewTitle.isEmpty())
                 d_stagedAxes[r].title = previewTitle;
+        } else {
+            const QString typed = d_stagedAxes[r].dirty ? d_stagedAxes[r].title
+                                                        : d_graph->axisTitle(axisId);
+            const QString rewritten = Graph::rewriteTitleUnitFormat(typed, fmt);
+            if (rewritten != typed) {
+                ensureAxisRowStaged(r);
+                d_stagedAxes[r].unitDisplayMode = index;
+                d_stagedAxes[r].title = rewritten;
+            }
         }
     }
 }

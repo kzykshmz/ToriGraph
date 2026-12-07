@@ -133,12 +133,13 @@ static bool hasRichTextMarkup(const QString &raw)
             QStringLiteral("</?(?:i|b|u|sub|sup)>"),
             QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression rxOrigin(QStringLiteral("\\\\[ib\\-\\+]\\("));
-    return raw.contains(rxHtml) || raw.contains(rxOrigin);
+    return raw.contains(rxHtml) || raw.contains(rxOrigin)
+            || CanvasInlineTextEditor::normalizeTypedRichText(raw) != raw;
 }
 
 QString renderSafeScientificPreviewHtml(const QString &raw)
 {
-    QString esc = CanvasInlineTextEditor::normalizeOriginRichText(raw).toHtmlEscaped();
+    QString esc = CanvasInlineTextEditor::normalizeTypedRichText(raw).toHtmlEscaped();
     static const QRegularExpression rxAllowed(
             QStringLiteral("&lt;(/?(?:i|b|u|sub|sup))&gt;"),
             QRegularExpression::CaseInsensitiveOption);
@@ -603,7 +604,7 @@ void GraphInspectorDock::syncAxisControls()
         if (!editingSameAxisTitle) {
             const QString axisTitle = g->axisTitle(ax);
             const bool keepFocusedRaw = d_edit_axis_title->hasFocus()
-                    && CanvasInlineTextEditor::normalizeOriginRichText(d_edit_axis_title->text())
+                    && CanvasInlineTextEditor::normalizeTypedRichText(d_edit_axis_title->text())
                             == axisTitle;
             if (!keepFocusedRaw && d_edit_axis_title->text() != axisTitle)
                 d_edit_axis_title->setText(axisTitle);
@@ -994,7 +995,7 @@ void GraphInspectorDock::flushPendingAnnotationEdit()
     if (!leg)
         return;
     const QString nextTxt =
-            CanvasInlineTextEditor::normalizeOriginRichText(d_edit_annot_text->toPlainText());
+            CanvasInlineTextEditor::normalizeTypedRichText(d_edit_annot_text->toPlainText());
     if (leg->text() == nextTxt)
         return;
     const QString before = ml ? ml->captureUndoSnapshot() : QString();
@@ -1156,7 +1157,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
             while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
                 lines.removeLast();
 
-            const QString normLbl = CanvasInlineTextEditor::normalizeOriginRichText(newLbl);
+            const QString normLbl = CanvasInlineTextEditor::normalizeTypedRichText(newLbl);
             const QString newLine = QStringLiteral("\\c{%1}%2").arg(curveNum).arg(normLbl);
             bool replaced = false;
             for (int li = 0; li < lines.size(); ++li) {
@@ -1202,7 +1203,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
         connect(edit, &QLineEdit::editingFinished, this, [edit, commitCurveLabel]() {
             const QString rawTrimmed = edit->text().trimmed();
             const QString normTrimmed =
-                    CanvasInlineTextEditor::normalizeOriginRichText(rawTrimmed).trimmed();
+                    CanvasInlineTextEditor::normalizeTypedRichText(rawTrimmed).trimmed();
             const QString synced = edit->property("_syncedText").toString();
             const bool isDiff = (normTrimmed != synced);
             if (!edit->isModified() && !isDiff) {
@@ -1322,7 +1323,7 @@ void GraphInspectorDock::applyPlotTitleFromUi(const QString &undoLabel, int merg
 
     const QwtText curTitle = g->plotWidget()->title();
     const QString nextTxt = d_edit_plot_title
-            ? CanvasInlineTextEditor::normalizeOriginRichText(d_edit_plot_title->text())
+            ? CanvasInlineTextEditor::normalizeTypedRichText(d_edit_plot_title->text())
             : curTitle.text();
     QFont nextFont = curTitle.font();
     if (nextFont.family().trimmed().isEmpty())
@@ -1399,7 +1400,7 @@ void GraphInspectorDock::syncLegendControls()
     // While the user types, keep the raw text (e.g. "x^2") when it means what is stored.
     auto syncTypedLineEdit = [](QLineEdit *ed, const QString &stored) {
         if (ed && ed->hasFocus()
-            && CanvasInlineTextEditor::normalizeOriginRichText(ed->text()).trimmed()
+            && CanvasInlineTextEditor::normalizeTypedRichText(ed->text()).trimmed()
                     == stored.trimmed()) {
             ed->setProperty("_syncedText", stored.trimmed());
             ed->setModified(false);
@@ -1600,7 +1601,7 @@ void GraphInspectorDock::syncLegendControls()
             // Refill only when the text differs, so the cursor stays put while typing.
             if (d_edit_annot_text && d_edit_annot_text->toPlainText() != leg->text()) {
                 const bool keepFocusedRaw = d_edit_annot_text->hasFocus()
-                        && CanvasInlineTextEditor::normalizeOriginRichText(
+                        && CanvasInlineTextEditor::normalizeTypedRichText(
                                    d_edit_annot_text->toPlainText())
                                 == leg->text();
                 if (!keepFocusedRaw) {
@@ -2119,34 +2120,19 @@ void GraphInspectorDock::flushPendingAxisTitleEdit()
         return;
 
     MultiLayer *ml = g->multiLayerParent();
-    QVector<Graph *> targets;
-    if (ml && ml == d_target_ml.data() && d_scope_all_panels)
-        targets = targetLayersForScope();
-    if (targets.isEmpty())
-        targets.append(g);
-
+    // The words stay with this panel even under "All Panels": (a) σ and (b) ε keep their own
+    // titles. The scope carries the formatting (typeface, size, colour) only (audit item 10).
     const QString newTitle =
             CanvasInlineTextEditor::normalizeOriginRichText(d_edit_axis_title->text());
-    bool anyDiff = false;
-    for (Graph *lg : targets) {
-        if (lg && lg->axisTitle(ax) != newTitle) {
-            anyDiff = true;
-            break;
-        }
-    }
     d_edit_axis_title->setProperty("_syncedText", newTitle);
     d_edit_axis_title->setModified(false);
-    if (!anyDiff)
+    if (g->axisTitle(ax) == newTitle)
         return;
 
     const QString before = ml ? ml->captureUndoSnapshot() : QString();
-    for (Graph *lg : targets) {
-        if (!lg)
-            continue;
-        lg->setAxisTitle(ax, newTitle);
-        lg->replot();
-        emit lg->modifiedGraph();
-    }
+    g->setAxisTitle(ax, newTitle);
+    g->replot();
+    emit g->modifiedGraph();
     if (ml && !before.isEmpty())
         ml->pushUndoSnapshot(tr("Edit Axis Title"), before, kMergeAxisTitle);
 }
@@ -2188,32 +2174,16 @@ void GraphInspectorDock::applyRichMarkupToTarget(RichTargetMode mode, const QStr
     QLineEdit *le = nullptr;
     QPlainTextEdit *pe = nullptr;
     resolveRichTarget(mode, le, pe);
+    // Same as the canvas editor: a second press takes the tags away, and Ctrl+Z in the field
+    // undoes the press (audit item 22).
     if (pe && pe->isEnabled()) {
-        QTextCursor c = pe->textCursor();
-        // QTextCursor uses U+2029 between paragraphs inside a selection.
-        const QString sel = c.selectedText().replace(QChar(0x2029), QLatin1Char('\n'));
-        c.insertText(openTag + sel + closeTag);
-        if (sel.isEmpty())
-            c.movePosition(QTextCursor::Left, QTextCursor::MoveAnchor, closeTag.length());
-        pe->setTextCursor(c);
+        CanvasInlineTextEditor::toggleTagInField(pe, openTag, closeTag);
         pe->setFocus();
         return;
     }
     if (!le || !le->isEnabled())
         return;
-    QString txt = le->text();
-    if (le->hasSelectedText()) {
-        const int start = le->selectionStart();
-        const QString sel = le->selectedText();
-        txt.replace(start, sel.length(), openTag + sel + closeTag);
-        le->setText(txt);
-        le->setSelection(start + openTag.length(), sel.length());
-    } else {
-        const int pos = le->cursorPosition();
-        txt.insert(pos, openTag + closeTag);
-        le->setText(txt);
-        le->setCursorPosition(pos + openTag.length());
-    }
+    CanvasInlineTextEditor::toggleTagInField(le, openTag, closeTag);
     le->setModified(true);
     if (le == d_edit_axis_title)
         updateAxisTitlePreview(le->text());
