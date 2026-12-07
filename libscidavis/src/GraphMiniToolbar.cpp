@@ -9,6 +9,7 @@
 #include "ColorHistory.h"
 #include "CanvasInlineTextEditor.h"
 #include "ExtraPlotTypes.h"
+#include "FormatPainter.h"
 #include "Graph.h"
 #include "GraphInspectorDock.h"
 #include "Grid.h"
@@ -1687,6 +1688,20 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                      axisTitle ? tr("Open full Axis settings dialog")
                                : tr("Open full Legend / Text settings dialog"),
                      SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
+    }
+
+    // Item 7: Format Painter, just before the separator and "Details..." of every target
+    if (d_layout->count() >= 2) {
+        const FormatPainter *painter = FormatPainter::instance();
+        QToolButton *painterBtn = addActionBtn(
+                QString(),
+                tr("Format Painter: copy the format of the selected curve, graph or text, then "
+                   "click the target to paste it (double-click: paste several times, Esc: stop)"),
+                SLOT(onFormatPainter()), true, painter && painter->isArmed(),
+                QStringLiteral("format-copy"));
+        painterBtn->setObjectName(QStringLiteral("MiniFormatPainter"));
+        d_layout->removeWidget(painterBtn);
+        d_layout->insertWidget(d_layout->count() - 2, painterBtn);
     }
 }
 
@@ -3963,6 +3978,50 @@ void GraphMiniToolbar::onLegendCycleColumns()
     rebuildCurrentButtons();
     adjustSize();
     reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onFormatPainter()
+{
+    FormatPainter *painter = FormatPainter::instance();
+    if (!painter)
+        return;
+    Graph::GraphSelection sel;
+    switch (d_target) {
+    case TargetCurve:
+        sel = { Graph::GraphSelection::Curve, d_curve_index, -1 };
+        break;
+    case TargetAxis:
+        sel = { Graph::GraphSelection::Axis, d_axis_id, -1 };
+        break;
+    case TargetAxisTitle:
+        sel = { Graph::GraphSelection::AxisTitle, d_axis_id, -1 };
+        break;
+    case TargetGraphTitle:
+        sel = { Graph::GraphSelection::PlotTitle, -1, -1 };
+        break;
+    case TargetLegend:
+        if (d_graph && isLegendValid() && d_graph->plotWidget()) {
+            for (int k : d_graph->plotWidget()->markerKeys()) {
+                if (d_graph->plotWidget()->marker(k) == d_legend) {
+                    sel = { d_graph->legend() == d_legend ? Graph::GraphSelection::LegendBox
+                                                          : Graph::GraphSelection::TextAnnotation,
+                            k, -1 };
+                    break;
+                }
+            }
+        }
+        break;
+    case TargetCanvas:
+        sel = { Graph::GraphSelection::Layer, -1, -1 };
+        break;
+    }
+    // The bar stays: a second press soon after (double-click) keeps the painter on; the next
+    // click outside the bar hides it and pastes the format.
+    painter->toggle(d_graph.data(), sel);
+    if (auto *btn = qobject_cast<QToolButton *>(sender())) {
+        QSignalBlocker blocker(btn);
+        btn->setChecked(painter->isArmed());
+    }
 }
 
 void GraphMiniToolbar::onOpenDetails()
