@@ -1836,6 +1836,14 @@ void PlotDialog::setMultiLayer(MultiLayer *ml)
     // Edits made elsewhere (right dock, canvas, other dialogs) while this dialog is open.
     connect(ml, &MultiLayer::modifiedPlot, this, &PlotDialog::onMultiLayerModified,
             Qt::UniqueConnection);
+    // Undo steps made there: Cancel keeps them (see onUndoIndexChanged()).
+    if (d_watchedUndoStack && d_watchedUndoStack.data() != ml->undoStack())
+        disconnect(d_watchedUndoStack.data(), &QUndoStack::indexChanged, this,
+                   &PlotDialog::onUndoIndexChanged);
+    d_watchedUndoStack = ml->undoStack();
+    if (d_watchedUndoStack)
+        connect(d_watchedUndoStack.data(), &QUndoStack::indexChanged, this,
+                &PlotDialog::onUndoIndexChanged, Qt::UniqueConnection);
 
     boxScaleLayers->setChecked(d_ml->scaleLayersOnPrint());
     boxPrintCrops->setChecked(d_ml->printCropmarksEnabled());
@@ -2889,10 +2897,15 @@ void PlotDialog::revertToBaseline()
     QUndoStack *st = ml ? ml->undoStack() : nullptr;
     if (!st || d_baselineIndex < 0 || d_reverting || ml->isRestoringSnapshot())
         return;
+    // A canvas wheel zoom still waiting for its Undo step is not this dialog's: pushed here, it
+    // moves the baseline (onUndoIndexChanged()) and is kept.
+    flushOutsideWheelUndo();
+    if (!d_ml || d_baselineIndex < 0)
+        return;
     QScopedValueRollback<bool> guard(d_reverting, true);
     SelfEditDepthGuard selfEdit(this);
-    ml->flushPendingWheelUndo();
-    // The steps since the baseline are still on the stack: undo them (they stay as Redo).
+    // The steps since the baseline are this dialog's own (the baseline moves past every step
+    // made elsewhere): undo them (they stay as Redo).
     const bool sameHistory = st->count() >= d_baselineIndex
             && (d_baselineIndex == 0 || st->command(d_baselineIndex - 1) == d_baselineTop);
     if (sameHistory && st->index() == d_baselineIndex)
@@ -2915,6 +2928,36 @@ void PlotDialog::revertToBaseline()
     ml->restoreSnapshotInPlace(app, d_baselineSnapshot, -1, false,
                                ml->capturedLayerIdentities(d_baselineSnapshot));
     ml->pushUndoSnapshot(tr("Cancel Plot Details"), before);
+}
+
+void PlotDialog::onUndoIndexChanged()
+{
+    // This dialog's own steps (Apply / live edits, structural operations, Cancel) are made under
+    // SelfEditDepthGuard. Any other move of the stack is a step made elsewhere while the dialog
+    // is open (inspector, right-click menu, mini toolbar, canvas, Undo / Redo): Cancel must not
+    // undo it, so Cancel from now on goes back only to here. (The steps are snapshots of the
+    // whole graph, so this dialog's steps made before it cannot be undone without it; they
+    // stay, like an Apply.)
+    if (d_selfEditDepth > 0 || d_reverting || d_baselineIndex < 0 || !d_ml)
+        return;
+    QUndoStack *st = d_watchedUndoStack.data();
+    if (!st)
+        return;
+    if (st->count() == 0) {
+        // The history was cleared, also by ~QUndoStack while the graph is being deleted (the
+        // graph must not be touched then): nothing before this point can be undone any more.
+        d_baselineIndex = 0;
+        d_baselineTop = nullptr;
+        d_baselineSnapshot.clear();
+        return;
+    }
+    takeBaseline();
+}
+
+void PlotDialog::flushOutsideWheelUndo()
+{
+    if (MultiLayer *ml = d_ml.data())
+        ml->flushPendingWheelUndo();
 }
 
 void PlotDialog::linkSeriesColor(const QColor &c, ColorButton *source)
@@ -4277,7 +4320,8 @@ void PlotDialog::closeEvent(QCloseEvent *e)
         app->d_extended_plot_dialog = btnMore->isChecked();
     if (d_externalSyncTimer)
         d_externalSyncTimer->stop();
-    // The window's close button is Cancel: the edits shown since opening (or Apply) are undone.
+    // The window's close button is Cancel: this dialog's edits since opening (or Apply) are
+    // undone; edits made elsewhere meanwhile are kept.
     if (d_liveApplyTimer)
         d_liveApplyTimer->stop();
     d_dirtyTabs.clear();
@@ -4307,8 +4351,9 @@ void PlotDialog::done(int r)
 
 void PlotDialog::reject()
 {
-    // The edits are shown as they are made; Cancel puts the graph back as it was when the
-    // dialog opened (or at the last Apply), including edits of other curves and layers.
+    // The edits are shown as they are made; Cancel undoes this dialog's edits since it opened
+    // (or since the last Apply), including edits of other curves and layers. Edits made
+    // elsewhere meanwhile (inspector, menus, canvas) are kept (onUndoIndexChanged()).
     if (d_liveApplyTimer)
         d_liveApplyTimer->stop();
     d_dirtyTabs.clear();

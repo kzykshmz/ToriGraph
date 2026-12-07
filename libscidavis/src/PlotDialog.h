@@ -52,6 +52,7 @@ class QDoubleSpinBox;
 class QRadioButton;
 class QTreeWidget;
 class QUndoCommand;
+class QUndoStack;
 
 class LayerItem;
 class CurveTreeItem;
@@ -205,6 +206,12 @@ private:
     void takeBaseline();
     //! Cancel: puts the graph back as it was at the baseline (undoing this dialog's steps).
     void revertToBaseline();
+    //! The graph's Undo stack moved without this dialog (an edit, Undo or Redo made in the
+    //! inspector, on the canvas, in a menu ...): Cancel must keep it, so the baseline moves here.
+    void onUndoIndexChanged();
+    //! A wheel zoom on the canvas still waiting for its Undo step is pushed now, before this
+    //! dialog starts its own edit, so it is not taken for one of this dialog's steps.
+    void flushOutsideWheelUndo();
     //! The line, symbol edge / fill and error bar colours of a curve change together.
     void linkSeriesColor(const QColor &c, ColorButton *source);
     void applyFontRows(int sized, int faced);
@@ -223,6 +230,8 @@ private:
     const QUndoCommand *d_baselineTop = nullptr;
     QString d_baselineSnapshot;
     bool d_reverting = false;
+    //! The Undo stack watched for steps made outside this dialog (that of d_ml).
+    QPointer<QUndoStack> d_watchedUndoStack;
     QCheckBox *boxLinkLineColor = nullptr, *boxLinkSymbolColor = nullptr;
     bool d_linkingColors = false;
     //! Colour the error bars of the current curve take at the next commit (linked colours).
@@ -239,6 +248,8 @@ private:
         QPointer<PlotDialog> dlg;
         explicit SelfEditDepthGuard(PlotDialog *d) : dlg(d)
         {
+            if (dlg && dlg->d_selfEditDepth == 0 && !dlg->d_reverting)
+                dlg->flushOutsideWheelUndo();
             if (dlg)
                 ++dlg->d_selfEditDepth;
         }
