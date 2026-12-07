@@ -3759,8 +3759,8 @@ Principal Component Analysis (PCA Biplot)	主成分分析 (PCA バイプロッ�
 Principal Component Analysis (PCA Biplot)...	主成分分析 (PCAバイプロット)...
 Principal Component Analysis (PCA) & Biplot	主成分分析 (PCA) とバイプロット
 Print	印刷
-Print All Plo&ts	全プロットを印刷(&T)
-Print All Plo&ts...	全プロットを印刷(&T)...
+Print A&ll Plots	全プロットを印刷(&L)
+Print A&ll Plots...	全プロットを印刷(&L)...
 Print All Plots	全プロットを印刷
 Print Crop &Marks	トンボ (裁断マーク) を印刷(&M)
 Print Crop Marks	トンボ (裁断マーク) を印刷
@@ -4073,7 +4073,7 @@ Save &All	すべて保存(&A)
 Save &As Project...	名前を付けてプロジェクトを保存(&A)...
 Save .py...	.pyを保存...
 Save All	すべて保存
-Save As &Template...	テンプレートとして保存(&T)...
+Sa&ve As Template...	テンプレートとして保存(&V)...
 Save As Custom	カスタムとして保存
 Save As Custom...	カスタムとして保存...
 Save As Project	名前を付けてプロジェクトを保存
@@ -5931,7 +5931,7 @@ New Workbook	新しいブック
 Create a New Multi-Sheet Workbook	複数シートを持つ新しいワークブックを作成
 Create Multi-Sheet Workbook, Matrix, Add Column, or Merge Graphs	新しいワークブック・行列の作成・列の追加・グラフ結合
 Import Excel Workbook (.xlsx)...	Excel ブック (.xlsx) をインポート...
-Import &Excel Workbook (.xlsx)...	Excel ブック (.xlsx) をインポート(&E)...
+Import Excel Wor&kbook (.xlsx)...	Excel ブック (.xlsx) をインポート(&K)...
 Import every sheet of an Excel workbook (.xlsx) as worksheets	Excel ブック (.xlsx) の全シートをワークシートとして読み込む
 Lab Slide (18pt)	研究室スライド (18pt)
 Lab Slide (18pt) Preset	研究室スライド (18pt) プリセット
@@ -7849,6 +7849,11 @@ Moving the plot frames cannot fix this: %1.	描画枠を動かしても直せま
 The margins could not be adjusted.	余白を調整できませんでした。	LayoutLint
 Margins adjusted: all text fits the page.	余白を調整しました。文字はすべてページに収まっています。	LayoutLint
 Margins adjusted, but %1 problem(s) remain.	余白を調整しましたが、%1件の問題が残っています。	LayoutLint
+%1 is longer than the width of the page, so the margins cannot fix it. Make the text smaller.	%1がページの幅より長いため、余白では直せません。文字を小さくしてください。	LayoutLint
+%1 is longer than the height of the page, so the margins cannot fix it. Make the text smaller.	%1がページの高さより長いため、余白では直せません。文字を小さくしてください。	LayoutLint
+The text needs more width than the page has, so the margins cannot fix it. Make the text smaller or the page larger.	文字に要る幅がページの幅を超えているため、余白では直せません。文字を小さくするか、ページを大きくしてください。	LayoutLint
+The text needs more height than the page has, so the margins cannot fix it. Make the text smaller or the page larger.	文字に要る高さがページの高さを超えているため、余白では直せません。文字を小さくするか、ページを大きくしてください。	LayoutLint
+Moving the plot frames would not make it better, so the layout was left as it was.	描画枠を動かしても良くならないため、レイアウトは元のままにしました。	LayoutLint
 Auto-adjust Margins	余白を自動調整	LayoutLint
 Developer	開発者向け	LayoutLint
 Show Layout Problems (Red Boxes)	レイアウトの問題を赤枠で表示	LayoutLint
@@ -7898,6 +7903,7 @@ Graph: Mouse and Keys	グラフ: マウスとキー
 ToriGraph Keyboard Shortcuts	ToriGraph キーボードショートカット一覧
 Keyboard Shortcuts	キーボードショートカット
 Search commands or keys...	コマンド名やキーで検索...
+Press shortcut	新しいキーを押してください
 Shortcut	ショートカット
 Default	既定	ShortcutDialog
 Shortcut:	ショートカット:
@@ -7941,8 +7947,8 @@ Change color, line width, line style and symbol	色・線幅・線種・シン�
 Delete key	Delete キー
 Delete the selected element	選択した要素を削除
 Cancel the current tool or editing	今のツールや編集を取り消す
-Usage Records	操作の記録
-Record usage (stored only on this PC)	操作を記録する (この PC の中だけに保存)
+Usage Records	利用状況の記録
+Record usage (stored only on this PC)	利用状況を記録する (この PC の中だけに保存)
 Records which commands and dialogs you use, with the time. Values, file names and typed text are not recorded, and nothing is sent over the network.	使ったコマンドとダイアログを時刻とともに記録します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。
 Frequent Commands	よく使うコマンド
 Followed by Undo	直後に元に戻した操作
@@ -7960,7 +7966,7 @@ Mini Toolbar	ミニツールバー
 Menu Bar	メニューバー
 Right-click Menu	右クリックメニュー
 Dialog: %1	ダイアログ: %1
-Delete all usage records on this PC? This cannot be undone.	この PC にある操作の記録をすべて削除しますか? この操作は元に戻せません。
+Delete all usage records on this PC? This cannot be undone.	この PC にある利用状況の記録をすべて削除しますか? この操作は元に戻せません。
 Tips for this graph	グラフの操作のヒント
 <b>Double-click</b> a title, axis or text to edit it in place (F2).	タイトル・軸・テキストを<b>ダブルクリック</b>するとその場で編集できます (F2)。
 <b>Drag</b> to move; drag the frame handles to resize (Ctrl+drag scales all text).	<b>ドラッグ</b>で移動、枠のハンドルのドラッグで大きさを変更できます (Ctrl+ドラッグで全文字を拡大・縮小)。
@@ -7973,8 +7979,8 @@ All Shortcuts...	ショートカット一覧...
 List all commands and their shortcuts, change them, and print the list	すべてのコマンドとショートカットを一覧し、割り当ての変更や印刷をします
 Graph &Quick Tips	グラフ操作のヒント(&Q)
 Show the short guide to editing a graph with the mouse again	マウスでグラフを編集する短い案内をもう一度表示します
-&Usage Records...	操作の記録(&U)...
-Summary of the usage record kept on this PC (off by default)	この PC に保存した操作の記録の集計 (既定ではオフ)
+Usage &Records...	利用状況の記録(&R)...
+Summary of the usage record kept on this PC (off by default)	この PC に保存した利用状況の記録の集計 (既定ではオフ)
 Open or create a graph to see the tips.	ヒントを表示するにはグラフを開くか作成してください。
-Shortcuts and Usage Records	ショートカットと操作の記録
+Shortcuts and Usage Records	ショートカットと利用状況の記録
 Off by default. Records which commands and dialogs you use, with the time, to show frequent and unused commands. Values, file names and typed text are not recorded, and nothing is sent over the network.	既定ではオフです。使ったコマンドとダイアログを時刻とともに記録し、よく使うコマンドと使っていないコマンドを示します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。

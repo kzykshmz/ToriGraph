@@ -418,14 +418,14 @@ void registerApplicationWindowJapaneseStrings()
         add("Save Project &As...", "名前を付けてプロジェクトを保存(&A)...");
         add("Open Temp&late...", "テンプレートを開く(&L)...");
         add("Open Te&mplate...", "テンプレートを開く(&M)...");
-        add("Save As &Template...", "テンプレートとして保存(&T)...");
+        add("Sa&ve As Template...", "テンプレートとして保存(&V)...");
         add("&Import ASCII...", "ASCIIインポート(&I)...");
         add("E&xport ASCII", "ASCIIエクスポート(&X)");
         add("&Current", "現在のグラフ(&C)");
         add("&All", "すべて(&A)");
         add("&Export PDF", "PDFエクスポート(&E)");
         add("&Print", "印刷(&P)");
-        add("Print All Plo&ts", "全プロットを印刷(&T)");
+        add("Print A&ll Plots", "全プロットを印刷(&L)");
         add("&Quit", "終了(&Q)");
         add("&Undo", "元に戻す(&U)");
         add("&Redo", "やり直し(&R)");
@@ -747,7 +747,7 @@ void registerApplicationWindowJapaneseStrings()
         add("&All...", "すべてのグラフ(&A)...");
         add("&Export PDF...", "PDFエクスポート(&E)...");
         add("&Print...", "印刷(&P)...");
-        add("Print All Plo&ts...", "全プロットを印刷(&T)...");
+        add("Print A&ll Plots...", "全プロットを印刷(&L)...");
         add("E&xport ASCII...", "ASCIIエクスポート(&X)...");
         add("Add La&yer", "レイヤー追加(&Y)");
         add("Automatic Layout", "自動レイアウト");

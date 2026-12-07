@@ -20,6 +20,8 @@
 //   132g the monitor is debounced, never runs for repaints, never notifies non-interactively,
 //        and the developer overlay is a sibling of the page (not exported)
 //   132h every sample dataset is checked and the result is printed (INFO, not a failure)
+//   132i "Auto-adjust Margins" leaves a y title longer than the page (40 pt, X-Y sample) alone
+//        and says why (the frame used to be crushed to a few px), and still fixes a 20 pt one
 // =============================================================================
 
 namespace {
@@ -344,6 +346,111 @@ int runSuite132LayoutLint(ApplicationWindow * /*mw*/)
             CHECK132(qAbs(mlF->frameSizeMm().width() - fixedBig.width()) < 0.2,
                      "132f: Undo did not restore the fixed frame size ("
                              << mlF->frameSizeMm().width() << " vs " << fixedBig.width() << ")");
+        }
+    }
+
+    // ---- 132i: a title longer than the page is left alone; an ordinary one is fixed ------
+    // Auto-adjust used to treat the room a y title needs above / below the frame as fixed and
+    // shrank the frame to make room; but the title is centred on the axis, so shrinking only
+    // made it stick out further, and four rounds crushed the frame to a few px (2 -> 12
+    // problems). A title longer than the page has to be left alone, with the reason.
+    const QString longTitle = QStringLiteral("Response, <i>Y</i> / arb. units");
+    auto checkLeftAlone = [&](MultiLayer *ml, const char *tag) {
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        CHECK132(g != nullptr, tag << ": graph not created");
+        if (!g)
+            return;
+        QFont f = g->axisTitleFont(QwtPlot::yLeft);
+        f.setPointSizeF(40.0);
+        g->setAxisTitleFont(QwtPlot::yLeft, f);
+        g->replot();
+        settle132(ml);
+        const LayoutLint::Report rep0 = LayoutLint::check(ml);
+        dumpReport132(tag, rep0);
+        CHECK132(hasProblem132(rep0, ElementKind::AxisTitle, ProblemKind::OutsidePage),
+                 tag << ": the 40 pt y title leaving the page was not reported");
+        const QRect frame0 = MultiLayer::layerFrameRect(g);
+        const int undoBefore = ml->undoStack() ? ml->undoStack()->count() : -1;
+        QString msg;
+        const bool changed = LayoutLint::autoAdjustMargins(ml, &msg);
+        std::cout << "[INFO] " << tag << ": " << msg.toStdString() << "\n";
+        pump132();
+        g = ml->activeGraph();
+        const QRect frame1 = g ? MultiLayer::layerFrameRect(g) : QRect();
+        const LayoutLint::Report rep1 = LayoutLint::check(ml);
+        dumpReport132(tag, rep1);
+        std::cout << "[INFO] " << tag << ": frame " << frame0.width() << "x" << frame0.height()
+                  << " -> " << frame1.width() << "x" << frame1.height() << ", problems "
+                  << rep0.problems.size() << " -> " << rep1.problems.size() << "\n";
+        CHECK132(frame1.width() >= frame0.width() * 9 / 10
+                         && frame1.height() >= frame0.height() * 9 / 10,
+                 tag << ": the plot frame was crushed (" << frame1.width() << "x" << frame1.height()
+                     << ")");
+        CHECK132(rep1.problems.size() <= rep0.problems.size(),
+                 tag << ": auto-adjust made it worse (" << rep0.problems.size() << " -> "
+                     << rep1.problems.size() << ")");
+        CHECK132(!changed && frame1 == frame0,
+                 tag << ": the layout changed although the margins cannot fix the title");
+        CHECK132(ml->undoStack() && ml->undoStack()->count() == undoBefore,
+                 tag << ": an Undo step was left behind");
+        // the reason, in English or in Japanese
+        CHECK132(msg.contains(QStringLiteral("longer than the height of the page"))
+                         || msg.contains(QStringLiteral("ページの高さより長い")),
+                 tag << ": the message does not say why (" << msg.toStdString() << ")");
+    };
+    {
+        // the X-Y sample (pixel page), as reported
+        Table *tbl = nullptr;
+        Matrix *mtx = nullptr;
+        MultiLayer *mlI = CurveMathTools::loadSampleDataset(w, QStringLiteral("intro_simple_xy"),
+                                                            true, &tbl, &mtx);
+        settle132(mlI);
+        checkLeftAlone(mlI, "132i-sample");
+        // a journal page (85 mm), where the frame could be shrunk
+        MultiLayer *mlJ = makeGraph132(w, QStringLiteral("Lint132J"));
+        if (mlJ && mlJ->activeGraph())
+            mlJ->activeGraph()->setAxisTitle(QwtPlot::yLeft, longTitle);
+        checkLeftAlone(mlJ, "132i-85mm");
+    }
+    {
+        // an ordinary overflow (20 pt title, frame pushed to the left edge) is still fixed
+        MultiLayer *mlK = makeGraph132(w, QStringLiteral("Lint132K"));
+        Graph *g = mlK ? mlK->activeGraph() : nullptr;
+        CHECK132(g != nullptr, "132i-20pt: graph not created");
+        if (g) {
+            g->setAxisTitle(QwtPlot::yLeft, longTitle);
+            QFont f = g->axisTitleFont(QwtPlot::yLeft);
+            f.setPointSizeF(20.0);
+            g->setAxisTitleFont(QwtPlot::yLeft, f);
+            g->replot();
+            settle132(mlK);
+            const QRect fr = MultiLayer::layerFrameRect(g);
+            MultiLayer::setLayerFrameRect(g, fr.translated(-fr.left() + 4, 0));
+            g->replot();
+            pump132();
+            const LayoutLint::Report rep0 = LayoutLint::check(mlK);
+            dumpReport132("132i-20pt-before", rep0);
+            CHECK132(countLayoutFixable132(rep0) > 0, "132i-20pt: the title shows no problem");
+            const QRect frame0 = MultiLayer::layerFrameRect(g);
+            const int undoBefore = mlK->undoStack() ? mlK->undoStack()->count() : -1;
+            QString msg;
+            CHECK132(LayoutLint::autoAdjustMargins(mlK, &msg),
+                     "132i-20pt: the title was not adjusted");
+            std::cout << "[INFO] 132i-20pt: " << msg.toStdString() << "\n";
+            pump132();
+            const LayoutLint::Report rep1 = LayoutLint::check(mlK);
+            dumpReport132("132i-20pt-after", rep1);
+            CHECK132(countLayoutFixable132(rep1) == 0, "132i-20pt: the title is still outside");
+            g = mlK->activeGraph();
+            const QRect frame1 = g ? MultiLayer::layerFrameRect(g) : QRect();
+            std::cout << "[INFO] 132i-20pt: frame " << frame0.width() << "x" << frame0.height()
+                      << " -> " << frame1.width() << "x" << frame1.height() << "\n";
+            CHECK132(frame1.width() >= frame0.width() * 6 / 10
+                             && frame1.height() >= frame0.height() * 6 / 10,
+                     "132i-20pt: the fix crushed the frame (" << frame1.width() << "x"
+                                                              << frame1.height() << ")");
+            CHECK132(mlK->undoStack() && mlK->undoStack()->count() == undoBefore + 1,
+                     "132i-20pt: not exactly one undo step");
         }
     }
 

@@ -1021,7 +1021,7 @@ void ApplicationWindow::initMainMenu()
         // D1: Excel .xlsx import (no member action: text is refreshed in translateActionsStrings)
         XlsxImport::registerTranslations();
         auto *actionImportExcel =
-                new QAction(IconLoader::load("import-csv"), tr("Import &Excel Workbook (.xlsx)..."),
+                new QAction(IconLoader::load("import-csv"), tr("Import Excel Wor&kbook (.xlsx)..."),
                             this);
         actionImportExcel->setObjectName(QStringLiteral("actionImportExcel"));
         actionImportExcel->setToolTip(
@@ -1117,9 +1117,13 @@ void ApplicationWindow::initMainMenu()
     view->addAction(actionShowPlotWizard);
     view->addAction(actionShowExplorer);
     view->addAction(actionShowLog);
-    view->addAction(actionShowHistory);
+    // The docked Undo history panel replaces the old modal "Undo/Redo History" dialog in the
+    // menu (two entries with the same icon did the same job). The old action stays for the
+    // command palette, its shortcut and the automation allow-list.
     if (actionShowUndoHistoryPanel)
         view->addAction(actionShowUndoHistoryPanel);
+    else
+        view->addAction(actionShowHistory);
 #ifdef SCRIPTING_CONSOLE
     view->addAction(actionShowConsole);
 #endif
@@ -3437,7 +3441,7 @@ void ApplicationWindow::createActions()
     connect(actionOpenTemplate, SIGNAL(triggered()), this, SLOT(openTemplate()));
 
     actionSaveTemplate =
-            new QAction(IconLoader::load("file-save-as"), tr("Save As &Template..."), this);
+            new QAction(IconLoader::load("file-save-as"), tr("Sa&ve As Template..."), this);
     connect(actionSaveTemplate, SIGNAL(triggered()), this, SLOT(saveAsTemplate()));
 
     actionSaveNote = new QAction(tr("Save Note As..."), this);
@@ -3534,7 +3538,7 @@ void ApplicationWindow::createActions()
     actionPrint->setShortcut(tr("Ctrl+P"));
     connect(actionPrint, SIGNAL(triggered()), this, SLOT(print()));
 
-    actionPrintAllPlots = new QAction(tr("Print All Plo&ts"), this);
+    actionPrintAllPlots = new QAction(tr("Print A&ll Plots"), this);
     connect(actionPrintAllPlots, SIGNAL(triggered()), this, SLOT(printAllPlots()));
 
     // FIXME: "..." should be added before translating, but this would break translations
@@ -5037,7 +5041,7 @@ void ApplicationWindow::translateActionsStrings()
     actionOpenTemplate->setText(tr("Open Te&mplate..."));
     actionOpenTemplate->setToolTip(tr("Open template"));
 
-    actionSaveTemplate->setText(tr("Save As &Template..."));
+    actionSaveTemplate->setText(tr("Sa&ve As Template..."));
     actionSaveTemplate->setToolTip(tr("Save window as template"));
 
     actionLoad->setText(tr("&Import ASCII..."));
@@ -5050,7 +5054,7 @@ void ApplicationWindow::translateActionsStrings()
     }
     if (auto *actionImportExcel = findChild<QAction *>(QStringLiteral("actionImportExcel"))) {
         XlsxImport::registerTranslations();
-        actionImportExcel->setText(tr("Import &Excel Workbook (.xlsx)..."));
+        actionImportExcel->setText(tr("Import Excel Wor&kbook (.xlsx)..."));
         actionImportExcel->setToolTip(
                 tr("Import every sheet of an Excel workbook (.xlsx) as worksheets"));
     }
@@ -5132,7 +5136,7 @@ void ApplicationWindow::translateActionsStrings()
     actionPrint->setToolTip(tr("Print window"));
 
     // FIXME: "..." should be added before translating, but this would break translations
-    actionPrintAllPlots->setText(tr("Print All Plo&ts") + "...");
+    actionPrintAllPlots->setText(tr("Print A&ll Plots") + "...");
     // FIXME: "..." should be added before translating, but this would break translations
     actionShowExportASCIIDialog->setText(tr("E&xport ASCII") + "...");
 
