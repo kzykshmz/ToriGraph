@@ -105,6 +105,7 @@
 #include <QToolButton>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QTreeWidgetItemIterator>
 #include <QVBoxLayout>
 #include <QVector>
 #include <QWidgetAction>
@@ -786,6 +787,7 @@ void GraphInspectorDock::refreshObjectTree()
 
     if (itemToSelect)
         d_object_tree->setCurrentItem(itemToSelect);
+    restoreTreeMultiCurveSelection();
 
     d_syncing_tree = false;
 }
@@ -801,15 +803,20 @@ void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
     const int layerOneBased = item->data(0, RoleLayerIndex).toInt();
     const auto kind =
             static_cast<Graph::GraphSelection::Kind>(item->data(0, RoleSelKind).toInt());
-    const int primaryId = item->data(0, RolePrimaryId).toInt();
+    int primaryId = item->data(0, RolePrimaryId).toInt();
     const bool isGroupHeader = item->data(0, RoleIsGroupHeader).toBool();
+    const bool itemSelected = item->isSelected();
 
     // E5-2: flush any pending debounced edits before switching selection or layer.
-    const bool flushedAnnot = d_annot_commit_timer && d_annot_commit_timer->isActive();
-    if (flushedAnnot)
+    const bool flushedAnnot = (d_annot_commit_timer && d_annot_commit_timer->isActive())
+            || (d_plot_title_timer && d_plot_title_timer->isActive())
+            || (d_leg_header_timer && d_leg_header_timer->isActive());
+    if (d_annot_commit_timer && d_annot_commit_timer->isActive())
         flushPendingAnnotationEdit();
     if (d_axis_title_timer && d_axis_title_timer->isActive())
         flushPendingAxisTitleEdit();
+    flushPendingPlotTitleEdit();
+    flushPendingLegendHeaderEdit();
 
     if (!d_target_ml)
         return;
@@ -826,6 +833,12 @@ void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
 
     Graph *g = activeLayer();
 
+    if (g && !isGroupHeader && kind == Graph::GraphSelection::Curve && !itemSelected
+        && d_multi_curve_layer.data() == g && d_multi_curve_keys.size() > 1) {
+        const int first = g->curveIndex(d_multi_curve_keys.first());
+        if (first >= 0)
+            primaryId = first;
+    }
     if (g && !isGroupHeader) {
         Graph::GraphSelection sel;
         sel.kind = kind;
@@ -1592,6 +1605,24 @@ void GraphInspectorDock::onGraphSelectionChanged(MultiLayer *page, Graph *layer,
             flushPendingAxisTitleEdit();
     }
 
+    // Pending plot-title / legend edits belong to the object selected when typing began.
+    flushPendingPlotTitleEdit();
+    flushPendingLegendHeaderEdit();
+    if (!d_multi_curve_keys.isEmpty()) {
+        const int master = (layer
+                            && (sel.kind == Graph::GraphSelection::Curve
+                                || sel.kind == Graph::GraphSelection::ErrorBars))
+                ? resolveMasterCurveIndex(layer, sel.primaryId)
+                : -1;
+        const bool keep = layer && layer == d_multi_curve_layer.data() && master >= 0
+                && master < layer->curves()
+                && d_multi_curve_keys.contains(layer->curveKey(master));
+        if (!keep) {
+            d_multi_curve_keys.clear();
+            d_multi_curve_layer = nullptr;
+        }
+    }
+
     if (layer && d_target_ml && d_target_ml->activeGraph() != layer)
         d_target_ml->setActiveGraph(layer);
 
@@ -2044,4 +2075,72 @@ void GraphInspectorDock::removeSelectedObject()
         d_target_ml->pushUndoSnapshot(tr("Remove Layer"), before);
         refreshAll();
     }
+}
+
+void GraphInspectorDock::onObjectTreeSelectionChanged()
+{
+    if (d_syncing_tree || !d_object_tree || !d_target_ml)
+        return;
+    // Item 8: Ctrl / Shift in the object list picks several curves of one layer.
+    QVector<long> keys;
+    Graph *layer = nullptr;
+    bool mixedLayers = false;
+    for (QTreeWidgetItem *it : d_object_tree->selectedItems()) {
+        if (!it || it->data(0, RoleIsGroupHeader).toBool())
+            continue;
+        if (static_cast<Graph::GraphSelection::Kind>(it->data(0, RoleSelKind).toInt())
+            != Graph::GraphSelection::Curve)
+            continue;
+        Graph *lg = d_target_ml->layer(it->data(0, RoleLayerIndex).toInt());
+        if (!lg)
+            continue;
+        if (layer && lg != layer) {
+            mixedLayers = true;
+            break;
+        }
+        layer = lg;
+        const int ci = it->data(0, RolePrimaryId).toInt();
+        if (ci >= 0 && ci < lg->curves() && !keys.contains(lg->curveKey(ci)))
+            keys.append(lg->curveKey(ci));
+    }
+    const bool hadMulti = d_multi_curve_keys.size() > 1;
+    if (mixedLayers || keys.size() < 2) {
+        d_multi_curve_keys.clear();
+        d_multi_curve_layer = nullptr;
+    } else {
+        d_multi_curve_keys = keys;
+        d_multi_curve_layer = layer;
+    }
+    if (hadMulti || d_multi_curve_keys.size() > 1)
+        syncCurveControls();
+}
+
+void GraphInspectorDock::restoreTreeMultiCurveSelection()
+{
+    if (!d_object_tree || !d_target_ml || d_multi_curve_keys.size() < 2)
+        return;
+    Graph *mg = d_multi_curve_layer.data();
+    const int layerOneBased = mg ? d_target_ml->layersList().indexOf(mg) + 1 : 0;
+    if (layerOneBased <= 0) {
+        d_multi_curve_keys.clear();
+        d_multi_curve_layer = nullptr;
+        return;
+    }
+    const bool prevSync = d_syncing_tree;
+    d_syncing_tree = true;
+    QSignalBlocker blocker(d_object_tree);
+    QTreeWidgetItemIterator it(d_object_tree);
+    while (*it) {
+        QTreeWidgetItem *item = *it;
+        ++it;
+        if (item->data(0, RoleIsGroupHeader).toBool()
+            || item->data(0, RoleLayerIndex).toInt() != layerOneBased
+            || static_cast<Graph::GraphSelection::Kind>(item->data(0, RoleSelKind).toInt())
+                    != Graph::GraphSelection::Curve)
+            continue;
+        const int ci = item->data(0, RolePrimaryId).toInt();
+        if (ci >= 0 && ci < mg->curves() && d_multi_curve_keys.contains(mg->curveKey(ci)))
+            item->setSelected(true);
+    }
+    d_syncing_tree = prevSync;
 }
