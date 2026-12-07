@@ -158,6 +158,12 @@ bool graphPageSizeMm(MultiLayer *ml, double *wMm, double *hMm, bool *physical)
         break;
     }
     }
+    // 実際に書き出す範囲（px のページなら層を囲む範囲、パネルラベルがはみ出せばその分）に合わせる。
+    const QSizeF exportMm = ml->exportSourceSizeMm();
+    if (exportMm.width() > 0.5 && exportMm.height() > 0.5) {
+        w = exportMm.width();
+        h = exportMm.height();
+    }
     if (!(w > 0.5) || !(h > 0.5))
         return false;
     *wMm = w;

@@ -2242,8 +2242,9 @@ void ModernRibbonBar::initStatusBarZoomControls()
             }
         });
         zoomMenu->addSeparator();
-        for (int pct : { 50, 75, 100, 125, 150, 200 }) {
-            QAction *pa = zoomMenu->addAction(QStringLiteral("%1%").arg(pct));
+        for (int pct : { 50, 67, 75, 90, 100, 110, 125, 150, 175, 200 }) {
+            QAction *pa = zoomMenu->addAction(pct == 100 ? tr("100% (Ctrl+0)")
+                                                         : QStringLiteral("%1%").arg(pct));
             connect(pa, &QAction::triggered, this, [this, pct]() {
                 if (!d_app)
                     return;
@@ -2316,9 +2317,13 @@ void ModernRibbonBar::updateStatusBarZoomIndicator(MultiLayer *ml)
     if (d_status_zoom_btn) {
         if (showZoom) {
             const int pct = qMax(10, qRound(ml->pageZoom() * 100.0));
-            d_status_zoom_btn->setText(QStringLiteral("%1%").arg(pct));
+            // 自動で合わせた倍率（ウィンドウに合わせた 160 % など）は「自動」と示す（改善候補 16）。
+            const bool autoZoom = ml->pageZoomIsAutomatic();
+            d_status_zoom_btn->setText(autoZoom ? tr("%1% (auto)").arg(pct)
+                                                : QStringLiteral("%1%").arg(pct));
             d_status_zoom_btn->setToolTip(
-                    tr("Page Zoom: %1% (click to change or fit to window)").arg(pct));
+                    tr("Page Zoom: %1% (click to change or fit to window)").arg(pct)
+                    + QLatin1Char('\n') + tr("Ctrl+0: 100%   Ctrl+Wheel: zoom in steps"));
         }
         d_status_zoom_btn->setVisible(showZoom);
     }

@@ -379,6 +379,18 @@ ExportPageMetrics computeExportPageMetrics(MultiLayer *ml)
 }
 } // namespace
 
+QSizeF MultiLayer::exportSourceSizeMm()
+{
+    // 書き出しダイアログに出す寸法を、実際に切り出す範囲と同じ計算で出す（改善候補 21）。
+    const ExportPageMetrics m = computeExportPageMetrics(this);
+    if (m.hasPhysicalPage && m.physWMm > 0.0 && m.physHMm > 0.0)
+        return QSizeF(m.physWMm, m.physHMm);
+    if (m.srcRect.width() <= 0 || m.srcRect.height() <= 0)
+        return QSizeF();
+    const double z = qMax(0.25, d_page_zoom) * screenPxPerMm();
+    return QSizeF(m.srcRect.width() / z, m.srcRect.height() / z);
+}
+
 bool MultiLayer::exportToFileChecked(const QString &fileName, QString *errOut)
 {
     if (fileName.isEmpty()) {
@@ -1132,6 +1144,14 @@ bool MultiLayer::restorePhase5Tag(const QString &line)
         return true;
     }
 
+    if (trimmed.startsWith("<ToriFrameSize")) {
+        const QMap<QString, QString> a = parseAttrs(trimmed);
+        const double w = a.value("w", "0").toDouble();
+        const double h = a.value("h", "0").toDouble();
+        d_frame_mm = (w >= 2.0 && h >= 2.0 && w <= 2000.0 && h <= 2000.0) ? QSizeF(w, h) : QSizeF();
+        return true;
+    }
+
     if (trimmed.startsWith("<ToriAspectRatio")) {
         const QMap<QString, QString> a = parseAttrs(trimmed);
         d_keep_aspect_ratio = (a.value("keep", "0").toInt() != 0);
@@ -1361,6 +1381,13 @@ void MultiLayer::finalizePhase5Restore()
                 setActiveGraph(ag);
         }
     }
+    // グラフ操作改善 2: a file of a physical (mm / cm / in) page saved before the frame size
+    // was kept opens with the frame as it was drawn, and from then on that size is kept (it
+    // used to snap back to the page size on the next page or aspect change). Undo snapshots
+    // carry their own tag (or none) and are taken as they are.
+    if (!d_is_restoring_snapshot && !d_in_snapshot_restore && !d_frame_mm.isValid()
+        && d_page_unit != UnitPx)
+        adoptCurrentFrameSize();
     refreshLayerButtonBadges();
     syncCanvasOverlayVisibility();
     updateCanvasStatusPill();
@@ -2491,6 +2518,7 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
         }
         bool active;
     } guard(this, app);
+    const double viewZoomBeforeRestore = d_page_zoom;
     // The layers are replaced below. They stand for the layers the snapshot was taken of; else
     // for the layers now (when there are as many).
     if (!ids)
@@ -2599,6 +2627,7 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
     d_page_bg_color = QColor(Qt::white);
     d_keep_aspect_ratio = false;
     d_target_aspect_ratio = 0.0;
+    d_frame_mm = QSizeF();
     d_panel_labels_enabled = false;
     d_panel_label_placement = PanelOutsideTopLeft;
     d_panel_label_pattern = QStringLiteral("(%a)");
@@ -2787,7 +2816,18 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
         }
     }
 
+    d_in_snapshot_restore = true;
     finalizePhase5Restore();
+    d_in_snapshot_restore = false;
+
+    // グラフ操作改善 16: Undo / Redo bring the figure back, not the view. The snapshot holds the
+    // zoom it was taken at; the page is shown again at the zoom the user is looking at now.
+    if (viewZoomBeforeRestore > 0.0 && qAbs(d_page_zoom - viewZoomBeforeRestore) > 1e-6) {
+        const bool prevInternalZoom = d_internal_zoom_change;
+        d_internal_zoom_change = true;
+        setPageZoom(viewZoomBeforeRestore);
+        d_internal_zoom_change = prevInternalZoom;
+    }
 
     if (!graphsList.isEmpty()) {
         if (preferredActiveLayer >= 0 && preferredActiveLayer < graphsList.count()) {
@@ -2850,9 +2890,13 @@ void MultiLayer::setPanelLabels(bool enabled, PanelLabelPlacement placement,
     // ラベルだけを足す。以前は縦横比 1:1 の固定があると rows>1 でも 1 枚用の
     // applySquareCanvasFrame70Percent() が走り（それ以外は arrangeLayers()）、
     // パネルが縮んで自動の軸範囲・目盛りが変わり、開き直すとさらに目盛りが変わっていた。
-    if (layoutChanged && graphs > 0 && !d_is_restoring_snapshot && rows <= 1 && cols <= 1
-        && d_keep_aspect_ratio && qFuzzyCompare(d_target_aspect_ratio, 1.0)) {
-        applySquareCanvasFrame70Percent();
+    // グラフ操作改善 2: a fixed frame size is kept (the panel is laid out again around it);
+    // the 70 % square is applied only when the user asks for it or a graph is created.
+    if (layoutChanged && graphs > 0 && !d_is_restoring_snapshot && rows <= 1 && cols <= 1) {
+        if (d_frame_mm.isValid() || (d_keep_aspect_ratio && qFuzzyCompare(d_target_aspect_ratio, 1.0))) {
+            adoptCurrentFrameSize();
+            arrangeLayers(false, false);
+        }
     }
     // 外側のラベルは、並べたときの上余白・行間に収まらないと画面ではページ上端から切れ、
     // 下段のラベルは上段の下軸の目盛り・軸題に重なる。足りないときだけパネルを下へずらし

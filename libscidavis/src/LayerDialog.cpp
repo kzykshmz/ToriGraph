@@ -247,17 +247,20 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
     boxY->setRange(1, 100);
     gl3->addWidget(boxY, 1, 1);
 
-    GroupCanvasSize = new QGroupBox(tr("&Layer Canvas Size"));
+    // 改善候補 3: ここで決めるのは描画枠（軸で囲まれた四角）の大きさで、100 % 表示の値。
+    GroupCanvasSize = new QGroupBox(tr("Plot &Frame Size (at 100% zoom)"));
+    GroupCanvasSize->setToolTip(tr("Size of the plot frame (the box enclosed by the axes), not "
+                                   "of the whole layer with its axis labels."));
     GroupCanvasSize->setCheckable(true);
     GroupCanvasSize->setChecked(false);
 
     QGridLayout *gl5 = new QGridLayout(GroupCanvasSize);
-    gl5->addWidget(new QLabel(tr("Width")), 0, 0);
+    gl5->addWidget(new QLabel(tr("Plot frame width")), 0, 0);
     boxCanvasWidth = new PxMmSpinBox();
     boxCanvasWidth->setRange(0, 10000);
     static_cast<PxMmSpinBox *>(boxCanvasWidth)->setPixelSuffixAndStep(tr(" pixels"), 50);
     gl5->addWidget(boxCanvasWidth, 0, 1);
-    gl5->addWidget(new QLabel(tr("Height")), 1, 0);
+    gl5->addWidget(new QLabel(tr("Plot frame height")), 1, 0);
     boxCanvasHeight = new PxMmSpinBox();
     boxCanvasHeight->setRange(0, 10000);
     static_cast<PxMmSpinBox *>(boxCanvasHeight)->setPixelSuffixAndStep(tr(" pixels"), 50);
@@ -301,8 +304,6 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
     spacingUnitBox->setObjectName(QStringLiteral("layerSpacingUnitCombo"));
     spacingUnitBox->addItem(tr("pixels"), 0);
     spacingUnitBox->addItem(QStringLiteral("mm"), 1);
-    gl4->addWidget(new QLabel(tr("Units")), 7, 0);
-    gl4->addWidget(spacingUnitBox, 7, 1);
     connect(spacingUnitBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this, spacingUnitBox](int) {
                 const bool mm = spacingUnitBox->currentData().toInt() == 1;
@@ -360,6 +361,9 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
     buttonCancel = new QPushButton(tr("&Cancel"));
 
     QHBoxLayout *hbox1 = new QHBoxLayout();
+    // 単位の切り替えは、余白・間隔・描画枠の大きさなど、このダイアログの長さすべてに効く。
+    hbox1->addWidget(new QLabel(tr("Units (all lengths in this dialog)")));
+    hbox1->addWidget(spacingUnitBox);
     hbox1->addStretch();
     hbox1->addWidget(buttonApply);
     hbox1->addWidget(buttonOk);
@@ -425,12 +429,13 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
     layerGeoYBox->setRange(-5000, 10000);
     layerGeoYBox->setSuffix(QStringLiteral(" px"));
     geoRow->addWidget(layerGeoYBox);
-    geoRow->addWidget(new QLabel(QStringLiteral("W:")));
+    // W/H here are the whole layer (frame + axis labels), not the plot frame.
+    geoRow->addWidget(new QLabel(tr("Layer W:")));
     layerGeoWBox = new QSpinBox();
     layerGeoWBox->setRange(40, 10000);
     layerGeoWBox->setSuffix(QStringLiteral(" px"));
     geoRow->addWidget(layerGeoWBox);
-    geoRow->addWidget(new QLabel(QStringLiteral("H:")));
+    geoRow->addWidget(new QLabel(tr("Layer H:")));
     layerGeoHBox = new QSpinBox();
     layerGeoHBox->setRange(40, 10000);
     layerGeoHBox->setSuffix(QStringLiteral(" px"));
@@ -476,6 +481,22 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
     connect(xLinkModeBox, SIGNAL(currentIndexChanged(int)), this, SLOT(onLinkModeChanged()));
     connect(yLinkModeBox, SIGNAL(currentIndexChanged(int)), this, SLOT(onLinkModeChanged()));
     onLinkModeChanged();
+}
+
+void LayerDialog::setFrameSizeBoxes(MultiLayer *ml)
+{
+    if (!ml || !boxCanvasWidth || !boxCanvasHeight)
+        return;
+    // 描画枠の大きさは 100 % 表示の値で見せる（160 % 表示でも mm が実寸になるように）。
+    const QSizeF mm = ml->frameSizeMm();
+    if (mm.isValid()) {
+        boxCanvasWidth->setValue(qRound(mm.width() * MultiLayer::screenPxPerMm()));
+        boxCanvasHeight->setValue(qRound(mm.height() * MultiLayer::screenPxPerMm()));
+        return;
+    }
+    const double z = qMax(0.25, ml->pageZoom());
+    boxCanvasWidth->setValue(qRound(ml->layerCanvasSize().width() / z));
+    boxCanvasHeight->setValue(qRound(ml->layerCanvasSize().height() / z));
 }
 
 void LayerDialog::onAspectPresetChanged(int index)
@@ -527,8 +548,12 @@ void LayerDialog::setMultiLayer(MultiLayer *g)
     boxRightSpace->setValue(g->rightMargin());
     boxTopSpace->setValue(g->topMargin());
     boxBottomSpace->setValue(g->bottomMargin());
-    boxCanvasWidth->setValue(g->layerCanvasSize().width());
-    boxCanvasHeight->setValue(g->layerCanvasSize().height());
+    setFrameSizeBoxes(g);
+    if (QComboBox *unitBox = findChild<QComboBox *>(QStringLiteral("layerSpacingUnitCombo"))) {
+        // 物理単位のページでは mm で見せる。
+        if (g->pageUnit() != MultiLayer::UnitPx)
+            unitBox->setCurrentIndex(unitBox->findData(1));
+    }
     alignHorBox->setCurrentIndex(g->horizontalAlignement());
     alignVertBox->setCurrentIndex(g->verticalAlignement());
 
@@ -855,7 +880,13 @@ void LayerDialog::update()
             multi_layer->setTargetAspectRatio(customAspectBox->value());
         multi_layer->setKeepAspectRatio(keepAspectBox->isChecked());
         if (GroupCanvasSize->isChecked()) {
-            multi_layer->setLayerCanvasSize(boxCanvasWidth->value(), boxCanvasHeight->value());
+            // 欄は 100 % 表示の px なので、今の表示倍率に直して入れ、描画枠の大きさとして覚える。
+            const double z = qMax(0.25, multi_layer->pageZoom());
+            const int wz = qRound(boxCanvasWidth->value() * z);
+            const int hz = qRound(boxCanvasHeight->value() * z);
+            multi_layer->setLayerCanvasSize(wz, hz);
+            if (wz >= 50 && hz >= 50)
+                multi_layer->recordFrameSizeFromCanvasPx(wz, hz);
             if (boxCanvasWidth->value() > 0 && boxCanvasHeight->value() > 0) {
                 QSignalBlocker blocker(customAspectBox);
                 customAspectBox->setValue((double)boxCanvasWidth->value()
@@ -870,8 +901,7 @@ void LayerDialog::update()
     if (!GroupCanvasSize->isChecked()) { // show new layer canvas size
         QSignalBlocker bW(boxCanvasWidth);
         QSignalBlocker bH(boxCanvasHeight);
-        boxCanvasWidth->setValue(multi_layer->layerCanvasSize().width());
-        boxCanvasHeight->setValue(multi_layer->layerCanvasSize().height());
+        setFrameSizeBoxes(multi_layer);
     }
 
     if (fitBox->isChecked()) { // show new grid settings

@@ -2305,6 +2305,54 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() { return tr("Edit graph line colors, widths and symbols"); },
                 [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabCurve); })
                 ->setObjectName(QStringLiteral("RibbonFormatCurveBtn"));
+        // 改善候補 27: 配色は「枠とページ」の中ではなく、線・記号の隣に直接置く。
+        QMenu *quickPaletteMenu = nullptr;
+        if (QToolButton *palBtn = addRibbonMenuButton(
+                    gQuickFormat, QStringLiteral("color-palette"),
+                    [this, kCaret]() { return tr("Color Scheme") + kCaret; },
+                    [this]() { return tr("Apply a color scheme to all curves of the active graph"); },
+                    &quickPaletteMenu))
+            palBtn->setObjectName(QStringLiteral("RibbonFormatPaletteBtn"));
+        if (quickPaletteMenu) {
+            quickPaletteMenu->setObjectName(QStringLiteral("RibbonFormatPaletteMenu"));
+            connect(quickPaletteMenu, &QMenu::aboutToShow, this, [this, quickPaletteMenu]() {
+                quickPaletteMenu->clear();
+                Graph::registerPaletteTranslations();
+                static const char *const palettes[] = {
+                    QT_TR_NOOP("ToriGraph Standard"), QT_TR_NOOP("Matplotlib (tab10)"),
+                    QT_TR_NOOP("Origin Classic"),     QT_TR_NOOP("Viridis"),
+                    QT_TR_NOOP("Plasma"),             QT_TR_NOOP("Inferno"),
+                    QT_TR_NOOP("CoolWarm"),           QT_TR_NOOP("Nature (NPG)"),
+                    QT_TR_NOOP("Science (AAAS)"),     QT_TR_NOOP("Okabe-Ito (Colorblind Safe)"),
+                    QT_TR_NOOP("Monochrome / Grayscale")
+                };
+                for (const char *pal : palettes) {
+                    const QString palName = QString::fromUtf8(pal);
+                    QAction *a = quickPaletteMenu->addAction(tr(pal));
+                    a->setData(palName);
+                    connect(a, &QAction::triggered, this, [this, palName]() {
+                        MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app);
+                        Graph *g = ml ? ml->activeGraph() : nullptr;
+                        if (!g)
+                            return;
+                        const QString before = ml->captureUndoSnapshot();
+                        g->applyColorPaletteByName(palName, false);
+                        ml->pushUndoSnapshot(tr("Apply Color Palette"), before);
+                        d_app->modifiedProject();
+                        if (GraphInspectorDock *insp = d_app->graphInspectorDock())
+                            insp->refreshAll();
+                    });
+                }
+                quickPaletteMenu->addSeparator();
+                QAction *ed = quickPaletteMenu->addAction(
+                        IconLoader::duotoneIcon(QStringLiteral("color-palette"), 16),
+                        tr("Color Palette Editor..."));
+                connect(ed, &QAction::triggered, this, [this]() {
+                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
+                        d_app->showColorPaletteEditorDialog();
+                });
+            });
+        }
         addRibbonButton(
                 gQuickFormat, QStringLiteral("axis-scale"),
                 [this]() { return tr("Axes & Text"); },

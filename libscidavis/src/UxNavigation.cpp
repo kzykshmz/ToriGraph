@@ -37,6 +37,7 @@
 
 #include <cmath>
 
+#include <QCursor>
 #include <QAbstractButton>
 #include <QAbstractItemModel>
 #include <QAction>
@@ -1857,8 +1858,13 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
             const long mKey = ag->selectedMarkerKey();
             if (Legend *leg = dynamic_cast<Legend *>(ag->selectedMarkerPtr())) {
                 const bool isMainLeg = (ag->legend() == leg);
+                // 凡例はカーソルの下の行を開く（以前は常に 1 行目だった。改善候補 19）。
+                int legRow = -1;
+                if (isMainLeg && ag->plotWidget() && ag->plotWidget()->canvas())
+                    legRow = qMax(0, leg->itemIndexAt(
+                                             ag->plotWidget()->canvas()->mapFromGlobal(QCursor::pos())));
                 cm.addAction(IconLoader::duotoneIcon(QStringLiteral("text-label"), 16),
-                             tr("Edit Text"), this, [safeG, mKey, isMainLeg]() {
+                             tr("Edit Text"), this, [safeG, mKey, isMainLeg, legRow]() {
                                  if (!safeG || !safeG->plotWidget())
                                      return;
                                  Legend *curLeg =
@@ -1870,7 +1876,7 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
                                          safeG->plotWidget()->canvas()->mapToGlobal(lr.topLeft()),
                                          lr.size());
                                  CanvasInlineTextEditor::openForLegendOrText(
-                                         safeG.data(), mKey, isMainLeg ? 0 : -1, globalR);
+                                         safeG.data(), mKey, isMainLeg ? legRow : -1, globalR);
                              });
             }
             cm.addAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 16),

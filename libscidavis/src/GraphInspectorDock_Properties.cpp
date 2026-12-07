@@ -295,6 +295,11 @@ void GraphInspectorDock::syncPageLayerControls()
 
     d_syncing_props = false;
     syncInsetControls();
+    // D: 描画枠の大きさの行（buildPageLayerInspector）へ表示の同期を知らせる。
+    if (QWidget *frameRow = findChild<QWidget *>(QStringLiteral("InspectorFrameSizeRow"))) {
+        QEvent syncEv(QEvent::Type(QEvent::User + 0x7d1));
+        QCoreApplication::sendEvent(frameRow, &syncEv);
+    }
 }
 
 void GraphInspectorDock::syncInsetControls()

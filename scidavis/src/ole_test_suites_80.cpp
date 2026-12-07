@@ -2724,7 +2724,8 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
             CHECK_COND(zoomSigCount >= 1 && modCount == 0,
                        "80f-page-tab-preserve: expected pageZoomChanged>=1 & modCount==0 on resize (zoomSig="
                                << zoomSigCount << ", modCount=" << modCount << ")");
-            CHECK_COND(statusZoomBtn != nullptr && statusZoomBtn->text() == expectedZoomText,
+            CHECK_COND(statusZoomBtn != nullptr
+                               && statusZoomBtn->text().startsWith(expectedZoomText),  // 自動倍率は「(自動)」付き（改善候補 16）
                        "80f-page-tab-preserve: StatusBarPageZoomBtn out of sync with pageZoom (btn='"
                                << (statusZoomBtn ? statusZoomBtn->text().toStdString() : "<null>")
                                << "', expected='" << expectedZoomText.toStdString() << "')");

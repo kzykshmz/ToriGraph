@@ -1031,6 +1031,11 @@ int runSuite102PlotRound2(ApplicationWindow *mw)
                                                           { "y_cols", QJsonArray{ "A", "B" } },
                                                           { "graph_name", gname } })),
                          "102j: plot.xy " << preset);
+                // The square frame no longer lowers the Y tick count itself (グラフ操作改善 13),
+                // which made these preset ticks reproducible from the range alone. A Y axis
+                // capped at 4 major ticks keeps the stored-step case this test is about.
+                if (Graph *g0 = firstLayer102(w, gname))
+                    g0->plotWidget()->setAxisMaxMajor(QwtPlot::yLeft, 4);
                 CHECK102(Rpc102::ok(rpc.call(QStringLiteral("graph.apply_style_preset"),
                                              QJsonObject{ { "graph", gname }, { "preset", preset } })),
                          "102j: apply_style_preset " << preset);

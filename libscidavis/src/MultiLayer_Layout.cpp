@@ -597,7 +597,22 @@ QSize MultiLayer::arrangeLayers(bool userSize)
         int availH = (rect.height() - (nRows - 1) * rowsSpace - top_margin - bottom_margin
                       - sumMarginH)
                 / nRows;
-        if (d_keep_aspect_ratio) {
+        d_frame_clamped = false;
+        if (d_frame_mm.isValid()) {
+            // A fixed frame size (グラフ操作改善 2): the frame keeps its size whatever the page,
+            // the window or the decorations do. A page that cannot hold it shows it smaller (same
+            // shape) without changing the size kept.
+            const double z = qMax(0.25, d_page_zoom);
+            const double fw = d_frame_mm.width() * screenPxPerMm() * z;
+            const double fh = d_frame_mm.height() * screenPxPerMm() * z;
+            double scale = 1.0;
+            if (fw > 0.0 && fh > 0.0)
+                scale = qMin(1.0, qMin(double(qMax(1, availW)) / fw, double(qMax(1, availH)) / fh));
+            d_frame_clamped = scale < 1.0 - 1e-6;
+            l_canvas_width = qMax(50, qRound(fw * scale));
+            l_canvas_height = qMax(50, qRound(fh * scale));
+            gridOverflows = (availW < 50 || availH < 50);
+        } else if (d_keep_aspect_ratio) {
             int fitW = availW;
             int fitH = qRound(fitW / aspect);
             if (fitH > availH) {
@@ -898,6 +913,131 @@ void MultiLayer::setLayerCanvasSize(int w, int h)
         d_target_aspect_ratio = (double)w / (double)h;
 }
 
+namespace {
+//! 0.1 mm steps: a frame taken back from screen pixels (1 px = 0.26 mm at 100 %, 0.17 mm at
+//! 160 %) must give the same size again, not drift by a rounding step each time.
+double roundFrameMm(double mm)
+{
+    return std::round(mm * 10.0) / 10.0;
+}
+} // namespace
+
+QSizeF MultiLayer::measuredFrameSizeMm() const
+{
+    for (int k = 0; k < graphsList.count(); ++k) {
+        Graph *gr = qobject_cast<Graph *>(graphsList.at(k));
+        if (!gr || gr->linkedParentLayer() || d_inset_specs.contains(gr))
+            continue;
+        const QRect fr = layerFrameRect(gr);
+        if (!fr.isValid())
+            continue;
+        const double z = qMax(0.25, d_page_zoom);
+        return QSizeF(roundFrameMm(fr.width() / z / screenPxPerMm()),
+                      roundFrameMm(fr.height() / z / screenPxPerMm()));
+    }
+    return QSizeF();
+}
+
+QSizeF MultiLayer::frameSizeMm() const
+{
+    return d_frame_mm.isValid() ? d_frame_mm : measuredFrameSizeMm();
+}
+
+void MultiLayer::recordFrameSizeFromCanvasPx(int w, int h)
+{
+    if (w < 10 || h < 10)
+        return;
+    const double z = qMax(0.25, d_page_zoom);
+    d_frame_mm = QSizeF(roundFrameMm(w / z / screenPxPerMm()), roundFrameMm(h / z / screenPxPerMm()));
+    // The size the zoom scales from is the new frame (setPageZoom() would otherwise scale the
+    // previous 100 % canvas size).
+    d_zoom_applied_lcanvas = QSize();
+    d_zoom_base_lcanvas = QSizeF();
+}
+
+void MultiLayer::adoptCurrentFrameSize()
+{
+    if (d_frame_mm.isValid())
+        return;
+    const QSizeF mm = measuredFrameSizeMm();
+    if (mm.width() >= 2.0 && mm.height() >= 2.0)
+        d_frame_mm = mm;
+}
+
+void MultiLayer::setFrameSizeMm(const QSizeF &mm)
+{
+    if (!(mm.width() > 0.0) || !(mm.height() > 0.0))
+        return;
+    d_frame_mm = QSizeF(roundFrameMm(qBound(5.0, mm.width(), 1000.0)),
+                        roundFrameMm(qBound(5.0, mm.height(), 1000.0)));
+    d_target_aspect_ratio = d_frame_mm.width() / d_frame_mm.height();
+    if (graphs > 0) {
+        arrangeLayers(false, false);
+        for (int i = 0; i < graphsList.count(); ++i) {
+            Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
+            if (gr && !gr->linkedParentLayer() && !d_inset_specs.contains(gr))
+                clampGraphCalloutMarkersInCanvas(gr);
+        }
+    }
+    updateCanvasStatusPill();
+    emit modifiedPlot();
+}
+
+void MultiLayer::fillPageWithFrames()
+{
+    if (graphs <= 0)
+        return;
+    d_frame_mm = QSizeF();
+    fitLayersToPage();
+    // 物理単位のページでは、広げた大きさをそのまま描画枠の大きさとして覚える。px のページは
+    // 旧来どおりウィンドウに合わせて広がる（固定しない）。
+    if (d_page_unit != UnitPx)
+        adoptCurrentFrameSize();
+    if (d_frame_mm.isValid())
+        d_target_aspect_ratio = d_frame_mm.width() / d_frame_mm.height();
+    updateCanvasStatusPill();
+}
+
+void MultiLayer::relayoutKeepingFrames(const QVector<Graph *> &layers)
+{
+    if (graphs <= 0)
+        return;
+    if (d_frame_mm.isValid()) {
+        arrangeLayers(false, false);
+        return;
+    }
+    // Not fixed: the frames stay exactly where they are (the layer rectangles take up the room
+    // of the new decorations).
+    LayerFrameKeeper keeper(layers);
+    for (Graph *g : layers) {
+        if (g && g->plotWidget())
+            g->plotWidget()->updateLayout();
+    }
+    keeper.restore();
+    syncChildOverlayAndInsetGeometries();
+}
+
+double MultiLayer::nextPageZoomStep(double current, bool up)
+{
+    // Steps through 100 %, so Ctrl+wheel can always come back to 100 % (the old 1.1x steps
+    // never did: 1.1^k skips 1.0 after a 160 % auto zoom).
+    static const double kSteps[] = { 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1.0,  1.1,
+                                     1.25, 1.5,  1.75, 2.0, 2.5,  3.0, 3.5, 4.0 };
+    const int n = int(sizeof(kSteps) / sizeof(kSteps[0]));
+    if (up) {
+        for (int i = 0; i < n; ++i) {
+            if (kSteps[i] > current + 1e-3)
+                return kSteps[i];
+        }
+        return kSteps[n - 1];
+    }
+    for (int i = n - 1; i >= 0; --i) {
+        if (kSteps[i] < current - 1e-3)
+            return kSteps[i];
+    }
+    return kSteps[0];
+}
+
 QRect MultiLayer::layerFrameRect(Graph *g)
 {
     if (!g || !g->plotWidget() || !g->plotWidget()->plotLayout())
@@ -984,6 +1124,9 @@ void MultiLayer::setKeepAspectRatio(bool keep)
     if (d_keep_aspect_ratio == keep)
         return;
     d_keep_aspect_ratio = keep;
+    // A fixed frame keeps its size and shape; locking takes the ratio from it.
+    if (d_keep_aspect_ratio && d_frame_mm.isValid())
+        d_target_aspect_ratio = d_frame_mm.width() / d_frame_mm.height();
     if (d_keep_aspect_ratio && d_target_aspect_ratio <= 0.05) {
         if (l_canvas_width > 0 && l_canvas_height > 0)
             d_target_aspect_ratio = (double)l_canvas_width / (double)l_canvas_height;
@@ -1012,11 +1155,23 @@ void MultiLayer::setTargetAspectRatio(double ratio)
     if (l_canvas_height <= 0)
         l_canvas_height = 360;
     l_canvas_width = qMax(50, qRound(l_canvas_height * d_target_aspect_ratio));
+    if (d_frame_mm.isValid()) {
+        // A new shape for a fixed frame keeps its area (60 x 60 mm -> 80 x 45 mm at 16:9), so
+        // the frame neither grows off the page nor shrinks to a strip.
+        const double area = d_frame_mm.width() * d_frame_mm.height();
+        d_frame_mm = QSizeF(roundFrameMm(std::sqrt(area * ratio)),
+                            roundFrameMm(std::sqrt(area / ratio)));
+    }
     if (graphs > 0) {
         const bool prevKeep = d_keep_aspect_ratio;
         d_keep_aspect_ratio = true;
         arrangeLayers(false, false);
         d_keep_aspect_ratio = prevKeep;
+        // Asked for explicitly: what the page could hold becomes the size.
+        if (d_frame_mm.isValid() && d_frame_clamped) {
+            d_frame_mm = QSizeF();
+            adoptCurrentFrameSize();
+        }
         for (int i = 0; i < graphsList.count(); ++i) {
             Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
             if (gr && !gr->linkedParentLayer() && !d_inset_specs.contains(gr))
@@ -1046,13 +1201,26 @@ void MultiLayer::applyAspectRatioPreset(double ratio, bool keepLocked)
 void MultiLayer::syncAspectRatioAfterManualResize(double newRatio, int canvasW, int canvasH,
                                                   bool unlockAspect)
 {
+    const bool wasLocked = d_keep_aspect_ratio;
     if (unlockAspect)
         d_keep_aspect_ratio = false;
+    if (unlockAspect && wasLocked && !d_is_restoring_snapshot) {
+        // 辺のつまみ（または Shift）で変えたので縦横比の固定を外した、と知らせる（改善候補 22）。
+        d_last_layout_notice =
+                tr("The aspect ratio lock was released because a side handle changed only one "
+                   "side. Drag a corner handle to resize while keeping the aspect ratio.");
+        if (ApplicationWindow *app = findMultiLayerApp(this)) {
+            if (app->statusBar())
+                app->statusBar()->showMessage(d_last_layout_notice, 10000);
+        }
+    }
     if (newRatio > 0.05 && newRatio <= 20.0)
         d_target_aspect_ratio = newRatio;
     if (canvasW >= 50 && canvasH >= 50) {
         l_canvas_width = canvasW;
         l_canvas_height = canvasH;
+        // A frame resized with the mouse keeps that size from now on (グラフ操作改善 2/22).
+        recordFrameSizeFromCanvasPx(canvasW, canvasH);
     }
     syncChildOverlayAndInsetGeometries();
     updateCanvasStatusPill();
@@ -1237,6 +1405,8 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
         if (!g || !g->plotWidget())
             return;
         const QString snap = captureUndoSnapshot();
+        // グラフ操作改善 2: the frame keeps its size; the right axis takes room outside it.
+        LayerFrameKeeper keeper(g);
         g->enableAxis(QwtPlot::yRight, true);
         g->setAxisBackboneVisible(QwtPlot::yRight, true);
         if (QwtScaleDraw *sd = g->plotWidget()->axisScaleDraw(QwtPlot::yRight))
@@ -1247,13 +1417,13 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
             g->setAxisTitleAuto(QwtPlot::yRight, true);
             g->refreshAutoAxisTitlesFromColumns();
         }
-        if (d_page_unit != UnitPx && d_keep_aspect_ratio
-            && qFuzzyCompare(d_target_aspect_ratio, 1.0)) {
-            applySquareCanvasFrame70Percent();
+        if (hasFixedFrameSize()) {
+            arrangeLayers(false, false);
         } else {
             g->plotWidget()->updateLayout();
-            g->plotWidget()->replot();
+            keeper.restore();
         }
+        g->plotWidget()->replot();
         refreshLayerButtonBadges();
         emit modifiedPlot();
         pushUndoSnapshot(tr("Enable Right-Y Axis"), snap);
@@ -2040,7 +2210,7 @@ void MultiLayer::showPageSetupDialog()
     QObject::connect(btnFitLayers, &QPushButton::clicked, &dlg, [&]() {
         if (!self)
             return;
-        fitLayersToPage();
+        fillPageWithFrames();
         anyApplied = true;
     });
 
@@ -2813,6 +2983,11 @@ void MultiLayer::updateCanvasStatusPill()
             : QStringLiteral("%1 (%2)").arg(tr("Free"), ratioStr);
 
     const int zoomPct = qRound(d_page_zoom * 100.0);
+    // グラフ操作改善 16: a zoom the window chose by itself (small pages open at 160 %) says so,
+    // so the larger text is not taken for the real size.
+    const QString zoomText = pageZoomIsAutomatic()
+            ? tr("View %1% (auto)").arg(zoomPct)
+            : tr("View %1%").arg(zoomPct);
     const QString sep = QString(QChar(0x00B7));
     const QString times = QString(QChar(0x00D7));
     auto fmtDim = [&](double v) -> QString {
@@ -2831,9 +3006,8 @@ void MultiLayer::updateCanvasStatusPill()
     const QString fullStatusText = (zoomPct == 100)
             ? QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7")
                       .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
-            : QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7 %5 %8%")
-                      .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam,
-                           QString::number(zoomPct));
+            : QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7 %5 %8")
+                      .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam, zoomText);
     const QString compactStatusText =
             QStringLiteral("%1%2%3 %4 %5 %6 %5 %7").arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam);
     const QString shortStatusText =
@@ -2844,9 +3018,8 @@ void MultiLayer::updateCanvasStatusPill()
     const QString picoStatusText = QStringLiteral("%1 DPI").arg(dpiStr);
 
     const QString detailTipText =
-            QStringLiteral("%1%2%3 %4 %5 %6 %5 %7 DPI %5 %8 %5 %9%")
-                    .arg(wStr, times, hStr, unitStr, sep, aspectBadge, dpiStr, fontFam,
-                         QString::number(zoomPct));
+            QStringLiteral("%1%2%3 %4 %5 %6 %5 %7 DPI %5 %8 %5 %9")
+                    .arg(wStr, times, hStr, unitStr, sep, aspectBadge, dpiStr, fontFam, zoomText);
 
     d_canvas_status_pill->setProperty("_fullStatusText", fullStatusText);
     d_canvas_status_pill->setProperty("_compactStatusText", compactStatusText);
@@ -3060,165 +3233,47 @@ void MultiLayer::applySquareCanvasFrame70Percent()
     int targetSide = qMax(60, qRound(0.70 * qMin(double(pageSz.width()) / nCols,
                                                  double(pageSz.height()) / nRows)));
 
-    auto capMultiPanelTicks = [&](int side) {
+    // グラフ操作改善 13: the frame size is the only thing this changes. It used to lower the
+    // major-tick count, throw away the step the user had typed and tilt category labels by -35
+    // degrees when the numbers looked crowded at the new size; now crowded tick numbers are only
+    // reported (status bar) so the user decides.
+    QStringList crowdedAxes;
+    auto checkCrowdedTicks = [&](int side) {
+        crowdedAxes.clear();
         const double z = qMax(0.25, d_page_zoom);
         const int baseSide = qMax(60, qRound(double(side) / z));
-        const bool isMultiPanel = (nRows >= 2 || nCols >= 2);
-        const int capX = isMultiPanel ? qBound(3, baseSide / 38, 6) : qBound(4, baseSide / 42, 6);
-        const int capY = isMultiPanel ? qBound(3, baseSide / 28, 6) : 10;
         for (Graph *gr : primaryGraphs) {
             Plot *pl = gr ? gr->plotWidget() : nullptr;
             if (!pl || gr->isTernaryPlot() || gr->isPolarPlot() || gr->isPoleFigurePlot()
                 || gr->isPiePlot())
                 continue;
-            const QwtTextScaleDraw *xCatSd =
-                    dynamic_cast<const QwtTextScaleDraw *>(pl->axisScaleDraw(QwtPlot::xBottom));
-            const bool xIsDiscreteOrCustom =
-                    (xCatSd != nullptr) || gr->hasCustomTickLabels(QwtPlot::xBottom);
-            bool xLabelsCrowded = false;
-            int safeXCaps = capX;
             if (const QwtScaleDiv *xsd = pl->axisScaleDiv(QwtPlot::xBottom)) {
                 const QwtValueList mTicks = xsd->ticks(QwtScaleDiv::MajorTick);
-                if (mTicks.size() >= 3) {
+                if (mTicks.size() >= 3 && pl->axisScaleDraw(QwtPlot::xBottom)) {
                     const QFontMetrics xfm(gr->axisFont(QwtPlot::xBottom));
                     int sumW = 0;
-                    for (int ti = 0; ti < mTicks.size(); ++ti) {
-                        const QString lbl = pl->axisScaleDraw(QwtPlot::xBottom)
-                                ? pl->axisScaleDraw(QwtPlot::xBottom)->label(mTicks[ti]).text()
-                                : QString::number(mTicks[ti], 'g', 6);
-                        sumW += xfm.horizontalAdvance(lbl) + 8;
-                    }
-                    if (xIsDiscreteOrCustom) {
-                        if (xCatSd && gr->labelsRotation(QwtPlot::xBottom) == 0
-                            && sumW > qRound(0.84 * double(baseSide))) {
-                            gr->setAxisLabelRotation(QwtPlot::xBottom, -35);
-                            pl->updateLayout();
-                        }
-                    } else {
-                        const double crowdThresh =
-                                (gr->axisStep(QwtPlot::xBottom) > 0.0) ? 0.90 : 0.82;
-                        if (sumW > qRound(crowdThresh * double(baseSide))) {
-                            xLabelsCrowded = true;
-                            const int avgCell = qMax(22, (sumW / mTicks.size()) + 4);
-                            safeXCaps = qBound(
-                                    2, qRound(0.80 * double(baseSide) / double(avgCell)), 5);
-                        }
-                    }
+                    for (double t : mTicks)
+                        sumW += xfm.horizontalAdvance(
+                                        pl->axisScaleDraw(QwtPlot::xBottom)->label(t).text())
+                                + 8;
+                    if (gr->labelsRotation(QwtPlot::xBottom) == 0
+                        && sumW > qRound(0.90 * double(baseSide))
+                        && !crowdedAxes.contains(tr("X axis")))
+                        crowdedAxes << tr("X axis");
                 }
             }
-            bool yLabelsCrowded = false;
-            int safeYCaps = capY;
-            if (!gr->axisBreak(QwtPlot::yLeft).enabled && !gr->hasColorScaleOnAxis(QwtPlot::yLeft)
-                && !gr->hasWeibullProbabilityAxis(QwtPlot::yLeft)
-                && !gr->hasCustomTickLabels(QwtPlot::yLeft)) {
-                const QFont yTickFnt = gr->axisFont(QwtPlot::yLeft);
-                const QFontMetricsF yfm(yTickFnt);
-                const double yPt = (yTickFnt.pointSizeF() > 0.0)
-                        ? yTickFnt.pointSizeF()
-                        : double(qMax(1, yTickFnt.pointSize()));
+            if (const QwtScaleDiv *ysd = pl->axisScaleDiv(QwtPlot::yLeft)) {
+                const QFontMetricsF yfm(gr->axisFont(QwtPlot::yLeft));
                 const int yLineH = qMax(10, static_cast<int>(std::ceil(yfm.height())));
-                const QwtScaleDiv *ysd = pl->axisScaleDiv(QwtPlot::yLeft);
-                const int yTickCnt = ysd ? ysd->ticks(QwtScaleDiv::MajorTick).size() : 0;
-                const int reqH = yTickCnt * qMax(16, qRound(double(yLineH) * 1.65));
-                const int minStepPx = qMax(24, qRound(double(yLineH) * 1.95));
-                const int estYCap = qBound(3, qRound(double(baseSide) / double(minStepPx)), 6);
-                if ((yPt >= 16.0 && yTickCnt > estYCap + 1)
-                    || (yTickCnt >= 7 && reqH > qRound(0.95 * double(baseSide)))) {
-                    yLabelsCrowded = true;
-                    safeYCaps = estYCap;
-                }
-            }
-            if (!isMultiPanel && !xLabelsCrowded && !yLabelsCrowded)
-                continue;
-            const int axesToCap[2] = { QwtPlot::xBottom, QwtPlot::yLeft };
-            const bool capAxis[2] = { isMultiPanel || xLabelsCrowded,
-                                      isMultiPanel || yLabelsCrowded };
-            const int caps[2] = { xLabelsCrowded ? qMin(capX, safeXCaps) : capX,
-                                  yLabelsCrowded ? qMin(capY, safeYCaps) : capY };
-            bool changedAny = false;
-            for (int ai = 0; ai < 2; ++ai) {
-                if (!capAxis[ai])
-                    continue;
-                const int a = axesToCap[ai];
-                const int cap = caps[ai];
-                if (gr->hasColorScaleOnAxis(a) || gr->hasWeibullProbabilityAxis(a)
-                    || gr->hasCustomTickLabels(a)
-                    || dynamic_cast<const QwtTextScaleDraw *>(pl->axisScaleDraw(a))) {
-                    continue;
-                }
-                if (pl->axisAutoScale(a)) {
-                    if (pl->axisMaxMajor(a) > cap) {
-                        pl->setAxisMaxMajor(a, cap);
-                        changedAny = true;
-                    }
-                    continue;
-                }
-                const bool forceUnstepX = (a == QwtPlot::xBottom && xLabelsCrowded);
-                if (!gr->axisBreak(a).enabled && (gr->axisStep(a) <= 0.0 || forceUnstepX)) {
-                    const QwtScaleEngine *se = pl->axisScaleEngine(a);
-                    const QwtScaleDiv *sd = pl->axisScaleDiv(a);
-                    const bool tooManyTicks =
-                            sd && sd->ticks(QwtScaleDiv::MajorTick).size() > cap + 1;
-                    if (se && sd && !Plot::isLog10ScaleEngine(se)
-                        && (tooManyTicks || forceUnstepX
-                            || (a == QwtPlot::xBottom && pl->axisMaxMajor(a) > cap))) {
-                        const double lo = qMin(sd->lowerBound(), sd->upperBound());
-                        const double hi = qMax(sd->lowerBound(), sd->upperBound());
-                        const bool isInv = se->testAttribute(QwtScaleEngine::Inverted);
-                        const int minT = pl->axisMaxMinor(a);
-                        const int maxMinInt = (minT >= 1) ? (minT + 1) : 0;
-                        if (pl->axisMaxMajor(a) > cap)
-                            pl->setAxisMaxMajor(a, cap);
-                        QwtLinearScaleEngine *newEng = new QwtLinearScaleEngine();
-                        QwtScaleDiv newDiv = newEng->divideScale(lo, hi, cap, maxMinInt, 0.0);
-                        if (minT == 1 && newDiv.ticks(QwtScaleDiv::MinorTick).isEmpty()
-                            && newDiv.ticks(QwtScaleDiv::MediumTick).isEmpty()) {
-                            const QwtValueList mTicks = newDiv.ticks(QwtScaleDiv::MajorTick);
-                            if (mTicks.size() >= 2) {
-                                const double s = std::fabs(mTicks[1] - mTicks[0]);
-                                const double half = 0.5 * s;
-                                const double dLo = qMin(newDiv.lowerBound(), newDiv.upperBound());
-                                const double dHi = qMax(newDiv.lowerBound(), newDiv.upperBound());
-                                const double eps = 1e-9 * s;
-                                double fM = mTicks.first();
-                                double lM = mTicks.last();
-                                if (fM > lM)
-                                    qSwap(fM, lM);
-                                QwtValueList mids;
-                                if (fM - half >= dLo - eps)
-                                    mids += (fM - half);
-                                for (int mi = 0; mi + 1 < mTicks.size(); ++mi) {
-                                    const double mv = 0.5 * (mTicks[mi] + mTicks[mi + 1]);
-                                    if (mv >= dLo - eps && mv <= dHi + eps)
-                                        mids += mv;
-                                }
-                                if (lM + half <= dHi + eps)
-                                    mids += (lM + half);
-                                if (!mids.isEmpty())
-                                    newDiv.setTicks(QwtScaleDiv::MediumTick, mids);
-                            }
-                        }
-                        if (isInv) {
-                            newEng->setAttribute(QwtScaleEngine::Inverted);
-                            newDiv.invert();
-                        }
-                        pl->setAxisScale(a, isInv ? hi : lo, isInv ? lo : hi, 0.0);
-                        pl->setAxisScaleEngine(a, newEng);
-                        pl->setAxisScaleDiv(a, newDiv);
-                        changedAny = true;
-                    }
-                }
-            }
-            if (changedAny) {
-                pl->updateAxes();
-                gr->updateSecondaryAxis(QwtPlot::xTop);
-                gr->updateSecondaryAxis(QwtPlot::yRight);
-                gr->syncChildLinkedLayers();
+                const int yTickCnt = ysd->ticks(QwtScaleDiv::MajorTick).size();
+                if (yTickCnt >= 3 && yTickCnt * qRound(double(yLineH) * 1.2) > baseSide
+                    && !crowdedAxes.contains(tr("Y axis")))
+                    crowdedAxes << tr("Y axis");
             }
         }
     };
 
-    capMultiPanelTicks(targetSide);
+    checkCrowdedTicks(targetSide);
 
     for (int iter = 0; iter < 8; ++iter) {
         QVector<int> ownL(nPrimary, 0), ownR(nPrimary, 0), ownT(nPrimary, 0), ownB(nPrimary, 0);
@@ -3322,8 +3377,6 @@ void MultiLayer::applySquareCanvasFrame70Percent()
                 (pageSz.height() - 2 * outerPad - (nRows - 1) * gapY - sumChromeH) / nRows;
 
         const int nextSide = qMax(50, qMin(ideal70, qMin(maxFitW, maxFitH)));
-        if (iter == 0 && nextSide != targetSide)
-            capMultiPanelTicks(nextSide);
 
         QVector<int> colOriginX(nCols, 0);
         int accW = 0;
@@ -3398,6 +3451,22 @@ void MultiLayer::applySquareCanvasFrame70Percent()
     l_canvas_height = targetSide;
     d_keep_aspect_ratio = true;
     d_target_aspect_ratio = 1.0;
+    // The square frame becomes the figure's frame size (グラフ操作改善 2).
+    recordFrameSizeFromCanvasPx(targetSide, targetSide);
+    d_frame_mm.setHeight(d_frame_mm.width());
+    checkCrowdedTicks(targetSide);
+    d_last_layout_notice.clear();
+    if (!crowdedAxes.isEmpty()) {
+        d_last_layout_notice =
+                tr("Tick numbers of the %1 look crowded at this frame size. The ticks were left "
+                   "as they are; reduce them in the axis settings if needed.")
+                        .arg(crowdedAxes.join(tr(", ")));
+        d_last_preset_warnings << d_last_layout_notice;
+        if (ApplicationWindow *wApp = findMultiLayerApp(this)) {
+            if (wApp->statusBar())
+                wApp->statusBar()->showMessage(d_last_layout_notice, 10000);
+        }
+    }
 
     for (int k = 0; k < graphsList.count(); ++k) {
         if (Graph *gr = qobject_cast<Graph *>(graphsList.at(k))) {

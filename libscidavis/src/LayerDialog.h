@@ -58,6 +58,8 @@ protected slots:
     void onLinkModeChanged();
 
 private:
+    //! Shows the plot frame size (100% zoom) in the frame width/height boxes.
+    void setFrameSizeBoxes(MultiLayer *ml);
     void refreshLayerSelectors();
     //! Fill the X/Y/W/H spin boxes from 'geo' without marking them as user-edited.
     void loadLayerGeometryFields(const QRect &geo);

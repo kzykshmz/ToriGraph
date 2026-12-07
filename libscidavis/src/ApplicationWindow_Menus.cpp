@@ -95,6 +95,7 @@
 #include "Correlation.h"
 #include "CurveRangeDialog.h"
 #include "ColorButton.h"
+#include "CanvasInlineTextEditor.h"
 #include "QwtHistogram.h"
 #include "BoxCurve.h"
 #include "QwtBarCurve.h"
@@ -176,6 +177,13 @@
 #include <QUndoStack>
 #include <QTemporaryFile>
 #include <QDebug>
+#include <QPainter>
+#include <QPixmap>
+#include <QPointer>
+#include <QLocale>
+#include <functional>
+#include <QRegularExpression>
+#include <QCursor>
 #include <QTextCodec>
 #include <QScrollBar>
 #include <QMimeData>
@@ -390,6 +398,20 @@ void ApplicationWindow::initToolBars()
     menu_plot_enrichments->addAction(actionNewLegend);
 
     graph_tools->addSeparator();
+
+    {
+        // Ctrl+0 でグラフの表示倍率を 100 % に戻す（改善候補 16）。表示倍率は Undo の対象にしない。
+        QAction *zoom100 = new QAction(tr("View at 100%"), this);
+        zoom100->setObjectName(QStringLiteral("actionPageZoom100"));
+        zoom100->setShortcut(QKeySequence(QStringLiteral("Ctrl+0")));
+        zoom100->setShortcutContext(Qt::WindowShortcut);
+        connect(zoom100, &QAction::triggered, this, [this]() {
+            if (MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow())) {
+                ml->setPageZoom(1.0);
+            }
+        });
+        addAction(zoom100);
+    }
 
     btnZoomIn = new QAction(tr("&Zoom In"), this);
     btnZoomIn->setObjectName(QStringLiteral("btnZoomIn")); // ribbon / command search binding
@@ -2075,6 +2097,258 @@ void ApplicationWindow::customToolBars(MyWidget *w)
     }
 }
 
+namespace {
+
+// 曲線の右クリックメニューの先頭に置く「色・線幅・線種・記号」の小メニュー（改善候補 6）。
+// どれも 1 回の操作を 1 段の Undo にまとめる。色は Origin の既定色の並び（ColorButton）から選ぶ。
+QIcon curveQuickColorIcon(const QColor &c)
+{
+    QPixmap pm(16, 16);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setPen(QPen(Qt::darkGray, 1));
+    p.setBrush(c);
+    p.drawRect(1, 1, 13, 13);
+    return QIcon(pm);
+}
+
+QIcon curveQuickPenIcon(Qt::PenStyle style, double widthPx)
+{
+    QPixmap pm(40, 16);
+    pm.fill(Qt::transparent);
+    if (style == Qt::NoPen)
+        return QIcon(pm);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(Qt::black, widthPx, style, Qt::FlatCap));
+    p.drawLine(QPointF(2, 8), QPointF(38, 8));
+    return QIcon(pm);
+}
+
+void addCurveQuickStyleMenus(QMenu *menu, ApplicationWindow *app, Graph *g, int curveIdx)
+{
+    QPointer<Graph> gGuard(g);
+    QPointer<ApplicationWindow> appGuard(app);
+    auto apply = [gGuard, appGuard, curveIdx](
+                         const QString &undoText,
+                         const std::function<void(Graph *, QwtPlotCurve *)> &fn) {
+        if (!gGuard || curveIdx < 0 || curveIdx >= gGuard->curves())
+            return;
+        QwtPlotCurve *c = gGuard->curve(curveIdx);
+        if (!c)
+            return;
+        MultiLayer *ml = gGuard->multiLayerParent();
+        const QString before = ml ? ml->captureUndoSnapshot() : QString();
+        fn(gGuard, c);
+        gGuard->replot();
+        gGuard->notifyChanges();
+        if (ml)
+            ml->pushUndoSnapshot(undoText, before);
+        if (appGuard)
+            emit appGuard->modified();
+    };
+
+    QwtPlotCurve *cur = g->curve(curveIdx);
+    QColor curColor;
+    if (cur)
+        curColor = (cur->style() != QwtPlotCurve::NoCurve) ? cur->pen().color()
+                                                           : cur->symbol().pen().color();
+
+    QMenu *colorMenu = menu->addMenu(ApplicationWindow::tr("&Color"));
+    colorMenu->setObjectName(QStringLiteral("CurveQuickColorMenu"));
+    static const char *const colorNames[] = {
+        QT_TRANSLATE_NOOP("ColorBox", "black"),        QT_TRANSLATE_NOOP("ColorBox", "red"),
+        QT_TRANSLATE_NOOP("ColorBox", "green"),        QT_TRANSLATE_NOOP("ColorBox", "blue"),
+        QT_TRANSLATE_NOOP("ColorBox", "cyan"),         QT_TRANSLATE_NOOP("ColorBox", "magenta"),
+        QT_TRANSLATE_NOOP("ColorBox", "yellow"),       QT_TRANSLATE_NOOP("ColorBox", "dark yellow"),
+        QT_TRANSLATE_NOOP("ColorBox", "navy"),         QT_TRANSLATE_NOOP("ColorBox", "purple"),
+        QT_TRANSLATE_NOOP("ColorBox", "wine"),         QT_TRANSLATE_NOOP("ColorBox", "olive"),
+        QT_TRANSLATE_NOOP("ColorBox", "dark cyan"),    QT_TRANSLATE_NOOP("ColorBox", "royal"),
+        QT_TRANSLATE_NOOP("ColorBox", "orange"),       QT_TRANSLATE_NOOP("ColorBox", "violet"),
+        QT_TRANSLATE_NOOP("ColorBox", "pink"),         QT_TRANSLATE_NOOP("ColorBox", "white"),
+        QT_TRANSLATE_NOOP("ColorBox", "light gray"),   QT_TRANSLATE_NOOP("ColorBox", "gray"),
+        QT_TRANSLATE_NOOP("ColorBox", "light yellow"), QT_TRANSLATE_NOOP("ColorBox", "light cyan"),
+        QT_TRANSLATE_NOOP("ColorBox", "light magenta"), QT_TRANSLATE_NOOP("ColorBox", "dark gray")
+    };
+    // 白・淡色は線の色に使うことが少ないので、Origin の既定色の前半 17 色と灰色 2 色を並べる。
+    const int colorIndexes[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 23 };
+    for (int ci : colorIndexes) {
+        if (unsigned(ci) >= ColorButton::colors_count)
+            continue;
+        const QColor col = ColorButton::color(unsigned(ci));
+        const QString label = (ci < int(sizeof(colorNames) / sizeof(colorNames[0])))
+                ? QCoreApplication::translate("ColorBox", colorNames[ci])
+                : col.name();
+        QAction *a = colorMenu->addAction(curveQuickColorIcon(col), label);
+        a->setCheckable(true);
+        a->setChecked(curColor.isValid() && curColor.rgb() == col.rgb());
+        a->setData(col);
+        QObject::connect(a, &QAction::triggered, menu, [apply, col]() {
+            apply(ApplicationWindow::tr("Change Curve Color"), [col](Graph *, QwtPlotCurve *c) {
+                QPen pen = c->pen();
+                pen.setColor(col);
+                c->setPen(pen);
+                QwtSymbol sym = c->symbol();
+                const bool hollowWhite = Graph::isSymbolWhiteHollow(sym);
+                QPen spen = sym.pen();
+                spen.setColor(col);
+                if (spen.width() <= 0)
+                    spen.setWidth(1);
+                sym.setPen(spen);
+                if (hollowWhite) {
+                    sym.setBrush(QBrush(Qt::white));
+                } else if (sym.brush().style() != Qt::NoBrush) {
+                    QBrush sbr = sym.brush();
+                    sbr.setColor(col);
+                    sym.setBrush(sbr);
+                }
+                c->setSymbol(sym);
+                if (c->brush().style() != Qt::NoBrush) {
+                    QBrush areaBr = c->brush();
+                    QColor areaCol = col;
+                    areaCol.setAlpha(c->brush().color().alpha() > 0 ? c->brush().color().alpha()
+                                                                    : 70);
+                    areaBr.setColor(areaCol);
+                    c->setBrush(areaBr);
+                }
+            });
+        });
+    }
+
+    // 線幅は pt で示し、インスペクタと同じく QPen の幅にそのまま入れる（1 pt = 幅 1）。
+    QMenu *widthMenu = menu->addMenu(ApplicationWindow::tr("Line &Width"));
+    widthMenu->setObjectName(QStringLiteral("CurveQuickWidthMenu"));
+    const double curWidth = cur ? cur->pen().widthF() : -1.0;
+    static const char *const widthNames[] = {
+        QT_TRANSLATE_NOOP("ApplicationWindow", "%1 pt (extra thin)"),
+        QT_TRANSLATE_NOOP("ApplicationWindow", "%1 pt (thin)"),
+        QT_TRANSLATE_NOOP("ApplicationWindow", "%1 pt (medium)"),
+        QT_TRANSLATE_NOOP("ApplicationWindow", "%1 pt (standard)"),
+        QT_TRANSLATE_NOOP("ApplicationWindow", "%1 pt (thick)")
+    };
+    const double widthValues[] = { 0.5, 1.0, 1.5, 2.0, 3.0 };
+    for (int wi = 0; wi < 5; ++wi) {
+        const double w = widthValues[wi];
+        QAction *a = widthMenu->addAction(
+                curveQuickPenIcon(Qt::SolidLine, w * 1.333),
+                ApplicationWindow::tr(widthNames[wi]).arg(QLocale().toString(w, 'g', 3)));
+        a->setCheckable(true);
+        a->setChecked(qAbs(curWidth - w) < 1e-6);
+        a->setData(w);
+        QObject::connect(a, &QAction::triggered, menu, [apply, w]() {
+            apply(ApplicationWindow::tr("Change Line Width"), [w](Graph *, QwtPlotCurve *c) {
+                QPen pen = c->pen();
+                pen.setWidthF(w);
+                c->setPen(pen);
+            });
+        });
+    }
+
+    struct PenStyleItem
+    {
+        Qt::PenStyle style;
+        const char *name;
+    };
+    static const PenStyleItem penStyles[] = {
+        { Qt::SolidLine, QT_TRANSLATE_NOOP("ApplicationWindow", "Solid Line") },
+        { Qt::DashLine, QT_TRANSLATE_NOOP("ApplicationWindow", "Dash Line") },
+        { Qt::DotLine, QT_TRANSLATE_NOOP("ApplicationWindow", "Dot Line") },
+        { Qt::DashDotLine, QT_TRANSLATE_NOOP("ApplicationWindow", "Dash-Dot Line") },
+        { Qt::DashDotDotLine, QT_TRANSLATE_NOOP("ApplicationWindow", "Dash-Dot-Dot Line") },
+        { Qt::NoPen, QT_TRANSLATE_NOOP("ApplicationWindow", "No Line") }
+    };
+    QMenu *styleMenu = menu->addMenu(ApplicationWindow::tr("Line St&yle"));
+    styleMenu->setObjectName(QStringLiteral("CurveQuickLineStyleMenu"));
+    const Qt::PenStyle curStyle = cur ? cur->pen().style() : Qt::SolidLine;
+    for (const PenStyleItem &s : penStyles) {
+        const Qt::PenStyle ps = s.style;
+        QAction *a = styleMenu->addAction(curveQuickPenIcon(ps, 1.5), ApplicationWindow::tr(s.name));
+        a->setCheckable(true);
+        a->setChecked(curStyle == ps);
+        a->setData(int(ps));
+        QObject::connect(a, &QAction::triggered, menu, [apply, ps]() {
+            apply(ApplicationWindow::tr("Change Line Style"), [ps](Graph *, QwtPlotCurve *c) {
+                QPen pen = c->pen();
+                pen.setStyle(ps);
+                c->setPen(pen);
+            });
+        });
+    }
+
+    struct SymbolItem
+    {
+        QwtSymbol::Style style;
+        const char *name;
+    };
+    static const SymbolItem symbolItems[] = {
+        { QwtSymbol::Ellipse, QT_TRANSLATE_NOOP("ApplicationWindow", "Ellipse") },
+        { QwtSymbol::Rect, QT_TRANSLATE_NOOP("ApplicationWindow", "Square") },
+        { QwtSymbol::Diamond, QT_TRANSLATE_NOOP("ApplicationWindow", "Diamond") },
+        { QwtSymbol::Triangle, QT_TRANSLATE_NOOP("ApplicationWindow", "Triangle") },
+        { QwtSymbol::DTriangle, QT_TRANSLATE_NOOP("ApplicationWindow", "Down Triangle") },
+        { QwtSymbol::Cross, QT_TRANSLATE_NOOP("ApplicationWindow", "Plus Sign") },
+        { QwtSymbol::XCross, QT_TRANSLATE_NOOP("ApplicationWindow", "Diagonal Cross") },
+        { QwtSymbol::Star1, QT_TRANSLATE_NOOP("ApplicationWindow", "Star 1") },
+        { QwtSymbol::Hexagon, QT_TRANSLATE_NOOP("ApplicationWindow", "Hexagon") },
+        { QwtSymbol::NoSymbol, QT_TRANSLATE_NOOP("ApplicationWindow", "No Marker Symbol") }
+    };
+    QMenu *symMenu = menu->addMenu(ApplicationWindow::tr("&Marker Symbol"));
+    symMenu->setObjectName(QStringLiteral("CurveQuickSymbolMenu"));
+    const QwtSymbol::Style curSym = cur ? cur->symbol().style() : QwtSymbol::NoSymbol;
+    for (const SymbolItem &s : symbolItems) {
+        const QwtSymbol::Style st = s.style;
+        QAction *a = symMenu->addAction(ApplicationWindow::tr(s.name));
+        a->setCheckable(true);
+        a->setChecked(curSym == st);
+        a->setData(int(st));
+        QObject::connect(a, &QAction::triggered, menu, [apply, st, curveIdx]() {
+            apply(ApplicationWindow::tr("Change Symbol"), [st, curveIdx](Graph *gr, QwtPlotCurve *c) {
+                // 種類の切り替え（線だけ→線と記号、記号を外す）は色や線幅を既定に戻すので、
+                // 切り替える前の線と記号を控えておき、切り替えたあとに戻す。
+                const QPen keepPen = c->pen();
+                QwtSymbol sym = c->symbol();
+                const bool hadSymbol = sym.style() != QwtSymbol::NoSymbol;
+                const int type = gr->curveType(curveIdx);
+                int newType = -1;
+                if (st != QwtSymbol::NoSymbol && type == Graph::Line)
+                    newType = Graph::LineSymbols;
+                else if (st == QwtSymbol::NoSymbol
+                         && (type == Graph::Scatter || type == Graph::LineSymbols))
+                    newType = Graph::Line;
+                if (newType >= 0) {
+                    gr->setCurveType(curveIdx, Graph::CurveType(newType), false);
+                    c = gr->curve(curveIdx);
+                    if (!c)
+                        return;
+                    QPen pen = keepPen;
+                    if (pen.style() == Qt::NoPen && newType == Graph::Line)
+                        pen.setStyle(Qt::SolidLine);
+                    c->setPen(pen);
+                }
+                if (st == QwtSymbol::NoSymbol) {
+                    sym.setStyle(QwtSymbol::NoSymbol);
+                } else {
+                    sym.setStyle(st);
+                    if (!hadSymbol || sym.size().width() < 1)
+                        sym.setSize(7, 7);
+                    QPen spen = sym.pen();
+                    if (!hadSymbol) {
+                        spen = QPen(keepPen.color(), 1);
+                        sym.setBrush(QBrush(keepPen.color()));
+                    }
+                    if (spen.width() <= 0)
+                        spen.setWidth(1);
+                    sym.setPen(spen);
+                }
+                c->setSymbol(sym);
+            });
+        });
+    }
+    menu->addSeparator();
+}
+
+} // namespace
+
 QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
 {
     if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
@@ -2116,6 +2390,8 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
     actionShowCurvePlotDialog->setData(curveKey);
     curveMenu->addAction(pc->title().text(), this, SLOT(showCurvePlotDialog()));
     curveMenu->addSeparator();
+    if (pc->type() != Graph::Pie && pc->type() != Graph::Box && pc->type() != Graph::ErrorBars)
+        addCurveQuickStyleMenus(curveMenu, this, g, curveIdx);
 
     if (pc->type() != Graph::ErrorBars && pc->type() != Graph::Pie && pc->type() != Graph::Box) {
         QMenu *plotTypeMenu = curveMenu->addMenu(tr("Change &Plot Type"));
@@ -2312,6 +2588,111 @@ void ApplicationWindow::windowsMenuAboutToShow()
     }
 }
 
+namespace {
+
+// 凡例の 1 行を、メニューに出せる読みやすい文に直す（改善候補 19）。\l(1) や \c{1} などの
+// 記号の指定と HTML のタグは見せず、%(1) は曲線の名前に置き換える。
+QString readableLegendRowForMenu(Graph *g, const QString &raw)
+{
+    QString s = raw;
+    static const QRegularExpression placeholder(QStringLiteral("%\\((\\d+)\\)"));
+    QRegularExpressionMatchIterator it = placeholder.globalMatch(s);
+    QVector<QPair<QRegularExpressionMatch, QString>> repl;
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        const int idx = m.captured(1).toInt() - 1;
+        QString name;
+        if (g && idx >= 0 && idx < g->curves()) {
+            if (QwtPlotCurve *c = g->curve(idx))
+                name = c->title().text();
+        }
+        repl.append(qMakePair(m, name));
+    }
+    for (int i = repl.size() - 1; i >= 0; --i)
+        s.replace(repl[i].first.capturedStart(), repl[i].first.capturedLength(), repl[i].second);
+    static const QRegularExpression styleTokens(
+            QStringLiteral("\\\\[lcp][\\(\\{][^\\)\\}]*[\\)\\}]"));
+    s.remove(styleTokens);
+    static const QRegularExpression tags(QStringLiteral("<[^>]*>"));
+    s.remove(tags);
+    s = s.simplified();
+    if (s.size() > 40)
+        s = s.left(39) + QChar(0x2026);
+    return s;
+}
+
+QRect markerGlobalRect(Graph *g, Legend *leg)
+{
+    if (!g || !leg || !g->plotWidget() || !g->plotWidget()->canvas())
+        return QRect();
+    const QRect lr = leg->rect();
+    return QRect(g->plotWidget()->canvas()->mapToGlobal(lr.topLeft()), lr.size());
+}
+
+} // namespace
+
+// 凡例・注記の右クリックメニューの先頭に「その場で編集 F2」を置く（改善候補 19）。
+// 凡例はカーソルの下の行を開き、行を選ぶ小メニューも付ける。
+static void addInlineEditEntries(QMenu *menu, Graph *g, Legend *leg, int rowUnderCursor)
+{
+    if (!menu || !g || !leg)
+        return;
+    QPointer<Graph> gGuard(g);
+    const long key = g->selectedMarkerKey();
+    const bool isMainLegend = (g->legend() == leg);
+    const int row = isMainLegend ? qMax(0, rowUnderCursor) : -1;
+    QAction *edit = menu->addAction(IconLoader::duotoneIcon(QStringLiteral("text-label"), 16),
+                                    ApplicationWindow::tr("&Edit Text Inline"));
+    edit->setObjectName(QStringLiteral("MarkerInlineEditAction"));
+    edit->setShortcut(QKeySequence(Qt::Key_F2));
+    edit->setShortcutVisibleInContextMenu(true);
+    edit->setData(row);
+    QObject::connect(edit, &QAction::triggered, menu, [gGuard, key, row]() {
+        if (!gGuard || !gGuard->plotWidget())
+            return;
+        Legend *cur = dynamic_cast<Legend *>(gGuard->plotWidget()->marker(key));
+        if (!cur)
+            return;
+        CanvasInlineTextEditor::openForLegendOrText(gGuard.data(), key, row,
+                                                    markerGlobalRect(gGuard.data(), cur));
+    });
+
+    if (isMainLegend) {
+        const QStringList lines = leg->text().split(QLatin1Char('\n'));
+        int shown = 0;
+        QMenu *rows = nullptr;
+        for (int i = 0; i < lines.size(); ++i) {
+            const QString label = readableLegendRowForMenu(g, lines[i]);
+            if (label.isEmpty())
+                continue;
+            if (!rows) {
+                rows = menu->addMenu(ApplicationWindow::tr("Edit Legend &Row"));
+                rows->setObjectName(QStringLiteral("MarkerLegendRowMenu"));
+            }
+            QAction *a = rows->addAction(label);
+            a->setData(i);
+            a->setCheckable(true);
+            a->setChecked(i == row);
+            QObject::connect(a, &QAction::triggered, menu, [gGuard, key, i]() {
+                if (!gGuard || !gGuard->plotWidget())
+                    return;
+                Legend *cur = dynamic_cast<Legend *>(gGuard->plotWidget()->marker(key));
+                if (!cur)
+                    return;
+                CanvasInlineTextEditor::openForLegendOrText(gGuard.data(), key, i,
+                                                            markerGlobalRect(gGuard.data(), cur));
+            });
+            ++shown;
+        }
+        if (rows && shown < 2) {
+            // 1 行だけなら小メニューは要らない。
+            menu->removeAction(rows->menuAction());
+            rows->deleteLater();
+        }
+    }
+    menu->addSeparator();
+}
+
 QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
 {
     if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
@@ -2346,6 +2727,15 @@ QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
 
     const bool isPrimaryLegend =
             (g->legend() != nullptr && g->selectedMarkerPtr() == g->legend());
+
+    if (!g->arrowMarkerSelected() && !g->imageMarkerSelected()) {
+        if (Legend *selLeg = dynamic_cast<Legend *>(g->selectedMarkerPtr())) {
+            int row = -1;
+            if (isPrimaryLegend && g->plotWidget() && g->plotWidget()->canvas())
+                row = selLeg->itemIndexAt(g->plotWidget()->canvas()->mapFromGlobal(QCursor::pos()));
+            addInlineEditEntries(markerMenu, g, selLeg, row);
+        }
+    }
 
     if (g->imageMarkerSelected()) {
         markerMenu->addAction(IconLoader::load("gadget-profile-2d"),
