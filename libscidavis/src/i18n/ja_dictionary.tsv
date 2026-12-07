@@ -7835,3 +7835,88 @@ Deleted %1. Press Ctrl+Z to restore it.	「%1」を削除しました。Ctrl+Z �
 A deleted 3D graph cannot be restored with Undo.	削除した3Dグラフは元に戻せません。
 A deleted window can be restored with Undo (Ctrl+Z).	削除しても「元に戻す (Ctrl+Z)」で復元できます。
 Clear all results in the log? This cannot be undone.	結果ログをすべて消去しますか? この操作は元に戻せません。
+Other Commands	その他のコマンド
+Graph: Mouse and Keys	グラフ: マウスとキー
+ToriGraph Keyboard Shortcuts	ToriGraph キーボードショートカット一覧
+Keyboard Shortcuts	キーボードショートカット
+Search commands or keys...	コマンド名やキーで検索...
+Shortcut	ショートカット
+Default	既定	ShortcutDialog
+Shortcut:	ショートカット:
+Assign	割り当て
+Remove Shortcut	ショートカットを外す
+Reset to Default	既定に戻す
+Reset All	すべて既定に戻す
+Export HTML...	HTML に書き出し...
+Gray rows describe mouse and key operations on the graph and cannot be changed. Changes take effect when you press OK and are kept for the next start.	灰色の行はグラフ上のマウスとキーの操作の説明で、変更できません。変更は OK を押すと反映され、次回の起動でも使われます。
+Mouse or key operation (fixed)	マウスやキーの操作 (変更不可)
+This shortcut is used by more than one command	このショートカットは複数のコマンドに割り当てられています
+This operation cannot be changed.	この操作は変更できません。
+Selected: %1	選択中: %1
+Shortcut Already Used	ショートカットが使われています
+%1 is already assigned to: %2.	%1 はすでに次のコマンドに割り当てられています: %2。
+%1 is also used on the graph: %2.	%1 はグラフ上の操作にも使われています: %2。
+Assign it to "%1" anyway?	それでも「%1」に割り当てますか?
+Assign it to "%1" and remove it from the other command?	「%1」に割り当て、ほかのコマンドからは外しますか?
+The same shortcut is assigned to more than one command, so it may not work: %1	同じショートカットが複数のコマンドに割り当てられているため、効かないことがあります: %1
+Not assigned: %1	割り当てませんでした: %1
+Export Shortcut List	ショートカット一覧の書き出し
+HTML Files (*.html *.htm)	HTML ファイル (*.html *.htm)
+Double-click	ダブルクリック
+Edit an axis title, graph title, legend or text in place	軸タイトル・グラフタイトル・凡例・テキストをその場で編集
+Edit the selected text in place	選択したテキストをその場で編集
+Select the previous / next curve	前 / 次の曲線を選択
+Drag	ドラッグ
+Move the selected text, legend or plot frame	選択したテキスト・凡例・描画枠を移動
+Drag a frame handle	枠のハンドルをドラッグ
+Resize the plot frame	描画枠の大きさを変更
+Ctrl+Drag a handle	Ctrl+ハンドルをドラッグ
+Scale all text in proportion	全文字を比例して拡大・縮小
+Ctrl+Wheel	Ctrl+ホイール
+Zoom the page in fixed steps (Ctrl+0: 100%)	ページを決まった倍率で拡大・縮小 (Ctrl+0: 100%)
+Alt+Wheel over an axis	軸の上で Alt+ホイール
+Zoom the axis range (Shift+Wheel also works)	軸範囲を拡大・縮小 (Shift+ホイールでも可)
+Arrow keys	矢印キー
+Move the selected element (Shift: 10 px, Ctrl: 1 px)	選択した要素を移動 (Shift: 10 px、Ctrl: 1 px)
+Right-click a curve	曲線を右クリック
+Change color, line width, line style and symbol	色・線幅・線種・シンボルを変更
+Delete key	Delete キー
+Delete the selected element	選択した要素を削除
+Cancel the current tool or editing	今のツールや編集を取り消す
+Usage Records	操作の記録
+Record usage (stored only on this PC)	操作を記録する (この PC の中だけに保存)
+Records which commands and dialogs you use, with the time. Values, file names and typed text are not recorded, and nothing is sent over the network.	使ったコマンドとダイアログを時刻とともに記録します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。
+Frequent Commands	よく使うコマンド
+Followed by Undo	直後に元に戻した操作
+Unused Commands	使っていないコマンド
+Dialogs and Entry Points	ダイアログと入口
+Count	回数	UsageSummaryDialog
+Command before Undo	元に戻す前の操作
+Menu	メニュー
+Dialog or entry point	ダイアログ・入口
+Clear Records	記録を消去
+%1 records. Undo: %2, Redo: %3.	記録 %1 件。元に戻す: %2 回、やり直し: %3 回。
+File: %1 (%2 KB). Nothing is sent over the network.	ファイル: %1 (%2 KB)。ネットワークには送りません。
+Recording is off.	記録はオフです。
+Mini Toolbar	ミニツールバー
+Menu Bar	メニューバー
+Right-click Menu	右クリックメニュー
+Dialog: %1	ダイアログ: %1
+Delete all usage records on this PC? This cannot be undone.	この PC にある操作の記録をすべて削除しますか? この操作は元に戻せません。
+Tips for this graph	グラフの操作のヒント
+<b>Double-click</b> a title, axis or text to edit it in place (F2).	タイトル・軸・テキストを<b>ダブルクリック</b>するとその場で編集できます (F2)。
+<b>Drag</b> to move; drag the frame handles to resize (Ctrl+drag scales all text).	<b>ドラッグ</b>で移動、枠のハンドルのドラッグで大きさを変更できます (Ctrl+ドラッグで全文字を拡大・縮小)。
+<b>Ctrl+Wheel</b> zooms the page; Ctrl+0 returns to 100%.	<b>Ctrl+ホイール</b>で表示を拡大・縮小、Ctrl+0 で 100% に戻ります。
+<b>Right-click</b> a curve to change its color, line width or style.	曲線を<b>右クリック</b>すると色・線幅・線種を変えられます。
+<b>[</b> and <b>]</b> select the previous / next curve.	<b>[</b> と <b>]</b> で前 / 次の曲線を選びます。
+Don't show again	次回から表示しない
+All Shortcuts...	ショートカット一覧...
+&Keyboard Shortcuts...	キーボードショートカット(&K)...
+List all commands and their shortcuts, change them, and print the list	すべてのコマンドとショートカットを一覧し、割り当ての変更や印刷をします
+Graph &Quick Tips	グラフ操作のヒント(&Q)
+Show the short guide to editing a graph with the mouse again	マウスでグラフを編集する短い案内をもう一度表示します
+&Usage Records...	操作の記録(&U)...
+Summary of the usage record kept on this PC (off by default)	この PC に保存した操作の記録の集計 (既定ではオフ)
+Open or create a graph to see the tips.	ヒントを表示するにはグラフを開くか作成してください。
+Shortcuts and Usage Records	ショートカットと操作の記録
+Off by default. Records which commands and dialogs you use, with the time, to show frequent and unused commands. Values, file names and typed text are not recorded, and nothing is sent over the network.	既定ではオフです。使ったコマンドとダイアログを時刻とともに記録し、よく使うコマンドと使っていないコマンドを示します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。

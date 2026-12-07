@@ -37,6 +37,7 @@
 #include "PlotStyleLimits.h"
 #include "future/core/Project.h"
 #include "I18nJapanese.h"
+#include "UserAssist.h"
 
 #include <QUndoStack>
 #include <QSignalBlocker>
@@ -634,6 +635,9 @@ void ConfigDialog::initAppPage()
     updatesLayout->addLayout(updateBtnRow);
 
     applicationLayout->addWidget(groupBoxUpdates);
+    // GUI improvement items 10 and 12: shortcut list and the local usage record
+    d_userAssistGroup = new UserAssistConfigGroup(app, application);
+    applicationLayout->addWidget(d_userAssistGroup);
     applicationLayout->addStretch(1);
 
     connect(btnCheckUpdatesNow, SIGNAL(clicked()), this, SLOT(checkForUpdatesFromDialog()));
@@ -1348,6 +1352,8 @@ bool ConfigDialog::applySettings()
     settings.setValue("/General/UseForeignSeparator", boxUseForeignSeparator->isChecked());
     settings.setValue("/General/SetColumnTypeToTextOnInvalidInput",
                       boxConvertToTextColumn->isChecked());
+    if (d_userAssistGroup)
+        d_userAssistGroup->apply();
     return true;
 }
 

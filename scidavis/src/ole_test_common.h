@@ -710,5 +710,6 @@ int runSuite127CanvasDirectEditing(ApplicationWindow *mw);
 int runSuite128InspectorEditing(ApplicationWindow *mw);
 int runSuite129DialogsAndColors(ApplicationWindow *mw);
 int runSuite130LayoutMenusRibbon(ApplicationWindow *mw);
+int runSuite135UserAssist(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

@@ -223,6 +223,7 @@
 #include <gsl/gsl_errno.h>
 #include "OleServer.h"
 #include "PlotCurve.h"
+#include "UserAssist.h"
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QRegularExpression>
@@ -941,6 +942,8 @@ ApplicationWindow::ApplicationWindow()
         if (act && !this->actions().contains(act))
             this->addAction(act);
     }
+    // GUI improvement items 10-12: saved shortcuts, local usage record, first-run graph guide
+    ToriUserAssist::install(this);
 
     connect(this, SIGNAL(modified()), this, SLOT(modifiedProject()));
     connect(&d_workspace, SIGNAL(subWindowActivated(QMdiSubWindow *)), this,
