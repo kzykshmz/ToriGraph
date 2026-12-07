@@ -355,6 +355,11 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             gr->setProperty(kZoomAppliedFrameProp, QVariant());
         }
     }
+    // グラフ操作改善 2: 明示的に当てたプリセットは、ページとともに描画枠の大きさも決め直す。
+    // 前に固定した枠（作成時の正方形プリセットなど）を残すと、175 mm 2段組のような横長の
+    // プリセットでも正方形のまま描かれる。正方形のプリセットは後段の 70 % 処理で枠を固定し直す。
+    d_frame_mm = QSizeF();
+    d_frame_clamped = false;
     setPageSizePhysical(pageW, pageH, UnitMm, targetDpi);
     const double panelW = pageW / double(qMax(1, panelCols));
     const double panelH = pageH / double(qMax(1, panelRows));
