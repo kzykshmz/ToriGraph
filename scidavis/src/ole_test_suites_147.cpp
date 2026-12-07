@@ -29,6 +29,7 @@
 //   147c "Apply Tick & Axis Style to All 4 Axes" takes the title colour and alignment along
 //   147d the axis / tick-label colour picked before switching to another axis is applied
 //   147e a canvas frame colour changed on its own is applied (ColorButton emits changed only)
+//   147f changing only the tick-label colour leaves an unset axis title colour unset
 // =============================================================================
 
 namespace {
@@ -387,6 +388,38 @@ int runSuite147AxisTitleDetails(ApplicationWindow *)
                 g = ml->activeGraph();
                 CHECK147(g && g->canvasFrameColor() == orange,
                          "147e: a canvas frame colour changed on its own was not applied");
+            }
+        }
+
+        // ---- 147f: changing only the tick-label colour leaves an unset title colour unset ------
+        // (an unset title colour follows the tick-label colour; Apply must not pin the old one)
+        g = ml->activeGraph();
+        if (g) {
+            g->setAxisTitleColor(QwtPlot::xBottom, QColor());
+            if (!g->axisTitleColor(QwtPlot::xBottom).isValid()) {
+                const QColor red(200, 20, 20);
+                AxesDialog dlg;
+                dlg.setGraph(g);
+                dlg.showAxesPage();
+                dlg.setCurrentQwtAxis(QwtPlot::xBottom);
+                auto *numCol = dlg.findChild<ColorButton *>(
+                        QStringLiteral("AxesDialogAxisNumbersColor"));
+                CHECK147(numCol != nullptr, "147f: no tick-label colour button");
+                if (numCol) {
+                    numCol->setColor(red);
+                    CHECK147(dlg.updatePlot(), "147f: updatePlot failed");
+                    pump147();
+                    g = ml->activeGraph();
+                    CHECK147(g && g->axisNumbersColor(QwtPlot::xBottom) == red,
+                             "147f: the tick-label colour was not applied");
+                    CHECK147(g && !g->axisTitleColor(QwtPlot::xBottom).isValid(),
+                             "147f: the unset bottom title colour was pinned to "
+                                     << g->axisTitleColor(QwtPlot::xBottom)
+                                                .name()
+                                                .toStdString());
+                }
+            } else {
+                std::cout << "[INFO] 147f skipped: the title colour cannot be unset\n";
             }
         }
     }

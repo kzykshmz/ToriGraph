@@ -2345,6 +2345,13 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     : nullptr;
             if (!cv)
                 continue;
+            // As with the hollow toggle: with several curves, colour-mapped symbols keep their
+            // fill from the map (a white fill would otherwise read as hollow).
+            if (curveKeys.size() > 1) {
+                const auto *dc = dynamic_cast<const DataCurve *>(cv);
+                if (dc && dc->hasPointColorMap())
+                    continue;
+            }
             QwtSymbol sym = cv->symbol();
             sym.setBrush(QBrush(chosen));
             cv->setSymbol(sym);

@@ -1401,8 +1401,6 @@ void AxesDialog::initFramePage()
 
     // ColorButton only emits changed(QColor): a new frame colour alone must count as an edit.
     connect(boxFrameColor, &ColorButton::changed, this, [this](const QColor &) { markFrameDirty(); });
-    connect(boxFrameColor, &ColorButton::changed, this,
-            [this](const QColor &) { markFrameDirty(); });
     connect(boxBackbones, SIGNAL(toggled(bool)), this, SLOT(drawAxesBackbones(bool)));
     connect(boxFramed, SIGNAL(toggled(bool)), this, SLOT(drawFrame(bool)));
     connect(boxFrameWidth, SIGNAL(valueChanged(int)), this, SLOT(updateFrame(int)));
@@ -4754,6 +4752,9 @@ bool AxesDialog::commitAxisRow(int row)
     else if (axis == QwtPlot::xTop)
         xTopLabelsRotation = st.angle;
 
+    // The title colour is compared with what the graph drew before showAxis() below: that may
+    // change the tick-label colour, which an unset title colour follows.
+    const QColor titleColorShownBefore = shownAxisTitleColor(d_graph.data(), axis);
     QString formula = st.showFormula ? st.formula : QString();
     showAxis(axis, format, formatInfo.value(axis), st.showAxis, st.majTicksType, st.minTicksType,
              st.showLabels, st.axisColor, st.formatIndex, st.precision, st.angle, st.baseline,
@@ -4762,7 +4763,7 @@ bool AxesDialog::commitAxisRow(int row)
 
     // Title colour and alignment: only written when they differ from what the graph draws, so an
     // untouched title keeps an unset colour (drawn in the axis text colour) and its other flags.
-    if (st.titleColor.isValid() && st.titleColor != shownAxisTitleColor(d_graph.data(), axis))
+    if (st.titleColor.isValid() && st.titleColor != titleColorShownBefore)
         d_graph->setAxisTitleColor(axis, st.titleColor);
     if (st.titleAlign >= 0
         && axisTitleAlignToIndex(d_graph->axisTitleAlignment(axis))
