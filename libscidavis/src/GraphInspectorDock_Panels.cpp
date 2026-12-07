@@ -1775,7 +1775,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     fntGrid->addWidget(d_spin_axis_tick_pt, 1, 1);
     fntGrid->addWidget(d_lbl_font_family, 2, 0);
     fntGrid->addWidget(d_combo_font_family, 2, 1);
-    fntGrid->addWidget(d_combo_font_scope, 3, 1);
+    // Full width: the scope texts are long in Japanese and were cut off in the value column.
+    fntGrid->addWidget(d_combo_font_scope, 3, 0, 1, 2);
     // Font sizes belong beside the title, before range, breaks and tick configuration.
     const int fontIndex = lay->indexOf(d_axis_sym_bar) + 1;
     lay->insertLayout(fontIndex, fntGrid);

@@ -3799,7 +3799,7 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
                     continue;
                 }
                 QString tStr = a->text().trimmed();
-                if (tStr.isEmpty())
+                if (tStr.isEmpty() || a->objectName() == QLatin1String("curveContextHeader"))
                     continue;
                 QString stripped = stripMnem25(tStr);
                 int sp = stripped.indexOf(' ');

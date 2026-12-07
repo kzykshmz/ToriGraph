@@ -2407,7 +2407,22 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
 
     auto curveMenu = new QMenu(this);
     actionShowCurvePlotDialog->setData(curveKey);
-    curveMenu->addAction(pc->title().text(), this, SLOT(showCurvePlotDialog()));
+    {
+        // The header names the curve the way the legend and the inspector do; the column it
+        // plots follows in parentheses when that is different.
+        const QString internal = pc->title().text();
+        QString label = g->resolvedAutoCurveLabel(curveIdx);
+        label.remove(QRegularExpression(QStringLiteral("<[^>]+>")));
+        label = label.trimmed();
+        QString header = internal;
+        if (!label.isEmpty() && label != internal)
+            header = internal.isEmpty() ? label
+                                        : QStringLiteral("%1  (%2)").arg(label, internal);
+        header.replace(QLatin1Char('&'), QStringLiteral("&&"));
+        QAction *headerAction = curveMenu->addAction(header, this, SLOT(showCurvePlotDialog()));
+        // The header is the curve's own name (data, not UI text): the localization audit skips it.
+        headerAction->setObjectName(QStringLiteral("curveContextHeader"));
+    }
     curveMenu->addSeparator();
     if (pc->type() != Graph::Pie && pc->type() != Graph::Box && pc->type() != Graph::ErrorBars)
         addCurveQuickStyleMenus(curveMenu, this, g, curveIdx);

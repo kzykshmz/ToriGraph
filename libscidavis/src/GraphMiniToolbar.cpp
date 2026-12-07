@@ -915,6 +915,26 @@ void GraphMiniToolbar::reclampToAvailableBounds()
         move(pt);
 }
 
+QRect GraphMiniToolbar::targetAvoidRectGlobal() const
+{
+    if (!d_graph || !d_graph->plotWidget())
+        return QRect();
+    Plot *p = d_graph->plotWidget();
+    QWidget *w = nullptr;
+    if (d_target == TargetAxisTitle && d_axis_id >= 0 && d_axis_id < QwtPlot::axisCnt)
+        w = p->axisWidget(d_axis_id);
+    else if (d_target == TargetGraphTitle)
+        w = p->titleLabel();
+    if (w && w->isVisible())
+        return QRect(w->mapToGlobal(QPoint(0, 0)), w->size());
+    if (d_target == TargetLegend && d_legend && p->canvas()) {
+        const QRect r = d_legend->rect();
+        if (r.isValid())
+            return QRect(p->canvas()->mapToGlobal(r.topLeft()), r.size());
+    }
+    return QRect();
+}
+
 void GraphMiniToolbar::showNearGlobalPos(const QPoint &globalPos)
 {
     d_last_anchor_global = globalPos;
@@ -934,6 +954,22 @@ void GraphMiniToolbar::showNearGlobalPos(const QPoint &globalPos)
 
     pt.setX(std::min(std::max(pt.x(), avail.left()), maxX));
     pt.setY(std::min(std::max(pt.y(), avail.top()), maxY));
+
+    // The bar must not hide the text the user just picked (a vertical axis title is taller
+    // than the gap above the click): move it above that text, or below it if there is no room.
+    const QRect avoid = targetAvoidRectGlobal();
+    if (avoid.isValid() && QRect(pt, size()).intersects(avoid)) {
+        const int above = avoid.top() - height() - 8;
+        const int below = avoid.bottom() + 8;
+        if (above >= avail.top())
+            pt.setY(above);
+        else if (below <= maxY)
+            pt.setY(below);
+        else if (avoid.right() + 8 <= maxX)
+            pt.setX(avoid.right() + 8);
+        pt.setX(std::min(std::max(pt.x(), avail.left()), maxX));
+        pt.setY(std::min(std::max(pt.y(), avail.top()), maxY));
+    }
 
     move(pt);
     reclampToAvailableBounds();

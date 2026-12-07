@@ -2348,7 +2348,8 @@ QWidget *GraphInspectorDock::buildRichTextBar(QWidget *parent, RichTargetMode mo
         applyRichMarkupToTarget(mode, QStringLiteral("<sup>"), QStringLiteral("</sup>"));
     });
 
-    entry.btnGreek = makeFmtBtn(tr("Greek"), false);
+    // "αβ" fits the narrow chip; "ギリシャ" was cut to "ギリシ".
+    entry.btnGreek = makeFmtBtn(QString::fromUtf8("\xCE\xB1\xCE\xB2"), false);
     entry.btnGreek->setProperty("_tg_tip_fmt", QStringLiteral("Insert Greek Symbol"));
     entry.btnGreek->setPopupMode(QToolButton::InstantPopup);
     entry.menuGreek = new QMenu(d_app ? static_cast<QWidget *>(d_app.data()) : nullptr);
@@ -2408,7 +2409,7 @@ void GraphInspectorDock::rebuildRichTextBarMenus()
 {
     for (const RichTextBarEntry &entry : d_rich_bars) {
         if (entry.btnGreek)
-            entry.btnGreek->setText(tr("Greek"));
+            entry.btnGreek->setText(QString::fromUtf8("\xCE\xB1\xCE\xB2"));
         if (entry.btnUnit)
             entry.btnUnit->setText(tr("Units"));
         rebuildGreekSymbolMenu(entry.menuGreek, entry.targetMode);

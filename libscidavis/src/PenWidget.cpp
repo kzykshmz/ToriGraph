@@ -143,7 +143,7 @@ void PenWidget::createLayout()
     lineStyleComboBox->setCurrentIndex(m_pen.style() - 1);
     toggleDashPattern(lineStyleComboBox->currentIndex());
 
-    gl1->addWidget(new QLabel(tr("Line width")), 3, 0);
+    gl1->addWidget(new QLabel(tr("Line width (pt)")), 3, 0);
     gl1->addWidget(widthComboBox, 3, 1);
 
     gl1->addWidget(new QLabel(tr("Cap style")), 4, 0);

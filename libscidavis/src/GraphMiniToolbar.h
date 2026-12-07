@@ -184,6 +184,9 @@ private:
     void ensureEventFilterInstalled();
     void schedulePopup(const QPoint &globalPos);
     void showNearGlobalPos(const QPoint &globalPos);
+    //! Global rect of the picked text (axis title, graph title, legend) the bar must not cover;
+    //! invalid for other targets.
+    QRect targetAvoidRectGlobal() const;
     QRect computeAvailableBounds(const QPoint &anchorGlobal) const;
     void reclampToAvailableBounds();
     bool isLegendValid() const;

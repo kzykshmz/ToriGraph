@@ -1217,12 +1217,14 @@ void GraphInspectorDock::applyCollapsedGeometry()
         if (d_app)
             d_app->resizeDocks({ this }, { targetW }, Qt::Horizontal);
     } else {
+        // 320 px: Japanese labels and values (typeface names, scope texts) were cut off at the
+        // former 288 px; the inspector may be widened further by the user.
         setMinimumWidth(252);
-        setMaximumWidth(360);
-        if (width() < 252 || width() > 360)
-            resize(288, height());
+        setMaximumWidth(440);
+        if (width() < 252 || width() > 440)
+            resize(320, height());
         if (d_app)
-            d_app->resizeDocks({ this }, { 288 }, Qt::Horizontal);
+            d_app->resizeDocks({ this }, { qMax(320, width()) }, Qt::Horizontal);
         QTimer::singleShot(0, this, [this]() {
             adjustDefaultSplitterSizes();
             updatePropScrollCue();

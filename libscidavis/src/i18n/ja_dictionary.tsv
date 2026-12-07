@@ -7984,3 +7984,4 @@ Summary of the usage record kept on this PC (off by default)	この PC に保存
 Open or create a graph to see the tips.	ヒントを表示するにはグラフを開くか作成してください。
 Shortcuts and Usage Records	ショートカットと利用状況の記録
 Off by default. Records which commands and dialogs you use, with the time, to show frequent and unused commands. Values, file names and typed text are not recorded, and nothing is sent over the network.	既定ではオフです。使ったコマンドとダイアログを時刻とともに記録し、よく使うコマンドと使っていないコマンドを示します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。
+Line width (pt)	線幅 (pt)	PenWidget

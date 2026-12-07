@@ -48,6 +48,7 @@
 #include "QStringStdString.h"
 #include "core/column/Column.h"
 
+#include <QRegularExpression>
 #include <QTreeWidget>
 #include <QHeaderView>
 #include <QLineEdit>
@@ -4616,7 +4617,24 @@ void LayerItem::insertCurvesList()
         } else
             plotAssociation = it->title().text();
 
-        addChild(new CurveTreeItem(it, this, plotAssociation));
+        // Lead with the name the legend shows (what the user knows the curve by); the columns
+        // follow and the tool tip keeps the full association.
+        QString legendLabel = g->resolvedAutoCurveLabel(i);
+        legendLabel.remove(QRegularExpression(QStringLiteral("<[^>]+>")));
+        legendLabel = legendLabel.trimmed();
+        // Vector curves keep the bare association: the vector page reads its end-point columns
+        // back from the item text.
+        const bool isVector = it->rtti() == QwtPlotItem::Rtti_PlotCurve
+                && (((PlotCurve *)it)->type() == Graph::VectXYXY
+                    || ((PlotCurve *)it)->type() == Graph::VectXYAM);
+        QString itemText = plotAssociation;
+        if (!isVector && !legendLabel.isEmpty() && legendLabel != plotAssociation)
+            itemText = plotAssociation.isEmpty()
+                    ? legendLabel
+                    : QStringLiteral("%1 — %2").arg(legendLabel, plotAssociation);
+        auto *curveItem = new CurveTreeItem(it, this, itemText);
+        curveItem->setToolTip(0, plotAssociation);
+        addChild(curveItem);
     }
 }
 
