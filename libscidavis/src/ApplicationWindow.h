@@ -104,6 +104,8 @@ class AbstractAspect;
 class AxesDialog;
 class ModernRibbonBar;
 class GraphInspectorDock;
+class UndoHistoryDock;
+class QUndoStack;
 class AutoUpdater;
 class PythonAutomationServer;
 class QMimeData;
@@ -195,6 +197,8 @@ public:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void updateExplorerAdaptiveLayout(bool allowAutoCollapse = true);
     GraphInspectorDock *graphInspectorDock() const { return d_graph_inspector_dock; }
+    //! Item 9: the docked Undo history of the active window (closed by default).
+    UndoHistoryDock *undoHistoryDock() const { return d_undo_history_dock; }
     void toggleGraphInspectorDock();
     void updateGraphInspectorResponsiveness();
     void updateUndoRedoActionsForActiveWindow();
@@ -863,6 +867,9 @@ public slots:
     void pasteGraphFormatColorsOnly();
     void pasteGraphFormatAxisScalesOnly();
     void pasteGraphFormatToFolder();
+    //! Item 7: Format Painter - takes the format of what is selected in the active graph and
+    //! pastes it onto the next click (see FormatPainter).
+    void formatPainterFromActiveGraph();
     void mergeOpenGraphsDialog();
     MultiLayer *batchCloneGraphToTable(MultiLayer *srcMl, Table *targetTable);
     void showBatchPlotDialog();
@@ -1274,6 +1281,9 @@ public:
     bool windowDeletionRedoIsNext() const;
     //! A step was added to, or undone in, a history other than by a window deletion.
     void undoHistoryChangedElsewhere();
+    //! Item 9: goes to the state after step  index of  stack (0: before any step), as a
+    //! click in the Undo history panel does.
+    void jumpToUndoHistoryIndex(QUndoStack *stack, int index);
     //! Tests only: keep recovery copies in \a path instead of the per-user folder (empty = the
     //! regular folder). Lets several test processes run side by side without sharing copies.
     static void setRecoveryDirPathOverride(const QString &path);
@@ -1600,6 +1610,7 @@ private:
             *actionPasteFormatFonts = nullptr, *actionPasteFormatColors = nullptr,
             *actionPasteFormatScales = nullptr, *actionPasteFormatFolder = nullptr,
             *actionMergeGraphs = nullptr, *actionBatchPlot = nullptr;
+    QAction *actionFormatPainter = nullptr, *actionShowUndoHistoryPanel = nullptr;
     QAction *actionStyleISIJ = nullptr, *actionStyleSlide = nullptr;
     QAction *actionGadgetDeltaCursor = nullptr, *actionLogisticRegression = nullptr,
             *actionTensileYield = nullptr, *actionArrheniusPlot = nullptr, *actionTaucPlot = nullptr,
@@ -1697,6 +1708,7 @@ private:
     QToolBar *d_ribbon_toolbar = nullptr;
     ModernRibbonBar *d_modern_ribbon = nullptr;
     GraphInspectorDock *d_graph_inspector_dock = nullptr;
+    UndoHistoryDock *d_undo_history_dock = nullptr;
     QAction *actionToggleGraphInspector = nullptr;
     bool d_inspector_user_closed = false;
     bool d_inspector_user_pinned = false;

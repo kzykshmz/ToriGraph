@@ -161,6 +161,8 @@ private slots:
 
     // Common full-settings action
     void onOpenDetails();
+    // Item 7: Format Painter (copy this object's format, click the target to paste it)
+    void onFormatPainter();
 
 private:
     struct SavedSymbolState {

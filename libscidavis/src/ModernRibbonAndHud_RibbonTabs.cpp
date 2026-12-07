@@ -1074,6 +1074,18 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() { return tr("Edit graph line colors, widths and symbols"); },
                 [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabCurve); })
                 ->setObjectName(QStringLiteral("RibbonHomeGraphFormatBtn"));
+        // Item 7: Format Painter (icon only: Home must fit 1280 px)
+        if (QToolButton *painterBtn = addActionButton(
+                    gFormat, QStringLiteral("format-copy"), [this]() { return tr("Format Painter"); },
+                    [this]() {
+                        return tr("Format Painter: copy the format of the selected curve, graph or "
+                                  "text, then click the target to paste it (double-click: paste "
+                                  "several times, Esc: stop)");
+                    },
+                    QStringLiteral("actionFormatPainter"), true)) {
+            painterBtn->setObjectName(QStringLiteral("RibbonHomeFormatPainterBtn"));
+            painterBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        }
         createRibbonGroup(row, &gPanels, false, [this]() { return tr("Panels"); }, 30);
         QMenu *panelsMenu = nullptr;
         addRibbonMenuButton(
@@ -1113,6 +1125,11 @@ void ModernRibbonBar::buildAllTabs()
                     syncCheckableStates();
                 },
                 true);
+        // Item 9: the docked Undo history (its own toggle action keeps the check mark)
+        if (QAction *historyPanel = d_app ? d_app->findChild<QAction *>(
+                                                    QStringLiteral("actionShowUndoHistoryPanel"))
+                                          : nullptr)
+            panelsMenu->addAction(historyPanel);
 
         row->addStretch(1);
         addTabPage([this]() { return tr("Home"); }, page);

@@ -7835,3 +7835,27 @@ Deleted %1. Press Ctrl+Z to restore it.	「%1」を削除しました。Ctrl+Z �
 A deleted 3D graph cannot be restored with Undo.	削除した3Dグラフは元に戻せません。
 A deleted window can be restored with Undo (Ctrl+Z).	削除しても「元に戻す (Ctrl+Z)」で復元できます。
 Clear all results in the log? This cannot be undone.	結果ログをすべて消去しますか? この操作は元に戻せません。
+Format Painter	書式のコピー/貼り付け
+Format &Painter	書式のコピー/貼り付け(&P)
+Format Painter: copy the format of the selected curve, graph or text, then click the target to paste it (double-click: paste several times, Esc: stop)	書式のコピー/貼り付け: 選んだ曲線・グラフ・文字の書式を取り、次にクリックしたものへ写します (ダブルクリックで続けて写す、Esc で終了)
+Format Painter stays on: click each target, press Esc to finish.	書式のコピー/貼り付けを続けます。写す先を順にクリックし、Esc で終えます。
+Select a curve, a graph or a text first to copy its format.	先に書式を取る曲線・グラフ・文字を選んでください。
+Click the target to paste the format (Esc to cancel).	書式を写す先をクリックしてください (Esc で取り消し)。
+Format Painter cancelled.	書式のコピー/貼り付けを取り消しました。
+Pasted the format.	書式を写しました。
+Click a curve to paste the format (Esc to cancel).	書式を写す曲線をクリックしてください (Esc で取り消し)。
+Click a legend, text, title or tick numbers to paste the format (Esc to cancel).	書式を写す凡例・注記・タイトル・目盛り数字をクリックしてください (Esc で取り消し)。
+Click a graph first to copy its format.	先に書式を取るグラフをクリックしてください。
+Restore the deleted window (Ctrl+Z)	削除したウィンドウを元に戻します (Ctrl+Z)
+Delete the window again (Ctrl+Y)	ウィンドウをもう一度削除します (Ctrl+Y)
+%1 does not keep an Undo history.	%1 は操作履歴を記録しません。
+No window is active.	作業中のウィンドウがありません。
+History of %1 (this graph only)	%1 の操作履歴 (このグラフだけ)
+History of the worksheets and matrices (shared)	ワークシート・行列の操作履歴 (共通)
+(Initial state)	(最初の状態)
+(Unnamed step)	(名前のない操作)
+The next Undo restores a deleted window: %1	次の「元に戻す」で削除したウィンドウが戻ります: %1
+The next Redo deletes the window again: %1	次の「やり直し」でウィンドウをもう一度削除します: %1
+Undo History	操作履歴
+Undo History Pa&nel	操作履歴パネル(&N)
+Show or hide the Undo history of the active window; click a step to go back to it	作業中のウィンドウの操作履歴を表示・非表示にします。行をクリックするとその時点まで戻ります

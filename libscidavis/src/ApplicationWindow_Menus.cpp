@@ -124,6 +124,8 @@
 #include "I18nJapanese.h"
 #include "GraphMiniToolbar.h"
 #include "GraphInspectorDock.h"
+#include "FormatPainter.h"
+#include "UndoHistoryDock.h"
 #include "ModernUiTheme.h"
 #include "ModernRibbonAndHud.h"
 #include "UxNavigation.h"
@@ -1058,6 +1060,8 @@ void ApplicationWindow::initMainMenu()
 
     edit->addAction(actionCopyGraphFormat);
     edit->addAction(actionPasteGraphFormat);
+    if (actionFormatPainter)
+        edit->addAction(actionFormatPainter);
     edit->addMenu(pasteFormatSpecialMenu);
     edit->addAction(actionCopyGraphOle);
     if (actionOleEmbedWholeProject)
@@ -1110,6 +1114,8 @@ void ApplicationWindow::initMainMenu()
     view->addAction(actionShowExplorer);
     view->addAction(actionShowLog);
     view->addAction(actionShowHistory);
+    if (actionShowUndoHistoryPanel)
+        view->addAction(actionShowUndoHistoryPanel);
 #ifdef SCRIPTING_CONSOLE
     view->addAction(actionShowConsole);
 #endif
@@ -1798,6 +1804,8 @@ void ApplicationWindow::customMenu(MyWidget *w)
             format->addSeparator();
             format->addAction(actionCopyGraphFormat);
             format->addAction(actionPasteGraphFormat);
+            if (actionFormatPainter)
+                format->addAction(actionFormatPainter);
             if (pasteFormatSpecialMenu)
                 format->addMenu(pasteFormatSpecialMenu);
             format->addAction(actionBatchPlot);
@@ -3477,6 +3485,9 @@ void ApplicationWindow::createActions()
 
     actionShowHistory = new QAction(tr("Undo/Redo &History"), this);
     connect(actionShowHistory, SIGNAL(triggered(bool)), this, SLOT(showHistory()));
+    // Item 9: the docked Undo history panel (objectName actionShowUndoHistoryPanel)
+    if (d_undo_history_dock)
+        actionShowUndoHistoryPanel = d_undo_history_dock->toggleViewAction();
 
 #ifdef SCRIPTING_CONSOLE
     actionShowConsole = consoleWindow.toggleViewAction();
@@ -4390,6 +4401,19 @@ void ApplicationWindow::createActions()
     actionPasteGraphFormat->setToolTip(tr("Paste copied graph style (fonts, colors, symbols, frame & ticks) onto active graph"));
     connect(actionPasteGraphFormat, SIGNAL(triggered()), this, SLOT(pasteGraphFormat()));
 
+    // Item 7: Format Painter (checked while it waits for the click on the target)
+    actionFormatPainter = new QAction(IconLoader::load("format-copy"), tr("Format &Painter"), this);
+    actionFormatPainter->setCheckable(true);
+    actionFormatPainter->setToolTip(tr("Format Painter: copy the format of the selected curve, graph or "
+                                       "text, then click the target to paste it (double-click: paste "
+                                       "several times, Esc: stop)"));
+    connect(actionFormatPainter, &QAction::triggered, this,
+            [this]() { formatPainterFromActiveGraph(); });
+    if (FormatPainter *painter = FormatPainter::instance()) {
+        connect(painter, &FormatPainter::armedChanged, actionFormatPainter, &QAction::setChecked);
+        connect(this, &QObject::destroyed, painter, [painter]() { painter->cancel(); });
+    }
+
     actionPasteFormatFonts = new QAction(tr("Paste &Fonts Only"), this);
     actionPasteFormatFonts->setToolTip(tr("Paste only font family, sizes, weights, and alignments onto active graph"));
     connect(actionPasteFormatFonts, SIGNAL(triggered()), this, SLOT(pasteGraphFormatFontsOnly()));
@@ -4881,6 +4905,7 @@ void ApplicationWindow::createActions()
     ASSIGN_ACT_OBJNAME(actionTwoWayANOVA);
     ASSIGN_ACT_OBJNAME(actionGraphDigitizer);
     ASSIGN_ACT_OBJNAME(actionCopyGraphFormat);
+    ASSIGN_ACT_OBJNAME(actionFormatPainter);
     ASSIGN_ACT_OBJNAME(actionPasteGraphFormat);
     ASSIGN_ACT_OBJNAME(actionPasteFormatFonts);
     ASSIGN_ACT_OBJNAME(actionPasteFormatColors);
@@ -5633,6 +5658,14 @@ void ApplicationWindow::translateActionsStrings()
         actionCopyGraphFormat->setToolTip(
                 tr("Copy graph format (fonts, axes, ticks, page size, curve widths, reference lines)"));
     }
+    if (actionFormatPainter) {
+        actionFormatPainter->setText(tr("Format &Painter"));
+        actionFormatPainter->setToolTip(tr("Format Painter: copy the format of the selected curve, "
+                                           "graph or text, then click the target to paste it "
+                                           "(double-click: paste several times, Esc: stop)"));
+    }
+    if (d_undo_history_dock)
+        d_undo_history_dock->retranslateUi();
     if (actionPasteGraphFormat) {
         actionPasteGraphFormat->setText(tr("Paste F&ormat"));
         actionPasteGraphFormat->setShortcut(tr("Ctrl+Shift+V"));
