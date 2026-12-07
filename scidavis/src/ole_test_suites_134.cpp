@@ -1,4 +1,4 @@
-#include "ole_test_common.h"
+﻿#include "ole_test_common.h"
 #include "FormatPainter.h"
 #include "ModernRibbonAndHud.h"
 #include "Note.h"
@@ -152,6 +152,17 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
     }
     Plot *pA = gA->plotWidget();
     Plot *pB = gB->plotWidget();
+    int beforeCurvePaste = -1; // B's history position before the curve paste (134a)
+    // Undo / Redo restore a snapshot that rebuilds the layers: look them up again.
+    auto relink = [&]() {
+        gA = mlA->activeGraph();
+        gB = mlB->activeGraph();
+        pA = gA ? gA->plotWidget() : nullptr;
+        pB = gB ? gB->plotWidget() : nullptr;
+    };
+    gB->setAxisTitle(QwtPlot::xBottom, QStringLiteral("X134"));
+    gB->setAxisTitle(QwtPlot::yLeft, QStringLiteral("Y134"));
+    gB->replot();
     pump134(120);
 
     // -------------------------------------------------------------------------------------
@@ -169,6 +180,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         focus134(window, mlA);
         click134(pA->canvas(), at134(gA, 2.0, 5.0));
         pump134();
+        relink();
         CHECK134(gA->currentSelection().kind == Graph::GraphSelection::Curve
                          && gA->currentSelection().primaryId == 0,
                  "134a: clicking the source curve did not select it");
@@ -180,6 +192,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         const QRect frameB = MultiLayer::layerFrameRect(gB);
         const QColor oldColor = gB->curve(1)->pen().color();
         const int stepsB = mlB->undoStack()->count();
+        beforeCurvePaste = mlB->undoStack()->index();
 
         painterAction->trigger();
         CHECK134(painter->isArmed() && painter->kind() == FormatPainter::Kind::Curve,
@@ -190,6 +203,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         focus134(window, mlB);
         click134(pB->canvas(), at134(gB, 1.0, 17.0));
         pump134();
+        relink();
         QwtPlotCurve *c = gB->curve(1);
         CHECK134(c->pen().color() == QColor(200, 30, 30) && std::fabs(c->pen().widthF() - 3.0) < 1e-9
                          && c->pen().style() == Qt::DashLine,
@@ -213,9 +227,11 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
                                                                   << mlB->undoStack()->count());
         window->undo();
         pump134();
+        relink();
         CHECK134(gB->curve(1)->pen().color() == oldColor, "134a: Undo did not restore the curve");
         window->redo();
         pump134();
+        relink();
         CHECK134(gB->curve(1)->pen().color() == QColor(200, 30, 30),
                  "134a: Redo did not paste the curve format again");
         gB->deselect();
@@ -244,6 +260,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         }
         gA->replot();
         pump134();
+        relink();
 
         const QRect frameB = MultiLayer::layerFrameRect(gB);
         const double yLo = pB->axisScaleDiv(QwtPlot::yLeft)->lowerBound();
@@ -254,6 +271,10 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         GraphMiniToolbar *bar = GraphMiniToolbar::instance();
         CHECK134(bar, "134b: mini toolbar missing");
         if (bar) {
+            // the mini toolbar shows only in an interactive session (as in Suite 127)
+            qApp->setProperty("torigraph_noninteractive", QVariant());
+            const bool previousMini = GraphMiniToolbar::isMiniToolbarEnabled();
+            GraphMiniToolbar::setMiniToolbarEnabled(true);
             focus134(window, mlA);
             bar->popupForCanvas(gA, pA->canvas()->mapToGlobal(QPoint(20, 20)));
             QMetaObject::invokeMethod(bar, "onPopupTimerTimeout", Qt::DirectConnection);
@@ -267,10 +288,13 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
                 mini->click();
             CHECK134(painter->isArmed() && painter->kind() == FormatPainter::Kind::Layer,
                      "134b: the mini toolbar button did not take the graph format");
+            GraphMiniToolbar::setMiniToolbarEnabled(previousMini);
+            qApp->setProperty("torigraph_noninteractive", true);
         }
         focus134(window, mlB);
         click134(pB->canvas(), QPoint(pB->canvas()->width() / 2, pB->canvas()->height() / 2));
         pump134();
+        relink();
         CHECK134(!painter->isArmed(), "134b: the paste did not end the mode");
         const QFont bt = gB->axisTitleFont(QwtPlot::xBottom);
         CHECK134(std::fabs(pt134(bt) - 19.0) < 1e-6 && bt.bold(),
@@ -305,10 +329,12 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         CHECK134(mlB->undoStack()->count() == stepsB + 1, "134b: the paste is not one Undo step");
         window->undo();
         pump134();
+        relink();
         CHECK134(std::fabs(pt134(gB->axisTitleFont(QwtPlot::xBottom)) - oldTitlePt) < 1e-6,
                  "134b: Undo did not restore the axis title");
         window->redo();
         pump134();
+        relink();
         gB->deselect();
     }
 
@@ -328,6 +354,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         if (titleLabel)
             click134(titleLabel, titleLabel->rect().center());
         pump134();
+        relink();
         CHECK134(gA->currentSelection().kind == Graph::GraphSelection::PlotTitle,
                  "134c: clicking the title did not select it");
 
@@ -347,6 +374,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         if (yAxisW && gB->scalePicker)
             click134(yAxisW, gB->scalePicker->titleRect(yAxisW).center());
         pump134();
+        relink();
         const QFont yt = gB->axisTitleFont(QwtPlot::yLeft);
         CHECK134(yt.family() == QLatin1String("Times New Roman") && std::fabs(pt134(yt) - 22.0) < 1e-6
                          && yt.bold() && gB->axisTitleColor(QwtPlot::yLeft) == QColor(220, 120, 0),
@@ -356,6 +384,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         if (Legend *legB = gB->legend()) {
             click134(pB->canvas(), legB->rect().center());
             pump134();
+            relink();
             CHECK134(legB->font().family() == QLatin1String("Times New Roman")
                              && std::fabs(pt134(legB->font()) - 22.0) < 1e-6
                              && legB->textColor() == QColor(220, 120, 0),
@@ -382,6 +411,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         focus134(window, mlB);
         click134(pB->canvas(), at134(gB, 1.0, 3.0));
         pump134();
+        relink();
         CHECK134(gB->curve(0)->pen().color() == before && mlB->undoStack()->count() == stepsB,
                  "134d: a click after Esc still pasted");
         gB->deselect();
@@ -400,6 +430,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         if (xAxisW && gB->scalePicker)
             click134(xAxisW, gB->scalePicker->titleRect(xAxisW).center());
         pump134();
+        relink();
         CHECK134(gB->axisTitleFont(QwtPlot::xBottom) == before && mlB->undoStack()->count() == stepsB,
                  "134e: a curve format was pasted onto an axis title");
         CHECK134(painter->isArmed(), "134e: the painter stopped on a target that does not fit");
@@ -424,15 +455,18 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         CHECK134(menus >= 2, "134f: the panel is not in both the View menu and the ribbon: " << menus);
         panelAction->trigger();
         pump134();
+        relink();
         CHECK134(!dock->isHidden() && panelAction->isChecked(), "134f: the action did not open the panel");
 
         focus134(window, mlA);
         pump134();
+        relink();
         CHECK134(dock->shownStack() == mlA->undoStack(), "134f: the panel does not show graph A");
         CHECK134(dock->historyList()->count() == mlA->undoStack()->count() + 1,
                  "134f: rows do not match the history of A");
         focus134(window, mlB);
         pump134();
+        relink();
         CHECK134(dock->shownStack() == mlB->undoStack(), "134f: the panel did not follow graph B");
         CHECK134(dock->historyList()->count() == mlB->undoStack()->count() + 1,
                  "134f: rows do not match the history of B");
@@ -441,12 +475,14 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         if (Table *tA = window->table(QStringLiteral("PaintA134"))) {
             focus134(window, tA);
             pump134();
+            relink();
             CHECK134(dock->shownStack() == window->project()->undoStack(),
                      "134f: worksheets do not show the shared history");
         }
         if (Note *note = window->newNote(QStringLiteral("Note134"))) {
             focus134(window, note);
             pump134();
+            relink();
             CHECK134(!dock->shownStack() && !dock->historyList()->isEnabled(),
                      "134f: a note shows a history it does not keep");
         }
@@ -454,19 +490,22 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         // 134g: clicking a row goes back to that step, clicking the last row goes forward.
         focus134(window, mlB);
         pump134();
+        relink();
         QUndoStack *us = mlB->undoStack();
         const int top = us->index();
-        CHECK134(top >= 2, "134g: graph B needs two steps");
-        if (top >= 2) {
+        CHECK134(beforeCurvePaste >= 0 && top > beforeCurvePaste,
+                 "134g: graph B has no pasted steps");
+        if (beforeCurvePaste >= 0 && top > beforeCurvePaste) {
             const QColor pasted = gB->curve(1)->pen().color();
             QListWidget *list = dock->historyList();
-            const int target = top - 2; // before the curve paste and the graph paste
+            const int target = beforeCurvePaste; // the row before the curve paste
             QListWidgetItem *row = list->item(target);
             CHECK134(row, "134g: row missing");
             if (row) {
                 list->scrollToItem(row);
                 click134(list->viewport(), list->visualItemRect(row).center());
                 pump134();
+                relink();
                 CHECK134(us->index() == target, "134g: clicking a row did not go back: "
                                                          << us->index() << " / " << target);
                 CHECK134(gB->curve(1)->pen().color() != pasted,
@@ -478,6 +517,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
                 list->scrollToItem(last);
                 click134(list->viewport(), list->visualItemRect(last).center());
                 pump134();
+                relink();
                 CHECK134(us->index() == us->count(), "134g: clicking the last row did not go forward");
                 CHECK134(gB->curve(1)->pen().color() == pasted,
                          "134g: going forward did not paste the curve again");
@@ -492,8 +532,10 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
             focus134(window, victim);
             window->closeActiveWindow();
             pump134();
+            relink();
             focus134(window, mlB);
             pump134();
+            relink();
             CHECK134(dock->isDeletionNoticeShown(),
                      "134h: no notice that the next Undo restores the deleted graph");
             CHECK134(dock->deletionNotice()->text().contains(victimName),
@@ -506,23 +548,33 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
             if (btn)
                 btn->click();
             pump134();
+            relink();
             CHECK134(qobject_cast<MultiLayer *>(window->window(victimName)),
                      "134h: the notice button did not restore the graph");
             focus134(window, mlB);
             pump134();
-            CHECK134(!dock->isDeletionNoticeShown(), "134h: the notice stayed after the Undo");
+            relink();
+            CHECK134(!window->windowDeletionUndoIsNext()
+                             && (!dock->isDeletionNoticeShown() || window->windowDeletionRedoIsNext()),
+                     "134h: the notice still offers the Undo of the deletion");
+            if (dock->isDeletionNoticeShown())
+                CHECK134(btn && btn->text() == UndoHistoryDock::tr("Redo"),
+                         "134h: after the Undo the notice does not offer the Redo");
         }
 
         // 134i: the open panel is kept in the window state (saved to the settings).
         const QByteArray state = window->saveState();
         dock->hide();
         pump134();
+        relink();
         CHECK134(dock->isHidden(), "134i: panel did not close");
         window->restoreState(state);
         pump134();
+        relink();
         CHECK134(!dock->isHidden(), "134i: the saved window state does not reopen the panel");
         panelAction->trigger();
         pump134();
+        relink();
         CHECK134(dock->isHidden(), "134i: the action did not close the panel");
     }
 
@@ -531,6 +583,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
     window->setOleEmbeddedMode(true);
     delete window;
     pump134();
+    relink();
     qApp->setProperty("torigraph_noninteractive", previousInteractive);
     QApplication::setQuitOnLastWindowClosed(previousQuit);
     if (failures134 == 0)
