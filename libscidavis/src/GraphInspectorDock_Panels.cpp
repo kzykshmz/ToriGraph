@@ -487,18 +487,29 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
             return;
         const double unitF =
                 pageUnitToMmFactor(static_cast<MultiLayer::PageUnit>(inspectorPageUnit()));
-        d_spin_page_w_mm->setProperty("_mmValue", d_spin_page_w_mm->value() * unitF);
-        d_spin_page_h_mm->setProperty("_mmValue", d_spin_page_h_mm->value() * unitF);
+        // A box the user did not change keeps the exact size behind it: the shown value is
+        // rounded (whole px), and reading it back would move the other side of the page a
+        // little whenever one side or the DPI is changed.
+        auto exactMm = [unitF](QDoubleSpinBox *spin) {
+            const double prevMm = spin->property("_mmValue").toDouble();
+            const double halfStep = 0.5 * std::pow(10.0, -spin->decimals()) + 1e-9;
+            if (prevMm > 0.0 && std::fabs(spin->value() - prevMm / unitF) <= halfStep)
+                return prevMm;
+            return spin->value() * unitF;
+        };
+        const double wMm = exactMm(d_spin_page_w_mm);
+        const double hMm = exactMm(d_spin_page_h_mm);
+        d_spin_page_w_mm->setProperty("_mmValue", wMm);
+        d_spin_page_h_mm->setProperty("_mmValue", hMm);
         MultiLayer::PageUnit unit = static_cast<MultiLayer::PageUnit>(inspectorPageUnit());
-        double w = d_spin_page_w_mm->value();
-        double h = d_spin_page_h_mm->value();
+        double w = wMm / unitF;
+        double h = hMm / unitF;
         // 監査 8: px shown for a page in mm / cm / in is only a view of it; the size typed in px
         // is set in the page's own unit, so the page stays a physical one.
         const MultiLayer::PageUnit pageUnit = d_target_ml->pageUnit();
         if (unit == MultiLayer::UnitPx && pageUnit != MultiLayer::UnitPx) {
-            const double toPage = unitF / pageUnitToMmFactor(pageUnit);
-            w *= toPage;
-            h *= toPage;
+            w = wMm / pageUnitToMmFactor(pageUnit);
+            h = hMm / pageUnitToMmFactor(pageUnit);
             unit = pageUnit;
         }
         const QString before = d_target_ml->captureUndoSnapshot();
@@ -645,10 +656,11 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
             MultiLayer *ml = self ? self->d_target_ml.data() : nullptr;
             if (!ml || !ml->keepAspectRatio() || self->d_syncing_props)
                 return;
+            // The kept ratio itself, not the one of the frame rounded to 0.1 mm (which drifts).
             const QSizeF now = ml->frameSizeMm();
-            const double ratio = (now.isValid() && now.height() > 0.0)
-                    ? now.width() / now.height()
-                    : ml->targetAspectRatio();
+            double ratio = ml->targetAspectRatio();
+            if (!(ratio > 0.05) && now.isValid() && now.height() > 0.0)
+                ratio = now.width() / now.height();
             if (!(ratio > 0.05))
                 return;
             QSignalBlocker block(other);

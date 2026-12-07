@@ -2051,12 +2051,31 @@ bool MultiLayer::applyPendingNewGraphStylePreset()
                         .toBool())
             && !isMaximized();
     const QRect geoBefore = geometry();
+    // Worksheet windows a window rectangle covers (the graph was placed beside the worksheet it
+    // was made from).
+    auto coveredWorksheets = [this](const QRect &r) {
+        int n = 0;
+        if (QWidget *area = parentWidget()) {
+            for (QObject *o : area->children()) {
+                auto *w = qobject_cast<QWidget *>(o);
+                if (w && w != this && w->isVisible() && w->inherits("Table")
+                    && r.intersects(w->geometry()))
+                    ++n;
+            }
+        }
+        return n;
+    };
+    const int coveredBefore = coveredWorksheets(geoBefore);
     const bool prevUserZoomed = d_user_zoomed;
     applyStylePresetSpec(spec);
     if (prevUserZoomed)
         d_user_zoomed = true;
-    if (keepWindowGeometry && geoBefore.width() >= 100 && geoBefore.height() >= 100
-        && geometry() != geoBefore)
+    // The preset's window fit must not push the graph over its worksheet either: the window
+    // keeps its place and size there, and the page zoom follows the window.
+    const bool fitCoversWorksheet = !isMaximized() && geometry() != geoBefore
+            && coveredWorksheets(geometry()) > coveredBefore;
+    if ((keepWindowGeometry || fitCoversWorksheet) && geoBefore.width() >= 100
+        && geoBefore.height() >= 100 && geometry() != geoBefore)
         setGeometry(geoBefore);
     // Part of creating the graph, not an edit the user should undo step by step.
     if (d_undo_stack && undoBefore == 0)

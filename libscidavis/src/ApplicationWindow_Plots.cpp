@@ -2187,6 +2187,10 @@ void ApplicationWindow::initBareMultilayerPlot(MultiLayer *g, const QString &nam
 void ApplicationWindow::initMultilayerPlot(MultiLayer *g, const QString &name)
 {
     Table *srcTbl = qobject_cast<Table *>(d_workspace.activeSubWindow());
+    // While a dialog is in front (the sample gallery, an analysis dialog) no subwindow is
+    // active; the current one is still the worksheet the graph is made from.
+    if (!srcTbl)
+        srcTbl = qobject_cast<Table *>(d_workspace.currentSubWindow());
     if (g && srcTbl) {
         g->setProperty("_tg_initial_source_table",
                        QVariant::fromValue(static_cast<QObject *>(srcTbl)));

@@ -88,6 +88,9 @@ public:
     };
 
     explicit GraphInspectorDock(ApplicationWindow *app, QWidget *parent = nullptr);
+    //! 320 px wide unless collapsed to the rail: the main window lays a dock out at its size
+    //! hint when it is first shown, and the pages alone ask for about 250 px (labels cut off).
+    QSize sizeHint() const override;
     ~GraphInspectorDock() override;
 
     void setTargetMultiLayer(MultiLayer *ml, bool forceRefresh = false);
@@ -133,6 +136,7 @@ protected:
     void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
@@ -269,6 +273,9 @@ private:
     QTimer *d_coalesce_refresh_timer = nullptr;
 
     bool d_collapsed_rail = false;
+    //! The 320 px default width has been given once (at the first show docked); a width the
+    //! user drags to afterwards is kept.
+    bool d_default_width_given = false;
     bool d_user_pinned = false;
     bool d_user_resized_splitter = false;
     bool d_syncing_tree = false;

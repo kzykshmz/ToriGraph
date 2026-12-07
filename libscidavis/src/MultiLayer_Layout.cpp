@@ -993,7 +993,12 @@ void MultiLayer::setFrameSizeMm(const QSizeF &mm)
         return;
     d_frame_mm = QSizeF(roundFrameMm(qBound(5.0, mm.width(), 1000.0)),
                         roundFrameMm(qBound(5.0, mm.height(), 1000.0)));
-    d_target_aspect_ratio = d_frame_mm.width() / d_frame_mm.height();
+    // With the aspect ratio kept, a size that has that ratio up to the 0.1 mm rounding keeps the
+    // exact ratio: taking it again from the rounded frame let it drift a little at every edit.
+    const double newRatio = d_frame_mm.width() / d_frame_mm.height();
+    if (!(d_keep_aspect_ratio && d_target_aspect_ratio > 0.0
+          && std::fabs(newRatio / d_target_aspect_ratio - 1.0) < 0.01))
+        d_target_aspect_ratio = newRatio;
     if (graphs > 0) {
         arrangeLayers(false, false);
         for (int i = 0; i < graphsList.count(); ++i) {

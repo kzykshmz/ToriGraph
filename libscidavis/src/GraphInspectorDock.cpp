@@ -1092,6 +1092,24 @@ void GraphInspectorDock::closeEvent(QCloseEvent *event)
     QDockWidget::closeEvent(event);
 }
 
+void GraphInspectorDock::showEvent(QShowEvent *event)
+{
+    QDockWidget::showEvent(event);
+    // The main window lays a dock out before it is first shown and keeps that width (about
+    // 250 px, the minimum, where typeface names and scope texts are cut off): give it the
+    // 320 px default once it is on screen.
+    if (d_default_width_given || d_collapsed_rail || isFloating() || !d_app)
+        return;
+    d_default_width_given = true;
+    QPointer<GraphInspectorDock> self(this);
+    QTimer::singleShot(0, this, [self]() {
+        if (!self || self->d_collapsed_rail || self->isFloating() || !self->d_app
+            || !self->isVisible() || self->width() >= 320)
+            return;
+        self->d_app->resizeDocks({ self.data() }, { 320 }, Qt::Horizontal);
+    });
+}
+
 void GraphInspectorDock::resizeEvent(QResizeEvent *event)
 {
     QDockWidget::resizeEvent(event);
@@ -1199,6 +1217,14 @@ void GraphInspectorDock::setUserPinned(bool pinned)
     if (d_collapsed_rail)
         applyCollapsedGeometry();
     emit userPinToggled(pinned);
+}
+
+QSize GraphInspectorDock::sizeHint() const
+{
+    QSize s = QDockWidget::sizeHint();
+    if (!d_collapsed_rail)
+        s.setWidth(qBound(320, s.width(), 440));
+    return s;
 }
 
 void GraphInspectorDock::applyCollapsedGeometry()

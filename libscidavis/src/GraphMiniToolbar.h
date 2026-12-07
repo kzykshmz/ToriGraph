@@ -14,6 +14,7 @@
 
 class QCoreApplication;
 class QHBoxLayout;
+class QVBoxLayout;
 class QTimer;
 class QToolButton;
 class Graph;
@@ -175,6 +176,10 @@ private:
 
     void applyThemeStyle();
     void clearButtons();
+    //! A bar wider than the graph window (a graph tiled beside a worksheet) is laid out in rows,
+    //! split at its separators, so that it does not spread over the neighbouring window.
+    void wrapRowsToFit();
+    int wrapWidthLimit() const;
     void rebuildCurrentButtons();
     QToolButton *addActionBtn(const QString &text, const QString &tooltip, const char *slotName,
                               bool checkable = false, bool checked = false,
@@ -215,6 +220,9 @@ private:
     static bool s_shutting_down;
 
     QHBoxLayout *d_layout;
+    //! The rows: d_layout first, then the rows wrapRowsToFit() fills.
+    QVBoxLayout *d_rows_layout = nullptr;
+    QList<QHBoxLayout *> d_extra_rows;
     QTimer *d_popup_timer;
     TargetType d_target;
     QPointer<Graph> d_graph;

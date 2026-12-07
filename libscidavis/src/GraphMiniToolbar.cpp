@@ -539,9 +539,14 @@ GraphMiniToolbar::GraphMiniToolbar(QWidget *parent)
     setObjectName(QStringLiteral("GraphMiniToolbar"));
     setToolTip(tr("Alt+F10: move the keyboard focus into this toolbar (Tab: next button, Esc: back to the graph)"));
 
-    d_layout = new QHBoxLayout(this);
-    d_layout->setContentsMargins(5, 4, 5, 4);
+    auto *rows = new QVBoxLayout(this);
+    rows->setContentsMargins(5, 4, 5, 4);
+    rows->setSpacing(3);
+    d_layout = new QHBoxLayout();
+    d_layout->setContentsMargins(0, 0, 0, 0);
     d_layout->setSpacing(3);
+    rows->addLayout(d_layout);
+    d_rows_layout = rows;
 
     d_popup_timer = new QTimer(this);
     d_popup_timer->setSingleShot(true);
@@ -727,14 +732,118 @@ void GraphMiniToolbar::clearButtons()
 {
     if (!d_layout)
         return;
-    QLayoutItem *child = nullptr;
-    while ((child = d_layout->takeAt(0)) != nullptr) {
-        if (QWidget *w = child->widget()) {
-            w->hide();
-            w->deleteLater();
+    QList<QHBoxLayout *> rows{ d_layout };
+    rows += d_extra_rows;
+    for (QHBoxLayout *row : rows) {
+        QLayoutItem *child = nullptr;
+        while ((child = row->takeAt(0)) != nullptr) {
+            if (QWidget *w = child->widget()) {
+                w->hide();
+                w->deleteLater();
+            }
+            delete child;
         }
-        delete child;
     }
+}
+
+int GraphMiniToolbar::wrapWidthLimit() const
+{
+    // The graph window, less a margin; never narrower than a usable bar.
+    int limit = 0;
+    if (d_graph) {
+        if (MultiLayer *ml = d_graph->multiLayerParent())
+            limit = ml->width() - 12;
+    }
+    return std::max(limit, 360);
+}
+
+void GraphMiniToolbar::wrapRowsToFit()
+{
+    if (!d_layout || !d_rows_layout)
+        return;
+    // Start from one row again (the graph window may have been resized since).
+    auto restore = [this](QWidget *w) {
+        if (w->property("_miniWrapHiddenSep").toBool()) {
+            w->setProperty("_miniWrapHiddenSep", false);
+            w->show();
+        }
+        d_layout->addWidget(w);
+    };
+    for (int i = d_layout->count() - 1; i >= 0; --i) {
+        if (!d_layout->itemAt(i)->widget())
+            delete d_layout->takeAt(i); // stretch of a wrapped first row
+    }
+    for (QHBoxLayout *row : d_extra_rows) {
+        while (QLayoutItem *item = row->takeAt(0)) {
+            if (QWidget *w = item->widget())
+                restore(w);
+            delete item;
+        }
+    }
+    const int margins = 10; // left + right of the outer layout
+    const int limit = wrapWidthLimit() - margins;
+    if (d_layout->sizeHint().width() <= limit)
+        return;
+
+    // The bar in groups, each opened by a separator line; the groups fill rows in order.
+    auto isSeparator = [](QWidget *w) {
+        auto *f = qobject_cast<QFrame *>(w);
+        return f && f->frameShape() == QFrame::VLine;
+    };
+    const int spacing = std::max(0, d_layout->spacing());
+    QList<QList<QWidget *>> groups;
+    QList<int> groupWidths;
+    for (int i = 0; i < d_layout->count(); ++i) {
+        QWidget *w = d_layout->itemAt(i)->widget();
+        if (!w)
+            continue;
+        if (groups.isEmpty() || isSeparator(w)) {
+            groups.append(QList<QWidget *>());
+            groupWidths.append(0);
+        }
+        groups.last().append(w);
+        if (!w->isHidden())
+            groupWidths.last() += w->sizeHint().width() + spacing;
+    }
+    QList<QList<QWidget *>> rows;
+    int rowWidth = 0;
+    for (int gi = 0; gi < groups.size(); ++gi) {
+        // A separator that would open a row is hidden, so it does not count there.
+        const int sepW = (isSeparator(groups[gi].first()) && !groups[gi].first()->isHidden())
+                ? groups[gi].first()->sizeHint().width() + spacing
+                : 0;
+        if (rows.isEmpty() || (rowWidth + groupWidths[gi] > limit && !rows.last().isEmpty())) {
+            rows.append(QList<QWidget *>());
+            rowWidth = groupWidths[gi] - (rows.size() > 1 ? sepW : 0);
+        } else {
+            rowWidth += groupWidths[gi];
+        }
+        rows.last() += groups[gi];
+    }
+    if (rows.size() <= 1)
+        return;
+
+    while (d_extra_rows.size() < rows.size() - 1) {
+        auto *row = new QHBoxLayout();
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(d_layout->spacing());
+        d_rows_layout->addLayout(row);
+        d_extra_rows.append(row);
+    }
+    for (int r = 1; r < rows.size(); ++r) {
+        QHBoxLayout *row = d_extra_rows.at(r - 1);
+        for (int k = 0; k < rows[r].size(); ++k) {
+            QWidget *w = rows[r][k];
+            d_layout->removeWidget(w);
+            row->addWidget(w);
+            if (k == 0 && isSeparator(w) && !w->isHidden()) {
+                w->setProperty("_miniWrapHiddenSep", true);
+                w->hide();
+            }
+        }
+        row->addStretch(1);
+    }
+    d_layout->addStretch(1);
 }
 
 QToolButton *GraphMiniToolbar::addActionBtn(const QString &text, const QString &tooltip,
@@ -943,6 +1052,7 @@ void GraphMiniToolbar::showNearGlobalPos(const QPoint &globalPos)
     if (!d_keyboard_mode && !(windowFlags() & Qt::WindowDoesNotAcceptFocus))
         setAcceptsFocus(false);
     applyThemeStyle();
+    wrapRowsToFit();
     adjustSize();
     QPoint pt(globalPos.x() + 10, globalPos.y() - height() - 10);
 
@@ -1150,6 +1260,11 @@ void GraphMiniToolbar::rebuildCurrentButtons()
     clearButtons();
     if (!d_graph)
         return;
+    // However the build below ends, a bar wider than the graph window goes into two rows.
+    struct WrapOnExit {
+        GraphMiniToolbar *bar;
+        ~WrapOnExit() { bar->wrapRowsToFit(); }
+    } wrapOnExit{ this };
 
     const auto pal = miniBarPalette();
 

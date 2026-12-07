@@ -138,8 +138,11 @@ void applySeriesColor(QwtPlotCurve *cv, const QColor &chosen, bool linkSym)
         sym.setPen(sp);
         if (wasHollow)
             sym.setBrush(QBrush(QColor(Qt::white)));
-        else if (sym.brush().style() != Qt::NoBrush)
-            sym.setBrush(QBrush(chosen));
+        else if (sym.brush().style() != Qt::NoBrush) {
+            QBrush sb = sym.brush();
+            sb.setColor(chosen);
+            sym.setBrush(sb);
+        }
         cv->setSymbol(sym);
         // Error bars are part of the series colour too.
         if (auto *dc = dynamic_cast<DataCurve *>(cv)) {
@@ -154,10 +157,13 @@ void applySeriesColor(QwtPlotCurve *cv, const QColor &chosen, bool linkSym)
     }
 
     if (cv->brush().style() != Qt::NoBrush) {
+        // The fill keeps its pattern (hatching) and its opacity: an opaque bar stays opaque.
+        QBrush areaBr = cv->brush();
         QColor areaCol = chosen;
-        const int curAlpha = cv->brush().color().alpha();
-        areaCol.setAlpha(curAlpha > 0 && curAlpha < 255 ? curAlpha : 65);
-        cv->setBrush(QBrush(areaCol));
+        const int curAlpha = areaBr.color().alpha();
+        areaCol.setAlpha(curAlpha > 0 ? curAlpha : 65);
+        areaBr.setColor(areaCol);
+        cv->setBrush(areaBr);
     }
 }
 
