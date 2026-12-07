@@ -3119,6 +3119,15 @@ void GraphInspectorDock::retranslateUi()
         d_lbl_leg_cols->setText(tr("Columns:"));
     if (d_lbl_leg_font_pt)
         d_lbl_leg_font_pt->setText(tr("Legend / Note Size:"));
+    if (d_lbl_leg_font_family)
+        d_lbl_leg_font_family->setText(tr("Legend / Note Typeface:"));
+    if (d_combo_leg_font_family) {
+        fillFontFamilyCombo(d_combo_leg_font_family,
+                            d_combo_leg_font_family->currentData().toString());
+        d_combo_leg_font_family->setToolTip(
+                tr("Typeface of the picked legend or text label only (the legend when nothing is "
+                   "picked). Size and bold stay; the plot frame keeps its size."));
+    }
     if (d_sec_leg_entries_lbl)
         d_sec_leg_entries_lbl->setText(tr("Curve Legend Labels"));
 
