@@ -86,6 +86,41 @@ if( TORIGRAPH_USE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER )
   endif()
 endif()
 
+# Ninja learns which headers an object depends on from cl's /showIncludes lines. On a Japanese
+# MSVC they start with "メモ: インクルード ファイル:"; sccache drops the non-ASCII bytes of that
+# text (": CN[h t@C:") and prints no include lines at all for objects that use the precompiled
+# header. Ninja then records no header dependency and does not rebuild objects after a header
+# changes: main.cpp kept an old ApplicationWindow layout and ToriGraph.exe crashed at start
+# (2026-12-07). Probe the launcher once; when it does not print the same prefix as cl, build
+# without it. Correct rebuilds matter more than the cache.
+if( MSVC AND CMAKE_GENERATOR MATCHES "Ninja" AND CMAKE_CXX_COMPILER_LAUNCHER )
+  set( _tg_probe_dir "${CMAKE_BINARY_DIR}/CMakeFiles/ToriGraphShowIncludesProbe" )
+  file( MAKE_DIRECTORY "${_tg_probe_dir}" )
+  file( WRITE "${_tg_probe_dir}/tg_probe_header.h" "#define TG_PROBE_VALUE 1\n" )
+  file( WRITE "${_tg_probe_dir}/tg_probe.cpp"
+        "#include \"tg_probe_header.h\"\nint tg_probe_value = TG_PROBE_VALUE;\n" )
+  execute_process(
+    COMMAND ${CMAKE_CXX_COMPILER_LAUNCHER} "${CMAKE_CXX_COMPILER}" /nologo /showIncludes /c
+            tg_probe.cpp /Fotg_probe.obj
+    WORKING_DIRECTORY "${_tg_probe_dir}"
+    OUTPUT_VARIABLE _tg_probe_out
+    ERROR_VARIABLE _tg_probe_err
+    RESULT_VARIABLE _tg_probe_result
+    ENCODING NONE )
+  # "<prefix>:  D:\...\tg_probe_header.h": everything up to the colon before the drive letter.
+  string( REGEX MATCH "([^\r\n]*:)[ ]+[A-Za-z]:[\\/][^\r\n]*tg_probe_header\\.h"
+          _tg_probe_line "${_tg_probe_out}${_tg_probe_err}" )
+  set( _tg_launcher_prefix "${CMAKE_MATCH_1}" )
+  string( STRIP "${CMAKE_CL_SHOWINCLUDES_PREFIX}" _tg_cl_prefix )
+  if( NOT _tg_probe_result EQUAL 0 OR NOT _tg_launcher_prefix STREQUAL _tg_cl_prefix )
+    message( STATUS "Compiler launcher ${CMAKE_CXX_COMPILER_LAUNCHER} changes cl's /showIncludes "
+                    "output ('${_tg_launcher_prefix}' instead of '${_tg_cl_prefix}'): building "
+                    "without it so that header changes rebuild the objects that use them" )
+    set( CMAKE_C_COMPILER_LAUNCHER "" )
+    set( CMAKE_CXX_COMPILER_LAUNCHER "" )
+  endif()
+endif()
+
 get_property( MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG )
 
 set( CMAKE_MODULE_PATH ${CMAKE_SOURCE_DIR}/cmake ${CMAKE_MODULE_PATH} )
