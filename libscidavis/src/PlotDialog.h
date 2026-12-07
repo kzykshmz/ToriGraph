@@ -51,6 +51,7 @@ class QGroupBox;
 class QDoubleSpinBox;
 class QRadioButton;
 class QTreeWidget;
+class QUndoCommand;
 
 class LayerItem;
 class CurveTreeItem;
@@ -73,6 +74,12 @@ public:
                    const QFont &legendfont);
     void insertColumnsList(const QStringList &names) { columnNames = names; };
     void setMultiLayer(MultiLayer *ml);
+    //! Reads the Fonts page from the graph (its active layer); setMultiLayer() calls it.
+    void loadFontsFromGraph();
+    //! Selects error bars in the tree and shows the Error Bars page. \a curveIndex is the index
+    //! (in the current layer) of an error bar curve, or of a data curve with error bars (its
+    //! first error bars are selected). Returns false if there are no such error bars.
+    bool selectErrorBars(int curveIndex);
     //! Opens large enough for the tree item names and the tab pages (within the screen).
     void setVisible(bool visible) override;
 
@@ -84,6 +91,8 @@ public slots:
     void done(int r) override;
 
 private slots:
+    //! Applies the pending edits of the current page (the dialog shows each edit at once).
+    void applyLiveEdits();
     void showStatistics();
     void customVectorsPage(bool angleMag);
     void updateEndPointColumns(const QString &text);
@@ -190,13 +199,34 @@ private:
     void initPrintPage();
     void contextMenuEvent(QContextMenuEvent *e);
     void connectTabDirtySignals(QWidget *tabPage);
-    void markTabDirty(QWidget *tabPage);
+    //! \a live: apply the edit shortly (text fields apply when editing finishes).
+    void markTabDirty(QWidget *tabPage, bool live = true);
+    //! Remembers the state Cancel returns to (on opening and on Apply).
+    void takeBaseline();
+    //! Cancel: puts the graph back as it was at the baseline (undoing this dialog's steps).
+    void revertToBaseline();
+    //! The line, symbol edge / fill and error bar colours of a curve change together.
+    void linkSeriesColor(const QColor &c, ColorButton *source);
+    void applyFontRows(int sized, int faced);
     bool commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitAccept);
     void moveSelectedCurveBy(int delta);
     void shiftCurveBy(int delta) { moveSelectedCurveBy(delta); }
     void updateCurveMoveButtons();
 
     QFont titleFont, legendFont, axesFont, numbersFont;
+    enum FontRow { FontRowTitle = 1, FontRowAxisTitles = 2, FontRowNumbers = 4, FontRowLegend = 8 };
+    //! Rows of the Fonts page whose pt box changed / whose font was chosen in the font dialog.
+    int d_fontRowsSized = 0, d_fontRowsFaced = 0;
+
+    QTimer *d_liveApplyTimer = nullptr;
+    int d_baselineIndex = -1;
+    const QUndoCommand *d_baselineTop = nullptr;
+    QString d_baselineSnapshot;
+    bool d_reverting = false;
+    QCheckBox *boxLinkLineColor = nullptr, *boxLinkSymbolColor = nullptr;
+    bool d_linkingColors = false;
+    //! Colour the error bars of the current curve take at the next commit (linked colours).
+    QColor d_linkedErrorColor;
     QDoubleSpinBox *boxTitleFontSize = nullptr, *boxAxesLabelFontSize = nullptr,
                    *boxAxesNumberFontSize = nullptr, *boxLegendFontSize = nullptr;
 

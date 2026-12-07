@@ -356,6 +356,8 @@ protected:
                                   const QString &text, bool isEnd, double *out) const;
     void commitGridState();
     bool commitAxisRow(int row);
+    //! Writes the staged tick-number and axis-title fonts of \a row (see updatePlot()).
+    bool commitAxisRowFonts(int row);
     void commitFrameState();
     bool commitBreakRow(int row);
     void ensureAxisRowStaged(int row);

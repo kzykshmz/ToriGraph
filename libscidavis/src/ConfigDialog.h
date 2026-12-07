@@ -118,6 +118,8 @@ private slots:
 
 private:
     bool applySettings();
+    //! The four default graph font buttons show what they hold (typeface and pt).
+    void updatePlotFontButtons();
     int d_pendingLanguageIdx = -1;
     void initPlotsPage();
     void initAppPage();

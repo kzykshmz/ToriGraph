@@ -3419,14 +3419,19 @@ void ApplicationWindow::showPlotDialog(int curveKey)
         PlotDialog *pd = new PlotDialog(d_extended_plot_dialog, this);
         pd->setAttribute(Qt::WA_DeleteOnClose);
         pd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
+        // setMultiLayer() also fills the Fonts page from this graph (not the defaults).
         pd->setMultiLayer(ml);
         pd->insertColumnsList(columnsList());
         if (curveKey >= 0) {
             Graph *g = ml->activeGraph();
-            if (g)
-                pd->selectCurve(g->curveIndex(curveKey));
+            if (g) {
+                const int idx = g->curveIndex(curveKey);
+                // Error bars open on their own page (double-click on error bars).
+                if (idx < 0 || !dynamic_cast<QwtErrorPlotCurve *>(g->plotItem(idx))
+                    || !pd->selectErrorBars(idx))
+                    pd->selectCurve(idx);
+            }
         }
-        pd->initFonts(plotTitleFont, plotAxesFont, plotNumbersFont, plotLegendFont);
         pd->showAll(d_extended_plot_dialog);
         pd->show();
     }

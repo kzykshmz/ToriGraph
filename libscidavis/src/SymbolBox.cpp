@@ -29,6 +29,7 @@
 #include "SymbolBox.h"
 #include <algorithm>
 
+#include <QListView>
 #include <qpixmap.h>
 #include <qpainter.h>
 
@@ -139,6 +140,19 @@ void SymbolBox::init()
     this->addItem(icon, tr("Hexagon"));
 
     p.end();
+
+    // Qwt draws Triangle and UTriangle alike (an upward triangle): the list shows one of them.
+    // UTriangle stays in the list (curves may use it) and shows up when it is the current one.
+    updateDuplicateRows();
+}
+
+void SymbolBox::updateDuplicateRows()
+{
+    auto *lv = qobject_cast<QListView *>(view());
+    if (!lv)
+        return;
+    const int row = symbolIndex(QwtSymbol::UTriangle);
+    lv->setRowHidden(row, currentIndex() != row);
 }
 
 void SymbolBox::setStyle(const QwtSymbol::Style &style)
@@ -148,12 +162,13 @@ void SymbolBox::setStyle(const QwtSymbol::Style &style)
         this->setCurrentIndex(0);
     else
         this->setCurrentIndex(ite - symbols);
+    updateDuplicateRows();
 }
 
 QwtSymbol::Style SymbolBox::selectedSymbol() const
 {
-    size_t i = this->currentIndex();
-    if (i < sizeof(symbols))
+    const int i = this->currentIndex();
+    if (i >= 0 && i < int(symbolsSize))
         return symbols[this->currentIndex()];
     else
         return QwtSymbol::NoSymbol;
@@ -170,7 +185,7 @@ int SymbolBox::symbolIndex(const QwtSymbol::Style &style)
 
 QwtSymbol::Style SymbolBox::style(int index)
 {
-    if (index < (int)sizeof(symbols))
+    if (index >= 0 && index < int(symbolsSize))
         return symbols[index];
     else
         return QwtSymbol::NoSymbol;

@@ -413,6 +413,10 @@ void ConfigDialog::initPlotsPage()
     fontsLayout->addWidget(buttonAxesFont);
     buttonNumbersFont = new QPushButton();
     fontsLayout->addWidget(buttonNumbersFont);
+    buttonTitleFont->setObjectName(QStringLiteral("ConfigDefaultTitleFont"));
+    buttonLegendFont->setObjectName(QStringLiteral("ConfigDefaultLegendFont"));
+    buttonAxesFont->setObjectName(QStringLiteral("ConfigDefaultAxisTitleFont"));
+    buttonNumbersFont->setObjectName(QStringLiteral("ConfigDefaultTickNumberFont"));
     fontsLayout->addStretch();
 
     plotsTabWidget->addTab(plotFonts, QString());
@@ -971,10 +975,7 @@ void ConfigDialog::languageChange()
     buttonApply->setText(tr("&Apply"));
     buttonTextFont->setText(tr("&Text Font"));
     buttonHeaderFont->setText(tr("&Labels Font"));
-    buttonAxesFont->setText(tr("A&xes Labels"));
-    buttonNumbersFont->setText(tr("Axes &Numbers"));
-    buttonLegendFont->setText(tr("&Legend"));
-    buttonTitleFont->setText(tr("T&itle"));
+    updatePlotFontButtons();
 
     // application page
     appTabWidget->setTabText(appTabWidget->indexOf(application), tr("Application"));
@@ -1437,6 +1438,28 @@ void ConfigDialog::pickHeaderFont()
     }
 }
 
+void ConfigDialog::updatePlotFontButtons()
+{
+    auto caption = [](const QString &what, const QFont &f) {
+        const double pt = PlotStyleLimits::effectiveFontPointSizeF(f, 12.0);
+        QString style;
+        if (f.bold())
+            style += QStringLiteral(", ") + tr("Bold");
+        if (f.italic())
+            style += QStringLiteral(", ") + tr("Italic");
+        return QStringLiteral("%1: %2 %3 pt%4")
+                .arg(what, f.family(), QLocale().toString(pt, 'g', 4), style);
+    };
+    // The same words as the inspector and the plot dialog: axis titles, tick numbers,
+    // legends and notes, graph title.
+    buttonAxesFont->setText(caption(tr("A&xis titles"), axesFont));
+    buttonNumbersFont->setText(caption(tr("Tick &numbers"), numbersFont));
+    buttonLegendFont->setText(caption(tr("&Legends and notes"), legendFont));
+    buttonTitleFont->setText(caption(tr("Graph t&itle"), titleFont));
+    for (QPushButton *b : { buttonAxesFont, buttonNumbersFont, buttonLegendFont, buttonTitleFont })
+        b->setToolTip(tr("Default font of new graphs. Click to change the typeface and size."));
+}
+
 void ConfigDialog::pickLegendFont()
 {
     bool ok;
@@ -1445,6 +1468,7 @@ void ConfigDialog::pickLegendFont()
         if (font.family().trimmed().isEmpty())
             font.setFamily(QStringLiteral("Arial"));
         legendFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(legendFont, font);
+        updatePlotFontButtons();
     } else {
         return;
     }
@@ -1458,6 +1482,7 @@ void ConfigDialog::pickAxesFont()
         if (font.family().trimmed().isEmpty())
             font.setFamily(QStringLiteral("Arial"));
         axesFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(axesFont, font);
+        updatePlotFontButtons();
     } else {
         return;
     }
@@ -1471,6 +1496,7 @@ void ConfigDialog::pickNumbersFont()
         if (font.family().trimmed().isEmpty())
             font.setFamily(QStringLiteral("Arial"));
         numbersFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(numbersFont, font);
+        updatePlotFontButtons();
     } else {
         return;
     }
@@ -1484,6 +1510,7 @@ void ConfigDialog::pickTitleFont()
         if (font.family().trimmed().isEmpty())
             font.setFamily(QStringLiteral("Arial"));
         titleFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(titleFont, font);
+        updatePlotFontButtons();
     } else
         return;
 }
