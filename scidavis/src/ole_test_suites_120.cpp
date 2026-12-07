@@ -109,13 +109,19 @@ bool setClipboardText120(const QString &text)
 }
 
 //! Runs a copy action and returns the clipboard text (retried like setClipboardText120).
+//! \a repeatAction false is for actions that change the worksheet (Ctrl+X): sending them again
+//! would cut the already emptied cells, so the clipboard is only read again, not the action sent.
 template<typename F>
-QString copyToText120(F copyAction)
+QString copyToText120(F copyAction, bool repeatAction = true)
 {
     const QString sentinel = QStringLiteral("__sentinel120__");
+    setClipboardText120(sentinel);
+    copyAction();
     for (int attempt = 0; attempt < 20; ++attempt) {
-        setClipboardText120(sentinel);
-        copyAction();
+        if (attempt > 0 && repeatAction) {
+            setClipboardText120(sentinel);
+            copyAction();
+        }
         QCoreApplication::processEvents();
         const QString text = QApplication::clipboard()->text();
         if (!text.isEmpty() && text != sentinel)
@@ -382,7 +388,7 @@ int runSuite120WorksheetClipboardAndKeys(ApplicationWindow * /*mw*/)
             // Ctrl+X copies and clears; one Undo restores
             t->deselectAll();
             t->setCellsSelected(0, 0, 1, 0, true);
-            const QString cut = copyToText120([view]() { sendCtrlKey120(view, Qt::Key_X); });
+            const QString cut = copyToText120([view]() { sendCtrlKey120(view, Qt::Key_X); }, false);
             CHECK120(cut == QStringLiteral("1\n2") && t->column(0)->isInvalid(0)
                              && t->column(0)->isInvalid(1),
                      "120e: Ctrl+X: '" << cut.toStdString() << "'\n" << dumpTable120(t).toStdString());

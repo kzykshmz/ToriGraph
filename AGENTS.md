@@ -31,6 +31,10 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 asan -Suite 78
 # 5. Python SDK 並列テスト（pytest-xdist + Hypothesis + 視覚回帰テスト）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 py-test
 
+# 5b. 実アプリ（ToriGraph.exe）の起動煙テスト（約10秒。gate / gate-parallel にも組み込み済み）
+#     scidavis_ole_test.exe は本体の起動処理を通らないので、起動時の落下はこれでしか見つからない
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 smoke
+
 # 6. バージョン整合・日本語用語集・静的衛生検査 (check_static_hygiene.py)・Ruff リンター一括チェック
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 lint
 
