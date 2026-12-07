@@ -297,7 +297,7 @@
 &Japanese	日本語 (&Japanese)
 &Kaplan-Meier Survival Analysis...	Kaplan-Meier生存時間解析(&K)...
 &Keep Aspect Ratio on Resize	リサイズ時に縦横比を固定(&K)
-&Keep aspect ratio	縦横比を維持(&K)
+&Keep aspect ratio	縦横比を固定(&K)
 &LOWESS Smooth...	LOWESS局所回帰平滑化(&L)...
 &Label	ラベル(&L)
 &Labels Font	ラベルフォント(&L)
@@ -1643,7 +1643,7 @@ Custom Expression	カスタム数式
 Custom Expression:	カスタム数式:
 Custom Formula	カスタム数式
 Custom Formula...	カスタム変換式...
-Custom Graph Aspect Ratio	カスタム縦横比の設定
+Custom Graph Aspect Ratio	描画枠の縦横比を指定
 Custom Output >>	詳細出力設定 >>
 Custom Palette Name	カスタムパレット名
 Custom Palette Name:	カスタムパレット名:
@@ -2177,11 +2177,11 @@ First-Order Linear Rational Function	1次有理関数
 Fit	フィット実行
 Fit &Boltzmann (Sigmoidal)	ボルツマン (シグモイド) フィット(&B)
 Fit &Gaussian	ガウスフィット(&G)
-Fit &Layers to Page	レイヤーをページに合わせる(&L)
+Fit &Layers to Page	描画枠をページいっぱいに広げる(&L)
 Fit &Linear	線形フィット(&L)
 Fit &Multi-Peak	マルチピークフィット(&M)
 Fit &Multi-peak	マルチピークフィット(&M)
-Fit &Page to Layers	ページをレイヤーに合わせる(&P)
+Fit &Page to Layers	ページの大きさを図に合わせる(&P)
 Fit &Polynomial ...	多項式フィット(&P)...
 Fit &Wizard...	フィットウィザード(&W)...
 Fit >>	フィット設定 >>
@@ -2193,7 +2193,7 @@ Fit Exponential Decay	指数減衰フィット
 Fit Exponential Gro&wth ...	指数成長フィット(&W)...
 Fit Exponential Growth	指数成長フィット
 Fit Gaussian	ガウスフィット
-Fit Layers to Page	レイヤーをページに合わせる
+Fit Layers to Page	描画枠をページいっぱいに広げる
 Fit Linear	線形フィット
 Fit Lorent&zian	ローレンツフィット(&Z)
 Fit Lorentzian	ローレンツフィット
@@ -2201,7 +2201,7 @@ Fit Model	フィットモデル
 Fit Multi-Peak	マルチピークフィット
 Fit Multi-peak	マルチピークフィット
 Fit Page	ページ枠合わせ
-Fit Page to Layers	ページをレイヤーに合わせる
+Fit Page to Layers	ページの大きさを図に合わせる
 Fit Peaks (Pro) - Deconvolution & Nonlinear Fit	ピークフィット (Pro) - 波形分離・非線形最小二乗フィット
 Fit Piecewise	区分線形フィットを実行
 Fit Polynomial	多項式フィット
@@ -2348,8 +2348,8 @@ Gradient Generator	グラデーション生成
 Gram-Charlier Edgeworth Series Peak	Gram-Charlier (Edgeworth) 級数ピーク
 Graph	グラフ
 Graph %1 / %2, layer %3 / %4	グラフ %1 / %2, レイヤー %3 / %4
-Graph &Aspect Ratio	グラフ縦横比(&A)
-Graph Aspect Ratio	グラフ縦横比
+Graph &Aspect Ratio	描画枠の縦横比(&A)
+Graph Aspect Ratio	描画枠の縦横比
 Graph Digitizer	グラフ画像デジタイザ
 Graph Image Digitizer	グラフ画像デジタイザ
 Graph Inspector	グラフインスペクタ
@@ -2676,12 +2676,12 @@ Kaplan-Meier Survival Analysis & Log-Rank Test	カプラン・マイヤー生存
 Kaplan-Meier Survival Analysis...	Kaplan-Meier生存時間解析...
 Kaplan-Meier Survival Curve	カプラン・マイヤー生存曲線
 Kaplan-Meier Survival Curve & Log-Rank Test	Kaplan-Meier 生存曲線とログランク検定
-Keep Aspect Ratio	縦横比を維持
-Keep Aspect Ratio on Resize	リサイズ時に縦横比を維持
+Keep Aspect Ratio	縦横比を固定
+Keep Aspect Ratio on Resize	リサイズ時に縦横比を固定
 Keep Fitted Curve on Graph	フィット曲線をグラフに保持
-Keep aspect ratio	縦横比を維持
-Keep plot &aspect ratio	プロットの縦横比を維持(&A)
-Keep plot aspect ratio	プロットの縦横比を維持
+Keep aspect ratio	縦横比を固定
+Keep plot &aspect ratio	描画枠の縦横比を固定(&A)
+Keep plot aspect ratio	描画枠の縦横比を固定
 Kernel Radius (pixels):	カーネル半径 (ピクセル):
 Kolmogorov-Smirnov	コルモゴロフ・スミルノフ検定 (KS)
 Kolmogorov-Smirnov (Lilliefors) D	Kolmogorov-Smirnov (Lilliefors補正) 検定統計量 D
@@ -5865,7 +5865,7 @@ Vector Field (XYXY)	ベクトル場 (XYXY)
 Waterfall / Y-Stack	ウォーターフォール / Y積上げ
 Weibull, Kaplan-Meier, ROC, PCA, Correlation & Clustering	ワイブル・Kaplan-Meier・ROC・PCA・相関行列・クラスタリング
 York, Global, Piecewise, Robust, Logistic, 3D Surface & Model Compare	York・グローバル・区分線形・ロバスト・ロジスティック・3D曲面・モデル比較
-Lock Aspect	縦横比固定
+Lock Aspect	縦横比を固定
 Show or Hide Inspector & Results Log Panels	インスペクタ・結果ログパネルの表示/非表示
 Show or Hide Explorer, Inspector & Results Log Panels	エクスプローラー・インスペクタ・結果ログパネルの表示/非表示
 Vertical Cursor, Quick Peaks, Delta Cursor, 2D Profile, Differentiate & Clear	垂直カーソル・クイックピーク・差分カーソル・2D断面・微分・クリア
@@ -6018,15 +6018,15 @@ Aspect Ratio & Resizing	縦横比・リサイズ設定
 4:3 Landscape	4:3 横長
 16:9 Wide	16:9 ワイド
 3:4 Portrait	3:4 縦長
-Free Resize (Unlock Aspect Ratio)	自由リサイズ (縦横比固定を解除)
+Free Resize (Unlock Aspect Ratio)	自由 (縦横比を固定しない)
 Apply Aspect Ratio Preset	縦横比プリセットを適用
-Toggle Aspect Ratio Lock	縦横比固定の切替
-Lock / Unlock Aspect Ratio (Free Resize)	縦横比の固定 / 自由リサイズを切替
+Toggle Aspect Ratio Lock	縦横比の固定を切り替え
+Lock / Unlock Aspect Ratio (Free Resize)	縦横比の固定 / 自由を切り替え
 Aspect Ratio 1:1	縦横比 1:1
 Aspect Ratio 4:3	縦横比 4:3
 Aspect Ratio 16:9	縦横比 16:9
 Aspect Ratio 3:4	縦横比 3:4
-Free Resize	自由リサイズ
+Free Resize	自由 (縦横比を固定しない)
 Number of minor ticks between major ticks. On a log axis only 0, 2, 4 or 8 are meaningful (8 = 2, 3, ..., 9).	主目盛り間の副目盛り数です。対数軸では 0, 2, 4, 8 のみ有効です (8 = 2, 3, ..., 9)。
 Use the column to the right of the Y column as ± error bars (click again to remove)	Y列の右隣の列を ± エラーバーとして使用します (再クリックで解除)
 Add the standard deviation of all Y values as the same ± error bar on every point (click again to remove)	全Y値の標準偏差を各点の ± エラーバーとして付与します (再クリックで解除)
@@ -6761,7 +6761,7 @@ Four graphs in a 2x2 grid	2×2 の 4 分割グラフ
 Fraction (mm/mm)	無次元 (mm/mm)
 Fracture Toughness J-R Resistance Curve (ASTM E1820 with Blunting Lines)	構造用鋼の破壊靭性 J-R 抵抗曲線 (ASTM E1820 鈍化線・0.2 mm オフセット線付)
 Frame & Ticks:	枠と目盛り:
-Free	自由変形
+Free	自由
 From Current Graph	現在のグラフから作成
 From Peak-Fit Results (Center of Peak N)	ピーク分離の結果から (ピーク N の中心)
 Getting Started	入門・基本操作
@@ -7470,9 +7470,9 @@ Widescreen 16:9 (33.9 x 19.1 cm)	ワイド画面 16:9 (33.9 × 19.1 cm)
 Write graphs into a PowerPoint file (.pptx) as editable objects. Double-click a graph on the slide to edit it in ToriGraph.	グラフを PowerPoint のファイル (.pptx) に、編集できるオブジェクトとして書き出します。スライド上のグラフをダブルクリックすると ToriGraph で編集できます。
 Axis	軸	GraphInspectorDock
 Free	自由	GraphInspectorDock
-Free	フリー	ModernRibbonBar
+Free	自由	ModernRibbonBar
 Slide (18pt)	スライド (18pt)
-Unlock Aspect Ratio (Free Resize)	縦横比の固定を解除 (自由サイズ変更)
+Unlock Aspect Ratio (Free Resize)	縦横比の固定を解除 (自由)
 Open the Add Error Bars dialog to select an error column or percentage	エラーバーの追加ダイアログを開き、誤差列や割合を指定します
 Scientific data files	科学データファイル
 Comma / Tab Separated Values	CSV / TSV ファイル
@@ -7766,3 +7766,66 @@ Tick &numbers	目盛り数字(&N)
 &Legends and notes	凡例・注記(&L)
 Graph t&itle	グラフタイトル(&I)
 Default font of new graphs. Click to change the typeface and size.	新しいグラフの既定のフォントです。クリックすると書体と大きさを変えられます。
+# --- 2026-12-07 グラフ操作改善 (D) ---
+View at 100%	100 % で表示
+Line &Width	線幅(&W)
+Dash-Dot-Dot Line	二点鎖線
+No Line	線なし
+Line St&yle	線種(&Y)
+Change Line Style	線種を変更
+Plus Sign	十字 (+)
+No Marker Symbol	記号なし
+&Marker Symbol	記号(&M)
+Change Symbol	記号を変更
+Edit Legend &Row	凡例の行を選んで編集(&R)
+Plot Frame Size (at 100%)	描画枠の大きさ (100 % 表示)
+Frame W:	描画枠 幅:
+Frame H:	描画枠 高さ:
+Size of the plot frame (the box enclosed by the axes) at 100% zoom. It is kept when the page size, axis range or layout changes.	描画枠 (軸で囲まれた四角) の 100 % 表示での大きさです。ページの大きさ、軸の範囲、配置を変えても保たれます。
+The page is too small for this frame; it is drawn smaller until the page is enlarged.	ページがこの描画枠より小さいため、ページを広げるまでは小さく描いています。
+Set Plot Frame Size	描画枠の大きさを設定
+Plot &Frame Size (at 100% zoom)	描画枠の大きさ (100 % 表示)(&F)
+Size of the plot frame (the box enclosed by the axes), not of the whole layer with its axis labels.	描画枠 (軸で囲まれた四角) の大きさです。軸の文字を含むレイヤー全体の大きさではありません。
+Plot frame width	描画枠の幅
+Plot frame height	描画枠の高さ
+Units (all lengths in this dialog)	単位 (このダイアログの長さすべて)
+Layer W:	レイヤー全体 幅:
+Layer H:	レイヤー全体 高さ:
+100% (Ctrl+0)	100 % (Ctrl+0)
+%1% (auto)	%1% (自動)
+Ctrl+0: 100%   Ctrl+Wheel: zoom in steps	Ctrl+0: 100 %   Ctrl+ホイール: 決まった倍率で拡大・縮小
+Color Scheme	配色
+Apply a color scheme to all curves of the active graph	アクティブなグラフのすべての曲線に配色を適用
+The aspect ratio lock was released because a side handle changed only one side. Drag a corner handle to resize while keeping the aspect ratio.	辺のつまみで片側だけ変えたため、縦横比の固定を外しました。縦横比を保ったまま大きさを変えるときは角のつまみを使ってください。
+View %1% (auto)	表示 %1% (自動)
+View %1%	表示 %1%
+Tick numbers of the %1 look crowded at this frame size. The ticks were left as they are; reduce them in the axis settings if needed.	この描画枠の大きさでは %1 の目盛り数字が混み合って見えます。目盛りは変えていません。必要なら軸の設定で減らしてください。
+, 	、
+graph title	グラフタイトル
+legend	凡例
+annotation	注記
+The preset changed the number of ticks on the %1 to fit the frame. Change it back in the axis settings if needed.	プリセットが描画枠に合わせて %1 の目盛りの数を変えました。必要なら軸の設定で戻してください。
+The preset tilted the tick numbers on the %1 so that the category names do not overlap.	カテゴリ名が重ならないよう、プリセットが %1 の目盛り数字を傾けました。
+The preset removed bold from the %1.	プリセットが %1 の太字を外しました。
+The preset set the text color of the legend and annotations to black.	プリセットが凡例と注記の文字色を黒にしました。
+page size	ページの大きさ
+bold	太字
+bold removed	太字を外す
+tick numbers	目盛り数字
+text color to black	文字色を黒に
+size	大きさ
+curve line width	曲線の線幅
+Graph Title:	グラフタイトル:
+Annotations:	注記:
+Same as the axis title: %1 pt%2	軸タイトルと同じ: %1 pt%2
+, bold	、太字
+, not bold	、太字なし
+Notes up to 12 pt use the legend size (%1 pt%2) and black text; larger notes keep their size.	12 pt 以下の注記は凡例と同じ大きさ (%1 pt%2) の黒い文字になります。それより大きい注記は大きさを保ちます。
+Applying this preset changes nothing on the active graph.	このプリセットを適用しても、アクティブなグラフは変わりません。
+Applying this preset changes: %1	このプリセットを適用すると変わる要素: %1
+Plot frame %1 x %2 mm	描画枠 %1 × %2 mm
+%1 pt (extra thin)	%1 pt (極細)
+%1 pt (thin)	%1 pt (細)
+%1 pt (medium)	%1 pt (中)
+%1 pt (standard)	%1 pt (標準)
+%1 pt (thick)	%1 pt (太)

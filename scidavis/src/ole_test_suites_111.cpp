@@ -218,9 +218,12 @@ int runSuite111DualYHeadroomAndRemovedColumnUndo(ApplicationWindow *mw)
         CHECK_COND(applyLab("One111"), "111a: preset on One111");
         const AxisRange one1 = axisRange("One111", "y");
         std::cout << "[INFO] 111a: single axis " << rs(one0) << " -> " << rs(one1) << "\n";
-        CHECK_COND(std::fabs(one1.lo - 200.0) < 1e-9 && std::fabs(one1.hi - 700.0) < 1e-9,
-                   "111a: one curve: expected 200..700 (no headroom), got " << rs(one0) << " -> "
-                                                                             << rs(one1));
+        // 改善候補 13: 正方形枠(70%) は目盛りの数を減らさなくなったので、軸範囲も粗くならない
+        // （以前は 250..650 が 200..700 になっていた）。凡例の余白も足さない。
+        CHECK_COND(std::fabs(one1.lo - one0.lo) < 1e-9 && std::fabs(one1.hi - one0.hi) < 1e-9,
+                   "111a: one curve: expected the range unchanged (no headroom), got " << rs(one0)
+                                                                                      << " -> "
+                                                                                      << rs(one1));
 
         r = rpc(QString::fromLatin1("plot.xy"),
                 QJsonObject{ { "table", "S111" }, { "x_col", "t" }, { "y_cols", QJsonArray{ "a", "c" } },
@@ -231,9 +234,10 @@ int runSuite111DualYHeadroomAndRemovedColumnUndo(ApplicationWindow *mw)
         const AxisRange two1 = axisRange("TwoL111", "y");
         std::cout << "[INFO] 111a: two curves on the left axis " << rs(two0) << " -> " << rs(two1)
                   << "\n";
-        CHECK_COND(std::fabs(two1.lo - 0.0) < 1e-9 && std::fabs(two1.hi - 800.0) < 1e-9,
-                   "111a: two curves on one axis: headroom changed, expected 0..800, got "
-                           << rs(two1));
+        // 改善候補 13: 目盛りの数を変えないので、1 軸に 2 本でも範囲はそのまま（以前は 0..800）。
+        CHECK_COND(std::fabs(two1.lo - two0.lo) < 1e-9 && std::fabs(two1.hi - two0.hi) < 1e-9,
+                   "111a: two curves on one axis: headroom changed, got " << rs(two0) << " -> "
+                                                                         << rs(two1));
 
         // dual Y: left 300..600, right 0.5e-11..2e-11
         r = rpc(QString::fromLatin1("plot.double_y"),

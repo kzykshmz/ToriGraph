@@ -240,6 +240,8 @@ private:
     void detachAndDelete();
     bool isLegendOnlySelection() const;
     Graph *owningGraph() const;
+    //! Frame size text (mm at 100% zoom) shown next to the handles while resizing a layer.
+    QString resizeFrameSizeText(const QRect &drawnRect) const;
     class MultiLayer *owningMultiLayer() const;
 
 private slots:

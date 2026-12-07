@@ -159,6 +159,9 @@ public:
     bool applyPendingNewGraphStylePreset();
     //! Warnings from the last preset application (e.g. axis titles wider than the axis).
     QStringList lastStylePresetWarnings() const { return d_last_preset_warnings; }
+    //! What the last "Square Frame (70%)" left for the user to decide (crowded tick numbers),
+    //! or empty.
+    QString lastLayoutNotice() const { return d_last_layout_notice; }
 
     void applyStylePreset(StylePreset preset);
     void applyStylePresetSpec(const GraphStylePresetSpec &spec);
@@ -398,6 +401,50 @@ public slots:
 
     QSize layerCanvasSize() { return QSize(l_canvas_width, l_canvas_height); };
     void setLayerCanvasSize(int w, int h);
+
+    //! \name Plot frame size (グラフ操作改善 2)
+    //! The size of the plot frame (the area enclosed by the axes) is an attribute of the figure,
+    //! in mm at 100 % view zoom (96 screen px per inch). Once it is fixed, every relayout keeps
+    //! it: arrangeLayers(), page size changes, aspect ratio changes, window resizes, axis range
+    //! changes, a right Y axis, a linked top X axis and panel labels. Only a page too small for
+    //! it shows it smaller for the time being (the size is kept and comes back on a larger
+    //! page). Not fixed (old files of pixel pages, scripts) = the frame fills the page as before.
+    //@{
+    static double screenPxPerMm() { return 96.0 / 25.4; }
+    bool hasFixedFrameSize() const { return d_frame_mm.isValid(); }
+    //! The fixed frame size, or (when not fixed) the frame of the first panel now, in mm at
+    //! 100 %.
+    QSizeF frameSizeMm() const;
+    //! The frame of the first panel as it is drawn now, in mm at 100 % (empty without panels).
+    QSizeF measuredFrameSizeMm() const;
+    //! Fixes the frame size to \a mm (each panel of a grid) and lays the panels out again.
+    //! The aspect ratio follows the size; the lock state stays.
+    void setFrameSizeMm(const QSizeF &mm);
+    void clearFrameSizeMm() { d_frame_mm = QSizeF(); }
+    //! Fixes the frame size to the frame drawn now (nothing when it is fixed already).
+    void adoptCurrentFrameSize();
+    //! Fixes the frame size to \a w x \a h canvas px at the current zoom (a mouse resize).
+    void recordFrameSizeFromCanvasPx(int w, int h);
+    //! Size (mm) of the area an image export cuts out, computed like the export itself.
+    QSizeF exportSourceSizeMm();
+    //! Elements of this graph a style preset would change (page, fonts of axis titles, tick
+    //! numbers, legend, annotations and the graph title, bold, text color, curve width), as
+    //! short readable phrases for the preset editor (改善候補 25).
+    QStringList stylePresetChangedElements(const GraphStylePresetSpec &spec);
+    //! True when the last layout had to show the frame smaller than its size (page too small).
+    bool frameSizeClampedByPage() const { return d_frame_clamped; }
+    //! "Fit plot frames to page": the frames take all the room of the page, and that becomes
+    //! the fixed size.
+    void fillPageWithFrames();
+    //! Relayout after something changed the room around the frame (an axis added or removed,
+    //! panel labels): a fixed size is laid out again; otherwise the frame stays where it is.
+    void relayoutKeepingFrames(const QVector<Graph *> &layers);
+    //@}
+    //! Ctrl+wheel zoom steps: the next step above (\a up) or below \a current.
+    static double nextPageZoomStep(double current, bool up);
+    //! Zoom that the window set by itself to fit a small page (not asked for by the user);
+    //! the status pill says so.
+    bool pageZoomIsAutomatic() const { return !d_user_zoomed && qAbs(d_page_zoom - 1.0) > 1e-4; }
     //! The frame of layer \a g (its plot area, enclosed by the axes) in page coordinates.
     static QRect layerFrameRect(Graph *g);
     //! Moves and resizes layer \a g so that its frame becomes \a frame; the tick labels and
@@ -484,6 +531,10 @@ private:
     //! setPageZoom(): layer canvas size at 100 % and the size the last zoom set.
     QSizeF d_zoom_base_lcanvas;
     QSize d_zoom_applied_lcanvas;
+    //! Fixed plot frame size in mm at 100 % (empty = not fixed); see frameSizeMm().
+    QSizeF d_frame_mm;
+    bool d_frame_clamped = false;
+    bool d_in_snapshot_restore = false;
     bool addTextOn;
     bool d_scale_on_print, d_print_cropmarks;
     bool d_keep_aspect_ratio;
@@ -511,6 +562,7 @@ private:
     QColor d_page_bg_color = QColor(Qt::white);
     QString d_applied_style_preset_id;
     QStringList d_last_preset_warnings;
+    QString d_last_layout_notice;
     QString pageSetupTagsString(bool includeWindowSize) const;
     struct PendingRecalcLinkSpec
     {
@@ -584,6 +636,8 @@ private:
     {
         bool active = false;
         int baseCanvasH = 0;
+        QSizeF baseFrameMm;
+        QSize basePageSize;
         struct GraphFonts
         {
             QPointer<Graph> graph;

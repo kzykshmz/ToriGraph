@@ -3408,6 +3408,12 @@ int runSuite77Nov22NightReviewRegressions(ApplicationWindow *mw)
         CHECK_COND(std::hypot(xShiftAfterUndo.x(), xShiftAfterUndo.y()) < 1e-3,
                    "77g: undo() did not restore _toriAxisTitleShift to (0, 0), got ("
                            << xShiftAfterUndo.x() << ", " << xShiftAfterUndo.y() << ")");
+        // 表示倍率は Undo の対象ではない（改善候補 16）。Undo は 100 % のまま戻し、
+        // 160 % に戻したときの描画枠が元と同じことを確かめる。
+        CHECK_COND(std::fabs(ml->pageZoom() - 1.0) < 1e-4,
+                   "77g: undo() must not change the view zoom, got " << ml->pageZoom());
+        ml->setPageZoom(1.6);
+        QApplication::processEvents();
         CHECK_COND(plt->plotLayout()->canvasRect() == origCanvasRect160,
                    "77g: undo() mutated 160%-zoom canvasRect!");
         ml->exportImage(pngUndo, 100, false, 300);

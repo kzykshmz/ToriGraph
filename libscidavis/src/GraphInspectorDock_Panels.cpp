@@ -86,6 +86,7 @@
 #include <QPainterPath>
 #include <QPalette>
 #include <QPointer>
+#include <functional>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QRegularExpressionValidator>
@@ -230,6 +231,38 @@ static QLabel *makeSectionHeaderLabel(QWidget *parent)
     lbl->setObjectName(QStringLiteral("InspectorSectionHeader"));
     return lbl;
 }
+
+// 描画枠（軸で囲まれた四角）の大きさ（100 % 表示での mm）を見せて直す行（改善候補 3）。
+// インスペクタの同期（syncPageLayerControls）から kFrameRowSyncEvent を受けて表示を合わせ、
+// 言語の切り替えで文言を直す。
+const QEvent::Type kFrameRowSyncEvent = QEvent::Type(QEvent::User + 0x7d1);
+
+class FrameSizeRowSync : public QObject
+{
+public:
+    FrameSizeRowSync(QWidget *row, std::function<void()> sync, std::function<void()> retranslate)
+        : QObject(row), d_sync(std::move(sync)), d_retranslate(std::move(retranslate))
+    {
+        row->installEventFilter(this);
+    }
+
+protected:
+    bool eventFilter(QObject *obj, QEvent *ev) override
+    {
+        if (ev->type() == kFrameRowSyncEvent || ev->type() == QEvent::Show) {
+            if (d_sync)
+                d_sync();
+        } else if (ev->type() == QEvent::LanguageChange) {
+            if (d_retranslate)
+                d_retranslate();
+        }
+        return QObject::eventFilter(obj, ev);
+    }
+
+private:
+    std::function<void()> d_sync;
+    std::function<void()> d_retranslate;
+};
 
 } // namespace
 
@@ -490,6 +523,106 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
     sizeGrid->addWidget(d_chk_page_view, 4, 0, 1, 2);
     lay->addLayout(sizeGrid);
 
+    // 2a) 描画枠の大きさ（100 % 表示での mm）。ページの大きさとは別に、図の属性として持つ。
+    {
+        QWidget *frameRow = new QWidget(page);
+        frameRow->setObjectName(QStringLiteral("InspectorFrameSizeRow"));
+        QGridLayout *frameGrid = new QGridLayout(frameRow);
+        frameGrid->setContentsMargins(0, 2, 0, 0);
+        frameGrid->setHorizontalSpacing(6);
+        frameGrid->setVerticalSpacing(4);
+        frameGrid->setColumnStretch(1, 1);
+        QLabel *frameHeader = makeSectionHeaderLabel(frameRow);
+        QLabel *frameWLbl = new QLabel(frameRow);
+        QLabel *frameHLbl = new QLabel(frameRow);
+        auto makeFrameSpin = [frameRow](const char *name) {
+            QDoubleSpinBox *sp = new QDoubleSpinBox(frameRow);
+            sp->setObjectName(QLatin1String(name));
+            sp->setRange(5.0, 1000.0);
+            sp->setDecimals(1);
+            sp->setSingleStep(1.0);
+            sp->setSuffix(QStringLiteral(" mm"));
+            sp->setKeyboardTracking(false);
+            sp->setMinimumWidth(76);
+            sp->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            return sp;
+        };
+        QDoubleSpinBox *frameW = makeFrameSpin("InspectorFrameWidthMm");
+        QDoubleSpinBox *frameH = makeFrameSpin("InspectorFrameHeightMm");
+        QLabel *frameNote = new QLabel(frameRow);
+        frameNote->setObjectName(QStringLiteral("InspectorFrameSizeNote"));
+        frameNote->setWordWrap(true);
+        frameGrid->addWidget(frameHeader, 0, 0, 1, 2);
+        frameGrid->addWidget(frameWLbl, 1, 0);
+        frameGrid->addWidget(frameW, 1, 1);
+        frameGrid->addWidget(frameHLbl, 2, 0);
+        frameGrid->addWidget(frameH, 2, 1);
+        frameGrid->addWidget(frameNote, 3, 0, 1, 2);
+
+        auto retranslateFrame = [frameHeader, frameWLbl, frameHLbl, frameW, frameH]() {
+            frameHeader->setText(tr("Plot Frame Size (at 100%)"));
+            frameWLbl->setText(tr("Frame W:"));
+            frameHLbl->setText(tr("Frame H:"));
+            const QString tip = tr("Size of the plot frame (the box enclosed by the axes) at 100% "
+                                   "zoom. It is kept when the page size, axis range or layout "
+                                   "changes.");
+            frameW->setToolTip(tip);
+            frameH->setToolTip(tip);
+        };
+        retranslateFrame();
+
+        QPointer<GraphInspectorDock> self(this);
+        auto syncFrame = [self, frameW, frameH, frameNote]() {
+            if (!self)
+                return;
+            MultiLayer *ml = self->d_target_ml;
+            if (!ml || ml->layers() <= 0)
+                return;
+            const QSizeF mm = ml->frameSizeMm();
+            if (!mm.isValid())
+                return;
+            QSignalBlocker bw(frameW);
+            QSignalBlocker bh(frameH);
+            if (!frameW->hasFocus())
+                frameW->setValue(mm.width());
+            if (!frameH->hasFocus())
+                frameH->setValue(mm.height());
+            if (ml->hasFixedFrameSize() && ml->frameSizeClampedByPage())
+                frameNote->setText(tr("The page is too small for this frame; it is drawn "
+                                      "smaller until the page is enlarged."));
+            else
+                frameNote->clear();
+            frameNote->setVisible(!frameNote->text().isEmpty());
+        };
+        new FrameSizeRowSync(frameRow, syncFrame, retranslateFrame);
+        frameNote->hide();
+
+        auto applyFrame = [self, frameW, frameH, syncFrame]() {
+            if (!self || self->d_syncing_props)
+                return;
+            MultiLayer *ml = self->d_target_ml;
+            if (!ml || ml->layers() <= 0)
+                return;
+            const QSizeF wanted(frameW->value(), frameH->value());
+            const QSizeF now = ml->frameSizeMm();
+            if (ml->hasFixedFrameSize() && now.isValid()
+                && qAbs(now.width() - wanted.width()) < 0.05
+                && qAbs(now.height() - wanted.height()) < 0.05)
+                return;
+            const QString before = ml->captureUndoSnapshot();
+            ml->setFrameSizeMm(wanted);
+            ml->pushUndoSnapshot(tr("Set Plot Frame Size"), before);
+            syncFrame();
+            if (self->d_app && self->d_app->modernRibbonBar())
+                self->d_app->modernRibbonBar()->syncCheckableStates();
+        };
+        connect(frameW, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                [applyFrame](double) { applyFrame(); });
+        connect(frameH, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                [applyFrame](double) { applyFrame(); });
+        lay->addWidget(frameRow);
+    }
+
     // 2b) Inset Layer Controls (B5-8: visible only when active layer is an inset)
     d_inset_wrap = new QWidget(page);
     QVBoxLayout *insetLay = new QVBoxLayout(d_inset_wrap);
@@ -593,6 +726,8 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
 
         const QString before = d_target_ml->captureUndoSnapshot();
         d_target_ml->setActiveGraph(parentLayer);
+        // 右 Y 軸を出しても描画枠の大きさと位置は変えない（改善候補 2）。
+        const LayerFrameKeeper keepFrame(parentLayer);
         parentLayer->enableAxis(QwtPlot::yRight, true);
         parentLayer->setAxisBackboneVisible(QwtPlot::yRight, true);
         if (Plot *pp = parentLayer->plotWidget()) {
@@ -600,6 +735,14 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                 sdRight->enableComponent(QwtAbstractScaleDraw::Labels, true);
             pp->setMajorTicksType(QwtPlot::yRight, ScaleDraw::In);
             pp->setMinorTicksType(QwtPlot::yRight, ScaleDraw::In);
+        }
+        if (d_target_ml->hasFixedFrameSize()) {
+            d_target_ml->arrangeLayers(false, false);
+        } else {
+            if (Plot *pp = parentLayer->plotWidget())
+                pp->updateLayout();
+            keepFrame.restore();
+            d_target_ml->syncChildOverlayAndInsetGeometries();
         }
         parentLayer->replot();
         emit parentLayer->modifiedGraph();
@@ -743,30 +886,13 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                 child->setTopAxisTitle(QString());
             }
             child->syncLinkedAxesFromParent();
-            double targetAspect = d_target_ml->targetAspectRatio();
-            if (!d_target_ml->keepAspectRatio() || targetAspect <= 0.05) {
-                const QSize cSz = (parentLayer->plotWidget() && parentLayer->plotWidget()->canvas())
-                        ? parentLayer->plotWidget()->canvas()->size()
-                        : QSize();
-                if (cSz.width() > 20 && cSz.height() > 20) {
-                    targetAspect = double(cSz.width()) / double(cSz.height());
-                } else {
-                    const double cellW =
-                            d_target_ml->pageWidthPhysical() / qMax(1, d_target_ml->getCols());
-                    const double cellH =
-                            d_target_ml->pageHeightPhysical() / qMax(1, d_target_ml->getRows());
-                    if (cellH > 1e-6)
-                        targetAspect = cellW / cellH;
-                }
-            }
-            if (d_target_ml->keepAspectRatio() && qAbs(targetAspect - 1.0) < 0.05) {
-                d_target_ml->applySquareCanvasFrame70Percent();
-            } else if (d_target_ml->keepAspectRatio()) {
-                d_target_ml->fitLayersToPage();
-            } else {
+            // 描画枠の大きさは図の属性なので、上 X 軸を足しても変えない（改善候補 2）。
+            // 決めた大きさがあればそれで並べ直し、無ければ子レイヤーだけ組み直す。
+            if (d_target_ml->hasFixedFrameSize())
+                d_target_ml->arrangeLayers(false, false);
+            else
                 cp->updateLayout();
-                d_target_ml->syncChildOverlayAndInsetGeometries();
-            }
+            d_target_ml->syncChildOverlayAndInsetGeometries();
         }
         d_target_ml->pushUndoSnapshot(tr("Link Top-X Axis"), before);
         refreshAll();

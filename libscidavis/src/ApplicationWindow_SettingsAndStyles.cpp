@@ -903,10 +903,10 @@ void registerApplicationWindowJapaneseStrings()
         // Phase 4: OriginPro Page / Layer / Frame / Mini-Toolbar UX
         add("Page &Setup...", "ページ設定(&S)...");
         add("Page Setup...", "ページ設定...");
-        add("Fit &Page to Layers", "ページをレイヤーに合わせる(&P)");
-        add("Fit Page to Layers", "ページをレイヤーに合わせる");
-        add("Fit &Layers to Page", "レイヤーをページに合わせる(&L)");
-        add("Fit Layers to Page", "レイヤーをページに合わせる");
+        add("Fit &Page to Layers", "ページの大きさを図に合わせる(&P)");
+        add("Fit Page to Layers", "ページの大きさを図に合わせる");
+        add("Fit &Layers to Page", "描画枠をページいっぱいに広げる(&L)");
+        add("Fit Layers to Page", "描画枠をページいっぱいに広げる");
         add("Toggle Page &View", "ページ印刷ビュー切替(&V)");
         add("Toggle Page View", "ページ印刷ビュー切替");
         add("Add Linked Top-&X / Right-Y Layer", "上X・右Y連動レイヤーを追加(&X)");
@@ -3754,7 +3754,8 @@ void ApplicationWindow::fitLayersToPage()
         return;
     MultiLayer *ml = static_cast<MultiLayer *>(w);
     const QString before = ml->captureUndoSnapshot();
-    ml->fitLayersToPage();
+    // 明示の「描画枠をページいっぱいに」: 広げた大きさを描画枠の大きさとして覚え直す。
+    ml->fillPageWithFrames();
     ml->pushUndoSnapshot(tr("Fit Layers to Page"), before);
     emit modified();
 }

@@ -326,6 +326,8 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
             if (!g || !g->plotWidget())
                 return;
             const QString snap = captureUndoSnapshot();
+            // グラフ操作改善 2: the frame keeps its size; the right axis takes room outside it.
+            LayerFrameKeeper keeper(g);
             g->enableAxis(QwtPlot::yRight, true);
             g->setAxisBackboneVisible(QwtPlot::yRight, true);
             if (QwtScaleDraw *sd = g->plotWidget()->axisScaleDraw(QwtPlot::yRight))
@@ -336,13 +338,13 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
                 g->setAxisTitleAuto(QwtPlot::yRight, true);
                 g->refreshAutoAxisTitlesFromColumns();
             }
-            if (d_page_unit != UnitPx && d_keep_aspect_ratio
-                && qFuzzyCompare(d_target_aspect_ratio, 1.0)) {
-                applySquareCanvasFrame70Percent();
+            if (hasFixedFrameSize()) {
+                arrangeLayers(false, false);
             } else {
                 g->plotWidget()->updateLayout();
-                g->plotWidget()->replot();
+                keeper.restore();
             }
+            g->plotWidget()->replot();
             refreshLayerButtonBadges();
             emit modifiedPlot();
             pushUndoSnapshot(tr("Enable Right-Y Axis"), snap);
@@ -629,11 +631,9 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
         });
         statusMenu->addSeparator();
 
-        auto zoomWithUndo = [this](double z) {
-            const QString snap = captureUndoSnapshot();
-            setPageZoom(z);
-            pushUndoSnapshot(tr("Page Zoom"), snap);
-        };
+        // The view zoom is not an edit of the figure: it is not put on the Undo stack
+        // (グラフ操作改善 16).
+        auto zoomWithUndo = [this](double z) { setPageZoom(z); };
         statusMenu->addAction(IconLoader::duotoneIcon(QStringLiteral("zoom-out"), 18, false),
                               tr("Zoom 75%"), this, [zoomWithUndo]() { zoomWithUndo(0.75); });
         statusMenu->addAction(IconLoader::duotoneIcon(QStringLiteral("zoom-auto"), 18, false),
@@ -1124,6 +1124,8 @@ void MultiLayer::resizeLayers(const QSize &size, const QSize &oldSize, bool scal
             if (!d_ctrl_font_gesture.active) {
                 d_ctrl_font_gesture.active = true;
                 d_ctrl_font_gesture.baseCanvasH = prevCanvasH;
+                d_ctrl_font_gesture.baseFrameMm = d_frame_mm;
+                d_ctrl_font_gesture.basePageSize = oldSize;
                 d_ctrl_font_gesture.graphs.clear();
                 for (int i = 0; i < graphsList.count(); ++i) {
                     Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
@@ -1150,6 +1152,15 @@ void MultiLayer::resizeLayers(const QSize &size, const QSize &oldSize, bool scal
                         [this]() { clearCtrlFontGestureBaseline(); });
             }
             d_ctrl_font_gesture_timer->start(450);
+            // Ctrl+resize scales the whole figure: a fixed frame size scales with the page.
+            const QSize basePage = d_ctrl_font_gesture.basePageSize;
+            if (d_ctrl_font_gesture.baseFrameMm.isValid() && basePage.width() > 0
+                && basePage.height() > 0 && size.width() > 0 && size.height() > 0) {
+                const double s = qMin(double(size.width()) / basePage.width(),
+                                      double(size.height()) / basePage.height());
+                if (std::isfinite(s) && s > 0.0)
+                    d_frame_mm = d_ctrl_font_gesture.baseFrameMm * s;
+            }
         } else {
             clearCtrlFontGestureBaseline();
         }
@@ -2104,8 +2115,8 @@ void MultiLayer::wheelEvent(QWheelEvent *e)
     if (e->modifiers() & Qt::ControlModifier) {
         const int dy = e->angleDelta().y();
         if (dy != 0) {
-            const double factor = (dy > 0) ? 1.1 : (1.0 / 1.1);
-            setPageZoom(d_page_zoom * factor);
+            // グラフ操作改善 16: fixed steps through 100 % (50, 67, 75, 90, 100, 110, 125, ...).
+            setPageZoom(nextPageZoomStep(d_page_zoom, dy > 0));
             emit modifiedPlot();
             e->accept();
             return;
@@ -2220,6 +2231,13 @@ QString MultiLayer::pageSetupTagsString(bool includeWindowSize) const
     s += QString("<ToriAspectRatio keep=\"%1\" ratio=\"%2\"/>\n")
                  .arg(d_keep_aspect_ratio ? 1 : 0)
                  .arg(d_target_aspect_ratio, 0, 'g', 12);
+    // グラフ操作改善 2: the fixed plot frame size (mm at 100 %). Files without it (older
+    // versions) open with the frame as drawn; readers that do not know the tag skip it.
+    if (d_frame_mm.isValid()) {
+        s += QString("<ToriFrameSize w=\"%1\" h=\"%2\"/>\n")
+                     .arg(d_frame_mm.width(), 0, 'g', 12)
+                     .arg(d_frame_mm.height(), 0, 'g', 12);
+    }
     if (d_panel_labels_enabled || d_panel_label_font_pt > 0
         || d_panel_label_pattern != QLatin1String("(%a)")) {
         s += QString("<ToriPanelLabels enabled=\"%1\" placement=\"%2\" pattern=\"%3\" fontPt=\"%4\"/>\n")
@@ -2415,6 +2433,7 @@ void MultiLayer::copy(ApplicationWindow *parent, MultiLayer *ml)
     setLayerCanvasSize(ml->layerCanvasSize().width(), ml->layerCanvasSize().height());
     d_keep_aspect_ratio = ml->keepAspectRatio();
     d_target_aspect_ratio = ml->targetAspectRatio();
+    d_frame_mm = ml->d_frame_mm;
     d_page_view_mode = ml->d_page_view_mode;
     d_page_zoom = ml->d_page_zoom;
     d_page_unit = ml->d_page_unit;

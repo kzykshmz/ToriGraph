@@ -33,6 +33,8 @@
 #include <QContextMenuEvent>
 #include <QCoreApplication>
 #include <QPainter>
+#include <QFontMetrics>
+#include <QLocale>
 #include <QMouseEvent>
 #include <QSet>
 #include <QVariant>
@@ -617,8 +619,13 @@ void SelectionMoveResizer::operateOnTargets()
                         ml->syncAspectRatioAfterManualResize(newRatio, cw, ch, true);
                     else if (!ml->keepAspectRatio())
                         ml->syncAspectRatioAfterManualResize(newRatio, cw, ch, false);
-                    else
+                    else {
+                        // 縦横比を固定したまま角で変えた大きさも、描画枠の大きさとして覚える
+                        // （改善候補 22）。
+                        ml->syncAspectRatioAfterManualResize(ml->targetAspectRatio(), cw, ch,
+                                                             false);
                         resizedGraph->syncChildLinkedLayers();
+                    }
                 }
             }
         }
@@ -671,7 +678,53 @@ void SelectionMoveResizer::paintEvent(QPaintEvent *e)
     for (int i = 0; i < 8; i++)
         p.fillRect(handlerRect(drawn_rect, (Operation)i), QBrush(Qt::black));
 
+    // つまみで大きさを変えている間は、描画枠の大きさ（100 % 表示での mm）を出す（改善候補 22）。
+    const QString sizeText = resizeFrameSizeText(drawn_rect);
+    if (!sizeText.isEmpty()) {
+        QFont f = p.font();
+        f.setPointSizeF(9.0);
+        p.setFont(f);
+        const QFontMetrics fm(f);
+        QRect box = fm.boundingRect(sizeText).adjusted(-5, -3, 5, 3);
+        box.moveTopLeft(QPoint(drawn_rect.right() - box.width(), drawn_rect.bottom() + 6));
+        if (box.bottom() > height() - 2)
+            box.moveBottom(drawn_rect.bottom() - 6);
+        if (box.left() < 2)
+            box.moveLeft(2);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(37, 99, 235, 230));
+        p.drawRoundedRect(box, 4, 4);
+        p.setPen(Qt::white);
+        p.drawText(box, Qt::AlignCenter, sizeText);
+    }
+
     e->accept();
+}
+
+QString SelectionMoveResizer::resizeFrameSizeText(const QRect &drawnRect) const
+{
+    if (d_op == None || d_op == Move || d_widgets.isEmpty() || d_op_dp.isNull())
+        return QString();
+    MultiLayer *ml = owningMultiLayer();
+    Graph *g = nullptr;
+    for (QWidget *w : d_widgets) {
+        if ((g = qobject_cast<Graph *>(w)))
+            break;
+    }
+    if (!ml || !g || !g->plotWidget() || !g->plotWidget()->plotLayout())
+        return QString();
+    const QRect cRect = g->plotWidget()->plotLayout()->canvasRect();
+    if (cRect.width() < 10 || cRect.height() < 10)
+        return QString();
+    // 層の四角の増減を、そのまま描画枠の増減とみなす（軸の文字の幅は変わらない）。
+    const int fw = cRect.width() + (drawnRect.width() - d_bounding_rect.width());
+    const int fh = cRect.height() + (drawnRect.height() - d_bounding_rect.height());
+    const double z = qMax(0.25, ml->pageZoom()) * MultiLayer::screenPxPerMm();
+    if (fw <= 0 || fh <= 0 || z <= 0.0)
+        return QString();
+    return tr("Plot frame %1 x %2 mm")
+            .arg(QLocale().toString(fw / z, 'f', 1), QLocale().toString(fh / z, 'f', 1));
 }
 
 SelectionMoveResizer::Operation SelectionMoveResizer::operateModeFor(const QPoint &pos) const

@@ -3406,7 +3406,9 @@ void Graph::setScale(int axis, double start, double end, double step, int majorT
     d_plot->updateAxes();
     if (!ignoreResize && !d_linked_parent && !d_syncing_link) {
         if (MultiLayer *ml = multiLayerParent()) {
-            if (ml->keepAspectRatio()) {
+            // New tick numbers can be wider or narrower: a locked or fixed frame (グラフ操作改善
+            // 2) is laid out again so that it keeps its size instead of the layer's.
+            if (ml->keepAspectRatio() || ml->hasFixedFrameSize()) {
                 static thread_local bool s_inSetScaleArrange = false;
                 if (!s_inSetScaleArrange) {
                     struct ScopedBoolReset {

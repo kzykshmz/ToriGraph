@@ -285,6 +285,29 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
     // double-column width (175 mm). The old 0.85/0.90 shrink factors produced odd sizes such as
     // 153 x 85 mm.
     d_last_preset_warnings.clear();
+    // 改善候補 13・24: プリセットが目盛りの数・数字の傾き、太字、文字色を変えたら知らせる。
+    // 適用前の状態を控えておき、最後に比べる。
+    struct PresetTickBefore
+    {
+        QPointer<Graph> graph;
+        int maxMajor[QwtPlot::axisCnt];
+        int rotation[QwtPlot::axisCnt];
+    };
+    QVector<PresetTickBefore> presetTicksBefore;
+    for (int i = 0; i < graphsList.count(); ++i) {
+        Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
+        if (!gr || !gr->plotWidget())
+            continue;
+        PresetTickBefore tb;
+        tb.graph = gr;
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            tb.maxMajor[a] = gr->plotWidget()->axisMaxMajor(a);
+            tb.rotation[a] = gr->labelsRotation(a);
+        }
+        presetTicksBefore.append(tb);
+    }
+    QStringList presetBoldDropped;
+    bool presetTextColorReset = false;
     const int panelCols = qMax(1, cols);
     const int panelRows = qMax(1, rows);
     if (panelCols > 1 || panelRows > 1) {
@@ -426,6 +449,10 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         Plot *plot = gr->plotWidget();
         QwtText pTitle = plot->title();
         QString cleanPlotTitle = pTitle.text();
+        if (!cleanPlotTitle.trimmed().isEmpty() && !titleFnt.bold()
+            && (pTitle.font().bold() || cleanPlotTitle.contains(kBoldTagRx))
+            && !presetBoldDropped.contains(tr("graph title")))
+            presetBoldDropped << tr("graph title");
         cleanPlotTitle.remove(kBoldTagRx);
         pTitle.setText(cleanPlotTitle);
         pTitle.setFont(titleFnt);
@@ -560,6 +587,10 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             useTick.setHintingPreference(QFont::PreferNoHinting);
             QFont useTitle = isInset ? QFont(fontFam, insetPt, QFont::Normal, false) : titleFnt;
             useTitle.setHintingPreference(QFont::PreferNoHinting);
+            if (!useTitle.bold() && !gr->axisTitle(a).trimmed().isEmpty()
+                && (gr->axisTitleFont(a).bold() || gr->axisTitle(a).contains(kBoldTagRx))
+                && !presetBoldDropped.contains(tr("axis title")))
+                presetBoldDropped << tr("axis title");
             gr->setAxisFont(a, useTick);
             gr->setAxisTitleFont(a, useTitle);
             if (QwtScaleWidget *sw = plot->axisWidget(a)) {
@@ -657,6 +688,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                         || trimmedMrkText.startsWith(QLatin1String("<i>p</i>"),
                                                      Qt::CaseInsensitive));
             const QFont mf = mrk->font();
+            const bool mrkWasBold = mf.bold();
             const double curPt = mf.pointSizeF() > 0.0
                     ? mf.pointSizeF()
                     : (mf.pointSize() > 0 ? double(mf.pointSize()) : 0.0);
@@ -683,8 +715,16 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 customFnt.setHintingPreference(QFont::PreferNoHinting);
                 mrk->setFont(customFnt);
             }
-            if (isCurveLegend || mrk->textColor().lightness() <= 200)
+            if (mrkWasBold && !mrk->font().bold()) {
+                const QString where = isCurveLegend ? tr("legend") : tr("annotation");
+                if (!presetBoldDropped.contains(where))
+                    presetBoldDropped << where;
+            }
+            if (isCurveLegend || mrk->textColor().lightness() <= 200) {
+                if (mrk->textColor().rgb() != QColor(Qt::black).rgb())
+                    presetTextColorReset = true;
                 mrk->setTextColor(QColor(Qt::black));
+            }
             if (isCurveLegend) {
                 mrk->setFrameStyle(legFrame);
                 mrk->setBackgroundColor(legBg);
@@ -1011,6 +1051,45 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                                                   .arg(plain.trimmed())
                                                   .arg(pt, 0, 'g', 3);
             }
+        }
+        {
+            QStringList tickCountAxes;
+            QStringList rotatedAxes;
+            for (const PresetTickBefore &tb : presetTicksBefore) {
+                Graph *gr = tb.graph.data();
+                if (!gr || !gr->plotWidget())
+                    continue;
+                for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+                    if (!gr->plotWidget()->axisEnabled(a))
+                        continue;
+                    const QString axisName = (a == QwtPlot::xBottom || a == QwtPlot::xTop)
+                            ? tr("X axis")
+                            : tr("Y axis");
+                    if (gr->plotWidget()->axisMaxMajor(a) != tb.maxMajor[a]
+                        && !tickCountAxes.contains(axisName))
+                        tickCountAxes << axisName;
+                    if (gr->labelsRotation(a) != tb.rotation[a] && !rotatedAxes.contains(axisName))
+                        rotatedAxes << axisName;
+                }
+            }
+            if (!tickCountAxes.isEmpty())
+                d_last_preset_warnings
+                        << tr("The preset changed the number of ticks on the %1 to fit the "
+                              "frame. Change it back in the axis settings if needed.")
+                                   .arg(tickCountAxes.join(tr(", ")));
+            if (!rotatedAxes.isEmpty())
+                d_last_preset_warnings
+                        << tr("The preset tilted the tick numbers on the %1 so that the "
+                              "category names do not overlap.")
+                                   .arg(rotatedAxes.join(tr(", ")));
+            if (!presetBoldDropped.isEmpty())
+                d_last_preset_warnings
+                        << tr("The preset removed bold from the %1.")
+                                   .arg(presetBoldDropped.join(tr(", ")));
+            if (presetTextColorReset)
+                d_last_preset_warnings
+                        << tr("The preset set the text color of the legend and annotations to "
+                              "black.");
         }
         if (!d_last_preset_warnings.isEmpty()) {
             if (ApplicationWindow *wApp = findMultiLayerApp(this)) {
@@ -2345,6 +2424,95 @@ MultiLayer::GraphStylePresetSpec MultiLayer::captureStylePresetSpec(const QStrin
     return s;
 }
 
+QStringList MultiLayer::stylePresetChangedElements(const GraphStylePresetSpec &spec)
+{
+    QStringList out;
+    auto ptOf = [](const QFont &f) {
+        return (f.pointSizeF() > 0.0) ? f.pointSizeF() : double(qMax(0, f.pointSize()));
+    };
+    auto differs = [](double a, double b) { return a > 0.0 && qAbs(a - b) > 0.05; };
+    auto ptText = [](double from, double to) {
+        return QStringLiteral("%1 -> %2 pt")
+                .arg(QLocale().toString(from, 'g', 3), QLocale().toString(to, 'g', 3));
+    };
+    auto item = [](const QString &what, const QString &detail) {
+        return what + QStringLiteral(" (") + detail + QLatin1Char(')');
+    };
+    double wMm = -1.0;
+    double hMm = -1.0;
+    if (d_page_unit != UnitPx) {
+        const double f = (d_page_unit == UnitCm) ? 10.0 : (d_page_unit == UnitInch) ? 25.4 : 1.0;
+        wMm = pageWidthPhysical() * f;
+        hMm = pageHeightPhysical() * f;
+    }
+    if (wMm < 0.0 || qAbs(wMm - spec.pageWidthMm) > 0.05 || qAbs(hMm - spec.pageHeightMm) > 0.05)
+        out << item(tr("page size"),
+                    QStringLiteral("%1 x %2 mm")
+                            .arg(QLocale().toString(spec.pageWidthMm, 'g', 4),
+                                 QLocale().toString(spec.pageHeightMm, 'g', 4)));
+    Graph *gr = activeGraph();
+    if (!gr || !gr->plotWidget())
+        return out;
+    Plot *plot = gr->plotWidget();
+    const int ax = QwtPlot::xBottom;
+    const QFont titleF = gr->axisTitleFont(ax);
+    if (differs(ptOf(titleF), spec.axisTitlePt))
+        out << item(tr("axis title"), ptText(ptOf(titleF), spec.axisTitlePt));
+    else if (titleF.bold() != spec.boldTitle)
+        out << item(tr("axis title"), spec.boldTitle ? tr("bold") : tr("bold removed"));
+    const QFont tickF = gr->axisFont(ax);
+    if (differs(ptOf(tickF), spec.tickLabelPt))
+        out << item(tr("tick numbers"), ptText(ptOf(tickF), spec.tickLabelPt));
+    const QwtText pTitle = plot->title();
+    if (!pTitle.text().trimmed().isEmpty()) {
+        const double tp = ptOf(pTitle.font());
+        if (differs(tp, spec.axisTitlePt))
+            out << item(tr("graph title"), ptText(tp, spec.axisTitlePt));
+        else if (!spec.boldTitle
+                 && (pTitle.font().bold() || pTitle.text().contains(QLatin1String("<b>"))))
+            out << item(tr("graph title"), tr("bold removed"));
+    }
+    if (Legend *leg = gr->legend()) {
+        const double lp = ptOf(leg->font());
+        if (differs(lp, spec.legendPt))
+            out << item(tr("legend"), ptText(lp, spec.legendPt));
+        if (leg->textColor().rgb() != QColor(Qt::black).rgb())
+            out << item(tr("legend"), tr("text color to black"));
+    }
+    bool annotSize = false;
+    bool annotBold = false;
+    bool annotColor = false;
+    for (int key : gr->textMarkerKeys()) {
+        Legend *mrk = gr->textMarker(key);
+        if (!mrk || mrk == gr->legend() || mrk->text().contains(QLatin1String("\\c{")))
+            continue;
+        const double mp = ptOf(mrk->font());
+        if (mp > 0.0 && mp <= 12.0 + 1e-6 && differs(mp, spec.legendPt))
+            annotSize = true;
+        if (mrk->font().bold())
+            annotBold = true;
+        if (mrk->textColor().lightness() <= 200
+            && mrk->textColor().rgb() != QColor(Qt::black).rgb())
+            annotColor = true;
+    }
+    if (annotSize)
+        out << item(tr("annotation"), tr("size"));
+    if (annotBold)
+        out << item(tr("annotation"), tr("bold removed"));
+    if (annotColor)
+        out << item(tr("annotation"), tr("text color to black"));
+    const double targetW =
+            (spec.curveWidthF > 0.0) ? spec.curveWidthF : double(spec.minCurveWidth);
+    for (int i = 0; i < gr->curves(); ++i) {
+        QwtPlotCurve *c = gr->curve(i);
+        if (c && differs(c->pen().widthF(), targetW)) {
+            out << tr("curve line width");
+            break;
+        }
+    }
+    return out;
+}
+
 void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer *targetGraph)
 {
     registerStylePresetTranslationsOnce();
@@ -2510,6 +2678,37 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     fLegRow->addWidget(sbLegPt);
     fLegRow->addWidget(chkBoldLeg);
     form->addRow(QObject::tr("Legend Size (pt):"), fLegRow);
+    // 改善候補 25: プリセットがグラフタイトルと注記にどう効くかを行として見せる。
+    QLabel *lblGraphTitleRule = new QLabel(editorPane);
+    lblGraphTitleRule->setObjectName(QStringLiteral("PresetGraphTitleRule"));
+    lblGraphTitleRule->setWordWrap(true);
+    form->addRow(QObject::tr("Graph Title:"), lblGraphTitleRule);
+    QLabel *lblAnnotationRule = new QLabel(editorPane);
+    lblAnnotationRule->setObjectName(QStringLiteral("PresetAnnotationRule"));
+    lblAnnotationRule->setWordWrap(true);
+    form->addRow(QObject::tr("Annotations:"), lblAnnotationRule);
+    auto updateRuleLabels = [sbTitlePt, chkBoldTitle, sbLegPt, chkBoldLeg, lblGraphTitleRule,
+                             lblAnnotationRule]() {
+        lblGraphTitleRule->setText(
+                QObject::tr("Same as the axis title: %1 pt%2")
+                        .arg(QLocale().toString(sbTitlePt->value(), 'g', 3),
+                             chkBoldTitle->isChecked() ? QObject::tr(", bold")
+                                                       : QObject::tr(", not bold")));
+        lblAnnotationRule->setText(
+                QObject::tr("Notes up to 12 pt use the legend size (%1 pt%2) and black text; "
+                            "larger notes keep their size.")
+                        .arg(QLocale().toString(sbLegPt->value(), 'g', 3),
+                             chkBoldLeg->isChecked() ? QObject::tr(", bold")
+                                                     : QObject::tr(", not bold")));
+    };
+    QObject::connect(sbTitlePt, QOverload<double>::of(&QDoubleSpinBox::valueChanged), editorPane,
+                     [updateRuleLabels](double) { updateRuleLabels(); });
+    QObject::connect(sbLegPt, QOverload<double>::of(&QDoubleSpinBox::valueChanged), editorPane,
+                     [updateRuleLabels](double) { updateRuleLabels(); });
+    QObject::connect(chkBoldTitle, &QCheckBox::toggled, editorPane,
+                     [updateRuleLabels](bool) { updateRuleLabels(); });
+    QObject::connect(chkBoldLeg, &QCheckBox::toggled, editorPane,
+                     [updateRuleLabels](bool) { updateRuleLabels(); });
 
     QHBoxLayout *curveRow = new QHBoxLayout();
     QDoubleSpinBox *sbCurveW = new QDoubleSpinBox(editorPane);
@@ -2544,6 +2743,10 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
     form->addRow(QString(), chkSlide);
 
     rightColLay->addWidget(editorPane);
+    QLabel *lblPresetDiff = new QLabel(rightScrollContent);
+    lblPresetDiff->setObjectName(QStringLiteral("PresetChangedElements"));
+    lblPresetDiff->setWordWrap(true);
+    rightColLay->addWidget(lblPresetDiff);
 
     // E1/E4/E5/E7: application-wide defaults that belong with the presets (saved on confirm only).
     QGroupBox *defaultsBox = new QGroupBox(QObject::tr("Defaults for New Graphs"), rightScrollContent);
@@ -2718,6 +2921,18 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
         sbPastePct->setValue((s.slidePastePercent > 0.0) ? s.slidePastePercent : 100.0);
         chkIsij->setChecked(s.formatIsijUnitSlash);
         chkSlide->setChecked(s.largeSlideLayout);
+        updateRuleLabels();
+        if (targetGraphGuard) {
+            const QStringList diff = targetGraphGuard->stylePresetChangedElements(s);
+            lblPresetDiff->setText(diff.isEmpty()
+                                           ? QObject::tr("Applying this preset changes nothing "
+                                                         "on the active graph.")
+                                           : QObject::tr("Applying this preset changes: %1")
+                                                     .arg(diff.join(QObject::tr(", "))));
+            lblPresetDiff->setVisible(true);
+        } else {
+            lblPresetDiff->setVisible(false);
+        }
         lblReadOnlyHint->setVisible(s.readOnly);
         editorPane->setEnabled(!s.readOnly);
         btnDup->setEnabled(true);
