@@ -963,6 +963,8 @@ int layoutProblemCount(const Report &rep, MultiLayer *ml)
     for (const Problem &p : rep.problems) {
         if (p.kind == ProblemKind::OutsidePage)
             ++n;
+        else if (p.kind == ProblemKind::LegendOverlapsOuterText)
+            ++n;
         else if (p.kind != ProblemKind::Clipped
                  && panelOf(p.element.layer) != panelOf(p.other.layer))
             ++n;
@@ -1013,6 +1015,58 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
     bool shrunk = false;
     QSize shrunkFrame;
     QString reason; //!< why the margins cannot fit the text, if they cannot
+
+    // If a primary legend overlaps outer tick/title text, try auto-placing it inside the plot area first.
+    QVector<QPair<QPointer<Graph>, QPoint>> savedLegendPos;
+    const QList<Graph *> allLayers = ml->layersList();
+    for (const Problem &p : before.problems) {
+        if (p.kind != ProblemKind::LegendOverlapsOuterText)
+            continue;
+        const int li = p.element.layer - 1;
+        if (li < 0 || li >= allLayers.size())
+            continue;
+        Graph *g = allLayers.at(li);
+        Legend *leg = g ? g->legend() : nullptr;
+        if (!leg)
+            continue;
+        bool alreadySaved = false;
+        for (const auto &sp : savedLegendPos) {
+            if (sp.first == g) {
+                alreadySaved = true;
+                break;
+            }
+        }
+        if (!alreadySaved)
+            savedLegendPos.append(qMakePair(QPointer<Graph>(g), leg->rect().topLeft()));
+    }
+    if (!savedLegendPos.isEmpty()) {
+        auto countLegOuter = [](const Report &r) {
+            int c = 0;
+            for (const Problem &pr : r.problems) {
+                if (pr.kind == ProblemKind::LegendOverlapsOuterText)
+                    ++c;
+            }
+            return c;
+        };
+        const int beforeLegCount = countLegOuter(before);
+        for (const auto &sp : savedLegendPos) {
+            if (sp.first) {
+                sp.first->placeLegendAnchor(Graph::LegendAutoAvoidData);
+                sp.first->replot();
+            }
+        }
+        const int afterLegCount = countLegOuter(check(ml));
+        if (afterLegCount < beforeLegCount) {
+            changed = true;
+        } else {
+            for (const auto &sp : savedLegendPos) {
+                if (sp.first && sp.first->legend()) {
+                    sp.first->legend()->setOrigin(sp.second);
+                    sp.first->replot();
+                }
+            }
+        }
+    }
 
     for (int iter = 0; iter < 4; ++iter) {
         QRect page;
@@ -1348,7 +1402,7 @@ void LayoutLintMonitor::ensureNotice()
     d_notice->setObjectName(QStringLiteral("MultiLayerLayoutLintPill"));
     d_notice->setFocusPolicy(Qt::NoFocus);
     d_notice->setCursor(Qt::PointingHandCursor);
-    d_notice->setPopupMode(QToolButton::InstantPopup);
+    d_notice->setPopupMode(QToolButton::MenuButtonPopup);
     d_notice->setToolButtonStyle(Qt::ToolButtonTextOnly);
     d_notice->setStyleSheet(
             QStringLiteral("QToolButton#MultiLayerLayoutLintPill {"
@@ -1356,7 +1410,7 @@ void LayoutLintMonitor::ensureNotice()
                            "  color: #92400E;"
                            "  border: 1px solid #FCD34D;"
                            "  border-radius: 11px;"
-                           "  padding: 1px 10px;"
+                           "  padding: 1px 18px 1px 10px;"
                            "  font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', sans-serif;"
                            "  font-size: 9pt;"
                            "  min-height: 20px;"
@@ -1365,10 +1419,14 @@ void LayoutLintMonitor::ensureNotice()
                            "  background-color: #FEF3C7;"
                            "  border: 1px solid #D97706;"
                            "}"
-                           "QToolButton#MultiLayerLayoutLintPill::menu-indicator {"
-                           "  image: none;"
-                           "  width: 0px;"
+                           "QToolButton#MultiLayerLayoutLintPill::menu-button {"
+                           "  border: none;"
+                           "  border-left: 1px solid rgba(217, 119, 6, 80);"
+                           "  width: 16px;"
+                           "  border-top-right-radius: 11px;"
+                           "  border-bottom-right-radius: 11px;"
                            "}"));
+    connect(d_notice, &QToolButton::clicked, this, [this]() { autoAdjustNow(); });
     QMenu *menu = new QMenu(d_notice);
     connect(menu, &QMenu::aboutToShow, this, [this, menu]() {
         menu->clear();
@@ -1383,6 +1441,12 @@ void LayoutLintMonitor::ensureNotice()
             a->setEnabled(false);
         }
         menu->addSeparator();
+        QAction *overlayAct =
+                menu->addAction(LayoutLint::tl("Show Problem Highlights (Red Box)"));
+        overlayAct->setCheckable(true);
+        overlayAct->setChecked(LayoutLint::overlayEnabled());
+        connect(overlayAct, &QAction::triggered, this,
+                []() { LayoutLint::setOverlayEnabled(!LayoutLint::overlayEnabled()); });
         QAction *fix = menu->addAction(LayoutLint::tl("Auto-adjust Margins"));
         fix->setObjectName(QStringLiteral("actionLayoutLintAutoAdjust"));
         connect(fix, &QAction::triggered, this, [this]() { autoAdjustNow(); });

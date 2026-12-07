@@ -2120,15 +2120,26 @@ void MultiLayer::showPageSetupDialog()
 
     vGrid->addWidget(new QLabel(tr("Background Color:"), grpView), 2, 0);
     ColorButton *btnBg = new ColorButton(grpView);
-    btnBg->setColor(d_page_bg_color);
+    QColor initBg = d_page_bg_color;
+    const bool initTransparent = (initBg.isValid() && initBg.alpha() == 0);
+    if (initTransparent)
+        initBg = QColor(Qt::white);
+    btnBg->setColor(initBg);
+    btnBg->setEnabled(!initTransparent);
     vGrid->addWidget(btnBg, 2, 1);
+
+    QCheckBox *chkTransparentBg = new QCheckBox(tr("Transparent page background"), grpView);
+    chkTransparentBg->setChecked(initTransparent);
+    vGrid->addWidget(chkTransparentBg, 3, 0, 1, 2);
+    QObject::connect(chkTransparentBg, &QCheckBox::toggled, btnBg,
+                     [btnBg](bool on) { btnBg->setEnabled(!on); });
 
     QHBoxLayout *fitRow = new QHBoxLayout();
     QPushButton *btnFitPage = new QPushButton(tr("Fit Page to Layers"), grpView);
     QPushButton *btnFitLayers = new QPushButton(tr("Fit Layers to Page"), grpView);
     fitRow->addWidget(btnFitPage);
     fitRow->addWidget(btnFitLayers);
-    vGrid->addLayout(fitRow, 3, 0, 1, 2);
+    vGrid->addLayout(fitRow, 4, 0, 1, 2);
 
     mainLayout->addWidget(grpView);
 
@@ -2218,7 +2229,9 @@ void MultiLayer::showPageSetupDialog()
         if (!self)
             return;
         const PageUnit u = PageUnit(comboUnit->currentData().toInt());
-        setPageBackgroundColor(btnBg->color());
+        QColor bg = btnBg->color();
+        bg.setAlpha(chkTransparentBg->isChecked() ? 0 : 255);
+        setPageBackgroundColor(bg);
         setPageViewMode(chkPageView->isChecked());
         setPageZoom(spinZoom->value() / 100.0);
         setPageSizePhysical(spinW->value(), spinH->value(), u, spinDpi->value());
@@ -3003,18 +3016,33 @@ void MultiLayer::updateCanvasStatusPill()
     const QString wStr = fmtDim(wDisp);
     const QString hStr = fmtDim(hDisp);
     const QString dpiStr = QString::number(d_page_dpi);
-    const QString fullStatusText = (zoomPct == 100)
-            ? QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7")
-                      .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
-            : QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7 %5 %8")
-                      .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam, zoomText);
+    const QString caret = QStringLiteral(" %1").arg(QChar(0x25BE));
+    QString presetLabel;
+    const QString presetId = appliedStylePresetId();
+    if (!presetId.isEmpty()) {
+        GraphStylePresetSpec spec;
+        if (findStylePreset(presetId, &spec) && !spec.name.isEmpty())
+            presetLabel = spec.name;
+    }
+    const QString presetPrefix =
+            presetLabel.isEmpty() ? QString() : (presetLabel + QStringLiteral(" ") + sep + QStringLiteral(" "));
+    const QString fullStatusText = ((zoomPct == 100)
+            ? QStringLiteral("%1%2%3%4 %5 %6 %7 DPI %6 %8")
+                      .arg(presetPrefix, wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
+            : QStringLiteral("%1%2%3%4 %5 %6 %7 DPI %6 %8 %6 %9")
+                      .arg(presetPrefix, wStr, times, hStr, unitStr, sep, dpiStr, fontFam, zoomText))
+            + caret;
     const QString compactStatusText =
-            QStringLiteral("%1%2%3 %4 %5 %6 %5 %7").arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam);
+            QStringLiteral("%1%2%3%4 %5 %6 %7 %6 %8")
+                    .arg(presetPrefix, wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
+            + caret;
     const QString shortStatusText =
-            QStringLiteral("%1%2%3 %4 %5 %6 DPI").arg(wStr, times, hStr, unitStr, sep, dpiStr);
+            QStringLiteral("%1%2%3 %4 %5 %6 DPI").arg(wStr, times, hStr, unitStr, sep, dpiStr)
+            + caret;
     const QString miniStatusText =
-            QStringLiteral("%1%2%3%4 %5 %6 %5 %7").arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam);
-    const QString microStatusText = QStringLiteral("%1%2%3 %4").arg(wStr, times, hStr, unitStr);
+            QStringLiteral("%1%2%3%4 %5 %6 %5 %7").arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
+            + caret;
+    const QString microStatusText = QStringLiteral("%1%2%3 %4").arg(wStr, times, hStr, unitStr) + caret;
     const QString picoStatusText = QStringLiteral("%1 DPI").arg(dpiStr);
 
     const QString detailTipText =

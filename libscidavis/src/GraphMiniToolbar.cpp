@@ -5,6 +5,7 @@
  ***************************************************************************/
 #include "GraphMiniToolbar.h"
 #include "ApplicationWindow.h"
+#include "ArrowMarker.h"
 #include "AxesDialog.h"
 #include "ColorHistory.h"
 #include "CanvasInlineTextEditor.h"
@@ -52,6 +53,7 @@
 #include <QScreen>
 #include <QSize>
 #include <QStatusBar>
+#include <QTabWidget>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -948,13 +950,17 @@ void GraphMiniToolbar::popupForCanvas(Graph *g, const QPoint &globalPos)
     d_target = TargetCanvas;
     d_graph = g;
     d_curve_index = -1;
+    d_curve_point_index = -1;
     d_legend = nullptr;
+    d_arrow_key = -1;
+    d_ref_line_index = -1;
     if (!s_enabled || !g || !g->plotWidget() || ApplicationWindow::isNonInteractiveContext(g))
         return;
     schedulePopup(globalPos);
 }
 
-void GraphMiniToolbar::popupForCurve(Graph *g, int curveIndex, const QPoint &globalPos)
+void GraphMiniToolbar::popupForCurve(Graph *g, int curveIndex, const QPoint &globalPos,
+                                     int pointIndex)
 {
     cancelScheduledAndHide();
     if (!s_enabled || !g || curveIndex < 0 || curveIndex >= g->curves())
@@ -968,7 +974,10 @@ void GraphMiniToolbar::popupForCurve(Graph *g, int curveIndex, const QPoint &glo
     d_target = TargetCurve;
     d_graph = g;
     d_curve_index = resolvedIdx;
+    d_curve_point_index = (resolvedIdx == curveIndex) ? pointIndex : -1;
     d_legend = nullptr;
+    d_arrow_key = -1;
+    d_ref_line_index = -1;
     schedulePopup(globalPos);
 }
 
@@ -986,7 +995,10 @@ void GraphMiniToolbar::popupForAxis(Graph *g, int qwtAxisId, const QPoint &globa
     d_graph = g;
     d_axis_id = qwtAxisId;
     d_curve_index = -1;
+    d_curve_point_index = -1;
     d_legend = nullptr;
+    d_arrow_key = -1;
+    d_ref_line_index = -1;
     schedulePopup(globalPos);
 }
 
@@ -1002,6 +1014,9 @@ void GraphMiniToolbar::popupForLegend(Graph *g, Legend *legend, const QPoint &gl
     d_graph = g;
     d_legend = legend;
     d_curve_index = -1;
+    d_curve_point_index = -1;
+    d_arrow_key = -1;
+    d_ref_line_index = -1;
     schedulePopup(globalPos);
 }
 
@@ -1016,7 +1031,10 @@ void GraphMiniToolbar::popupForAxisTitle(Graph *g, int qwtAxisId, const QPoint &
     d_graph = g;
     d_axis_id = qwtAxisId;
     d_curve_index = -1;
+    d_curve_point_index = -1;
     d_legend = nullptr;
+    d_arrow_key = -1;
+    d_ref_line_index = -1;
     schedulePopup(globalPos);
 }
 
@@ -1028,7 +1046,41 @@ void GraphMiniToolbar::popupForGraphTitle(Graph *g, const QPoint &globalPos)
     d_target = TargetGraphTitle;
     d_graph = g;
     d_curve_index = -1;
+    d_curve_point_index = -1;
     d_legend = nullptr;
+    d_arrow_key = -1;
+    d_ref_line_index = -1;
+    schedulePopup(globalPos);
+}
+
+void GraphMiniToolbar::popupForArrow(Graph *g, long arrowKey, const QPoint &globalPos)
+{
+    cancelScheduledAndHide();
+    if (!s_enabled || !g || !g->arrow(arrowKey) || ApplicationWindow::isNonInteractiveContext(g))
+        return;
+    d_target = TargetArrow;
+    d_graph = g;
+    d_curve_index = -1;
+    d_curve_point_index = -1;
+    d_legend = nullptr;
+    d_arrow_key = arrowKey;
+    d_ref_line_index = -1;
+    schedulePopup(globalPos);
+}
+
+void GraphMiniToolbar::popupForReferenceLine(Graph *g, int refLineIndex, const QPoint &globalPos)
+{
+    cancelScheduledAndHide();
+    if (!s_enabled || !g || refLineIndex < 0 || refLineIndex >= g->referenceLines().size()
+        || ApplicationWindow::isNonInteractiveContext(g))
+        return;
+    d_target = TargetReferenceLine;
+    d_graph = g;
+    d_curve_index = -1;
+    d_curve_point_index = -1;
+    d_legend = nullptr;
+    d_arrow_key = -1;
+    d_ref_line_index = refLineIndex;
     schedulePopup(globalPos);
 }
 
@@ -1089,6 +1141,16 @@ void GraphMiniToolbar::onPopupTimerTimeout()
         }
     } else if (d_target == TargetAxisTitle) {
         if (d_axis_id < 0 || d_axis_id >= QwtPlot::axisCnt || !d_graph->plotWidget()) {
+            cancelScheduledAndHide();
+            return;
+        }
+    } else if (d_target == TargetArrow) {
+        if (!d_graph->arrow(d_arrow_key)) {
+            cancelScheduledAndHide();
+            return;
+        }
+    } else if (d_target == TargetReferenceLine) {
+        if (d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size()) {
             cancelScheduledAndHide();
             return;
         }
@@ -1254,8 +1316,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
 
         addSeparatorLine();
 
-        const int curveSetupStart = d_layout->count();
-        // 9. Right-Y Axis toggle + conditional Match Y-Right Axis Color
+        // 9. Right-Y Axis toggle promoted to Row 1 + conditional Match Y-Right Axis Color
         const bool onRightY = (c->yAxis() == QwtPlot::yRight);
         QToolButton *rightYBtn = addActionBtn(QString(), tr("Assign to Right Y Axis"),
                                               SLOT(onCurveToggleRightY()), true, onRightY);
@@ -1263,6 +1324,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         rightYBtn->setIconSize(QSize(16, 16));
         rightYBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
+        const int curveSetupStart = d_layout->count();
         if (onRightY) {
             QToolButton *matchYBtn =
                     addActionBtn(QString(), tr("Match Y-Right Axis Color"),
@@ -1317,6 +1379,32 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         }
 
         foldSecondaryActions(curveSetupStart, d_layout->count() - 1);
+
+        if (d_curve_point_index >= 0 && d_curve_point_index < c->dataSize()) {
+            addSeparatorLine();
+            DataCurve *dc = dynamic_cast<DataCurve *>(c);
+            const int tblRow = dc ? dc->tableRow(d_curve_point_index) : -1;
+            const int rowOneBased = (tblRow >= 0 ? tblRow : d_curve_point_index) + 1;
+            const bool ptMasked = dc && dc->isPointMasked(d_curve_point_index);
+            QLabel *ptLbl = new QLabel(
+                    tr("Row %1: (%2, %3)")
+                            .arg(rowOneBased)
+                            .arg(c->x(d_curve_point_index), 0, 'g', 5)
+                            .arg(c->y(d_curve_point_index), 0, 'g', 5),
+                    this);
+            ptLbl->setStyleSheet(QStringLiteral(
+                    "QLabel { font-size: 9pt; font-weight: 600; padding: 0 3px; background: transparent; }"));
+            d_layout->addWidget(ptLbl);
+            addActionBtn(tr("Table"), tr("Open Table at Row %1").arg(rowOneBased),
+                         SLOT(onCurveOpenPointTable()), false, false, QStringLiteral("table"));
+            if (dc) {
+                addActionBtn(ptMasked ? tr("Unmask") : tr("Mask"),
+                             ptMasked ? tr("Unmask This Point") : tr("Mask This Point"),
+                             SLOT(onCurveToggleMaskPoint()), true, ptMasked,
+                             QStringLiteral("unmask-points"));
+            }
+        }
+
         // 12. Full Curve settings dialog
         addSeparatorLine();
         addActionBtn(tr("Details..."), tr("Open full Curve settings dialog"),
@@ -1408,8 +1496,17 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                      isLog ? tr("Scale: Log10 — click for Linear")
                            : tr("Scale: Linear — click for Log10"),
                      SLOT(onAxisToggleLog()), true, isLog, QStringLiteral("axis-log"));
+        // 3. Promoted to Row 1: Ticks In / Out toggle and + Reference Line...
+        addActionBtn(QString(),
+                     ticksIn ? tr("Ticks: Inward — click for Outward")
+                             : tr("Ticks: Outward — click for Inward"),
+                     SLOT(onAxisToggleTicksInOut()), true, ticksIn,
+                     QStringLiteral("axis-ticks-in"));
+        addActionBtn(QString(), tr("Add Reference Line..."), SLOT(onAxisAddRefLineDialog()),
+                     false, false, QStringLiteral("curve-add"));
+
         const int axisSetupStart = d_layout->count();
-        // 3. Reverse Axis toggle (tooltip reports current state)
+        // 4. Reverse Axis toggle (tooltip reports current state)
         QToolButton *revBtn = addActionBtn(
                 QString(),
                 isReversed ? tr("Reverse Axis: On — click for Normal")
@@ -1419,12 +1516,6 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         revBtn->setIconSize(QSize(16, 16));
         revBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
 
-        // 4. Ticks In / Out toggle (tooltip reports current state)
-        addActionBtn(QString(),
-                     ticksIn ? tr("Ticks: Inward — click for Outward")
-                             : tr("Ticks: Outward — click for Inward"),
-                     SLOT(onAxisToggleTicksInOut()), true, ticksIn,
-                     QStringLiteral("axis-ticks-in"));
         // 5. Opposite Axis Line toggle (tooltip reports current state)
         addActionBtn(QString(),
                      oppVisible ? tr("Opposite Axis Line: On — click to Hide")
@@ -1432,7 +1523,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                      SLOT(onAxisToggleOppositeLine()), true, oppVisible,
                      QStringLiteral("frame-box-plain"));
         addSeparatorLine();
-        // 6. Zero Reference Lines (y = 0, x = 0), Mean, and + Reference Line...
+        // 6. Zero Reference Lines (y = 0, x = 0) and Mean
         const bool hasZeroY = GraphInspectorDock::hasZeroReferenceLine(d_graph, 0);
         const bool hasZeroX = GraphInspectorDock::hasZeroReferenceLine(d_graph, 1);
         addActionBtn(QStringLiteral("y=0"),
@@ -1445,8 +1536,14 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                      SLOT(onAxisToggleZeroXLine()), true, hasZeroX);
         addActionBtn(tr("Mean"), tr("Add Mean Reference Line"), SLOT(onAxisAddMeanLine()),
                      false, false, QStringLiteral("mean-line"));
-        addActionBtn(QString(), tr("Add Reference Line..."), SLOT(onAxisAddRefLineDialog()),
-                     false, false, QStringLiteral("curve-add"));
+        const bool axisGridOn = d_graph->grid()
+                && ((d_axis_id == QwtPlot::xBottom || d_axis_id == QwtPlot::xTop)
+                            ? d_graph->grid()->xEnabled()
+                            : d_graph->grid()->yEnabled());
+        addActionBtn(QString(), tr("Toggle Axis Grid"), SLOT(onAxisToggleGrid()), true, axisGridOn,
+                     QStringLiteral("axis-grid"));
+        addActionBtn(QString(), tr("Axis Break..."), SLOT(onAxisOpenBreakDialog()), false, false,
+                     QStringLiteral("axis-scale"));
 
         addSeparatorLine();
         foldSecondaryActions(axisSetupStart, d_layout->count() - 1);
@@ -1622,24 +1719,77 @@ void GraphMiniToolbar::rebuildCurrentButtons()
 
         addSeparatorLine();
 
-        const int legendSetupStart = d_layout->count();
         addActionBtn(QString(), tr("Box Frame"), SLOT(onLegendToggleFrame()),
                      true, framed, QStringLiteral("frame-box-inward"));
+        if (isMainLegend) {
+            addActionBtn(QString(), tr("Horizontal Legend"), SLOT(onLegendCycleColumns()),
+                         true, nCols > 1, QStringLiteral("layer-arrange"));
+        }
+
+        const int legendSetupStart = d_layout->count();
         addActionBtn(QString(), tr("Transparent Background"),
                      SLOT(onLegendToggleTransparent()), true, transp, QStringLiteral("legend"));
         if (isMainLegend) {
-            addSeparatorLine();
-            addActionBtn(QString(), tr("Horizontal Legend"), SLOT(onLegendCycleColumns()),
-                         true, nCols > 1, QStringLiteral("layer-arrange"));
             addActionBtn(QString(), tr("Reconstruct Legend"), SLOT(onLegendReconstruct()),
                          false, false, QStringLiteral("recalc-now"));
         }
-        foldSecondaryActions(legendSetupStart, d_layout->count() - 1);
+        if (legendSetupStart <= d_layout->count() - 1)
+            foldSecondaryActions(legendSetupStart, d_layout->count() - 1);
 
         // Full Legend / Text settings dialog
         addSeparatorLine();
-        addActionBtn(tr("Details..."), tr("Open full Legend / Text settings dialog"),
+        addActionBtn(tr("Details..."),
+                     isMainLegend ? tr("Open Legend settings in Inspector")
+                                  : tr("Open full Legend / Text settings dialog"),
                      SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
+    } else if (d_target == TargetArrow) {
+        ArrowMarker *arr = d_graph->arrow(d_arrow_key);
+        if (!arr)
+            return;
+        QToolButton *colBtn =
+                addActionBtn(tr("Color"), tr("Select Line/Arrow Color"), SLOT(onArrowPickColor()));
+        colBtn->setIcon(makeColorSwatchIcon(arr->color(), false));
+        colBtn->setIconSize(QSize(16, 16));
+        colBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+
+        QToolButton *wBtn = addActionBtn(tr("Width %1 pt").arg(formatCompactPt(arr->widthF())),
+                                         tr("Line Width"), SLOT(onArrowPickWidth()));
+        wBtn->setProperty("miniReadout", true);
+        addActionBtn(tr("Line style"), tr("Line style"), SLOT(onArrowPickLineStyle()));
+        addSeparatorLine();
+        addActionBtn(tr("Start Arrow"), tr("Toggle Start Arrowhead"), SLOT(onArrowToggleStartHead()),
+                     true, arr->hasStartArrow());
+        addActionBtn(tr("End Arrow"), tr("Toggle End Arrowhead"), SLOT(onArrowToggleEndHead()),
+                     true, arr->hasEndArrow());
+        addSeparatorLine();
+        addActionBtn(QString(), tr("Delete Selection"), SLOT(onArrowDelete()), false, false,
+                     QStringLiteral("delete"));
+        addActionBtn(tr("Details..."), tr("Properties of the Selection..."), SLOT(onOpenDetails()),
+                     false, false, QStringLiteral("settings"));
+    } else if (d_target == TargetReferenceLine) {
+        const QVector<Graph::ReferenceLineSpec> lines = d_graph->referenceLines();
+        if (d_ref_line_index < 0 || d_ref_line_index >= lines.size())
+            return;
+        const Graph::ReferenceLineSpec &spec = lines.at(d_ref_line_index);
+        addActionBtn(spec.orientation == 0 ? tr("H (Y)") : tr("V (X)"),
+                     tr("Toggle Horizontal / Vertical"), SLOT(onRefLineToggleOrientation()),
+                     true, spec.orientation == 1);
+        const QString valTxt = spec.statMode.isEmpty() ? QString::number(spec.value, 'g', 5)
+                                                       : spec.statMode;
+        QToolButton *valBtn = addActionBtn(valTxt, tr("Edit Reference Value..."),
+                                           SLOT(onRefLineEditValue()));
+        valBtn->setProperty("miniReadout", true);
+        QToolButton *colBtn = addActionBtn(tr("Color"), tr("Select Color"),
+                                           SLOT(onRefLinePickColor()));
+        colBtn->setIcon(makeColorSwatchIcon(spec.color, false));
+        colBtn->setIconSize(QSize(16, 16));
+        colBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        addActionBtn(tr("Line style"), tr("Line style"), SLOT(onRefLinePickLineStyle()));
+        addSeparatorLine();
+        addActionBtn(QString(), tr("Delete Reference Line"), SLOT(onRefLineDelete()), false, false,
+                     QStringLiteral("delete"));
+        addActionBtn(tr("Details..."), tr("Open Reference Line in Inspector"), SLOT(onOpenDetails()),
+                     false, false, QStringLiteral("settings"));
     } else if (d_target == TargetAxisTitle || d_target == TargetGraphTitle) {
         Plot *p = d_graph->plotWidget();
         if (!p)
@@ -3164,6 +3314,64 @@ void GraphMiniToolbar::onAxisAddRefLineDialog()
     GraphInspectorDock::addReferenceLineInteractive(d_graph, orient);
 }
 
+void GraphMiniToolbar::onAxisToggleGrid()
+{
+    if (!d_graph || !d_graph->grid())
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    Grid *gr = d_graph->grid();
+    const bool isX = (d_axis_id == QwtPlot::xBottom || d_axis_id == QwtPlot::xTop);
+    const bool next = isX ? !gr->xEnabled() : !gr->yEnabled();
+    if (isX)
+        gr->enableX(next);
+    else
+        gr->enableY(next);
+    d_graph->replot();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Toggle Axis Grid"), beforeSnap);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onAxisOpenBreakDialog()
+{
+    if (!d_graph)
+        return;
+    ApplicationWindow *app = findAppWindow(d_graph);
+    if (!app || ApplicationWindow::isNonInteractiveContext(app))
+        return;
+    QPointer<Graph> safeG(d_graph);
+    QPointer<ApplicationWindow> safeApp(app);
+    const int axisId = d_axis_id;
+    cancelScheduledAndHide();
+    if (!safeG || !safeApp)
+        return;
+    MultiLayer *ml = safeG->multiLayerParent();
+    if (ml) {
+        ml->setActiveGraph(safeG.data());
+        safeApp->activateSubWindow(ml);
+    }
+    auto &ad = safeApp->addChild<AxesDialog>();
+    ad.setAttribute(Qt::WA_DeleteOnClose, true);
+    connect(&ad, &QDialog::finished, &ad, &QObject::deleteLater);
+    if (ml)
+        ad.setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
+    ad.setGraph(safeG.data());
+    if (QTabWidget *tw = ad.findChild<QTabWidget *>()) {
+        for (int ti = 0; ti < tw->count(); ++ti) {
+            if (tw->tabText(ti).contains(QLatin1String("Break"), Qt::CaseInsensitive)
+                || ti == tw->count() - 1) {
+                tw->setCurrentIndex(ti);
+                if (tw->tabText(ti).contains(QLatin1String("Break"), Qt::CaseInsensitive))
+                    break;
+            }
+        }
+    }
+    ad.setCurrentQwtAxis(qBound(0, axisId, QwtPlot::axisCnt - 1));
+    ad.exec();
+}
+
 double GraphMiniToolbar::currentFontPt(FontPart part) const
 {
     if (!d_graph)
@@ -3706,6 +3914,16 @@ void GraphMiniToolbar::onLegendToggleFrame()
     const QString beforeSnap = beginGraphUndo();
     int next = (d_legend->frameStyle() == Legend::None) ? Legend::Line : Legend::None;
     d_legend->setFrameStyle(next);
+    QColor bg = d_legend->backgroundColor();
+    if (!bg.isValid())
+        bg = QColor(Qt::white);
+    if (next == Legend::None) {
+        bg.setAlpha(0);
+        d_legend->setBackgroundColor(bg);
+    } else if (bg.alpha() == 0) {
+        bg.setAlpha(255);
+        d_legend->setBackgroundColor(bg);
+    }
     d_graph->replot();
     d_graph->notifyChanges();
     commitGraphUndo(tr("Toggle Legend Frame"), beforeSnap);
@@ -4014,6 +4232,12 @@ void GraphMiniToolbar::onFormatPainter()
     case TargetCanvas:
         sel = { Graph::GraphSelection::Layer, -1, -1 };
         break;
+    case TargetArrow:
+        sel = { Graph::GraphSelection::ArrowAnnotation, int(d_arrow_key), -1 };
+        break;
+    case TargetReferenceLine:
+        sel = { Graph::GraphSelection::ReferenceLine, d_ref_line_index, -1 };
+        break;
     }
     // The bar stays: a second press soon after (double-click) keeps the painter on; the next
     // click outside the bar hides it and pastes the format.
@@ -4038,6 +4262,8 @@ void GraphMiniToolbar::onOpenDetails()
     const int axisId = d_axis_id;
     const int curveIdx = d_curve_index;
     Legend *leg = d_legend;
+    const long arrowKey = d_arrow_key;
+    const int refIdx = d_ref_line_index;
     long markerKey = -1;
     if (target == TargetLegend && leg && safeG->plotWidget()) {
         for (int k : safeG->plotWidget()->markerKeys()) {
@@ -4090,8 +4316,387 @@ void GraphMiniToolbar::onOpenDetails()
     case TargetLegend:
         if (markerKey >= 0) {
             safeG->setSelectedMarker(markerKey);
-            safeApp->showTextDialog();
+            if (leg && leg == safeG->legend() && safeApp->graphInspectorDock()) {
+                GraphInspectorDock *dock = safeApp->graphInspectorDock();
+                dock->setCollapsedRail(false);
+                dock->show();
+                dock->raise();
+                dock->switchToInspectorPage(GraphInspectorDock::PageTabLegend);
+                dock->syncInspectorFromSelection();
+            } else {
+                safeApp->showTextDialog();
+            }
         }
         break;
+    case TargetArrow:
+        if (arrowKey >= 0) {
+            safeG->setSelectedMarker(arrowKey);
+            safeApp->showLineDialog();
+        }
+        break;
+    case TargetReferenceLine:
+        if (refIdx >= 0 && refIdx < safeG->referenceLines().size()) {
+            safeG->setCurrentSelection({ Graph::GraphSelection::ReferenceLine, refIdx, -1 });
+            if (GraphInspectorDock *dock = safeApp->graphInspectorDock()) {
+                dock->setCollapsedRail(false);
+                dock->show();
+                dock->raise();
+                dock->switchToInspectorPage(GraphInspectorDock::PageTabLegend);
+                dock->syncInspectorFromSelection();
+            }
+        }
+        break;
+    }
+}
+
+void GraphMiniToolbar::onCurveOpenPointTable()
+{
+    if (!d_graph || d_curve_index < 0 || d_curve_index >= d_graph->curves())
+        return;
+    ApplicationWindow *app = findAppWindow(d_graph);
+    if (!app)
+        return;
+    DataCurve *dc = dynamic_cast<DataCurve *>(d_graph->curve(d_curve_index));
+    const int tblRow = (dc && d_curve_point_index >= 0) ? dc->tableRow(d_curve_point_index) : -1;
+    QPointer<Graph> safeG(d_graph);
+    const int ci = d_curve_index;
+    cancelScheduledAndHide();
+    if (!safeG)
+        return;
+    if (QAction *actWs = app->findChild<QAction *>(QStringLiteral("actionShowCurveWorksheet")))
+        actWs->setProperty("_targetRow", tblRow);
+    app->showCurveWorksheet(safeG.data(), ci);
+}
+
+void GraphMiniToolbar::onCurveToggleMaskPoint()
+{
+    if (!d_graph || d_curve_index < 0 || d_curve_index >= d_graph->curves()
+        || d_curve_point_index < 0)
+        return;
+    DataCurve *dc = dynamic_cast<DataCurve *>(d_graph->curve(d_curve_index));
+    if (!dc || d_curve_point_index >= dc->dataSize())
+        return;
+    const int pt = d_curve_point_index;
+    const bool masked = dc->isPointMasked(pt);
+    if (d_graph->runWithColumnMaskUndo(masked ? tr("Unmask Point") : tr("Mask Point"),
+                                       QList<DataCurve *>() << dc,
+                                       [&]() { dc->maskPoint(pt, !masked); })) {
+        d_graph->updateStatReferenceLines();
+        d_graph->replot();
+        d_graph->notifyChanges();
+        if (ApplicationWindow *app = findAppWindow(d_graph)) {
+            if (GraphInspectorDock *dock = app->graphInspectorDock())
+                dock->syncInspectorFromSelection();
+        }
+    }
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onArrowPickColor()
+{
+    if (!d_graph)
+        return;
+    ArrowMarker *arr = d_graph->arrow(d_arrow_key);
+    if (!arr)
+        return;
+    const QColor picked = pickColorWithPalettePopup(this, arr->color(), tr("Select Color"));
+    if (!picked.isValid())
+        return;
+    arr = d_graph ? d_graph->arrow(d_arrow_key) : nullptr;
+    if (!arr || picked == arr->color())
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    arr->setColor(picked);
+    d_graph->replot();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Change Arrow Color"), beforeSnap);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onArrowPickWidth()
+{
+    if (!d_graph)
+        return;
+    ArrowMarker *arr = d_graph->arrow(d_arrow_key);
+    if (!arr)
+        return;
+    QMenu menu;
+    const double curW = arr->widthF();
+    for (double w : { 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0 }) {
+        QAction *act = menu.addAction(QStringLiteral("%1 pt").arg(formatCompactPt(w)));
+        act->setData(w);
+        act->setCheckable(true);
+        act->setChecked(qAbs(curW - w) < 0.06);
+    }
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    const long key = d_arrow_key;
+    d_in_modal_dialog = true;
+    QAction *picked = menu.exec(mapToGlobal(QPoint(0, height() + 2)));
+    if (!self)
+        return;
+    d_in_modal_dialog = false;
+    if (!picked || !graph || d_graph != graph)
+        return;
+    arr = graph->arrow(key);
+    if (!arr)
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    arr->setWidthF(picked->data().toDouble());
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(tr("Change Arrow Width"), beforeSnap);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onArrowPickLineStyle()
+{
+    if (!d_graph)
+        return;
+    ArrowMarker *arr = d_graph->arrow(d_arrow_key);
+    if (!arr)
+        return;
+    const Qt::PenStyle cur = arr->style();
+    QMenu menu;
+    const QStringList names = { tr("Solid"), tr("Dash"), tr("Dot"), tr("Dash dot") };
+    const Qt::PenStyle styles[] = { Qt::SolidLine, Qt::DashLine, Qt::DotLine, Qt::DashDotLine };
+    for (int i = 0; i < names.size(); ++i) {
+        QAction *act = menu.addAction(names[i]);
+        act->setData(int(styles[i]));
+        act->setCheckable(true);
+        act->setChecked(cur == styles[i]);
+    }
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    const long key = d_arrow_key;
+    d_in_modal_dialog = true;
+    QAction *picked = menu.exec(mapToGlobal(QPoint(0, height() + 2)));
+    if (!self)
+        return;
+    d_in_modal_dialog = false;
+    if (!picked || !graph || d_graph != graph)
+        return;
+    arr = graph->arrow(key);
+    if (!arr)
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    arr->setStyle(static_cast<Qt::PenStyle>(picked->data().toInt()));
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(tr("Change Arrow Style"), beforeSnap);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onArrowToggleStartHead()
+{
+    if (!d_graph)
+        return;
+    ArrowMarker *arr = d_graph->arrow(d_arrow_key);
+    if (!arr)
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    arr->drawStartArrow(!arr->hasStartArrow());
+    d_graph->replot();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Toggle Start Arrowhead"), beforeSnap);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onArrowToggleEndHead()
+{
+    if (!d_graph)
+        return;
+    ArrowMarker *arr = d_graph->arrow(d_arrow_key);
+    if (!arr)
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    arr->drawEndArrow(!arr->hasEndArrow());
+    d_graph->replot();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Toggle End Arrowhead"), beforeSnap);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onArrowDelete()
+{
+    if (!d_graph)
+        return;
+    ArrowMarker *arr = d_graph->arrow(d_arrow_key);
+    if (!arr)
+        return;
+    QPointer<Graph> safeG(d_graph);
+    const long key = d_arrow_key;
+    const QString beforeSnap = beginGraphUndo();
+    cancelScheduledAndHide();
+    if (!safeG || !safeG->arrow(key))
+        return;
+    safeG->setSelectedMarker(key);
+    safeG->removeMarker();
+    safeG->setCurrentSelection({ Graph::GraphSelection::None, -1, -1 });
+    if (MultiLayer *ml = safeG->multiLayerParent()) {
+        if (!beforeSnap.isEmpty())
+            ml->pushUndoSnapshot(tr("Delete Annotation"), beforeSnap);
+    }
+    if (ApplicationWindow *app = findAppWindow(safeG)) {
+        if (GraphInspectorDock *dock = app->graphInspectorDock())
+            dock->refreshAll();
+    }
+}
+
+void GraphMiniToolbar::onRefLineToggleOrientation()
+{
+    if (!d_graph || d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size())
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    Graph::ReferenceLineSpec spec = d_graph->referenceLines().at(d_ref_line_index);
+    spec.orientation = (spec.orientation == 0) ? 1 : 0;
+    d_graph->updateReferenceLine(d_ref_line_index, spec);
+    d_graph->replot();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Edit Reference Line"), beforeSnap);
+    if (ApplicationWindow *app = findAppWindow(d_graph)) {
+        if (GraphInspectorDock *dock = app->graphInspectorDock())
+            dock->syncInspectorFromSelection();
+    }
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onRefLineEditValue()
+{
+    if (!d_graph || d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size())
+        return;
+    const Graph::ReferenceLineSpec cur = d_graph->referenceLines().at(d_ref_line_index);
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    const int idx = d_ref_line_index;
+    bool ok = false;
+    d_in_modal_dialog = true;
+    const double nextVal = QInputDialog::getDouble(
+            this, tr("Edit Reference Line"),
+            cur.orientation == 0 ? tr("Y value:") : tr("X value:"), cur.value, -1e12, 1e12, 6, &ok);
+    if (!self)
+        return;
+    d_in_modal_dialog = false;
+    if (!ok || !graph || d_graph != graph || idx < 0 || idx >= graph->referenceLines().size())
+        return;
+    Graph::ReferenceLineSpec spec = graph->referenceLines().at(idx);
+    spec.statMode.clear();
+    spec.value = nextVal;
+    const QString beforeSnap = beginGraphUndo();
+    graph->updateReferenceLine(idx, spec);
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(tr("Edit Reference Line"), beforeSnap);
+    if (ApplicationWindow *app = findAppWindow(graph)) {
+        if (GraphInspectorDock *dock = app->graphInspectorDock())
+            dock->syncInspectorFromSelection();
+    }
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onRefLinePickColor()
+{
+    if (!d_graph || d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size())
+        return;
+    Graph::ReferenceLineSpec spec = d_graph->referenceLines().at(d_ref_line_index);
+    const QColor picked = pickColorWithPalettePopup(this, spec.color, tr("Select Color"));
+    if (!picked.isValid() || !d_graph || d_ref_line_index < 0
+        || d_ref_line_index >= d_graph->referenceLines().size())
+        return;
+    spec = d_graph->referenceLines().at(d_ref_line_index);
+    if (picked == spec.color)
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    spec.color = picked;
+    d_graph->updateReferenceLine(d_ref_line_index, spec);
+    d_graph->replot();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Edit Reference Line"), beforeSnap);
+    if (ApplicationWindow *app = findAppWindow(d_graph)) {
+        if (GraphInspectorDock *dock = app->graphInspectorDock())
+            dock->syncInspectorFromSelection();
+    }
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onRefLinePickLineStyle()
+{
+    if (!d_graph || d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size())
+        return;
+    const Qt::PenStyle cur = d_graph->referenceLines().at(d_ref_line_index).style;
+    QMenu menu;
+    const QStringList names = { tr("Solid"), tr("Dash"), tr("Dot"), tr("Dash dot") };
+    const Qt::PenStyle styles[] = { Qt::SolidLine, Qt::DashLine, Qt::DotLine, Qt::DashDotLine };
+    for (int i = 0; i < names.size(); ++i) {
+        QAction *act = menu.addAction(names[i]);
+        act->setData(int(styles[i]));
+        act->setCheckable(true);
+        act->setChecked(cur == styles[i]);
+    }
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    const int idx = d_ref_line_index;
+    d_in_modal_dialog = true;
+    QAction *picked = menu.exec(mapToGlobal(QPoint(0, height() + 2)));
+    if (!self)
+        return;
+    d_in_modal_dialog = false;
+    if (!picked || !graph || d_graph != graph || idx < 0 || idx >= graph->referenceLines().size())
+        return;
+    Graph::ReferenceLineSpec spec = graph->referenceLines().at(idx);
+    spec.style = static_cast<Qt::PenStyle>(picked->data().toInt());
+    const QString beforeSnap = beginGraphUndo();
+    graph->updateReferenceLine(idx, spec);
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(tr("Edit Reference Line"), beforeSnap);
+    if (ApplicationWindow *app = findAppWindow(graph)) {
+        if (GraphInspectorDock *dock = app->graphInspectorDock())
+            dock->syncInspectorFromSelection();
+    }
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onRefLineDelete()
+{
+    if (!d_graph || d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size())
+        return;
+    QPointer<Graph> safeG(d_graph);
+    const int idx = d_ref_line_index;
+    const QString beforeSnap = beginGraphUndo();
+    cancelScheduledAndHide();
+    if (!safeG || idx < 0 || idx >= safeG->referenceLines().size())
+        return;
+    safeG->removeReferenceLine(idx);
+    safeG->setCurrentSelection({ Graph::GraphSelection::None, -1, -1 });
+    safeG->replot();
+    safeG->notifyChanges();
+    if (MultiLayer *ml = safeG->multiLayerParent()) {
+        if (!beforeSnap.isEmpty())
+            ml->pushUndoSnapshot(tr("Delete Reference Line"), beforeSnap);
+    }
+    if (ApplicationWindow *app = findAppWindow(safeG)) {
+        if (GraphInspectorDock *dock = app->graphInspectorDock())
+            dock->refreshAll();
     }
 }

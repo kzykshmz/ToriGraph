@@ -1164,6 +1164,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
 
         if (d_ref_line_dragging && me->button() == Qt::LeftButton) {
             const bool moved = d_ref_line_moved;
+            const int refIdx = d_ref_line_index;
             const QString beforeSnap = d_ref_line_undo_before;
             d_ref_line_dragging = false;
             d_ref_line_moved = false;
@@ -1174,6 +1175,12 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 if (MultiLayer *ml = g->multiLayerParent()) {
                     if (!beforeSnap.isEmpty())
                         ml->pushUndoSnapshot(tr("Move Reference Line"), beforeSnap);
+                }
+            } else if (refIdx >= 0 && !g->zoomOn() && !g->activeTool()) {
+                if (GraphMiniToolbar *bar = GraphMiniToolbar::isMiniToolbarEnabled()
+                            ? GraphMiniToolbar::instance()
+                            : nullptr) {
+                    bar->popupForReferenceLine(g, refIdx, me->globalPos());
                 }
             }
             updateHoverCursor(me->pos());
@@ -1246,7 +1253,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                     && (sel.kind == Graph::GraphSelection::Curve
                         || sel.kind == Graph::GraphSelection::ErrorBars)
                     && sel.primaryId >= 0) {
-                    bar->popupForCurve(g, sel.primaryId, me->globalPos());
+                    bar->popupForCurve(g, sel.primaryId, me->globalPos(), sel.secondaryId);
                 }
             }
         }
@@ -1866,6 +1873,13 @@ bool CanvasPicker::selectMarker(const QMouseEvent *e)
             mrkL->setEditable(true);
             d_editing_marker = mrkL;
             g->setCurrentSelection({ Graph::GraphSelection::ArrowAnnotation, i, -1 });
+            if (e->button() == Qt::LeftButton && !g->zoomOn() && !g->activeTool()) {
+                if (GraphMiniToolbar *bar = GraphMiniToolbar::isMiniToolbarEnabled()
+                            ? GraphMiniToolbar::instance()
+                            : nullptr) {
+                    bar->popupForArrow(g, i, e->globalPos());
+                }
+            }
             mrkL->eventFilter(plotWidget->canvas(), const_cast<QMouseEvent *>(e));
             return true;
         }

@@ -782,6 +782,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             && !gr->isPoleFigurePlot() && !gr->isPiePlot()) {
             plot->updateAxes();
             for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+                if (gr->isAxisUserLocked(a))
+                    continue;
                 if (gr->hasColorScaleOnAxis(a) || gr->hasWeibullProbabilityAxis(a)
                     || gr->hasCustomTickLabels(a)) {
                     if (gr->hasWeibullProbabilityAxis(a) || gr->hasCustomTickLabels(a))
@@ -868,6 +870,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                     }
                     continue;
                 }
+                if (gr->isAxisUserLocked(a))
+                    continue;
                 const QwtScaleEngine *se = plot->axisScaleEngine(a);
                 const QwtScaleDiv *sd = plot->axisScaleDiv(a);
                 if (!se || !sd)
@@ -1168,7 +1172,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                                 const double reqFrac = qBound(0.10, reqTopPy / chPx, 0.38);
                                 const double newYHi =
                                         qMax(yHi, (maxHorizBrkY - reqFrac * yLo) / (1.0 - reqFrac));
-                                if (newYHi > yHi + 1e-9) {
+                                if (newYHi > yHi + 1e-9 && !gr->isAxisUserLocked(QwtPlot::yLeft)) {
                                     const QwtValueList mTicks =
                                             yDiv->ticks(QwtScaleDiv::MajorTick);
                                     const double step = (mTicks.size() >= 2)
@@ -1672,8 +1676,9 @@ QJsonObject stylePresetToJson(const MultiLayer::GraphStylePresetSpec &s)
     o[QStringLiteral("min_curve_width")] = qBound(1, qRound(effCw), 20);
     o[QStringLiteral("min_symbol_size")] = s.minSymbolSize;
     o[QStringLiteral("legend_frame")] = s.legendFrame;
+    const QColor bgColor = s.pageBackground.isValid() ? s.pageBackground : QColor(Qt::white);
     o[QStringLiteral("page_background")] =
-            (s.pageBackground.isValid() ? s.pageBackground : QColor(Qt::white)).name();
+            (bgColor.alpha() < 255) ? bgColor.name(QColor::HexArgb) : bgColor.name();
     o[QStringLiteral("format_isij_unit_slash")] = s.formatIsijUnitSlash;
     o[QStringLiteral("large_slide_layout")] = s.largeSlideLayout;
     if (s.slidePastePercent > 0.0)

@@ -30,7 +30,9 @@ public:
         TargetCurve = 2,
         TargetLegend = 3,
         TargetAxisTitle = 4,
-        TargetGraphTitle = 5
+        TargetGraphTitle = 5,
+        TargetArrow = 6,
+        TargetReferenceLine = 7
     };
 
     explicit GraphMiniToolbar(QWidget *parent = nullptr);
@@ -50,12 +52,14 @@ public:
 
     void popupForCanvas(Graph *g, const QPoint &globalPos);
     void popupForAxis(Graph *g, int qwtAxisId, const QPoint &globalPos);
-    void popupForCurve(Graph *g, int curveIndex, const QPoint &globalPos);
+    void popupForCurve(Graph *g, int curveIndex, const QPoint &globalPos, int pointIndex = -1);
     void popupForLegend(Graph *g, Legend *legend, const QPoint &globalPos);
     //! Text toolbar for an axis title (size, colour, sub/superscript, edit).
     void popupForAxisTitle(Graph *g, int qwtAxisId, const QPoint &globalPos);
     //! Text toolbar for the graph title.
     void popupForGraphTitle(Graph *g, const QPoint &globalPos);
+    void popupForArrow(Graph *g, long arrowKey, const QPoint &globalPos);
+    void popupForReferenceLine(Graph *g, int refLineIndex, const QPoint &globalPos);
     int currentAxisId() const { return d_axis_id; }
     //! Whether the axis text size controls change all four axes: follows the Inspector's
     //! "All 4 axes" check box (on by default, also when the Inspector is not built yet).
@@ -114,6 +118,8 @@ private slots:
     void onAxisToggleZeroXLine();
     void onAxisAddMeanLine();
     void onAxisAddRefLineDialog();
+    void onAxisToggleGrid();
+    void onAxisOpenBreakDialog();
     // Tick numbers (目盛り数字) and axis titles (軸タイトル) have their own size controls.
     void onAxisFontDec();
     void onAxisFontInc();
@@ -158,6 +164,25 @@ private slots:
     void onLegendPickFontSize();
     void onLegendReconstruct();
     void onLegendCycleColumns();
+
+    // Curve selected-point actions
+    void onCurveOpenPointTable();
+    void onCurveToggleMaskPoint();
+
+    // Arrow marker actions
+    void onArrowPickColor();
+    void onArrowPickWidth();
+    void onArrowPickLineStyle();
+    void onArrowToggleStartHead();
+    void onArrowToggleEndHead();
+    void onArrowDelete();
+
+    // Reference line actions
+    void onRefLineToggleOrientation();
+    void onRefLineEditValue();
+    void onRefLinePickColor();
+    void onRefLinePickLineStyle();
+    void onRefLineDelete();
 
     // Common full-settings action
     void onOpenDetails();
@@ -217,7 +242,10 @@ private:
     QPointer<Graph> d_graph;
     int d_axis_id;
     int d_curve_index;
+    int d_curve_point_index = -1;
     Legend *d_legend;
+    long d_arrow_key = -1;
+    int d_ref_line_index = -1;
     QPoint d_scheduled_global_pos;
     QPoint d_last_anchor_global;
     QPoint d_press_origin_global;
