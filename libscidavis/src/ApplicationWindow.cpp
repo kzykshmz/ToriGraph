@@ -129,6 +129,8 @@
 #include "I18nJapanese.h"
 #include "GraphMiniToolbar.h"
 #include "GraphInspectorDock.h"
+#include "FormatPainter.h"
+#include "UndoHistoryDock.h"
 #include "ModernUiTheme.h"
 #include "ModernRibbonAndHud.h"
 #include "UxNavigation.h"
@@ -721,6 +723,12 @@ ApplicationWindow::ApplicationWindow()
                     }
                 }
             });
+
+    // Item 9: the Undo history of the active window, docked (closed by default; restoreState()
+    // in readSettings() opens it again when it was left open).
+    d_undo_history_dock = new UndoHistoryDock(this, this);
+    addDockWidget(Qt::RightDockWidgetArea, d_undo_history_dock);
+    d_undo_history_dock->hide();
 
     // Needs to be done after initialization of dock windows,
     // because we now use QDockWidget::toggleViewAction()
@@ -5767,6 +5775,53 @@ void ApplicationWindow::showHistory()
     stackGuard->setIndex(index);
 }
 
+void ApplicationWindow::jumpToUndoHistoryIndex(QUndoStack *stack, int index)
+{
+    if (!stack)
+        return;
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow())) {
+        if (ml->undoStack() == stack) {
+            // a wheel zoom not pushed yet is a newer step: the rows would no longer match
+            const int countBefore = stack->count();
+            ml->flushPendingWheelUndo();
+            if (stack->count() != countBefore) {
+                updateUndoRedoActionsForActiveWindow();
+                return;
+            }
+        }
+    }
+    index = qBound(0, index, stack->count());
+    if (stack->index() == index)
+        return;
+    const bool nonInteractive = isNonInteractiveContext(this);
+    {
+        ScopedUndoReplayGuard replayGuard(this);
+        if (!nonInteractive)
+            QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
+        stack->setIndex(index);
+        if (!nonInteractive)
+            QApplication::restoreOverrideCursor();
+    }
+    updateUndoRedoActionsForActiveWindow();
+}
+
+void ApplicationWindow::formatPainterFromActiveGraph()
+{
+    FormatPainter *painter = FormatPainter::instance();
+    if (!painter)
+        return;
+    MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!g && !painter->isArmed()) {
+        if (statusBar())
+            statusBar()->showMessage(tr("Click a graph first to copy its format."), 4000);
+    } else {
+        painter->toggle(g, g ? g->currentSelection() : Graph::GraphSelection());
+    }
+    if (actionFormatPainter)
+        actionFormatPainter->setChecked(painter->isArmed());
+}
+
 QStringList ApplicationWindow::tableWindows()
 {
     QList<AbstractAspect *> tables = d_project->descendantsThatInherit("future::Table");
@@ -6045,4 +6100,6 @@ void ApplicationWindow::updateUndoRedoActionsForActiveWindow()
     actionRedo->setEnabled(canR);
     actionUndo->setText(undoText);
     actionRedo->setText(redoText);
+    if (d_undo_history_dock)
+        d_undo_history_dock->scheduleRefresh();
 }
