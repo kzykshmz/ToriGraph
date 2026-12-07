@@ -949,6 +949,11 @@ public slots:
     CurveRangeDialog *showCurveRangeDialog(Graph *g, int curve);
     void showPlotAssociations(int curve);
 
+    //! The details of an axis title, from every entry point (mini toolbar, inline editor's
+    //! Details..., right-click Properties...): the Axes dialog on its Axis page with the axis
+    //! \a qwtAxis (QwtPlot::xBottom / yLeft / xTop / yRight) of \a g selected.
+    AxesDialog *showAxisTitleDetailsDialog(Graph *g, int qwtAxis);
+    //! Axis title details of the active layer; see showAxisTitleDetailsDialog().
     void showXAxisTitleDialog();
     void showYAxisTitleDialog();
     void showRightAxisTitleDialog();

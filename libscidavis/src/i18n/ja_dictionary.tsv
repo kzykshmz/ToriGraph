@@ -7996,3 +7996,4 @@ Legend / Note Typeface:	凡例・注記の書体:	GraphInspectorDock
 Typeface for the Legend / Note	凡例・注記の書体	GraphInspectorDock
 Change Legend Typeface	凡例の書体の変更	GraphInspectorDock
 Typeface of the picked legend or text label only (the legend when nothing is picked). Size and bold stay; the plot frame keeps its size.	選んだ凡例または注記だけの書体(何も選んでいなければ凡例)。大きさと太字はそのまま、描画枠の大きさも変わりません。	GraphInspectorDock
+Axis Title Color	軸タイトルの色

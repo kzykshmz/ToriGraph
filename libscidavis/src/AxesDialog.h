@@ -170,6 +170,9 @@ protected:
     QPushButton *btnAutoRange;
     QDoubleSpinBox *boxTitleFontSize;
     QDoubleSpinBox *boxAxesFontSize;
+    //! Axis title colour and alignment (Center / Left / Right), per axis like the other fields.
+    ColorButton *boxTitleColor = nullptr;
+    QComboBox *boxTitleAlignment = nullptr;
 
 public slots:
     void setAxisType(int axis);
@@ -296,6 +299,10 @@ protected:
         bool showBackbone = true;
         QString title;
         bool autoTitle = true;
+        //! Colour the title is drawn in, and its horizontal alignment (Qt::AlignHCenter /
+        //! AlignLeft / AlignRight; -1 = not staged).
+        QColor titleColor;
+        int titleAlign = -1;
         int unitDisplayMode = 0;
         QFont titleFont;
         bool titleFontDirty = false;
