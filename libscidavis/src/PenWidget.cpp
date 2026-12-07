@@ -62,6 +62,7 @@ void PenWidget::createWidgets()
 {
     // color
     colorButton = new ColorButton(this);
+    colorButton->setObjectName(QStringLiteral("PenWidgetLineColor"));
     colorButton->setColor(m_pen.color());
     // linewidth
     widthComboBox = new QComboBox(this);
@@ -81,19 +82,20 @@ void PenWidget::createWidgets()
     widthComboBox->setMinimumWidth(80);
     // line style
     lineStyleComboBox = new QComboBox(this);
+    lineStyleComboBox->setObjectName(QStringLiteral("PenWidgetLineStyle"));
     lineStyleComboBox->setIconSize(QSize(100, 4));
 
-    lineStyleComboBox->addItem(penStyleSample(Qt::SolidLine, m_pen), " Solid",
+    lineStyleComboBox->addItem(penStyleSample(Qt::SolidLine, m_pen), tr("Solid"),
                                static_cast<int>(Qt::SolidLine));
-    lineStyleComboBox->addItem(penStyleSample(Qt::DashLine, m_pen), " Dash",
+    lineStyleComboBox->addItem(penStyleSample(Qt::DashLine, m_pen), tr("Dash"),
                                static_cast<int>(Qt::DashLine));
-    lineStyleComboBox->addItem(penStyleSample(Qt::DotLine, m_pen), " Dot",
+    lineStyleComboBox->addItem(penStyleSample(Qt::DotLine, m_pen), tr("Dot"),
                                static_cast<int>(Qt::DotLine));
-    lineStyleComboBox->addItem(penStyleSample(Qt::DashDotLine, m_pen), " DashDot",
+    lineStyleComboBox->addItem(penStyleSample(Qt::DashDotLine, m_pen), tr("DashDot"),
                                static_cast<int>(Qt::DashDotLine));
-    lineStyleComboBox->addItem(penStyleSample(Qt::DashDotDotLine, m_pen), " DashDotDot",
+    lineStyleComboBox->addItem(penStyleSample(Qt::DashDotDotLine, m_pen), tr("DashDotDot"),
                                static_cast<int>(Qt::DashDotDotLine));
-    lineStyleComboBox->addItem(penStyleSample(Qt::CustomDashLine, m_pen), " Custom",
+    lineStyleComboBox->addItem(penStyleSample(Qt::CustomDashLine, m_pen), tr("Custom"),
                                static_cast<int>(Qt::CustomDashLine));
     lineStyleComboBox->setCurrentIndex(
             lineStyleComboBox->findData(static_cast<int>(m_pen.style())));

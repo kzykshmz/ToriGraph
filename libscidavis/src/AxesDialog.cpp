@@ -1012,6 +1012,7 @@ void AxesDialog::initAxesPage()
     boxTitleFontSize->setSingleStep(PlotStyleLimits::kFontSizeStep);
     boxTitleFontSize->setValue(12.0);
     boxTitleFontSize->setToolTip(tr("Axis Title Font Size"));
+    boxTitleFontSize->setObjectName(QStringLiteral("AxesDialogAxisTitlePt"));
     hl->addWidget(boxTitleFontSize);
     hl->addStretch();
 
@@ -1066,6 +1067,7 @@ void AxesDialog::initAxesPage()
     boxAxesFontSize->setSingleStep(PlotStyleLimits::kFontSizeStep);
     boxAxesFontSize->setValue(12.0);
     boxAxesFontSize->setToolTip(tr("Tick Labels Font Size"));
+    boxAxesFontSize->setObjectName(QStringLiteral("AxesDialogTickNumbersPt"));
     axesFontRowLayout->addWidget(boxAxesFontSize);
     leftBoxLayout->addLayout(axesFontRowLayout, 1, 1);
 
@@ -2566,6 +2568,18 @@ bool AxesDialog::updatePlot()
         }
         if (d_unitFormatDirty)
             d_graph->refreshAutoAxisTitlesFromColumns();
+        // A typeface or pt change of the axis titles / tick numbers changes the text only: the
+        // plot frame keeps its size and place (Qwt would shrink or grow it inside the layer).
+        bool anyFont = false;
+        for (int r = 0; r < 4 && !anyFont; ++r)
+            anyFont = d_stagedAxes[r].dirty
+                    && (d_stagedAxes[r].axisFontDirty || d_stagedAxes[r].titleFontDirty);
+        if (anyFont) {
+            const LayerFrameKeeper keepFrame(d_graph.data());
+            for (int r = 0; r < 4; ++r)
+                commitAxisRowFonts(r);
+            keepFrame.restore();
+        }
     }
 
     if (commitScales) {
@@ -4648,6 +4662,32 @@ bool AxesDialog::commitAxisRow(int row)
              formula, st.axisNumColor);
     d_graph->setAxisBackboneVisible(axis, st.showBackbone);
 
+    // The fonts are applied by commitAxisRowFonts() once every row is committed, with the plot
+    // frame held where it is.
+
+    double factor = 1.0;
+    const QString factorTxt = st.divideFactor.trimmed();
+    if (!factorTxt.isEmpty()) {
+        double v = 0.0;
+        if (evalAxisScalarExpr(factorTxt, &v) && std::isfinite(v) && std::fabs(v) > 1e-300)
+            factor = v;
+    }
+    if (std::fabs(d_graph->tickDivideFactor(axis) - factor) > 1e-15
+        || d_graph->tickPrefix(axis) != st.tickPrefix
+        || d_graph->tickSuffix(axis) != st.tickSuffix) {
+        d_graph->setTickLabelTransform(axis, factor, st.tickPrefix, st.tickSuffix);
+    }
+    return true;
+}
+
+bool AxesDialog::commitAxisRowFonts(int row)
+{
+    if (!d_graph || row < 0 || row >= 4)
+        return false;
+    const StagedAxisEdit &st = d_stagedAxes[row];
+    if (!st.dirty || (!st.axisFontDirty && !st.titleFontDirty))
+        return false;
+    const int axis = Graph::mapToQwtAxis(row);
     if (st.axisFontDirty) {
         QFont af = st.axisFont;
         if (af.family().trimmed().isEmpty())
@@ -4667,19 +4707,6 @@ bool AxesDialog::commitAxisRow(int row)
         if (tf.family().trimmed().isEmpty())
             tf.setFamily(QStringLiteral("Arial"));
         d_graph->setAxisTitleFont(axis, tf);
-    }
-
-    double factor = 1.0;
-    const QString factorTxt = st.divideFactor.trimmed();
-    if (!factorTxt.isEmpty()) {
-        double v = 0.0;
-        if (evalAxisScalarExpr(factorTxt, &v) && std::isfinite(v) && std::fabs(v) > 1e-300)
-            factor = v;
-    }
-    if (std::fabs(d_graph->tickDivideFactor(axis) - factor) > 1e-15
-        || d_graph->tickPrefix(axis) != st.tickPrefix
-        || d_graph->tickSuffix(axis) != st.tickSuffix) {
-        d_graph->setTickLabelTransform(axis, factor, st.tickPrefix, st.tickSuffix);
     }
     return true;
 }

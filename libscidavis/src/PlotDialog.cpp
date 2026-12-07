@@ -85,6 +85,9 @@
 #include <QScreen>
 #include <QScrollBar>
 #include <QStyle>
+#include <QUndoStack>
+#include "Legend.h"
+#include "Plot.h"
 #include "Graph.h"
 #include "MultiLayer.h"
 #include <cmath>
@@ -375,6 +378,13 @@ PlotDialog::PlotDialog(bool showExtended, QWidget *parent, Qt::WindowFlags fl)
     }
 
     clearTabWidget();
+
+    // Each edit shows on the graph at once (shortly after the last keystroke); Cancel puts the
+    // graph back as it was when the dialog opened (or at the last Apply).
+    d_liveApplyTimer = new QTimer(this);
+    d_liveApplyTimer->setSingleShot(true);
+    d_liveApplyTimer->setInterval(200);
+    connect(d_liveApplyTimer, &QTimer::timeout, this, &PlotDialog::applyLiveEdits);
 
     d_externalSyncTimer = new QTimer(this);
     d_externalSyncTimer->setSingleShot(true);
@@ -682,6 +692,7 @@ void PlotDialog::initFontsPage()
     fl->setColumnStretch(2, 1);
 
     fontsPage = new QWidget();
+    fontsPage->setObjectName(QStringLiteral("PlotDialogFontsPage"));
     QHBoxLayout *hl = new QHBoxLayout(fontsPage);
     hl->addWidget(boxFonts);
     privateTabWidget->addTab(fontsPage, tr("Fonts"));
@@ -691,20 +702,119 @@ void PlotDialog::initFontsPage()
     connect(btnAxesNumbers, SIGNAL(clicked()), this, SLOT(setAxesNumbersFont()));
     connect(btnLegend, SIGNAL(clicked()), this, SLOT(setLegendsFont()));
 
-    auto bindSize = [this](QDoubleSpinBox *box, QFont *font) {
+    btnTitle->setObjectName(QStringLiteral("PlotDialogFontTitle"));
+    btnAxesLabels->setObjectName(QStringLiteral("PlotDialogFontAxisTitles"));
+    btnAxesNumbers->setObjectName(QStringLiteral("PlotDialogFontTickNumbers"));
+    btnLegend->setObjectName(QStringLiteral("PlotDialogFontLegends"));
+    boxTitleFontSize->setObjectName(QStringLiteral("PlotDialogFontTitlePt"));
+    boxAxesLabelFontSize->setObjectName(QStringLiteral("PlotDialogFontAxisTitlesPt"));
+    boxAxesNumberFontSize->setObjectName(QStringLiteral("PlotDialogFontTickNumbersPt"));
+    boxLegendFontSize->setObjectName(QStringLiteral("PlotDialogFontLegendsPt"));
+    for (QDoubleSpinBox *b : { boxTitleFontSize, boxAxesLabelFontSize, boxAxesNumberFontSize,
+                               boxLegendFontSize })
+        b->setSuffix(QStringLiteral(" pt"));
+
+    // Only the rows changed here are applied (the others keep each text's own font).
+    auto bindSize = [this](QDoubleSpinBox *box, QFont *font, int row) {
         connect(box, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-                [this, font](double pt) {
+                [this, font, row](double pt) {
                     if (d_loadingUi)
                         return;
                     font->setPointSizeF(qBound(PlotStyleLimits::kFontSizeMin, pt,
                                                PlotStyleLimits::kFontSizeMax));
+                    d_fontRowsSized |= row;
                 });
     };
-    bindSize(boxTitleFontSize, &titleFont);
-    bindSize(boxAxesLabelFontSize, &axesFont);
-    bindSize(boxAxesNumberFontSize, &numbersFont);
-    bindSize(boxLegendFontSize, &legendFont);
+    bindSize(boxTitleFontSize, &titleFont, FontRowTitle);
+    bindSize(boxAxesLabelFontSize, &axesFont, FontRowAxisTitles);
+    bindSize(boxAxesNumberFontSize, &numbersFont, FontRowNumbers);
+    bindSize(boxLegendFontSize, &legendFont, FontRowLegend);
     syncFontSizeBoxes();
+}
+
+void PlotDialog::loadFontsFromGraph()
+{
+    Graph *g = d_ml ? d_ml->activeGraph() : nullptr;
+    if (!g && d_ml && !d_ml->layersList().isEmpty())
+        g = d_ml->layersList().first();
+    if (!g || !g->plotWidget())
+        return;
+    // The axis the fonts are read from: the first shown of bottom, left, top, right.
+    int axis = QwtPlot::xBottom;
+    for (int a : { int(QwtPlot::xBottom), int(QwtPlot::yLeft), int(QwtPlot::xTop),
+                   int(QwtPlot::yRight) }) {
+        if (g->plotWidget()->axisEnabled(a)) {
+            axis = a;
+            break;
+        }
+    }
+    auto withFamily = [](QFont f) {
+        if (f.family().trimmed().isEmpty())
+            f.setFamily(QStringLiteral("Arial"));
+        return f;
+    };
+    titleFont = withFamily(g->plotWidget()->title().font());
+    axesFont = withFamily(g->axisTitleFont(axis));
+    numbersFont = withFamily(g->axisFont(axis));
+    legendFont = withFamily(g->legendFont());
+    d_fontRowsSized = 0;
+    d_fontRowsFaced = 0;
+    QScopedValueRollback<bool> guard(d_loadingUi, true);
+    syncFontSizeBoxes();
+}
+
+void PlotDialog::applyFontRows(int sized, int faced)
+{
+    if (!d_ml || !(sized | faced))
+        return;
+    // A row chosen in the font dialog sets the whole font; a row whose pt box changed sets the
+    // size and keeps each text's typeface, weight and slant.
+    auto merged = [sized, faced](const QFont &current, const QFont &wanted, int row) {
+        QFont f = (faced & row) ? wanted : current;
+        if (!(faced & row) && (sized & row))
+            f.setPointSizeF(PlotStyleLimits::effectiveFontPointSizeF(wanted, 12.0));
+        if (f.family().trimmed().isEmpty())
+            f.setFamily(QStringLiteral("Arial"));
+        f.setHintingPreference(QFont::PreferNoHinting);
+        return clampedFontSize(f);
+    };
+    const int rows = sized | faced;
+    const QList<Graph *> layers = d_ml->layersList();
+    QVector<Graph *> keepLayers;
+    for (Graph *g : layers)
+        keepLayers << g;
+    // The text changes size; the plot frame keeps its size and place.
+    const LayerFrameKeeper keepFrames(keepLayers);
+    for (Graph *g : layers) {
+        Plot *plot = g ? g->plotWidget() : nullptr;
+        if (!plot)
+            continue;
+        if (rows & FontRowTitle) {
+            QwtText t = plot->title();
+            t.setFont(merged(t.font(), titleFont, FontRowTitle));
+            plot->setTitle(t);
+        }
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            if (rows & FontRowNumbers)
+                plot->setAxisFont(a, merged(plot->axisFont(a), numbersFont, FontRowNumbers));
+            if (rows & FontRowAxisTitles) {
+                QwtText t = plot->axisTitle(a);
+                t.setFont(merged(t.font(), axesFont, FontRowAxisTitles));
+                plot->setAxisTitle(a, t);
+            }
+        }
+        if (rows & FontRowLegend) {
+            for (int key : g->textMarkerKeys()) {
+                if (Legend *mrk = g->textMarker(key))
+                    mrk->setFont(merged(mrk->font(), legendFont, FontRowLegend));
+            }
+        }
+        if (rows & FontRowAxisTitles)
+            g->syncChildLinkedLayers();
+        plot->replot();
+    }
+    keepFrames.restore();
+    d_ml->notifyChanges();
 }
 
 void PlotDialog::syncFontSizeBoxes()
@@ -1049,6 +1159,15 @@ void PlotDialog::initLinePage()
     boxLineOpacity->setValue(100);
     gl1->addWidget(boxLineOpacity, 2, 1);
 
+    // One series colour: the symbol edge / fill and the error bars follow the line colour.
+    boxLinkLineColor = new QCheckBox(tr("Symbol and error bars take the line color"));
+    boxLinkLineColor->setObjectName(QStringLiteral("PlotDialogLinkSeriesColor"));
+    boxLinkLineColor->setToolTip(
+            tr("When the line color changes, the symbol edge and fill and the error bars of "
+               "this curve change with it. Clear to color them separately."));
+    boxLinkLineColor->setChecked(true);
+    gl1->addWidget(boxLinkLineColor, 3, 0, 1, 2);
+
     fillGroupBox = new QGroupBox(tr("Fill area under curve"));
     fillGroupBox->setCheckable(true);
     QGridLayout *gl2 = new QGridLayout(fillGroupBox);
@@ -1068,12 +1187,15 @@ void PlotDialog::initLinePage()
     gl2->setRowStretch(3, 1);
 
     linePage = new QWidget();
+    linePage->setObjectName(QStringLiteral("PlotDialogLinePage"));
     QHBoxLayout *hlayout = new QHBoxLayout(linePage);
     hlayout->addWidget(gb);
     hlayout->addWidget(fillGroupBox);
     privateTabWidget->addTab(linePage, tr("Line"));
 
     connect(fillGroupBox, SIGNAL(toggled(bool)), this, SLOT(showAreaColor(bool)));
+    connect(penWidget->lineColorButton(), &ColorButton::changed, this,
+            [this](QColor c) { linkSeriesColor(c, penWidget->lineColorButton()); });
 }
 
 void PlotDialog::initSymbolsPage()
@@ -1103,7 +1225,9 @@ void PlotDialog::initSymbolsPage()
                           PlotStyleLimits::kSymbolEdgeWidthMax);
     boxPenWidth->setDecimals(1);
     boxPenWidth->setSingleStep(0.5);
-    boxPenWidth->setSuffix(QStringLiteral(" px"));
+    // The same value the inspector and the mini toolbar show in pt (the pen width is stored
+    // unchanged).
+    boxPenWidth->setSuffix(QStringLiteral(" pt"));
     boxPenWidth->setValue(1.0);
     gl->addWidget(boxPenWidth, 5, 1);
     gl->addWidget(new QLabel(tr("Opacity (%):")), 6, 0);
@@ -1113,15 +1237,31 @@ void PlotDialog::initSymbolsPage()
     boxSymbolOpacity->setSuffix(" %");
     boxSymbolOpacity->setValue(100);
     gl->addWidget(boxSymbolOpacity, 6, 1);
-    gl->setRowStretch(7, 1);
+    boxLinkSymbolColor = new QCheckBox(tr("Line and error bars take the edge color"));
+    boxLinkSymbolColor->setObjectName(QStringLiteral("PlotDialogLinkSeriesColorSymbol"));
+    boxLinkSymbolColor->setToolTip(
+            tr("When the edge color changes, the line and the error bars of this curve change "
+               "with it. Clear to color them separately."));
+    boxLinkSymbolColor->setChecked(true);
+    gl->addWidget(boxLinkSymbolColor, 7, 0, 1, 2);
+    gl->setRowStretch(8, 1);
     gl->setColumnStretch(2, 1);
 
     symbolPage = new QWidget();
+    symbolPage->setObjectName(QStringLiteral("PlotDialogSymbolPage"));
+    boxSymbolColor->setObjectName(QStringLiteral("PlotDialogSymbolEdgeColor"));
+    boxFillColor->setObjectName(QStringLiteral("PlotDialogSymbolFillColor"));
+    boxPenWidth->setObjectName(QStringLiteral("PlotDialogSymbolEdgeWidth"));
     QHBoxLayout *hl = new QHBoxLayout(symbolPage);
     hl->addWidget(gb);
 
     privateTabWidget->addTab(symbolPage, tr("Symbol"));
 
+    // The two "colours together" check boxes are one setting.
+    connect(boxLinkLineColor, &QCheckBox::toggled, boxLinkSymbolColor, &QCheckBox::setChecked);
+    connect(boxLinkSymbolColor, &QCheckBox::toggled, boxLinkLineColor, &QCheckBox::setChecked);
+    connect(boxSymbolColor, &ColorButton::changed, this,
+            [this](QColor c) { linkSeriesColor(c, boxSymbolColor); });
     connect(boxFillSymbol, SIGNAL(clicked()), this, SLOT(fillSymbols()));
     connect(boxHollowSymbol, SIGNAL(toggled(bool)), this, SLOT(onHollowSymbolToggled(bool)));
     connect(boxFillColor, &ColorButton::changed, this, [this](QColor c) {
@@ -1295,7 +1435,7 @@ void PlotDialog::initPercentilePage()
                            PlotStyleLimits::kSymbolEdgeWidthMax);
     boxEdgeWidth->setDecimals(1);
     boxEdgeWidth->setSingleStep(0.5);
-    boxEdgeWidth->setSuffix(QStringLiteral(" px"));
+    boxEdgeWidth->setSuffix(QStringLiteral(" pt"));
     boxEdgeWidth->setValue(1.0);
     gl2->addWidget(boxEdgeWidth, 3, 1);
     gl2->setRowStretch(4, 1);
@@ -1526,6 +1666,7 @@ void PlotDialog::initErrorsPage()
     gl->addWidget(new QLabel(tr("Color")), 0, 0);
 
     colorBox = new ColorButton();
+    colorBox->setObjectName(QStringLiteral("PlotDialogErrorBarsColor"));
     gl->addWidget(colorBox, 0, 1);
 
     gl->addWidget(new QLabel(tr("Line Width")), 1, 0);
@@ -1533,7 +1674,7 @@ void PlotDialog::initErrorsPage()
     widthBox->setRange(PlotStyleLimits::kErrorBarWidthMin, PlotStyleLimits::kErrorBarWidthMax);
     widthBox->setDecimals(1);
     widthBox->setSingleStep(PlotStyleLimits::kErrorBarWidthStep);
-    widthBox->setSuffix(QStringLiteral(" px"));
+    widthBox->setSuffix(QStringLiteral(" pt"));
     widthBox->setValue(1.0);
     gl->addWidget(widthBox, 1, 1);
 
@@ -1552,6 +1693,7 @@ void PlotDialog::initErrorsPage()
     gl->setRowStretch(4, 1);
 
     errorsPage = new QWidget();
+    errorsPage->setObjectName(QStringLiteral("PlotDialogErrorBarsPage"));
     QHBoxLayout *hl = new QHBoxLayout(errorsPage);
     hl->addWidget(gb1);
     hl->addWidget(gb2);
@@ -1701,6 +1843,10 @@ void PlotDialog::setMultiLayer(MultiLayer *ml)
     populateTreeFromMultiLayer(true);
     d_dirtyTabs.clear();
     updateCurveMoveButtons();
+    // The Fonts page shows this graph's fonts (it used to show the application defaults, which
+    // Apply then wrote over every text).
+    loadFontsFromGraph();
+    takeBaseline();
 }
 
 //! Fills the page / layer / curve tree (and the "parent layer" combo) from d_ml.
@@ -1999,6 +2145,7 @@ void PlotDialog::updateTabWindow(QTreeWidgetItem *currentItem, QTreeWidgetItem *
 
     QScopedValueRollback<bool> guard(d_loadingUi, true);
     d_dirtyTabs.clear();
+    d_linkedErrorColor = QColor();
 
     if (previousItem) {
         if (previousItem->type() == CurveTreeItem::PlotCurveTreeItem)
@@ -2698,11 +2845,104 @@ void PlotDialog::updateEndPointColumns(const QString &text)
     }
 }
 
-void PlotDialog::markTabDirty(QWidget *tabPage)
+void PlotDialog::markTabDirty(QWidget *tabPage, bool live)
 {
     if (d_loadingUi || !tabPage)
         return;
     d_dirtyTabs.insert(tabPage);
+    if (live && d_liveApplyTimer && !d_reverting)
+        d_liveApplyTimer->start();
+}
+
+void PlotDialog::applyLiveEdits()
+{
+    if (!isVisible() || d_loadingUi || d_reverting || d_dirtyTabs.isEmpty() || !listBox || !d_ml)
+        return;
+    QTreeWidgetItem *cur = listBox->currentItem();
+    if (cur && cur->type() == CurveTreeItem::PlotCurveTreeItem
+        && !static_cast<CurveTreeItem *>(cur)->isCurveAlive()) {
+        d_dirtyTabs.clear();
+        return;
+    }
+    commitParamsForItem(cur, false);
+}
+
+void PlotDialog::takeBaseline()
+{
+    d_baselineIndex = -1;
+    d_baselineTop = nullptr;
+    d_baselineSnapshot.clear();
+    MultiLayer *ml = d_ml.data();
+    QUndoStack *st = ml ? ml->undoStack() : nullptr;
+    if (!st)
+        return;
+    ml->flushPendingWheelUndo();
+    d_baselineIndex = st->index();
+    d_baselineTop = d_baselineIndex > 0 ? st->command(d_baselineIndex - 1) : nullptr;
+    d_baselineSnapshot = ml->saveToString(QString());
+}
+
+void PlotDialog::revertToBaseline()
+{
+    MultiLayer *ml = d_ml.data();
+    QUndoStack *st = ml ? ml->undoStack() : nullptr;
+    if (!st || d_baselineIndex < 0 || d_reverting || ml->isRestoringSnapshot())
+        return;
+    QScopedValueRollback<bool> guard(d_reverting, true);
+    SelfEditDepthGuard selfEdit(this);
+    ml->flushPendingWheelUndo();
+    // The steps since the baseline are still on the stack: undo them (they stay as Redo).
+    const bool sameHistory = st->count() >= d_baselineIndex
+            && (d_baselineIndex == 0 || st->command(d_baselineIndex - 1) == d_baselineTop);
+    if (sameHistory && st->index() == d_baselineIndex)
+        return;
+    const bool mayBeTrimmed = st->undoLimit() > 0 && st->count() >= st->undoLimit();
+    if (sameHistory && !mayBeTrimmed) {
+        st->setIndex(d_baselineIndex);
+        return;
+    }
+    // The history no longer reaches the baseline (undo limit, or undone and edited elsewhere):
+    // restore the baseline state as one step.
+    if (d_baselineSnapshot.isEmpty() || ml->saveToString(QString()) == d_baselineSnapshot)
+        return;
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
+    if (!app)
+        app = qobject_cast<ApplicationWindow *>(ml->window());
+    if (!app)
+        return;
+    const QString before = ml->captureUndoSnapshot();
+    ml->restoreSnapshotInPlace(app, d_baselineSnapshot, -1, false,
+                               ml->capturedLayerIdentities(d_baselineSnapshot));
+    ml->pushUndoSnapshot(tr("Cancel Plot Details"), before);
+}
+
+void PlotDialog::linkSeriesColor(const QColor &c, ColorButton *source)
+{
+    if (d_loadingUi || d_linkingColors || !c.isValid() || !boxLinkLineColor
+        || !boxLinkLineColor->isChecked() || !listBox)
+        return;
+    QTreeWidgetItem *cur = listBox->currentItem();
+    if (!cur || cur->type() != CurveTreeItem::PlotCurveTreeItem)
+        return;
+    auto *ci = static_cast<CurveTreeItem *>(cur);
+    const QwtPlotItem *it = ci->isCurveAlive() ? ci->plotItem() : nullptr;
+    if (!it || it->rtti() != QwtPlotItem::Rtti_PlotCurve || ci->plotItemType() == Graph::ErrorBars
+        || ci->plotItemType() == Graph::Box || ci->plotItemType() == Graph::Pie)
+        return;
+    QScopedValueRollback<bool> guard(d_linkingColors, true);
+    ColorButton *lineBtn = penWidget ? penWidget->lineColorButton() : nullptr;
+    if (lineBtn && source != lineBtn && lineBtn->color() != c)
+        lineBtn->setColor(c); // PenWidget::penChanged marks the line page
+    if (source != boxSymbolColor && boxSymbolColor->color() != c) {
+        boxSymbolColor->setColor(c);
+        markTabDirty(symbolPage);
+    }
+    const bool hollow = boxHollowSymbol && boxHollowSymbol->isChecked();
+    if (boxFillSymbol->isChecked() && !hollow && boxFillColor->color() != c) {
+        boxFillColor->setColor(c);
+        markTabDirty(symbolPage);
+    }
+    d_linkedErrorColor = c;
 }
 
 void PlotDialog::connectTabDirtySignals(QWidget *tabPage)
@@ -2733,8 +2973,15 @@ void PlotDialog::connectTabDirtySignals(QWidget *tabPage)
                 [this, tabPage](bool) { markTabDirty(tabPage); });
     }
     for (QLineEdit *le : tabPage->findChildren<QLineEdit *>()) {
+        // Text fields (formulas, bin limits) are applied when editing finishes, not at every
+        // keystroke; the line edit of an editable combo box applies like the combo box.
+        const bool comboEdit = qobject_cast<QComboBox *>(le->parentWidget()) != nullptr;
         connect(le, &QLineEdit::textChanged, this,
-                [this, tabPage](const QString &) { markTabDirty(tabPage); });
+                [this, tabPage, comboEdit](const QString &) { markTabDirty(tabPage, comboEdit); });
+        connect(le, &QLineEdit::editingFinished, this, [this, tabPage]() {
+            if (d_dirtyTabs.contains(tabPage) && d_liveApplyTimer)
+                d_liveApplyTimer->start();
+        });
     }
     for (ColorButton *colBtn : tabPage->findChildren<ColorButton *>()) {
         connect(colBtn, &ColorButton::changed, this,
@@ -2916,9 +3163,16 @@ bool PlotDialog::acceptParams()
     if (cur && cur->type() == CurveTreeItem::PlotCurveTreeItem
         && !static_cast<CurveTreeItem *>(cur)->isCurveAlive()) {
         d_dirtyTabs.clear();
+        takeBaseline();
         return true;
     }
-    return commitParamsForItem(cur, true);
+    if (d_liveApplyTimer)
+        d_liveApplyTimer->stop();
+    const bool ok = commitParamsForItem(cur, true);
+    // Apply / OK keep what is shown: Cancel after them goes back only to this point.
+    if (ok)
+        takeBaseline();
+    return ok;
 }
 
 bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitAccept)
@@ -2971,8 +3225,15 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
         axesFont = clampedFontSize(axesFont);
         numbersFont = clampedFontSize(numbersFont);
         legendFont = clampedFontSize(legendFont);
-        d_ml->setFonts(titleFont, axesFont, numbersFont, legendFont);
-        anyHandled = true;
+        // Only the rows that were changed (it used to write all four, and the application's
+        // default fonts, over every text of the graph).
+        const int sized = d_fontRowsSized, faced = d_fontRowsFaced;
+        d_fontRowsSized = 0;
+        d_fontRowsFaced = 0;
+        if (sized | faced) {
+            applyFontRows(sized, faced);
+            anyHandled = true;
+        }
     }
 
     if (tabsToCommit.contains(printPage)) {
@@ -3218,6 +3479,20 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
             lineOrSymbolCommitted = true;
             needReplot = true;
             anyHandled = true;
+        }
+
+        if (lineOrSymbolCommitted && d_linkedErrorColor.isValid()) {
+            // The error bars of this curve take the series colour (their own alpha is kept).
+            if (auto *dc = dynamic_cast<DataCurve *>(plotItem)) {
+                for (DataCurve *eb : dc->errorBarsList()) {
+                    if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb)) {
+                        QColor ec = d_linkedErrorColor;
+                        ec.setAlpha(er->color().alpha());
+                        er->setColor(ec);
+                    }
+                }
+            }
+            d_linkedErrorColor = QColor();
         }
 
         if (lineOrSymbolCommitted && boxPlotType->isEnabled() && boxPlotType->count() > 1
@@ -3849,7 +4124,11 @@ void PlotDialog::setTitlesFont()
         if (font.family().trimmed().isEmpty())
             font.setFamily("Arial");
         titleFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(titleFont, font);
-        syncFontSizeBoxes();
+        d_fontRowsFaced |= FontRowTitle;
+        {
+            QScopedValueRollback<bool> guard(d_loadingUi, true);
+            syncFontSizeBoxes();
+        }
         markTabDirty(fontsPage);
     }
 }
@@ -3866,7 +4145,11 @@ void PlotDialog::setAxesLabelsFont()
         if (font.family().trimmed().isEmpty())
             font.setFamily("Arial");
         axesFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(axesFont, font);
-        syncFontSizeBoxes();
+        d_fontRowsFaced |= FontRowAxisTitles;
+        {
+            QScopedValueRollback<bool> guard(d_loadingUi, true);
+            syncFontSizeBoxes();
+        }
         markTabDirty(fontsPage);
     }
 }
@@ -3883,7 +4166,11 @@ void PlotDialog::setAxesNumbersFont()
         if (font.family().trimmed().isEmpty())
             font.setFamily("Arial");
         numbersFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(numbersFont, font);
-        syncFontSizeBoxes();
+        d_fontRowsFaced |= FontRowNumbers;
+        {
+            QScopedValueRollback<bool> guard(d_loadingUi, true);
+            syncFontSizeBoxes();
+        }
         markTabDirty(fontsPage);
     }
 }
@@ -3900,7 +4187,11 @@ void PlotDialog::setLegendsFont()
         if (font.family().trimmed().isEmpty())
             font.setFamily("Arial");
         legendFont = PlotStyleLimits::preserveFractionalPtAfterFontDialog(legendFont, font);
-        syncFontSizeBoxes();
+        d_fontRowsFaced |= FontRowLegend;
+        {
+            QScopedValueRollback<bool> guard(d_loadingUi, true);
+            syncFontSizeBoxes();
+        }
         markTabDirty(fontsPage);
     }
 }
@@ -3920,7 +4211,10 @@ void PlotDialog::initFonts(const QFont &titlefont, const QFont &axesfont, const 
     legendFont = legendfont;
     if (legendFont.family().isEmpty())
         legendFont.setFamily("Arial");
+    d_fontRowsSized = 0;
+    d_fontRowsFaced = 0;
     // Same size range as every other font-size control (kFontSizeMin..kFontSizeMax pt).
+    QScopedValueRollback<bool> guard(d_loadingUi, true);
     syncFontSizeBoxes();
 }
 
@@ -3982,6 +4276,11 @@ void PlotDialog::closeEvent(QCloseEvent *e)
         app->d_extended_plot_dialog = btnMore->isChecked();
     if (d_externalSyncTimer)
         d_externalSyncTimer->stop();
+    // The window's close button is Cancel: the edits shown since opening (or Apply) are undone.
+    if (d_liveApplyTimer)
+        d_liveApplyTimer->stop();
+    d_dirtyTabs.clear();
+    revertToBaseline();
 
     e->accept();
 }
@@ -4007,7 +4306,52 @@ void PlotDialog::done(int r)
 
 void PlotDialog::reject()
 {
+    // The edits are shown as they are made; Cancel puts the graph back as it was when the
+    // dialog opened (or at the last Apply), including edits of other curves and layers.
+    if (d_liveApplyTimer)
+        d_liveApplyTimer->stop();
+    d_dirtyTabs.clear();
+    revertToBaseline();
     QDialog::reject();
+}
+
+bool PlotDialog::selectErrorBars(int curveIndex)
+{
+    if (!listBox)
+        return false;
+    QTreeWidgetItem *cur = listBox->currentItem();
+    LayerItem *layerItem = nullptr;
+    if (cur && cur->type() == LayerItem::LayerTreeItem)
+        layerItem = static_cast<LayerItem *>(cur);
+    else if (cur && cur->type() == CurveTreeItem::PlotCurveTreeItem)
+        layerItem = dynamic_cast<LayerItem *>(cur->parent());
+    Graph *g = layerItem ? layerItem->graph() : nullptr;
+    if (!g || curveIndex < 0 || curveIndex >= g->curves())
+        return false;
+    QwtPlotItem *it = g->plotItem(curveIndex);
+    QwtErrorPlotCurve *er = dynamic_cast<QwtErrorPlotCurve *>(it);
+    if (!er) {
+        auto *dc = dynamic_cast<DataCurve *>(it);
+        const QList<DataCurve *> bars = dc ? dc->errorBarsList() : QList<DataCurve *>();
+        for (DataCurve *b : bars) {
+            if ((er = dynamic_cast<QwtErrorPlotCurve *>(b)))
+                break;
+        }
+    }
+    if (!er)
+        return false;
+    for (int k = 0; k < layerItem->childCount(); ++k) {
+        auto *ci = dynamic_cast<CurveTreeItem *>(layerItem->child(k));
+        if (ci && ci->plotItem() == er) {
+            layerItem->setExpanded(true);
+            listBox->setCurrentItem(ci);
+            if (privateTabWidget->indexOf(errorsPage) >= 0)
+                privateTabWidget->setCurrentWidget(errorsPage);
+            updateCurveMoveButtons();
+            return privateTabWidget->currentWidget() == errorsPage;
+        }
+    }
+    return false;
 }
 
 /*****************************************************************************

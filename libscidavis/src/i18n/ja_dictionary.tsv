@@ -1931,7 +1931,7 @@ EIS Nyquist Plot (Randles-CPE)	EIS ナイキスト線図 (Randles-CPE)
 EIS analysis requires at least 4 valid positive-frequency data points.	EIS解析には正の周波数を持つ有効なデータ点が4点以上必要です。
 EMG (Exponentially Modified Gaussian)	EMG (指数修飾ガウス関数)
 EMG Fit	EMG (指数修飾ガウス) フィット
-Edge Color	輪郭色
+Edge Color	輪郭の色
 Edge Width	輪郭線幅
 Edit	編集
 Edit &Range...	データ範囲を編集(&R)...
@@ -3666,7 +3666,7 @@ Plot Matrix Contour Lines	行列等高線プロットを作成
 Plot Mean ± SD Dashed Curves	平均 ± 標準偏差 (SD) の破線曲線をプロット
 Plot PSD Result	PSD 結果をプロット
 Plot Probability Curve	確率曲線をプロット
-Plot Properties	列の役割の変更
+Plot Properties	プロットの詳細の変更
 Plot Scatter Graph	散布図を作成
 Plot Selection	選択項目をプロット
 Plot Statistical Box-and-Whisker Chart	統計箱ひげ図を作成
@@ -7716,3 +7716,53 @@ Bar Width:	エラーバーの太さ:	GraphInspectorDock
 Edit Plot Title	グラフタイトルの編集	GraphInspectorDock
 Edit Legend Header	凡例見出しの編集	GraphInspectorDock
 Edit Annotation Text	注記テキストの編集	GraphInspectorDock
+# --- 2026-12-07 グラフ操作改善 (C) ---
+Solid	実線	PenWidget
+Dash	破線	PenWidget
+Dot	点線	PenWidget
+DashDot	一点鎖線	PenWidget
+DashDotDot	二点鎖線	PenWidget
+Custom	カスタム	PenWidget
+Triangle	三角形 (▲)	SymbolBox
+Cross	十字 (+)	SymbolBox
+Titles	グラフタイトル	PlotDialog
+Axes Numbers	目盛り数字	PlotDialog
+Legends	凡例・注記	PlotDialog
+Symbol and error bars take the line color	シンボルとエラーバーも線と同じ色にする
+When the line color changes, the symbol edge and fill and the error bars of this curve change with it. Clear to color them separately.	線の色を変えると、この曲線のシンボルの輪郭・塗りとエラーバーも同じ色になります。別々の色にするときはチェックを外します。
+Line and error bars take the edge color	線とエラーバーも輪郭と同じ色にする
+When the edge color changes, the line and the error bars of this curve change with it. Clear to color them separately.	輪郭の色を変えると、この曲線の線とエラーバーも同じ色になります。別々の色にするときはチェックを外します。
+Cancel Plot Details	プロットの詳細の取り消し
+Origin default colors	Origin の既定色
+Recent colors	最近使った色
+More Colors...	その他の色...
+Click to choose a color	クリックして色を選びます
+Black	黒	ColorPickerPopup
+Red	赤	ColorPickerPopup
+Green	緑	ColorPickerPopup
+Blue	青	ColorPickerPopup
+Cyan	シアン	ColorPickerPopup
+Magenta	マゼンタ	ColorPickerPopup
+Yellow	黄	ColorPickerPopup
+Dark Yellow	暗い黄	ColorPickerPopup
+Navy	紺	ColorPickerPopup
+Purple	紫	ColorPickerPopup
+Wine	ワイン	ColorPickerPopup
+Olive	オリーブ	ColorPickerPopup
+Dark Cyan	暗いシアン	ColorPickerPopup
+Royal	ロイヤルブルー	ColorPickerPopup
+Orange	オレンジ	ColorPickerPopup
+Violet	バイオレット	ColorPickerPopup
+Pink	ピンク	ColorPickerPopup
+White	白	ColorPickerPopup
+LT Gray	明るい灰色	ColorPickerPopup
+Gray	灰色	ColorPickerPopup
+LT Yellow	明るい黄	ColorPickerPopup
+LT Cyan	明るいシアン	ColorPickerPopup
+LT Magenta	明るいマゼンタ	ColorPickerPopup
+Dark Gray	暗い灰色	ColorPickerPopup
+A&xis titles	軸タイトル(&X)
+Tick &numbers	目盛り数字(&N)
+&Legends and notes	凡例・注記(&L)
+Graph t&itle	グラフタイトル(&I)
+Default font of new graphs. Click to change the typeface and size.	新しいグラフの既定のフォントです。クリックすると書体と大きさを変えられます。

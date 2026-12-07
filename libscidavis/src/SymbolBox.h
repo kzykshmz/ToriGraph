@@ -50,6 +50,8 @@ public:
 
 protected:
     void init();
+    //! Hides the UTriangle row (drawn as Triangle) unless it is the current one.
+    void updateDuplicateRows();
 };
 
 #endif

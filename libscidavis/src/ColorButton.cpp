@@ -27,12 +27,15 @@
  *                                                                         *
  ***************************************************************************/
 #include "ColorButton.h"
+#include "ColorHistory.h"
 #include "IconLoader.h"
 
 #include <algorithm>
 #include <iterator>
 
 #include <QColorDialog>
+#include <QEvent>
+#include <QMouseEvent>
 #include <QPalette>
 #include <QPushButton>
 #include <QHBoxLayout>
@@ -135,10 +138,16 @@ void ColorButton::init()
         QColorDialog::setStandardColor(j, kStandardPaletteFirstRow[j].rgb());
     btn_size = 28;
     selectButton = new QPushButton(IconLoader::duotoneIcon("color-palette"), QString(), this);
+    selectButton->setObjectName(QStringLiteral("ColorButtonSelect"));
     selectButton->setMinimumWidth(btn_size);
     selectButton->setMinimumHeight(btn_size);
 
     display = new QFrame(this);
+    display->setObjectName(QStringLiteral("ColorButtonDisplay"));
+    // The colour sample opens the chooser too (it used to be only the small icon beside it).
+    display->setCursor(Qt::PointingHandCursor);
+    display->setToolTip(tr("Click to choose a color"));
+    display->installEventFilter(this);
     display->setLineWidth(2);
     display->setFrameStyle(QFrame::Panel | QFrame::Sunken);
     display->setMinimumHeight(btn_size);
@@ -208,11 +217,22 @@ QSize ColorButton::sizeHint() const
     return QSize(4 * btn_size, btn_size);
 }
 
+bool ColorButton::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == display && event->type() == QEvent::MouseButtonRelease) {
+        auto *me = static_cast<QMouseEvent *>(event);
+        if (me->button() == Qt::LeftButton && display->rect().contains(me->pos()) && isEnabled()) {
+            pickColor();
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
 void ColorButton::pickColor()
 {
-    QColor c = QColorDialog::getColor(color(), this, "Select color",
-                                      QColorDialog::DontUseNativeDialog
-                                              | QColorDialog::ShowAlphaChannel);
+    // Origin's default colours, the recent colours and "More Colors..." (QColorDialog).
+    const QColor c = ColorPickerPopup::pick(this, color(), tr("Select Color"));
     if (!c.isValid() || c == color())
         return;
     setColor(c);

@@ -56,6 +56,8 @@ public:
     explicit PenWidget(QWidget *parent = 0, QPen pen = QPen());
 
     QPen pen() const { return m_pen; }
+    //! The line colour button (the plot dialog links the symbol and error bar colours to it).
+    ColorButton *lineColorButton() const { return colorButton; }
 
 signals:
     void penChanged(const QPen &pen);

@@ -2557,16 +2557,16 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     ::future::Table::setDefaultCommentVisibility(d_show_table_comments);
     if (restoreWindowLayout)
         updateExplorerAdaptiveLayout();
+    // Only the Windows *UI* typefaces (the dialog font that leaked into graph fonts) fall back to
+    // Arial. Yu Gothic, Meiryo, MS PGothic and other Japanese typefaces chosen for graphs are
+    // kept (they used to be reset to Arial at every start).
     auto sanitizePlotFontToArial = [migrateArialGraphFonts](QFont &f) {
         const QString fam = f.family().trimmed();
         const bool isWinUiFont = fam.isEmpty()
                 || fam.compare("Yu Gothic UI", Qt::CaseInsensitive) == 0
-                || fam.compare("Yu Gothic", Qt::CaseInsensitive) == 0
                 || fam.compare("MS UI Gothic", Qt::CaseInsensitive) == 0
-                || fam.compare("MS PGothic", Qt::CaseInsensitive) == 0
                 || fam.compare("MS Shell Dlg 2", Qt::CaseInsensitive) == 0
-                || fam.compare("Meiryo UI", Qt::CaseInsensitive) == 0
-                || fam.compare("Meiryo", Qt::CaseInsensitive) == 0;
+                || fam.compare("Meiryo UI", Qt::CaseInsensitive) == 0;
         if (migrateArialGraphFonts || isWinUiFont)
             f.setFamily("Arial");
     };

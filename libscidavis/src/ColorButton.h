@@ -104,11 +104,14 @@ signals:
 protected:
     //! Initialize the widget (called from constructor)
     void init();
+    //! A click on the colour sample opens the chooser as the button beside it does.
+    bool eventFilter(QObject *watched, QEvent *event) override;
     //! Array containing the predefined colors. Stored colour indices refer to this array, so its
     //! order and size must never change (the first-row standard palette is kept separately).
     static const QColor colors[];
 
-private slots:
+public slots:
+    //! Opens the colour chooser (Origin's default colours, recent colours, More Colors...).
     void pickColor();
 
 private:
