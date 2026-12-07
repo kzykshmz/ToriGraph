@@ -8,6 +8,7 @@
 #define CANVAS_INLINE_TEXT_EDITOR_H
 
 #include <QFrame>
+#include <QMap>
 #include <QPointer>
 #include <QRect>
 #include <QString>
@@ -17,6 +18,7 @@ class MultiLayer;
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
+class QToolButton;
 
 class CanvasInlineTextEditor : public QFrame
 {
@@ -39,6 +41,16 @@ public:
 
     static void cancelActiveForMultiLayer(MultiLayer *ml);
     static void cancelActiveForGraph(Graph *g);
+    //! The editor that is open now, or nullptr.
+    static CanvasInlineTextEditor *activeEditor();
+
+    //! Marks the edited text annotation as just placed on the canvas. Confirming a change
+    //! pushes one Undo step "Add Text Annotation" from  beforeSnapshot (the page before the
+    //! text was placed); Esc, or closing without a change, removes the text again.
+    void setNewTextAnnotation(const QString &beforeSnapshot);
+    //! Shows which format button to press next (opened from the mini toolbar's x2 / x^2):
+    //! the button is emphasised and the hint asks for the characters to format.
+    void emphasizeFormatButton(const QString &openTag);
 
     static QString normalizeOriginRichText(const QString &input);
 
@@ -59,6 +71,8 @@ private:
 
     void commitIfNeeded();
     void cancelAndClose();
+    void removeNewTextAnnotation();
+    QString keyHintText() const;
     void openLegacyDetailsDialog();
 
     static QPointer<CanvasInlineTextEditor> s_active;
@@ -77,6 +91,12 @@ private:
     QLineEdit *d_line_edit = nullptr;
     QPlainTextEdit *d_text_edit = nullptr;
     QLabel *d_preview_label = nullptr;
+    QLabel *d_key_hint = nullptr;
+    QMap<QString, QToolButton *> d_format_buttons;
+
+    bool d_new_text = false;
+    bool d_keep_new_text = false;
+    QString d_new_text_before;
 
     bool d_finished = false;
 };

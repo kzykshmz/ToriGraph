@@ -34,6 +34,7 @@
 #include <QPointer>
 #include <QString>
 
+class QLabel;
 class QLineEdit;
 class QRect;
 class QTimer;
@@ -92,6 +93,18 @@ public:
     QwtScaleWidget *selectedAxis() { return d_selected_axis; };
     //! Returns a pointer to the active axis in the plot layer.
     QwtScaleWidget *currentAxis() { return d_current_axis; };
+
+    //! Status / tooltip text shown when a plain wheel turns over an axis (it scrolls the page).
+    static QString axisWheelHint();
+    //! Tooltip of every axis widget: what clicking, dragging and the wheel do.
+    static QString axisToolTip();
+    //! Faint "click to add" label shown where an empty axis title would go while that axis is
+    //! hovered or selected (a widget on the page, so it is never printed or exported).
+    QLabel *emptyTitlePlaceholder() const { return d_title_placeholder.data(); }
+    int emptyTitlePlaceholderAxis() const { return d_placeholder_axis; }
+    //! Shows the placeholder for \a scale when its title is empty (nullptr: recompute from the
+    //! selection only).
+    void updateEmptyTitlePlaceholder(QwtScaleWidget *hovered = nullptr);
 
 signals:
     //! Emitted when the user clicks on one of the monitored axes.
@@ -154,6 +167,10 @@ private:
     bool d_left_click_pending;
     bool d_axis_panning;
     bool d_press_on_title = false;
+    bool d_title_click_pending = false;
+    QPointer<QLabel> d_title_placeholder;
+    int d_placeholder_axis = -1;
+    void openEmptyAxisTitleEditor();
     QString d_pan_undo_snapshot;
     QTimer *d_wheel_undo_timer = nullptr;
     QString d_pending_wheel_undo_snap;

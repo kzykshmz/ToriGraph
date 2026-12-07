@@ -293,21 +293,27 @@ void CanvasInlineTextEditor::buildUi(bool multiLine, const QString &initialText)
     };
 
     QToolButton *btnItalic = makeBtn(QStringLiteral("I"), tr("Italic (Ctrl+I)"), false, true);
+    d_format_buttons.insert(QStringLiteral("<i>"), btnItalic);
     connect(btnItalic, &QToolButton::clicked, this,
             [this]() { wrapSelection(QStringLiteral("<i>"), QStringLiteral("</i>")); });
     strip->addWidget(btnItalic);
 
     QToolButton *btnBold = makeBtn(QStringLiteral("B"), tr("Bold (Ctrl+B)"), true, false);
+    d_format_buttons.insert(QStringLiteral("<b>"), btnBold);
     connect(btnBold, &QToolButton::clicked, this,
             [this]() { wrapSelection(QStringLiteral("<b>"), QStringLiteral("</b>")); });
     strip->addWidget(btnBold);
 
     QToolButton *btnSub = makeBtn(QStringLiteral("X\u2082"), tr("Subscript"));
+    btnSub->setObjectName(QStringLiteral("InlineSubscriptButton"));
+    d_format_buttons.insert(QStringLiteral("<sub>"), btnSub);
     connect(btnSub, &QToolButton::clicked, this,
             [this]() { wrapSelection(QStringLiteral("<sub>"), QStringLiteral("</sub>")); });
     strip->addWidget(btnSub);
 
     QToolButton *btnSup = makeBtn(QStringLiteral("X\u00B2"), tr("Superscript"));
+    btnSup->setObjectName(QStringLiteral("InlineSuperscriptButton"));
+    d_format_buttons.insert(QStringLiteral("<sup>"), btnSup);
     connect(btnSup, &QToolButton::clicked, this,
             [this]() { wrapSelection(QStringLiteral("<sup>"), QStringLiteral("</sup>")); });
     strip->addWidget(btnSup);
@@ -398,7 +404,70 @@ void CanvasInlineTextEditor::buildUi(bool multiLine, const QString &initialText)
             " padding: 3px 6px; }"));
     d_preview_label->hide();
     root->addWidget(d_preview_label);
+
+    // The keys are the same in every inline editor; say so under the field.
+    d_key_hint = new QLabel(this);
+    d_key_hint->setObjectName(QStringLiteral("InlineEditorKeyHint"));
+    d_key_hint->setTextFormat(Qt::PlainText);
+    d_key_hint->setStyleSheet(QStringLiteral(
+            "QLabel { font-size: 8.5pt; color: #64748B; background: transparent; padding: 0 2px; }"));
+    d_key_hint->setText(keyHintText());
+    root->addWidget(d_key_hint);
     updateRichPreview();
+}
+
+QString CanvasInlineTextEditor::keyHintText() const
+{
+    if (d_text_edit)
+        return tr("Enter: confirm / Shift+Enter: new line / Esc: cancel");
+    return tr("Enter: confirm / Esc: cancel");
+}
+
+CanvasInlineTextEditor *CanvasInlineTextEditor::activeEditor()
+{
+    return s_active.data();
+}
+
+void CanvasInlineTextEditor::setNewTextAnnotation(const QString &beforeSnapshot)
+{
+    if (d_kind != TargetKind::TextAnnotation)
+        return;
+    d_new_text = true;
+    d_new_text_before = beforeSnapshot;
+}
+
+void CanvasInlineTextEditor::emphasizeFormatButton(const QString &openTag)
+{
+    QToolButton *btn = d_format_buttons.value(openTag, nullptr);
+    if (!btn)
+        return;
+    btn->setStyleSheet(QStringLiteral(
+            "QToolButton { background: #DBEAFE; border: 1.5px solid #2563EB; color: #1E3A8A; }"));
+    if (d_key_hint)
+        d_key_hint->setText(tr("Select the characters to format, then press %1").arg(btn->text())
+                            + QStringLiteral("  |  ") + keyHintText());
+    adjustSize();
+}
+
+void CanvasInlineTextEditor::removeNewTextAnnotation()
+{
+    // The text was placed only a moment ago and nothing was typed: take it away again, so a
+    // cancelled placement leaves the page as it was (and no Undo step).
+    Graph *g = d_graph.data();
+    if (!g || !g->plotWidget() || d_marker_key < 0)
+        return;
+    if (!dynamic_cast<Legend *>(g->plotWidget()->marker(d_marker_key)))
+        return;
+    // Select the text without a move/resize frame: removing it from such a frame clears
+    // the selection before the text itself is removed.
+    g->deselectMarker();
+    g->setCurrentSelection(
+            { Graph::GraphSelection::TextAnnotation, static_cast<int>(d_marker_key), -1 });
+    if (g->selectedMarkerKey() != d_marker_key)
+        g->setSelectedMarker(d_marker_key, false);
+    g->removeMarker();
+    g->deselect();
+    g->replot();
 }
 
 void CanvasInlineTextEditor::popupNearRect(const QRect &anchorGlobalRect)
@@ -579,7 +648,10 @@ void CanvasInlineTextEditor::cancelActiveForGraph(Graph *g)
 
 void CanvasInlineTextEditor::cancelAndClose()
 {
+    const bool removeNew = d_new_text && !d_finished;
     d_finished = true;
+    if (removeNew)
+        removeNewTextAnnotation();
     close();
 }
 
@@ -599,10 +671,25 @@ void CanvasInlineTextEditor::commitIfNeeded()
 
     const QString rawEdited = currentEditorText();
     const QString normalized = normalizeOriginRichText(rawEdited);
-    if (normalized == d_initial_clean_text && rawEdited == d_initial_clean_text)
+    const bool unchanged = normalized == d_initial_clean_text && rawEdited == d_initial_clean_text;
+    if (d_new_text && unchanged) {
+        if (d_keep_new_text) {
+            // Details... on a text placed just now: keep it as one "add" step.
+            if (!d_new_text_before.isEmpty())
+                ml->pushUndoSnapshot(tr("Add Text Annotation"), d_new_text_before);
+        } else {
+            removeNewTextAnnotation();
+        }
+        return;
+    }
+    if (d_new_text && normalized.trimmed().isEmpty() && !d_keep_new_text) {
+        removeNewTextAnnotation();
+        return;
+    }
+    if (unchanged)
         return;
 
-    const QString beforeSnap = ml->captureUndoSnapshot();
+    const QString beforeSnap = d_new_text ? d_new_text_before : ml->captureUndoSnapshot();
 
     switch (d_kind) {
     case TargetKind::AxisTitle: {
@@ -669,7 +756,9 @@ void CanvasInlineTextEditor::commitIfNeeded()
         g->replot();
         emit g->modifiedGraph();
         if (ml && !beforeSnap.isEmpty())
-            ml->pushUndoSnapshot(tr("Edit Text Annotation"), beforeSnap);
+            ml->pushUndoSnapshot(d_new_text ? tr("Add Text Annotation")
+                                            : tr("Edit Text Annotation"),
+                                 beforeSnap);
         break;
     }
     }
@@ -677,6 +766,8 @@ void CanvasInlineTextEditor::commitIfNeeded()
 
 void CanvasInlineTextEditor::openLegacyDetailsDialog()
 {
+    // A text placed just now stays when its details dialog is opened.
+    d_keep_new_text = true;
     commitIfNeeded();
     const QPointer<Graph> graphGuard = d_graph;
     const TargetKind kind = d_kind;

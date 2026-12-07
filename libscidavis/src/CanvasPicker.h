@@ -78,7 +78,10 @@ public:
     }
 
 private:
-    void drawTextMarker(const QPoint &);
+    //! Places a new text annotation at the point. \return true when the inline editor opened
+    //! for it: the editor then owns the Undo step ("Add Text Annotation", taken from
+    //! \a beforeSnapshot) and removes the text again if it is cancelled or left unchanged.
+    bool drawTextMarker(const QPoint &, const QString &beforeSnapshot = QString());
     void drawLineMarker(const QPoint &, bool endArrow);
     void updatePassiveHoverReadout(const QPoint &canvasPos);
     void updateHoverCursor(const QPoint &canvasPos);
@@ -127,6 +130,10 @@ private:
     QPointer<SelectionMoveResizer> d_forwarded_resizer;
     QPoint d_press_pos;
     bool d_left_click_pending;
+    //! Where the last click that selected a curve was: a click at the same place again
+    //! steps to the next curve drawn there (overlapping curves).
+    QPoint d_last_curve_click_pos;
+    bool d_last_curve_click_valid = false;
 
     bool d_outer_legend_dragging = false;
     bool d_outer_legend_moved = false;

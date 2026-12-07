@@ -28,7 +28,9 @@ public:
         TargetCanvas = 0,
         TargetAxis = 1,
         TargetCurve = 2,
-        TargetLegend = 3
+        TargetLegend = 3,
+        TargetAxisTitle = 4,
+        TargetGraphTitle = 5
     };
 
     explicit GraphMiniToolbar(QWidget *parent = nullptr);
@@ -50,6 +52,14 @@ public:
     void popupForAxis(Graph *g, int qwtAxisId, const QPoint &globalPos);
     void popupForCurve(Graph *g, int curveIndex, const QPoint &globalPos);
     void popupForLegend(Graph *g, Legend *legend, const QPoint &globalPos);
+    //! Text toolbar for an axis title (size, colour, sub/superscript, edit).
+    void popupForAxisTitle(Graph *g, int qwtAxisId, const QPoint &globalPos);
+    //! Text toolbar for the graph title.
+    void popupForGraphTitle(Graph *g, const QPoint &globalPos);
+    int currentAxisId() const { return d_axis_id; }
+    //! Whether the axis text size controls change all four axes: follows the Inspector's
+    //! "All 4 axes" check box (on by default, also when the Inspector is not built yet).
+    bool axisFontAppliesToAllAxes() const;
     void showForLegend(Graph *g, Legend *legend, const QPoint &globalPos)
     {
         popupForLegend(g, legend, globalPos);
@@ -104,10 +114,27 @@ private slots:
     void onAxisToggleZeroXLine();
     void onAxisAddMeanLine();
     void onAxisAddRefLineDialog();
+    // Tick numbers (目盛り数字) and axis titles (軸タイトル) have their own size controls.
     void onAxisFontDec();
     void onAxisFontInc();
     void onAxisPickFontSize();
+    void onAxisTitleFontDec();
+    void onAxisTitleFontInc();
+    void onAxisPickTitleFontSize();
     void onAxisPickTextColor();
+
+    // Curve stepping (overlapping curves): same as the [ and ] keys
+    void onCurvePrev();
+    void onCurveNext();
+
+    // Axis title / graph title text actions
+    void onTitlePickTextColor();
+    void onTitleFontDec();
+    void onTitleFontInc();
+    void onTitlePickFontSize();
+    void onTitleSubscript();
+    void onTitleSuperscript();
+    void onTitleEditInline();
 
     // Layer / Canvas actions
     void onCanvasToggleBoxFrame();
@@ -159,11 +186,18 @@ private:
     void reclampToAvailableBounds();
     bool isLegendValid() const;
     void applyCurveLineSymbolMode(int mode);
-    void applyLegendMarkupToggle(const QString &openTag, const QString &closeTag,
-                                 const QString &undoLabel);
-    void adjustAxisFont(int deltaPt);
+    enum class FontPart { AxisTicks, AxisTitle, Legend, GraphTitle };
+    //! Opens the inline editor for the legend / text / title under the bar; with a tag the
+    //! matching format button is emphasised (x2 / x^2 act on the characters chosen there).
+    void openInlineEditorForTarget(const QString &emphasizeTag);
+    //! Sets (absolutePt > 0) or steps the size of one kind of axis text, on this axis or on all
+    //! four axes, keeping the plot frame where it is.
+    void applyAxisFontSize(bool title, double deltaPt, double absolutePt = -1.0);
+    void applyGraphTitleFontSize(double deltaPt, double absolutePt = -1.0);
     void adjustLegendFont(int deltaPt);
-    void pickFontSize(bool axis);
+    void pickFontSize(FontPart part);
+    double currentFontPt(FontPart part) const;
+    void stepCurve(int step);
     QColor pickColorWithPalettePopup(QWidget *anchorWidget, const QColor &initial,
                                      const QString &dialogTitle);
     void shutdownForQuit();

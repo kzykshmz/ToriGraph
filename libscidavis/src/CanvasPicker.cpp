@@ -658,8 +658,9 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
         if (me->button() == Qt::LeftButton && g->drawTextActive()) {
             MultiLayer *ml = g->multiLayerParent();
             const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
-            drawTextMarker(me->pos());
-            if (ml && !beforeSnap.isEmpty())
+            // With the inline editor open, the editor pushes the one Undo step (adding and
+            // typing the text) or removes the text if it is cancelled or left unchanged.
+            if (!drawTextMarker(me->pos(), beforeSnap) && ml && !beforeSnap.isEmpty())
                 ml->pushUndoSnapshot(tr("Add Text Annotation"), beforeSnap);
             return true;
         }
@@ -761,7 +762,43 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
         int curveKey = g->isPiePlot()
                 ? -1
                 : plotWidget->closestCurveInteractive(me->pos(), dist, point);
+        // Curves drawn on top of each other: clicking the same place again selects the next
+        // one there (the nearest comes first). Shift/Ctrl clicks keep their own meaning.
+        int overlapPos = -1;
+        int overlapCount = 0;
+        if (curveKey >= 0 && dist < curveTolPx && me->button() == Qt::LeftButton
+            && !(me->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) {
+            const QVector<QPair<int, int>> near =
+                    plotWidget->curvesNearInteractive(me->pos(), curveTolPx);
+            overlapCount = near.size();
+            if (overlapCount > 1) {
+                const Graph::GraphSelection cur = g->currentSelection();
+                const int curKey = (cur.kind == Graph::GraphSelection::Curve && cur.primaryId >= 0
+                                    && cur.primaryId < g->curves())
+                        ? g->curveKey(cur.primaryId)
+                        : -1;
+                int at = -1;
+                for (int i = 0; i < near.size(); ++i) {
+                    if (near[i].first == curKey)
+                        at = i;
+                }
+                const bool samePlace = d_last_curve_click_valid
+                        && (me->pos() - d_last_curve_click_pos).manhattanLength() <= 4;
+                if (samePlace && at >= 0) {
+                    overlapPos = (at + 1) % near.size();
+                    curveKey = near[overlapPos].first;
+                    point = near[overlapPos].second;
+                } else {
+                    for (int i = 0; i < near.size(); ++i) {
+                        if (near[i].first == curveKey)
+                            overlapPos = i;
+                    }
+                }
+            }
+        }
         if (curveKey >= 0 && dist < curveTolPx) {
+            d_last_curve_click_pos = me->pos();
+            d_last_curve_click_valid = true;
             if (g->markerSelected())
                 g->deselectMarker();
             QwtPlotCurve *hitCurve = plotWidget->curve(curveKey);
@@ -786,11 +823,18 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 QString dispLabel = (cIdx >= 0) ? g->resolvedAutoCurveLabel(cIdx) : QString();
                 if (dispLabel.isEmpty())
                     dispLabel = hitCurve->title().text();
-                emit g->cursorInfo(QString("%1 [%2]: X=%3, Y=%4")
-                                           .arg(toPlainStatusText(dispLabel))
-                                           .arg(rowOneBased)
-                                           .arg(hitCurve->x(point), 0, 'g', 6)
-                                           .arg(hitCurve->y(point), 0, 'g', 6));
+                QString info = QString("%1 [%2]: X=%3, Y=%4")
+                                       .arg(toPlainStatusText(dispLabel))
+                                       .arg(rowOneBased)
+                                       .arg(hitCurve->x(point), 0, 'g', 6)
+                                       .arg(hitCurve->y(point), 0, 'g', 6);
+                if (overlapCount > 1 && overlapPos >= 0)
+                    info += QStringLiteral("  ")
+                            + tr("(overlapping curves %1/%2: click the same place again for the "
+                                 "next one, [ ] keys also step)")
+                                      .arg(overlapPos + 1)
+                                      .arg(overlapCount);
+                emit g->cursorInfo(info);
             }
             if (me->button() == Qt::LeftButton && !(me->modifiers() & Qt::ShiftModifier)) {
                 d_press_pos = me->pos();
@@ -800,6 +844,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
             }
         } else {
             d_left_click_pending = false;
+            d_last_curve_click_valid = false;
             if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
                 bar->cancelScheduledAndHide();
             if (me->button() == Qt::LeftButton || me->button() == Qt::RightButton) {
@@ -898,8 +943,19 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
             emit showPlotDialog(g->curveKey(0));
             return true;
         } else {
+            // A double-click on an error bar (off the data marker) opens the error bar
+            // settings: the dialog shows the Error Bars tab for an error bar curve.
             int dist = 999, point = -1;
             int curveKey = plotWidget->closestCurveInteractive(dblMe->pos(), dist, point);
+            int errDist = 99999;
+            const int errKey = plotWidget->errorBarCurveAt(dblMe->pos(), dblCurveTolPx, &errDist);
+            if (errKey >= 0 && (curveKey < 0 || errDist <= dist)) {
+                // The error bars' own curve (not the master curve): the plot details dialog
+                // opens on their "Error Bars" page.
+                // TODO(統合): PlotDialog::selectErrorBars(index)
+                emit showPlotDialog(errKey);
+                return true;
+            }
             if (curveKey >= 0 && dist < dblCurveTolPx) {
                 if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(plotWidget->curve(curveKey))) {
                     if (DataCurve *mc = er->masterCurve()) {
@@ -1662,7 +1718,7 @@ void CanvasPicker::updatePassiveHoverReadout(const QPoint &canvasPos)
     }
 }
 
-void CanvasPicker::drawTextMarker(const QPoint &point)
+bool CanvasPicker::drawTextMarker(const QPoint &point, const QString &beforeSnapshot)
 {
     Legend mrkT(plotWidget);
     mrkT.setOrigin(point);
@@ -1681,9 +1737,14 @@ void CanvasPicker::drawTextMarker(const QPoint &point)
             const QRect localRect = created->rect();
             const QRect anchorGlobalRect(plotWidget->canvas()->mapToGlobal(localRect.topLeft()),
                                          localRect.size());
-            CanvasInlineTextEditor::openForLegendOrText(plot(), newKey, -1, anchorGlobalRect);
+            if (CanvasInlineTextEditor *ed = CanvasInlineTextEditor::openForLegendOrText(
+                        plot(), newKey, -1, anchorGlobalRect)) {
+                ed->setNewTextAnnotation(beforeSnapshot);
+                return true;
+            }
         }
     }
+    return false;
 }
 
 void CanvasPicker::drawLineMarker(const QPoint &point, bool endArrow)

@@ -365,8 +365,10 @@ int runSuite119GraphMouseKeyboardInteraction(ApplicationWindow * /*mw*/)
                                          : g->scalePicker->scaleRect(
                                                    g->plotWidget()->axisWidget(QwtPlot::xBottom))
                                                    .center();
+        // On an axis only Alt/Shift + wheel zooms (a plain wheel scrolls the page, Suite 127).
         QWheelEvent we(QPointF(at), QPointF(target->mapToGlobal(at)), QPoint(), QPoint(0, 120),
-                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+                       Qt::NoButton, variant == 0 ? Qt::NoModifier : Qt::AltModifier,
+                       Qt::NoScrollPhase, false);
         QCoreApplication::sendEvent(target, &we);
         CHECK119(!near119(xMin119(g), lo0),
                  "119d: wheel did not zoom (" << (variant == 0 ? "canvas" : "axis") << ")");

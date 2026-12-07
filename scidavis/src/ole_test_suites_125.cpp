@@ -479,9 +479,14 @@ int runSuite125EverydayFormatting(ApplicationWindow *)
         bar->popupForAxis(graph, QwtPlot::xBottom, QPoint(180, 180));
         captureMini125(bar, QStringLiteral("mini-axis"));
         const double oldAxisSize = graph->axisFont(QwtPlot::xBottom).pointSizeF();
+        const double oldAxisTitleSize = graph->axisTitleFont(QwtPlot::xBottom).pointSizeF();
+        // The tick numbers readout sets the tick numbers only; the axis title has its own
+        // readout (2026-12-07, Suite 127).
         CHECK125(inputSize125(bar, "onAxisPickFontSize", 23.5), "direct axis size dialog missing");
         CHECK125(std::fabs(graph->axisFont(QwtPlot::xBottom).pointSizeF() - 23.5) < 0.01
-                         && std::fabs(graph->axisTitleFont(QwtPlot::xBottom).pointSizeF() - 23.5) < 0.01,
+                         && std::fabs(graph->axisTitleFont(QwtPlot::xBottom).pointSizeF()
+                                      - oldAxisTitleSize)
+                                 < 0.01,
                  "direct axis size lost fractional value");
         const int undoIndex = page->undoStack()->index();
         CHECK125(inputSize125(bar, "onAxisPickFontSize", 30.0, false), "cancel size dialog missing");

@@ -34,6 +34,9 @@
 #include <QMap>
 #include <QPoint>
 #include <QPointer>
+#include <QColor>
+#include <QPair>
+#include <QVector>
 
 #include <qwt_plot.h>
 #include <qwt_plot_curve.h>
@@ -76,6 +79,13 @@ public:
     int closestCurveInteractive(const QPoint &pos, int &distOut, int &nearestVertexOut) const;
     int closestDataPoint(const QPoint &pos, int &distOut, int &vertexOut,
                          bool includeMasked = false, bool maskedOnly = false) const;
+    //! Every curve passing within tolPx of pos as (curve key, nearest vertex), nearest first.
+    //! Error bars count for their curve. Clicking the same place again steps through these.
+    QVector<QPair<int, int>> curvesNearInteractive(const QPoint &pos, int tolPx) const;
+    //! Key of the error bar curve under pos (off the data marker itself), or -1.
+    int errorBarCurveAt(const QPoint &pos, int tolPx, int *distOut = nullptr) const;
+    //! Fixed emphasis colour of the selected curve's halo (independent of the curve colour).
+    static QColor selectionAccentColor();
     QwtPlotCurve *curve(int index);
     QwtPlotItem *plotItem(int index) { return d_curves.value(index); };
     QMap<int, QwtPlotItem *> curves() { return d_curves; };
@@ -188,6 +198,8 @@ protected:
 
     void drawInwardTicks(QPainter *painter, const QRect &rect, const QwtScaleMap &map, int axis,
                          bool min, bool maj) const;
+    void drawSelectionHalo(QPainter *painter, const QRect &rect, const QwtScaleMap map[axisCnt],
+                           QwtPlotCurve *hc, bool specialty) const;
     Grid *d_grid;
     QMap<int, QwtPlotItem *> d_curves;
     QMap<int, QwtPlotMarker *> d_markers;

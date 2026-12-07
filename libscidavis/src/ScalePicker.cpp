@@ -43,6 +43,9 @@
 
 #include <QApplication>
 #include <QContextMenuEvent>
+#include <QCursor>
+#include <QElapsedTimer>
+#include <QLabel>
 #include <QKeyEvent>
 #include <QLineEdit>
 #include <QLocale>
@@ -75,6 +78,9 @@ ScalePicker::~ScalePicker()
 {
     flushPendingWheelUndo();
     cancelInlineScaleEditor();
+    // The placeholder lives on the page, outside this layer: take it with the layer.
+    if (d_title_placeholder)
+        d_title_placeholder->deleteLater();
 }
 
 void ScalePicker::flushPendingWheelUndo()
@@ -129,6 +135,19 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
         return QObject::eventFilter(object, e);
     }
 
+    if (d_title_placeholder && object == d_title_placeholder.data()) {
+        if (e->type() == QEvent::MouseButtonPress) {
+            const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
+            if (me->button() == Qt::LeftButton) {
+                openEmptyAxisTitleEditor();
+                return true;
+            }
+        } else if (e->type() == QEvent::Leave) {
+            QTimer::singleShot(0, this, [this]() { updateEmptyTitlePlaceholder(nullptr); });
+        }
+        return QObject::eventFilter(object, e);
+    }
+
     if (!object->inherits("QwtScaleWidget"))
         return QObject::eventFilter(object, e);
 
@@ -159,8 +178,12 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
     if (e->type() == QEvent::Leave) {
         if (!d_axis_panning)
             scale->unsetCursor();
+        // The cursor may have moved onto the placeholder itself: decide once it got there.
+        QTimer::singleShot(0, this, [this]() { updateEmptyTitlePlaceholder(nullptr); });
         return QObject::eventFilter(object, e);
     }
+    if (e->type() == QEvent::Enter)
+        updateEmptyTitlePlaceholder(scale);
 
     if (e->type() == QEvent::KeyPress) {
         QKeyEvent *ke = static_cast<QKeyEvent *>(e);
@@ -247,12 +270,13 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
             return false;
         flushPendingWheelUndo();
         d_left_click_pending = false;
+        d_title_click_pending = false;
         d_axis_panning = false;
         d_press_on_title = false;
         d_pan_undo_snapshot.clear();
         scale->unsetCursor();
         if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
-            bar->hide();
+            bar->cancelScheduledAndHide();
         mouseDblClicked(scale, me->pos());
         return true;
     }
@@ -269,6 +293,25 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
         const QPoint pos = we->pos();
 #endif
         if (titleRect(scale).contains(pos)) {
+            we->ignore();
+            return false;
+        }
+        // A plain wheel over an axis scrolls the page like everywhere else: changing the
+        // axis range (and dropping its automatic range) needs Alt or Shift held.
+        if (!(we->modifiers() & (Qt::AltModifier | Qt::ShiftModifier))) {
+            const QString hint = axisWheelHint();
+            if (Graph *g = graph())
+                emit g->cursorInfo(hint);
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+            const QPoint globalPos = we->globalPosition().toPoint();
+#else
+            const QPoint globalPos = we->globalPos();
+#endif
+            static QElapsedTimer s_lastTip;
+            if (scale->isVisible() && (!s_lastTip.isValid() || s_lastTip.elapsed() > 4000)) {
+                s_lastTip.start();
+                QToolTip::showText(globalPos, hint, scale);
+            }
             we->ignore();
             return false;
         }
@@ -337,6 +380,7 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
             d_press_on_title = onTitle;
             d_pan_undo_snapshot.clear();
             d_left_click_pending = !onTitle && !(me->modifiers() & Qt::ShiftModifier);
+            d_title_click_pending = onTitle && !(me->modifiers() & Qt::ShiftModifier);
             scale->setFocus();
             emit clicked();
 
@@ -347,6 +391,7 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
             } else {
                 selectLabels(scale, true);
             }
+            updateEmptyTitlePlaceholder(scale);
 
             return true;
         } else if (me->button() == Qt::MiddleButton) {
@@ -385,8 +430,12 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
         const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
         if (me->buttons() == Qt::NoButton) {
             updateScaleHoverCursor(scale, me->pos());
+            if (d_placeholder_axis != Plot::scaleAlignmentToAxis(scale->alignment()))
+                updateEmptyTitlePlaceholder(scale);
             return false;
         }
+        if ((me->pos() - d_press_pos).manhattanLength() > 5)
+            d_title_click_pending = false;
 
         if (!d_press_on_title && (me->buttons() & (Qt::LeftButton | Qt::MiddleButton))) {
             const int dragThresh = qMax(4, QApplication::startDragDistance());
@@ -460,6 +509,20 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
             return true;
         }
         d_press_on_title = false;
+        if (me->button() == Qt::LeftButton && d_title_click_pending) {
+            // A click on an axis title brings up the mini toolbar for the title's text
+            // (size, colour, sub/superscript), as a click on the tick numbers does for them.
+            d_title_click_pending = false;
+            int axisId = -1;
+            int twinAxisId = -1;
+            resolveAxisIds(scale, axisId, twinAxisId);
+            if ((me->pos() - d_press_pos).manhattanLength() <= 5 && axisId >= 0 && graph()
+                && d_title_selected && d_selected_axis == scale
+                && GraphMiniToolbar::isMiniToolbarEnabled()) {
+                if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
+                    bar->popupForAxisTitle(graph(), axisId, me->globalPos());
+            }
+        }
         if (me->button() == Qt::LeftButton && d_left_click_pending) {
             d_left_click_pending = false;
             if ((me->pos() - d_press_pos).manhattanLength() <= 5
@@ -961,6 +1024,17 @@ QRect ScalePicker::scaleRect(const QwtScaleWidget *scale) const
     return rect;
 }
 
+QString ScalePicker::axisWheelHint()
+{
+    return tr("Zoom the axis with Alt+wheel (or Shift+wheel). A plain wheel scrolls the page.");
+}
+
+QString ScalePicker::axisToolTip()
+{
+    return tr("Axis: click for the mini toolbar, drag to move the range, Alt+wheel (or "
+              "Shift+wheel) to zoom, double-click an end to type the range");
+}
+
 void ScalePicker::refresh()
 {
     for (uint i = 0; i < QwtPlot::axisCnt; i++) {
@@ -969,8 +1043,156 @@ void ScalePicker::refresh()
             scale->setMouseTracking(true);
             scale->setFocusPolicy(Qt::ClickFocus);
             scale->installEventFilter(this);
+            scale->setToolTip(axisToolTip());
         }
     }
+    if (Graph *g = graph()) {
+        static const char *kConnected = "_toriPlaceholderSelConn";
+        if (!property(kConnected).toBool()) {
+            setProperty(kConnected, true);
+            connect(g, &Graph::selectionChanged, this,
+                    [this](Graph *, const Graph::GraphSelection &) {
+                        updateEmptyTitlePlaceholder(nullptr);
+                    });
+            connect(g, &Graph::modifiedGraph, this, [this]() {
+                if (d_title_placeholder && d_title_placeholder->isVisible())
+                    updateEmptyTitlePlaceholder(nullptr);
+            });
+        }
+    }
+}
+
+void ScalePicker::updateEmptyTitlePlaceholder(QwtScaleWidget *hovered)
+{
+    Graph *g = graph();
+    Plot *p = dynamic_cast<Plot *>(plot());
+    QWidget *host = g ? (g->parentWidget() ? g->parentWidget() : static_cast<QWidget *>(g))
+                      : nullptr;
+    auto hidePlaceholder = [this]() {
+        d_placeholder_axis = -1;
+        if (d_title_placeholder)
+            d_title_placeholder->hide();
+    };
+    if (!g || !p || !host || !g->isVisible() || CanvasInlineTextEditor::activeEditor()) {
+        hidePlaceholder();
+        return;
+    }
+    if (MultiLayer *ml = g->multiLayerParent()) {
+        if (ml->isRestoringSnapshot()) {
+            hidePlaceholder();
+            return;
+        }
+    }
+    auto eligible = [p](QwtScaleWidget *sw) -> bool {
+        if (!sw || !sw->isVisible())
+            return false;
+        const int a = Plot::scaleAlignmentToAxis(sw->alignment());
+        if (a < 0 || a >= QwtPlot::axisCnt || !p->axisEnabled(a))
+            return false;
+        if (!sw->title().text().trimmed().isEmpty())
+            return false;
+        // Mirror axes without numbers (box frame) do not get a title prompt.
+        return sw->scaleDraw() && sw->scaleDraw()->hasComponent(QwtAbstractScaleDraw::Labels);
+    };
+
+    // The cursor rests on the placeholder itself: keep it.
+    if (!hovered && d_title_placeholder && d_title_placeholder->isVisible()
+        && d_title_placeholder->rect().contains(
+                d_title_placeholder->mapFromGlobal(QCursor::pos())))
+        return;
+
+    QwtScaleWidget *target = nullptr;
+    if (eligible(hovered))
+        target = hovered;
+    if (!target) {
+        for (int a = 0; a < QwtPlot::axisCnt && !target; ++a) {
+            QwtScaleWidget *sw = p->axisWidget(a);
+            if (sw && sw != hovered && sw->underMouse() && eligible(sw))
+                target = sw;
+        }
+    }
+    if (!target && d_selected_axis && (d_labels_selected || d_title_selected)
+        && eligible(d_selected_axis))
+        target = d_selected_axis;
+    if (!target) {
+        hidePlaceholder();
+        return;
+    }
+
+    if (d_title_placeholder && d_title_placeholder->parentWidget() != host) {
+        d_title_placeholder->deleteLater();
+        d_title_placeholder = nullptr;
+    }
+    if (!d_title_placeholder) {
+        QLabel *lbl = new QLabel(host);
+        lbl->setObjectName(QStringLiteral("EmptyAxisTitlePlaceholder"));
+        lbl->setStyleSheet(QStringLiteral(
+                "QLabel { color: rgba(71, 85, 105, 190); background: rgba(255, 255, 255, 200);"
+                " border: 1px dashed rgba(100, 116, 139, 160); border-radius: 3px;"
+                " padding: 1px 6px; font-family: 'Arial'; font-size: 9pt; }"));
+        lbl->setCursor(Qt::PointingHandCursor);
+        lbl->setAttribute(Qt::WA_Hover, true);
+        lbl->installEventFilter(this);
+        d_title_placeholder = lbl;
+    }
+    QLabel *lbl = d_title_placeholder.data();
+    lbl->setText(tr("Click to add axis title"));
+    lbl->setToolTip(tr("Click to type the axis title (not printed or exported)"));
+    lbl->adjustSize();
+
+    const int axisId = Plot::scaleAlignmentToAxis(target->alignment());
+    const QRect r(target->mapTo(host, QPoint(0, 0)), target->size());
+    const QwtScaleDraw *sd = target->scaleDraw();
+    const int w = lbl->width();
+    const int h = lbl->height();
+    int x = 0;
+    int y = 0;
+    if (axisId == QwtPlot::xBottom || axisId == QwtPlot::xTop) {
+        const int mid = r.left() + (sd ? sd->pos().x() + sd->length() / 2 : r.width() / 2);
+        x = mid - w / 2;
+        if (axisId == QwtPlot::xBottom) {
+            y = r.bottom() + 2;
+            if (y + h > host->height())
+                y = r.bottom() - h + 1;
+        } else {
+            y = r.top() - h - 2;
+            if (y < 0)
+                y = r.top();
+        }
+    } else {
+        const int mid = r.top() + (sd ? sd->pos().y() + sd->length() / 2 : r.height() / 2);
+        y = mid - h / 2;
+        if (axisId == QwtPlot::yLeft) {
+            x = r.left() - w - 2;
+            if (x < 0)
+                x = r.left();
+        } else {
+            x = r.right() + 2;
+            if (x + w > host->width())
+                x = r.right() - w + 1;
+        }
+    }
+    x = qBound(0, x, qMax(0, host->width() - w));
+    y = qBound(0, y, qMax(0, host->height() - h));
+    lbl->move(x, y);
+    d_placeholder_axis = axisId;
+    lbl->show();
+    lbl->raise();
+}
+
+void ScalePicker::openEmptyAxisTitleEditor()
+{
+    Graph *g = graph();
+    QLabel *lbl = d_title_placeholder.data();
+    const int axisId = d_placeholder_axis;
+    if (!g || !lbl || axisId < 0)
+        return;
+    const QRect globalRect(lbl->mapToGlobal(QPoint(0, 0)), lbl->size());
+    lbl->hide();
+    d_placeholder_axis = -1;
+    if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
+        bar->cancelScheduledAndHide();
+    CanvasInlineTextEditor::openForAxisTitle(g, axisId, globalRect);
 }
 
 QRect ScalePicker::scaleTicksRect(const QwtScaleWidget *scale) const

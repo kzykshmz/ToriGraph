@@ -40,6 +40,8 @@
 #include "Spectrogram.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
+#include "QwtBarCurve.h"
+#include "QwtHistogram.h"
 
 #include <qwt_double_interval.h>
 #include <qwt_plot.h>
@@ -515,6 +517,382 @@ void Plot::printFrame(QPainter *painter, const QRect &rect) const
     painter->restore();
 }
 
+QColor Plot::selectionAccentColor()
+{
+    // One fixed emphasis colour (amber) for the selected curve: a halo in the curve's own
+    // colour vanished on pale curves and could not be told apart from a thick line.
+    return QColor(0xF5, 0x9E, 0x0B);
+}
+
+namespace {
+void drawErrorBarHalo(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
+                      QwtErrorPlotCurve *er)
+{
+    if (!er || !er->isVisible())
+        return;
+    const double halfCap = 0.5 * double(qMax(0, er->capLength()));
+    const bool isVert = (er->direction() == QwtErrorPlotCurve::Vertical);
+    const int n = er->dataSize();
+    for (int i = 0; i < n; ++i) {
+        const double xv = er->x(i);
+        const double yv = er->y(i);
+        const double ev = std::fabs(er->errorValue(i));
+        if (!std::isfinite(xv) || !std::isfinite(yv) || !std::isfinite(ev) || ev <= 0.0)
+            continue;
+        if (isVert) {
+            const double px = xMap.xTransform(xv);
+            const double py1 = yMap.xTransform(er->minusSide() ? (yv - ev) : yv);
+            const double py2 = yMap.xTransform(er->plusSide() ? (yv + ev) : yv);
+            if (!std::isfinite(px) || !std::isfinite(py1) || !std::isfinite(py2))
+                continue;
+            painter->drawLine(QPointF(px, py1), QPointF(px, py2));
+            if (halfCap > 0.5) {
+                if (er->minusSide())
+                    painter->drawLine(QPointF(px - halfCap, py1), QPointF(px + halfCap, py1));
+                if (er->plusSide())
+                    painter->drawLine(QPointF(px - halfCap, py2), QPointF(px + halfCap, py2));
+            }
+        } else {
+            const double py = yMap.xTransform(yv);
+            const double px1 = xMap.xTransform(er->minusSide() ? (xv - ev) : xv);
+            const double px2 = xMap.xTransform(er->plusSide() ? (xv + ev) : xv);
+            if (!std::isfinite(py) || !std::isfinite(px1) || !std::isfinite(px2))
+                continue;
+            painter->drawLine(QPointF(px1, py), QPointF(px2, py));
+            if (halfCap > 0.5) {
+                if (er->minusSide())
+                    painter->drawLine(QPointF(px1, py - halfCap), QPointF(px1, py + halfCap));
+                if (er->plusSide())
+                    painter->drawLine(QPointF(px2, py - halfCap), QPointF(px2, py + halfCap));
+            }
+        }
+    }
+}
+
+//! The bars of a (non-histogram) bar curve, laid out as QwtBarCurve::draw() does (axis breaks
+//! left out: the outline only has to show which curve is selected).
+QVector<QRectF> barRectsForHalo(QwtBarCurve *bc, const QwtScaleMap &xMap,
+                                const QwtScaleMap &yMap)
+{
+    QVector<QRectF> rects;
+    const int n = bc ? bc->dataSize() : 0;
+    if (n <= 0)
+        return rects;
+    const bool vertical = (bc->type() != Graph::HorizontalBars);
+    const QwtScaleMap &posMap = vertical ? xMap : yMap;
+    const QwtScaleMap &valMap = vertical ? yMap : xMap;
+    double step = 0.0;
+    for (int i = 0; i + 1 < n; ++i) {
+        const double a = vertical ? bc->x(i) : bc->y(i);
+        const double b = vertical ? bc->x(i + 1) : bc->y(i + 1);
+        const double d = std::fabs(posMap.xTransform(b) - posMap.xTransform(a));
+        if (d > 1e-6 && (step <= 1e-6 || d < step))
+            step = d;
+    }
+    if (step <= 1e-6)
+        step = qMax(8.0,
+                    std::fabs(posMap.xTransform(posMap.s2()) - posMap.xTransform(posMap.s1()))
+                            / 5.0);
+    const double width = qMax(2.0, step * (1.0 - bc->gap() * 0.01));
+    const double half = (0.5 - bc->offset() * 0.01) * width;
+    const bool isLog = valMap.transformation()
+            && valMap.transformation()->type() == QwtScaleTransformation::Log10;
+    const double v1 = valMap.xTransform(valMap.s1());
+    const double v2 = valMap.xTransform(valMap.s2());
+    const double vMin = qMin(v1, v2);
+    const double vMax = qMax(v1, v2);
+    const double baseVal = isLog ? qMax(1e-100, qMin(valMap.s1(), valMap.s2())) : 0.0;
+    const double base = qBound(vMin, valMap.xTransform(baseVal), vMax);
+    for (int i = 0; i < n; ++i) {
+        const double p = posMap.xTransform(vertical ? bc->x(i) : bc->y(i));
+        const double v = valMap.xTransform(vertical ? bc->y(i) : bc->x(i));
+        if (!std::isfinite(p) || !std::isfinite(v))
+            continue;
+        const double lo = qMin(qBound(vMin, v, vMax), base);
+        const double hi = qMax(qBound(vMin, v, vMax), base);
+        if (vertical)
+            rects.append(QRectF(p - half, lo, width, qMax(0.5, hi - lo)));
+        else
+            rects.append(QRectF(lo, p - half, qMax(0.5, hi - lo), width));
+    }
+    return rects;
+}
+} // namespace
+
+void Plot::drawSelectionHalo(QPainter *painter, const QRect &rect, const QwtScaleMap map[axisCnt],
+                             QwtPlotCurve *hc, bool specialty) const
+{
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setClipRect(rect);
+    QColor haloCol = selectionAccentColor();
+    haloCol.setAlpha(140);
+    const int haloWidth = qMax(6, hc->pen().width() + 6);
+    painter->setPen(QPen(haloCol, haloWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter->setBrush(Qt::NoBrush);
+    const QwtScaleMap &xMap = map[hc->xAxis()];
+    const QwtScaleMap &yMap = map[hc->yAxis()];
+    QColor edge = selectionAccentColor();
+    edge.setAlpha(220);
+
+    if (specialty) {
+        auto *bc = dynamic_cast<QwtBarCurve *>(hc);
+        if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(hc)) {
+            drawErrorBarHalo(painter, xMap, yMap, er);
+        } else if (bc && !dynamic_cast<QwtHistogram *>(hc)) {
+            painter->setPen(QPen(edge, 3.0, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin));
+            for (const QRectF &r : barRectsForHalo(bc, xMap, yMap))
+                painter->drawRect(r.adjusted(-1.5, -1.5, 1.5, 1.5));
+        } else {
+            // Box, histogram, vector and other drawn shapes: outline the area they cover.
+            const QwtDoubleRect br = hc->boundingRect();
+            if (br.isValid()) {
+                const QRectF area =
+                        QRectF(QPointF(xMap.xTransform(br.left()), yMap.xTransform(br.top())),
+                               QPointF(xMap.xTransform(br.right()), yMap.xTransform(br.bottom())))
+                                .normalized()
+                                .adjusted(-4, -4, 4, 4);
+                painter->setPen(QPen(edge, 2.0, Qt::DashLine));
+                painter->drawRect(area);
+            }
+        }
+        painter->restore();
+        return;
+    }
+
+    const DataCurve *dc = dynamic_cast<const DataCurve *>(hc);
+    Column *hcXCol = nullptr;
+    Column *hcYCol = nullptr;
+    const bool hcHasMasks = dc && dc->hasAnyMaskedPoints();
+    if (hcHasMasks)
+        dc->resolveColumns(hcXCol, hcYCol);
+    if (hc->style() != QwtPlotCurve::NoCurve && hc->dataSize() >= 2) {
+        QPolygonF poly;
+        const int hcStride = qMax(1, hc->dataSize() / 4000);
+        for (int i = 0; i < hc->dataSize(); i += hcStride) {
+            if (hcHasMasks && dc->isPointMaskedFast(i, hcXCol, hcYCol)) {
+                if (poly.size() >= 2)
+                    painter->drawPolyline(poly);
+                poly.clear();
+                continue;
+            }
+            if (dc && dc->hasGapBefore(i)) {
+                if (poly.size() >= 2)
+                    painter->drawPolyline(poly);
+                poly.clear();
+            }
+            const double px = xMap.xTransform(hc->x(i));
+            const double py = yMap.xTransform(hc->y(i));
+            if (std::isfinite(px) && std::isfinite(py))
+                poly.append(QPointF(px, py));
+        }
+        if (poly.size() >= 2)
+            painter->drawPolyline(poly);
+    } else {
+        painter->setBrush(haloCol);
+        painter->setPen(Qt::NoPen);
+        const double r = qMax(6.0, 0.5 * hc->symbol().size().width() + 4.0);
+        const int hcStride = qMax(1, hc->dataSize() / 2000);
+        for (int i = 0; i < hc->dataSize(); i += hcStride) {
+            if (hcHasMasks && dc->isPointMaskedFast(i, hcXCol, hcYCol))
+                continue;
+            const double px = xMap.xTransform(hc->x(i));
+            const double py = yMap.xTransform(hc->y(i));
+            if (std::isfinite(px) && std::isfinite(py))
+                painter->drawEllipse(QPointF(px, py), r, r);
+        }
+    }
+    // The error bars of the selected curve belong to it.
+    if (auto *master = dynamic_cast<DataCurve *>(hc)) {
+        painter->setBrush(Qt::NoBrush);
+        painter->setPen(QPen(haloCol, 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        for (DataCurve *ec : master->errorBarsList()) {
+            auto *er = dynamic_cast<QwtErrorPlotCurve *>(ec);
+            if (er && er->isVisible())
+                drawErrorBarHalo(painter, map[er->xAxis()], map[er->yAxis()], er);
+        }
+    }
+    painter->restore();
+}
+
+QVector<QPair<int, int>> Plot::curvesNearInteractive(const QPoint &pos, int tolPx) const
+{
+    // Every curve that passes within tolPx of pos (data points, line segments and error bars),
+    // nearest first. Error bars count for their curve. Used to step through curves drawn on
+    // top of each other by clicking the same place again.
+    QwtScaleMap map[QwtPlot::axisCnt];
+    for (int axis = 0; axis < QwtPlot::axisCnt; axis++)
+        map[axis] = canvasMap(axis);
+    const double px0 = double(pos.x());
+    const double py0 = double(pos.y());
+    const double tol2 = double(tolPx) * double(tolPx);
+    auto segDistSq = [&](double ax, double ay, double bx, double by) -> double {
+        const double dx = bx - ax;
+        const double dy = by - ay;
+        const double len2 = dx * dx + dy * dy;
+        double t = 0.0;
+        if (len2 > 1e-12)
+            t = qBound(0.0, ((px0 - ax) * dx + (py0 - ay) * dy) / len2, 1.0);
+        const double qx = ax + t * dx - px0;
+        const double qy = ay + t * dy - py0;
+        return qx * qx + qy * qy;
+    };
+
+    QMap<int, QPair<double, int>> best; // key -> (distance^2, vertex)
+    auto offer = [&](int key, double d2, int vertex) {
+        if (key < 0 || !(d2 < tol2))
+            return;
+        auto it = best.find(key);
+        if (it == best.end() || d2 < it.value().first)
+            best[key] = qMakePair(d2, vertex);
+    };
+
+    for (auto iter = d_curves.constBegin(); iter != d_curves.constEnd(); ++iter) {
+        QwtPlotItem *item = iter.value();
+        if (!item || !item->isVisible() || item->rtti() == QwtPlotItem::Rtti_PlotSpectrogram)
+            continue;
+        auto *qc = dynamic_cast<QwtPlotCurve *>(item);
+        if (!qc || !qc->isVisible())
+            continue;
+        const QwtScaleMap &xMap = map[qc->xAxis()];
+        const QwtScaleMap &yMap = map[qc->yAxis()];
+        if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(qc)) {
+            DataCurve *mc = er->masterCurve();
+            if (mc && !mc->isVisible())
+                continue;
+            const int key = mc ? d_curves.key(mc, iter.key()) : iter.key();
+            const bool isVert = (er->direction() == QwtErrorPlotCurve::Vertical);
+            for (int i = 0; i < er->dataSize(); ++i) {
+                const double xv = er->x(i);
+                const double yv = er->y(i);
+                const double ev = std::fabs(er->errorValue(i));
+                if (!std::isfinite(xv) || !std::isfinite(yv) || !std::isfinite(ev) || ev <= 0.0)
+                    continue;
+                double d2;
+                if (isVert) {
+                    const double x = xMap.xTransform(xv);
+                    d2 = segDistSq(x, yMap.xTransform(er->minusSide() ? yv - ev : yv), x,
+                                   yMap.xTransform(er->plusSide() ? yv + ev : yv));
+                } else {
+                    const double y = yMap.xTransform(yv);
+                    d2 = segDistSq(xMap.xTransform(er->minusSide() ? xv - ev : xv), y,
+                                   xMap.xTransform(er->plusSide() ? xv + ev : xv), y);
+                }
+                if (std::isfinite(d2))
+                    offer(key, d2, i);
+            }
+            continue;
+        }
+        const DataCurve *dc = dynamic_cast<const DataCurve *>(qc);
+        Column *xCol = nullptr;
+        Column *yCol = nullptr;
+        const bool hasMasks = dc && dc->hasAnyMaskedPoints();
+        if (hasMasks)
+            dc->resolveColumns(xCol, yCol);
+        const int n = qc->dataSize();
+        const bool hasLine = qc->style() != QwtPlotCurve::NoCurve;
+        double prevX = 0.0, prevY = 0.0;
+        bool havePrev = false;
+        for (int i = 0; i < n; ++i) {
+            if (hasMasks && dc->isPointMaskedFast(i, xCol, yCol)) {
+                havePrev = false;
+                continue;
+            }
+            const double x = xMap.xTransform(qc->x(i));
+            const double y = yMap.xTransform(qc->y(i));
+            if (!std::isfinite(x) || !std::isfinite(y)) {
+                havePrev = false;
+                continue;
+            }
+            offer(iter.key(), (x - px0) * (x - px0) + (y - py0) * (y - py0), i);
+            if (hasLine && havePrev && !(dc && dc->hasGapBefore(i))) {
+                const double d2 = segDistSq(prevX, prevY, x, y);
+                const double toPrev = (prevX - px0) * (prevX - px0) + (prevY - py0) * (prevY - py0);
+                const double toCur = (x - px0) * (x - px0) + (y - py0) * (y - py0);
+                offer(iter.key(), d2, toPrev <= toCur ? i - 1 : i);
+            }
+            prevX = x;
+            prevY = y;
+            havePrev = true;
+        }
+    }
+
+    QVector<QPair<int, int>> out;
+    QVector<QPair<double, int>> order;
+    for (auto it = best.constBegin(); it != best.constEnd(); ++it)
+        order.append(qMakePair(it.value().first, it.key()));
+    std::stable_sort(order.begin(), order.end(),
+                     [](const QPair<double, int> &a, const QPair<double, int> &b) {
+                         return a.first < b.first;
+                     });
+    for (const auto &o : order)
+        out.append(qMakePair(o.second, best.value(o.second).second));
+    return out;
+}
+
+int Plot::errorBarCurveAt(const QPoint &pos, int tolPx, int *distOut) const
+{
+    // The error bar curve drawn under pos (within tolPx), or -1. A data point of its own curve
+    // closer than the bar wins: the bar is only "hit" off the marker.
+    QwtScaleMap map[QwtPlot::axisCnt];
+    for (int axis = 0; axis < QwtPlot::axisCnt; axis++)
+        map[axis] = canvasMap(axis);
+    int vDist = 99999;
+    int vPoint = -1;
+    closestDataPoint(pos, vDist, vPoint);
+    double bestD2 = double(tolPx) * double(tolPx);
+    if (distOut)
+        *distOut = 99999;
+    if (vDist < 5)
+        return -1;
+    int bestKey = -1;
+    const double px0 = double(pos.x());
+    const double py0 = double(pos.y());
+    for (auto iter = d_curves.constBegin(); iter != d_curves.constEnd(); ++iter) {
+        auto *er = dynamic_cast<QwtErrorPlotCurve *>(iter.value());
+        if (!er || !er->isVisible())
+            continue;
+        if (DataCurve *mc = er->masterCurve(); mc && !mc->isVisible())
+            continue;
+        const QwtScaleMap &xMap = map[er->xAxis()];
+        const QwtScaleMap &yMap = map[er->yAxis()];
+        const bool isVert = (er->direction() == QwtErrorPlotCurve::Vertical);
+        for (int i = 0; i < er->dataSize(); ++i) {
+            const double xv = er->x(i);
+            const double yv = er->y(i);
+            const double ev = std::fabs(er->errorValue(i));
+            if (!std::isfinite(xv) || !std::isfinite(yv) || !std::isfinite(ev) || ev <= 0.0)
+                continue;
+            double ax, ay, bx, by;
+            if (isVert) {
+                ax = bx = xMap.xTransform(xv);
+                ay = yMap.xTransform(er->minusSide() ? yv - ev : yv);
+                by = yMap.xTransform(er->plusSide() ? yv + ev : yv);
+            } else {
+                ay = by = yMap.xTransform(yv);
+                ax = xMap.xTransform(er->minusSide() ? xv - ev : xv);
+                bx = xMap.xTransform(er->plusSide() ? xv + ev : xv);
+            }
+            const double dx = bx - ax;
+            const double dy = by - ay;
+            const double len2 = dx * dx + dy * dy;
+            const double t = len2 > 1e-12
+                    ? qBound(0.0, ((px0 - ax) * dx + (py0 - ay) * dy) / len2, 1.0)
+                    : 0.0;
+            const double qx = ax + t * dx - px0;
+            const double qy = ay + t * dy - py0;
+            const double d2 = qx * qx + qy * qy;
+            if (std::isfinite(d2) && d2 < bestD2) {
+                bestD2 = d2;
+                bestKey = iter.key();
+            }
+        }
+    }
+    if (distOut && bestKey >= 0)
+        *distOut = int(std::sqrt(bestD2));
+    return bestKey;
+}
+
 void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map[axisCnt],
                      const QwtPlotPrintFilter &pfilter) const
 {
@@ -539,60 +917,8 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
     if (d_highlighted_curve_key >= 0 && isScreenWidgetPaint) {
         QwtPlotItem *hitItem = d_curves.value(d_highlighted_curve_key, nullptr);
         QwtPlotCurve *hc = dynamic_cast<QwtPlotCurve *>(hitItem);
-        if (hc && !isNonVertexSpecialtyCurve(hc) && hc->isVisible() && hc->dataSize() > 0) {
-            painter->save();
-            painter->setRenderHint(QPainter::Antialiasing, true);
-            painter->setClipRect(rect);
-            QColor haloCol = hc->pen().color().isValid() ? hc->pen().color() : QColor(30, 102, 184);
-            haloCol.setAlpha(68);
-            const int haloWidth = qMax(5, hc->pen().width() + 5);
-            painter->setPen(QPen(haloCol, haloWidth, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-            const QwtScaleMap &xMap = map[hc->xAxis()];
-            const QwtScaleMap &yMap = map[hc->yAxis()];
-            const DataCurve *dc = dynamic_cast<const DataCurve *>(hc);
-            Column *hcXCol = nullptr;
-            Column *hcYCol = nullptr;
-            const bool hcHasMasks = dc && dc->hasAnyMaskedPoints();
-            if (hcHasMasks)
-                dc->resolveColumns(hcXCol, hcYCol);
-            if (hc->style() != QwtPlotCurve::NoCurve && hc->dataSize() >= 2) {
-                QPolygonF poly;
-                const int hcStride = qMax(1, hc->dataSize() / 4000);
-                for (int i = 0; i < hc->dataSize(); i += hcStride) {
-                    if (hcHasMasks && dc->isPointMaskedFast(i, hcXCol, hcYCol)) {
-                        if (poly.size() >= 2)
-                            painter->drawPolyline(poly);
-                        poly.clear();
-                        continue;
-                    }
-                    if (dc && dc->hasGapBefore(i)) {
-                        if (poly.size() >= 2)
-                            painter->drawPolyline(poly);
-                        poly.clear();
-                    }
-                    const double px = xMap.xTransform(hc->x(i));
-                    const double py = yMap.xTransform(hc->y(i));
-                    if (std::isfinite(px) && std::isfinite(py))
-                        poly.append(QPointF(px, py));
-                }
-                if (poly.size() >= 2)
-                    painter->drawPolyline(poly);
-            } else {
-                painter->setBrush(haloCol);
-                painter->setPen(Qt::NoPen);
-                const double r = qMax(6.0, 0.5 * hc->symbol().size().width() + 4.0);
-                const int hcStride = qMax(1, hc->dataSize() / 2000);
-                for (int i = 0; i < hc->dataSize(); i += hcStride) {
-                    if (hcHasMasks && dc->isPointMaskedFast(i, hcXCol, hcYCol))
-                        continue;
-                    const double px = xMap.xTransform(hc->x(i));
-                    const double py = yMap.xTransform(hc->y(i));
-                    if (std::isfinite(px) && std::isfinite(py))
-                        painter->drawEllipse(QPointF(px, py), r, r);
-                }
-            }
-            painter->restore();
-        }
+        if (hc && hc->isVisible() && hc->dataSize() > 0)
+            drawSelectionHalo(painter, rect, map, hc, isNonVertexSpecialtyCurve(hc));
     }
 
     // データ点を軸より手前に: 枠線・目盛りの帯に掛かるシンボルはここでは描かず、枠と目盛りの

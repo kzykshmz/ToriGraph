@@ -1494,11 +1494,16 @@ int runSuite76ReviewPolishAndEdgeCases(ApplicationWindow *mw)
 
             GraphMiniToolbar *mtb = GraphMiniToolbar::instance();
             mtb->popupForAxis(g76a, QwtPlot::xBottom, QPoint(120, 120));
+            // The axis title and the tick numbers have their own steppers (2026-12-07).
             CHECK_COND(QMetaObject::invokeMethod(mtb, "onAxisFontInc"), "76a: onAxisFontInc invoke");
+            CHECK_COND(QMetaObject::invokeMethod(mtb, "onAxisTitleFontInc"),
+                       "76a: onAxisTitleFontInc invoke");
             CHECK_COND(std::fabs(storedPt76(g76a->axisTitleFont(QwtPlot::xBottom)) - 13.9) < 1e-6
                                && std::fabs(storedPt76(g76a->axisFont(QwtPlot::xBottom)) - 13.9) < 1e-6,
                        "76a: MiniToolbar axis +1 did not preserve .9 fractional part");
             CHECK_COND(QMetaObject::invokeMethod(mtb, "onAxisFontDec"), "76a: onAxisFontDec invoke");
+            CHECK_COND(QMetaObject::invokeMethod(mtb, "onAxisTitleFontDec"),
+                       "76a: onAxisTitleFontDec invoke");
             CHECK_COND(std::fabs(storedPt76(g76a->axisTitleFont(QwtPlot::xBottom)) - 12.9) < 1e-6
                                && std::fabs(storedPt76(g76a->axisFont(QwtPlot::xBottom)) - 12.9) < 1e-6,
                        "76a: MiniToolbar axis +1 -> -1 lost 12.9 pt");

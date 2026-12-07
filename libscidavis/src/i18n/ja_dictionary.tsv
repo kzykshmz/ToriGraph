@@ -7625,3 +7625,40 @@ Minor Tick Length:	副目盛り長:
 Length of the major ticks, shared by all four axes of the layer	主目盛りの長さです。レイヤーの 4 軸で共通です。
 Length of the minor ticks, shared by all four axes of the layer (not longer than the major ticks)	副目盛りの長さです。レイヤーの 4 軸で共通で、主目盛りより長くはできません。
 Change Tick Length	目盛りの長さを変更
+# --- 2026-12-07 グラフ操作改善 (A) ---
+\s(all 4 axes)	\s(全4軸)
+\s- all 4 axes	\s- 全4軸
+(overlapping curves %1/%2: click the same place again for the next one, [ ] keys also step)	(重なった曲線 %1/%2: 同じ場所をもう一度クリックすると次の曲線。[ ] キーでも切り替え)
+Axis title (pt)	軸タイトル (pt)
+Axis title 1 pt larger (%1)	軸タイトルを 1 pt 大きく (%1)
+Axis title 1 pt smaller (%1)	軸タイトルを 1 pt 小さく (%1)
+Axis title size: %1 pt. Click to enter (%2)	軸タイトルの大きさ: %1 pt。クリックで数値を入力 (%2)
+Axis: click for the mini toolbar, drag to move the range, Alt+wheel (or Shift+wheel) to zoom, double-click an end to type the range	軸: クリックでミニツールバー、ドラッグで範囲を移動、Alt+ホイール (または Shift+ホイール) で拡大縮小、端をダブルクリックで範囲を入力
+Click to add axis title	クリックして軸タイトルを追加
+Click to add graph title	クリックしてグラフタイトルを追加
+Click to type the axis title (not printed or exported)	クリックして軸タイトルを入力 (印刷・エクスポートには出ません)
+Click to type the graph title (not printed or exported)	クリックしてグラフタイトルを入力 (印刷・エクスポートには出ません)
+Edit the text in place (F2)	その場で文字を編集 (F2)
+Enter font size	文字の大きさを入力
+Enter: confirm / Esc: cancel	Enter 確定／Esc 取消
+Enter: confirm / Shift+Enter: new line / Esc: cancel	Enter 確定／Shift+Enter 改行／Esc 取消
+Graph Title Font Size	グラフタイトルの文字サイズ
+Next curve (] key)	次の曲線 (] キー)
+Previous curve ([ key)	前の曲線 ([ キー)
+Select the characters to format, then press %1	書式を付ける文字を選んでから %1 を押します
+Selected curve: %1. Click the same place again to select the next curve drawn there.	選択中の曲線: %1。同じ場所をもう一度クリックすると、そこに重なっている次の曲線を選びます。
+Size %1 pt	大きさ %1 pt
+Subscript (x₂): opens the text so you can choose the characters	下付き (x₂): 文字を編集状態にして、下付きにする文字を選びます
+Superscript (x²): opens the text so you can choose the characters	上付き (x²): 文字を編集状態にして、上付きにする文字を選びます
+Text color	文字の色
+Text size (pt)	文字の大きさ (pt)
+Tick Number Font Size	目盛り数字の文字サイズ
+Tick number size: %1 pt. Click to enter (%2)	目盛り数字の大きさ: %1 pt。クリックで数値を入力 (%2)
+Tick numbers (pt)	目盛り数字 (pt)
+Tick numbers 1 pt larger (%1)	目盛り数字を 1 pt 大きく (%1)
+Tick numbers 1 pt smaller (%1)	目盛り数字を 1 pt 小さく (%1)
+Ticks %1	目盛り %1
+Title %1	題 %1
+Zoom the axis with Alt+wheel (or Shift+wheel). A plain wheel scrolls the page.	軸の拡大縮小は Alt+ホイール (または Shift+ホイール)。ホイールだけならページをスクロールします。
+all 4 axes (Inspector: All 4 axes)	全4軸 (インスペクタの「全4軸にフォントサイズを一括適用」がオン)
+this axis only (Inspector: All 4 axes is off)	この軸だけ (インスペクタの「全4軸にフォントサイズを一括適用」がオフ)

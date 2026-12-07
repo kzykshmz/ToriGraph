@@ -22,10 +22,12 @@
 #include "PlotStyleLimits.h"
 #include "QwtErrorPlotCurve.h"
 #include "ScaleDraw.h"
+#include "ScalePicker.h"
 #include "Table.h"
 #include "future/core/column/Column.h"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QInputDialog>
 #include <QCoreApplication>
@@ -63,6 +65,7 @@
 #include <qwt_scale_div.h>
 #include <qwt_scale_engine.h>
 #include <qwt_scale_widget.h>
+#include <qwt_text_label.h>
 #include <qwt_symbol.h>
 
 namespace {
@@ -71,6 +74,8 @@ constexpr int kPopupDelayMs = 180;
 constexpr int kMergeMiniFont = 4101;
 constexpr int kMergeMiniWidth = 4102;
 constexpr int kMergeMiniSymSize = 4103;
+constexpr int kMergeMiniTitleFont = 4104;
+constexpr int kMergeMiniGraphTitleFont = 4105;
 
 QElapsedTimer &scheduleClock()
 {
@@ -998,6 +1003,47 @@ void GraphMiniToolbar::popupForLegend(Graph *g, Legend *legend, const QPoint &gl
     schedulePopup(globalPos);
 }
 
+void GraphMiniToolbar::popupForAxisTitle(Graph *g, int qwtAxisId, const QPoint &globalPos)
+{
+    cancelScheduledAndHide();
+    if (!s_enabled || !g || qwtAxisId < 0 || qwtAxisId >= QwtPlot::axisCnt || !g->plotWidget())
+        return;
+    if (ApplicationWindow::isNonInteractiveContext(g))
+        return;
+    d_target = TargetAxisTitle;
+    d_graph = g;
+    d_axis_id = qwtAxisId;
+    d_curve_index = -1;
+    d_legend = nullptr;
+    schedulePopup(globalPos);
+}
+
+void GraphMiniToolbar::popupForGraphTitle(Graph *g, const QPoint &globalPos)
+{
+    cancelScheduledAndHide();
+    if (!s_enabled || !g || !g->plotWidget() || ApplicationWindow::isNonInteractiveContext(g))
+        return;
+    d_target = TargetGraphTitle;
+    d_graph = g;
+    d_curve_index = -1;
+    d_legend = nullptr;
+    schedulePopup(globalPos);
+}
+
+bool GraphMiniToolbar::axisFontAppliesToAllAxes() const
+{
+    // The Inspector owns the setting (its "All 4 axes" check box); the toolbar follows it.
+    if (ApplicationWindow *app = findAppWindow(d_graph ? static_cast<QWidget *>(d_graph.data())
+                                                       : nullptr)) {
+        if (GraphInspectorDock *dock = app->graphInspectorDock()) {
+            if (auto *box = dock->findChild<QCheckBox *>(
+                        QStringLiteral("InspectorLockAllAxesFont")))
+                return box->isChecked();
+        }
+    }
+    return true;
+}
+
 void GraphMiniToolbar::onPopupTimerTimeout()
 {
     if (!d_popup_pending)
@@ -1034,8 +1080,13 @@ void GraphMiniToolbar::onPopupTimerTimeout()
             cancelScheduledAndHide();
             return;
         }
-    } else if (d_target == TargetCanvas) {
+    } else if (d_target == TargetCanvas || d_target == TargetGraphTitle) {
         if (!d_graph->plotWidget()) {
+            cancelScheduledAndHide();
+            return;
+        }
+    } else if (d_target == TargetAxisTitle) {
+        if (d_axis_id < 0 || d_axis_id >= QwtPlot::axisCnt || !d_graph->plotWidget()) {
             cancelScheduledAndHide();
             return;
         }
@@ -1076,6 +1127,40 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         const bool isHollow = Graph::isSymbolWhiteHollow(c->symbol());
         const bool hasLine = (c->style() != QwtPlotCurve::NoCurve);
         const bool hasSym = (c->symbol().style() != QwtSymbol::NoSymbol);
+
+        // 0. Which curve is selected, and stepping to the next one (curves drawn on top of
+        //    each other are hard to pick with the mouse).
+        int selectableCurves = 0;
+        for (int i = 0; i < d_graph->curves(); ++i) {
+            if (d_graph->curveType(i) == Graph::ErrorBars)
+                continue;
+            if (QwtPlotItem *it = d_graph->plotItem(i); it && it->isVisible())
+                ++selectableCurves;
+        }
+        QString curveName = d_graph->resolvedAutoCurveLabel(d_curve_index);
+        if (curveName.trimmed().isEmpty())
+            curveName = c->title().text();
+        curveName.remove(QRegularExpression(QStringLiteral("<[^>]+>")));
+        curveName = curveName.trimmed();
+        QLabel *nameLbl = new QLabel(this);
+        nameLbl->setObjectName(QStringLiteral("MiniCurveName"));
+        nameLbl->setText(curveName.length() > 18 ? curveName.left(17) + QStringLiteral("\u2026")
+                                                 : curveName);
+        nameLbl->setToolTip(tr("Selected curve: %1. Click the same place again to select the "
+                               "next curve drawn there.")
+                                    .arg(curveName));
+        nameLbl->setStyleSheet(QStringLiteral(
+                "QLabel { font-weight: 600; padding: 0 3px; background: transparent; }"));
+        d_layout->addWidget(nameLbl);
+        if (selectableCurves > 1) {
+            QToolButton *prevBtn = addActionBtn(QStringLiteral("\u25C0"),
+                                                tr("Previous curve ([ key)"), SLOT(onCurvePrev()));
+            prevBtn->setObjectName(QStringLiteral("MiniCurvePrev"));
+            QToolButton *nextBtn = addActionBtn(QStringLiteral("\u25B6"), tr("Next curve (] key)"),
+                                                SLOT(onCurveNext()));
+            nextBtn->setObjectName(QStringLiteral("MiniCurveNext"));
+        }
+        addSeparatorLine();
 
         // 1. Color swatch
         QToolButton *colorBtn =
@@ -1268,16 +1353,49 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         axisColorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         axisColorBtn->setObjectName(QStringLiteral("MiniAxisTextColor"));
 
-        // Frequent text formatting precedes axis setup commands.
-        const double axPt = PlotStyleLimits::effectiveFontPointSizeF(p->axisFont(d_axis_id), 12.0);
-        addActionBtn(QString(), tr("Decrease Axis Font Size"), SLOT(onAxisFontDec()),
-                     false, false, QStringLiteral("font-dec"));
-        QToolButton *axFontLbl = addActionBtn(tr("Size %1 pt").arg(formatCompactPt(axPt)),
-                                             tr("Enter font size"), SLOT(onAxisPickFontSize()));
+        // Frequent text formatting precedes axis setup commands. The axis title and the tick
+        // numbers have their own sizes ("Title 14 / Ticks 12"); like the Inspector they
+        // change all four axes while its "All 4 axes" box is checked.
+        const QString scope = axisFontAppliesToAllAxes()
+                ? tr("all 4 axes (Inspector: All 4 axes)")
+                : tr("this axis only (Inspector: All 4 axes is off)");
+        const double titlePt = currentFontPt(FontPart::AxisTitle);
+        const double tickPt = currentFontPt(FontPart::AxisTicks);
+        QToolButton *tDec = addActionBtn(QString(),
+                                         tr("Axis title 1 pt smaller (%1)").arg(scope),
+                                         SLOT(onAxisTitleFontDec()), false, false,
+                                         QStringLiteral("font-dec"));
+        tDec->setObjectName(QStringLiteral("MiniAxisTitleFontDec"));
+        QToolButton *titleLbl = addActionBtn(tr("Title %1").arg(formatCompactPt(titlePt)),
+                                             tr("Axis title size: %1 pt. Click to enter (%2)")
+                                                     .arg(formatCompactPt(titlePt), scope),
+                                             SLOT(onAxisPickTitleFontSize()));
+        titleLbl->setProperty("miniReadout", true);
+        titleLbl->setObjectName(QStringLiteral("MiniAxisTitleFontSize"));
+        QToolButton *tInc = addActionBtn(QString(),
+                                         tr("Axis title 1 pt larger (%1)").arg(scope),
+                                         SLOT(onAxisTitleFontInc()), false, false,
+                                         QStringLiteral("font-inc"));
+        tInc->setObjectName(QStringLiteral("MiniAxisTitleFontInc"));
+        QLabel *slash = new QLabel(QStringLiteral("\uFF0F"), this);
+        slash->setStyleSheet(QStringLiteral("QLabel { background: transparent; padding: 0; }"));
+        d_layout->addWidget(slash);
+        QToolButton *nDec = addActionBtn(QString(),
+                                         tr("Tick numbers 1 pt smaller (%1)").arg(scope),
+                                         SLOT(onAxisFontDec()), false, false,
+                                         QStringLiteral("font-dec"));
+        nDec->setObjectName(QStringLiteral("MiniAxisTickFontDec"));
+        QToolButton *axFontLbl = addActionBtn(tr("Ticks %1").arg(formatCompactPt(tickPt)),
+                                             tr("Tick number size: %1 pt. Click to enter (%2)")
+                                                     .arg(formatCompactPt(tickPt), scope),
+                                             SLOT(onAxisPickFontSize()));
         axFontLbl->setProperty("miniReadout", true);
         axFontLbl->setObjectName(QStringLiteral("MiniAxisFontSize"));
-        addActionBtn(QString(), tr("Increase Axis Font Size"), SLOT(onAxisFontInc()),
-                     false, false, QStringLiteral("font-inc"));
+        QToolButton *nInc = addActionBtn(QString(),
+                                         tr("Tick numbers 1 pt larger (%1)").arg(scope),
+                                         SLOT(onAxisFontInc()), false, false,
+                                         QStringLiteral("font-inc"));
+        nInc->setObjectName(QStringLiteral("MiniAxisTickFontInc"));
 
         addSeparatorLine();
         // 1. Rescale This Axis
@@ -1488,10 +1606,16 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                     tr("Edit individual legend labels inline (double-click any line for sub/superscripts)"),
                     SLOT(onLegendEditInline()), false, false, QStringLiteral("text-label"));
         } else {
-            addActionBtn(QStringLiteral("x\u2082"), tr("Subscript (x\u2082)"),
-                         SLOT(onLegendToggleSubscript()), true, hasSub);
-            addActionBtn(QStringLiteral("x\u00B2"), tr("Superscript (x\u00B2)"),
-                         SLOT(onLegendToggleSuperscript()), true, hasSup);
+            // x2 / x^2 open the text in place with the format button emphasised: the user
+            // picks the characters instead of the toolbar guessing them.
+            addActionBtn(QStringLiteral("x\u2082"),
+                         tr("Subscript (x\u2082): opens the text so you can choose the characters"),
+                         SLOT(onLegendToggleSubscript()), false, hasSub)
+                    ->setObjectName(QStringLiteral("MiniLegendSubscript"));
+            addActionBtn(QStringLiteral("x\u00B2"),
+                         tr("Superscript (x\u00B2): opens the text so you can choose the characters"),
+                         SLOT(onLegendToggleSuperscript()), false, hasSup)
+                    ->setObjectName(QStringLiteral("MiniLegendSuperscript"));
         }
 
         addSeparatorLine();
@@ -1513,6 +1637,54 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         // Full Legend / Text settings dialog
         addSeparatorLine();
         addActionBtn(tr("Details..."), tr("Open full Legend / Text settings dialog"),
+                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
+    } else if (d_target == TargetAxisTitle || d_target == TargetGraphTitle) {
+        Plot *p = d_graph->plotWidget();
+        if (!p)
+            return;
+        const bool axisTitle = (d_target == TargetAxisTitle);
+        const QColor textCol = axisTitle ? d_graph->axisTitleColor(d_axis_id)
+                                         : p->title().color();
+        QToolButton *colorBtn = addActionBtn(tr("Text color"), tr("Select Text Color"),
+                                             SLOT(onTitlePickTextColor()));
+        colorBtn->setIcon(makeColorSwatchIcon(textCol.isValid() ? textCol : QColor(Qt::black),
+                                              false));
+        colorBtn->setIconSize(QSize(16, 16));
+        colorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        colorBtn->setObjectName(QStringLiteral("MiniTitleTextColor"));
+
+        const double pt = currentFontPt(axisTitle ? FontPart::AxisTitle : FontPart::GraphTitle);
+        const QString scope = (axisTitle && axisFontAppliesToAllAxes())
+                ? tr(" (all 4 axes)")
+                : QString();
+        addActionBtn(QString(), tr("Decrease Text Font Size") + scope, SLOT(onTitleFontDec()),
+                     false, false, QStringLiteral("font-dec"));
+        QToolButton *sizeLbl = addActionBtn(tr("Size %1 pt").arg(formatCompactPt(pt)),
+                                            tr("Enter font size") + scope,
+                                            SLOT(onTitlePickFontSize()));
+        sizeLbl->setProperty("miniReadout", true);
+        sizeLbl->setObjectName(QStringLiteral("MiniTitleFontSize"));
+        addActionBtn(QString(), tr("Increase Text Font Size") + scope, SLOT(onTitleFontInc()),
+                     false, false, QStringLiteral("font-inc"));
+
+        addSeparatorLine();
+        QToolButton *subBtn = addActionBtn(
+                QStringLiteral("x\u2082"),
+                tr("Subscript (x\u2082): opens the text so you can choose the characters"),
+                SLOT(onTitleSubscript()));
+        subBtn->setObjectName(QStringLiteral("MiniTitleSubscript"));
+        QToolButton *supBtn = addActionBtn(
+                QStringLiteral("x\u00B2"),
+                tr("Superscript (x\u00B2): opens the text so you can choose the characters"),
+                SLOT(onTitleSuperscript()));
+        supBtn->setObjectName(QStringLiteral("MiniTitleSuperscript"));
+        addActionBtn(tr("Edit"), tr("Edit the text in place (F2)"), SLOT(onTitleEditInline()),
+                     false, false, QStringLiteral("text-label"));
+
+        addSeparatorLine();
+        addActionBtn(tr("Details..."),
+                     axisTitle ? tr("Open full Axis settings dialog")
+                               : tr("Open full Legend / Text settings dialog"),
                      SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
     }
 }
@@ -1900,6 +2072,14 @@ void GraphMiniToolbar::onCurvePickColor()
         areaCol.setAlpha(c->brush().color().alpha() > 0 ? c->brush().color().alpha() : 70);
         areaBr.setColor(areaCol);
         c->setBrush(areaBr);
+    }
+
+    // The error bars are part of the series: they take the new colour too.
+    if (auto *dc = dynamic_cast<DataCurve *>(c)) {
+        for (DataCurve *ec : dc->errorBarsList()) {
+            if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(ec))
+                er->setColor(chosen);
+        }
     }
 
     d_graph->replot();
@@ -2965,40 +3145,72 @@ void GraphMiniToolbar::onAxisAddRefLineDialog()
     GraphInspectorDock::addReferenceLineInteractive(d_graph, orient);
 }
 
-void GraphMiniToolbar::adjustAxisFont(int deltaPt)
+double GraphMiniToolbar::currentFontPt(FontPart part) const
 {
-    if (!d_graph || d_axis_id < 0 || d_axis_id >= QwtPlot::axisCnt)
+    if (!d_graph)
+        return 12.0;
+    switch (part) {
+    case FontPart::AxisTicks:
+        return PlotStyleLimits::effectiveFontPointSizeF(d_graph->axisFont(d_axis_id), 12.0);
+    case FontPart::AxisTitle:
+        return PlotStyleLimits::effectiveFontPointSizeF(d_graph->axisTitleFont(d_axis_id), 14.0);
+    case FontPart::Legend:
+        return d_legend ? PlotStyleLimits::effectiveFontPointSizeF(d_legend->font(), 12.0) : 12.0;
+    case FontPart::GraphTitle:
+        return d_graph->plotWidget()
+                ? PlotStyleLimits::effectiveFontPointSizeF(d_graph->plotWidget()->title().font(),
+                                                           14.0)
+                : 14.0;
+    }
+    return 12.0;
+}
+
+void GraphMiniToolbar::applyAxisFontSize(bool title, double deltaPt, double absolutePt)
+{
+    if (!d_graph || d_axis_id < 0 || d_axis_id >= QwtPlot::axisCnt || !d_graph->plotWidget())
         return;
-    Plot *p = d_graph->plotWidget();
-    if (!p)
-        return;
+    const double base = currentFontPt(title ? FontPart::AxisTitle : FontPart::AxisTicks);
+    const double target = qBound(PlotStyleLimits::kFontSizeMin,
+                                 absolutePt > 0.0 ? absolutePt
+                                                  : std::round((base + deltaPt) * 10.0) / 10.0,
+                                 PlotStyleLimits::kFontSizeMax);
+    const bool all4 = axisFontAppliesToAllAxes();
+    QVector<int> axes;
+    if (all4)
+        axes = { QwtPlot::yLeft, QwtPlot::yRight, QwtPlot::xBottom, QwtPlot::xTop };
+    else
+        axes = { d_axis_id };
+    // Like the Inspector: with all four axes, the twin-axis layers linked to this one follow.
+    QVector<Graph *> layers{ d_graph.data() };
+    if (all4) {
+        if (MultiLayer *ml = d_graph->multiLayerParent()) {
+            for (Graph *cand : ml->layersList()) {
+                if (cand && cand->linkedParentLayer() == d_graph.data())
+                    layers.append(cand);
+            }
+        }
+    }
 
     const QString beforeSnap = beginGraphUndo();
-    QFont tickFont = p->axisFont(d_axis_id);
-    if (tickFont.family().isEmpty())
-        tickFont.setFamily(QStringLiteral("Arial"));
-    const double tickPt = (tickFont.pointSizeF() > 0.0)
-            ? tickFont.pointSizeF()
-            : (tickFont.pointSize() > 0 ? double(tickFont.pointSize()) : 12.0);
-    tickFont.setPointSizeF(qBound(PlotStyleLimits::kFontSizeMin,
-                                  std::round((tickPt + double(deltaPt)) * 10.0) / 10.0,
-                                  PlotStyleLimits::kFontSizeMax));
-    d_graph->setAxisFont(d_axis_id, tickFont);
-
-    QFont titleFont = d_graph->axisTitleFont(d_axis_id);
-    if (titleFont.family().isEmpty())
-        titleFont.setFamily(QStringLiteral("Arial"));
-    const double titlePt = (titleFont.pointSizeF() > 0.0)
-            ? titleFont.pointSizeF()
-            : (titleFont.pointSize() > 0 ? double(titleFont.pointSize()) : 14.0);
-    titleFont.setPointSizeF(qBound(PlotStyleLimits::kFontSizeMin,
-                                   std::round((titlePt + double(deltaPt)) * 10.0) / 10.0,
-                                   PlotStyleLimits::kFontSizeMax));
-    d_graph->setAxisTitleFont(d_axis_id, titleFont);
-
-    d_graph->replot();
+    // Only the text changes size: the plot frame keeps its size and place.
+    const LayerFrameKeeper keepFrames(d_graph.data());
+    for (Graph *lg : layers) {
+        for (int a : axes) {
+            QFont f = title ? lg->axisTitleFont(a) : lg->axisFont(a);
+            if (f.family().trimmed().isEmpty())
+                f.setFamily(QStringLiteral("Arial"));
+            f.setPointSizeF(target);
+            if (title)
+                lg->setAxisTitleFont(a, f);
+            else
+                lg->setAxisFont(a, f);
+        }
+        lg->replot();
+    }
+    keepFrames.restore();
     d_graph->notifyChanges();
-    commitGraphUndo(tr("Adjust Axis Font Size"), beforeSnap, kMergeMiniFont);
+    commitGraphUndo(title ? tr("Axis Title Font Size") : tr("Tick Number Font Size"), beforeSnap,
+                    title ? kMergeMiniTitleFont : kMergeMiniFont);
     if (isVisible()) {
         rebuildCurrentButtons();
         adjustSize();
@@ -3008,17 +3220,215 @@ void GraphMiniToolbar::adjustAxisFont(int deltaPt)
 
 void GraphMiniToolbar::onAxisFontDec()
 {
-    adjustAxisFont(-1);
+    applyAxisFontSize(false, -1.0);
 }
 
 void GraphMiniToolbar::onAxisFontInc()
 {
-    adjustAxisFont(1);
+    applyAxisFontSize(false, 1.0);
 }
 
 void GraphMiniToolbar::onAxisPickFontSize()
 {
-    pickFontSize(true);
+    pickFontSize(FontPart::AxisTicks);
+}
+
+void GraphMiniToolbar::onAxisTitleFontDec()
+{
+    applyAxisFontSize(true, -1.0);
+}
+
+void GraphMiniToolbar::onAxisTitleFontInc()
+{
+    applyAxisFontSize(true, 1.0);
+}
+
+void GraphMiniToolbar::onAxisPickTitleFontSize()
+{
+    pickFontSize(FontPart::AxisTitle);
+}
+
+void GraphMiniToolbar::applyGraphTitleFontSize(double deltaPt, double absolutePt)
+{
+    if (!d_graph || !d_graph->plotWidget())
+        return;
+    QFont f = d_graph->plotWidget()->title().font();
+    if (f.family().trimmed().isEmpty())
+        f = QFont(QStringLiteral("Arial"), 14, QFont::Bold, false);
+    const double base = currentFontPt(FontPart::GraphTitle);
+    const double target = qBound(PlotStyleLimits::kFontSizeMin,
+                                 absolutePt > 0.0 ? absolutePt
+                                                  : std::round((base + deltaPt) * 10.0) / 10.0,
+                                 PlotStyleLimits::kFontSizeMax);
+    const QString beforeSnap = beginGraphUndo();
+    const LayerFrameKeeper keepFrames(d_graph.data());
+    f.setPointSizeF(target);
+    d_graph->setTitleFont(f);
+    d_graph->replot();
+    keepFrames.restore();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Graph Title Font Size"), beforeSnap, kMergeMiniGraphTitleFont);
+    if (isVisible()) {
+        rebuildCurrentButtons();
+        adjustSize();
+        reclampToAvailableBounds();
+    }
+}
+
+void GraphMiniToolbar::onTitleFontDec()
+{
+    if (d_target == TargetAxisTitle)
+        applyAxisFontSize(true, -1.0);
+    else if (d_target == TargetGraphTitle)
+        applyGraphTitleFontSize(-1.0);
+}
+
+void GraphMiniToolbar::onTitleFontInc()
+{
+    if (d_target == TargetAxisTitle)
+        applyAxisFontSize(true, 1.0);
+    else if (d_target == TargetGraphTitle)
+        applyGraphTitleFontSize(1.0);
+}
+
+void GraphMiniToolbar::onTitlePickFontSize()
+{
+    if (d_target == TargetAxisTitle)
+        pickFontSize(FontPart::AxisTitle);
+    else if (d_target == TargetGraphTitle)
+        pickFontSize(FontPart::GraphTitle);
+}
+
+void GraphMiniToolbar::onTitlePickTextColor()
+{
+    if (!d_graph || !d_graph->plotWidget()
+        || (d_target != TargetAxisTitle && d_target != TargetGraphTitle))
+        return;
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    const TargetType target = d_target;
+    const int axis = d_axis_id;
+    const QColor current = (target == TargetAxisTitle) ? graph->axisTitleColor(axis)
+                                                       : graph->plotWidget()->title().color();
+    const QColor chosen = pickColorWithPalettePopup(qobject_cast<QWidget *>(sender()), current,
+                                                    tr("Select Text Color"));
+    if (!self || !graph || d_graph != graph || d_target != target || !chosen.isValid()
+        || chosen == current)
+        return;
+    const QString before = beginGraphUndo();
+    if (target == TargetAxisTitle)
+        graph->setAxisTitleColor(axis, chosen);
+    else
+        graph->setTitleColor(chosen);
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(tr("Change Text Color"), before);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onTitleSubscript()
+{
+    openInlineEditorForTarget(QStringLiteral("<sub>"));
+}
+
+void GraphMiniToolbar::onTitleSuperscript()
+{
+    openInlineEditorForTarget(QStringLiteral("<sup>"));
+}
+
+void GraphMiniToolbar::onTitleEditInline()
+{
+    openInlineEditorForTarget(QString());
+}
+
+void GraphMiniToolbar::openInlineEditorForTarget(const QString &emphasizeTag)
+{
+    if (!d_graph || !d_graph->plotWidget())
+        return;
+    QPointer<Graph> g(d_graph);
+    Plot *p = g->plotWidget();
+    CanvasInlineTextEditor *ed = nullptr;
+    if (d_target == TargetAxisTitle) {
+        const int axis = d_axis_id;
+        QwtScaleWidget *sw = p->axisWidget(axis);
+        QRect r = (sw && g->scalePicker) ? g->scalePicker->titleRect(sw) : QRect();
+        if (sw && (!r.isValid() || r.isEmpty()))
+            r = sw->rect();
+        const QRect globalRect = sw ? QRect(sw->mapToGlobal(r.topLeft()), r.size())
+                                    : QRect(mapToGlobal(QPoint(0, 0)), size());
+        cancelScheduledAndHide();
+        ed = g ? CanvasInlineTextEditor::openForAxisTitle(g.data(), axis, globalRect) : nullptr;
+    } else if (d_target == TargetGraphTitle) {
+        QWidget *lbl = p->titleLabel();
+        const QRect globalRect = lbl ? QRect(lbl->mapToGlobal(QPoint(0, 0)), lbl->size())
+                                     : QRect(mapToGlobal(QPoint(0, 0)), size());
+        cancelScheduledAndHide();
+        ed = g ? CanvasInlineTextEditor::openForPlotTitle(g.data(), globalRect) : nullptr;
+    } else if (d_target == TargetLegend && isLegendValid() && p->canvas()) {
+        long markerKey = -1;
+        for (int k : p->markerKeys()) {
+            if (p->marker(k) == d_legend) {
+                markerKey = k;
+                break;
+            }
+        }
+        if (markerKey < 0)
+            return;
+        const bool isMainLegend = (d_legend == g->legend());
+        int line = -1;
+        if (isMainLegend) {
+            // Only single-line legends show x2 / x^2 here: edit that line.
+            const QStringList lines = d_legend->text().split(QLatin1Char('\n'));
+            line = 0;
+            for (int i = 0; i < lines.size(); ++i) {
+                if (!lines.at(i).trimmed().isEmpty()) {
+                    line = i;
+                    break;
+                }
+            }
+        }
+        const QRect legRect = d_legend->rect();
+        const QRect globalRect(p->canvas()->mapToGlobal(legRect.topLeft()), legRect.size());
+        cancelScheduledAndHide();
+        ed = g ? CanvasInlineTextEditor::openForLegendOrText(g.data(), markerKey, line,
+                                                             globalRect)
+               : nullptr;
+    }
+    if (ed && !emphasizeTag.isEmpty())
+        ed->emphasizeFormatButton(emphasizeTag);
+}
+
+void GraphMiniToolbar::stepCurve(int step)
+{
+    if (!d_graph || d_target != TargetCurve)
+        return;
+    // Start from the curve this bar shows, then step as the [ ] keys do.
+    const int idx = resolveMasterCurveIndex(d_graph, d_curve_index);
+    if (idx >= 0
+        && (d_graph->currentSelection().kind != Graph::GraphSelection::Curve
+            || d_graph->currentSelection().primaryId != idx))
+        d_graph->setCurrentSelection({ Graph::GraphSelection::Curve, idx, -1 });
+    if (!d_graph->cycleSelectableCurve(step))
+        return;
+    const int next = d_graph->currentSelection().primaryId;
+    if (next < 0 || next >= d_graph->curves())
+        return;
+    d_curve_index = next;
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onCurvePrev()
+{
+    stepCurve(-1);
+}
+
+void GraphMiniToolbar::onCurveNext()
+{
+    stepCurve(+1);
 }
 
 void GraphMiniToolbar::onAxisPickTextColor()
@@ -3052,22 +3462,29 @@ void GraphMiniToolbar::onAxisPickTextColor()
 
 void GraphMiniToolbar::onLegendPickFontSize()
 {
-    pickFontSize(false);
+    pickFontSize(FontPart::Legend);
 }
 
-void GraphMiniToolbar::pickFontSize(bool axis)
+void GraphMiniToolbar::pickFontSize(FontPart part)
 {
-    if (!d_graph || !d_graph->plotWidget() || (axis ? d_target != TargetAxis : !isLegendValid()))
+    const bool legendPart = (part == FontPart::Legend);
+    const bool axisPart = (part == FontPart::AxisTicks || part == FontPart::AxisTitle);
+    if (!d_graph || !d_graph->plotWidget())
+        return;
+    if (legendPart ? !isLegendValid()
+                   : (axisPart ? (d_target != TargetAxis && d_target != TargetAxisTitle)
+                               : d_target != TargetGraphTitle))
         return;
     // Headless / RPC sessions must not block on a modal input dialog.
     if (ApplicationWindow::isNonInteractiveContext(d_graph))
         return;
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> graph(d_graph);
+    const TargetType target = d_target;
     const int axisId = d_axis_id;
     Legend *legend = d_legend;
     int markerKey = -1;
-    if (!axis) {
+    if (legendPart) {
         for (int key : graph->plotWidget()->markerKeys()) {
             if (graph->plotWidget()->marker(key) == legend) {
                 markerKey = key;
@@ -3075,54 +3492,66 @@ void GraphMiniToolbar::pickFontSize(bool axis)
             }
         }
     }
-    const QFont current = axis ? graph->plotWidget()->axisFont(axisId) : legend->font();
-    // The dialog shows one decimal. Sizes scaled by Graph::scaleFonts (e.g. 13.2857 pt) and an
-    // axis title that differs from its tick labels must stay as they are when OK is pressed
-    // without editing: compare the entered value with the value the dialog showed.
-    const double shown = std::round(PlotStyleLimits::effectiveFontPointSizeF(current, 12.0) * 10.0)
-            / 10.0;
+    // The dialog shows one decimal. Sizes scaled by Graph::scaleFonts (e.g. 13.2857 pt) must
+    // stay as they are when OK is pressed without editing: compare the entered value with the
+    // value the dialog showed.
+    const double shown = std::round(currentFontPt(part) * 10.0) / 10.0;
+    QString label;
+    switch (part) {
+    case FontPart::AxisTicks:
+        label = tr("Tick numbers (pt)");
+        break;
+    case FontPart::AxisTitle:
+        label = tr("Axis title (pt)");
+        break;
+    case FontPart::Legend:
+    case FontPart::GraphTitle:
+        label = tr("Text size (pt)");
+        break;
+    }
+    if (axisPart && axisFontAppliesToAllAxes())
+        label += tr(" - all 4 axes");
     bool accepted = false;
     d_in_modal_dialog = true;
     // Parentless: the graph or toolbar may be destroyed while the nested event loop runs.
-    const double value = QInputDialog::getDouble(nullptr, tr("Enter font size"),
-            axis ? tr("Axis labels and title (pt)") : tr("Text size (pt)"), shown,
-            PlotStyleLimits::kFontSizeMin, PlotStyleLimits::kFontSizeMax, 1, &accepted);
+    const double value = QInputDialog::getDouble(nullptr, tr("Enter font size"), label, shown,
+                                                 PlotStyleLimits::kFontSizeMin,
+                                                 PlotStyleLimits::kFontSizeMax, 1, &accepted);
     if (!self)
         return;
     d_in_modal_dialog = false;
-    if (!accepted || !graph || d_graph != graph || !graph->plotWidget())
+    if (!accepted || !graph || d_graph != graph || !graph->plotWidget() || d_target != target)
         return;
-    if (axis) {
-        if (d_target != TargetAxis || d_axis_id != axisId)
-            return;
-    } else if (d_target != TargetLegend || d_legend != legend || markerKey < 0
-               || graph->plotWidget()->marker(markerKey) != legend) {
+    if (axisPart && d_axis_id != axisId)
         return;
-    }
+    if (legendPart
+        && (d_legend != legend || markerKey < 0
+            || graph->plotWidget()->marker(markerKey) != legend))
+        return;
     if (std::round(value * 10.0) == std::round(shown * 10.0))
         return;
-    QFont font = axis ? graph->plotWidget()->axisFont(axisId) : legend->font();
+    switch (part) {
+    case FontPart::AxisTicks:
+        applyAxisFontSize(false, 0.0, value);
+        return;
+    case FontPart::AxisTitle:
+        applyAxisFontSize(true, 0.0, value);
+        return;
+    case FontPart::GraphTitle:
+        applyGraphTitleFontSize(0.0, value);
+        return;
+    case FontPart::Legend:
+        break;
+    }
+    QFont font = legend->font();
     if (font.family().isEmpty())
         font.setFamily(QStringLiteral("Arial"));
-    QFont title;
-    if (axis) {
-        title = graph->axisTitleFont(axisId);
-        if (title.family().isEmpty())
-            title.setFamily(QStringLiteral("Arial"));
-    }
     const QString before = beginGraphUndo();
     font.setPointSizeF(value);
-    if (axis) {
-        graph->setAxisFont(axisId, font);
-        title.setPointSizeF(value);
-        graph->setAxisTitleFont(axisId, title);
-    } else {
-        legend->setFont(font);
-    }
+    legend->setFont(font);
     graph->replot();
     graph->notifyChanges();
-    commitGraphUndo(axis ? tr("Adjust Axis Font Size") : tr("Adjust Legend Font Size"), before,
-                    kMergeMiniFont);
+    commitGraphUndo(tr("Adjust Legend Font Size"), before, kMergeMiniFont);
     rebuildCurrentButtons();
     adjustSize();
     reclampToAvailableBounds();
@@ -3361,37 +3790,14 @@ QString GraphMiniToolbar::toggleMarkupPerLine(const QString &text, const QString
     return lines.join(QLatin1Char('\n'));
 }
 
-void GraphMiniToolbar::applyLegendMarkupToggle(const QString &openTag, const QString &closeTag,
-                                               const QString &undoLabel)
-{
-    if (!d_graph || !isLegendValid())
-        return;
-
-    const QString cur = d_legend->text();
-    const QString updated = toggleMarkupPerLine(cur, openTag, closeTag);
-    if (updated == cur)
-        return;
-    const QString beforeSnap = beginGraphUndo();
-
-    d_legend->setText(updated);
-    d_graph->replot();
-    d_graph->notifyChanges();
-    commitGraphUndo(undoLabel, beforeSnap);
-    rebuildCurrentButtons();
-    adjustSize();
-    reclampToAvailableBounds();
-}
-
 void GraphMiniToolbar::onLegendToggleSubscript()
 {
-    applyLegendMarkupToggle(QStringLiteral("<sub>"), QStringLiteral("</sub>"),
-                            tr("Toggle Subscript"));
+    openInlineEditorForTarget(QStringLiteral("<sub>"));
 }
 
 void GraphMiniToolbar::onLegendToggleSuperscript()
 {
-    applyLegendMarkupToggle(QStringLiteral("<sup>"), QStringLiteral("</sup>"),
-                            tr("Toggle Superscript"));
+    openInlineEditorForTarget(QStringLiteral("<sup>"));
 }
 
 void GraphMiniToolbar::onLegendEditInline()
@@ -3593,6 +3999,10 @@ void GraphMiniToolbar::onOpenDetails()
     case TargetCanvas:
         safeApp->showGeneralPlotDialog();
         break;
+    case TargetGraphTitle:
+        emit safeG->viewTitleDialog();
+        break;
+    case TargetAxisTitle:
     case TargetAxis: {
         // C2-1: always select the exact QwtPlot::Axis via setCurrentQwtAxis()
         auto &ad = safeApp->addChild<AxesDialog>();
