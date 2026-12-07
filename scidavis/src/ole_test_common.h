@@ -711,5 +711,6 @@ int runSuite128InspectorEditing(ApplicationWindow *mw);
 int runSuite129DialogsAndColors(ApplicationWindow *mw);
 int runSuite130LayoutMenusRibbon(ApplicationWindow *mw);
 int runSuite131SampleGraphsAndLegendDrag(ApplicationWindow *mw);
+int runSuite132LayoutLint(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H
