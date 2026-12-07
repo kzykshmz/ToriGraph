@@ -714,5 +714,6 @@ int runSuite131SampleGraphsAndLegendDrag(ApplicationWindow *mw);
 int runSuite132LayoutLint(ApplicationWindow *mw);
 int runSuite133GuiRecordReplay(ApplicationWindow *mw);
 int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *mw);
+int runSuite135UserAssist(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

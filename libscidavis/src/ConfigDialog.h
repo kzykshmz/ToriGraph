@@ -183,6 +183,7 @@ private:
     QCheckBox *boxDataInFront;
     QGroupBox *groupBoxUpdates = nullptr;
     QCheckBox *boxUpdatePreRelease = nullptr;
+    class UserAssistConfigGroup *d_userAssistGroup = nullptr;
     QPushButton *btnCheckUpdatesNow = nullptr;
     //! Print tab group box of the 2D Plots page (C5-8).
     QGroupBox *groupBoxPrint = nullptr;

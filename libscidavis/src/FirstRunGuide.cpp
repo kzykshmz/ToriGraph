@@ -1,0 +1,247 @@
+/***************************************************************************
+    File                 : FirstRunGuide.cpp
+    Description          : First-run guide for graphs (GUI improvement item 11)
+ ***************************************************************************/
+#include "FirstRunGuide.h"
+
+#include "ApplicationWindow.h"
+#include "MultiLayer.h"
+#include "UserAssist.h"
+
+#include <QApplication>
+#include <QCheckBox>
+#include <QEvent>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QMdiArea>
+#include <QPushButton>
+#include <QSettings>
+#include <QTimer>
+#include <QVBoxLayout>
+
+namespace {
+
+const char kDismissedKey[] = "/UX/FirstRunGuide/Dismissed";
+bool s_shownThisSession = false;
+bool s_pending = false;
+
+} // namespace
+
+namespace ToriFirstRunGuide {
+
+bool isDismissed()
+{
+    return ApplicationWindow::getSettings().value(QLatin1String(kDismissedKey), false).toBool();
+}
+
+void setDismissed(bool dismissed)
+{
+    QSettings &st = ApplicationWindow::getSettings();
+    if (dismissed)
+        st.setValue(QLatin1String(kDismissedKey), true);
+    else
+        st.remove(QLatin1String(kDismissedKey));
+    st.sync();
+}
+
+QString autoShowBlocker(ApplicationWindow *app, MultiLayer *ml)
+{
+    if (!app || !ml)
+        return QStringLiteral("no graph");
+    if (qApp && qApp->property("torigraph_automated_test").toBool())
+        return QStringLiteral("automated test");
+    if (qApp && qApp->property("torigraph_noninteractive").toBool())
+        return QStringLiteral("script or SDK call");
+    if (qApp && qApp->property("torigraph_headless_process").toBool())
+        return QStringLiteral("headless process");
+    if (app->isNonInteractive())
+        return QStringLiteral("headless or batch window");
+    if (app->isOleEmbeddedMode())
+        return QStringLiteral("OLE embedding");
+    if (s_shownThisSession)
+        return QStringLiteral("already shown");
+    if (isDismissed())
+        return QStringLiteral("dismissed");
+    return QString();
+}
+
+void graphActivated(ApplicationWindow *app, MultiLayer *ml)
+{
+    // Decided now: an RPC call that creates and activates a graph has the non-interactive flag
+    // set only while it runs.
+    if (s_pending || !autoShowBlocker(app, ml).isEmpty())
+        return;
+    s_pending = true;
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<MultiLayer> mlGuard(ml);
+    QTimer::singleShot(400, ml, [appGuard, mlGuard]() {
+        s_pending = false;
+        if (!appGuard || !mlGuard)
+            return;
+        if (!autoShowBlocker(appGuard, mlGuard).isEmpty())
+            return;
+        if (appGuard->d_workspace.activeSubWindow() != mlGuard.data())
+            return;
+        showOn(mlGuard);
+    });
+}
+
+QWidget *cardOn(MultiLayer *ml)
+{
+    if (!ml)
+        return nullptr;
+    for (FirstRunGuideCard *c :
+         ml->findChildren<FirstRunGuideCard *>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (c && c->isVisible())
+            return c;
+    }
+    return nullptr;
+}
+
+QWidget *showOn(MultiLayer *ml)
+{
+    if (!ml)
+        return nullptr;
+    s_shownThisSession = true;
+    if (QWidget *existing = cardOn(ml)) {
+        existing->raise();
+        return existing;
+    }
+    auto *card = new FirstRunGuideCard(ml);
+    card->show();
+    card->raise();
+    return card;
+}
+
+bool shownThisSession()
+{
+    return s_shownThisSession;
+}
+
+void resetSessionState()
+{
+    s_shownThisSession = false;
+    s_pending = false;
+}
+
+} // namespace ToriFirstRunGuide
+
+// ============================================================================
+
+FirstRunGuideCard::FirstRunGuideCard(MultiLayer *graph) : QFrame(graph), d_graph(graph)
+{
+    setObjectName(QStringLiteral("FirstRunGuideCard"));
+    setAttribute(Qt::WA_DeleteOnClose, true);
+    setStyleSheet(QStringLiteral(
+            "QFrame#FirstRunGuideCard { background: #EFF6FF; border: 1px solid #93C5FD;"
+            " border-radius: 8px; }"
+            "QFrame#FirstRunGuideCard QLabel { background: transparent; border: none; }"
+            "QFrame#FirstRunGuideCard QCheckBox { background: transparent; }"
+            "QFrame#FirstRunGuideCard QPushButton { padding: 2px 10px; }"));
+    auto *layout = new QVBoxLayout(this);
+    layout->setContentsMargins(12, 10, 12, 10);
+    layout->setSpacing(6);
+    d_title = new QLabel(this);
+    QFont f = d_title->font();
+    f.setBold(true);
+    d_title->setFont(f);
+    layout->addWidget(d_title);
+    d_body = new QLabel(this);
+    d_body->setObjectName(QStringLiteral("firstRunGuideBody"));
+    d_body->setTextFormat(Qt::RichText);
+    d_body->setWordWrap(true);
+    layout->addWidget(d_body);
+    auto *row = new QHBoxLayout();
+    d_dont_show = new QCheckBox(this);
+    d_dont_show->setObjectName(QStringLiteral("firstRunGuideDontShow"));
+    d_dont_show->setChecked(true);
+    row->addWidget(d_dont_show);
+    row->addStretch(1);
+    d_btn_shortcuts = new QPushButton(this);
+    d_btn_shortcuts->setObjectName(QStringLiteral("firstRunGuideShortcuts"));
+    row->addWidget(d_btn_shortcuts);
+    d_btn_close = new QPushButton(this);
+    d_btn_close->setObjectName(QStringLiteral("firstRunGuideClose"));
+    row->addWidget(d_btn_close);
+    layout->addLayout(row);
+
+    connect(d_btn_close, &QPushButton::clicked, this, &FirstRunGuideCard::closeCard);
+    connect(d_btn_shortcuts, &QPushButton::clicked, this, [this]() {
+        ApplicationWindow *app =
+                d_graph ? qobject_cast<ApplicationWindow *>(d_graph->window()) : nullptr;
+        if (!app) {
+            for (QWidget *w : QApplication::topLevelWidgets()) {
+                if ((app = qobject_cast<ApplicationWindow *>(w)))
+                    break;
+            }
+        }
+        ToriUserAssist::showShortcutDialog(app);
+    });
+
+    retranslateUi();
+    if (d_graph)
+        d_graph->installEventFilter(this);
+    reposition();
+}
+
+void FirstRunGuideCard::retranslateUi()
+{
+    d_title->setText(tr("Tips for this graph"));
+    const QStringList lines = {
+        tr("<b>Double-click</b> a title, axis or text to edit it in place (F2)."),
+        tr("<b>Drag</b> to move; drag the frame handles to resize (Ctrl+drag scales all text)."),
+        tr("<b>Ctrl+Wheel</b> zooms the page; Ctrl+0 returns to 100%."),
+        tr("<b>Right-click</b> a curve to change its color, line width or style."),
+        tr("<b>[</b> and <b>]</b> select the previous / next curve."),
+    };
+    QString html = QStringLiteral("<ul style=\"margin-left:-20px;\">");
+    for (const QString &l : lines)
+        html += QStringLiteral("<li>") + l + QStringLiteral("</li>");
+    html += QStringLiteral("</ul>");
+    d_body->setText(html);
+    d_dont_show->setText(tr("Don't show again"));
+    d_btn_shortcuts->setText(tr("All Shortcuts..."));
+    d_btn_close->setText(tr("Close"));
+    adjustSize();
+    reposition();
+}
+
+void FirstRunGuideCard::changeEvent(QEvent *e)
+{
+    if (e && e->type() == QEvent::LanguageChange)
+        retranslateUi();
+    QFrame::changeEvent(e);
+}
+
+void FirstRunGuideCard::closeCard()
+{
+    if (d_dont_show && d_dont_show->isChecked())
+        ToriFirstRunGuide::setDismissed(true);
+    hide();
+    close();
+}
+
+void FirstRunGuideCard::reposition()
+{
+    QWidget *host = parentWidget();
+    if (!host)
+        return;
+    const int w = qMin(380, qMax(260, host->width() - 40));
+    setFixedWidth(w);
+    adjustSize();
+    // Bottom-left of the window content, clear of the frame; the canvas stays visible above.
+    const QRect area = host->contentsRect();
+    const int x = area.left() + 14;
+    const int y = qMax(area.top() + 30, area.bottom() - height() - 14);
+    move(x, y);
+}
+
+bool FirstRunGuideCard::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == d_graph && event
+        && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        reposition();
+        raise();
+    }
+    return QFrame::eventFilter(watched, event);
+}

@@ -226,6 +226,7 @@
 #include <gsl/gsl_errno.h>
 #include "OleServer.h"
 #include "PlotCurve.h"
+#include "UserAssist.h"
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QRegularExpression>
@@ -939,6 +940,7 @@ void ApplicationWindow::insertTranslatedStrings()
     retranslateOpenModelessDialogs();
     updateExplorerAdaptiveLayout(false);
     ModernUiTheme::upgradeAllWindowIcons(this);
+    ToriUserAssist::retranslate(this);
 }
 
 void ApplicationWindow::initMainMenu()
@@ -1538,6 +1540,7 @@ void ApplicationWindow::initMainMenu()
 #ifdef DYNAMIC_MANUAL_PATH
     help->addAction(actionChooseHelpFolder);
 #endif
+    ToriUserAssist::addHelpMenuActions(this, help);
     help->addSeparator();
     help->addAction(actionHomePage);
 #ifdef SEARCH_FOR_UPDATES
