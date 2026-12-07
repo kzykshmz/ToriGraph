@@ -718,5 +718,6 @@ int runSuite135UserAssist(ApplicationWindow *mw);
 int runSuite136GuiUxRankS(ApplicationWindow *mw);
 int runSuite137GuiUxRankA(ApplicationWindow *mw);
 int runSuite138GuiUxRankBC(ApplicationWindow *mw);
+int runSuite139GuiIntrospectionRpc(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

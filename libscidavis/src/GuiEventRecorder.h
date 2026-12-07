@@ -123,6 +123,10 @@ public:
     //! Removes trailing events aimed at menus / the menu bar (the clicks that stopped a
     //! recording from the menu).
     static QJsonObject trimTrailingMenuEvents(const QJsonObject &recording);
+    //! Grabs a PNG-ready QPixmap of "main", "active", "screen", a project window name, or a
+    //! widget matching \a target by objectName.
+    static QPixmap grabScreenshot(ApplicationWindow *app, const QString &target,
+                                  QString *error = nullptr);
 
     //! Adds Help > Developer > "Start/Stop Recording Operations" and "Replay Recording...".
     static void addDeveloperMenu(QMenu *help, ApplicationWindow *app);

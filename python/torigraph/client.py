@@ -6689,6 +6689,127 @@ class Session:
             **kwargs,
         )
 
+    def gui_tree(
+        self,
+        *,
+        target: Optional[Mapping[str, Any]] = None,
+        window: Optional[str] = None,
+        visible_only: bool = True,
+        max_depth: int = 8,
+        max_nodes: int = 400,
+        text_contains: Optional[str] = None,
+        name_contains: Optional[str] = None,
+        class_name: Optional[str] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Inspect Qt windows and widget hierarchy, rects, texts, and GuiEventRecorder targets."""
+        return self.call(
+            "gui.tree",
+            target=(dict(target) if target is not None else None),
+            window=window,
+            visible_only=visible_only,
+            max_depth=max_depth,
+            max_nodes=max_nodes,
+            text_contains=text_contains,
+            name_contains=name_contains,
+            class_name=class_name,
+            **kwargs,
+        )
+
+    def gui_click(
+        self,
+        *,
+        target: Optional[Mapping[str, Any]] = None,
+        object_name: Optional[str] = None,
+        text: Optional[str] = None,
+        window: Optional[str] = None,
+        button: str = "left",
+        double_click: bool = False,
+        mods: Optional[Sequence[str]] = None,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+        settle_ms: int = 80,
+        timeout_ms: int = 10000,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Click or double-click a Qt widget resolved by target descriptor, object_name, or text."""
+        return self.call(
+            "gui.click",
+            target=(dict(target) if target is not None else None),
+            object_name=object_name,
+            text=text,
+            window=window,
+            button=button,
+            double_click=double_click,
+            mods=(list(mods) if mods is not None else None),
+            x=x,
+            y=y,
+            settle_ms=settle_ms,
+            timeout_ms=timeout_ms,
+            **kwargs,
+        )
+
+    def gui_key(
+        self,
+        *,
+        key: Optional[str] = None,
+        shortcut: Optional[str] = None,
+        text: Optional[str] = None,
+        mods: Optional[Sequence[str]] = None,
+        target: Optional[Mapping[str, Any]] = None,
+        object_name: Optional[str] = None,
+        window: Optional[str] = None,
+        settle_ms: int = 50,
+        timeout_ms: int = 10000,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Send a key, shortcut (e.g. 'Ctrl+Z'), or typed text to a Qt widget."""
+        return self.call(
+            "gui.key",
+            key=key,
+            shortcut=shortcut,
+            text=text,
+            mods=(list(mods) if mods is not None else None),
+            target=(dict(target) if target is not None else None),
+            object_name=object_name,
+            window=window,
+            settle_ms=settle_ms,
+            timeout_ms=timeout_ms,
+            **kwargs,
+        )
+
+    def gui_screenshot(
+        self,
+        path: Union[str, os.PathLike[str]],
+        *,
+        target: str = "main",
+        widget_target: Optional[Mapping[str, Any]] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Save a PNG screenshot of 'main', 'active', 'screen', window/objectName, or widget_target."""
+        return self.call(
+            "gui.screenshot",
+            path=os.path.abspath(os.fspath(path)),
+            target=target,
+            widget_target=(dict(widget_target) if widget_target is not None else None),
+            **kwargs,
+        )
+
+    def gui_layout_lint(
+        self,
+        graph: Optional[str] = None,
+        *,
+        auto_adjust: bool = False,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Check a graph page with LayoutLint and optionally auto-adjust margins."""
+        return self.call(
+            "gui.layout_lint",
+            graph=graph,
+            auto_adjust=auto_adjust,
+            **kwargs,
+        )
+
 
 def _discover_torigraph_executable(
     exe_path: Optional[Union[str, os.PathLike[str]]] = None

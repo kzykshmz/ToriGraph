@@ -17,11 +17,11 @@
 # 1. CMake 構成＋インクリメンタルビルド（Release + PCH + sccache + 分離 PDB）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
 
-# 2. C++ 個別スイート高速実行（Suites 36..124 は任意の番号をカンマ区切りで指定可、54 は欠番）
+# 2. C++ 個別スイート高速実行（Suites 36..139 は任意の番号をカンマ区切りで指定可、54 は欠番）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 40,77,78
 
-# 3. C++ 全スイート一括回帰実行（Suites 1..124、54 欠番・計 123 スイート）
+# 3. C++ 全スイート一括回帰実行（Suites 1..139、54 欠番・計 138 スイート）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Parallel
 
@@ -58,8 +58,12 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 tidy -Files libscidavis
 3. **PowerPoint / クリップボード安全条件**:
    - 自動テストや SDK から既存の `POWERPNT.EXE` や Origin インスタンスを強制終了しない。OLE `.pptx` 出力は Zero-COM（`torigraph.pptx` / `PptxExport.cpp`）を使う。
 4. **テスト追加場所**:
-   - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と 52 の翻訳単位（`ole_test.cpp`、グループ化ファイル `ole_test_suites_36_46.cpp` 〜 `ole_test_suites_73_78.cpp`、および個別ファイル `ole_test_suites_79.cpp` 〜 `ole_test_suites_124.cpp`）に分割されており、Suites `1..35`（インライン）＋ Suites `36..124`（`54` は欠番、88 モジュラースイート、計 123 スイート）で構成されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイル（例: `ole_test_suites_125.cpp`）に追加して `ole_test_common.h`、`kModularSuites[]`、および `scidavis/CMakeLists.txt`（`OLE_TEST_SRCS` と CTest 範囲）に登録する。
-5. **Git 運用と通知**:
+   - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と分割されたスイートファイル群で構成されており、Suites `1..35`（インライン）＋ Suites `36..139`（`54` は欠番、計 `138` スイート）で構成されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイル（例: `ole_test_suites_140.cpp`）に追加して `ole_test_common.h`、`kModularSuites[]`、および `scidavis/CMakeLists.txt`（`OLE_TEST_SRCS` と CTest 範囲）に登録する。
+5. **実ウィンドウ GUI QA・クラッシュ解析ワークフロー（`torigraph-gui-qa` / `torigraph-crash-triage`）**:
+   - 実アプリ画面の目視・レイアウト検証には `torigraph-dev` MCP（`torigraph_launch` → `torigraph_gui_tree` / `torigraph_gui_click` / `torigraph_gui_key` / `torigraph_gui_screenshot` / `torigraph_gui_layout_lint` → `torigraph_close`）と `torigraph-gui-qa` スキルを第一選択とし、OS レベル操作やネイティブダイアログには `pid` / `hwnd` 指定必須で `windows-uia` MCP を補完利用する。
+   - クラッシュ時は `torigraph_crash_triage` または `torigraph-crash-triage` スキルで `.dmp` と対応ビルドの分離 `.pdb` を突き合わせて原因を特定する。
+   - 新規または修正した主要ウィジェット（ボタン・タブ・入力欄・ダイアログ）には一意な `setObjectName(...)` と分かりやすい `setAccessibleName(...)` を付与する。
+6. **Git 運用と通知**:
    - 作業前後で `git status` と `origin/main` との競合有無を確認する。
    - **`git push` はユーザーから明示的に頼まれたときだけ行う。**
    - 完了時のスマホ通知を頼まれている場合は `powershell -ExecutionPolicy Bypass -File scripts/notify-phone.ps1 -Title "ToriGraph" -Message "..."` を実行する（Slack は本人名義投稿で通知が鳴らないため通知手段に使わない）。

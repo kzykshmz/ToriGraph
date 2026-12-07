@@ -76,3 +76,27 @@ def test_replay_needs_a_recording(app: Session) -> None:
         app.gui_replay()
     with pytest.raises(ValueError):
         app.gui_replay("a.json", path="b.json")
+
+
+def test_gui_introspection_and_action_methods(app: Session, tr: _Transport) -> None:
+    app.gui_tree(window="main", name_contains="Ribbon", max_depth=4)
+    app.gui_click(object_name="RibbonQuickGuideBtn", mods=["ctrl"])
+    app.gui_key(shortcut="Ctrl+Z", object_name="plainInput")
+    app.gui_screenshot("shot.png", target="active")
+    app.gui_layout_lint("Graph1", auto_adjust=True)
+
+    assert [r["method"] for r in tr.sent] == [
+        "gui.tree",
+        "gui.click",
+        "gui.key",
+        "gui.screenshot",
+        "gui.layout_lint",
+    ]
+    assert tr.sent[0]["params"]["name_contains"] == "Ribbon"
+    assert tr.sent[0]["params"]["max_depth"] == 4
+    assert tr.sent[1]["params"]["object_name"] == "RibbonQuickGuideBtn"
+    assert tr.sent[1]["params"]["mods"] == ["ctrl"]
+    assert tr.sent[2]["params"]["shortcut"] == "Ctrl+Z"
+    assert tr.sent[3]["params"]["path"] == os.path.abspath("shot.png")
+    assert tr.sent[3]["params"]["target"] == "active"
+    assert tr.sent[4]["params"] == {"graph": "Graph1", "auto_adjust": True}

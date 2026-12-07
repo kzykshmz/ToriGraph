@@ -109,6 +109,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 136, "runSuite136GuiUxRankS", &runSuite136GuiUxRankS },
     { 137, "runSuite137GuiUxRankA", &runSuite137GuiUxRankA },
     { 138, "runSuite138GuiUxRankBC", &runSuite138GuiUxRankBC },
+    { 139, "runSuite139GuiIntrospectionRpc", &runSuite139GuiIntrospectionRpc },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)
@@ -498,7 +499,7 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
                 const int sid = part.trimmed().toInt(&ok);
                 if (!ok || !findModularSuite(sid)) {
                     std::cerr << "[FAIL] Unknown modular suite id in " << a.toStdString()
-                              << " (use --list-suites to inspect valid IDs 36..138)\n";
+                              << " (use --list-suites to inspect valid IDs 36..139)\n";
                     mw->savedProject();
                     mw->setOleEmbeddedMode(true);
                     delete mw;

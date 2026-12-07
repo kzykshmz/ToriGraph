@@ -304,42 +304,7 @@ QString stepText(const QJsonObject &s)
             .arg(s.value(QStringLiteral("index")).toInt());
 }
 
-QPixmap grabScreenshot(ApplicationWindow *app, const QString &target, QString *error)
-{
-    if (target == QLatin1String("screen")) {
-        QScreen *screen = app ? app->screen() : QGuiApplication::primaryScreen();
-        if (!screen)
-            screen = QGuiApplication::primaryScreen();
-        if (!screen) {
-            *error = QStringLiteral("No screen to capture.");
-            return QPixmap();
-        }
-        return screen->grabWindow(0);
-    }
-    if (target.isEmpty() || target == QLatin1String("main")) {
-        if (!app) {
-            *error = QStringLiteral("No main window to capture.");
-            return QPixmap();
-        }
-        return app->grab();
-    }
-    if (target == QLatin1String("active")) {
-        QWidget *w = QApplication::activeWindow();
-        if (!w)
-            w = app;
-        if (!w) {
-            *error = QStringLiteral("No active window to capture.");
-            return QPixmap();
-        }
-        return w->grab();
-    }
-    MyWidget *w = app ? app->window(target) : nullptr;
-    if (!w) {
-        *error = QStringLiteral("Screenshot target window '%1' not found.").arg(target);
-        return QPixmap();
-    }
-    return w->grab();
-}
+// Screenshot helper moved to GuiEventRecorder::grabScreenshot below.
 
 // ---------------------------------------------------------------------------------------------
 // Replay runner: one timer step per event. The next step is armed before an event is
@@ -577,7 +542,7 @@ private:
         QApplication::processEvents();
         if (!d_opt.screenshotPath.isEmpty()) {
             QString err;
-            const QPixmap pix = grabScreenshot(d_app, d_opt.screenshotTarget, &err);
+            const QPixmap pix = GuiEventRecorder::grabScreenshot(d_app, d_opt.screenshotTarget, &err);
             const QFileInfo fi(d_opt.screenshotPath);
             QDir().mkpath(fi.absolutePath());
             if (pix.isNull()) {
@@ -1198,6 +1163,56 @@ QJsonObject GuiEventRecorder::trimTrailingMenuEvents(const QJsonObject &recordin
     }
     out[QStringLiteral("events")] = events;
     return out;
+}
+
+QPixmap GuiEventRecorder::grabScreenshot(ApplicationWindow *app, const QString &target,
+                                         QString *error)
+{
+    QString dummy;
+    QString &err = error ? *error : dummy;
+    if (target == QLatin1String("screen")) {
+        QScreen *screen = app ? app->screen() : QGuiApplication::primaryScreen();
+        if (!screen)
+            screen = QGuiApplication::primaryScreen();
+        if (!screen) {
+            err = QStringLiteral("No screen to capture.");
+            return QPixmap();
+        }
+        return screen->grabWindow(0);
+    }
+    if (target.isEmpty() || target == QLatin1String("main")) {
+        if (!app) {
+            err = QStringLiteral("No main window to capture.");
+            return QPixmap();
+        }
+        return app->grab();
+    }
+    if (target == QLatin1String("active")) {
+        QWidget *w = QApplication::activeWindow();
+        if (!w)
+            w = app;
+        if (!w) {
+            err = QStringLiteral("No active window to capture.");
+            return QPixmap();
+        }
+        return w->grab();
+    }
+    if (app) {
+        if (MyWidget *mw = app->window(target))
+            return mw->grab();
+        if (QWidget *child = app->findChild<QWidget *>(target))
+            return child->grab();
+    }
+    for (QWidget *top : QApplication::topLevelWidgets()) {
+        if (!top || !top->isVisible())
+            continue;
+        if (top->objectName() == target)
+            return top->grab();
+        if (QWidget *child = top->findChild<QWidget *>(target))
+            return child->grab();
+    }
+    err = QStringLiteral("Screenshot target '%1' not found.").arg(target);
+    return QPixmap();
 }
 
 // ---------------------------------------------------------------------------------------------

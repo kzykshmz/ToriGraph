@@ -38,6 +38,35 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 Set-Location $repoRoot
 
+function Resolve-SharedRepoDir([string]$SubDir) {
+    $local = Join-Path $repoRoot $SubDir
+    if (Test-Path -LiteralPath $local) {
+        return $local
+    }
+    try {
+        $commonLines = @(& git -C $repoRoot rev-parse --git-common-dir 2>$null)
+        $commonDir = if ($commonLines.Count -gt 0) { "$($commonLines[0])".Trim() } else { "" }
+        if ($LASTEXITCODE -eq 0 -and $commonDir) {
+            $commonAbs = if ([System.IO.Path]::IsPathRooted($commonDir)) {
+                $commonDir
+            } else {
+                [System.IO.Path]::GetFullPath((Join-Path $repoRoot $commonDir))
+            }
+            $mainRoot = Split-Path -Parent $commonAbs
+            $shared = Join-Path $mainRoot $SubDir
+            if (Test-Path -LiteralPath $shared) {
+                return $shared
+            }
+        }
+    } catch {
+        # Fallback to $local below
+    }
+    return $local
+}
+
+$depsRoot = Resolve-SharedRepoDir ".deps"
+$toolsRoot = Resolve-SharedRepoDir ".tools"
+
 # Prevent development test runs from overwriting the user's installed OLE registration
 $env:TORIGRAPH_NO_OLE_REGISTER = "1"
 $env:VSLANG = "1033"
@@ -65,10 +94,10 @@ function Initialize-VsBuildEnv {
     }
 
     $extraPaths = @(
-        (Join-Path $repoRoot ".tools\dev-env\bin"),
-        (Join-Path $repoRoot ".tools\dev-env\Library\bin"),
-        (Join-Path $repoRoot ".tools\dev-env\Scripts"),
-        (Join-Path $repoRoot ".tools\bin"),
+        (Join-Path $toolsRoot "dev-env\bin"),
+        (Join-Path $toolsRoot "dev-env\Library\bin"),
+        (Join-Path $toolsRoot "dev-env\Scripts"),
+        (Join-Path $toolsRoot "bin"),
         (Join-Path $vsRoot "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"),
         (Join-Path $vsRoot "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"),
         (Join-Path $vsRoot "VC\Tools\Llvm\x64\bin")
@@ -85,12 +114,12 @@ function Set-QtRuntimeEnv {
     $env:QT_OPENGL = "software"
     # Qt's software backend is not deployed beside the development executable.
     # Resolve the bundled DLL explicitly so hidden/automated 3D exports can create a context.
-    $softwareOpenGl = Join-Path $repoRoot ".deps\Library\bin\opengl32sw.dll"
+    $softwareOpenGl = Join-Path $depsRoot "Library\bin\opengl32sw.dll"
     if (-not $env:QT_OPENGL_DLL -and (Test-Path -LiteralPath $softwareOpenGl)) {
         $env:QT_OPENGL_DLL = $softwareOpenGl
     }
-    $depsPlugins = Join-Path $repoRoot ".deps\Library\plugins\platforms"
-    $depsBin = Join-Path $repoRoot ".deps\Library\bin"
+    $depsPlugins = Join-Path $depsRoot "Library\plugins\platforms"
+    $depsBin = Join-Path $depsRoot "Library\bin"
     if (Test-Path $depsPlugins) {
         $env:QT_QPA_PLATFORM_PLUGIN_PATH = $depsPlugins
     }
@@ -122,7 +151,7 @@ switch ($Action) {
     }
     "configure" {
         Initialize-VsBuildEnv
-        $prefix = Join-Path $repoRoot ".deps\Library"
+        $prefix = Join-Path $depsRoot "Library"
         $isAsan = ($Preset -eq "asan")
         $bType = if ($isAsan) { "RelWithDebInfo" } else { "Release" }
         $asanFlag = if ($isAsan) { "ON" } else { "OFF" }
