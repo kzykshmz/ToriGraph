@@ -49,6 +49,16 @@ public:
     //! Destructor
     ~ExportDialog();
 
+    //! Returns the resolved column separator string.
+    QString columnSeparator() const;
+    //! Whether Long Name and Units rows should be written.
+    bool exportLongNameUnits() const;
+    //! Whether a UTF-8 BOM should be prepended.
+    bool exportUtf8Bom() const;
+    //! When true, accept() defers writing QSettings until saveSettings() is called.
+    void setDeferSettingsSave(bool defer) { d_defer_settings_save = defer; }
+    bool deferSettingsSave() const { return d_defer_settings_save; }
+
 private:
     QPushButton *buttonOk;
     QPushButton *buttonCancel;
@@ -58,8 +68,11 @@ private:
     QCheckBox *boxAllTables;
     QComboBox *boxSeparator;
     QComboBox *boxTable;
+    bool d_defer_settings_save = false;
 
 public slots:
+    //! Persist current dialog options to QSettings (returns false if separator is invalid).
+    bool saveSettings();
     //! Set the column delimiter
     void setColumnSeparator(const QString &sep);
     //! Set the list of tables

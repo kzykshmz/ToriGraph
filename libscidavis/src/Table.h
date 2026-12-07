@@ -426,6 +426,10 @@ public slots:
     //! OriginPro-style Column Properties Dialog (Short Name, Long Name, Units, Designation, Comments, F(x)=)
     void showColumnPropertiesDialog(int col = -1);
 
+    //! Assign conservative X / Y / yErr plot designations to imported columns based on headers & types.
+    static void assignImportedPlotDesignations(QList<Column *> &cols,
+                                               const QVector<bool> &colIsNumeric);
+
     QString saveAsTemplate(const QString &geometryInfo);
     void restore(const QStringList &lst);
 

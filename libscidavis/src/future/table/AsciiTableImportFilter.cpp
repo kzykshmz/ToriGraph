@@ -29,6 +29,7 @@
 
 #include "table/AsciiTableImportFilter.h"
 #include "table/future_Table.h"
+#include "Table.h"
 #include "lib/IntervalAttribute.h"
 #include "core/column/Column.h"
 #include "core/datatypes/Double2StringFilter.h"
@@ -4475,14 +4476,8 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         cols[2]->setPlotDesignation(SciDAVis::yErr);
         for (int c = 3; c < maxCols; ++c)
             cols[c]->setPlotDesignation(SciDAVis::Y);
-    } else if (maxCols >= 3 && !colIsNumeric[0] && colIsNumeric[1] && colIsNumeric[2]) {
-        cols[0]->setPlotDesignation(SciDAVis::noDesignation);
-        cols[1]->setPlotDesignation(SciDAVis::X);
-        for (int c = 2; c < maxCols; ++c)
-            cols[c]->setPlotDesignation(SciDAVis::Y);
     } else {
-        for (int c = 0; c < maxCols; ++c)
-            cols[c]->setPlotDesignation((c == 0) ? SciDAVis::X : SciDAVis::Y);
+        Table::assignImportedPlotDesignations(cols, colIsNumeric);
     }
 
     AsciiTableImportFilter::ImportReport &rep = g_lastImportReport;

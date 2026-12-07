@@ -39,6 +39,7 @@
 
 class QGroupBox;
 class QPushButton;
+class QTableWidget;
 
 //! Import ASCII file(s) dialog
 class ImportASCIIDialog : public ExtensibleFileDialog
@@ -91,6 +92,8 @@ public:
     QString encodingHint() const;
     //! Unit row choice: -1 = auto, 0 = none, 1 = second line holds the units.
     int unitsRowHint() const;
+    //! Whether multiple imported files should be combined as sheets of one workbook.
+    bool importIntoSingleWorkbook() const;
 
     //! Set the selected columns separator (empty string = automatic detection).
     void setColumnSeparator(const QString &sep);
@@ -126,6 +129,8 @@ private:
     QSpinBox *d_ignored_lines;
     QString d_preview_path;
     QCheckBox *d_rename_columns, *d_simplify_spaces, *d_strip_spaces;
+    QCheckBox *d_single_workbook = nullptr;
+    QTableWidget *d_table_preview = nullptr;
 };
 
 #endif

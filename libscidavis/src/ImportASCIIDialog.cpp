@@ -46,6 +46,10 @@
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QBuffer>
+#include <QHeaderView>
+#include <QSplitter>
+#include <QTableWidget>
+#include <QTableWidgetItem>
 
 #include "I18nJapanese.h"
 #include "table/AsciiTableImportFilter.h"
@@ -80,6 +84,11 @@ void registerImportDialogTranslations()
         reg("Comma / Tab Separated Values", "CSV / TSV ファイル");
         reg("Text & ASCII files", "テキスト / ASCII ファイル");
         reg("Diffraction & Electrochemistry", "回折・電気化学データファイル");
+        reg("Show raw text", "生テキストも表示");
+        reg("Combine multiple files into one workbook",
+            "複数ファイルを1つのワークブックにまとめる");
+        reg("Long Name", "ロングネーム");
+        reg("Units", "単位");
     });
 }
 } // namespace
@@ -110,21 +119,71 @@ ImportASCIIDialog::ImportASCIIDialog(bool import_mode_enabled, QWidget *parent, 
     d_import_mode->setEnabled(import_mode_enabled);
     setExtensionWidget(d_advanced_options);
 
-    // The preview and the result of the automatic detection are what a first-time user needs
-    // most, so they stay visible below the file list even while the advanced options (which
-    // are folded away by default) are hidden.
+    // The preview, encoding, multi-file workbook toggle, and detection result stay visible
+    // below the file list even while the advanced options are folded away.
     {
         QWidget *previewBox = new QWidget(this);
         previewBox->setObjectName(QStringLiteral("ImportPreviewBox"));
         QVBoxLayout *previewLayout = new QVBoxLayout(previewBox);
         previewLayout->setContentsMargins(0, 4, 0, 0);
+        previewLayout->setSpacing(4);
+
+        QHBoxLayout *topRow = new QHBoxLayout();
+        topRow->setContentsMargins(0, 0, 0, 0);
+        topRow->setSpacing(8);
+        topRow->addWidget(new QLabel(tr("Text encoding:"), previewBox));
+        d_encoding = new QComboBox(previewBox);
+        d_encoding->setObjectName(QStringLiteral("ImportEncodingCombo"));
+        d_encoding->addItem(tr("Auto"), QString());
+        d_encoding->addItem(QStringLiteral("UTF-8"), QStringLiteral("UTF-8"));
+        d_encoding->addItem(QStringLiteral("Shift-JIS"), QStringLiteral("Shift-JIS"));
+        d_encoding->addItem(QStringLiteral("UTF-16"), QStringLiteral("UTF-16"));
+        d_encoding->addItem(QStringLiteral("Latin-1"), QStringLiteral("Latin-1"));
+        topRow->addWidget(d_encoding);
+
+        d_single_workbook = new QCheckBox(
+                tr("Combine multiple files into one workbook"), previewBox);
+        d_single_workbook->setObjectName(QStringLiteral("ImportSingleWorkbookCheck"));
+        d_single_workbook->setEnabled(true);
+        topRow->addWidget(d_single_workbook);
+        topRow->addStretch(1);
+
+        QCheckBox *chkRaw = new QCheckBox(tr("Show raw text"), previewBox);
+        chkRaw->setObjectName(QStringLiteral("ImportShowRawTextCheck"));
+        chkRaw->setChecked(true);
+        topRow->addWidget(chkRaw);
+        previewLayout->addLayout(topRow);
+
         previewLayout->addWidget(new QLabel(tr("Preview (first lines):"), previewBox));
-        QPlainTextEdit *preview = new QPlainTextEdit(previewBox);
+
+        QSplitter *previewSplit = new QSplitter(Qt::Horizontal, previewBox);
+        previewSplit->setChildrenCollapsible(false);
+
+        d_table_preview = new QTableWidget(previewSplit);
+        d_table_preview->setObjectName(QStringLiteral("ImportTablePreview"));
+        d_table_preview->setEditTriggers(QAbstractItemView::NoEditTriggers);
+        d_table_preview->setSelectionMode(QAbstractItemView::NoSelection);
+        d_table_preview->setAlternatingRowColors(true);
+        d_table_preview->setMinimumHeight(110);
+        d_table_preview->setMaximumHeight(160);
+        d_table_preview->verticalHeader()->setDefaultSectionSize(20);
+        d_table_preview->horizontalHeader()->setHighlightSections(false);
+
+        QPlainTextEdit *preview = new QPlainTextEdit(previewSplit);
         preview->setObjectName(QStringLiteral("ImportPreview"));
         preview->setReadOnly(true);
         preview->setLineWrapMode(QPlainTextEdit::NoWrap);
-        preview->setMaximumHeight(110);
-        previewLayout->addWidget(preview);
+        preview->setMinimumHeight(110);
+        preview->setMaximumHeight(160);
+
+        previewSplit->addWidget(d_table_preview);
+        previewSplit->addWidget(preview);
+        previewSplit->setStretchFactor(0, 3);
+        previewSplit->setStretchFactor(1, 2);
+        previewLayout->addWidget(previewSplit);
+
+        connect(chkRaw, &QCheckBox::toggled, preview, &QWidget::setVisible);
+
         QLabel *summary = new QLabel(tr("Select a file to see a preview."), previewBox);
         summary->setObjectName(QStringLiteral("ImportDetectionSummary"));
         summary->setWordWrap(true);
@@ -224,6 +283,11 @@ int ImportASCIIDialog::unitsRowHint() const
     return d_units_row->currentData().toInt();
 }
 
+bool ImportASCIIDialog::importIntoSingleWorkbook() const
+{
+    return d_single_workbook && d_single_workbook->isEnabled() && d_single_workbook->isChecked();
+}
+
 namespace {
 enum class Utf16Kind { None, LittleEndian, BigEndian };
 
@@ -292,6 +356,11 @@ void ImportASCIIDialog::refreshPreview()
     if (path.isEmpty() || !QFileInfo(path).isFile() || !f.open(QIODevice::ReadOnly)) {
         summary->setText(tr("Select a file to see a preview."));
         preview->clear();
+        if (d_table_preview) {
+            d_table_preview->clear();
+            d_table_preview->setRowCount(0);
+            d_table_preview->setColumnCount(0);
+        }
         return;
     }
     const qint64 fileSize = f.size();
@@ -351,8 +420,113 @@ void ImportASCIIDialog::refreshPreview()
         if (truncated)
             msg += tr(" (preview of first 64 KB)");
         summary->setText(msg);
+
+        if (d_table_preview) {
+            d_table_preview->clear();
+            if (future::Table *probeTbl = qobject_cast<future::Table *>(probe.get())) {
+                const int nCols = qMin(probeTbl->columnCount(), 32);
+                const int nDataRows = qMin(probeTbl->rowCount(), 5);
+                bool anyLong = false;
+                bool anyUnits = false;
+                for (int c = 0; c < nCols; ++c) {
+                    if (Column *col = probeTbl->column(c)) {
+                        if (!col->longName().trimmed().isEmpty())
+                            anyLong = true;
+                        if (!col->units().trimmed().isEmpty())
+                            anyUnits = true;
+                    }
+                }
+                const int metaRows = (anyLong ? 1 : 0) + (anyUnits ? 1 : 0);
+                d_table_preview->setColumnCount(nCols);
+                d_table_preview->setRowCount(metaRows + nDataRows);
+
+                auto roleTag = [](const Column *col) -> QString {
+                    if (!col)
+                        return QString();
+                    switch (col->plotDesignation()) {
+                    case SciDAVis::X: return QStringLiteral(" [X]");
+                    case SciDAVis::Y: return QStringLiteral(" [Y]");
+                    case SciDAVis::Z: return QStringLiteral(" [Z]");
+                    case SciDAVis::xErr: return QStringLiteral(" [xErr]");
+                    case SciDAVis::yErr: return QStringLiteral(" [yErr]");
+                    default: return QString();
+                    }
+                };
+
+                QStringList hHeaders;
+                hHeaders.reserve(nCols);
+                for (int c = 0; c < nCols; ++c) {
+                    const Column *col = probeTbl->column(c);
+                    hHeaders << (col ? (col->name() + roleTag(col)) : QString::number(c + 1));
+                }
+                d_table_preview->setHorizontalHeaderLabels(hHeaders);
+
+                QStringList vHeaders;
+                vHeaders.reserve(metaRows + nDataRows);
+                int curRow = 0;
+                auto makeMetaItem = [](const QString &txt, bool bold) {
+                    auto *it = new QTableWidgetItem(txt);
+                    it->setBackground(QColor(0xF1, 0xF5, 0xF9));
+                    it->setForeground(QColor(0x33, 0x41, 0x55));
+                    if (bold) {
+                        QFont f = it->font();
+                        f.setBold(true);
+                        it->setFont(f);
+                    }
+                    return it;
+                };
+                if (anyLong) {
+                    vHeaders << tr("Long Name");
+                    for (int c = 0; c < nCols; ++c) {
+                        const Column *col = probeTbl->column(c);
+                        d_table_preview->setItem(
+                                curRow, c,
+                                makeMetaItem(col ? col->longName().trimmed() : QString(), true));
+                    }
+                    ++curRow;
+                }
+                if (anyUnits) {
+                    vHeaders << tr("Units");
+                    for (int c = 0; c < nCols; ++c) {
+                        const Column *col = probeTbl->column(c);
+                        const QString u = col ? col->units().trimmed() : QString();
+                        d_table_preview->setItem(
+                                curRow, c,
+                                makeMetaItem(u.isEmpty() ? QString() : QStringLiteral("[%1]").arg(u),
+                                             false));
+                    }
+                    ++curRow;
+                }
+                for (int r = 0; r < nDataRows; ++r) {
+                    vHeaders << QString::number(r + 1);
+                    for (int c = 0; c < nCols; ++c) {
+                        Column *col = probeTbl->column(c);
+                        QString txt;
+                        if (col && r < col->rowCount()) {
+                            txt = col->isInvalid(r) ? QStringLiteral("-")
+                                                    : col->asStringColumn()->textAt(r);
+                        }
+                        d_table_preview->setItem(curRow + r, c, new QTableWidgetItem(txt));
+                    }
+                }
+                d_table_preview->setVerticalHeaderLabels(vHeaders);
+                d_table_preview->resizeColumnsToContents();
+                for (int c = 0; c < nCols; ++c) {
+                    const int w = d_table_preview->columnWidth(c);
+                    d_table_preview->setColumnWidth(c, qBound(56, w + 8, 160));
+                }
+            } else {
+                d_table_preview->setRowCount(0);
+                d_table_preview->setColumnCount(0);
+            }
+        }
     } else {
         summary->setText(tr("Preview could not be built for this file."));
+        if (d_table_preview) {
+            d_table_preview->clear();
+            d_table_preview->setRowCount(0);
+            d_table_preview->setColumnCount(0);
+        }
     }
 }
 void ImportASCIIDialog::initAdvancedOptions()
@@ -463,21 +637,12 @@ void ImportASCIIDialog::initAdvancedOptions()
             SLOT(setEnabled(bool)));
     advanced_layout->addWidget(d_convert_to_numeric, 3, 2, 1, 2);
 
-    advanced_layout->addWidget(new QLabel(tr("Text encoding:")), 4, 0);
-    d_encoding = new QComboBox();
-    d_encoding->addItem(tr("Auto"), QString());
-    d_encoding->addItem(QStringLiteral("UTF-8"), QStringLiteral("UTF-8"));
-    d_encoding->addItem(QStringLiteral("Shift-JIS"), QStringLiteral("Shift-JIS"));
-    d_encoding->addItem(QStringLiteral("UTF-16"), QStringLiteral("UTF-16"));
-    d_encoding->addItem(QStringLiteral("Latin-1"), QStringLiteral("Latin-1"));
-    advanced_layout->addWidget(d_encoding, 4, 1);
-
-    advanced_layout->addWidget(new QLabel(tr("Unit row:")), 4, 2);
+    advanced_layout->addWidget(new QLabel(tr("Unit row:")), 4, 0);
     d_units_row = new QComboBox();
     d_units_row->addItem(tr("Auto"), -1);
     d_units_row->addItem(tr("2nd line holds units"), 1);
     d_units_row->addItem(tr("No unit row"), 0);
-    advanced_layout->addWidget(d_units_row, 4, 3);
+    advanced_layout->addWidget(d_units_row, 4, 1);
 
     QHBoxLayout *meta_options_layout = new QHBoxLayout();
     d_remember_options = new QCheckBox(tr("Re&member the above options"));
@@ -555,6 +720,8 @@ void ImportASCIIDialog::updateImportMode(int mode)
         setFileMode(QFileDialog::ExistingFile);
     else
         setFileMode(QFileDialog::ExistingFiles);
+    if (d_single_workbook)
+        d_single_workbook->setEnabled(mode == NewTables);
 }
 
 void ImportASCIIDialog::closeEvent(QCloseEvent *e)
