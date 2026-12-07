@@ -3568,7 +3568,10 @@ void ApplicationWindow::showCurveWorksheet(Graph *g, int curveIndex)
                         t->setCellSelected(clickedRow, colIdx, true);
                         t->goToCell(clickedRow, colIdx);
                     } else if (dc && dc->startRow() > 0 && dc->startRow() < t->numRows()) {
+                        // goToCell makes the cell current with ClearAndSelect, which drops the
+                        // column selection made above: select the column again afterwards.
                         t->goToCell(dc->startRow(), colIdx);
+                        t->setCellsSelected(0, colIdx, t->numRows() - 1, colIdx);
                     }
                 }
             }

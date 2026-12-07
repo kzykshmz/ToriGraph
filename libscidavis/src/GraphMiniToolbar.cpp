@@ -3059,6 +3059,9 @@ void GraphMiniToolbar::pickFontSize(bool axis)
 {
     if (!d_graph || !d_graph->plotWidget() || (axis ? d_target != TargetAxis : !isLegendValid()))
         return;
+    // Headless / RPC sessions must not block on a modal input dialog.
+    if (ApplicationWindow::isNonInteractiveContext(d_graph))
+        return;
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> graph(d_graph);
     const int axisId = d_axis_id;
@@ -3073,12 +3076,16 @@ void GraphMiniToolbar::pickFontSize(bool axis)
         }
     }
     const QFont current = axis ? graph->plotWidget()->axisFont(axisId) : legend->font();
+    // The dialog shows one decimal. Sizes scaled by Graph::scaleFonts (e.g. 13.2857 pt) and an
+    // axis title that differs from its tick labels must stay as they are when OK is pressed
+    // without editing: compare the entered value with the value the dialog showed.
+    const double shown = std::round(PlotStyleLimits::effectiveFontPointSizeF(current, 12.0) * 10.0)
+            / 10.0;
     bool accepted = false;
     d_in_modal_dialog = true;
     // Parentless: the graph or toolbar may be destroyed while the nested event loop runs.
     const double value = QInputDialog::getDouble(nullptr, tr("Enter font size"),
-            axis ? tr("Axis labels and title (pt)") : tr("Text size (pt)"),
-            PlotStyleLimits::effectiveFontPointSizeF(current, 12.0),
+            axis ? tr("Axis labels and title (pt)") : tr("Text size (pt)"), shown,
             PlotStyleLimits::kFontSizeMin, PlotStyleLimits::kFontSizeMax, 1, &accepted);
     if (!self)
         return;
@@ -3092,13 +3099,17 @@ void GraphMiniToolbar::pickFontSize(bool axis)
                || graph->plotWidget()->marker(markerKey) != legend) {
         return;
     }
-    QFont font = axis ? graph->plotWidget()->axisFont(axisId) : legend->font();
-    QFont title;
-    if (axis)
-        title = graph->axisTitleFont(axisId);
-    if (qFuzzyCompare(font.pointSizeF(), value)
-        && (!axis || qFuzzyCompare(title.pointSizeF(), value)))
+    if (std::round(value * 10.0) == std::round(shown * 10.0))
         return;
+    QFont font = axis ? graph->plotWidget()->axisFont(axisId) : legend->font();
+    if (font.family().isEmpty())
+        font.setFamily(QStringLiteral("Arial"));
+    QFont title;
+    if (axis) {
+        title = graph->axisTitleFont(axisId);
+        if (title.family().isEmpty())
+            title.setFamily(QStringLiteral("Arial"));
+    }
     const QString before = beginGraphUndo();
     font.setPointSizeF(value);
     if (axis) {

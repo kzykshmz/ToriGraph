@@ -287,10 +287,16 @@ ImageExportDialog::ImageExportDialog(QWidget *parent, bool vector_options, bool 
         connect(combo_boxes[1], SIGNAL(currentIndexChanged(const QString &)), this,
                 SLOT(updateAdvancedOptions(const QString &)));
 #endif
-    // currentIndexChanged precedes QFileDialog's activated handler, which rewrites
-    // the filename before it emits filterSelected. Keep the original spelling.
+    // QFileDialog connects the type combo's activated() to _q_useNameFilter, which replaces
+    // any final dotted suffix of the name (also a date, also in Directory mode, also when the
+    // same entry is chosen again), and then to filterSelected. Remember the user's spelling
+    // before that runs: reconnect Qt's two handlers after ours, so slots run in that order.
     if (auto *formats = findChild<QComboBox *>(QStringLiteral("fileTypeCombo"))) {
-        connect(formats, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+        const bool hadUseFilter = disconnect(formats, SIGNAL(activated(int)), this,
+                                             SLOT(_q_useNameFilter(int)));
+        const bool hadEmit = disconnect(formats, SIGNAL(activated(QString)), this,
+                                        SIGNAL(filterSelected(QString)));
+        connect(formats, QOverload<int>::of(&QComboBox::activated), this, [this](int) {
             if (!d_syncingFormat) {
                 if (auto *name = findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) {
                     d_nameBeforeFormatChange = name->text();
@@ -298,6 +304,10 @@ ImageExportDialog::ImageExportDialog(QWidget *parent, bool vector_options, bool 
                 }
             }
         });
+        if (hadUseFilter)
+            connect(formats, SIGNAL(activated(int)), this, SLOT(_q_useNameFilter(int)));
+        if (hadEmit)
+            connect(formats, SIGNAL(activated(QString)), this, SIGNAL(filterSelected(QString)));
     }
     if (auto *fileName = findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
         connect(fileName, &QLineEdit::textChanged, this,
@@ -324,8 +334,10 @@ void ImageExportDialog::selectUserFormat(const QString &filter)
 {
     const QString next = normalizedFilter(filter);
     QLineEdit *fileName = findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
-    QString name = d_hasNameBeforeFormatChange && fileMode() != QFileDialog::Directory
-            ? d_nameBeforeFormatChange : (fileName ? fileName->text() : QString());
+    // The remembered name is set only by an activation of the type combo, which always
+    // emits filterSelected right after, so it is never stale here (also in Directory mode).
+    QString name = d_hasNameBeforeFormatChange ? d_nameBeforeFormatChange
+                                               : (fileName ? fileName->text() : QString());
     d_hasNameBeforeFormatChange = false;
     if (fileMode() != QFileDialog::Directory) {
         if (!name.isEmpty() && !QFileInfo(name).isDir()) {

@@ -221,12 +221,34 @@ int runSuite125EverydayFormatting(ApplicationWindow *)
         CHECK125(QFileInfo(imageDialog.selectedFiles().value(0)).fileName()
                          == QLatin1String("sample.2026.12.06"),
                  "format switch damaged a date-like filename");
-        imageDialog.setFileMode(QFileDialog::Directory);
+        // Choosing the already selected entry again emits only activated(), not
+        // currentIndexChanged(); QFileDialog still rewrites the last dotted part.
+        if (formatBox) {
+            const int idx = formatBox->currentIndex();
+            QMetaObject::invokeMethod(formatBox, "activated", Qt::DirectConnection,
+                                      Q_ARG(int, idx));
+            QMetaObject::invokeMethod(formatBox, "activated", Qt::DirectConnection,
+                                      Q_ARG(QString, formatBox->itemText(idx)));
+        }
+        CHECK125(fileName && fileName->text() == QLatin1String("sample.2026.12.06"),
+                 "re-choosing the same format damaged a date-like filename");
+        {
+            // Same order as ApplicationWindow::exportAllGraphs: Directory mode drops the
+            // filters, which are then set again so the format can still be chosen.
+            const QStringList filters = imageDialog.nameFilters();
+            imageDialog.setFileMode(QFileDialog::Directory);
+            imageDialog.setNameFilters(filters);
+        }
+        CHECK125(formatBox && formatBox->isEnabled() && formatBox->count() > 1,
+                 "batch export format list unavailable");
         if (fileName)
-            fileName->setText(QStringLiteral("experiment.png"));
-        QMetaObject::invokeMethod(&imageDialog, "filterSelected", Qt::DirectConnection,
-                                  Q_ARG(QString, QStringLiteral("*.svg")));
-        CHECK125(fileName && fileName->text() == QLatin1String("experiment.png"),
+            fileName->setText(QStringLiteral("2026.12.07"));
+        if (formatBox) {
+            formatBox->setFocus();
+            QKeyEvent up(QEvent::KeyPress, Qt::Key_Up, Qt::NoModifier);
+            QApplication::sendEvent(formatBox, &up);
+        }
+        CHECK125(fileName && fileName->text() == QLatin1String("2026.12.07"),
                  "format switch renamed the batch export directory");
         imageDialog.reject();
     }
@@ -336,7 +358,9 @@ int runSuite125EverydayFormatting(ApplicationWindow *)
             roleTable->show();
             ribbon->setCurrentTabIndex(4);
             pump125();
-            roleTable->clearSelection();
+            roleTable->deselect();
+            CHECK125(roleTable->selectedColumns().isEmpty(),
+                     "role test could not start with no selected column");
             auto *setLabel = ribbon->findChild<QToolButton *>("RibbonWorksheetSetLabelBtn");
             CHECK125(setLabel && setLabel->isEnabled(), "worksheet label role entry missing");
             if (setLabel) {
@@ -413,6 +437,28 @@ int runSuite125EverydayFormatting(ApplicationWindow *)
         CHECK125(page->undoStack()->index() == undoIndex
                          && std::fabs(graph->axisFont(QwtPlot::xBottom).pointSizeF() - 23.5) < 0.01,
                  "cancel changed size or undo history");
+        {
+            // OK without editing: a scaled tick size (13.2857 pt, shown as 13.3) and a
+            // different title size must both stay, with no new Undo entry.
+            QFont tick = graph->axisFont(QwtPlot::xBottom);
+            tick.setPointSizeF(13.2857);
+            graph->setAxisFont(QwtPlot::xBottom, tick);
+            QFont axTitle = graph->axisTitleFont(QwtPlot::xBottom);
+            axTitle.setPointSizeF(17.0);
+            graph->setAxisTitleFont(QwtPlot::xBottom, axTitle);
+            const int idx = page->undoStack()->index();
+            CHECK125(inputSize125(bar, "onAxisPickFontSize", 13.3), "unchanged size dialog missing");
+            CHECK125(page->undoStack()->index() == idx
+                             && std::fabs(graph->axisFont(QwtPlot::xBottom).pointSizeF() - 13.2857)
+                                     < 0.001
+                             && std::fabs(graph->axisTitleFont(QwtPlot::xBottom).pointSizeF() - 17.0)
+                                     < 0.01,
+                     "OK without editing changed the size or added an Undo entry");
+            tick.setPointSizeF(23.5);
+            graph->setAxisFont(QwtPlot::xBottom, tick);
+            axTitle.setPointSizeF(23.5);
+            graph->setAxisTitleFont(QwtPlot::xBottom, axTitle);
+        }
         bar->cancelScheduledAndHide();
         page->undoStack()->undo();
         pump125();
