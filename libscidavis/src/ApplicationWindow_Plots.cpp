@@ -4766,8 +4766,10 @@ void ApplicationWindow::connectMultilayerPlot(MultiLayer *g)
                 [this](bool) { updateUndoRedoActionsForActiveWindow(); });
         connect(us, &QUndoStack::canRedoChanged, this,
                 [this](bool) { updateUndoRedoActionsForActiveWindow(); });
-        connect(us, &QUndoStack::indexChanged, this,
-                [this](int) { updateUndoRedoActionsForActiveWindow(); });
+        connect(us, &QUndoStack::indexChanged, this, [this](int) {
+            undoHistoryChangedElsewhere(); // an edit of this graph is newer than a deletion
+            updateUndoRedoActionsForActiveWindow();
+        });
     }
 
     g->askOnCloseEvent(confirmClosePlot2D);

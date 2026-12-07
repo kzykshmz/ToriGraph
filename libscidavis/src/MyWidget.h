@@ -72,6 +72,12 @@ public:
     };
     enum Status { Hidden = -1, Normal = 0, Minimized = 1, Maximized = 2 };
 
+    //! Set (by the menu, the project explorer) while a close() is the user's own request.
+    static constexpr const char *kUserCloseRequestProperty = "_tg_user_close_request";
+    //! Set by closeEvent() when the user deleted the window: ApplicationWindow::closeWindow()
+    //! then keeps a graph or note for Undo.
+    static constexpr const char *kUserDeleteProperty = "_tg_user_delete";
+
     //! Return the window label
     virtual QString windowLabel() { return QString(w_label); };
     //! Set the window label
@@ -168,6 +174,8 @@ protected slots:
 
 protected:
     virtual void changeEvent(QEvent *event);
+    //! A click on the title bar's close button is the user's own close request.
+    void mouseReleaseEvent(QMouseEvent *e) override;
     //!Pointer to the parent folder of the window
     Folder *parentFolder;
     //! The window label

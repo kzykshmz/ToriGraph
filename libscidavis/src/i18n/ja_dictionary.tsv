@@ -7625,3 +7625,9 @@ Minor Tick Length:	副目盛り長:
 Length of the major ticks, shared by all four axes of the layer	主目盛りの長さです。レイヤーの 4 軸で共通です。
 Length of the minor ticks, shared by all four axes of the layer (not longer than the major ticks)	副目盛りの長さです。レイヤーの 4 軸で共通で、主目盛りより長くはできません。
 Change Tick Length	目盛りの長さを変更
+Delete Graph %1	グラフ「%1」を削除
+Delete Note %1	ノート「%1」を削除
+Deleted %1. Press Ctrl+Z to restore it.	「%1」を削除しました。Ctrl+Z で元に戻せます。
+A deleted 3D graph cannot be restored with Undo.	削除した3Dグラフは元に戻せません。
+A deleted window can be restored with Undo (Ctrl+Z).	削除しても「元に戻す (Ctrl+Z)」で復元できます。
+Clear all results in the log? This cannot be undone.	結果ログをすべて消去しますか? この操作は元に戻せません。

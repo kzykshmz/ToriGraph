@@ -3138,7 +3138,7 @@ void ApplicationWindow::createActions()
     connect(actionCloseAllWindows, SIGNAL(triggered()), qApp, SLOT(closeAllWindows()));
 
     actionClearLogInfo = new QAction(tr("Clear &Log Information"), this);
-    connect(actionClearLogInfo, SIGNAL(triggered()), this, SLOT(clearLogInfo()));
+    connect(actionClearLogInfo, SIGNAL(triggered()), this, SLOT(confirmClearLogInfo()));
 
     actionDeleteFitTables =
             new QAction(IconLoader::load("close"), tr("Delete &Fit Tables"), this);
