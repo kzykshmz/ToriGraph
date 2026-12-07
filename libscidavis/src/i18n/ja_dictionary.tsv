@@ -7984,3 +7984,16 @@ Summary of the usage record kept on this PC (off by default)	この PC に保存
 Open or create a graph to see the tips.	ヒントを表示するにはグラフを開くか作成してください。
 Shortcuts and Usage Records	ショートカットと利用状況の記録
 Off by default. Records which commands and dialogs you use, with the time, to show frequent and unused commands. Values, file names and typed text are not recorded, and nothing is sent over the network.	既定ではオフです。使ったコマンドとダイアログを時刻とともに記録し、よく使うコマンドと使っていないコマンドを示します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。
+Line width (pt)	線幅 (pt)	PenWidget
+m^2: superscript / T_m: subscript	m^2 で上付き、T_m で下付き	CanvasInlineTextEditor
+Frame set %1 mm, drawn %2 mm	描画枠 指定 %1 mm → 実際 %2 mm	MultiLayer
+Unit of the page size. For a page in mm, cm or inches, px only shows the size in pixels (96 per inch); the page keeps its unit.	ページの大きさの単位。mm・cm・inch のページで px を選んでも、ピクセル (1 inch = 96) で表示するだけで、ページの単位は変わらない。	GraphInspectorDock
+The legend is outside the frame, so the page width was set to %1 mm instead of %2 mm.	凡例を枠の外に置いたため、ページ幅を %2 mm でなく %1 mm にしました。	MultiLayer
+Other (%1)	その他 (%1)
+Custom Dash	独自の破線
+Error Bar &Format...	エラーバーの書式(&F)...
+Legend / Note Typeface:	凡例・注記の書体:	GraphInspectorDock
+Typeface for the Legend / Note	凡例・注記の書体	GraphInspectorDock
+Change Legend Typeface	凡例の書体の変更	GraphInspectorDock
+Typeface of the picked legend or text label only (the legend when nothing is picked). Size and bold stay; the plot frame keeps its size.	選んだ凡例または注記だけの書体(何も選んでいなければ凡例)。大きさと太字はそのまま、描画枠の大きさも変わりません。	GraphInspectorDock
+Axis Title Color	軸タイトルの色

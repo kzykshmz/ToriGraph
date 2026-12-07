@@ -1092,6 +1092,24 @@ void GraphInspectorDock::closeEvent(QCloseEvent *event)
     QDockWidget::closeEvent(event);
 }
 
+void GraphInspectorDock::showEvent(QShowEvent *event)
+{
+    QDockWidget::showEvent(event);
+    // The main window lays a dock out before it is first shown and keeps that width (about
+    // 250 px, the minimum, where typeface names and scope texts are cut off): give it the
+    // 320 px default once it is on screen.
+    if (d_default_width_given || d_collapsed_rail || isFloating() || !d_app)
+        return;
+    d_default_width_given = true;
+    QPointer<GraphInspectorDock> self(this);
+    QTimer::singleShot(0, this, [self]() {
+        if (!self || self->d_collapsed_rail || self->isFloating() || !self->d_app
+            || !self->isVisible() || self->width() >= 320)
+            return;
+        self->d_app->resizeDocks({ self.data() }, { 320 }, Qt::Horizontal);
+    });
+}
+
 void GraphInspectorDock::resizeEvent(QResizeEvent *event)
 {
     QDockWidget::resizeEvent(event);
@@ -1201,6 +1219,14 @@ void GraphInspectorDock::setUserPinned(bool pinned)
     emit userPinToggled(pinned);
 }
 
+QSize GraphInspectorDock::sizeHint() const
+{
+    QSize s = QDockWidget::sizeHint();
+    if (!d_collapsed_rail)
+        s.setWidth(qBound(320, s.width(), 440));
+    return s;
+}
+
 void GraphInspectorDock::applyCollapsedGeometry()
 {
     if (d_mode_stack) {
@@ -1217,12 +1243,14 @@ void GraphInspectorDock::applyCollapsedGeometry()
         if (d_app)
             d_app->resizeDocks({ this }, { targetW }, Qt::Horizontal);
     } else {
+        // 320 px: Japanese labels and values (typeface names, scope texts) were cut off at the
+        // former 288 px; the inspector may be widened further by the user.
         setMinimumWidth(252);
-        setMaximumWidth(360);
-        if (width() < 252 || width() > 360)
-            resize(288, height());
+        setMaximumWidth(440);
+        if (width() < 252 || width() > 440)
+            resize(320, height());
         if (d_app)
-            d_app->resizeDocks({ this }, { 288 }, Qt::Horizontal);
+            d_app->resizeDocks({ this }, { qMax(320, width()) }, Qt::Horizontal);
         QTimer::singleShot(0, this, [this]() {
             adjustDefaultSplitterSizes();
             updatePropScrollCue();
@@ -1364,6 +1392,9 @@ void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
     MultiLayer *prevTarget = d_target_ml;
     d_target_ml = ml;
     d_last_legend_focus_edit = nullptr;
+    // Item 5: "Edit all curves together" belongs to the graph it was ticked on.
+    if (ml != prevTarget)
+        releaseCurveApplyAllIfMoved(ml, nullptr, Graph::GraphSelection());
     if (ml)
         connectMultiLayerSignals(ml);
 
@@ -2567,6 +2598,10 @@ void GraphInspectorDock::retranslateUi()
         d_sec_page_size_lbl->setText(tr("Page Size & View"));
     if (d_lbl_page_unit)
         d_lbl_page_unit->setText(tr("Unit:"));
+    if (d_combo_page_unit)
+        d_combo_page_unit->setToolTip(
+                tr("Unit of the page size. For a page in mm, cm or inches, px only shows the "
+                   "size in pixels (96 per inch); the page keeps its unit."));
     if (d_lbl_page_w)
         d_lbl_page_w->setText(tr("Width:"));
     if (d_lbl_page_h)
@@ -3084,6 +3119,15 @@ void GraphInspectorDock::retranslateUi()
         d_lbl_leg_cols->setText(tr("Columns:"));
     if (d_lbl_leg_font_pt)
         d_lbl_leg_font_pt->setText(tr("Legend / Note Size:"));
+    if (d_lbl_leg_font_family)
+        d_lbl_leg_font_family->setText(tr("Legend / Note Typeface:"));
+    if (d_combo_leg_font_family) {
+        fillFontFamilyCombo(d_combo_leg_font_family,
+                            d_combo_leg_font_family->currentData().toString());
+        d_combo_leg_font_family->setToolTip(
+                tr("Typeface of the picked legend or text label only (the legend when nothing is "
+                   "picked). Size and bold stay; the plot frame keeps its size."));
+    }
     if (d_sec_leg_entries_lbl)
         d_sec_leg_entries_lbl->setText(tr("Curve Legend Labels"));
 

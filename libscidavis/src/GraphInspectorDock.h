@@ -88,6 +88,9 @@ public:
     };
 
     explicit GraphInspectorDock(ApplicationWindow *app, QWidget *parent = nullptr);
+    //! 320 px wide unless collapsed to the rail: the main window lays a dock out at its size
+    //! hint when it is first shown, and the pages alone ask for about 250 px (labels cut off).
+    QSize sizeHint() const override;
     ~GraphInspectorDock() override;
 
     void setTargetMultiLayer(MultiLayer *ml, bool forceRefresh = false);
@@ -133,6 +136,7 @@ protected:
     void changeEvent(QEvent *event) override;
     void closeEvent(QCloseEvent *event) override;
     void resizeEvent(QResizeEvent *event) override;
+    void showEvent(QShowEvent *event) override;
     bool eventFilter(QObject *obj, QEvent *event) override;
 
 private:
@@ -237,11 +241,26 @@ private:
     //! tree, or editableCurveIndex()).
     QVector<int> curveEditTargets(Graph *g) const;
     bool curveEditTargetsMany(Graph *g) const;
+    //! Error bars the error-bar fields edit: those of every curve in curveEditTargets() when
+    //! several curves are edited together, otherwise effectiveSelectedErrorBars() (item 28).
+    QVector<QwtErrorPlotCurve *> errorBarEditTargets(Graph *g) const;
     void onObjectTreeSelectionChanged();
     void restoreTreeMultiCurveSelection();
     void applySeriesColorToCurve(QwtPlotCurve *cv, const QColor &chosen, bool linkSym);
+    //! The curve picked in \a layer's selection \a sel (error bars count for their curve), as a
+    //! curve key, or -1.
+    long selectedCurveKey(Graph *layer, const Graph::GraphSelection &sel) const;
+    //! Turns "Edit all curves together" off when the graph window, the layer or the picked curve
+    //! is no longer the one it was ticked on (item 5).
+    void releaseCurveApplyAllIfMoved(MultiLayer *page, Graph *layer,
+                                     const Graph::GraphSelection &sel);
     void applyFontFamilyFromUi(const QString &family);
     void refreshFontFamilyCombo(const QString &current);
+    //! Fills a typeface combo with the journal typefaces, "(in use)" and "Other Typeface...".
+    void fillFontFamilyCombo(QComboBox *combo, const QString &current);
+    //! Legend or text label the legend page's size / typeface fields edit, or nullptr.
+    Legend *legendFontTarget(Graph *g) const;
+    void applyLegendFontFamilyFromUi(const QString &family);
     QString currentLayerFontFamily(Graph *g) const;
     void syncAxisTitleAutoState(Graph *g, int axis);
     void resetAxisTitleToColumn();
@@ -262,6 +281,9 @@ private:
     QTimer *d_coalesce_refresh_timer = nullptr;
 
     bool d_collapsed_rail = false;
+    //! The 320 px default width has been given once (at the first show docked); a width the
+    //! user drags to afterwards is kept.
+    bool d_default_width_given = false;
     bool d_user_pinned = false;
     bool d_user_resized_splitter = false;
     bool d_syncing_tree = false;
@@ -482,6 +504,11 @@ private:
     // --- Page 2: Curve / Series / ErrorBar / Heatmap Controls ---
     QLabel *d_lbl_active_curve_name = nullptr;
     QCheckBox *d_chk_curve_apply_all = nullptr; //!< edits on this page go to every curve
+    //! Where "Edit all curves together" was ticked (graph window, layer, curve picked then);
+    //! picking another curve or going to another graph turns it off again (item 5).
+    QPointer<MultiLayer> d_apply_all_page;
+    int d_apply_all_layer = -1;
+    long d_apply_all_curve_key = -1;
     QVector<long> d_multi_curve_keys;           //!< curves picked together in the object tree
     QPointer<Graph> d_multi_curve_layer;
     QWidget *d_curve_regular_wrap = nullptr;
@@ -622,6 +649,8 @@ private:
     QSpinBox *d_spin_leg_cols = nullptr;
     QLabel *d_lbl_leg_font_pt = nullptr;
     QDoubleSpinBox *d_spin_leg_font_pt = nullptr;
+    QLabel *d_lbl_leg_font_family = nullptr;
+    QComboBox *d_combo_leg_font_family = nullptr;
 
     // Per-curve legend label editor (primary legend only)
     QWidget *d_leg_entries_wrap = nullptr;

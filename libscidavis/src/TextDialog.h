@@ -153,6 +153,8 @@ protected:
     QSpinBox *boxAngle = nullptr;
     QDoubleSpinBox *boxFontSize = nullptr;
     int d_angle = 0;
+    //! The text given by setText(): only a changed text gets the m^2 / T_m conversion.
+    QString d_initial_text;
 };
 
 #endif // TEXTDLG_H

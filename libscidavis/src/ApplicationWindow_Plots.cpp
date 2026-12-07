@@ -2187,6 +2187,10 @@ void ApplicationWindow::initBareMultilayerPlot(MultiLayer *g, const QString &nam
 void ApplicationWindow::initMultilayerPlot(MultiLayer *g, const QString &name)
 {
     Table *srcTbl = qobject_cast<Table *>(d_workspace.activeSubWindow());
+    // While a dialog is in front (the sample gallery, an analysis dialog) no subwindow is
+    // active; the current one is still the worksheet the graph is made from.
+    if (!srcTbl)
+        srcTbl = qobject_cast<Table *>(d_workspace.currentSubWindow());
     if (g && srcTbl) {
         g->setProperty("_tg_initial_source_table",
                        QVariant::fromValue(static_cast<QObject *>(srcTbl)));
@@ -3033,126 +3037,60 @@ void ApplicationWindow::showTitleDialog()
     }
 }
 
+AxesDialog *ApplicationWindow::showAxisTitleDetailsDialog(Graph *g, int qwtAxis)
+{
+    // 軸題の「詳細」はどの入口(ミニツールバー、その場編集の「詳細...」、右クリックの
+    // 「プロパティ」)からも AxesDialog の軸タブをその軸を選んで開く(監査 順位 27)。
+    // 以前は入口によって 1 つの軸題だけを相手にする TextDialog が開き、全4軸にそろえられなかった。
+    if (isNonInteractiveContext(this) || !g)
+        return nullptr;
+    MultiLayer *ml = g->multiLayerParent();
+
+    auto &ad = addChild<AxesDialog>();
+    ad.setAttribute(Qt::WA_DeleteOnClose, true);
+    connect(&ad, &QDialog::finished, &ad, &QObject::deleteLater);
+    if (ml)
+        ad.setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
+    ad.setGraph(g);
+    ad.showAxesPage();
+    // C2-1: select the exact QwtPlot::Axis (not a QwtScaleDraw alignment) in every axis list.
+    ad.setCurrentQwtAxis(qBound(0, qwtAxis, QwtPlot::axisCnt - 1));
+    QPointer<AxesDialog> guard(&ad);
+    ad.exec();
+    return guard.data();
+}
+
+namespace {
+Graph *activeLayerForAxisTitle(QMdiSubWindow *w)
+{
+    if (!w || !w->inherits("MultiLayer"))
+        return nullptr;
+    return static_cast<MultiLayer *>(w)->activeGraph();
+}
+} // namespace
+
 void ApplicationWindow::showXAxisTitleDialog()
 {
-    if (isNonInteractiveContext(this))
-        return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
-    if (g) {
-        ModalMultiLayerUndoHelper undoHelper(ml, tr("Edit Axis Title"));
-        TextDialog *td = new TextDialog(TextDialog::AxisTitle, this, Qt::Widget);
-        td->setAttribute(Qt::WA_DeleteOnClose);
-        connect(td, SIGNAL(changeFont(const QFont &)), g, SLOT(setXAxisTitleFont(const QFont &)));
-        connect(td, SIGNAL(changeText(const QString &)), g, SLOT(setXAxisTitle(const QString &)));
-        connect(td, SIGNAL(changeColor(const QColor &)), g,
-                SLOT(setXAxisTitleColor(const QColor &)));
-        connect(td, SIGNAL(changeAlignment(int)), g, SLOT(setXAxisTitleAlignment(int)));
-
-        QStringList t = g->scalesTitles();
-        td->setText(t[0]);
-        td->setFont(g->axisTitleFont(2));
-        td->setTextColor(g->axisTitleColor(2));
-        td->setAlignment(g->axisTitleAlignment(2));
-        td->setWindowTitle(tr("X Axis Title"));
-        td->exec();
-        undoHelper.commitIfChanged();
-    }
+    showAxisTitleDetailsDialog(activeLayerForAxisTitle(d_workspace.activeSubWindow()),
+                               QwtPlot::xBottom);
 }
 
 void ApplicationWindow::showYAxisTitleDialog()
 {
-    if (isNonInteractiveContext(this))
-        return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
-    if (g) {
-        ModalMultiLayerUndoHelper undoHelper(ml, tr("Edit Axis Title"));
-        TextDialog *td = new TextDialog(TextDialog::AxisTitle, this, Qt::Widget);
-        td->setAttribute(Qt::WA_DeleteOnClose);
-        connect(td, SIGNAL(changeFont(const QFont &)), g, SLOT(setYAxisTitleFont(const QFont &)));
-        connect(td, SIGNAL(changeText(const QString &)), g, SLOT(setYAxisTitle(const QString &)));
-        connect(td, SIGNAL(changeColor(const QColor &)), g,
-                SLOT(setYAxisTitleColor(const QColor &)));
-        connect(td, SIGNAL(changeAlignment(int)), g, SLOT(setYAxisTitleAlignment(int)));
-
-        QStringList t = g->scalesTitles();
-        td->setText(t[1]);
-        td->setFont(g->axisTitleFont(0));
-        td->setTextColor(g->axisTitleColor(0));
-        td->setAlignment(g->axisTitleAlignment(0));
-        td->setWindowTitle(tr("Y Axis Title"));
-        td->exec();
-        undoHelper.commitIfChanged();
-    }
+    showAxisTitleDetailsDialog(activeLayerForAxisTitle(d_workspace.activeSubWindow()),
+                               QwtPlot::yLeft);
 }
 
 void ApplicationWindow::showRightAxisTitleDialog()
 {
-    if (isNonInteractiveContext(this))
-        return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
-    if (g) {
-        ModalMultiLayerUndoHelper undoHelper(ml, tr("Edit Axis Title"));
-        TextDialog *td = new TextDialog(TextDialog::AxisTitle, this, Qt::Widget);
-        td->setAttribute(Qt::WA_DeleteOnClose);
-        connect(td, SIGNAL(changeFont(const QFont &)), g,
-                SLOT(setRightAxisTitleFont(const QFont &)));
-        connect(td, SIGNAL(changeText(const QString &)), g,
-                SLOT(setRightAxisTitle(const QString &)));
-        connect(td, SIGNAL(changeColor(const QColor &)), g,
-                SLOT(setRightAxisTitleColor(const QColor &)));
-        connect(td, SIGNAL(changeAlignment(int)), g, SLOT(setRightAxisTitleAlignment(int)));
-
-        QStringList t = g->scalesTitles();
-        td->setText(t[3]);
-        td->setFont(g->axisTitleFont(1));
-        td->setTextColor(g->axisTitleColor(1));
-        td->setAlignment(g->axisTitleAlignment(1));
-        td->setWindowTitle(tr("Right Axis Title"));
-        td->exec();
-        undoHelper.commitIfChanged();
-    }
+    showAxisTitleDetailsDialog(activeLayerForAxisTitle(d_workspace.activeSubWindow()),
+                               QwtPlot::yRight);
 }
 
 void ApplicationWindow::showTopAxisTitleDialog()
 {
-    if (isNonInteractiveContext(this))
-        return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
-    if (g) {
-        ModalMultiLayerUndoHelper undoHelper(ml, tr("Edit Axis Title"));
-        TextDialog *td = new TextDialog(TextDialog::AxisTitle, this, Qt::Widget);
-        td->setAttribute(Qt::WA_DeleteOnClose);
-        connect(td, SIGNAL(changeFont(const QFont &)), g, SLOT(setTopAxisTitleFont(const QFont &)));
-        connect(td, SIGNAL(changeText(const QString &)), g, SLOT(setTopAxisTitle(const QString &)));
-        connect(td, SIGNAL(changeColor(const QColor &)), g,
-                SLOT(setTopAxisTitleColor(const QColor &)));
-        connect(td, SIGNAL(changeAlignment(int)), g, SLOT(setTopAxisTitleAlignment(int)));
-
-        QStringList t = g->scalesTitles();
-        td->setText(t[2]);
-        td->setFont(g->axisTitleFont(3));
-        td->setTextColor(g->axisTitleColor(3));
-        td->setAlignment(g->axisTitleAlignment(3));
-        td->setWindowTitle(tr("Top Axis Title"));
-        td->exec();
-        undoHelper.commitIfChanged();
-    }
+    showAxisTitleDetailsDialog(activeLayerForAxisTitle(d_workspace.activeSubWindow()),
+                               QwtPlot::xTop);
 }
 
 void ApplicationWindow::plot2VerticalLayers()

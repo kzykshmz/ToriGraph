@@ -53,6 +53,15 @@ public:
     void emphasizeFormatButton(const QString &openTag);
 
     static QString normalizeOriginRichText(const QString &input);
+    //! What a typed legend / title / note text is stored as when it is confirmed: Origin's
+    //! \i( ) forms and the shorthand "m^2", "T_m" become tags, as they do in axis titles.
+    static QString normalizeTypedRichText(const QString &input);
+    //! B / I / x2 / x^2 buttons: wraps the selection in the tags, or takes them away when the
+    //! selection (or the empty cursor spot) is already inside that pair. The change goes
+    //! through the field's own undo, so Ctrl+Z in the field takes it back.
+    static void toggleTagInField(QLineEdit *le, const QString &openTag, const QString &closeTag);
+    static void toggleTagInField(QPlainTextEdit *te, const QString &openTag,
+                                 const QString &closeTag);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
@@ -92,6 +101,7 @@ private:
     QPlainTextEdit *d_text_edit = nullptr;
     QLabel *d_preview_label = nullptr;
     QLabel *d_key_hint = nullptr;
+    QLabel *d_markup_hint = nullptr;
     QMap<QString, QToolButton *> d_format_buttons;
 
     bool d_new_text = false;

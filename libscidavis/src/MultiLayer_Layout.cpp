@@ -774,6 +774,7 @@ void MultiLayer::arrangeLayers(bool fit, bool userSize)
         return;
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
+    const bool wasClamped = d_frame_clamped;
 
     if (d_layers_selector)
         clearLayerSelector();
@@ -844,6 +845,9 @@ void MultiLayer::arrangeLayers(bool fit, bool userSize)
         }
     }
 
+    // The pill tells a frame drawn smaller than its size (監査 19); keep it current.
+    if (d_frame_clamped || wasClamped)
+        updateCanvasStatusPill();
     emit modifiedPlot();
     QApplication::restoreOverrideCursor();
 }
@@ -943,6 +947,25 @@ QSizeF MultiLayer::frameSizeMm() const
     return d_frame_mm.isValid() ? d_frame_mm : measuredFrameSizeMm();
 }
 
+QString MultiLayer::frameSizeClampText() const
+{
+    if (!d_frame_mm.isValid() || !d_frame_clamped)
+        return QString();
+    QSizeF drawn = measuredFrameSizeMm();
+    if (!drawn.isValid() && l_canvas_width > 0 && l_canvas_height > 0) {
+        const double z = qMax(0.25, d_page_zoom);
+        drawn = QSizeF(roundFrameMm(l_canvas_width / z / screenPxPerMm()),
+                       roundFrameMm(l_canvas_height / z / screenPxPerMm()));
+    }
+    if (!drawn.isValid())
+        return QString();
+    const QString times = QString(QChar(0x00D7));
+    auto dims = [&times](const QSizeF &s) {
+        return QString::number(s.width(), 'f', 1) + times + QString::number(s.height(), 'f', 1);
+    };
+    return tr("Frame set %1 mm, drawn %2 mm").arg(dims(d_frame_mm), dims(drawn));
+}
+
 void MultiLayer::recordFrameSizeFromCanvasPx(int w, int h)
 {
     if (w < 10 || h < 10)
@@ -970,7 +993,12 @@ void MultiLayer::setFrameSizeMm(const QSizeF &mm)
         return;
     d_frame_mm = QSizeF(roundFrameMm(qBound(5.0, mm.width(), 1000.0)),
                         roundFrameMm(qBound(5.0, mm.height(), 1000.0)));
-    d_target_aspect_ratio = d_frame_mm.width() / d_frame_mm.height();
+    // With the aspect ratio kept, a size that has that ratio up to the 0.1 mm rounding keeps the
+    // exact ratio: taking it again from the rounded frame let it drift a little at every edit.
+    const double newRatio = d_frame_mm.width() / d_frame_mm.height();
+    if (!(d_keep_aspect_ratio && d_target_aspect_ratio > 0.0
+          && std::fabs(newRatio / d_target_aspect_ratio - 1.0) < 0.01))
+        d_target_aspect_ratio = newRatio;
     if (graphs > 0) {
         arrangeLayers(false, false);
         for (int i = 0; i < graphsList.count(); ++i) {
@@ -1156,11 +1184,11 @@ void MultiLayer::setTargetAspectRatio(double ratio)
         l_canvas_height = 360;
     l_canvas_width = qMax(50, qRound(l_canvas_height * d_target_aspect_ratio));
     if (d_frame_mm.isValid()) {
-        // A new shape for a fixed frame keeps its area (60 x 60 mm -> 80 x 45 mm at 16:9), so
-        // the frame neither grows off the page nor shrinks to a strip.
-        const double area = d_frame_mm.width() * d_frame_mm.height();
-        d_frame_mm = QSizeF(roundFrameMm(std::sqrt(area * ratio)),
-                            roundFrameMm(std::sqrt(area / ratio)));
+        // A new shape for a fixed frame keeps its width and changes its height (60 x 60 mm ->
+        // 60 x 45 mm at 4:3): the width is what a journal column fixes. A height the page
+        // cannot hold is shrunk below (same shape).
+        const double w = d_frame_mm.width();
+        d_frame_mm = QSizeF(w, roundFrameMm(qBound(5.0, w / ratio, 1000.0)));
     }
     if (graphs > 0) {
         const bool prevKeep = d_keep_aspect_ratio;
@@ -2201,17 +2229,36 @@ void MultiLayer::showPageSetupDialog()
                          spinH->setValue(hMm);
                      });
 
+    // The fit buttons change the page at once; the boxes then show the new page, so that OK
+    // or Apply afterwards keeps it instead of setting the size from before the fit again.
+    auto reloadPageFields = [&]() {
+        QSignalBlocker bp(comboPreset);
+        QSignalBlocker bu(comboUnit);
+        QSignalBlocker bw(spinW);
+        QSignalBlocker bh(spinH);
+        QSignalBlocker bz(spinZoom);
+        comboPreset->setCurrentIndex(0);
+        comboUnit->setCurrentIndex(comboUnit->findData(int(d_page_unit)));
+        lastUnit = d_page_unit;
+        spinW->setValue(d_page_width_val);
+        spinH->setValue(d_page_height_val);
+        spinZoom->setValue(d_page_zoom * 100.0);
+    };
     QObject::connect(btnFitPage, &QPushButton::clicked, &dlg, [&]() {
         if (!self)
             return;
         fitPageToLayers(14);
         anyApplied = true;
+        if (self)
+            reloadPageFields();
     });
     QObject::connect(btnFitLayers, &QPushButton::clicked, &dlg, [&]() {
         if (!self)
             return;
         fillPageWithFrames();
         anyApplied = true;
+        if (self)
+            reloadPageFields();
     });
 
     auto applyNow = [&]() {
@@ -2221,7 +2268,13 @@ void MultiLayer::showPageSetupDialog()
         setPageBackgroundColor(btnBg->color());
         setPageViewMode(chkPageView->isChecked());
         setPageZoom(spinZoom->value() / 100.0);
-        setPageSizePhysical(spinW->value(), spinH->value(), u, spinDpi->value());
+        // The boxes round to 0.01: a page they show unchanged (after a fit, say) is not set
+        // again, which would lay the panels out once more.
+        const bool sameSize = u == d_page_unit && qAbs(spinW->value() - d_page_width_val) < 0.006
+                && qAbs(spinH->value() - d_page_height_val) < 0.006
+                && spinDpi->value() == d_page_dpi;
+        if (!sameSize)
+            setPageSizePhysical(spinW->value(), spinH->value(), u, spinDpi->value());
         anyApplied = true;
     };
 
@@ -3021,16 +3074,21 @@ void MultiLayer::updateCanvasStatusPill()
             QStringLiteral("%1%2%3 %4 %5 %6 %5 %7 DPI %5 %8 %5 %9")
                     .arg(wStr, times, hStr, unitStr, sep, aspectBadge, dpiStr, fontFam, zoomText);
 
-    d_canvas_status_pill->setProperty("_fullStatusText", fullStatusText);
-    d_canvas_status_pill->setProperty("_compactStatusText", compactStatusText);
+    // 監査 19: a frame the page shows smaller than its size says so next to the page size.
+    const QString clampText = frameSizeClampText();
+    const QString clampSuffix =
+            clampText.isEmpty() ? QString() : QStringLiteral(" %1 %2").arg(sep, clampText);
+    d_canvas_status_pill->setProperty("_fullStatusText", fullStatusText + clampSuffix);
+    d_canvas_status_pill->setProperty("_compactStatusText", compactStatusText + clampSuffix);
     d_canvas_status_pill->setProperty("_shortStatusText", shortStatusText);
     d_canvas_status_pill->setProperty("_miniStatusText", miniStatusText);
     d_canvas_status_pill->setProperty("_microStatusText", microStatusText);
     d_canvas_status_pill->setProperty("_picoStatusText", picoStatusText);
-    d_canvas_status_pill->setText(fullStatusText);
+    d_canvas_status_pill->setText(fullStatusText + clampSuffix);
     d_canvas_status_pill->setToolTip(
             tr("Page Size, Aspect Ratio, DPI, Font & Zoom — Click for Quick Presets")
-            + QLatin1Char('\n') + detailTipText);
+            + QLatin1Char('\n') + detailTipText
+            + (clampText.isEmpty() ? QString() : QString(QLatin1Char('\n')) + clampText));
     repositionCanvasStatusPill();
 }
 

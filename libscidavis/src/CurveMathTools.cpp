@@ -40,6 +40,7 @@
 #include <qwt_symbol.h>
 #include <qwt_text.h>
 
+#include <QSet>
 #include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
@@ -8129,6 +8130,26 @@ void CurveMathTools::showSampleGalleryDialog(ApplicationWindow *app)
         return;
 
     const QString id = lw->currentItem()->data(Qt::UserRole).toString();
+    // Graphs the user makes here are hand-made graphs: like a plot from the worksheet they get
+    // the preset for new graphs (mm page, journal typography), so the page size shown on the
+    // graph and in the inspector is a real figure size instead of the window's pixels.
+    QSet<MultiLayer *> graphsBefore;
+    for (MyWidget *w : app->windowsList())
+        if (auto *m = qobject_cast<MultiLayer *>(w))
+            graphsBefore.insert(m);
+    struct NewGraphPresetOnExit
+    {
+        ApplicationWindow *app;
+        const QSet<MultiLayer *> &before;
+        ~NewGraphPresetOnExit()
+        {
+            for (MyWidget *w : app->windowsList()) {
+                auto *m = qobject_cast<MultiLayer *>(w);
+                if (m && !before.contains(m) && m->activeGraph())
+                    MultiLayer::requestNewGraphStylePreset(m->activeGraph());
+            }
+        }
+    } presetOnExit{ app, graphsBefore };
     Table *tbl = nullptr;
     Matrix *mat = nullptr;
     const bool skipAutoForArrhenius =

@@ -311,12 +311,21 @@ int runSuite130LayoutMenusRibbon(ApplicationWindow *)
                 CHECK130(widths && widths->actions().size() == 5, "130d: five widths expected");
 
                 const int undo0 = ml->undoStack()->count();
-                if (QAction *red = actionWithData130(colors, QColor(Qt::red))) {
-                    red->trigger();
+                // The colours are swatches now (the mini toolbar's rows, suite 142); red is the
+                // basic row's red.
+                const QColor red(0xDC, 0x26, 0x26);
+                QToolButton *redSwatch = nullptr;
+                if (colors) {
+                    for (QToolButton *sw : colors->findChildren<QToolButton *>(
+                                 QStringLiteral("CurveQuickColorSwatch")))
+                        if (sw->property("swatchColor").value<QColor>() == red)
+                            redSwatch = sw;
+                }
+                if (redSwatch) {
+                    redSwatch->click();
                     QwtPlotCurve *c = g->curve(0);
-                    CHECK130(c->pen().color() == QColor(Qt::red), "130d: line color not red");
-                    CHECK130(c->symbol().pen().color() == QColor(Qt::red),
-                             "130d: symbol edge not red");
+                    CHECK130(c->pen().color() == red, "130d: line color not red");
+                    CHECK130(c->symbol().pen().color() == red, "130d: symbol edge not red");
                     CHECK130(ml->undoStack()->count() == undo0 + 1,
                              "130d: color must be one Undo step");
                 } else {
@@ -338,7 +347,7 @@ int runSuite130LayoutMenusRibbon(ApplicationWindow *)
                 if (QAction *dia = actionWithData130(symbols, int(QwtSymbol::Diamond))) {
                     dia->trigger();
                     CHECK130(g->curve(0)->symbol().style() == QwtSymbol::Diamond, "130d: diamond");
-                    CHECK130(g->curve(0)->pen().color() == QColor(Qt::red)
+                    CHECK130(g->curve(0)->pen().color() == red
                                      && std::fabs(g->curve(0)->pen().widthF() - 1.5) < 1e-6,
                              "130d: changing the symbol must keep the line color and width");
                 } else {

@@ -17,11 +17,11 @@
 # 1. CMake 構成＋インクリメンタルビルド（Release + PCH + sccache + 分離 PDB）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
 
-# 2. C++ 個別スイート高速実行（Suites 36..124 は任意の番号をカンマ区切りで指定可、54 は欠番）
+# 2. C++ 個別スイート高速実行（Suites 36..135・141..147 は任意の番号をカンマ区切りで指定可、54・136..140 は欠番）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 40,77,78
 
-# 3. C++ 全スイート一括回帰実行（Suites 1..124、54 欠番・計 123 スイート）
+# 3. C++ 全スイート一括回帰実行（Suites 1..147、54・136..140 欠番・計 141 スイート）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Parallel
 
@@ -58,7 +58,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 tidy -Files libscidavis
 3. **PowerPoint / クリップボード安全条件**:
    - 自動テストや SDK から既存の `POWERPNT.EXE` や Origin インスタンスを強制終了しない。OLE `.pptx` 出力は Zero-COM（`torigraph.pptx` / `PptxExport.cpp`）を使う。
 4. **テスト追加場所**:
-   - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と 52 の翻訳単位（`ole_test.cpp`、グループ化ファイル `ole_test_suites_36_46.cpp` 〜 `ole_test_suites_73_78.cpp`、および個別ファイル `ole_test_suites_79.cpp` 〜 `ole_test_suites_124.cpp`）に分割されており、Suites `1..35`（インライン）＋ Suites `36..124`（`54` は欠番、88 モジュラースイート、計 123 スイート）で構成されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイル（例: `ole_test_suites_125.cpp`）に追加して `ole_test_common.h`、`kModularSuites[]`、および `scidavis/CMakeLists.txt`（`OLE_TEST_SRCS` と CTest 範囲）に登録する。
+   - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と 70 の翻訳単位（`ole_test.cpp`、グループ化ファイル `ole_test_suites_36_46.cpp` 〜 `ole_test_suites_73_78.cpp`、および個別ファイル `ole_test_suites_79.cpp` 〜 `ole_test_suites_147.cpp`）に分割されており、Suites `1..35`（インライン）＋ Suites `36..135`・`141..147`（`54` と `136..140` は欠番、106 モジュラースイート、計 141 スイート）で構成されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイル（例: `ole_test_suites_148.cpp`。番号は `scidavis_ole_test.exe --list-suites` で空きを確かめる）に追加して `ole_test_common.h`、`kModularSuites[]`、および `scidavis/CMakeLists.txt`（`OLE_TEST_SRCS` と CTest の `_ole_suite_ids` の一覧）に登録する。
 5. **Git 運用と通知**:
    - 作業前後で `git status` と `origin/main` との競合有無を確認する。
    - **`git push` はユーザーから明示的に頼まれたときだけ行う。**

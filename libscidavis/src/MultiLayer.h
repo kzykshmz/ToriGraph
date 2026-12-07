@@ -433,6 +433,9 @@ public slots:
     QStringList stylePresetChangedElements(const GraphStylePresetSpec &spec);
     //! True when the last layout had to show the frame smaller than its size (page too small).
     bool frameSizeClampedByPage() const { return d_frame_clamped; }
+    //! The frame as drawn now when the page made it smaller than its size, e.g.
+    //! "set 60.0 x 60.0 mm, drawn 38.2 x 38.2 mm"; empty when it is drawn at its size.
+    QString frameSizeClampText() const;
     //! "Fit plot frames to page": the frames take all the room of the page, and that becomes
     //! the fixed size.
     void fillPageWithFrames();

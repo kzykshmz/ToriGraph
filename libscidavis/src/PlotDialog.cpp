@@ -48,6 +48,7 @@
 #include "QStringStdString.h"
 #include "core/column/Column.h"
 
+#include <QRegularExpression>
 #include <QTreeWidget>
 #include <QHeaderView>
 #include <QLineEdit>
@@ -86,6 +87,7 @@
 #include <QScrollBar>
 #include <QStyle>
 #include <QUndoStack>
+#include "PxMmSpinBox.h"
 #include "Legend.h"
 #include "Plot.h"
 #include "Graph.h"
@@ -122,8 +124,10 @@ void registerPlotDialogTranslations()
                                                                   QString::fromUtf8(p.ja));
     // Layer page: position and size refer to the layer frame.
     static const Pair frameExtra[] = {
-        { "Position of the top-left corner of the layer frame on the page (pixels).",
-          "ページ上でのレイヤー枠の左上の位置 (ピクセル) です。" },
+        { "Position of the top-left corner of the layer frame on the page (mm at 100% zoom on "
+          "a page sized in mm, cm or inches; pixels of the page as shown on a pixel page).",
+          "ページ上でのレイヤー枠の左上の位置。mm・cm・inch のページでは 100% 表示の mm、"
+          "px のページでは表示中のピクセル。" },
         { "Width and height of the layer frame (the plot area enclosed by the axes). Tick labels "
           "and axis titles are added outside it.",
           "レイヤー枠 (軸で囲まれた描画領域) の幅と高さです。"
@@ -944,17 +948,17 @@ void PlotDialog::initLayerPage()
     QGroupBox *boxGeom = new QGroupBox(tr("Geometry"));
     QGridLayout *geomLayout = new QGridLayout(boxGeom);
     geomLayout->addWidget(new QLabel(tr("Position")), 0, 0);
-    boxLayerX = new QSpinBox();
+    boxLayerX = new PxMmSpinBox();
     boxLayerX->setRange(-2000, 10000);
-    boxLayerY = new QSpinBox();
+    boxLayerY = new PxMmSpinBox();
     boxLayerY->setRange(-2000, 10000);
     geomLayout->addWidget(boxLayerX, 0, 1);
     geomLayout->addWidget(boxLayerY, 0, 2);
 
     geomLayout->addWidget(new QLabel(tr("Size")), 1, 0);
-    boxLayerW = new QSpinBox();
+    boxLayerW = new PxMmSpinBox();
     boxLayerW->setRange(20, 10000);
-    boxLayerH = new QSpinBox();
+    boxLayerH = new PxMmSpinBox();
     boxLayerH->setRange(20, 10000);
     geomLayout->addWidget(boxLayerW, 1, 1);
     geomLayout->addWidget(boxLayerH, 1, 2);
@@ -1835,6 +1839,14 @@ void PlotDialog::setMultiLayer(MultiLayer *ml)
     // Edits made elsewhere (right dock, canvas, other dialogs) while this dialog is open.
     connect(ml, &MultiLayer::modifiedPlot, this, &PlotDialog::onMultiLayerModified,
             Qt::UniqueConnection);
+    // Undo steps made there: Cancel keeps them (see onUndoIndexChanged()).
+    if (d_watchedUndoStack && d_watchedUndoStack.data() != ml->undoStack())
+        disconnect(d_watchedUndoStack.data(), &QUndoStack::indexChanged, this,
+                   &PlotDialog::onUndoIndexChanged);
+    d_watchedUndoStack = ml->undoStack();
+    if (d_watchedUndoStack)
+        connect(d_watchedUndoStack.data(), &QUndoStack::indexChanged, this,
+                &PlotDialog::onUndoIndexChanged, Qt::UniqueConnection);
 
     boxScaleLayers->setChecked(d_ml->scaleLayersOnPrint());
     boxPrintCrops->setChecked(d_ml->printCropmarksEnabled());
@@ -2514,6 +2526,16 @@ void PlotDialog::setActiveLayer(LayerItem *item)
         frame = g->geometry();
     {
         QScopedValueRollback<bool> linking(d_linkingFrameSize, true);
+        // A page in mm / cm / in shows the frame in mm at 100 % zoom; a pixel page keeps the
+        // pixels of the page as shown. The values themselves stay in page pixels.
+        const bool physical = d_ml && d_ml->pageUnit() != MultiLayer::UnitPx;
+        const double zoom = d_ml ? qMax(0.25, d_ml->pageZoom()) : 1.0;
+        for (QSpinBox *sb : { boxLayerX, boxLayerY, boxLayerW, boxLayerH }) {
+            if (auto *pm = dynamic_cast<PxMmSpinBox *>(sb)) {
+                pm->setZoom(zoom);
+                pm->setMmMode(physical);
+            }
+        }
         boxLayerX->setValue(frame.x());
         boxLayerY->setValue(frame.y());
         boxLayerW->setValue(qMax(20, frame.width()));
@@ -2888,10 +2910,15 @@ void PlotDialog::revertToBaseline()
     QUndoStack *st = ml ? ml->undoStack() : nullptr;
     if (!st || d_baselineIndex < 0 || d_reverting || ml->isRestoringSnapshot())
         return;
+    // A canvas wheel zoom still waiting for its Undo step is not this dialog's: pushed here, it
+    // moves the baseline (onUndoIndexChanged()) and is kept.
+    flushOutsideWheelUndo();
+    if (!d_ml || d_baselineIndex < 0)
+        return;
     QScopedValueRollback<bool> guard(d_reverting, true);
     SelfEditDepthGuard selfEdit(this);
-    ml->flushPendingWheelUndo();
-    // The steps since the baseline are still on the stack: undo them (they stay as Redo).
+    // The steps since the baseline are this dialog's own (the baseline moves past every step
+    // made elsewhere): undo them (they stay as Redo).
     const bool sameHistory = st->count() >= d_baselineIndex
             && (d_baselineIndex == 0 || st->command(d_baselineIndex - 1) == d_baselineTop);
     if (sameHistory && st->index() == d_baselineIndex)
@@ -2914,6 +2941,36 @@ void PlotDialog::revertToBaseline()
     ml->restoreSnapshotInPlace(app, d_baselineSnapshot, -1, false,
                                ml->capturedLayerIdentities(d_baselineSnapshot));
     ml->pushUndoSnapshot(tr("Cancel Plot Details"), before);
+}
+
+void PlotDialog::onUndoIndexChanged()
+{
+    // This dialog's own steps (Apply / live edits, structural operations, Cancel) are made under
+    // SelfEditDepthGuard. Any other move of the stack is a step made elsewhere while the dialog
+    // is open (inspector, right-click menu, mini toolbar, canvas, Undo / Redo): Cancel must not
+    // undo it, so Cancel from now on goes back only to here. (The steps are snapshots of the
+    // whole graph, so this dialog's steps made before it cannot be undone without it; they
+    // stay, like an Apply.)
+    if (d_selfEditDepth > 0 || d_reverting || d_baselineIndex < 0 || !d_ml)
+        return;
+    QUndoStack *st = d_watchedUndoStack.data();
+    if (!st)
+        return;
+    if (st->count() == 0) {
+        // The history was cleared, also by ~QUndoStack while the graph is being deleted (the
+        // graph must not be touched then): nothing before this point can be undone any more.
+        d_baselineIndex = 0;
+        d_baselineTop = nullptr;
+        d_baselineSnapshot.clear();
+        return;
+    }
+    takeBaseline();
+}
+
+void PlotDialog::flushOutsideWheelUndo()
+{
+    if (MultiLayer *ml = d_ml.data())
+        ml->flushPendingWheelUndo();
 }
 
 void PlotDialog::linkSeriesColor(const QColor &c, ColorButton *source)
@@ -4276,7 +4333,8 @@ void PlotDialog::closeEvent(QCloseEvent *e)
         app->d_extended_plot_dialog = btnMore->isChecked();
     if (d_externalSyncTimer)
         d_externalSyncTimer->stop();
-    // The window's close button is Cancel: the edits shown since opening (or Apply) are undone.
+    // The window's close button is Cancel: this dialog's edits since opening (or Apply) are
+    // undone; edits made elsewhere meanwhile are kept.
     if (d_liveApplyTimer)
         d_liveApplyTimer->stop();
     d_dirtyTabs.clear();
@@ -4306,8 +4364,9 @@ void PlotDialog::done(int r)
 
 void PlotDialog::reject()
 {
-    // The edits are shown as they are made; Cancel puts the graph back as it was when the
-    // dialog opened (or at the last Apply), including edits of other curves and layers.
+    // The edits are shown as they are made; Cancel undoes this dialog's edits since it opened
+    // (or since the last Apply), including edits of other curves and layers. Edits made
+    // elsewhere meanwhile (inspector, menus, canvas) are kept (onUndoIndexChanged()).
     if (d_liveApplyTimer)
         d_liveApplyTimer->stop();
     d_dirtyTabs.clear();
@@ -4616,7 +4675,24 @@ void LayerItem::insertCurvesList()
         } else
             plotAssociation = it->title().text();
 
-        addChild(new CurveTreeItem(it, this, plotAssociation));
+        // Lead with the name the legend shows (what the user knows the curve by); the columns
+        // follow and the tool tip keeps the full association.
+        QString legendLabel = g->resolvedAutoCurveLabel(i);
+        legendLabel.remove(QRegularExpression(QStringLiteral("<[^>]+>")));
+        legendLabel = legendLabel.trimmed();
+        // Vector curves keep the bare association: the vector page reads its end-point columns
+        // back from the item text.
+        const bool isVector = it->rtti() == QwtPlotItem::Rtti_PlotCurve
+                && (((PlotCurve *)it)->type() == Graph::VectXYXY
+                    || ((PlotCurve *)it)->type() == Graph::VectXYAM);
+        QString itemText = plotAssociation;
+        if (!isVector && !legendLabel.isEmpty() && legendLabel != plotAssociation)
+            itemText = plotAssociation.isEmpty()
+                    ? legendLabel
+                    : QStringLiteral("%1 — %2").arg(legendLabel, plotAssociation);
+        auto *curveItem = new CurveTreeItem(it, this, itemText);
+        curveItem->setToolTip(0, plotAssociation);
+        addChild(curveItem);
     }
 }
 
@@ -4711,7 +4787,13 @@ void PlotDialog::initLayerFrameControls()
     boxAspectRatio->setObjectName(QStringLiteral("PlotDialogLayerAspectRatio"));
 
     const QString posTip =
-            tr("Position of the top-left corner of the layer frame on the page (pixels).");
+            tr("Position of the top-left corner of the layer frame on the page (mm at 100% "
+               "zoom on a page sized in mm, cm or inches; pixels of the page as shown on a "
+               "pixel page).");
+    for (QSpinBox *sb : { boxLayerX, boxLayerY, boxLayerW, boxLayerH }) {
+        if (auto *pm = dynamic_cast<PxMmSpinBox *>(sb))
+            pm->setPixelSuffixAndStep(QStringLiteral(" px"), 1);
+    }
     const QString sizeTip = tr("Width and height of the layer frame (the plot area enclosed by the "
                                "axes). Tick labels and axis titles are added outside it.");
     boxLayerX->setToolTip(posTip);
