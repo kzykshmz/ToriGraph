@@ -241,6 +241,9 @@ private:
     //! tree, or editableCurveIndex()).
     QVector<int> curveEditTargets(Graph *g) const;
     bool curveEditTargetsMany(Graph *g) const;
+    //! Error bars the error-bar fields edit: those of every curve in curveEditTargets() when
+    //! several curves are edited together, otherwise effectiveSelectedErrorBars() (item 28).
+    QVector<QwtErrorPlotCurve *> errorBarEditTargets(Graph *g) const;
     void onObjectTreeSelectionChanged();
     void restoreTreeMultiCurveSelection();
     void applySeriesColorToCurve(QwtPlotCurve *cv, const QColor &chosen, bool linkSym);
@@ -253,6 +256,11 @@ private:
                                      const Graph::GraphSelection &sel);
     void applyFontFamilyFromUi(const QString &family);
     void refreshFontFamilyCombo(const QString &current);
+    //! Fills a typeface combo with the journal typefaces, "(in use)" and "Other Typeface...".
+    void fillFontFamilyCombo(QComboBox *combo, const QString &current);
+    //! Legend or text label the legend page's size / typeface fields edit, or nullptr.
+    Legend *legendFontTarget(Graph *g) const;
+    void applyLegendFontFamilyFromUi(const QString &family);
     QString currentLayerFontFamily(Graph *g) const;
     void syncAxisTitleAutoState(Graph *g, int axis);
     void resetAxisTitleToColumn();
@@ -641,6 +649,8 @@ private:
     QSpinBox *d_spin_leg_cols = nullptr;
     QLabel *d_lbl_leg_font_pt = nullptr;
     QDoubleSpinBox *d_spin_leg_font_pt = nullptr;
+    QLabel *d_lbl_leg_font_family = nullptr;
+    QComboBox *d_combo_leg_font_family = nullptr;
 
     // Per-curve legend label editor (primary legend only)
     QWidget *d_leg_entries_wrap = nullptr;

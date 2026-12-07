@@ -7992,3 +7992,7 @@ The legend is outside the frame, so the page width was set to %1 mm instead of %
 Other (%1)	その他 (%1)
 Custom Dash	独自の破線
 Error Bar &Format...	エラーバーの書式(&F)...
+Legend / Note Typeface:	凡例・注記の書体:	GraphInspectorDock
+Typeface for the Legend / Note	凡例・注記の書体	GraphInspectorDock
+Change Legend Typeface	凡例の書体の変更	GraphInspectorDock
+Typeface of the picked legend or text label only (the legend when nothing is picked). Size and bold stay; the plot frame keeps its size.	選んだ凡例または注記だけの書体(何も選んでいなければ凡例)。大きさと太字はそのまま、描画枠の大きさも変わりません。	GraphInspectorDock

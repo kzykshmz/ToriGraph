@@ -734,13 +734,15 @@ void GraphInspectorDock::syncCurveControls()
     d_spin_sym_size->setEnabled(hasTargets);
     if (d_spin_sym_skip)
         d_spin_sym_skip->setEnabled(hasCurve);
-    d_chk_sym_hollow->setEnabled(hasCurve);
+    // Item 28: hollow symbols, symbol edge / fill colours and error bars follow every curve
+    // edited together, like the line width and colour; the fields show the first curve's value.
+    d_chk_sym_hollow->setEnabled(hasTargets);
     if (d_btn_sym_edge_color)
-        d_btn_sym_edge_color->setEnabled(hasCurve);
+        d_btn_sym_edge_color->setEnabled(hasTargets);
     if (d_btn_sym_fill_color)
-        d_btn_sym_fill_color->setEnabled(hasCurve);
+        d_btn_sym_fill_color->setEnabled(hasTargets);
     if (d_chk_link_sym_color)
-        d_chk_link_sym_color->setEnabled(hasCurve);
+        d_chk_link_sym_color->setEnabled(hasTargets);
     d_chk_curve_right_y->setEnabled(hasCurve);
     if (d_btn_match_right_y_color)
         d_btn_match_right_y_color->setEnabled(hasCurve);
@@ -977,7 +979,7 @@ void GraphInspectorDock::syncCurveControls()
     }
 
     // 2) Sync attached or selected ErrorBar controls
-    const QVector<QwtErrorPlotCurve *> errs = effectiveSelectedErrorBars(g);
+    const QVector<QwtErrorPlotCurve *> errs = errorBarEditTargets(g);
     if (d_err_style_wrap) {
         d_err_style_wrap->setVisible(!errs.isEmpty());
         if (!errs.isEmpty()) {
@@ -1618,6 +1620,8 @@ void GraphInspectorDock::syncLegendControls()
         d_leg_sym_bar->setEnabled(canEditMarker);
     if (d_spin_leg_font_pt)
         d_spin_leg_font_pt->setEnabled(canEditMarker);
+    if (d_combo_leg_font_family)
+        d_combo_leg_font_family->setEnabled(canEditMarker);
 
     if (leg) {
         QSignalBlocker b1(d_combo_leg_frame);
@@ -1660,6 +1664,9 @@ void GraphInspectorDock::syncLegendControls()
 
         const QFont lf = leg->font();
         d_spin_leg_font_pt->setValue(lf.pointSizeF() > 0.0 ? lf.pointSizeF() : 12.0);
+        fillFontFamilyCombo(d_combo_leg_font_family, lf.family().trimmed().isEmpty()
+                                                             ? QStringLiteral("Arial")
+                                                             : lf.family());
         if (d_sec_legend_style_lbl)
             d_sec_legend_style_lbl->setText(
                     tr("Legend Frame & Typography (%1)")
@@ -2882,6 +2889,26 @@ bool GraphInspectorDock::curveEditTargetsMany(Graph *g) const
     return curveEditTargets(g).size() > 1;
 }
 
+QVector<QwtErrorPlotCurve *> GraphInspectorDock::errorBarEditTargets(Graph *g) const
+{
+    const QVector<int> targets = curveEditTargets(g);
+    if (targets.size() <= 1)
+        return effectiveSelectedErrorBars(g);
+    // Item 28: with several curves edited together, every error bar of those curves follows.
+    QVector<QwtErrorPlotCurve *> out;
+    for (int ci : targets) {
+        auto *dc = dynamic_cast<DataCurve *>(g->curve(ci));
+        if (!dc)
+            continue;
+        for (DataCurve *eb : dc->errorBarsList()) {
+            auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb);
+            if (er && !out.contains(er))
+                out.append(er);
+        }
+    }
+    return out;
+}
+
 void GraphInspectorDock::applySeriesColorToCurve(QwtPlotCurve *cv, const QColor &chosen,
                                                  bool linkSym)
 {
@@ -2967,12 +2994,12 @@ QString GraphInspectorDock::currentLayerFontFamily(Graph *g) const
     return QStringLiteral("Arial");
 }
 
-void GraphInspectorDock::refreshFontFamilyCombo(const QString &current)
+void GraphInspectorDock::fillFontFamilyCombo(QComboBox *combo, const QString &current)
 {
-    if (!d_combo_font_family)
+    if (!combo)
         return;
-    QSignalBlocker block(d_combo_font_family);
-    d_combo_font_family->clear();
+    QSignalBlocker block(combo);
+    combo->clear();
     // Typefaces journals ask for most often come first (item 9).
     const QList<QPair<QString, QString>> favourites = {
         { QStringLiteral("Arial"), tr("Arial (sans-serif)") },
@@ -2983,17 +3010,24 @@ void GraphInspectorDock::refreshFontFamilyCombo(const QString &current)
     };
     int currentIdx = -1;
     for (const auto &fav : favourites) {
-        d_combo_font_family->addItem(fav.second, fav.first);
+        combo->addItem(fav.second, fav.first);
         if (fav.first.compare(current, Qt::CaseInsensitive) == 0)
-            currentIdx = d_combo_font_family->count() - 1;
+            currentIdx = combo->count() - 1;
     }
     if (currentIdx < 0 && !current.trimmed().isEmpty()) {
-        d_combo_font_family->insertItem(0, tr("%1 (in use)").arg(current), current);
+        combo->insertItem(0, tr("%1 (in use)").arg(current), current);
         currentIdx = 0;
     }
-    d_combo_font_family->insertSeparator(d_combo_font_family->count());
-    d_combo_font_family->addItem(tr("Other Typeface..."), QStringLiteral("__other__"));
-    d_combo_font_family->setCurrentIndex(qMax(0, currentIdx));
+    combo->insertSeparator(combo->count());
+    combo->addItem(tr("Other Typeface..."), QStringLiteral("__other__"));
+    combo->setCurrentIndex(qMax(0, currentIdx));
+}
+
+void GraphInspectorDock::refreshFontFamilyCombo(const QString &current)
+{
+    if (!d_combo_font_family)
+        return;
+    fillFontFamilyCombo(d_combo_font_family, current);
     d_combo_font_family->setToolTip(
             tr("Typeface of the graph text. The box below says whether it changes every text in "
                "the graph or only the axis titles and tick numbers. The plot frame keeps its size."));
@@ -3041,6 +3075,58 @@ void GraphInspectorDock::applyFontFamilyFromUi(const QString &family)
         emit lg->modifiedGraph();
     d_target_ml->pushUndoSnapshot(tr("Change Typeface"), before);
     syncAxisControls();
+}
+
+Legend *GraphInspectorDock::legendFontTarget(Graph *g) const
+{
+    if (!g)
+        return nullptr;
+    const Graph::GraphSelection sel = g->currentSelection();
+    if (sel.kind == Graph::GraphSelection::TextAnnotation)
+        return g->textMarker(sel.primaryId);
+    if (sel.kind == Graph::GraphSelection::ArrowAnnotation
+        || sel.kind == Graph::GraphSelection::ImageAnnotation
+        || sel.kind == Graph::GraphSelection::PlotTitle)
+        return nullptr;
+    return g->legend();
+}
+
+void GraphInspectorDock::applyLegendFontFamilyFromUi(const QString &family)
+{
+    // Item 26: typeface of the picked legend or text label (the layer's legend when nothing is
+    // picked). Only the family changes; size, bold and italic stay, and so does the frame.
+    Graph *g = activeLayer();
+    if (d_syncing_props || !d_target_ml || !g || family.trimmed().isEmpty())
+        return;
+    Legend *target = legendFontTarget(g);
+    if (!target)
+        return;
+    QVector<QPair<Graph *, Legend *>> legends;
+    legends.append(qMakePair(g, target));
+    if (target == g->legend() && d_scope_all_panels) {
+        for (Graph *lg : targetLayersForScope()) {
+            if (lg && lg != g && lg->legend())
+                legends.append(qMakePair(lg, lg->legend()));
+        }
+    }
+    QVector<Graph *> layers;
+    for (const auto &pr : legends) {
+        if (!layers.contains(pr.first))
+            layers.append(pr.first);
+    }
+    const QString before = d_target_ml->captureUndoSnapshot();
+    const LayerFrameKeeper keepFrames(layers);
+    for (const auto &pr : legends) {
+        QFont f = pr.second->font();
+        f.setFamily(family);
+        pr.second->setFont(f);
+        pr.first->replot();
+    }
+    keepFrames.restore();
+    for (Graph *lg : layers)
+        emit lg->modifiedGraph();
+    d_target_ml->pushUndoSnapshot(tr("Change Legend Typeface"), before, kMergeLegendFontFamily);
+    syncLegendControls();
 }
 
 void GraphInspectorDock::syncAxisTitleAutoState(Graph *g, int axis)

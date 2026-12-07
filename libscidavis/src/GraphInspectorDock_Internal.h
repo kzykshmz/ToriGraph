@@ -74,6 +74,7 @@ inline constexpr int kMergeImageGeom = 3406;
 inline constexpr int kMergePlotTitle = 3407;
 inline constexpr int kMergePlotTitlePt = 3408;
 inline constexpr int kMergeInsetRoi = 3409;
+inline constexpr int kMergeLegendFontFamily = 3410;
 
 //! Strip scientific HTML formatting tags (<i>, <b>, <u>, <sub>, <sup>, <span>, <font>, <br>)
 //! into clean readable Unicode text for tree items, combos, labels, and tooltips (A3-2).
