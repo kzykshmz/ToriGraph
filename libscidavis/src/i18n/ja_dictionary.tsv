@@ -7870,7 +7870,7 @@ Stop the recording before replaying one.	記録を止めてから再生してく
 The replay stopped after %1 of %2 events.\n%3	再生は %2 件中 %1 件で止まりました。\n%3
 Replayed %1 events.	%1 件の操作を再生しました。
 Format Painter	書式のコピー/貼り付け
-Format &Painter	書式のコピー/貼り付け(&P)
+Format Pa&inter	書式のコピー/貼り付け(&I)
 Format Painter: copy the format of the selected curve, graph or text, then click the target to paste it (double-click: paste several times, Esc: stop)	書式のコピー/貼り付け: 選んだ曲線・グラフ・文字の書式を取り、次にクリックしたものへ写します (ダブルクリックで続けて写す、Esc で終了)
 Format Painter stays on: click each target, press Esc to finish.	書式のコピー/貼り付けを続けます。写す先を順にクリックし、Esc で終えます。
 Select a curve, a graph or a text first to copy its format.	先に書式を取る曲線・グラフ・文字を選んでください。

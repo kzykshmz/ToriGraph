@@ -4409,7 +4409,7 @@ void ApplicationWindow::createActions()
     connect(actionPasteGraphFormat, SIGNAL(triggered()), this, SLOT(pasteGraphFormat()));
 
     // Item 7: Format Painter (checked while it waits for the click on the target)
-    actionFormatPainter = new QAction(IconLoader::load("format-copy"), tr("Format &Painter"), this);
+    actionFormatPainter = new QAction(IconLoader::load("format-copy"), tr("Format Pa&inter"), this);
     actionFormatPainter->setCheckable(true);
     actionFormatPainter->setToolTip(tr("Format Painter: copy the format of the selected curve, graph or "
                                        "text, then click the target to paste it (double-click: paste "
@@ -5666,7 +5666,7 @@ void ApplicationWindow::translateActionsStrings()
                 tr("Copy graph format (fonts, axes, ticks, page size, curve widths, reference lines)"));
     }
     if (actionFormatPainter) {
-        actionFormatPainter->setText(tr("Format &Painter"));
+        actionFormatPainter->setText(tr("Format Pa&inter"));
         actionFormatPainter->setToolTip(tr("Format Painter: copy the format of the selected curve, "
                                            "graph or text, then click the target to paste it "
                                            "(double-click: paste several times, Esc: stop)"));
