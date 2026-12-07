@@ -720,5 +720,6 @@ int runSuite142CurveContextAndInspector(ApplicationWindow *mw);
 int runSuite143PageAndFrameSizes(ApplicationWindow *mw);
 int runSuite144TextAndFonts(ApplicationWindow *mw);
 int runSuite145ReviewWidths(ApplicationWindow *mw);
+int runSuite147AxisTitleDetails(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

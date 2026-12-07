@@ -4201,19 +4201,10 @@ void GraphMiniToolbar::onOpenDetails()
         emit safeG->viewTitleDialog();
         break;
     case TargetAxisTitle:
-    case TargetAxis: {
-        // C2-1: always select the exact QwtPlot::Axis via setCurrentQwtAxis()
-        auto &ad = safeApp->addChild<AxesDialog>();
-        ad.setAttribute(Qt::WA_DeleteOnClose, true);
-        connect(&ad, &QDialog::finished, &ad, &QObject::deleteLater);
-        if (ml)
-            ad.setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-        ad.setGraph(safeG.data());
-        ad.showAxesPage();
-        ad.setCurrentQwtAxis(qBound(0, axisId, QwtPlot::axisCnt - 1));
-        ad.exec();
+    case TargetAxis:
+        // The same dialog as the inline editor's Details... and the axis title's Properties...
+        safeApp->showAxisTitleDetailsDialog(safeG.data(), axisId);
         break;
-    }
     case TargetCurve: {
         const int resolved = resolveMasterCurveIndex(safeG.data(), curveIdx);
         const int key = (resolved >= 0 && resolved < safeG->curves())
