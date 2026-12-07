@@ -6592,6 +6592,103 @@ class Session:
             **kwargs,
         )
 
+    # ------------------------------------------------------------------
+    # GUI operation recording / replay (gui.*)
+    # ------------------------------------------------------------------
+    def gui_record_start(
+        self,
+        path: Optional[Union[str, os.PathLike[str]]] = None,
+        *,
+        record_hover: bool = False,
+        move_interval_ms: int = 15,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Start recording the user's mouse, wheel and key operations in ToriGraph.
+
+        Recording runs only until :meth:`gui_record_stop`; keys typed into password
+        fields are never recorded.  ``path`` (a local file) is where
+        :meth:`gui_record_stop` saves the recording unless it is given another path.
+        """
+        return self.call(
+            "gui.record_start",
+            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            record_hover=record_hover,
+            move_interval_ms=move_interval_ms,
+            **kwargs,
+        )
+
+    def gui_record_stop(
+        self,
+        path: Optional[Union[str, os.PathLike[str]]] = None,
+        *,
+        include_recording: bool = True,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Stop recording.  The result holds ``events`` (count), the saved ``path``
+        and, unless ``include_recording=False``, the ``recording`` itself (a dict that
+        :meth:`gui_replay` accepts)."""
+        return self.call(
+            "gui.record_stop",
+            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            include_recording=include_recording,
+            **kwargs,
+        )
+
+    def gui_record_status(self) -> Dict[str, Any]:
+        """Whether a recording (or replay) is running, and the number of recorded events."""
+        return self.call("gui.record_status")
+
+    def gui_replay(
+        self,
+        recording: Optional[Union[str, os.PathLike[str], Mapping[str, Any]]] = None,
+        *,
+        path: Optional[Union[str, os.PathLike[str]]] = None,
+        speed: float = 1.0,
+        max_gap_ms: int = 2000,
+        settle_ms: int = 100,
+        timeout_ms: int = 120000,
+        coords: str = "auto",
+        shortcuts: bool = True,
+        screenshot: Optional[Union[str, os.PathLike[str]]] = None,
+        screenshot_target: str = "main",
+        check: bool = True,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Replay recorded operations as real mouse / key events.
+
+        ``recording`` is the dict from :meth:`gui_record_stop` or a recording file
+        (``path=`` works too).  ``speed=0`` replays without waiting, ``speed=2`` twice
+        as fast.  ``screenshot`` saves a PNG of ``screenshot_target`` ('main',
+        'screen', 'active' or a window name such as 'Graph1') when the replay ends.
+        A widget that cannot be found stops the replay with :class:`RpcError`
+        (``check=False`` returns ``{"ok": False, "error": ...}`` instead).
+        """
+        rec_obj: Optional[Dict[str, Any]] = None
+        if isinstance(recording, Mapping):
+            rec_obj = dict(recording)
+        elif recording is not None:
+            if path is not None:
+                raise ValueError("Give the recording file either positionally or as path=, not both.")
+            path = recording
+        if rec_obj is None and path is None:
+            raise ValueError("gui_replay needs a recording dict or a recording file path.")
+        kwargs.setdefault("rpc_timeout", max(30.0, timeout_ms / 1000.0 + 30.0))
+        return self.call(
+            "gui.replay",
+            recording=rec_obj,
+            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            speed=speed,
+            max_gap_ms=max_gap_ms,
+            settle_ms=settle_ms,
+            timeout_ms=timeout_ms,
+            coords=coords,
+            shortcuts=shortcuts,
+            screenshot=(os.path.abspath(os.fspath(screenshot)) if screenshot is not None else None),
+            screenshot_target=screenshot_target,
+            check=check,
+            **kwargs,
+        )
+
 
 def _discover_torigraph_executable(
     exe_path: Optional[Union[str, os.PathLike[str]]] = None

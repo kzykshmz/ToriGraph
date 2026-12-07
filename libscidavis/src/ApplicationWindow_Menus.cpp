@@ -255,6 +255,7 @@ using namespace std;
 
 #include "ApplicationWindow_Internal.h"
 #include "LayoutLint.h"
+#include "GuiEventRecorder.h"
 
 using namespace std;
 using namespace Qwt3D;
@@ -1545,6 +1546,7 @@ void ApplicationWindow::initMainMenu()
     if (actionRepairOleRegistration)
         help->addAction(actionRepairOleRegistration);
     LayoutLint::addDeveloperMenuActions(help, this);
+    GuiEventRecorder::addDeveloperMenu(help, this);
     help->addSeparator();
     help->addAction(actionAbout);
 

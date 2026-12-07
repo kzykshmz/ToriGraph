@@ -584,6 +584,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                      const QJsonObject &params, QJsonObject &outResult);
 bool dispatchAnalysisAndScienceMethod(ApplicationWindow *d_app, const QString &method,
                                       const QJsonObject &params, QJsonObject &outResult);
+//! gui.record_start / gui.record_stop / gui.record_status / gui.replay
+bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
+                             const QJsonObject &params, QJsonObject &outResult);
 
 } // namespace rpc_internal
 
