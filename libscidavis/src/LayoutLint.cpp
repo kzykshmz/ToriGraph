@@ -657,22 +657,66 @@ Report check(MultiLayer *ml)
 
 namespace {
 
+//! A text centred on its panel along one direction: an axis title along its axis, the graph
+//! title across the page. Its length stays when the frame shrinks while its centre moves with
+//! the frame, so the room it needs beyond the frame grows as the frame shrinks.
+struct CentredText
+{
+    int lo = 0; //!< start of the text along the direction (page px)
+    int hi = 0; //!< end
+};
+
 struct PanelBox
 {
     Graph *g = nullptr;
     QRect frame;
-    QRect deco; //!< frame united with every text of the panel (and of its twin-axis layers)
+    //! The frame united with the text of the panel (and of its twin-axis layers) that keeps its
+    //! extent next to the frame (tick labels, the thickness of the axis titles, legends ...),
+    //! for the left / right (decoH) and the top / bottom (decoV) of the frame.
+    QRect decoH;
+    QRect decoV;
+    QVector<CentredText> centredH; //!< text centred along the horizontal
+    QVector<CentredText> centredV; //!< text centred along the vertical
 };
 
 struct Track
 {
+    //! A centred text of a member panel: its length before / after the panel centre, and the
+    //! distance of the panel centre from the start / end of the track at frame scale 1.
+    struct Centred
+    {
+        double before = 0.0;
+        double after = 0.0;
+        double fromLo = 0.0;
+        double fromHi = 0.0;
+    };
     QVector<int> members; //!< indexes into the panel list
     int lo = 0; //!< frame start (px, page)
     int len = 0; //!< frame extent
-    int decoLo = 0; //!< room the text needs before the frame
-    int decoHi = 0; //!< room the text needs after the frame
+    int fixedLo = 0; //!< room the text of fixed extent needs before the frame
+    int fixedHi = 0; //!< room the text of fixed extent needs after the frame
+    QVector<Centred> centred;
+    int decoLo = 0; //!< room the text needs before the frame at the chosen scale
+    int decoHi = 0; //!< room the text needs after the frame at the chosen scale
     int pos = 0; //!< new frame start
     int newLen = 0;
+
+    //! Room the text needs before the frames when they are scaled by \a s: the centre of a
+    //! panel comes \a s times closer to the start of the track, a centred text keeps its length.
+    double needLo(double s) const
+    {
+        double v = fixedLo;
+        for (const Centred &c : centred)
+            v = qMax(v, c.before - c.fromLo * s);
+        return qMax(0.0, v);
+    }
+    double needHi(double s) const
+    {
+        double v = fixedHi;
+        for (const Centred &c : centred)
+            v = qMax(v, c.after - c.fromHi * s);
+        return qMax(0.0, v);
+    }
 };
 
 Graph *primaryOf(MultiLayer *ml, Graph *g)
@@ -683,6 +727,17 @@ Graph *primaryOf(MultiLayer *ml, Graph *g)
     if (g && ml->isInsetLayer(g))
         return nullptr;
     return g;
+}
+
+//! True if \a e is centred on its panel along the horizontal (\a horizontal) or the vertical,
+//! so that its length there does not follow the frame.
+bool centredAlong(const TextElement &e, bool horizontal)
+{
+    if (e.kind == ElementKind::AxisTitle) {
+        return horizontal ? (e.axis == QwtPlot::xBottom || e.axis == QwtPlot::xTop)
+                          : (e.axis == QwtPlot::yLeft || e.axis == QwtPlot::yRight);
+    }
+    return horizontal && e.kind == ElementKind::GraphTitle;
 }
 
 QVector<PanelBox> collectPanels(MultiLayer *ml, const QVector<TextElement> &els)
@@ -698,7 +753,8 @@ QVector<PanelBox> collectPanels(MultiLayer *ml, const QVector<TextElement> &els)
         PanelBox b;
         b.g = g;
         b.frame = fr;
-        b.deco = fr;
+        b.decoH = fr;
+        b.decoV = fr;
         panels.append(b);
     }
     for (const TextElement &e : els) {
@@ -708,10 +764,17 @@ QVector<PanelBox> collectPanels(MultiLayer *ml, const QVector<TextElement> &els)
         if (!owner)
             continue;
         for (PanelBox &b : panels) {
-            if (b.g == owner) {
-                b.deco = b.deco.united(e.rect);
-                break;
-            }
+            if (b.g != owner)
+                continue;
+            if (centredAlong(e, true))
+                b.centredH.append({ e.rect.left(), e.rect.left() + e.rect.width() });
+            else
+                b.decoH = b.decoH.united(e.rect);
+            if (centredAlong(e, false))
+                b.centredV.append({ e.rect.top(), e.rect.top() + e.rect.height() });
+            else
+                b.decoV = b.decoV.united(e.rect);
+            break;
         }
     }
     return panels;
@@ -745,35 +808,83 @@ QVector<Track> makeTracks(const QVector<PanelBox> &panels, bool horizontal)
     for (Track &t : tracks) {
         int tLo = INT_MAX, tHi = INT_MIN, dLo = INT_MAX, dHi = INT_MIN;
         for (int idx : t.members) {
-            const PanelBox &b = panels[idx];
+            const QRect &d = horizontal ? panels[idx].decoH : panels[idx].decoV;
             tLo = qMin(tLo, lo(idx));
             tHi = qMax(tHi, hi(idx));
-            dLo = qMin(dLo, horizontal ? b.deco.left() : b.deco.top());
-            dHi = qMax(dHi,
-                       horizontal ? b.deco.left() + b.deco.width()
-                                  : b.deco.top() + b.deco.height());
+            dLo = qMin(dLo, horizontal ? d.left() : d.top());
+            dHi = qMax(dHi, horizontal ? d.left() + d.width() : d.top() + d.height());
         }
         t.lo = tLo;
         t.len = tHi - tLo;
-        t.decoLo = qMax(0, tLo - dLo);
-        t.decoHi = qMax(0, dHi - tHi);
+        t.fixedLo = qMax(0, tLo - dLo);
+        t.fixedHi = qMax(0, dHi - tHi);
+        for (int idx : t.members) {
+            const double centre = 0.5 * (lo(idx) + hi(idx));
+            const QVector<CentredText> &texts =
+                    horizontal ? panels[idx].centredH : panels[idx].centredV;
+            for (const CentredText &c : texts) {
+                Track::Centred tc;
+                tc.before = centre - c.lo;
+                tc.after = c.hi - centre;
+                tc.fromLo = centre - tLo;
+                tc.fromHi = tHi - centre;
+                t.centred.append(tc);
+            }
+        }
     }
     return tracks;
 }
 
-//! Frame scale (<= 1) the tracks need to fit [pageLo, pageHi).
-double fitScale(const QVector<Track> &tracks, int pageLo, int pageHi, int pad, int gap)
+//! The frames and the room their text needs along the page, at frame scale \a s. It never
+//! shrinks when \a s grows: shrinking a frame brings a centred text no room, as the text only
+//! moves with the frame's centre.
+double totalExtent(const QVector<Track> &tracks, double s, int pad, int gap)
 {
-    long long need = 2LL * pad + gap * qMax(0, int(tracks.size()) - 1);
+    double need = 2.0 * pad + double(gap) * qMax(0, int(tracks.size()) - 1);
+    for (const Track &t : tracks)
+        need += t.len * s + t.needLo(s) + t.needHi(s);
+    return need;
+}
+
+//! A frame smaller than this share of the page (all frames of a row or column together) no
+//! longer shows the data, so auto-adjust never shrinks the frames below it.
+constexpr double kMinFrameShare = 0.35;
+
+//! Smallest frame scale the tracks may get in \a avail px of page: the frames keep
+//! kMinFrameShare of the page, and at least a fifth of their size.
+double minScale(const QVector<Track> &tracks, int avail)
+{
     long long lens = 0;
-    for (const Track &t : tracks) {
-        need += t.decoLo + t.decoHi;
+    for (const Track &t : tracks)
         lens += t.len;
-    }
-    const long long avail = (long long)(pageHi - pageLo) - need;
-    if (lens <= 0 || lens <= avail)
+    if (lens <= 0)
         return 1.0;
-    return qMax(0.2, double(avail) / double(lens));
+    return qBound(0.2, kMinFrameShare * avail / double(lens), 1.0);
+}
+
+//! Largest frame scale in [\a sMin, 1] at which the tracks and their text fit \a avail px of
+//! page, or -1 when they do not fit even at \a sMin (the margins cannot fix that direction).
+double fitScale(const QVector<Track> &tracks, int avail, int pad, int gap, double sMin)
+{
+    if (totalExtent(tracks, 1.0, pad, gap) <= avail)
+        return 1.0;
+    if (sMin >= 1.0 || totalExtent(tracks, sMin, pad, gap) > avail)
+        return -1.0;
+    double lo = sMin, hi = 1.0;
+    for (int i = 0; i < 40; ++i) {
+        const double mid = 0.5 * (lo + hi);
+        if (totalExtent(tracks, mid, pad, gap) <= avail)
+            lo = mid;
+        else
+            hi = mid;
+    }
+    return lo;
+}
+
+//! New length of a frame of \a len px at scale \a s (never rounded up, so the text still fits).
+int scaledLength(int len, double s)
+{
+    return s >= 1.0 ? len : qMax(10, int(std::floor(len * s)));
 }
 
 //! New starts of the tracks for frame scale \a s: as close as possible to where they are,
@@ -781,7 +892,9 @@ double fitScale(const QVector<Track> &tracks, int pageLo, int pageHi, int pad, i
 void placeTracks(QVector<Track> &tracks, double s, int pageLo, int pageHi, int pad, int gap)
 {
     for (Track &t : tracks) {
-        t.newLen = qMax(10, int(std::lround(t.len * s)));
+        t.newLen = scaledLength(t.len, s);
+        t.decoLo = int(std::ceil(t.needLo(s)));
+        t.decoHi = int(std::ceil(t.needHi(s)));
         t.pos = t.lo + (t.len - t.newLen) / 2;
     }
     int minPos = pageLo + pad;
@@ -795,6 +908,46 @@ void placeTracks(QVector<Track> &tracks, double s, int pageLo, int pageHi, int p
         t.pos = qMin(t.pos, maxEnd - t.decoHi - t.newLen);
         maxEnd = t.pos - t.decoLo - gap;
     }
+}
+
+//! Leaves the tracks where they are (a direction the margins cannot fix).
+void keepTracks(QVector<Track> &tracks)
+{
+    for (Track &t : tracks) {
+        t.pos = t.lo;
+        t.newLen = t.len;
+    }
+}
+
+//! Why the text cannot fit the page along the horizontal (\a horizontal) or the vertical however
+//! the frames are moved or shrunk: one text longer than the page, or all the text together.
+QString cannotFitReason(const QVector<TextElement> &els, int avail, int pad, bool horizontal)
+{
+    for (const TextElement &e : els) {
+        const int len = horizontal ? e.rect.width() : e.rect.height();
+        if (len > avail - 2 * pad) {
+            return (horizontal ? tl("%1 is longer than the width of the page, so the margins "
+                                    "cannot fix it. Make the text smaller.")
+                               : tl("%1 is longer than the height of the page, so the margins "
+                                    "cannot fix it. Make the text smaller."))
+                    .arg(elementName(e.kind));
+        }
+    }
+    return horizontal ? tl("The text needs more width than the page has, so the margins cannot "
+                           "fix it. Make the text smaller or the page larger.")
+                      : tl("The text needs more height than the page has, so the margins cannot "
+                           "fix it. Make the text smaller or the page larger.");
+}
+
+//! Total area (px^2) of the text outside the page.
+long long outsideArea(const Report &rep)
+{
+    long long a = 0;
+    for (const Problem &p : rep.problems) {
+        if (p.kind == ProblemKind::OutsidePage)
+            a += (long long)p.area.width() * p.area.height();
+    }
+    return a;
 }
 
 //! Problems the frames can fix: text leaving the page, and text of different panels on top of
@@ -838,7 +991,8 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
         return false;
 
     const Report before = check(ml);
-    if (layoutProblemCount(before, ml) == 0) {
+    const int fixableBefore = layoutProblemCount(before, ml);
+    if (fixableBefore == 0) {
         if (message) {
             *message = before.isClean() ? tl("No layout change was needed.")
                                         : tl("Moving the plot frames cannot fix this: %1.")
@@ -851,9 +1005,14 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
     const bool lockShape = ml->keepAspectRatio() || ml->hasFixedFrameSize();
     const int pad = qMax(2, qRound(0.5 * before.pxPerMm));
     const int gap = qMax(2, qRound(0.3 * before.pxPerMm));
+    // the frames as they are, put back when the result is no better
+    QVector<QPair<QPointer<Graph>, QRect>> original;
+    for (const PanelBox &b : collectPanels(ml, before.elements))
+        original.append(qMakePair(QPointer<Graph>(b.g), b.frame));
     bool changed = false;
     bool shrunk = false;
     QSize shrunkFrame;
+    QString reason; //!< why the margins cannot fit the text, if they cannot
 
     for (int iter = 0; iter < 4; ++iter) {
         QRect page;
@@ -865,26 +1024,43 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
         QVector<Track> rows = makeTracks(panels, false);
         const int pageL = page.left(), pageR = page.left() + page.width();
         const int pageT = page.top(), pageB = page.top() + page.height();
-        double sx = fitScale(cols, pageL, pageR, pad, gap);
-        double sy = fitScale(rows, pageT, pageB, pad, gap);
+        double sx = fitScale(cols, page.width(), pad, gap, minScale(cols, page.width()));
+        double sy = fitScale(rows, page.height(), pad, gap, minScale(rows, page.height()));
+        const bool fitX = sx > 0.0, fitY = sy > 0.0;
+        // a direction the frames cannot fit (a text longer than the page, or more text than
+        // the page has room for) stays as it is: moving or shrinking would only make it worse
+        if (!fitX && reason.isEmpty())
+            reason = cannotFitReason(els, page.width(), pad, true);
+        if (!fitY && reason.isEmpty())
+            reason = cannotFitReason(els, page.height(), pad, false);
         if (lockShape)
-            sx = sy = qMin(sx, sy);
-        placeTracks(cols, sx, pageL, pageR, pad, gap);
-        placeTracks(rows, sy, pageT, pageB, pad, gap);
+            sx = sy = (fitX && fitY) ? qMin(sx, sy) : 1.0;
+        if (fitX)
+            placeTracks(cols, sx, pageL, pageR, pad, gap);
+        else
+            keepTracks(cols);
+        if (fitY)
+            placeTracks(rows, sy, pageT, pageB, pad, gap);
+        else
+            keepTracks(rows);
+        if (!fitX)
+            sx = 1.0;
+        if (!fitY)
+            sy = 1.0;
 
         QVector<QRect> target(panels.size());
         for (const Track &c : cols) {
             for (int idx : c.members) {
                 const QRect &f = panels[idx].frame;
                 target[idx].setLeft(c.pos + int(std::lround((f.left() - c.lo) * sx)));
-                target[idx].setWidth(qMax(10, int(std::lround(f.width() * sx))));
+                target[idx].setWidth(scaledLength(f.width(), sx));
             }
         }
         for (const Track &r : rows) {
             for (int idx : r.members) {
                 const QRect &f = panels[idx].frame;
                 target[idx].setTop(r.pos + int(std::lround((f.top() - r.lo) * sy)));
-                target[idx].setHeight(qMax(10, int(std::lround(f.height() * sy))));
+                target[idx].setHeight(scaledLength(f.height(), sy));
             }
         }
         bool moved = false;
@@ -910,10 +1086,34 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
             break;
     }
 
+    Report after = changed ? check(ml) : before;
+    if (changed) {
+        // never leave the page worse than it was: fewer problems the frames can fix (or the
+        // same ones with less text outside the page), and no new problem of any kind
+        const int fixableAfter = layoutProblemCount(after, ml);
+        const bool better = fixableAfter < fixableBefore
+                || (fixableAfter == fixableBefore && outsideArea(after) < outsideArea(before));
+        if (!better || after.problems.size() > before.problems.size()) {
+            for (const auto &o : original) {
+                if (!o.first)
+                    continue;
+                MultiLayer::setLayerFrameRect(o.first, o.second);
+                o.first->syncChildLinkedLayers();
+                o.first->replot();
+            }
+            ml->syncChildOverlayAndInsetGeometries();
+            changed = false;
+            shrunk = false;
+            after = check(ml);
+            if (reason.isEmpty())
+                reason = tl("Moving the plot frames would not make it better, so the layout was "
+                            "left as it was.");
+        }
+    }
+
     if (changed && shrunk && ml->hasFixedFrameSize() && shrunkFrame.isValid())
         ml->recordFrameSizeFromCanvasPx(shrunkFrame.width(), shrunkFrame.height());
 
-    const Report after = check(ml);
     if (changed) {
         ml->pushUndoSnapshot(tl("Auto-adjust Margins"), snap);
         if (QWidget *cv = ml->canvasWidget())
@@ -922,11 +1122,14 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
     }
     if (message) {
         if (!changed)
-            *message = tl("The margins could not be adjusted.");
+            *message = reason.isEmpty() ? tl("The margins could not be adjusted.") : reason;
         else if (after.isClean())
             *message = tl("Margins adjusted: all text fits the page.");
-        else
+        else if (reason.isEmpty())
             *message = tl("Margins adjusted, but %1 problem(s) remain.").arg(after.problems.size());
+        else
+            *message = tl("Margins adjusted, but %1 problem(s) remain.").arg(after.problems.size())
+                    + QLatin1Char(' ') + reason;
     }
     return changed;
 }

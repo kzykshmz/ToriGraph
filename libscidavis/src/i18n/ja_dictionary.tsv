@@ -7849,6 +7849,11 @@ Moving the plot frames cannot fix this: %1.	描画枠を動かしても直せま
 The margins could not be adjusted.	余白を調整できませんでした。	LayoutLint
 Margins adjusted: all text fits the page.	余白を調整しました。文字はすべてページに収まっています。	LayoutLint
 Margins adjusted, but %1 problem(s) remain.	余白を調整しましたが、%1件の問題が残っています。	LayoutLint
+%1 is longer than the width of the page, so the margins cannot fix it. Make the text smaller.	%1がページの幅より長いため、余白では直せません。文字を小さくしてください。	LayoutLint
+%1 is longer than the height of the page, so the margins cannot fix it. Make the text smaller.	%1がページの高さより長いため、余白では直せません。文字を小さくしてください。	LayoutLint
+The text needs more width than the page has, so the margins cannot fix it. Make the text smaller or the page larger.	文字に要る幅がページの幅を超えているため、余白では直せません。文字を小さくするか、ページを大きくしてください。	LayoutLint
+The text needs more height than the page has, so the margins cannot fix it. Make the text smaller or the page larger.	文字に要る高さがページの高さを超えているため、余白では直せません。文字を小さくするか、ページを大きくしてください。	LayoutLint
+Moving the plot frames would not make it better, so the layout was left as it was.	描画枠を動かしても良くならないため、レイアウトは元のままにしました。	LayoutLint
 Auto-adjust Margins	余白を自動調整	LayoutLint
 Developer	開発者向け	LayoutLint
 Show Layout Problems (Red Boxes)	レイアウトの問題を赤枠で表示	LayoutLint
