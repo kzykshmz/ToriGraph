@@ -230,39 +230,6 @@ static QLabel *makeSectionHeaderLabel(QWidget *parent)
     return lbl;
 }
 
-//! Keeps the plot frame of each layer where it is while only a text size changes. Qwt keeps the
-//! layer rectangle and lets the frame inside it shrink or grow when an axis title or the tick
-//! numbers change size; a font size field should change the text and nothing else.
-class KeepLayerFrames
-{
-public:
-    explicit KeepLayerFrames(const QVector<Graph *> &layers)
-    {
-        for (Graph *g : layers) {
-            // A linked (twin-axis) layer follows its parent's frame on its own.
-            if (!g || g->linkedParentLayer())
-                continue;
-            const QRect frame = MultiLayer::layerFrameRect(g);
-            if (frame.isValid())
-                d_frames.append(qMakePair(QPointer<Graph>(g), frame));
-        }
-    }
-    void restore() const
-    {
-        for (const auto &f : d_frames) {
-            Graph *g = f.first.data();
-            if (!g || MultiLayer::layerFrameRect(g) == f.second)
-                continue;
-            MultiLayer::setLayerFrameRect(g, f.second);
-            g->syncChildLinkedLayers();
-            g->replot();
-        }
-    }
-
-private:
-    QVector<QPair<QPointer<Graph>, QRect>> d_frames;
-};
-
 } // namespace
 
 QWidget *GraphInspectorDock::buildPageLayerInspector()
@@ -1529,7 +1496,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                 // Only the axis titles change: the tick numbers keep their size and the plot
                 // frame keeps its size and place.
                 const QString before = d_target_ml->captureUndoSnapshot();
-                const KeepLayerFrames keepFrames(targets);
+                const LayerFrameKeeper keepFrames(targets);
                 auto applyLayerFonts = [&](Graph *lg) {
                     if (!lg)
                         return;
@@ -1581,7 +1548,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                     return;
                 const bool lockAll4 = d_chk_lock_all_axes_font && d_chk_lock_all_axes_font->isChecked();
                 const QString before = d_target_ml->captureUndoSnapshot();
-                const KeepLayerFrames keepFrames(targets);
+                const LayerFrameKeeper keepFrames(targets);
                 for (Graph *lg : targets) {
                     if (!lg)
                         continue;

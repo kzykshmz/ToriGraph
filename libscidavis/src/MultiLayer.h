@@ -650,6 +650,23 @@ private:
     bool d_prev;
 };
 
+//! Keeps the plot frame of each layer where it is while only a text size (axis titles, tick
+//! numbers, graph title, legend) changes. Qwt keeps the layer rectangle and lets the frame inside
+//! it shrink or grow when that text changes size; a font size control should change the text and
+//! nothing else. Take the frames before the change and call restore() after it.
+class LayerFrameKeeper
+{
+public:
+    explicit LayerFrameKeeper(const QVector<Graph *> &layers);
+    explicit LayerFrameKeeper(Graph *layer);
+    //! Puts every frame back where it was taken (linked twin-axis layers follow their parent).
+    void restore() const;
+
+private:
+    void take(Graph *layer);
+    QVector<QPair<QPointer<Graph>, QRect>> d_frames;
+};
+
 //! Button with layer number
 class LayerButton : public QPushButton
 {

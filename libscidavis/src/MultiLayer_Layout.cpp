@@ -942,6 +942,43 @@ void MultiLayer::setLayerFrameRect(Graph *g, const QRect &frame)
     g->refreshMarkerPixelCaches();
 }
 
+LayerFrameKeeper::LayerFrameKeeper(const QVector<Graph *> &layers)
+{
+    for (Graph *g : layers)
+        take(g);
+}
+
+LayerFrameKeeper::LayerFrameKeeper(Graph *layer)
+{
+    take(layer);
+}
+
+void LayerFrameKeeper::take(Graph *layer)
+{
+    // A linked (twin-axis) layer follows its parent's frame on its own.
+    if (!layer || layer->linkedParentLayer())
+        return;
+    for (const auto &f : d_frames) {
+        if (f.first.data() == layer)
+            return;
+    }
+    const QRect frame = MultiLayer::layerFrameRect(layer);
+    if (frame.isValid())
+        d_frames.append(qMakePair(QPointer<Graph>(layer), frame));
+}
+
+void LayerFrameKeeper::restore() const
+{
+    for (const auto &f : d_frames) {
+        Graph *g = f.first.data();
+        if (!g || MultiLayer::layerFrameRect(g) == f.second)
+            continue;
+        MultiLayer::setLayerFrameRect(g, f.second);
+        g->syncChildLinkedLayers();
+        g->replot();
+    }
+}
+
 void MultiLayer::setKeepAspectRatio(bool keep)
 {
     if (d_keep_aspect_ratio == keep)

@@ -705,5 +705,9 @@ int runSuite122DataPointsInFrontOfAxes(ApplicationWindow *mw);
 int runSuite123TransparentGraphBackgroundDefault(ApplicationWindow *mw);
 int runSuite124InspectorTickLength(ApplicationWindow *mw);
 int runSuite125EverydayFormatting(ApplicationWindow *mw);
+int runSuite127CanvasDirectEditing(ApplicationWindow *mw);
+int runSuite128InspectorEditing(ApplicationWindow *mw);
+int runSuite129DialogsAndColors(ApplicationWindow *mw);
+int runSuite130LayoutMenusRibbon(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H
