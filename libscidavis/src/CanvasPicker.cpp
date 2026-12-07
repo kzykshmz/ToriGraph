@@ -951,8 +951,8 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
             const int errKey = plotWidget->errorBarCurveAt(dblMe->pos(), dblCurveTolPx, &errDist);
             if (errKey >= 0 && (curveKey < 0 || errDist <= dist)) {
                 // The error bars' own curve (not the master curve): the plot details dialog
-                // opens on their "Error Bars" page.
-                // TODO(統合): PlotDialog::selectErrorBars(index)
+                // opens on their "Error Bars" page (ApplicationWindow::showPlotDialog() calls
+                // PlotDialog::selectErrorBars()).
                 emit showPlotDialog(errKey);
                 return true;
             }

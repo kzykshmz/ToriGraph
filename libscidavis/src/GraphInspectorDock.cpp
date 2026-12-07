@@ -30,6 +30,7 @@
 #include "GraphInspectorDock_Internal.h"
 
 #include "ApplicationWindow.h"
+#include "ColorHistory.h"
 #include "ArrowMarker.h"
 #include "AxesDialog.h"
 #include "FunctionCurve.h"
@@ -2166,6 +2167,9 @@ QColor GraphInspectorDock::pickColorInteractive(QWidget *parent, const QColor &i
         vlay->addLayout(grid);
     };
 
+    addSwatchGroup(QCoreApplication::translate("ColorHistory", "Recent colors"),
+                   ColorHistory::recent(8));
+
     const QString defPalName = Graph::defaultCurvePaletteName();
     addSwatchGroup(QCoreApplication::translate("GraphInspectorDock", defPalName.toUtf8().constData()),
                    Graph::paletteColors(defPalName));
@@ -2221,9 +2225,15 @@ QColor GraphInspectorDock::pickColorInteractive(QWidget *parent, const QColor &i
             else
                 dialogParent = win;
         }
-        return QColorDialog::getColor(initial.isValid() ? initial : QColor(Qt::black),
-                                      dialogParent, title, QColorDialog::ShowAlphaChannel);
+        const QColor custom = QColorDialog::getColor(
+                initial.isValid() ? initial : QColor(Qt::black), dialogParent, title,
+                QColorDialog::ShowAlphaChannel);
+        if (custom.isValid())
+            ColorHistory::add(custom);
+        return custom;
     }
+    if (chosen.isValid())
+        ColorHistory::add(chosen);
     return chosen;
 }
 

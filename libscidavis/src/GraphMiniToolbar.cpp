@@ -6,6 +6,7 @@
 #include "GraphMiniToolbar.h"
 #include "ApplicationWindow.h"
 #include "AxesDialog.h"
+#include "ColorHistory.h"
 #include "CanvasInlineTextEditor.h"
 #include "ExtraPlotTypes.h"
 #include "Graph.h"
@@ -1993,6 +1994,7 @@ QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const 
 
     const QString defDisplay = QCoreApplication::translate("Graph", defName.toUtf8().constData());
     const QString altDisplay = QCoreApplication::translate("Graph", altName.toUtf8().constData());
+    addRow(QCoreApplication::translate("ColorHistory", "Recent colors"), ColorHistory::recent(8));
     addRow(defDisplay, defColors);
     addRow(altDisplay, altColors);
     addRow(tr("Grayscale & Basic"), basicColors);
@@ -2022,6 +2024,8 @@ QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const 
             return QColor();
     }
     d_in_modal_dialog = false;
+    if (safeG && chosen.isValid())
+        ColorHistory::add(chosen);
     return safeG ? chosen : QColor();
 }
 
