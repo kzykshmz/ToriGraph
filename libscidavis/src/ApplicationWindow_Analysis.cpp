@@ -562,7 +562,9 @@ void ApplicationWindow::showFitDialog()
     fd->addUserFunctions(fitFunctions);
     fd->setGraph(g);
     fd->setSrcTables(tableList());
-    fd->exec();
+    fd->show();
+    fd->raise();
+    fd->activateWindow();
 }
 
 void ApplicationWindow::showFilterDialog(int filter)
@@ -806,7 +808,7 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
             const QStringList curvesBefore = g->curvesList();
             fitter->fit();
             if (pasteFitResultsToPlot)
-                fitter->showLegend();
+                fitter->insertFitSummaryBoxOnGraph();
 
             if (whichFit == "fitLinear"
                 && RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled) {

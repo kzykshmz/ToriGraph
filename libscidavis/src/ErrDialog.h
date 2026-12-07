@@ -74,6 +74,8 @@ private:
     QList<MyWidget *> *srcTables;
 
     int findMatchingTableIndex(const QString &curveName, QString *outShortColName = nullptr) const;
+    QString currentCurveName() const;
+    void refreshCurveDisplayNames();
     void preselectBestErrorColumn(int tabnr);
 
 private slots:

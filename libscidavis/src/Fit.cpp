@@ -2700,8 +2700,9 @@ QString Fit::legendInfo()
     info += tr("Dataset") + ": " + curveTitle + "\n";
     info += tr("Function") + ": " + d_formula + "\n\n";
 
-    auto fmtNum = [this](double v) -> QString {
-        return std::isfinite(v) ? QLocale().toString(v, 'g', d_prec) : QString::fromUtf8("—");
+    const int dispPrec = qBound(3, d_prec, 5);
+    auto fmtNum = [dispPrec](double v) -> QString {
+        return std::isfinite(v) ? QLocale().toString(v, 'g', dispPrec) : QString::fromUtf8("—");
     };
     double chi_2_dof = reducedChiSquare();
     info += "Chi^2/doF = " + fmtNum(chi_2_dof) + "\n";
@@ -2710,8 +2711,8 @@ QString Fit::legendInfo()
 
     for (unsigned i = 0; i < d_p; i++) {
         const double se = parameterStdError(int(i));
-        info += d_param_names[i] + " = " + QLocale().toString(d_results[i], 'g', d_prec) + " +/- "
-                + (std::isfinite(se) ? QLocale().toString(se, 'g', d_prec)
+        info += d_param_names[i] + " = " + QLocale().toString(d_results[i], 'g', dispPrec) + " +/- "
+                + (std::isfinite(se) ? QLocale().toString(se, 'g', dispPrec)
                                      : QString::fromUtf8("—"))
                 + "\n";
     }
@@ -4852,6 +4853,8 @@ void Fit::insertFitSummaryBoxOnGraph()
         lines << QStringLiteral("%1 (%2)").arg(objectName(), curveLabel);
     else
         lines << objectName();
+    if (!d_formula.trimmed().isEmpty())
+        lines << QStringLiteral("y = %1").arg(d_formula.trimmed());
     if (!converged())
         lines << convergenceMessage();
 

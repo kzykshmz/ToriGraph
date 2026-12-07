@@ -38,6 +38,8 @@
 #include <QApplication>
 #include <QKeyEvent>
 #include <QLocale>
+#include <QMouseEvent>
+#include <QPointer>
 
 MultiPeakFitTool::MultiPeakFitTool(Graph *graph, ApplicationWindow *app,
                                    MultiPeakFit::PeakProfile profile, int num_peaks,
@@ -64,8 +66,8 @@ MultiPeakFitTool::MultiPeakFitTool(Graph *graph, ApplicationWindow *app,
         d_graph->plotWidget()->canvas()->grabMouse();
     }
     emit statusText(
-            tr("Peak 0/%1 selected - double-click/Enter on a peak point, or press 'Space' to "
-               "auto-detect remaining peaks!")
+            tr("Peak 0/%1: click a peak on the curve to select it, or press 'Space' to "
+               "auto-detect remaining peaks (Esc to cancel).")
                     .arg(QString::number(d_num_peaks)));
 }
 
@@ -99,7 +101,32 @@ void MultiPeakFitTool::removePeakMarkers()
 
 bool MultiPeakFitTool::eventFilter(QObject *obj, QEvent *event)
 {
-    if (event->type() == QEvent::KeyPress) {
+    if (event->type() == QEvent::MouseButtonRelease) {
+        QMouseEvent *me = static_cast<QMouseEvent *>(event);
+        if (me->button() == Qt::LeftButton && d_picker_tool && d_picker_tool->selectedCurve()
+            && d_picker_tool->selectedPoint() >= 0) {
+            QwtPlotCurve *selCurve = d_picker_tool->selectedCurve();
+            const int selPt = d_picker_tool->selectedPoint();
+            d_picker_tool->setProperty("_tg_last_click_pt", selPt);
+            d_picker_tool->setProperty("_tg_last_click_curve",
+                                       QVariant::fromValue(static_cast<void *>(selCurve)));
+            QPointer<MultiPeakFitTool> self(this);
+            selectPeak(selCurve, selPt);
+            if (!self)
+                return true;
+            return false;
+        }
+    } else if (event->type() == QEvent::MouseButtonDblClick) {
+        if (d_picker_tool && d_picker_tool->selectedCurve()) {
+            const int lastPt = d_picker_tool->property("_tg_last_click_pt").toInt();
+            void *lastCurve =
+                    d_picker_tool->property("_tg_last_click_curve").value<void *>();
+            if (lastCurve == static_cast<void *>(d_picker_tool->selectedCurve())
+                && lastPt == d_picker_tool->selectedPoint()) {
+                return true;
+            }
+        }
+    } else if (event->type() == QEvent::KeyPress) {
         QKeyEvent *ke = static_cast<QKeyEvent *>(event);
         if (ke->key() == Qt::Key_Space) {
             finalize();
@@ -161,7 +188,7 @@ void MultiPeakFitTool::selectPeak(QwtPlotCurve *curve, int point_index)
         finalize();
     else
         emit statusText(
-                tr("Peak %1/%2 selected (x=%3, y=%4)! Select next peak or press 'Space' to "
+                tr("Peak %1/%2 selected (x=%3, y=%4). Click next peak or press 'Space' to "
                    "auto-detect remaining peaks!")
                         .arg(QString::number(d_selected_peaks))
                         .arg(QString::number(d_num_peaks))

@@ -118,6 +118,60 @@
 #include "CurveMathTools.h"
 #include "AdvancedSignalProc.h"
 #include "GraphStatsAndSurfaceFit.h"
+
+namespace {
+template <typename T>
+auto queryImportIntoSingleWorkbook(const T *dlg, int)
+        -> decltype(dlg->importIntoSingleWorkbook(), bool())
+{
+    return dlg->importIntoSingleWorkbook();
+}
+
+template <typename T>
+bool queryImportIntoSingleWorkbook(const T *dlg, ...)
+{
+    bool res = false;
+    if (dlg
+        && QMetaObject::invokeMethod(const_cast<T *>(dlg), "importIntoSingleWorkbook",
+                                     Qt::DirectConnection, Q_RETURN_ARG(bool, res))) {
+        return res;
+    }
+    if (dlg) {
+        if (const QCheckBox *cb = dlg->template findChild<QCheckBox *>(
+                    QStringLiteral("importSingleWorkbookCheck")))
+            return cb->isChecked();
+    }
+    return false;
+}
+
+template <typename T>
+auto setExportDeferSave(T *dlg, bool defer, int)
+        -> decltype(dlg->setDeferSettingsSave(defer), void())
+{
+    dlg->setDeferSettingsSave(defer);
+}
+
+template <typename T>
+void setExportDeferSave(T *dlg, bool defer, ...)
+{
+    if (dlg)
+        QMetaObject::invokeMethod(dlg, "setDeferSettingsSave", Qt::DirectConnection,
+                                  Q_ARG(bool, defer));
+}
+
+template <typename T>
+auto invokeExportSaveSettings(T *dlg, int) -> decltype(dlg->saveSettings(), void())
+{
+    dlg->saveSettings();
+}
+
+template <typename T>
+void invokeExportSaveSettings(T *dlg, ...)
+{
+    if (dlg)
+        QMetaObject::invokeMethod(dlg, "saveSettings", Qt::DirectConnection);
+}
+} // namespace
 #include "ExtraPlotTypes.h"
 #include "SettingsTransfer.h"
 #include "RecalcEngine.h"
@@ -1070,11 +1124,14 @@ void ApplicationWindow::importASCII()
 
     QLocale save_locale = QLocale();
     QLocale::setDefault(import_dialog->decimalSeparators());
+    const bool singleWorkbook = queryImportIntoSingleWorkbook(import_dialog.data(), 0);
+    setProperty("_tg_import_single_workbook", singleWorkbook);
     importASCII(import_dialog->selectedFiles(), import_dialog->importMode(),
                 import_dialog->columnSeparator(), import_dialog->ignoredLines(),
                 import_dialog->renameColumns(), import_dialog->stripSpaces(),
                 import_dialog->simplifySpaces(), import_dialog->convertToNumeric(),
                 import_dialog->decimalSeparators());
+    setProperty("_tg_import_single_workbook", QVariant());
     QLocale::setDefault(save_locale);
 }
 
@@ -1161,6 +1218,10 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
             }
         }
         Table *firstNewTable = nullptr;
+        const bool combineIntoSingleWorkbook =
+                property("_tg_import_single_workbook").toBool() && sorted_files.size() > 1;
+        setProperty("_tg_import_single_workbook", QVariant());
+        QList<Table *> importedTables;
         for (int i = 0; i < sorted_files.size(); i++) {
             Table *w = newTable(sorted_files[i], local_column_separator, local_ignored_lines,
                                 local_rename_columns, local_strip_spaces, local_simplify_spaces,
@@ -1197,13 +1258,28 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
             w->setWindowLabel(sorted_files[i]);
             w->setCaptionPolicy(MyWidget::Both);
             setListViewLabel(w->name(), sorted_files[i]);
-            if (i == 0) {
-                dx = w->verticalHeaderWidth();
-                dy = w->frameGeometry().height() - w->height();
-                w->move(QPoint(0, 0));
-                offerPlotAfterImport(w);
-            } else
-                w->move(QPoint(i * dx, i * dy));
+            importedTables.append(w);
+            if (!combineIntoSingleWorkbook) {
+                if (i == 0) {
+                    dx = w->verticalHeaderWidth();
+                    dy = w->frameGeometry().height() - w->height();
+                    w->move(QPoint(0, 0));
+                    offerPlotAfterImport(w);
+                } else {
+                    w->move(QPoint(i * dx, i * dy));
+                }
+            }
+        }
+        if (combineIntoSingleWorkbook && importedTables.size() >= 2) {
+            QString bookName = QFileInfo(sorted_files.first()).dir().dirName();
+            if (bookName.isEmpty())
+                bookName = importedTables.first()->name();
+            QString wbErr;
+            WorkbookManager::instance(this)->createBookFromTables(
+                    bookName, importedTables, importedTables.first(), &wbErr);
+            offerPlotAfterImport(importedTables.first());
+        } else if (combineIntoSingleWorkbook && importedTables.size() == 1) {
+            offerPlotAfterImport(importedTables.first());
         }
         modifiedProject();
         return;
@@ -2335,7 +2411,9 @@ void ApplicationWindow::showExportASCIIDialog()
 
         ed->setTableNames(tableWindows());
         ed->setActiveTableName(table->name());
-        ed->setColumnSeparator(columnSeparator);
+        if (!getSettings().contains("/General/ExportASCII/Separator"))
+            ed->setColumnSeparator(columnSeparator);
+        setExportDeferSave(ed, true, 0);
         ed->exec();
     }
 }
@@ -2350,8 +2428,10 @@ void ApplicationWindow::exportAllTables(const QString &sep, bool colNames, bool 
     if (!dir.isEmpty()) {
         workingDir = dir;
         QString failedName, error;
-        if (!exportTablesToDirectory(dir, sep, colNames, expSelection, &failedName, &error)
-            && !failedName.isEmpty() && !isNonInteractiveContext(this))
+        if (exportTablesToDirectory(dir, sep, colNames, expSelection, &failedName, &error)) {
+            if (ExportDialog *ed = qobject_cast<ExportDialog *>(sender()))
+                invokeExportSaveSettings(ed, 0);
+        } else if (!failedName.isEmpty() && !isNonInteractiveContext(this))
             statusBar()->showMessage(tr("Export stopped at table %1: %2").arg(failedName, error),
                                      15000);
     }
@@ -2501,6 +2581,8 @@ void ApplicationWindow::exportASCII(const QString &tableName, const QString &sep
         const bool ok = t->exportASCII(fname, sep, colNames, expSelection, opts);
         QApplication::restoreOverrideCursor();
         if (ok) {
+            if (ExportDialog *ed = qobject_cast<ExportDialog *>(sender()))
+                invokeExportSaveSettings(ed, 0);
             statusBar()->showMessage(tr("Exported %1").arg(QDir::toNativeSeparators(fname)), 8000);
         } else {
             QMessageBox::warning(this, tr("Export Error"),

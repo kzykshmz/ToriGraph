@@ -943,10 +943,18 @@ void MultiLayer::copyAllLayers()
 #endif
     ScopedUnzoomForExport unzoomGuard(this);
     const QRect layersRect = computeExportPageMetrics(this).layersRect;
-    const QColor pageBg = d_page_bg_color.isValid() ? d_page_bg_color : QColor(Qt::white);
+    const QColor rawBg = d_page_bg_color.isValid() ? d_page_bg_color : QColor(Qt::white);
+    const bool isOpaqueWhite = (rawBg.alpha() == 255 && rawBg.red() == 255
+                                && rawBg.green() == 255 && rawBg.blue() == 255);
+    const QColor savedBg = d_page_bg_color;
+    if (isOpaqueWhite)
+        d_page_bg_color = QColor(255, 255, 255, 0);
+    const QColor pageBg = d_page_bg_color;
     QImage image(layersRect.size(), QImage::Format_ARGB32);
     image.fill(pageBg.alpha() < 255 ? Qt::transparent : pageBg);
     exportPainter(image, false, layersRect);
+    if (isOpaqueWhite)
+        d_page_bg_color = savedBg;
     QApplication::clipboard()->setImage(image);
 }
 
