@@ -39,7 +39,6 @@
 
 #include <QCursor>
 #include <QKeyEvent>
-#include <QLabel>
 #include <QMouseEvent>
 #include <QPen>
 
@@ -52,84 +51,11 @@ TitlePicker::TitlePicker(QwtPlot *plot) : QObject(plot)
         title->setMouseTracking(true);
         title->installEventFilter(this);
     }
-    if (Graph *g = plot ? qobject_cast<Graph *>(plot->parent()) : nullptr) {
-        connect(g, &Graph::selectionChanged, this,
-                [this](Graph *, const Graph::GraphSelection &) { updateEmptyTitlePlaceholder(); });
-        connect(g, &Graph::modifiedGraph, this, [this]() { updateEmptyTitlePlaceholder(); });
-    }
-}
-
-TitlePicker::~TitlePicker()
-{
-    // The placeholder lives on the page, outside this layer: take it with the layer.
-    if (d_placeholder)
-        d_placeholder->deleteLater();
-}
-
-void TitlePicker::updateEmptyTitlePlaceholder()
-{
-    QwtPlot *plt = qobject_cast<QwtPlot *>(parent());
-    Graph *g = plt ? qobject_cast<Graph *>(plt->parent()) : nullptr;
-    QWidget *host = g ? (g->parentWidget() ? g->parentWidget() : static_cast<QWidget *>(g))
-                      : nullptr;
-    const bool wanted = g && host && g->isVisible() && plt->canvas()
-            && plt->title().text().trimmed().isEmpty()
-            && g->currentSelection().kind == Graph::GraphSelection::Layer
-            && !CanvasInlineTextEditor::activeEditor()
-            && !(g->multiLayerParent() && g->multiLayerParent()->isRestoringSnapshot());
-    if (!wanted) {
-        if (d_placeholder)
-            d_placeholder->hide();
-        return;
-    }
-    if (d_placeholder && d_placeholder->parentWidget() != host) {
-        d_placeholder->deleteLater();
-        d_placeholder = nullptr;
-    }
-    if (!d_placeholder) {
-        QLabel *lbl = new QLabel(host);
-        lbl->setObjectName(QStringLiteral("EmptyGraphTitlePlaceholder"));
-        lbl->setStyleSheet(QStringLiteral(
-                "QLabel { color: rgba(71, 85, 105, 190); background: rgba(255, 255, 255, 200);"
-                " border: 1px dashed rgba(100, 116, 139, 160); border-radius: 3px;"
-                " padding: 1px 6px; font-family: 'Arial'; font-size: 9pt; }"));
-        lbl->setCursor(Qt::PointingHandCursor);
-        lbl->installEventFilter(this);
-        d_placeholder = lbl;
-    }
-    QLabel *lbl = d_placeholder.data();
-    lbl->setText(tr("Click to add graph title"));
-    lbl->setToolTip(tr("Click to type the graph title (not printed or exported)"));
-    lbl->adjustSize();
-    const QRect pr(plt->mapTo(host, QPoint(0, 0)), plt->size());
-    const QRect cr(plt->canvas()->mapTo(host, QPoint(0, 0)), plt->canvas()->size());
-    int x = cr.center().x() - lbl->width() / 2;
-    int y = pr.top() - lbl->height() - 2;
-    if (y < 0)
-        y = pr.top() + 2;
-    x = qBound(0, x, qMax(0, host->width() - lbl->width()));
-    y = qBound(0, y, qMax(0, host->height() - lbl->height()));
-    lbl->move(x, y);
-    lbl->show();
-    lbl->raise();
 }
 
 bool TitlePicker::eventFilter(QObject *object, QEvent *e)
 {
     Graph *g = parent() ? qobject_cast<Graph *>(parent()->parent()) : nullptr;
-    if (d_placeholder && object == d_placeholder.data()) {
-        if (e->type() == QEvent::MouseButtonPress
-            && static_cast<const QMouseEvent *>(e)->button() == Qt::LeftButton && g) {
-            const QRect globalRect(d_placeholder->mapToGlobal(QPoint(0, 0)),
-                                   d_placeholder->size());
-            d_placeholder->hide();
-            if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
-                bar->cancelScheduledAndHide();
-            CanvasInlineTextEditor::openForPlotTitle(g, globalRect);
-            return true;
-        }
-        return false;
-    }
     if (object != (QObject *)title)
         return false;
 

@@ -7635,9 +7635,7 @@ Axis title 1 pt smaller (%1)	軸タイトルを 1 pt 小さく (%1)
 Axis title size: %1 pt. Click to enter (%2)	軸タイトルの大きさ: %1 pt。クリックで数値を入力 (%2)
 Axis: click for the mini toolbar, drag to move the range, Alt+wheel (or Shift+wheel) to zoom, double-click an end to type the range	軸: クリックでミニツールバー、ドラッグで範囲を移動、Alt+ホイール (または Shift+ホイール) で拡大縮小、端をダブルクリックで範囲を入力
 Click to add axis title	クリックして軸タイトルを追加
-Click to add graph title	クリックしてグラフタイトルを追加
 Click to type the axis title (not printed or exported)	クリックして軸タイトルを入力 (印刷・エクスポートには出ません)
-Click to type the graph title (not printed or exported)	クリックしてグラフタイトルを入力 (印刷・エクスポートには出ません)
 Edit the text in place (F2)	その場で文字を編集 (F2)
 Enter font size	文字の大きさを入力
 Enter: confirm / Esc: cancel	Enter 確定／Esc 取消

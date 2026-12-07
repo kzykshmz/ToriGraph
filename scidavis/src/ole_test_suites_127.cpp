@@ -695,29 +695,11 @@ int runSuite127CanvasDirectEditing(ApplicationWindow *)
         g->deselect();
         g->setCurrentSelection({ Graph::GraphSelection::Layer, -1, -1 });
         pump127();
-        QLabel *tph = g->titlePicker->emptyTitlePlaceholder();
-        CHECK127(tph && tph->isVisible(), "32: no placeholder for the empty graph title");
-        if (tph) {
-            click127(tph, tph->rect().center());
-            pump127();
-            CanvasInlineTextEditor *ed = CanvasInlineTextEditor::activeEditor();
-            CHECK127(ed != nullptr, "32: clicking the graph title placeholder opened no editor");
-            if (ed) {
-                if (QLineEdit *le = ed->findChild<QLineEdit *>()) {
-                    le->setText(QStringLiteral("Title 127"));
-                    key127(le, Qt::Key_Return);
-                }
-                pump127();
-                g = ml->activeGraph();
-                CHECK127(g->plotWidget()->title().text() == QStringLiteral("Title 127"),
-                         "32: the typed graph title was not set");
-            }
-            g->setCurrentSelection({ Graph::GraphSelection::Layer, -1, -1 });
-            pump127();
-            CHECK127(!g->titlePicker->emptyTitlePlaceholder()
-                             || !g->titlePicker->emptyTitlePlaceholder()->isVisible(),
-                     "32: placeholder still shown after the title was added");
-        }
+        // The empty graph title gets no "click to add" hint (the user found it noisy).
+        bool titleHint = false;
+        for (QLabel *l : ml->findChildren<QLabel *>(QStringLiteral("EmptyGraphTitlePlaceholder")))
+            titleHint = titleHint || l->isVisible();
+        CHECK127(!titleHint, "32: a placeholder is shown for the empty graph title");
     }
 
     bar->cancelScheduledAndHide();

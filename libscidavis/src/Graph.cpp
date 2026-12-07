@@ -3649,8 +3649,12 @@ void Graph::updateSelectionOverlayGeometry()
         QwtPlotCanvas *cv = d_plot->canvas();
         if (leg && leg->isVisible() && cv) {
             const QRect lr = leg->rect();
-            const bool outsideCanvas = (lr.right() > cv->width() || lr.left() < 0
-                                        || lr.bottom() > cv->height() || lr.top() < 0);
+            // Only a legend that sits mostly outside the plot (outside right, under the axis)
+            // loses the in-canvas selector; its presses arrive outside the canvas, where
+            // CanvasPicker drags it. A legend that only pokes past the edge (a frameless one in
+            // a corner reaches a few px beyond the frame) keeps the selector, otherwise a press
+            // on it inside the canvas could neither select nor drag it.
+            const bool outsideCanvas = !cv->rect().contains(lr.center());
             if (outsideCanvas) {
                 if (d_markers_selector && !d_markers_selector->isInKeyNudge())
                     detachAndDeleteMarkerSelector(d_markers_selector);

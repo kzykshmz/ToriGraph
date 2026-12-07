@@ -31,9 +31,7 @@
 
 #include <QObject>
 #include <QPoint>
-#include <QPointer>
 
-class QLabel;
 class QwtPlot;
 class QwtTextLabel;
 
@@ -43,15 +41,9 @@ class TitlePicker : public QObject
 
 public:
     TitlePicker(QwtPlot *plot);
-    ~TitlePicker() override;
 
     void setSelected(bool select = true);
     bool selected() { return d_selected; }
-
-    //! Faint "click to add" label above the plot while the layer is selected and the graph has
-    //! no title (a widget on the page, so it is never printed or exported).
-    QLabel *emptyTitlePlaceholder() const { return d_placeholder.data(); }
-    void updateEmptyTitlePlaceholder();
 
 signals:
     void clicked();
@@ -65,7 +57,6 @@ private:
     bool d_selected;
     bool d_click_pending = false;
     QPoint d_press_pos;
-    QPointer<QLabel> d_placeholder;
 };
 
 #endif // TITLE_PICKER_H

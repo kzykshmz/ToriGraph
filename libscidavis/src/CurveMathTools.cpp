@@ -326,6 +326,19 @@ Table *createNumericTable(ApplicationWindow *app, const QString &prefix,
 
 // source: the curve the result was computed from; the result goes on its axes (nullptr: the
 // default bottom / left axes, for curves on a graph of their own).
+//! Sets the axis titles of a sample graph and keeps them: they no longer follow the columns.
+//! With several Y columns of different names (data and fit lines) the column-made title is
+//! the generic "Y" ("Y / MPa", "X / mm"), which replaced the sample's own titles.
+void setFixedSampleAxisTitles(Graph *g, const QString &xTitle, const QString &yTitle)
+{
+    if (!g)
+        return;
+    g->setAxisTitleAuto(QwtPlot::xBottom, false);
+    g->setAxisTitleAuto(QwtPlot::yLeft, false);
+    g->setXAxisTitle(xTitle);
+    g->setYAxisTitle(yTitle);
+}
+
 QwtPlotCurve *insertStyledCurve(Graph *g, Table *t, int xColIdx, int yColIdx, int nRows,
                                 const QPen &pen, const QwtPlotCurve *source = nullptr)
 {
@@ -7069,7 +7082,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
             return nullptr;
 
         if (Column *c0 = tbl->column(0)) {
-            c0->setLongName(QStringLiteral("Number of cycles to failure, <i>N</i><sub>f</sub>"));
+            c0->setLongName(QStringLiteral("Cycles to failure, <i>N</i><sub>f</sub>"));
             c0->setUnits(QStringLiteral("cycles"));
         }
         if (Column *c1 = tbl->column(1)) {
@@ -7078,7 +7091,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
             c1->setComment(QStringLiteral("SCM435 Steel (R = -1)"));
         }
         if (Column *c2 = tbl->column(2)) {
-            c2->setLongName(QStringLiteral("Number of cycles to failure, <i>N</i><sub>f</sub>"));
+            c2->setLongName(QStringLiteral("Cycles to failure, <i>N</i><sub>f</sub>"));
             c2->setUnits(QStringLiteral("cycles"));
         }
         if (Column *c3 = tbl->column(3)) {
@@ -7107,8 +7120,10 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
                                   QwtSymbol(QwtSymbol::Rect, QBrush(QColor(213, 94, 0)),
                                             QPen(QColor(140, 55, 0), 1.2), QSize(8, 8)));
             }
-            g->setXAxisTitle(QStringLiteral("Number of cycles to failure, <i>N</i><sub>f</sub>"));
-            g->setYAxisTitle(QStringLiteral("Stress amplitude, <i>\u03C3</i><sub>a</sub> / MPa"));
+            // "Number of cycles to failure, Nf / cycles" did not fit the 85 mm page (cut at the
+            // right edge).
+            setFixedSampleAxisTitles(g, QStringLiteral("Cycles to failure, <i>N</i><sub>f</sub>"),
+                                     QStringLiteral("Stress amplitude, <i>\u03C3</i><sub>a</sub> / MPa"));
             g->setTitle(QString());
             if (g->legend())
                 g->legend()->setText(g->legendText());
@@ -7191,10 +7206,11 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
                                   QwtSymbol(QwtSymbol::Triangle, QBrush(QColor(213, 94, 0)),
                                             QPen(QColor(140, 55, 0), 1.1), QSize(8, 8)));
             }
-            g->setXAxisTitle(QStringLiteral(
-                    "Stress intensity factor range, \u0394<i>K</i> / MPa m<sup>1/2</sup>"));
-            g->setYAxisTitle(QStringLiteral(
-                    "Crack growth rate, d<i>a</i>/d<i>N</i> / m cycle<sup>-1</sup>"));
+            // The long names ("Stress intensity factor range, ...", "Crack growth rate, ...") ran
+            // past the right and top edges of the 85 mm page; the symbols alone are the usual
+            // axis titles of a Paris plot.
+            setFixedSampleAxisTitles(g, QStringLiteral("\u0394<i>K</i> / MPa m<sup>1/2</sup>"),
+                                     QStringLiteral("d<i>a</i>/d<i>N</i> / m cycle<sup>-1</sup>"));
             g->setTitle(QString());
             if (g->legend())
                 g->legend()->setText(g->legendText());
@@ -7261,7 +7277,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
         if (Column *c4 = tbl->column(4)) {
             c4->setLongName(QStringLiteral("Hall-Petch fit"));
             c4->setUnits(QStringLiteral("MPa"));
-            c4->setComment(QStringLiteral("Steel fit (k_y = 0.62 MPa m^1/2)"));
+            c4->setComment(QStringLiteral("Steel fit (<i>k</i><sub>y</sub> = 0.62 MPa m<sup>1/2</sup>)"));
         }
         if (Column *c5 = tbl->column(5)) {
             c5->setLongName(QStringLiteral("Yield stress, <i>\u03C3</i><sub>y</sub>"));
@@ -7271,7 +7287,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
         if (Column *c7 = tbl->column(7)) {
             c7->setLongName(QStringLiteral("Hall-Petch fit"));
             c7->setUnits(QStringLiteral("MPa"));
-            c7->setComment(QStringLiteral("Al-Mg fit (k_y = 0.165 MPa m^1/2)"));
+            c7->setComment(QStringLiteral("Al-Mg fit (<i>k</i><sub>y</sub> = 0.165 MPa m<sup>1/2</sup>)"));
         }
         if (!autoPlot)
             return nullptr;
@@ -7299,15 +7315,18 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
                                 QColor(0, 158, 115), true, true, true);
             }
             insertStyledCurve(g, tbl, 1, 7, N, QPen(QColor(0, 158, 115), 1.9, Qt::DashLine));
-            g->setXAxisTitle(QStringLiteral(
-                    "Inverse square-root grain size, <i>d</i><sup>-1/2</sup> / \u03BCm<sup>-1/2</sup>"));
-            g->setYAxisTitle(QStringLiteral("Yield stress, <i>\u03C3</i><sub>y</sub> / MPa"));
+            // "Inverse square-root grain size, ..." ran past the right edge of the 85 mm page,
+            // and the Y title turned into the column-made "Y / MPa" (data and fit columns).
+            setFixedSampleAxisTitles(
+                    g, QStringLiteral("<i>d</i><sup>-1/2</sup> / \u03BCm<sup>-1/2</sup>"),
+                    QStringLiteral("Yield stress, <i>\u03C3</i><sub>y</sub> / MPa"));
             g->setTitle(QString());
             if (g->legend())
                 g->legend()->setText(g->legendText());
             g->applyFramePreset(Graph::FrameBoxInwardTicks);
             g->setScale(QwtPlot::xBottom, 0.0, 0.90);
-            g->setScale(QwtPlot::yLeft, 0.0, 650.0);
+            // Head room for the four-line legend, which otherwise ran into the steel fit line.
+            g->setScale(QwtPlot::yLeft, 0.0, 800.0);
             applyArialToMatSciGraph(g);
             g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
             g->replot();
@@ -7804,8 +7823,10 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
             insertStyledCurve(g, tbl, 0, 2, N, QPen(QColor(0, 114, 178), 2.1, Qt::SolidLine));
             insertStyledCurve(g, tbl, 3, 4, N, QPen(QColor(90, 90, 90), 1.5, Qt::DotLine));
             insertStyledCurve(g, tbl, 5, 6, N, QPen(QColor(213, 94, 0), 1.8, Qt::DashLine));
-            g->setXAxisTitle(QStringLiteral("Crack extension, \u0394<i>a</i> / mm"));
-            g->setYAxisTitle(QStringLiteral("<i>J</i>-integral / kJ m<sup>-2</sup>"));
+            // Kept as set: with the fit and construction lines the column-made titles were the
+            // generic "X / mm" and "Y / kJ m-2".
+            setFixedSampleAxisTitles(g, QStringLiteral("Crack extension, \u0394<i>a</i> / mm"),
+                                     QStringLiteral("<i>J</i>-integral / kJ m<sup>-2</sup>"));
             g->setTitle(QString());
             if (g->legend())
                 g->legend()->setText(g->legendText());
@@ -8400,10 +8421,11 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
         g->applyFramePreset(Graph::FrameBoxInwardTicks);
         if (Plot *pw = g->plotWidget())
             pw->setAxisMaxMajor(QwtPlot::xBottom, 5);
-        g->setXAxisTitle(
-                QStringLiteral("Inverse peak temperature, 1000/<i>T</i><sub>p</sub> / K<sup>-1</sup>"));
-        g->setYAxisTitle(QStringLiteral(
-                "ln(<i>\u03B2</i> / <i>T</i><sub>p</sub><sup>2</sup>) / K<sup>-1</sup> min<sup>-1</sup>"));
+        // "Inverse peak temperature, 1000/Tp / K-1" ran past the right edge of the 85 mm page.
+        setFixedSampleAxisTitles(
+                g, QStringLiteral("1000/<i>T</i><sub>p</sub> / K<sup>-1</sup>"),
+                QStringLiteral("ln(<i>\u03B2</i> / <i>T</i><sub>p</sub><sup>2</sup>) / K<sup>-1</sup> "
+                               "min<sup>-1</sup>"));
         g->setTitle(QString());
         if (g->legend())
             g->legend()->setText(g->legendText());
