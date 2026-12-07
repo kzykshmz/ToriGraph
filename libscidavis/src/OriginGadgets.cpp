@@ -3877,14 +3877,20 @@ void RoiGadgetTool::updateFloatingBar()
 
     if (d_mode == QuickFit || d_mode == QuickSigmoidal) {
         bar->btnCommit->setText(QCoreApplication::translate("OriginGadgets", "Keep Fit"));
+        bar->btnCommit->setToolTip(QCoreApplication::translate(
+                "OriginGadgets",
+                "Keep the fit curve on the graph (it disappears when the gadget is closed)"));
         bar->btnCommit->setVisible(true);
     } else if (d_mode == MaskRegion || d_mode == Cluster) {
         bar->btnCommit->setText(QCoreApplication::translate("OriginGadgets", "Mask"));
+        bar->btnCommit->setToolTip(QString());
         bar->btnCommit->setVisible(true);
     } else if (d_mode == UnmaskRegion) {
         bar->btnCommit->setText(QCoreApplication::translate("OriginGadgets", "Unmask"));
+        bar->btnCommit->setToolTip(QString());
         bar->btnCommit->setVisible(true);
     } else {
+        bar->btnCommit->setToolTip(QString());
         bar->btnCommit->setVisible(false);
     }
 

@@ -154,7 +154,7 @@ FirstRunGuideCard::FirstRunGuideCard(MultiLayer *graph) : QFrame(graph), d_graph
     auto *row = new QHBoxLayout();
     d_dont_show = new QCheckBox(this);
     d_dont_show->setObjectName(QStringLiteral("firstRunGuideDontShow"));
-    d_dont_show->setChecked(true);
+    d_dont_show->setChecked(false);
     row->addWidget(d_dont_show);
     row->addStretch(1);
     d_btn_shortcuts = new QPushButton(this);

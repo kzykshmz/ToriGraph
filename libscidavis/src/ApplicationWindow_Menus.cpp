@@ -385,6 +385,7 @@ void ApplicationWindow::initToolBars()
     menu_plot_enrichments->addAction(actionAddText);
 
     btnArrow = new QAction(tr("Draw &Arrow"), this);
+    btnArrow->setObjectName(QStringLiteral("btnArrow")); // ribbon / command search binding
     btnArrow->setShortcut(tr("CTRL+ALT+A"));
     btnArrow->setActionGroup(dataTools);
     btnArrow->setCheckable(true);
@@ -454,6 +455,7 @@ void ApplicationWindow::initToolBars()
     graph_tools->addAction(btnCursor);
 
     btnSelect = new QAction(tr("&Select Data Range"), this);
+    btnSelect->setObjectName(QStringLiteral("btnSelect")); // ribbon / command search binding
     btnSelect->setShortcut(tr("Ctrl+Alt+S"));
     btnSelect->setActionGroup(dataTools);
     btnSelect->setCheckable(true);
@@ -1108,7 +1110,6 @@ void ApplicationWindow::initMainMenu()
     if (actionWorkspaceLayoutMdi)
         view->addAction(actionWorkspaceLayoutMdi);
     view->addSeparator();
-    view->addAction(actionTabbedWorkspaceView);
     if (actionToggleGraphInspector)
         view->addAction(actionToggleGraphInspector);
     view->addAction(actionToggleMiniToolbar);
@@ -1620,9 +1621,6 @@ void ApplicationWindow::initPlotMenu()
     specialPlot->addAction(actionPlotSpline);
     specialPlot->addAction(actionPlotVertSteps);
     specialPlot->addAction(actionPlotHorSteps);
-    specialPlot->addSeparator();
-    specialPlot->addAction(actionPlotDoubleY);
-    specialPlot->addAction(actionPlotYOffsetStack);
 
     plot2D->addSeparator();
     plot2D->addAction(actionPlotDoubleY);
@@ -1634,7 +1632,6 @@ void ApplicationWindow::initPlotMenu()
     if (actionPlotStackedBars)
         plot2D->addAction(actionPlotStackedBars);
     plot2D->addAction(actionPlotHorizontalBars);
-    plot2D->addAction(actionPlotPareto);
     plot2D->addAction(actionPlotArea);
     if (actionPlotPolarData)
         plot2D->addAction(actionPlotPolarData);
@@ -1663,9 +1660,6 @@ void ApplicationWindow::initPlotMenu()
     panels->addAction(actionPlot2HorizontalLayers);
     panels->addAction(actionPlot4Layers);
     panels->addAction(actionPlotStackedLayers);
-    panels->addSeparator();
-    panels->addAction(actionPlotDoubleY);
-    panels->addAction(actionPlotYOffsetStack);
 
     plot2D->addSeparator();
 
@@ -2406,6 +2400,97 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
         return nullptr;
 
     auto curveMenu = new QMenu(this);
+    QPointer<Graph> gGuard(g);
+
+    int clickedTableRow = -1;
+    int nearPtIdx = -1;
+    double nearX = 0.0, nearY = 0.0;
+    bool nearIsMasked = false;
+    if (dc && g->plotWidget() && g->plotWidget()->canvas() && dc->dataSize() > 0) {
+        const QPoint canvasPos = g->plotWidget()->canvas()->mapFromGlobal(QCursor::pos());
+        const QwtScaleMap xMap = g->plotWidget()->canvasMap(dc->xAxis());
+        const QwtScaleMap yMap = g->plotWidget()->canvasMap(dc->yAxis());
+        constexpr double kMaxDistSq = 12.0 * 12.0;
+        double bestDistSq = 1e30;
+        int bestPt = -1;
+        double bestNearDistSq = kMaxDistSq + 1.0;
+        int bestNearPt = -1;
+        for (int k = 0; k < int(dc->dataSize()); ++k) {
+            const double xv = dc->x(k);
+            const double yv = dc->y(k);
+            if (!std::isfinite(xv) || !std::isfinite(yv))
+                continue;
+            const double dx = xMap.xTransform(xv) - double(canvasPos.x());
+            const double dy = yMap.xTransform(yv) - double(canvasPos.y());
+            const double d2 = dx * dx + dy * dy;
+            if (d2 <= kMaxDistSq && d2 < bestNearDistSq) {
+                bestNearDistSq = d2;
+                bestNearPt = k;
+            }
+            if (!dc->isPointMasked(k) && d2 < bestDistSq) {
+                bestDistSq = d2;
+                bestPt = k;
+            }
+        }
+        const int rowPt = (bestNearPt >= 0) ? bestNearPt : bestPt;
+        if (rowPt >= 0)
+            clickedTableRow = dc->tableRow(rowPt);
+        if (bestNearPt >= 0) {
+            nearPtIdx = bestNearPt;
+            nearX = dc->x(nearPtIdx);
+            nearY = dc->y(nearPtIdx);
+            nearIsMasked = dc->isPointMasked(nearPtIdx);
+        }
+    }
+
+    if (nearPtIdx >= 0 && clickedTableRow >= 0) {
+        const int row1 = clickedTableRow + 1;
+        const QLocale loc;
+        QAction *actOpenRow = curveMenu->addAction(
+                IconLoader::duotoneIcon(QStringLiteral("new-table"), 16),
+                tr("Open Worksheet Row %1 (X=%2, Y=%3)")
+                        .arg(row1)
+                        .arg(loc.toString(nearX, 'g', 5), loc.toString(nearY, 'g', 5)));
+        connect(actOpenRow, &QAction::triggered, this, [this, curveKey, clickedTableRow]() {
+            actionShowCurveWorksheet->setData(curveKey);
+            actionShowCurveWorksheet->setProperty("_targetRow", clickedTableRow);
+            showCurveWorksheet();
+        });
+        QAction *actMaskPt = curveMenu->addAction(
+                IconLoader::duotoneIcon(
+                        nearIsMasked ? QStringLiteral("unmask-points")
+                                     : QStringLiteral("mask-points"),
+                        16),
+                nearIsMasked ? tr("Unmask This Data Point (Row %1)").arg(row1)
+                             : tr("Mask This Data Point (Row %1)").arg(row1));
+        connect(actMaskPt, &QAction::triggered, this,
+                [this, gGuard, curveKey, nearPtIdx, nearIsMasked]() {
+                    if (!gGuard)
+                        return;
+                    const int idx = gGuard->curveIndex(curveKey);
+                    DataCurve *targetDc =
+                            (idx >= 0 && idx < gGuard->curves())
+                            ? dynamic_cast<DataCurve *>(gGuard->curve(idx))
+                            : nullptr;
+                    if (!targetDc || nearPtIdx < 0 || nearPtIdx >= int(targetDc->dataSize()))
+                        return;
+                    const QString label = nearIsMasked ? tr("Unmask Data Point")
+                                                       : tr("Mask Data Point");
+                    if (gGuard->runWithColumnMaskUndo(label, QList<DataCurve *>{ targetDc },
+                                                      [targetDc, nearPtIdx, nearIsMasked]() {
+                                                          targetDc->maskPoint(nearPtIdx,
+                                                                              !nearIsMasked);
+                                                      })) {
+                        gGuard->replot();
+                        gGuard->notifyChanges();
+                        emit modified();
+                        if (d_graph_inspector_dock)
+                            d_graph_inspector_dock->refreshAll();
+                    }
+                });
+        curveMenu->addSeparator();
+    }
+
     actionShowCurvePlotDialog->setData(curveKey);
     curveMenu->addAction(pc->title().text(), this, SLOT(showCurvePlotDialog()));
     curveMenu->addSeparator();
@@ -2417,7 +2502,6 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
         QAction *actLine = plotTypeMenu->addAction(tr("&Line"));
         QAction *actScatter = plotTypeMenu->addAction(tr("&Scatter"));
         QAction *actLineSym = plotTypeMenu->addAction(tr("Line + &Symbol"));
-        QPointer<Graph> gGuard(g);
         connect(actLine, &QAction::triggered, this, [this, gGuard, curveIdx]() {
             if (gGuard && curveIdx >= 0 && curveIdx < gGuard->curves()) {
                 MultiLayer *ml = gGuard->multiLayerParent();
@@ -2457,6 +2541,31 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
                 emit modified();
             }
         });
+        const bool onRightY = (qwtCurve->yAxis() == QwtPlot::yRight);
+        QAction *actAxis = curveMenu->addAction(
+                onRightY ? tr("Return to &Left Y Axis") : tr("Assign to Right &Y Axis"));
+        connect(actAxis, &QAction::triggered, this, [this, gGuard, curveKey, onRightY]() {
+            if (!gGuard)
+                return;
+            const int idx = gGuard->curveIndex(curveKey);
+            if (idx < 0 || idx >= gGuard->curves())
+                return;
+            QwtPlotCurve *c = gGuard->curve(idx);
+            if (!c)
+                return;
+            MultiLayer *ml = gGuard->multiLayerParent();
+            const QString before = ml ? ml->captureUndoSnapshot() : QString();
+            if (ml)
+                invalidateModelessGraphDialogs(ml);
+            gGuard->setCurveAxes(idx, c->xAxis(), onRightY ? QwtPlot::yLeft : QwtPlot::yRight);
+            if (ml)
+                ml->pushUndoSnapshot(onRightY ? tr("Return Curve to Left Y Axis")
+                                              : tr("Assign Curve to Right Y Axis"),
+                                     before);
+            emit modified();
+            if (d_graph_inspector_dock)
+                d_graph_inspector_dock->refreshAll();
+        });
         curveMenu->addSeparator();
     }
 
@@ -2488,33 +2597,10 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
         actionCurveFullRange->setEnabled(!dc->isFullRange());
         actionCurveFullRange->setData(curveKey);
 
-        curveMenu->addSeparator();
-    }
+        if (pc->type() != Graph::Pie && pc->type() != Graph::Box)
+            curveMenu->addAction(actionAddErrorBars);
 
-    int clickedTableRow = -1;
-    if (dc && g->plotWidget() && g->plotWidget()->canvas() && dc->dataSize() > 0) {
-        const QPoint canvasPos = g->plotWidget()->canvas()->mapFromGlobal(QCursor::pos());
-        const QwtScaleMap xMap = g->plotWidget()->canvasMap(dc->xAxis());
-        const QwtScaleMap yMap = g->plotWidget()->canvasMap(dc->yAxis());
-        double bestDistSq = 1e30;
-        int bestPt = -1;
-        for (int k = 0; k < int(dc->dataSize()); ++k) {
-            if (dc->isPointMasked(k))
-                continue;
-            const double xv = dc->x(k);
-            const double yv = dc->y(k);
-            if (!std::isfinite(xv) || !std::isfinite(yv))
-                continue;
-            const double dx = xMap.xTransform(xv) - double(canvasPos.x());
-            const double dy = yMap.xTransform(yv) - double(canvasPos.y());
-            const double d2 = dx * dx + dy * dy;
-            if (d2 < bestDistSq) {
-                bestDistSq = d2;
-                bestPt = k;
-            }
-        }
-        if (bestPt >= 0)
-            clickedTableRow = dc->tableRow(bestPt);
+        curveMenu->addSeparator();
     }
 
     actionShowCurveWorksheet->setText(tr("Go to &Worksheet"));
@@ -2530,7 +2616,6 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
         curveMenu->addAction(actionFitLinear);
         curveMenu->addAction(actionShowFitDialog);
         curveMenu->addAction(actionPeakAnalyzerDialog);
-        curveMenu->addAction(actionPeakFitDialog);
         if (smooth)
             curveMenu->addMenu(smooth);
         else
@@ -2768,9 +2853,41 @@ QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
     } else if (g->imageMarkerSelected()) {
         markerMenu->addAction(tr("&Properties..."), this, SLOT(showImageDialog()));
     } else if (isPrimaryLegend) {
-        markerMenu->addAction(tr("Legend &Properties..."), this, SLOT(showTextDialog()));
         QPointer<MultiLayer> mlGuard(ml);
         QPointer<Graph> gGuard(g);
+        markerMenu->addAction(tr("Legend &Properties..."), this, [this, mlGuard]() {
+            if (d_graph_inspector_dock) {
+                if (mlGuard)
+                    d_graph_inspector_dock->setTargetMultiLayer(mlGuard.data());
+                d_graph_inspector_dock->setCollapsedRail(false);
+                d_graph_inspector_dock->show();
+                d_graph_inspector_dock->raise();
+                d_graph_inspector_dock->switchToInspectorPage(GraphInspectorDock::PageTabLegend);
+            } else {
+                showTextDialog();
+            }
+        });
+        if (Legend *leg = dynamic_cast<Legend *>(g->selectedMarkerPtr())) {
+            const bool hasFrame = (leg->frameStyle() != Legend::None);
+            QAction *frameAct = markerMenu->addAction(
+                    tr("Legend &Frame (Boxed / Borderless)"), this,
+                    [this, mlGuard, gGuard, hasFrame]() {
+                        if (gGuard && gGuard->legend()) {
+                            const QString before =
+                                    mlGuard ? mlGuard->captureUndoSnapshot() : QString();
+                            gGuard->legend()->setFrameStyle(hasFrame ? Legend::None : Legend::Line);
+                            gGuard->replot();
+                            gGuard->notifyChanges();
+                            if (mlGuard)
+                                mlGuard->pushUndoSnapshot(tr("Toggle Legend Frame"), before);
+                            emit modified();
+                            if (d_graph_inspector_dock)
+                                d_graph_inspector_dock->refreshAll();
+                        }
+                    });
+            frameAct->setCheckable(true);
+            frameAct->setChecked(hasFrame);
+        }
         markerMenu->addAction(tr("&Reconstruct Legend (Ctrl+L)"), this,
                               [this, mlGuard, gGuard]() {
                                   if (gGuard) {
@@ -2858,6 +2975,35 @@ void ApplicationWindow::windowsMenuActivated(bool checked)
 QMenu *ApplicationWindow::showListViewSelectionMenuImpl()
 {
     QMenu *cm = new QMenu(this);
+    int selectedGraphs = 0;
+    int selectedMultiLayers = 0;
+    QTreeWidgetItemIterator itv(&lv);
+    while (*itv) {
+        if ((*itv)->isSelected()) {
+            if (auto *wli = dynamic_cast<WindowListItem *>(*itv)) {
+                if (MyWidget *w = wli->window()) {
+                    if (qobject_cast<MultiLayer *>(w)) {
+                        ++selectedGraphs;
+                        ++selectedMultiLayers;
+                    } else if (qobject_cast<Graph3D *>(w)) {
+                        ++selectedGraphs;
+                    }
+                }
+            }
+        }
+        ++itv;
+    }
+    if (selectedGraphs >= 2) {
+        cm->addAction(IconLoader::duotoneIcon(QStringLiteral("export-pptx"), 16),
+                      tr("Send Selected Graphs to &PowerPoint..."), this,
+                      [this]() { ToriGraphPptx::sendGraphsToPowerPoint(this); });
+        if (selectedMultiLayers >= 1) {
+            cm->addAction(IconLoader::duotoneIcon(QStringLiteral("preset-isij"), 16),
+                          tr("Apply &Style Preset to Selected Graphs..."), this,
+                          SLOT(showApplyStylePresetToMultipleGraphsDialog()));
+        }
+        cm->addSeparator();
+    }
     cm->addAction(IconLoader::duotoneIcon("delete"), tr("&Delete Selection"), this,
                   SLOT(deleteSelectedItems()), Qt::Key_F8);
     ModernUiTheme::upgradeMenuIcons(cm);
@@ -2957,49 +3103,9 @@ void ApplicationWindow::showWindowContextMenu()
         return;
 
     QMenu cm(this);
-    if (w->inherits("MultiLayer")) {
-        MultiLayer *g = (MultiLayer *)w;
-        if (copiedLayer) {
-            cm.addAction(IconLoader::load("paste"), tr("&Paste Layer"), this,
-                         SLOT(pasteSelection()));
-            cm.addSeparator();
-        }
-
-        cm.addAction(actionAddLayer);
-        if (g->layers() != 0) {
-            cm.addAction(actionDeleteLayer);
-            cm.addSeparator();
-            cm.addAction(actionShowPlotGeometryDialog);
-            cm.addAction(actionShowLayerDialog);
-            cm.addSeparator();
-        } else
-            cm.addSeparator();
-        cm.addAction(actionRename);
-        cm.addAction(actionCopyWindow);
-        cm.addAction(actionBatchPlot);
-        cm.addAction(actionCopyGraphFormat);
-        cm.addAction(actionPasteGraphFormat);
-        if (stylePresetsMenu)
-            cm.addMenu(stylePresetsMenu);
-        cm.addSeparator();
-        cm.addAction(actionColorPaletteEditor);
-        if (colorPaletteMenu)
-            cm.addMenu(colorPaletteMenu);
-        if (aspectRatioMenu) {
-            if (actionKeepAspectRatio)
-                actionKeepAspectRatio->setChecked(g->keepAspectRatio());
-            cm.addMenu(aspectRatioMenu);
-        }
-        cm.addSeparator();
-        cm.addAction(actionUnzoom);
-        cm.addAction(actionCopyGraphOle);
-        if (QAction *aPptx = findChild<QAction *>(QStringLiteral("actionSendToPowerPoint")))
-            cm.addAction(aPptx); // E8
-        cm.addAction(IconLoader::load("copy"), tr("&Copy Page"), g, SLOT(copyAllLayers()));
-        cm.addAction(tr("E&xport Page"), this, SLOT(exportGraph()));
-        cm.addAction(actionPrint);
-        cm.addSeparator();
-        cm.addAction(actionCloseWindow);
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
+        buildGraphContextMenu(cm, ml, false);
+        ModernUiTheme::upgradeMenuIcons(&cm);
     } else if (w->inherits("Graph3D")) {
         Graph3D *g = (Graph3D *)w;
         if (!g->hasData()) {
@@ -4030,7 +4136,8 @@ void ApplicationWindow::createActions()
     connect(actionLangEnglish, SIGNAL(triggered()), this, SLOT(switchToEnglish()));
 
     actionCopyGraphOle = new QAction(IconLoader::load("copy-ole"),
-                                     ToriGraphOleUi::copyForPowerPointMenuText(), this);
+                                     tr("Copy for &PowerPoint (Editable)"), this);
+    actionCopyGraphOle->setShortcut(tr("Ctrl+Shift+O"));
     actionCopyGraphOle->setToolTip(ToriGraphOleUi::copyForPowerPointToolTip());
     actionCopyGraphOle->setStatusTip(ToriGraphOleUi::copyForPowerPointToolTip());
     connect(actionCopyGraphOle, SIGNAL(triggered()), this, SLOT(copyGraphAsOleObject()));
@@ -4526,10 +4633,10 @@ void ApplicationWindow::createActions()
 
     // Round 2: High-DPI Page Copy, 2D Cross-Section Profile Gadget & Domain Analysis
     actionCopyPageImage =
-            new QAction(IconLoader::load("copy-page-image"), tr("Cop&y Page as Image (High-DPI PNG)"), this);
+            new QAction(IconLoader::load("copy-page-image"), tr("Cop&y as Image (High-DPI PNG)"), this);
     actionCopyPageImage->setShortcut(tr("Ctrl+Alt+C"));
     actionCopyPageImage->setToolTip(
-            tr("Copy active graph page to clipboard as a 300 DPI PNG image"));
+            tr("Copy active graph page to clipboard as a high-resolution PNG image"));
     connect(actionCopyPageImage, SIGNAL(triggered()), this, SLOT(copyPageAsHighDpiImage()));
 
     actionGadgetImageProfile = new QAction(
@@ -5419,7 +5526,8 @@ void ApplicationWindow::translateActionsStrings()
         actionLangEnglish->setChecked(!appLanguage.startsWith("ja"));
     }
     if (actionCopyGraphOle) {
-        actionCopyGraphOle->setText(ToriGraphOleUi::copyForPowerPointMenuText());
+        actionCopyGraphOle->setText(tr("Copy for &PowerPoint (Editable)"));
+        actionCopyGraphOle->setShortcut(tr("Ctrl+Shift+O"));
         actionCopyGraphOle->setToolTip(ToriGraphOleUi::copyForPowerPointToolTip());
         actionCopyGraphOle->setStatusTip(ToriGraphOleUi::copyForPowerPointToolTip());
     }
@@ -5768,10 +5876,10 @@ void ApplicationWindow::translateActionsStrings()
     if (actionClustering)
         actionClustering->setText(tr("&Clustering (K-Means / Dendrogram)..."));
     if (actionCopyPageImage) {
-        actionCopyPageImage->setText(tr("Cop&y Page as Image (High-DPI PNG)"));
+        actionCopyPageImage->setText(tr("Cop&y as Image (High-DPI PNG)"));
         actionCopyPageImage->setShortcut(tr("Ctrl+Alt+C"));
         actionCopyPageImage->setToolTip(
-                tr("Copy active graph page to clipboard as a 300 DPI PNG image"));
+                tr("Copy active graph page to clipboard as a high-resolution PNG image"));
     }
     if (actionGadgetImageProfile) {
         actionGadgetImageProfile->setText(
@@ -6087,6 +6195,42 @@ QMenu *ApplicationWindow::showWindowMenuImpl(MyWidget *widget)
     QMenu *cm = new QMenu(this);
     QMenu *depend_menu = new QMenu(this);
 
+    if (widget->inherits("MultiLayer")) {
+        QPointer<MyWidget> wGuard(widget);
+        cm->addAction(tr("&Open"), this, [this, wGuard]() {
+            if (wGuard)
+                activateSubWindow(wGuard.data());
+        });
+        cm->addAction(actionRename);
+        cm->addAction(actionCopyWindow);
+        cm->addSeparator();
+        cm->addAction(IconLoader::duotoneIcon(QStringLiteral("export-image"), 16),
+                      tr("Export Image / PDF..."), this, [this, wGuard]() {
+                          if (wGuard) {
+                              activateSubWindow(wGuard.data());
+                              exportGraph();
+                          }
+                      });
+        cm->addAction(actionCopyGraphOle);
+        cm->addAction(actionCopyPageImage);
+        const QStringList tbls = multilayerDependencies(widget);
+        if (!tbls.isEmpty()) {
+            cm->addSeparator();
+            for (const QString &tName : tbls)
+                depend_menu->addAction(tName, this, SLOT(setActiveWindowFromAction()));
+            depend_menu->setTitle(tr("D&epends on"));
+            cm->addMenu(depend_menu);
+        }
+        cm->addSeparator();
+        cm->addAction(tr("&Properties..."), this, SLOT(windowProperties()));
+        if (!hidden(widget))
+            cm->addAction(actionHideActiveWindow);
+        cm->addAction(actionCloseWindow);
+
+        ModernUiTheme::upgradeMenuIcons(cm);
+        return cm;
+    }
+
     if (widget->inherits("Table"))
         cm->addAction(actionShowExportASCIIDialog);
     else if (widget->inherits("Note"))
@@ -6130,26 +6274,6 @@ QMenu *ApplicationWindow::showWindowMenuImpl(MyWidget *widget)
                 depend_menu->addAction(graphs[i], this, SLOT(setActiveWindowFromAction()));
 
             depend_menu->setTitle(tr("D&epending 3D Graphs"));
-            cm->addMenu(depend_menu);
-        }
-    } else if (widget->inherits("MultiLayer")) {
-        cm->addSeparator();
-        cm->addAction(actionPeakFitDialog);
-        cm->addAction(actionAutoPeakGauss);
-        cm->addAction(actionAutoPeakLorentz);
-        cm->addAction(actionAutoPeakPseudoVoigt);
-        cm->addSeparator();
-        cm->addAction(actionUnzoom);
-        cm->addAction(actionCopyPageImage);
-        cm->addAction(actionCopyGraphOle);
-        QStringList tbls = multilayerDependencies(widget);
-        n = tbls.count();
-        if (n > 0) {
-            cm->addSeparator();
-            for (int i = 0; i < n; i++)
-                depend_menu->addAction(tbls[i], this, SLOT(setActiveWindowFromAction()));
-
-            depend_menu->setTitle(tr("D&epends on"));
             cm->addMenu(depend_menu);
         }
     } else if (widget->inherits("Graph3D")) {

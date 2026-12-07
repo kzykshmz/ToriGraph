@@ -571,21 +571,63 @@ void GraphInspectorDock::refreshObjectTree()
             }
         }
 
-        // Plot Title item (if non-empty) so users can select & edit it directly (A3-5)
+        // Plot Title item (always visible so users can click/double-click to add or edit)
         if (g->plotWidget()) {
             const QString rawPlotTitle = g->plotWidget()->title().text().trimmed();
+            QTreeWidgetItem *ptItem = new QTreeWidgetItem(layerItem);
             if (!rawPlotTitle.isEmpty()) {
                 QString cleanTitle = stripHtmlToCleanUnicode(rawPlotTitle).simplified();
                 if (cleanTitle.size() > 24)
                     cleanTitle = cleanTitle.left(22) + QStringLiteral("...");
-                QTreeWidgetItem *ptItem = new QTreeWidgetItem(layerItem);
                 ptItem->setText(0, tr("Plot Title: %1").arg(cleanTitle));
-                ptItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("text-label"), 14));
-                ptItem->setData(0, RoleSelKind, int(Graph::GraphSelection::PlotTitle));
-                ptItem->setData(0, RolePrimaryId, 0);
-                ptItem->setData(0, RoleLayerIndex, li + 1);
-                if (g == activeG && activeSel.kind == Graph::GraphSelection::PlotTitle)
-                    itemToSelect = ptItem;
+            } else {
+                ptItem->setText(0, tr("Plot Title (click to add)"));
+                ptItem->setForeground(
+                        0, d_object_tree->palette().brush(QPalette::Disabled, QPalette::Text));
+            }
+            ptItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("text-label"), 14));
+            ptItem->setData(0, RoleSelKind, int(Graph::GraphSelection::PlotTitle));
+            ptItem->setData(0, RolePrimaryId, 0);
+            ptItem->setData(0, RoleLayerIndex, li + 1);
+            if (g == activeG && activeSel.kind == Graph::GraphSelection::PlotTitle)
+                itemToSelect = ptItem;
+        }
+
+        // Axes Group (Bottom X, Left Y, Top X, Right Y)
+        if (g->plotWidget()) {
+            QTreeWidgetItem *axesGroup = new QTreeWidgetItem(layerItem);
+            axesGroup->setText(0, tr("Axes"));
+            axesGroup->setData(0, RoleSelKind, int(Graph::GraphSelection::Axis));
+            axesGroup->setData(0, RolePrimaryId, QwtPlot::xBottom);
+            axesGroup->setData(0, RoleLayerIndex, li + 1);
+            axesGroup->setData(0, RoleIsGroupHeader, true);
+            axesGroup->setExpanded(true);
+
+            const struct {
+                int axisId;
+                QString label;
+            } axEntries[4] = {
+                { QwtPlot::xBottom, tr("Bottom X") },
+                { QwtPlot::yLeft, tr("Left Y") },
+                { QwtPlot::xTop, tr("Top X") },
+                { QwtPlot::yRight, tr("Right Y") },
+            };
+            for (const auto &ae : axEntries) {
+                QTreeWidgetItem *axItem = new QTreeWidgetItem(axesGroup);
+                axItem->setText(0, ae.label);
+                axItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("axis-scale"), 14));
+                axItem->setFlags(axItem->flags() | Qt::ItemIsUserCheckable);
+                axItem->setCheckState(
+                        0, g->plotWidget()->axisEnabled(ae.axisId) ? Qt::Checked : Qt::Unchecked);
+                axItem->setData(0, RoleSelKind, int(Graph::GraphSelection::Axis));
+                axItem->setData(0, RolePrimaryId, ae.axisId);
+                axItem->setData(0, RoleLayerIndex, li + 1);
+                if (g == activeG
+                    && (activeSel.kind == Graph::GraphSelection::Axis
+                        || activeSel.kind == Graph::GraphSelection::AxisTitle)
+                    && activeSel.primaryId == ae.axisId) {
+                    itemToSelect = axItem;
+                }
             }
         }
 
@@ -866,8 +908,8 @@ void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
             const int orient = g->referenceLines()[primaryId].orientation;
             d_active_axis = (orient == 1) ? int(QwtPlot::xBottom) : int(QwtPlot::yLeft);
         }
-        switchToInspectorPage(PageTabAxis);
-        syncAxisControls();
+        switchToInspectorPage(PageTabLegend);
+        syncLegendControls();
         break;
     case Graph::GraphSelection::Curve:
     case Graph::GraphSelection::ErrorBars:
@@ -1057,25 +1099,21 @@ void GraphInspectorDock::openDetailsDialogForPage()
             g->setSelectedMarker(sel.primaryId);
             d_app->showTextDialog();
         } else if (g && g->legend()) {
-            for (int k : g->textMarkerKeys()) {
-                if (g->textMarker(k) == g->legend()) {
-                    g->setSelectedMarker(k);
-                    break;
-                }
-            }
-            d_app->showTextDialog();
+            setCollapsedRail(false);
+            show();
+            raise();
+            switchToInspectorPage(PageTabLegend);
+            syncLegendControls();
         } else if (g) {
             const QString before = safeMl->captureUndoSnapshot();
             g->newLegend();
             if (g->legend()) {
                 safeMl->pushUndoSnapshot(tr("Add Legend"), before);
-                for (int k : g->textMarkerKeys()) {
-                    if (g->textMarker(k) == g->legend()) {
-                        g->setSelectedMarker(k);
-                        break;
-                    }
-                }
-                d_app->showTextDialog();
+                setCollapsedRail(false);
+                show();
+                raise();
+                switchToInspectorPage(PageTabLegend);
+                syncLegendControls();
             }
         }
         break;
@@ -1204,6 +1242,17 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
                                     refreshAll();
                                 }
                             }
+                        }
+                    } else if (kind == Graph::GraphSelection::Axis) {
+                        const int ax = qBound(0, primaryId, 3);
+                        if (lg->plotWidget() && lg->plotWidget()->axisEnabled(ax) != nextVis) {
+                            const QString before = safeMl->captureUndoSnapshot();
+                            lg->enableAxis(ax, nextVis);
+                            lg->setAxisBackboneVisible(ax, nextVis);
+                            lg->replot();
+                            emit lg->modifiedGraph();
+                            safeMl->pushUndoSnapshot(tr("Toggle Axis Visibility"), before);
+                            refreshAll();
                         }
                     } else if (kind == Graph::GraphSelection::LegendBox) {
                         const QString before = safeMl->captureUndoSnapshot();
@@ -1554,6 +1603,18 @@ void GraphInspectorDock::onTreeItemChanged(QTreeWidgetItem *item, int column)
                 d_target_ml->pushUndoSnapshot(tr("Toggle Heatmap Visibility"), before);
             }
         }
+    } else if (kind == Graph::GraphSelection::Axis
+               && !item->data(0, RoleIsGroupHeader).toBool()) {
+        const int ax = qBound(0, item->data(0, RolePrimaryId).toInt(), 3);
+        if (g->plotWidget() && g->plotWidget()->axisEnabled(ax) != checked) {
+            const QString before = d_target_ml->captureUndoSnapshot();
+            g->enableAxis(ax, checked);
+            g->setAxisBackboneVisible(ax, checked);
+            g->replot();
+            emit g->modifiedGraph();
+            d_target_ml->pushUndoSnapshot(tr("Toggle Axis Visibility"), before);
+            syncAxisControls();
+        }
     } else if (kind == Graph::GraphSelection::LegendBox) {
         const QString before = d_target_ml->captureUndoSnapshot();
         if (checked && !g->hasLegend())
@@ -1678,8 +1739,10 @@ void GraphInspectorDock::syncInspectorFromSelection(bool allowTabSwitch)
         switch (sel.kind) {
         case Graph::GraphSelection::Axis:
         case Graph::GraphSelection::AxisTitle:
-        case Graph::GraphSelection::ReferenceLine:
             switchToInspectorPage(PageTabAxis);
+            break;
+        case Graph::GraphSelection::ReferenceLine:
+            switchToInspectorPage(PageTabLegend);
             break;
         case Graph::GraphSelection::Curve:
         case Graph::GraphSelection::ErrorBars:

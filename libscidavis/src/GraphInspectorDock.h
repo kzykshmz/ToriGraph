@@ -242,6 +242,10 @@ private:
     void applySeriesColorToCurve(QwtPlotCurve *cv, const QColor &chosen, bool linkSym);
     void applyFontFamilyFromUi(const QString &family);
     void refreshFontFamilyCombo(const QString &current);
+    void populateFontFamilyCombo(QComboBox *combo, const QString &current);
+    void commitCurveLegendLabel(Graph *g, int curveIdx, const QString &newLabel);
+    void applyReferenceLineFromUi(const QString &undoLabel, int mergeId = -1);
+    void updateSlidePtHintLabel(QLabel *lbl, double pt) const;
     QString currentLayerFontFamily(Graph *g) const;
     void syncAxisTitleAutoState(Graph *g, int axis);
     void resetAxisTitleToColumn();
@@ -392,10 +396,15 @@ private:
     QDoubleSpinBox *d_spin_inset_h_mm = nullptr;
 
     QLabel *d_sec_layer_frame_lbl = nullptr;
+    QLabel *d_lbl_overall_font = nullptr;
+    QComboBox *d_combo_overall_font = nullptr;
     QPushButton *d_btn_box_inward = nullptr;
     QPushButton *d_btn_link_right_y = nullptr;
     QToolButton *d_btn_link_top_x = nullptr;
     QPointer<QMenu> d_menu_link_top_x;
+    QPushButton *d_btn_export_image = nullptr;
+    QPushButton *d_btn_copy_pptx = nullptr;
+    QPushButton *d_btn_auto_adjust_margins = nullptr;
     QCheckBox *d_chk_panel_labels = nullptr;
     QComboBox *d_combo_panel_pos = nullptr;
 
@@ -476,11 +485,19 @@ private:
     QLabel *d_lbl_axis_edit_hint = nullptr;
     QLabel *d_lbl_title_pt = nullptr;
     QDoubleSpinBox *d_spin_axis_title_pt = nullptr; // pt, 0.1 steps shown (12.9)
+    QLabel *d_lbl_axis_title_slide_pt = nullptr;
     QLabel *d_lbl_tick_pt = nullptr;
     QDoubleSpinBox *d_spin_axis_tick_pt = nullptr;
+    QLabel *d_lbl_axis_tick_slide_pt = nullptr;
 
     // --- Page 2: Curve / Series / ErrorBar / Heatmap Controls ---
     QLabel *d_lbl_active_curve_name = nullptr;
+    QWidget *d_curve_pt_bar = nullptr;
+    QLabel *d_lbl_curve_pt_info = nullptr;
+    QPushButton *d_btn_curve_pt_table = nullptr;
+    QPushButton *d_btn_curve_pt_mask = nullptr;
+    QLabel *d_lbl_curve_leg_label = nullptr;
+    QLineEdit *d_edit_curve_leg_label = nullptr;
     QCheckBox *d_chk_curve_apply_all = nullptr; //!< edits on this page go to every curve
     QVector<long> d_multi_curve_keys;           //!< curves picked together in the object tree
     QPointer<Graph> d_multi_curve_layer;
@@ -601,6 +618,9 @@ private:
     QPushButton *d_btn_leg_rebuild = nullptr;
 
     QLabel *d_sec_legend_style_lbl = nullptr;
+    QCheckBox *d_chk_leg_visible = nullptr;
+    QLabel *d_lbl_leg_text_color = nullptr;
+    QPushButton *d_btn_leg_text_color = nullptr;
     QLabel *d_lbl_leg_frame = nullptr;
     QComboBox *d_combo_leg_frame = nullptr;
     QLabel *d_lbl_leg_header = nullptr;
@@ -622,6 +642,7 @@ private:
     QSpinBox *d_spin_leg_cols = nullptr;
     QLabel *d_lbl_leg_font_pt = nullptr;
     QDoubleSpinBox *d_spin_leg_font_pt = nullptr;
+    QLabel *d_lbl_leg_slide_pt = nullptr;
 
     // Per-curve legend label editor (primary legend only)
     QWidget *d_leg_entries_wrap = nullptr;
@@ -673,9 +694,27 @@ private:
     QWidget *d_plot_title_sym_bar = nullptr;
     QLabel *d_lbl_plot_title_pt = nullptr;
     QDoubleSpinBox *d_spin_plot_title_pt = nullptr;
+    QLabel *d_lbl_plot_title_slide_pt = nullptr;
     QCheckBox *d_chk_plot_title_bold = nullptr;
     QLabel *d_lbl_plot_title_color = nullptr;
     QPushButton *d_btn_plot_title_color = nullptr;
+
+    // Reference Line editor
+    QWidget *d_ref_editor_wrap = nullptr;
+    QLabel *d_sec_ref_editor_lbl = nullptr;
+    QLabel *d_lbl_ref_orient = nullptr;
+    QComboBox *d_combo_ref_orient = nullptr;
+    QLabel *d_lbl_ref_val = nullptr;
+    QLineEdit *d_edit_ref_val = nullptr;
+    QLabel *d_lbl_ref_label = nullptr;
+    QLineEdit *d_edit_ref_label = nullptr;
+    QLabel *d_lbl_ref_style = nullptr;
+    QComboBox *d_combo_ref_style = nullptr;
+    QLabel *d_lbl_ref_width = nullptr;
+    QDoubleSpinBox *d_spin_ref_width = nullptr;
+    QLabel *d_lbl_ref_color = nullptr;
+    QPushButton *d_btn_ref_color = nullptr;
+    QPushButton *d_btn_ref_delete = nullptr;
 };
 
 #endif // GRAPH_INSPECTOR_DOCK_H

@@ -73,6 +73,11 @@ void registerCurvesDialogTranslations()
     regCtx("Add selected column(s) to graph", "選択した列をグラフに追加");
     regCtx("Remove selected curve(s) from graph (<<)", "選択した曲線をグラフから削除 (<<)");
     regCtx("Remove selected curve(s) from graph", "選択した曲線をグラフから削除");
+    regCtx("Target axis", "追加先軸");
+    regCtx("Left Y Axis", "左 Y 軸");
+    regCtx("Right Y Axis", "右 Y 軸");
+    regCtx("Worksheet:", "ワークシート:");
+    regCtx("All worksheets", "すべてのワークシート");
 }
 
 QString formatAvailableColumnDisplay(Table *t, int colIdx, const QString &rawColName,
@@ -138,6 +143,13 @@ CurvesDialog::CurvesDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent
     boxMatrixStyle->addItem(IconLoader::duotoneIcon("plot-heatmap"), tr("Gray Scale Map"));
     boxMatrixStyle->hide();
     hl->addWidget(boxMatrixStyle);
+    hl->addSpacing(8);
+    hl->addWidget(new QLabel(tr("Target axis")));
+    boxTargetAxis = new QComboBox();
+    boxTargetAxis->setObjectName(QStringLiteral("CurvesDialogTargetAxisCombo"));
+    boxTargetAxis->addItem(tr("Left Y Axis"), int(QwtPlot::yLeft));
+    boxTargetAxis->addItem(tr("Right Y Axis"), int(QwtPlot::yRight));
+    hl->addWidget(boxTargetAxis);
     hl->addStretch();
 
     QGridLayout *gl = new QGridLayout();
@@ -147,6 +159,15 @@ CurvesDialog::CurvesDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent
     QVBoxLayout *availCol = new QVBoxLayout();
     availCol->setContentsMargins(0, 0, 0, 0);
     availCol->setSpacing(4);
+    QHBoxLayout *wsRow = new QHBoxLayout();
+    wsRow->setContentsMargins(0, 0, 0, 0);
+    wsRow->addWidget(new QLabel(tr("Worksheet:")));
+    boxWorksheet = new QComboBox(this);
+    boxWorksheet->setObjectName(QStringLiteral("CurvesDialogWorksheetCombo"));
+    boxWorksheet->addItem(tr("All worksheets"), QString());
+    wsRow->addWidget(boxWorksheet, 1);
+    availCol->addLayout(wsRow);
+
     boxFilter = new QLineEdit(this);
     boxFilter->setObjectName(QStringLiteral("CurvesDialogFilterEdit"));
     boxFilter->setClearButtonEnabled(true);
@@ -221,7 +242,7 @@ CurvesDialog::CurvesDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent
 
     QHBoxLayout *bottomChecks = new QHBoxLayout();
     boxShowAllColumns = new QCheckBox(tr("Show all worksheet columns"));
-    boxShowAllColumns->setChecked(true);
+    boxShowAllColumns->setChecked(false);
     bottomChecks->addWidget(boxShowAllColumns);
     boxShowCurrentFolder = new QCheckBox(tr("Show current &folder only"));
     bottomChecks->addWidget(boxShowCurrentFolder);
@@ -249,6 +270,8 @@ CurvesDialog::CurvesDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent
             [this](QListWidgetItem *) { addCurves(); });
     connect(boxFilter, &QLineEdit::textChanged, this,
             [this](const QString &) { applyAvailableFilter(); });
+    connect(boxWorksheet, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { applyAvailableFilter(); });
 
     QShortcut *shortcut = new QShortcut(QKeySequence(Qt::Key_Delete), this);
     connect(shortcut, SIGNAL(activated()), this, SLOT(removeCurves()));
@@ -313,6 +336,7 @@ void CurvesDialog::applyAvailableFilter()
     if (!available)
         return;
     const QString needle = boxFilter ? boxFilter->text().trimmed() : QString();
+    const QString selectedWs = boxWorksheet ? boxWorksheet->currentData().toString() : QString();
     static const QRegularExpression kWsRx(QStringLiteral("\\s+"));
     const QStringList tokens =
             needle.isEmpty() ? QStringList() : needle.split(kWsRx, Qt::SkipEmptyParts);
@@ -321,7 +345,12 @@ void CurvesDialog::applyAvailableFilter()
         if (!item)
             continue;
         bool visible = true;
-        if (!tokens.isEmpty()) {
+        if (!selectedWs.isEmpty()) {
+            const QString itemWs = item->data(Qt::UserRole + 1).toString();
+            if (itemWs != selectedWs)
+                visible = false;
+        }
+        if (visible && !tokens.isEmpty()) {
             const QString haystack = item->text() + QLatin1Char('\n')
                     + item->data(Qt::UserRole).toString() + QLatin1Char('\n')
                     + item->toolTip();
@@ -489,16 +518,69 @@ void CurvesDialog::addCurves()
     MultiLayer *ml = d_graphGuard->multiLayerParent();
     const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
 
+    ApplicationWindow *app = appWindow();
+    const bool useRightY =
+            (boxTargetAxis && boxTargetAxis->currentData().toInt() == QwtPlot::yRight);
+
     QStringList emptyColumns;
     QStringList missingXColumns;
     QStringList selfXColumns;
     bool addedAny = false;
     QList<QListWidgetItem *> lst = available->selectedItems();
+
+    // If X and Y columns from the same worksheet are selected together, pair the Y
+    // columns against the selected X column instead of failing on the X column itself.
+    QHash<Table *, QString> selectedXByTable;
+    QHash<Table *, int> selectedNonXCountByTable;
+    if (app) {
+        for (QListWidgetItem *item : lst) {
+            if (!item || item->isHidden())
+                continue;
+            const QString userCol = item->data(Qt::UserRole).toString();
+            const QString colFull = userCol.isEmpty() ? item->text() : userCol;
+            Table *t = app->table(colFull);
+            if (!t)
+                continue;
+            const QString prefix = t->name() + QLatin1Char('_');
+            const QString shortCol =
+                    colFull.startsWith(prefix) ? colFull.mid(prefix.length()) : colFull;
+            int ci = t->colIndex(shortCol);
+            if (ci < 0)
+                ci = t->colIndex(colFull);
+            if (ci < 0)
+                continue;
+            if (t->colPlotDesignation(ci) == SciDAVis::X) {
+                if (!selectedXByTable.contains(t))
+                    selectedXByTable.insert(t, t->colName(ci));
+            } else {
+                selectedNonXCountByTable[t] += 1;
+            }
+        }
+    }
+
     for (int i = 0; i < lst.size(); ++i) {
         if (!lst.at(i) || lst.at(i)->isHidden())
             continue;
         const QString userCol = lst.at(i)->data(Qt::UserRole).toString();
         const QString text = userCol.isEmpty() ? lst.at(i)->text() : userCol;
+
+        QString overrideX;
+        if (app) {
+            if (Table *t = app->table(text)) {
+                const QString prefix = t->name() + QLatin1Char('_');
+                const QString shortCol =
+                        text.startsWith(prefix) ? text.mid(prefix.length()) : text;
+                int ci = t->colIndex(shortCol);
+                if (ci < 0)
+                    ci = t->colIndex(text);
+                if (ci >= 0 && t->colPlotDesignation(ci) == SciDAVis::X
+                    && selectedNonXCountByTable.value(t, 0) > 0) {
+                    continue;
+                }
+                overrideX = selectedXByTable.value(t);
+            }
+        }
+
         bool alreadyPlotted = !contents->findItems(text, Qt::MatchExactly).isEmpty();
         if (!alreadyPlotted && boxShowRange && boxShowRange->isChecked()) {
             const QString rangePrefix = text + QStringLiteral("[");
@@ -512,7 +594,7 @@ void CurvesDialog::addCurves()
         if (!alreadyPlotted) {
             bool missingX = false;
             bool selfX = false;
-            if (!addCurve(text, &missingX, &selfX)) {
+            if (!addCurve(text, overrideX, useRightY, &missingX, &selfX)) {
                 if (missingX)
                     missingXColumns << text;
                 else if (selfX)
@@ -523,6 +605,31 @@ void CurvesDialog::addCurves()
                 addedAny = true;
             }
         }
+    }
+    if (addedAny && useRightY && d_graphGuard && d_graphGuard->plotWidget()) {
+        d_graphGuard->enableAxis(QwtPlot::yRight, true);
+        QStringList tickLbls = d_graphGuard->enabledTickLabels();
+        if (tickLbls.size() > QwtPlot::yRight) {
+            tickLbls[QwtPlot::yRight] = QStringLiteral("1");
+            d_graphGuard->setEnabledTickLabels(tickLbls);
+        }
+        d_graphGuard->setAxisTicksLength(QwtPlot::yRight, ScaleDraw::In, ScaleDraw::In,
+                                         d_graphGuard->minorTickLength(),
+                                         d_graphGuard->majorTickLength());
+        int rightCount = 0;
+        int rightIdx = -1;
+        for (int ci = 0; ci < d_graphGuard->curves(); ++ci) {
+            if (d_graphGuard->curveType(ci) == Graph::ErrorBars)
+                continue;
+            if (const QwtPlotCurve *cv = d_graphGuard->curve(ci)) {
+                if (cv->yAxis() == QwtPlot::yRight) {
+                    ++rightCount;
+                    rightIdx = ci;
+                }
+            }
+        }
+        if (rightCount == 1 && rightIdx >= 0)
+            d_graphGuard->syncAxisColorToCurve(QwtPlot::yRight, rightIdx);
     }
     if (d_graphGuard)
         d_graphGuard->updatePlot();
@@ -550,7 +657,8 @@ void CurvesDialog::addCurves()
     showCurveBtn(contents->currentRow());
 }
 
-bool CurvesDialog::addCurve(const QString &name, bool *outMissingX, bool *outSelfX)
+bool CurvesDialog::addCurve(const QString &name, const QString &overrideXColName, bool useRightY,
+                            bool *outMissingX, bool *outSelfX)
 {
     if (outMissingX)
         *outMissingX = false;
@@ -598,19 +706,29 @@ bool CurvesDialog::addCurve(const QString &name, bool *outMissingX, bool *outSel
     if (ycol < 0 || ycol >= t->numCols())
         return false;
 
-    if (t->noXColumn()) {
-        if (outMissingX)
-            *outMissingX = true;
-        return false;
-    }
-    int xcol = t->colX(ycol);
-    if (xcol < 0 || xcol >= t->numCols()) {
-        if (outSelfX)
-            *outSelfX = true;
-        return false;
+    QString xFullCol;
+    if (!overrideXColName.isEmpty()) {
+        xFullCol = overrideXColName;
+    } else {
+        if (t->noXColumn()) {
+            if (outMissingX)
+                *outMissingX = true;
+            return false;
+        }
+        int xcol = t->colX(ycol);
+        if (xcol < 0 || xcol >= t->numCols()) {
+            if (outSelfX)
+                *outSelfX = true;
+            return false;
+        }
+        xFullCol = t->colName(xcol);
     }
 
-    if (d_graphGuard->insertCurve(t, t->colName(xcol), t->colName(ycol), style)) {
+    if (d_graphGuard->insertCurve(t, xFullCol, t->colName(ycol), style)) {
+        if (useRightY) {
+            if (QwtPlotCurve *cv = d_graphGuard->curve(d_graphGuard->curves() - 1))
+                cv->setAxis(cv->xAxis(), QwtPlot::yRight);
+        }
         CurveLayout cl = Graph::initCurveLayout();
         int color, symbol;
         d_graphGuard->guessUniqueCurveLayout(color, symbol);
@@ -843,13 +961,20 @@ void CurvesDialog::showCurrentFolder(bool currentFolder)
     app->d_show_current_folder = currentFolder;
     available->clear();
 
-    const bool showAll = boxShowAllColumns ? boxShowAllColumns->isChecked() : true;
+    const bool showAll = boxShowAllColumns ? boxShowAllColumns->isChecked() : false;
+    QStringList seenTables;
 
-    auto appendFormattedColItem = [this](Table *t, int colIdx, const QString &rawColName) {
+    auto appendFormattedColItem = [this, &seenTables](Table *t, int colIdx,
+                                                       const QString &rawColName) {
         QString tip;
         const QString disp = formatAvailableColumnDisplay(t, colIdx, rawColName, &tip);
         auto *item = new QListWidgetItem(disp, available);
         item->setData(Qt::UserRole, rawColName);
+        if (t) {
+            item->setData(Qt::UserRole + 1, t->name());
+            if (!seenTables.contains(t->name()))
+                seenTables.append(t->name());
+        }
         item->setToolTip(tip);
     };
 
@@ -910,6 +1035,16 @@ void CurvesDialog::showCurrentFolder(bool currentFolder)
             item->setData(Qt::UserRole, matName);
             item->setToolTip(matName);
         }
+    }
+    if (boxWorksheet) {
+        const QString prevWs = boxWorksheet->currentData().toString();
+        QSignalBlocker b(boxWorksheet);
+        boxWorksheet->clear();
+        boxWorksheet->addItem(tr("All worksheets"), QString());
+        for (const QString &wsName : seenTables)
+            boxWorksheet->addItem(wsName, wsName);
+        const int idx = prevWs.isEmpty() ? 0 : boxWorksheet->findData(prevWs);
+        boxWorksheet->setCurrentIndex(idx >= 0 ? idx : 0);
     }
     applyAvailableFilter();
 }

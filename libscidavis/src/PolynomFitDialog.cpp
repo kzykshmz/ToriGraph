@@ -74,7 +74,7 @@ PolynomFitDialog::PolynomFitDialog(QWidget *parent, Qt::WindowFlags fl) : QDialo
     gl1->addWidget(btnColor, 4, 1);
 
     boxShowFormula = new QCheckBox(tr("Show Formula on Graph?"));
-    boxShowFormula->setChecked(false);
+    boxShowFormula->setChecked(true);
     gl1->addWidget(boxShowFormula, 5, 1);
     gl1->setRowStretch(6, 1);
 

@@ -188,6 +188,7 @@ QString selectGraphFirstMessage()
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTemporaryFile>
 #include <QTimer>
@@ -3210,7 +3211,26 @@ OleCopyResult copyGraphForPowerPoint(ApplicationWindow *app, MultiLayer *ml, Gra
         }
     }
 
-    OleRenderedGraph rg = SciDAVisEmf::renderMultiLayer(ml, singleLayer, false);
+    OleRenderedGraph rg;
+    {
+        // Default opaque white page becomes transparent during PowerPoint preview rendering
+        // so slide backgrounds show through, while MultiLayer's live property stays Qt::white.
+        QColor savedBg;
+        bool temporarilyTransparent = false;
+        const QColor bg = ml->pageBackgroundColor();
+        if (bg.isValid() && bg.alpha() == 255 && bg.red() == 255 && bg.green() == 255
+            && bg.blue() == 255) {
+            savedBg = bg;
+            QSignalBlocker sb(ml);
+            ml->setPageBackgroundColor(QColor(255, 255, 255, 0));
+            temporarilyTransparent = true;
+        }
+        rg = SciDAVisEmf::renderMultiLayer(ml, singleLayer, false);
+        if (temporarilyTransparent) {
+            QSignalBlocker sb(ml);
+            ml->setPageBackgroundColor(savedBg);
+        }
+    }
     payload.emfBytes = rg.emfBytes;
     payload.dibBytes = rg.dibBytes;
     payload.extentHm = rg.extentHm;

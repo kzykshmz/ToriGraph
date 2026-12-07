@@ -169,6 +169,12 @@ void registerLayerDialogTranslations()
     reg("Grid input error", "グリッド入力エラー");
     reg("Arrange the layers automatically (grid and canvas size are chosen for you).",
         "レイヤーを自動配置します (グリッドとキャンバスサイズは自動で決まります)。");
+    reg("Multi-Panel Labels && Shared Axes", "パネルラベルと共通軸");
+    reg("Add panel labels (a), (b), ...", "パネルラベル (a), (b) を付ける");
+    reg("Outside Top-Left", "枠外の左上");
+    reg("Inside Top-Left", "枠内の左上");
+    reg("Hide inner shared axis titles && tick labels",
+        "隣接パネル間の内側共通軸タイトル・目盛りラベルを隠す");
 }
 
 } // namespace
@@ -375,6 +381,41 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
     gl6->addLayout(vbox1, 1, 0);
     gl6->addWidget(gb4, 1, 1);
 
+    QGroupBox *gbPanelOpts = new QGroupBox(tr("Multi-Panel Labels && Shared Axes"));
+    QGridLayout *glPanel = new QGridLayout(gbPanelOpts);
+    panelLabelsBox = new QCheckBox(tr("Add panel labels (a), (b), ..."));
+    panelLabelsBox->setObjectName(QStringLiteral("layerPanelLabelsCheck"));
+    panelLabelsBox->setChecked(false);
+    panelLabelPosBox = new QComboBox();
+    panelLabelPosBox->setObjectName(QStringLiteral("layerPanelLabelPosCombo"));
+    panelLabelPosBox->addItem(tr("Outside Top-Left"), int(MultiLayer::PanelOutsideTopLeft));
+    panelLabelPosBox->addItem(tr("Inside Top-Left"), int(MultiLayer::PanelInsideTopLeft));
+    panelLabelPosBox->setEnabled(false);
+    panelLabelFormatBox = new QComboBox();
+    panelLabelFormatBox->setObjectName(QStringLiteral("layerPanelLabelFormatCombo"));
+    panelLabelFormatBox->addItem(QStringLiteral("(a), (b), (c)"), QStringLiteral("(%a)"));
+    panelLabelFormatBox->addItem(QStringLiteral("(A), (B), (C)"), QStringLiteral("(%A)"));
+    panelLabelFormatBox->addItem(QStringLiteral("a), b), c)"), QStringLiteral("%a)"));
+    panelLabelFormatBox->addItem(QStringLiteral("a., b., c."), QStringLiteral("%a."));
+    panelLabelFormatBox->setEnabled(false);
+    connect(panelLabelsBox, &QCheckBox::toggled, panelLabelPosBox, &QWidget::setEnabled);
+    connect(panelLabelsBox, &QCheckBox::toggled, panelLabelFormatBox, &QWidget::setEnabled);
+
+    QHBoxLayout *panelLabelRow = new QHBoxLayout();
+    panelLabelRow->setContentsMargins(0, 0, 0, 0);
+    panelLabelRow->addWidget(panelLabelsBox);
+    panelLabelRow->addWidget(panelLabelPosBox);
+    panelLabelRow->addWidget(panelLabelFormatBox);
+    panelLabelRow->addStretch(1);
+    glPanel->addLayout(panelLabelRow, 0, 0);
+
+    hideInnerAxesBox =
+            new QCheckBox(tr("Hide inner shared axis titles && tick labels"));
+    hideInnerAxesBox->setObjectName(QStringLiteral("layerHideInnerAxesCheck"));
+    hideInnerAxesBox->setChecked(false);
+    glPanel->addWidget(hideInnerAxesBox, 1, 0);
+    gl6->addWidget(gbPanelOpts, 2, 0, 1, 2);
+
     GroupLinkAxes = new QGroupBox(tr("Overlay (Twin Axes) / Axis Link / Layer Geometry"));
     QGridLayout *glLink = new QGridLayout(GroupLinkAxes);
     glLink->addWidget(new QLabel(tr("Layer")), 0, 0);
@@ -460,8 +501,8 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
     overlayHint->setWordWrap(true);
     glLink->addWidget(overlayHint, 4, 0, 1, 4);
 
-    gl6->addWidget(GroupLinkAxes, 2, 0, 1, 2);
-    gl6->setRowStretch(3, 1);
+    gl6->addWidget(GroupLinkAxes, 3, 0, 1, 2);
+    gl6->setRowStretch(4, 1);
 
     QVBoxLayout *vbox2 = new QVBoxLayout(this);
     vbox2->addLayout(gl6);
@@ -582,6 +623,24 @@ void LayerDialog::setMultiLayer(MultiLayer *g)
     aspectPresetBox->blockSignals(false);
     aspectPresetBox->setEnabled(g->keepAspectRatio());
     customAspectBox->setEnabled(g->keepAspectRatio());
+    if (panelLabelsBox) {
+        QSignalBlocker sbLbl(panelLabelsBox);
+        panelLabelsBox->setChecked(g->hasPanelLabels());
+        if (panelLabelPosBox) {
+            panelLabelPosBox->setEnabled(g->hasPanelLabels());
+            const int posIdx = panelLabelPosBox->findData(int(g->panelLabelPlacement()));
+            if (posIdx >= 0)
+                panelLabelPosBox->setCurrentIndex(posIdx);
+        }
+        if (panelLabelFormatBox) {
+            panelLabelFormatBox->setEnabled(g->hasPanelLabels());
+            const int fmtIdx = panelLabelFormatBox->findData(g->panelLabelPattern());
+            if (fmtIdx >= 0)
+                panelLabelFormatBox->setCurrentIndex(fmtIdx);
+        }
+    }
+    if (hideInnerAxesBox)
+        hideInnerAxesBox->setChecked(false);
     refreshLayerSelectors();
 }
 
@@ -895,6 +954,52 @@ void LayerDialog::update()
         }
 
         multi_layer->arrangeLayers(fitBox->isChecked(), GroupCanvasSize->isChecked());
+
+        if (hideInnerAxesBox && hideInnerAxesBox->isChecked()) {
+            const int effCols = qMax(1, multi_layer->getCols());
+            QList<Graph *> primaryPanels;
+            for (Graph *lg : multi_layer->layersList()) {
+                if (lg && !lg->linkedParentLayer() && !multi_layer->isInsetLayer(lg))
+                    primaryPanels.append(lg);
+            }
+            for (int idx = 0; idx < primaryPanels.size(); ++idx) {
+                Graph *lg = primaryPanels[idx];
+                const int c = idx % effCols;
+                if (c > 0 && !lg->hasColorScaleOnAxis(QwtPlot::yLeft)) {
+                    QStringList tl = lg->enabledTickLabels();
+                    if (tl.size() == 4) {
+                        tl[QwtPlot::yLeft] = QStringLiteral("0");
+                        lg->setEnabledTickLabels(tl);
+                    }
+                    lg->setAxisTitleAuto(QwtPlot::yLeft, false);
+                    lg->setAxisTitle(QwtPlot::yLeft, QString());
+                }
+                if ((idx + effCols) < primaryPanels.size()) {
+                    QStringList tl = lg->enabledTickLabels();
+                    if (tl.size() == 4) {
+                        tl[QwtPlot::xBottom] = QStringLiteral("0");
+                        lg->setEnabledTickLabels(tl);
+                    }
+                    lg->setAxisTitleAuto(QwtPlot::xBottom, false);
+                    lg->setAxisTitle(QwtPlot::xBottom, QString());
+                }
+                lg->replot();
+            }
+            multi_layer->arrangeLayers(fitBox->isChecked(), GroupCanvasSize->isChecked());
+        }
+
+        if (panelLabelsBox && (panelLabelsBox->isChecked() || multi_layer->hasPanelLabels())) {
+            const auto placement =
+                    (panelLabelPosBox && panelLabelPosBox->currentData().toInt()
+                             == int(MultiLayer::PanelInsideTopLeft))
+                    ? MultiLayer::PanelInsideTopLeft
+                    : MultiLayer::PanelOutsideTopLeft;
+            const QString pattern = panelLabelFormatBox
+                    ? panelLabelFormatBox->currentData().toString()
+                    : QStringLiteral("(%a)");
+            multi_layer->setPanelLabels(panelLabelsBox->isChecked(), placement, pattern,
+                                        multi_layer->panelLabelFontPt(), true);
+        }
     }
     const QSizeF grownFrom = multi_layer->takeLayoutPageGrowth();
 

@@ -173,7 +173,7 @@
 &Copy	コピー(&C)
 &Copy Graph	グラフをコピー(&C)
 &Copy Page	ページをコピー(&C)
-&Copy Page as Image (High-DPI PNG)	ページを高解像度画像としてコピー (300 DPI PNG)(&C)
+&Copy Page as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)(&C)
 &Copy Selection	コピー(&C)
 &Copy status bar text	ステータスバーのテキストをコピー(&C)
 &Correlation Matrix Heatmap...	相関行列ヒートマップ(&C)...
@@ -1520,8 +1520,8 @@ Copy High-DPI Image	画像コピー
 Copy High-Resolution Bitmap of Graph Page to Clipboard	グラフページの高解像度ビットマップ画像をクリップボードへコピー
 Copy OLE	OLEコピー
 Copy Page	ページをコピー
-Cop&y Page as Image (High-DPI PNG)	ページを高解像度画像としてコピー (300 DPI PNG)(&Y)
-Copy Page as Image (High-DPI PNG)	ページを高解像度画像としてコピー (300 DPI PNG)
+Cop&y Page as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)(&Y)
+Copy Page as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)
 Copy Readout to Clipboard	読み取り値をクリップボードにコピー
 Copy Selection	コピー
 Copy Summary to Clipboard	サマリーをクリップボードにコピー
@@ -2051,8 +2051,8 @@ Export DPI:	出力解像度 (DPI):
 Export Error	エクスポートエラー
 Export Graph	グラフをエクスポート
 Export Graph to PNG / TIFF / SVG / EMF	グラフを PNG / TIFF / SVG / EMF にエクスポート
-Export Image / PDF	画像 / PDF エクスポート
-Export Image / PDF...	画像 / PDF エクスポート...
+Export Image / PDF	画像 / PDF として書き出し
+Export Image / PDF...	画像 / PDF として書き出し...
 Export PDF	PDFエクスポート
 Export Page	ページをエクスポート
 Export Points to Table	データ点をワークシートへ出力
@@ -5867,7 +5867,7 @@ Weibull, Kaplan-Meier, ROC, PCA, Correlation & Clustering	ワイブル・Kaplan-
 York, Global, Piecewise, Robust, Logistic, 3D Surface & Model Compare	York・グローバル・区分線形・ロバスト・ロジスティック・3D曲面・モデル比較
 Lock Aspect	縦横比を固定
 Show or Hide Inspector & Results Log Panels	インスペクタ・結果ログパネルの表示/非表示
-Show or Hide Explorer, Inspector & Results Log Panels	エクスプローラー・インスペクタ・結果ログパネルの表示/非表示
+Show or Hide Explorer, Inspector & Results Log Panels	エクスプローラ・インスペクタ・結果ログパネルの表示/非表示
 Vertical Cursor, Quick Peaks, Delta Cursor, 2D Profile, Differentiate & Clear	垂直カーソル・クイックピーク・差分カーソル・2D断面・微分・クリア
 Toggle Lock Aspect Ratio	縦横比の固定を切り替え
 Added linked top/right axis layer to %1.	%1 に連動上X・右Y軸レイヤーを追加しました。
@@ -5927,7 +5927,7 @@ Curve Math & Tools	曲線演算・ツール
 Curve Math, Fill Between Curves, Graph Digitizer, Tauc Bandgap & EIS	曲線演算・曲線間塗りつぶし・デジタイザ・Taucバンドギャップ・EIS解析
 Multivariate	多変量解析
 PCA Biplot, Correlation Matrix, Clustering, Kaplan-Meier & ROC Curve	主成分分析 (PCA)・相関行列・クラスタリング・Kaplan-Meier生存曲線・ROC曲線
-New Workbook	新しいブック
+New Workbook	新しいワークブック
 Create a New Multi-Sheet Workbook	複数シートを持つ新しいワークブックを作成
 Create Multi-Sheet Workbook, Matrix, Add Column, or Merge Graphs	新しいワークブック・行列の作成・列の追加・グラフ結合
 Import Excel Workbook (.xlsx)...	Excel ブック (.xlsx) をインポート...
@@ -6072,12 +6072,12 @@ Excel & CSV / Data	Excel・CSV・データ
 The file <b>%1</b> cannot be opened as a project or worksheet.<br>Supported formats: ToriGraph projects (.sciprj, .sciprj.gz), Excel workbooks (.xlsx, .xlsm), and text data (.csv, .tsv, .txt, .dat).	ファイル <b>%1</b> はプロジェクトまたはワークシートとして開けません。<br>対応形式: ToriGraph プロジェクト (.sciprj, .sciprj.gz)、Excel ブック (.xlsx, .xlsm)、テキストデータ (.csv, .tsv, .txt, .dat)。
 Unsupported image or vector format: <b>%1</b>	未対応の画像・ベクター形式です: <b>%1</b>
 Copied annotation (paste in ToriGraph duplicates the annotation; paste in PowerPoint inserts the whole graph).	注釈をコピーしました (ToriGraph 内の貼り付けでは注釈を複製し、PowerPoint への貼り付けではグラフ全体を挿入します)。
-Close Workbook	ブックを閉じる
-Workbook "%1" has %2 sheets (active sheet: "%3").\nWhat would you like to do?	ブック "%1" には %2 枚のシートがあります (表示中のシート: "%3")。\nどの操作を行いますか?
-Hide Workbook	ブックを非表示にする
+Close Workbook	ワークブックを閉じる
+Workbook "%1" has %2 sheets (active sheet: "%3").\nWhat would you like to do?	ワークブック "%1" には %2 枚のシートがあります (表示中のシート: "%3")。\nどの操作を行いますか?
+Hide Workbook	ワークブックを非表示にする
 Delete This Sheet Only	このシートだけ削除
-Delete Entire Workbook	ブック全体を削除
-Delete Workbook %1	ブック %1 を削除
+Delete Entire Workbook	ワークブック全体を削除
+Delete Workbook %1	ワークブック %1 を削除
 York, Global, Piecewise, Robust, 3D Surface & Model Compare	York・グローバル・区分線形・ロバスト・3D曲面・モデル比較
 Welch PSD & FSD Deconvolution	Welch PSD・FSDデコンボリューション
 Curve Math, Fill Between Curves & Graph Digitizer	曲線演算・曲線間塗りつぶし・デジタイザ
@@ -6437,16 +6437,16 @@ Font Size	フォントサイズ
 &Import Settings...	設定を読み込む(&I)...
 &Lab Slide (18 pt @ 140%, 83.3 mm)	研究室スライド (18 pt @ 140%, 83.3 mm)(&L)
 &Lognormal Probability Plot...	対数正規確率プロット(&L)...
-&Make Workbook from This Worksheet	このワークシートからブックを作る(&M)
+&Make Workbook from This Worksheet	このワークシートからワークブックを作る(&M)
 &More Gadgets	その他のガジェット(&M)
-&Move Sheet Out of Workbook	シートをブックから出す(&M)
+&Move Sheet Out of Workbook	シートをワークブックから出す(&M)
 &Polar Plot...	極座標プロット(&P)...
 &Pole Figure (XRD)...	極点図(XRD)(&P)...
 &Rename Sheet...	シート名の変更(&R)...
 Reset Settin&gs...	設定を初期化(&G)...
 &Templates (.qpt)	テンプレート (.qpt)(&T)
-&Ungroup Workbook (Separate Worksheets)	ブックを解く (別々のワークシートにする)(&U)
-&Workbook	ブック(&W)
+&Ungroup Workbook (Separate Worksheets)	ワークブックを解く (別々のワークシートにする)(&U)
+&Workbook	ワークブック(&W)
 (None)	(なし)
 (area %1)	(面積 %1)
 (height %1)	(ピーク高さ %1)
@@ -6476,7 +6476,7 @@ A ZIP entry needs a name.	ZIP の項目に名前がありません。
 A linked Right-Y overlay layer already owns the right Y axis. Add or edit curves on that layer instead.	リンク済みの右Y軸オーバーレイレイヤーが右Y軸を使用しています。そのレイヤー上で曲線を編集してください。
 A picture of the graph (EMF vector and %1 dpi PNG) was placed on the clipboard instead. It can be pasted, but not edited again from PowerPoint.	代わりにグラフの画像(EMF ベクターと %1 dpi の PNG)をクリップボードに載せました。貼り付けはできますが、PowerPoint から再編集はできません。
 A picture of the graph (bitmap only) was placed on the clipboard instead. It can be pasted, but not edited again from PowerPoint.	代わりにグラフの画像 (ビットマップのみ) をクリップボードに載せました。貼り付けはできますが、PowerPoint から再編集はできません。
-A workbook named %1 already exists.	ブック %1 はすでにあります。
+A workbook named %1 already exists.	ワークブック %1 はすでにあります。
 The name %1 is already used by another window.	%1 という名前はほかのウィンドウがすでに使っています。
 ASTM E1820 elastic-plastic fracture toughness J-R curve with experimental J-Δa data, power-law fit, construction blunting line (J = 2σY·Δa), and 0.2 mm offset line yielding JQ.	ASTM E1820 準拠の弾塑性破壊靭性 J-R 抵抗曲線。実験点・べき乗則フィット・鈍化線 (J = 2σY·Δa)・0.2 mm オフセット鈍化線を同一グラフに描画し、交点 JQ を視覚化。
 Add &Existing Worksheet	既存のワークシートを加える(&E)
@@ -6489,7 +6489,7 @@ Add X=0 Line	X=0 の線を追加
 Add Y=0 Line	Y=0 の線を追加
 Add a New Plot Layer to the Active Graph	アクティブなグラフに新しいプロットレイヤーを追加
 Add a UTF-8 &BOM (Excel then shows Japanese text correctly)	UTF-8 の BOM を付ける(Excel で日本語が化けない)(&B)
-Add a sheet to this workbook	このブックにシートを追加
+Add a sheet to this workbook	このワークブックにシートを追加
 Add error bars from a column or a percentage	列または割合からエラーバーを付ける
 Add or rebuild the legend	凡例を追加・作り直す
 Add text, legend, error bars or a 2-panel / 4-panel layout	テキスト・凡例・エラーバーの追加、上下 2 段・4 分割の配置
@@ -6501,7 +6501,7 @@ After Kα2 stripping the pattern is pure %1 Kα1, so d-spacings use λ(Kα1) = %
 Al-Zn-Mg Alloy Tensile Comparison by Temper (T4 / T6 / T73)	Al-Zn-Mg 合金の時効処理別 引張応力-ひずみ曲線比較 (T4 / T6 / T73)
 All Categories	すべてのカテゴリ
 All files (*)	すべてのファイル (*)
-All sheets of a workbook must be in the same folder.	ブックのシートはすべて同じフォルダーに置く必要があります。
+All sheets of a workbook must be in the same folder.	ワークブックのシートはすべて同じフォルダーに置く必要があります。
 All values are identical, so no line can be fitted.	すべての値が等しいため、直線を当てはめられません。
 Alpha (tilt) column:	α(傾き)の列:
 Alpha = 90° at the centre (Rigaku style)	α = 90° を中心とする(リガク方式)
@@ -6580,7 +6580,7 @@ Choose a recent model	最近使ったモデルから選ぶ
 Choose the layer on which this layer is overlaid as twin axes. "None" keeps it as an independent layer in its own grid cell.	このレイヤーをツイン軸として重ねる先のレイヤーを選びます。「なし」の場合は独立したグリッドセルのレイヤーのままです。
 Circular reference between worksheets: the values did not settle and may be out of date.	ワークシート間の循環参照: 値が定まらず、古い値の可能性があります。
 Circular reference: the formula depends on its own result. The values were not updated.	循環参照: 数式が自分自身の結果を参照しています。値は更新していません。
-Click 'Line+Sym' on the Worksheet bar, or pick a graph type from the 'Plot' tab	ワークシート上部の「線+シンボル」、または上部の「作図」タブからグラフ種類を選択
+Click 'Line+Sym' on the Worksheet bar, or pick a graph type from the 'Plot' tab	ワークシート上部の「線+シンボル」、または上部の「プロット」タブからグラフ種類を選択
 Click (or press Esc) to return to the pointer	クリック(または Esc)でポインタに戻ります
 Click a Matrix or Worksheet first to create a Heatmap, Contour, or 3D Surface.	ヒートマップ・等高線・3D曲面を作成するには、先に行列またはワークシートを選択してください。
 Click a worksheet first to add a column.	列を追加するには、先にワークシートを選択してください。
@@ -6630,7 +6630,7 @@ Could not open file for writing: %1	書き込み用にファイルを開けま�
 Could not open the file: %1\n%2	ファイルを開けませんでした: %1\n%2
 Could not open vector output file for writing: %1	ベクター出力ファイルを開けませんでした: %1
 Could not serialize the embedded project data.	埋め込みプロジェクトのデータを書き出せませんでした。
-Create Multi-Sheet Workbook, Matrix, Add Column, or Apply Template	複数シートブック、行列、列の追加、またはテンプレート適用
+Create Multi-Sheet Workbook, Matrix, Add Column, or Apply Template	複数シートワークブック、行列、列の追加、またはテンプレート適用
 Create a recovery copy every	回復用コピーを自動作成する間隔
 Create or select a graph window first to copy for PowerPoint.	PowerPoint 用にコピーするには、先にグラフを作成または選択してください。
 Cumulative (%)	累積 (%)
@@ -6845,7 +6845,7 @@ Legend Frame:	凡例枠:
 Legend Properties...	凡例のプロパティ...
 Legend Size (pt):	凡例フォントサイズ (pt):
 Line %1: %2	行 %1: %2
-Line + symbol graph of all Y columns (use the Plot tab for other styles)	すべての Y 列を折れ線+シンボルで描きます (ほかの形は「作図」タブから)
+Line + symbol graph of all Y columns (use the Plot tab for other styles)	すべての Y 列を折れ線+シンボルで描きます (ほかの形は「プロット」タブから)
 Line Box	実線枠
 Line Profile	ラインプロファイル
 Line Width: %1 pt — click to choose a preset	線幅: %1 pt (クリックでプリセットを選択)
@@ -6887,7 +6887,7 @@ Models you fitted recently (up to 8)	最近フィットに使ったモデル (�
 More / &Legacy Presets	その他 / 旧プリセット(&L)
 More / Legacy Presets	その他 / 旧プリセット
 More Layers	レイヤー操作
-Move &into Workbook	ブックに入れる(&I)
+Move &into Workbook	ワークブックに入れる(&I)
 Move Inset Layer	インセットレイヤーを移動
 Move Sheet &Left	シートを左へ移動(&L)
 Move Sheet Ri&ght	シートを右へ移動(&G)
@@ -6896,9 +6896,9 @@ Multi-curve tensile comparison of solution-treated/naturally aged (T4), peak-age
 Multi-panel page size:	複数パネルのページ寸法:
 Multi-window sample project generating 5 core metal mechanics datasets (T4/T6/T73 tensile + 0.2% yield & Considère analysis, S-N fatigue, da/dN-ΔK crack growth, Hall-Petch, and Charpy DBTT).	金属の力学特性を体系的に学べる複合サンプルプロジェクト。時効別引張比較(＋0.2%耐力・加工硬化解析)・疲労S-N曲線・疲労き裂進展 da/dN-ΔK・Hall-Petch・シャルピーDBTT の一式を一括生成します。
 Nanoindentation Load-Depth Curves (Oliver-Pharr: Pure Al vs. AA7075-T6)	ナノインデンテーション荷重-押込み深さ曲線 (Oliver-Pharr: 純 Al vs. AA7075-T6)
-New &Workbook	新しいブック(&W)
+New &Workbook	新しいワークブック(&W)
 New Custom Preset	カスタムプリセット
-New workbook: several worksheets as sheet tabs of one window	新しいブック: 1 つのウィンドウに複数のワークシートをシートのタブとしてまとめます
+New workbook: several worksheets as sheet tabs of one window	新しいワークブック: 1 つのウィンドウに複数のワークシートをシートのタブとしてまとめます
 No (resolution-limited)	除外 (分解能限界)
 No (unindexed)	除外 (未指数付け)
 No adjacent Y-error column found. Open Add Error Bars... to choose an error column or percentage.	隣接する Y エラー列が見つかりません。「エラーバーの追加...」から列または割合を指定してください。
@@ -6974,7 +6974,7 @@ Peak-Fit Result Tables:	ピーク分離の結果表:
 Peaks, ROI Statistics, Integration, Quick Fit & 2D Profile	ピーク解析、ROI統計、積分、クイックフィット、2Dプロファイル
 Pearson's r (x, y)	ピアソンの r (x, y)
 Please enter a sheet name (letters, digits, _ or -).	シート名を入力してください (文字・数字・_・-)。
-Please enter a workbook name (letters, digits, _ or -).	ブック名を入力してください (文字・数字・_・-)。
+Please enter a workbook name (letters, digits, _ or -).	ワークブック名を入力してください (文字・数字・_・-)。
 Please verify that you have the right to write to this location!	この場所に書き込む権限があるか確認してください。
 Plot Polar Graph from Worksheet Columns (Angle, Radius)	ワークシートの角度・半径列から極座標グラフを作成
 Plot Stacked Vertical Bar Chart	積み上げ縦棒グラフを作成
@@ -7006,7 +7006,7 @@ Project Pack: Metal Mechanical Properties Evaluation Suite (5 Datasets + Analyse
 Projected pole figure of %1 (%2)	%1 の極点図の投影 (%2)
 Projection:	投影:
 Properties of the Selection...	選択した要素のプロパティ...
-Put the sheets of a file into one workbook (sheet tabs)	1 つのファイルのシートを 1 つのブックにまとめる (シートのタブ)
+Put the sheets of a file into one workbook (sheet tabs)	1 つのファイルのシートを 1 つのワークブックにまとめる (シートのタブ)
 Quick &Linear Fit (No Dialog)	クイック線形フィット (ダイアログなし)(&L)
 Quick Linear Fit (No Dialog)	クイック線形フィット (ダイアログなし)
 RD / TD (Rolled sheet)	RD / TD (圧延材)
@@ -7024,9 +7024,9 @@ Rebuilding the legend will overwrite your custom legend labels and header. Conti
 Recently used:	最近使ったモデル:
 Reload data from the original CSV / Excel source file	元の CSV / Excel ファイルからデータを再読み込みします
 Remove Data Points	データ点の削除
-Rena&me Workbook...	ブック名の変更(&M)...
+Rena&me Workbook...	ワークブック名の変更(&M)...
 Rename Sheet	シート名の変更
-Rename Workbook	ブック名の変更
+Rename Workbook	ワークブック名の変更
 Repair PowerPoint Link	PowerPoint 連携を修復
 Repair PowerPoint Link (OLE Registration)	PowerPoint 連携を修復(OLE 登録)
 Repair PowerPoint Link (OLE Registration)...	PowerPoint 連携を修復(OLE 登録)...
@@ -7085,7 +7085,7 @@ Shade the area between Y - error and Y + error from error columns	誤差列か�
 Shadow Box	影付き枠
 Shared preset folder (read-only):	共有プリセットフォルダ (読み取り専用):
 Sheet "%1" is a chart or macro sheet and contains no worksheet table data.	シート「%1」はグラフシートまたはマクロシートのため、表データがありません。
-Sheet "%1" was not found in the workbook.\nSheets: %2	シート「%1」がブックにありません。\nシート: %2
+Sheet "%1" was not found in the workbook.\nSheets: %2	シート「%1」がワークブックにありません。\nシート: %2
 Sheet '%1' was not found in '%2'.	シート '%1' が '%2' 内に見つかりませんでした。
 Sheet index out of range.	シートの番号が範囲外です。
 Sheet name (letters, digits, _ or -).\nGraphs and column formulas that name this sheet (%1) follow the new name.	シート名 (文字・数字・_・-)。\nこのシート (%1) を使うグラフと列の数式は新しい名前に追従します。
@@ -7192,18 +7192,18 @@ The temperature or rate column was not found in the worksheet.	ワークシー�
 The update package (v%1) has been downloaded and its SHA-256 checksum verified.\n\nToriGraph will now ask you to save unsaved changes and close. The update is applied only after ToriGraph has closed; ToriGraph then restarts automatically.\n\nInstall update and restart now?	更新パッケージ (v%1) をダウンロードし、SHA-256 チェックサムを検証しました。\n\nこのあと未保存の変更を保存するか確認してから ToriGraph を閉じます。更新は ToriGraph が閉じてから適用され、その後自動で再起動します。\n\n今すぐ更新をインストールして再起動しますか？
 The update package (v%1) has been downloaded, but it could NOT be verified because this release does not publish a SHA-256 checksum.\n\nInstall it anyway? ToriGraph will ask you to save unsaved changes, close, and then apply the update.	更新パッケージ (v%1) をダウンロードしましたが、このリリースには SHA-256 チェックサムが公開されていないため、内容を検証できません。\n\nそれでもインストールしますか？未保存の変更を保存するか確認してから ToriGraph を閉じ、更新を適用します。
 The update was not installed because administrator permission was not given (or Windows PowerShell could not be started).\n\nToriGraph was not changed. Restart ToriGraph now?	管理者の許可が得られなかった (または Windows PowerShell を起動できなかった) ため、更新はインストールしていません。\n\nToriGraph は変更されていません。ToriGraph を再起動しますか？
-The workbook contains no data (all sheets are empty): %1	ブックにデータがありません (すべてのシートが空です): %1
+The workbook contains no data (all sheets are empty): %1	ワークブックにデータがありません (すべてのシートが空です): %1
 The worksheet "%1" is empty, so no graph was created.	ワークシート「%1」が空のため、グラフは作りませんでした。
-The worksheet %1 already belongs to the workbook %2.	ワークシート %1 はすでにブック %2 に入っています。
+The worksheet %1 already belongs to the workbook %2.	ワークシート %1 はすでにワークブック %2 に入っています。
 The worksheet could not be created.	ワークシートを作成できませんでした。
-The worksheet is not in a workbook.	このワークシートはブックに入っていません。
-There is no workbook named %1.	ブック %1 はありません。
+The worksheet is not in a workbook.	このワークシートはワークブックに入っていません。
+There is no workbook named %1.	ワークブック %1 はありません。
 These columns could not be imported from %1: %2	%1 から次の列を読み込めませんでした: %2
 These files could not be read as data, graph or project files.\nText tables (CSV, TXT, DAT), Rigaku .ras, images and project files can be dropped. For other formats, save the data as CSV first.	次のファイルはデータ・図・プロジェクトとして読み込めませんでした。\nドロップできるのは、文字の表(CSV・TXT・DAT)、Rigaku の .ras、画像、プロジェクトファイルです。それ以外の形式は、先に CSV で保存してください。
 This is an OpenDocument spreadsheet (.ods), which cannot be read directly.\nSave it as an Excel Workbook (.xlsx) or as CSV and import that file.	これは OpenDocument 形式の表 (.ods) のため、直接は読み込めません。\n「Excel ブック (.xlsx)」または CSV として保存し直し、そのファイルを読み込んでください。
 This is an old Excel 97-2003 workbook (.xls), which cannot be read directly.\nIn Excel, save it as an Excel Workbook (.xlsx) or as CSV and import that file.	これは古い Excel 97-2003 形式のブック (.xls) のため、直接は読み込めません。\nExcel で「Excel ブック (.xlsx)」または CSV として保存し直し、そのファイルを読み込んでください。
 This preset comes from the shared folder and is read-only. Duplicate it to make a personal copy.	このプリセットは共有フォルダのもので読み取り専用です。複製すると自分用のコピーを作れます。
-This workbook contains only chart or macro sheets and no worksheet table data: %1	このブックにはグラフシートまたはマクロシートしかなく、表データがありません: %1
+This workbook contains only chart or macro sheets and no worksheet table data: %1	このワークブックにはグラフシートまたはマクロシートしかなく、表データがありません: %1
 This workbook is protected with a password (encrypted), so it cannot be read.\nIn Excel, open it, remove the password (File > Info > Protect Workbook > Encrypt with Password, clear the box), save it and import it again.	このブックはパスワードで保護(暗号化)されているため読み込めません。\nExcel で開き、[ファイル] > [情報] > [ブックの保護] > [パスワードを使用して暗号化] でパスワードを消して保存してから、もう一度読み込んでください。
 Three-stage creep strain vs. time curves (primary, steady-state secondary, tertiary to rupture) of 9Cr-1Mo heat-resistant steel at 600 °C under 120, 140, and 160 MPa.	9Cr-1Mo 耐熱鋼の 600 °C における 120 / 140 / 160 MPa の3応力水準クリープ曲線。遷移クリープ(第1期)・定常クリープ(第2期)・加速クリープ(第3期)および破断寿命の応力依存性を再現。
 Tick Label Size (pt):	目盛り数字サイズ (pt):
@@ -7267,9 +7267,9 @@ Williamson-Hall: no physical solution. The slope ε = %1 is negative, so the mic
 Williamson-Hall: the resolved peaks have almost the same 4 sinθ, so the slope (microstrain) and the intercept (crystallite size) cannot be separated (N/A). Use peaks spread over a wider 2θ range.	Williamson-Hall: 分離できたピークの 4 sinθ がほぼ同じため、傾き (微視ひずみ) と切片 (結晶子サイズ) を分けて求められません (N/A)。2θ の広い範囲にわたるピークを使ってください。
 Work-Hardening (Kocks-Mecking)...	加工硬化率・Considère解析...
 Work-Hardening Analysis Notes	加工硬化解析の注記
-Workbook %1	ブック %1
-Workbook %1, worksheet %2 (graphs and formulas refer to this name)	ブック %1 のワークシート %2 (グラフと列の数式はこの名前で参照します)
-Workbook name (letters, digits, _ or -).\nThe sheets keep their names, so graphs and formulas are not affected.	ブック名 (文字・数字・_・-)。\nシートの名前は変わらないので、グラフと列の数式には影響しません。
+Workbook %1	ワークブック %1
+Workbook %1, worksheet %2 (graphs and formulas refer to this name)	ワークブック %1 のワークシート %2 (グラフと列の数式はこの名前で参照します)
+Workbook name (letters, digits, _ or -).\nThe sheets keep their names, so graphs and formulas are not affected.	ワークブック名 (文字・数字・_・-)。\nシートの名前は変わらないので、グラフと列の数式には影響しません。
 Worksheet "%1" exceeds the maximum import size (20,000,000 cells).	ワークシート「%1」のセル数が上限(20,000,000セル)を超えているため読み込めません。
 Worksheet &Analysis	表の解析(&A)
 Worksheet Tools (Find/Replace, Fill Down, Re-import)	ワークシートツール (検索/置換・下方向へコピー・元ファイルから再読込)
@@ -7874,13 +7874,13 @@ Replay Recording	記録を再生
 Stop the recording before replaying one.	記録を止めてから再生してください。
 The replay stopped after %1 of %2 events.\n%3	再生は %2 件中 %1 件で止まりました。\n%3
 Replayed %1 events.	%1 件の操作を再生しました。
-Format Painter	書式のコピー/貼り付け
+Format Painter	書式ブラシ
 Format Pa&inter	書式のコピー/貼り付け(&I)
-Format Painter: copy the format of the selected curve, graph or text, then click the target to paste it (double-click: paste several times, Esc: stop)	書式のコピー/貼り付け: 選んだ曲線・グラフ・文字の書式を取り、次にクリックしたものへ写します (ダブルクリックで続けて写す、Esc で終了)
-Format Painter stays on: click each target, press Esc to finish.	書式のコピー/貼り付けを続けます。写す先を順にクリックし、Esc で終えます。
+Format Painter: copy the format of the selected curve, graph or text, then click the target to paste it (double-click: paste several times, Esc: stop)	書式ブラシ: 選んだ曲線・グラフ・文字の書式を取り、次にクリックしたものへ写します (ダブルクリックで続けて写す、Esc で終了)
+Format Painter stays on: click each target, press Esc to finish.	書式ブラシを続けます。写す先を順にクリックし、Esc で終えます。
 Select a curve, a graph or a text first to copy its format.	先に書式を取る曲線・グラフ・文字を選んでください。
 Click the target to paste the format (Esc to cancel).	書式を写す先をクリックしてください (Esc で取り消し)。
-Format Painter cancelled.	書式のコピー/貼り付けを取り消しました。
+Format Painter cancelled.	書式ブラシを取り消しました。
 Pasted the format.	書式を写しました。
 Click a curve to paste the format (Esc to cancel).	書式を写す曲線をクリックしてください (Esc で取り消し)。
 Click a legend, text, title or tick numbers to paste the format (Esc to cancel).	書式を写す凡例・注記・タイトル・目盛り数字をクリックしてください (Esc で取り消し)。
@@ -7984,3 +7984,76 @@ Summary of the usage record kept on this PC (off by default)	この PC に保存
 Open or create a graph to see the tips.	ヒントを表示するにはグラフを開くか作成してください。
 Shortcuts and Usage Records	ショートカットと利用状況の記録
 Off by default. Records which commands and dialogs you use, with the time, to show frequent and unused commands. Values, file names and typed text are not recorded, and nothing is sent over the network.	既定ではオフです。使ったコマンドとダイアログを時刻とともに記録し、よく使うコマンドと使っていないコマンドを示します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。
+ISIJ 85mm	ISIJ 85mm	ModernRibbonBar
+More	その他	ModernRibbonBar
+Add or reconstruct legend on the active graph (Ctrl+L)	アクティブなグラフに凡例を追加または再作成 (Ctrl+L)
+Add or remove curves on the active graph (Ctrl+Shift+D)	アクティブなグラフの曲線を追加または削除 (Ctrl+Shift+D)
+Add text label annotation on the active graph (Ctrl+Shift+T)	アクティブなグラフにテキスト注釈を追加 (Ctrl+Shift+T)
+Apply &Style Preset to Selected Graphs...	選択グラフにスタイルプリセットを適用(&S)...
+Apply ISIJ International 85 mm single-column style preset (600 DPI)	ISIJ International 85 mm 単欄スタイルプリセットを適用 (600 DPI)
+Apply Lab Slide (83.3 mm, 12.9 pt -> 18 pt at 140% PowerPoint paste) preset	研究室スライド (83.3 mm、12.9 pt -> PowerPoint 140% 貼付で 18 pt) プリセットを適用
+Arrow	矢印
+Assign Curve to Right Y Axis	曲線を右 Y 軸に割り当て
+Assign to Right &Y Axis	右 Y 軸に割り当て(&Y)
+Auto Margins	余白を自動調整
+Auto-Adjust Margins & Layout	余白・レイアウトを自動調整
+Automatically adjust plot margins to prevent label clipping	ラベルが切れないようプロット余白を自動調整
+Clear Role	役割を解除
+Clear plot designation from selected column(s)	選択した列の役割を解除
+Clipboard is empty or incompatible with the active window	クリップボードが空か、現在のウィンドウには貼り付けできません
+Cop&y as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)(&Y)
+Copy a graph format first (Copy Format, Ctrl+Shift+C)	先にグラフの書式をコピーしてください (書式をコピー, Ctrl+Shift+C)
+Copy active graph page to clipboard as a high-resolution PNG image	アクティブなグラフページを高解像度 PNG 画像としてクリップボードにコピーします
+Copy as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)
+Copy for &PowerPoint (Editable)	PowerPoint 用にコピー (編集可)(&P)
+Copy for PowerPoint (Editable)	PowerPoint 用にコピー (編集可)
+Ctrl+Shift+O	Ctrl+Shift+O
+Curve format copied — click a target curve to paste (Esc to cancel).	曲線の書式をコピーしました — 貼り付け先の曲線をクリックしてください (Esc で取り消し)。
+Data & Origin Files (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;CSV / ASCII Data (*.csv *.tsv *.tab *.txt *.dat *.asc);;Excel Workbooks (*.xlsx *.xlsm);;Origin Projects (*.opju *.opj);;All Files (*)	データ・Origin ファイル (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;CSV / ASCII データ (*.csv *.tsv *.tab *.txt *.dat *.asc);;Excel ワークブック (*.xlsx *.xlsm);;Origin プロジェクト (*.opju *.opj);;すべてのファイル (*)
+Draw Line, Add Image, Error Bars & Reference Lines	直線・画像・エラーバー・基準線を追加
+Fit within a draggable ROI range box on the graph	グラフ上のドラッグ可能な範囲枠内をフィット
+Format Painter stays on (Curve): click each target curve, press Esc to finish.	書式ブラシを続けます (曲線): 写す先の曲線を順にクリックし、Esc で終えます。
+Format Painter stays on (Graph): click each target graph, press Esc to finish.	書式ブラシを続けます (グラフ全体): 写す先のグラフを順にクリックし、Esc で終えます。
+Format Painter stays on (Text): click each target text, axis, or legend, press Esc to finish.	書式ブラシを続けます (文字): 写す先の文字・軸・凡例を順にクリックし、Esc で終えます。
+Graph format copied — click a target graph to paste (Esc to cancel).	グラフ全体の書式をコピーしました — 貼り付け先のグラフをクリックしてください (Esc で取り消し)。
+Import CSV, Excel (.xlsx), or Origin (.opju) file	CSV、Excel (.xlsx)、または Origin (.opju) ファイルを読み込み
+Import Data File (CSV / Excel / OPJU)...	データファイルをインポート (CSV / Excel / OPJU)...
+Keyboard Shortcuts...	キーボードショートカット...
+Legend &Frame (Boxed / Borderless)	凡例枠 (囲み枠 / 枠なし)(&F)
+Mask This Data Point (Row %1)	このデータ点をマスク (行 %1)
+Minimize or Expand Ribbon (Ctrl+F1)	リボンを最小化 / 展開 (Ctrl+F1)
+More Add	その他追加
+More Presets	その他プリセット
+No curve with a restricted data range	範囲が制限された曲線がありません
+No masked data points on the active graph	アクティブなグラフにマスクされたデータ点はありません
+No stack offsets to reset on the active graph	アクティブなグラフにリセットする積み上げオフセットはありません
+Nothing to redo in the active window	現在のウィンドウにやり直す操作はありません
+Nothing to undo in the active window	現在のウィンドウに元に戻す操作はありません
+Open Project (.tgprj / .opju / .opj) or Data File (.xlsx / .csv / .txt)	プロジェクト (.tgprj / .opju / .opj) またはデータファイル (.xlsx / .csv / .txt) を開く
+Open Worksheet Row %1 (X=%2, Y=%3)	ワークシートの行 %1 を開く (X=%2, Y=%3)
+Quick Range Fit	クイック範囲フィット
+Requires a graph with multiple layers	複数のレイヤーを持つグラフが必要です
+Return Curve to Left Y Axis	曲線を左 Y 軸に戻す
+Return to &Left Y Axis	左 Y 軸に戻す(&L)
+Select Range	範囲選択
+Select a curve data range with the mouse (Ctrl+Alt+S)	マウスで曲線のデータ範囲を選択 (Ctrl+Alt+S)
+Select a data range on the curve before fitting (Ctrl+Alt+S)	フィット前に曲線上のデータ範囲を選択 (Ctrl+Alt+S)
+Select worksheet columns to plot, or use "Add/Remove Curve (Ctrl+Shift+D)" to add data to this graph.	列を選んで作図するか、「曲線の追加/削除 (Ctrl+Shift+D)」でこのグラフにデータを追加してください。
+Send Selected Graphs to &PowerPoint...	選択グラフを PowerPoint へ送る(&P)...
+Set Z	Z 列に設定
+Set selected column(s) as X error bars (xErr)	選択した列を X エラーバー (xErr) に設定
+Set selected column(s) as Z axis data	選択した列を Z 軸データに設定
+Set selected column(s) to Z, ±X Error, or clear role	選択した列に Z、±X 誤差を設定、または役割を解除
+Set ±X Error	±X 誤差に設定
+Slide 18pt	スライド 18pt
+Text format copied — click a target text, axis, or legend to paste (Esc to cancel).	文字の書式をコピーしました — 貼り付け先の文字・軸・凡例をクリックしてください (Esc で取り消し)。
+These files could not be read as data, graph or project files.\nText tables (CSV, TSV, TXT, DAT), Excel workbooks (.xlsx, .xlsm), Rigaku .ras, images and project files can be dropped. For other formats, save the data as CSV or .xlsx first.	これらのファイルはデータ・グラフ・プロジェクトファイルとして読み込めませんでした。\nテキスト表 (CSV, TSV, TXT, DAT)、Excel ワークブック (.xlsx, .xlsm)、Rigaku .ras、画像、プロジェクトファイルをドロップできます。その他の形式は、先に CSV または .xlsx として保存してください。
+Toggle Explorer Panel (Ctrl+E)	エクスプローラ パネルの表示切替 (Ctrl+E)
+Toggle Results Log Panel	結果ログ パネルの表示切替
+Toggle X Axis Log10 Scale	X 軸 対数 (Log10) 切替
+Toggle X or Y axis between Linear and Log10 scale	X 軸または Y 軸の線形 / 常用対数 (Log10) スケールを切り替え
+Toggle Y Axis Log10 Scale	Y 軸 対数 (Log10) 切替
+Unmask This Data Point (Row %1)	このデータ点のマスクを解除 (行 %1)
+View and customize ToriGraph keyboard shortcuts	ToriGraph のキーボードショートカットを表示・変更
+X Axis (Log10)	X 軸 (Log10)
+Y Axis (Log10)	Y 軸 (Log10)

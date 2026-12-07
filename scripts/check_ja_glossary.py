@@ -192,6 +192,15 @@ RULES: List[Rule] = [
          "バンド構造 (Band Structure) → バンド構造", runtime_safe=True),
     Rule("lock-aspect-ratio", r"縦横比を固定\s*\(Lock Aspect Ratio\)", "縦横比を固定",
          "縦横比を固定 (Lock Aspect Ratio) → 縦横比を固定", runtime_safe=True),
+    Rule("explorer", "エクスプローラー", "エクスプローラ",
+         "エクスプローラー → エクスプローラ", runtime_safe=False),
+    Rule("format-painter", "書式のコピー/貼り付け", "書式ブラシ",
+         "Format Painter → 書式ブラシ", en_only=r"Format Painter", runtime_safe=False),
+    Rule("plot-tab-hint", "「作図」タブ", "「プロット」タブ",
+         "「作図」タブ → 「プロット」タブ", runtime_safe=False),
+    Rule("workbook", r"(?<!ワーク)ブック", "ワークブック",
+         "Workbook → ワークブック", en_only=r"\bWorkbook\b", en_except=r"Excel",
+         runtime_safe=False),
 ]
 
 

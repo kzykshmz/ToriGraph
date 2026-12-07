@@ -187,11 +187,11 @@ void PlotWizard::accept()
 void PlotWizard::changeColumnsList(const QString &table)
 {
     QStringList newList;
-
+    const QString prefix = table + QLatin1Char('_');
     for (int i = 0; i < columns.count(); i++) {
-        QString s = columns[i];
-        if (s.contains(table))
-            newList << s.remove(table + "_");
+        const QString &s = columns[i];
+        if (s.startsWith(prefix))
+            newList << s.mid(prefix.length());
     }
     setColumnsListBoxContents(newList);
 }
@@ -233,7 +233,7 @@ void PlotWizard::addZCol()
     QString text = plotAssociations->currentItem()->text();
     if (text.contains("(xErr)") || text.contains("(yErr)"))
         QMessageBox::warning(this, tr("Error"),
-                             tr("This kind of curve is not handled by SciDAVis!"));
+                             tr("This kind of curve is not handled by ToriGraph!"));
     else if (!text.contains("(X)"))
         QMessageBox::warning(this, tr("Error"), tr("You must define a X column first!"));
     else if (text.contains("(Z)"))
@@ -252,7 +252,7 @@ void PlotWizard::addXErrCol()
     QString text = plotAssociations->currentItem()->text();
     if (text.contains("(Z)"))
         QMessageBox::warning(this, tr("Error"),
-                             tr("This kind of curve is not handled by SciDAVis!"));
+                             tr("This kind of curve is not handled by ToriGraph!"));
     else if (!text.contains("(X)"))
         QMessageBox::warning(this, tr("Error"), tr("You must define a X column first!"));
     else if (!text.contains("(Y)"))
@@ -274,7 +274,7 @@ void PlotWizard::addYErrCol()
     QString text = plotAssociations->currentItem()->text();
     if (text.contains("(Z)"))
         QMessageBox::warning(this, tr("Error"),
-                             tr("This kind of curve is not handled by SciDAVis!"));
+                             tr("This kind of curve is not handled by ToriGraph!"));
     else if (!text.contains("(X)"))
         QMessageBox::warning(this, tr("Error"), tr("You must define a X column first!"));
     else if (!text.contains("(Y)"))

@@ -48,6 +48,10 @@
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
+#include <QFileInfo>
+#include <QMimeData>
+#include <QSet>
+#include <QUrl>
 #include <QFontComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -1051,7 +1055,10 @@ void MultiLayer::setActiveGraph(Graph *g)
 
 void MultiLayer::contextMenuEvent(QContextMenuEvent *e)
 {
-    emit showWindowContextMenu();
+    if (layers() > 0)
+        emit showGraphContextMenu();
+    else
+        emit showWindowContextMenu();
     e->accept();
 }
 
@@ -2860,10 +2867,36 @@ Graph *MultiLayer::resolveColumnDropTarget(const QPoint &canvasPt, const QPoint 
     return targetGr;
 }
 
+namespace {
+QList<QUrl> supportedDroppedDataUrls(const QMimeData *mime)
+{
+    QList<QUrl> out;
+    if (!mime || !mime->hasUrls())
+        return out;
+    for (const QUrl &url : mime->urls()) {
+        const QString path = url.toLocalFile();
+        if (path.isEmpty())
+            continue;
+        const QFileInfo fi(path);
+        if (!fi.exists() || !fi.isFile())
+            continue;
+        const QString ext = fi.suffix().toLower();
+        if (ext == QLatin1String("csv") || ext == QLatin1String("tsv")
+            || ext == QLatin1String("tab") || ext == QLatin1String("txt")
+            || ext == QLatin1String("dat") || ext == QLatin1String("xlsx")
+            || ext == QLatin1String("xlsm")) {
+            out.append(url);
+        }
+    }
+    return out;
+}
+} // namespace
+
 void MultiLayer::dragEnterEvent(QDragEnterEvent *e)
 {
     if (e && e->mimeData()
-        && e->mimeData()->hasFormat(QLatin1String(MultiLayer::kColumnMimeType))) {
+        && (e->mimeData()->hasFormat(QLatin1String(MultiLayer::kColumnMimeType))
+            || !supportedDroppedDataUrls(e->mimeData()).isEmpty())) {
         e->acceptProposedAction();
         return;
     }
@@ -2872,8 +2905,11 @@ void MultiLayer::dragEnterEvent(QDragEnterEvent *e)
 
 void MultiLayer::dragMoveEvent(QDragMoveEvent *e)
 {
-    if (!e || !e->mimeData()
-        || !e->mimeData()->hasFormat(QLatin1String(MultiLayer::kColumnMimeType))) {
+    const bool isColMime =
+            e && e->mimeData() && e->mimeData()->hasFormat(QLatin1String(MultiLayer::kColumnMimeType));
+    const bool isDataUrl =
+            e && e->mimeData() && !isColMime && !supportedDroppedDataUrls(e->mimeData()).isEmpty();
+    if (!isColMime && !isDataUrl) {
         MyWidget::dragMoveEvent(e);
         return;
     }
@@ -2888,10 +2924,12 @@ void MultiLayer::dragMoveEvent(QDragMoveEvent *e)
         d_drop_zone_overlay->setGeometry(canvas->geometry());
         d_drop_zone_overlay->setProperty("rightYZone", rightYZone);
         d_drop_zone_overlay->setProperty("targetRect", zoneRect);
-        d_drop_zone_overlay->setProperty(
-                "bannerText",
-                rightYZone ? tr("Drop to add curve(s) on Right Y")
-                           : tr("Drop to add curve(s) on Left Y"));
+        const QString banner = isDataUrl
+                ? (rightYZone ? tr("Drop file to add curve(s) on Right Y")
+                              : tr("Drop file to add curve(s) on Left Y"))
+                : (rightYZone ? tr("Drop to add curve(s) on Right Y")
+                              : tr("Drop to add curve(s) on Left Y"));
+        d_drop_zone_overlay->setProperty("bannerText", banner);
         if (!d_drop_zone_overlay->isVisible())
             d_drop_zone_overlay->show();
         d_drop_zone_overlay->raise();
@@ -2913,8 +2951,15 @@ void MultiLayer::dropEvent(QDropEvent *e)
     if (d_drop_zone_overlay)
         d_drop_zone_overlay->hide();
 
-    if (!e || !e->mimeData()
-        || !e->mimeData()->hasFormat(QLatin1String(MultiLayer::kColumnMimeType))) {
+    if (!e || !e->mimeData()) {
+        MyWidget::dropEvent(e);
+        return;
+    }
+
+    const bool isColMime =
+            e->mimeData()->hasFormat(QLatin1String(MultiLayer::kColumnMimeType));
+    const QList<QUrl> dataUrls = isColMime ? QList<QUrl>() : supportedDroppedDataUrls(e->mimeData());
+    if (!isColMime && dataUrls.isEmpty()) {
         MyWidget::dropEvent(e);
         return;
     }
@@ -2922,13 +2967,76 @@ void MultiLayer::dropEvent(QDropEvent *e)
     const QPoint canvasPt = canvas ? canvas->mapFrom(this, e->pos()) : e->pos();
     bool rightYZone = false;
     Graph *targetGr = resolveColumnDropTarget(canvasPt, e->pos(), rightYZone);
+    if (!targetGr)
+        targetGr = activeGraph() ? activeGraph() : layer(1);
 
     const int targetAxisId = rightYZone ? QwtPlot::yRight : QwtPlot::yLeft;
     const bool replaceExisting = (e->keyboardModifiers() & Qt::AltModifier);
-    if (ApplicationWindow *app = findMultiLayerApp(this)) {
+    ApplicationWindow *app = findMultiLayerApp(this);
+    if (!app)
+        return;
+
+    if (isColMime) {
         if (app->handleColumnMimeDrop(e->mimeData(), this, targetGr, targetAxisId, replaceExisting)) {
             refreshLayerButtonBadges();
             e->acceptProposedAction();
         }
+        return;
+    }
+
+    QSet<Table *> beforeTables;
+    for (MyWidget *mw : app->windowsList()) {
+        if (Table *t = qobject_cast<Table *>(mw))
+            beforeTables.insert(t);
+    }
+
+    QMimeData urlMime;
+    urlMime.setUrls(dataUrls);
+    QDropEvent importEvt(QPointF(0.0, 0.0), Qt::CopyAction, &urlMime, e->mouseButtons(),
+                         e->keyboardModifiers());
+    QApplication::sendEvent(app, &importEvt);
+
+    QList<Table *> newTables;
+    for (MyWidget *mw : app->windowsList()) {
+        if (Table *t = qobject_cast<Table *>(mw)) {
+            if (!beforeTables.contains(t))
+                newTables.append(t);
+        }
+    }
+
+    bool plottedAny = false;
+    QPointer<MultiLayer> self(this);
+    for (Table *t : newTables) {
+        if (!t || t->numCols() <= 0 || t->numRows() <= 0)
+            continue;
+        QJsonArray colArr;
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (t->colPlotDesignation(c) != SciDAVis::X)
+                colArr.append(c);
+        }
+        if (colArr.isEmpty()) {
+            if (t->numCols() == 1) {
+                colArr.append(0);
+            } else {
+                for (int c = 1; c < t->numCols(); ++c)
+                    colArr.append(c);
+            }
+        }
+        QJsonObject payload;
+        payload[QStringLiteral("table")] = t->name();
+        payload[QStringLiteral("columns")] = colArr;
+        QMimeData colMime;
+        colMime.setData(QLatin1String(MultiLayer::kColumnMimeType),
+                        QJsonDocument(payload).toJson(QJsonDocument::Compact));
+        if (app->handleColumnMimeDrop(&colMime, this, targetGr, targetAxisId,
+                                      replaceExisting && !plottedAny)) {
+            plottedAny = true;
+        }
+    }
+
+    if (self && plottedAny) {
+        app->activateSubWindow(this);
+        refreshLayerButtonBadges();
+        e->acceptProposedAction();
     }
 }

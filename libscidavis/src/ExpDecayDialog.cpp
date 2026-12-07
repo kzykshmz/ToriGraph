@@ -32,6 +32,7 @@
 #include "ApplicationWindow.h"
 #include "Fit.h"
 #include "ExponentialFit.h"
+#include "Legend.h"
 
 #include <QMessageBox>
 #include <QLayout>
@@ -46,7 +47,7 @@ ExpDecayDialog::ExpDecayDialog(int type, QWidget *parent, Qt::WindowFlags fl) : 
 {
     slopes = type;
 
-    setWindowTitle(tr("Verify initial guesses"));
+    setWindowTitle(tr("Exponential Fit"));
 
     QGroupBox *gb1 = new QGroupBox();
     QGridLayout *gl1 = new QGridLayout();
@@ -234,6 +235,33 @@ void ExpDecayDialog::fit()
         fitter->generateFunction(app->generateUniformFitPoints, app->fitPoints);
         fitter->fit();
 
+        if (app->pasteFitResultsToPlot && graph && !fitter->results().empty()
+            && fitter->chiSquare() >= 0.0) {
+            QPoint prevOrigin;
+            bool hadPrev = false;
+            const quintptr ownerTag = reinterpret_cast<quintptr>(this);
+            for (int key : graph->textMarkerKeys()) {
+                Legend *mrk = graph->textMarker(key);
+                if (mrk && mrk->property("_tg_exp_fit_box_owner").toULongLong() == ownerTag) {
+                    prevOrigin = mrk->origin();
+                    hadPrev = true;
+                    graph->removeMarker(key);
+                    break;
+                }
+            }
+            fitter->insertFitSummaryBoxOnGraph();
+            const QVector<int> keysAfter = graph->textMarkerKeys();
+            if (!keysAfter.isEmpty()) {
+                if (Legend *mrk = graph->textMarker(keysAfter.last())) {
+                    mrk->setProperty("_tg_exp_fit_box_owner", static_cast<qulonglong>(ownerTag));
+                    if (hadPrev) {
+                        mrk->setOrigin(prevOrigin);
+                        graph->replot();
+                    }
+                }
+            }
+        }
+
         auto &results = fitter->results();
         boxFirst->setText(QString::number(results[1], 'g', precision));
         if (slopes < 2) {
@@ -253,11 +281,8 @@ void ExpDecayDialog::fit()
 void ExpDecayDialog::closeEvent(QCloseEvent *e)
 {
     if (fitter) {
-        ApplicationWindow *app = (ApplicationWindow *)this->parent();
-        if (app && app->pasteFitResultsToPlot)
-            fitter->showLegend();
-
         delete fitter;
+        fitter = nullptr;
     }
 
     e->accept();

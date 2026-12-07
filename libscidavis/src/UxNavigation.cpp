@@ -63,6 +63,9 @@
 #include <QLabel>
 #include <QMdiArea>
 #include <QMdiSubWindow>
+#include <QTabWidget>
+#include <qwt_scale_div.h>
+#include <qwt_scale_engine.h>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPointer>
@@ -1826,6 +1829,61 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
                                  gd->setCurrentQwtAxis(qwtAxis);
                              });
                          });
+            cm.addAction(IconLoader::duotoneIcon(QStringLiteral("axis-scale"), 16),
+                         tr("Axis Break..."), this, [this, qwtAxis]() {
+                             openAxesDialogConfigured([qwtAxis](AxesDialog *gd) {
+                                 if (QTabWidget *tw = gd->findChild<QTabWidget *>()) {
+                                     for (int ti = 0; ti < tw->count(); ++ti) {
+                                         if (tw->tabText(ti).contains(QLatin1String("Break"),
+                                                                      Qt::CaseInsensitive)
+                                             || ti == tw->count() - 1) {
+                                             tw->setCurrentIndex(ti);
+                                             if (tw->tabText(ti).contains(QLatin1String("Break"),
+                                                                          Qt::CaseInsensitive))
+                                                 break;
+                                         }
+                                     }
+                                 }
+                                 gd->setCurrentQwtAxis(qwtAxis);
+                             });
+                         });
+            {
+                QAction *actLog = cm.addAction(tr("Log10 Scale"));
+                actLog->setCheckable(true);
+                const Graph::AxisBreakSpec curBrk = ag->axisBreak(qwtAxis);
+                const QwtScaleEngine *curEng =
+                        ag->plotWidget() ? ag->plotWidget()->axisScaleEngine(qwtAxis) : nullptr;
+                const bool currentlyLog = curBrk.enabled
+                        ? (curBrk.log10Before && curBrk.log10After)
+                        : Plot::isLog10ScaleEngine(curEng);
+                actLog->setChecked(currentlyLog);
+                connect(actLog, &QAction::toggled, this, [safeG, safeMl, qwtAxis](bool on) {
+                    if (!safeG || !safeMl || !safeG->plotWidget())
+                        return;
+                    Plot *p = safeG->plotWidget();
+                    const QString before = safeMl->captureUndoSnapshot();
+                    const QwtScaleEngine *eng = p->axisScaleEngine(qwtAxis);
+                    const bool inverted = eng && eng->testAttribute(QwtScaleEngine::Inverted);
+                    const QwtScaleDiv *div = p->axisScaleDiv(qwtAxis);
+                    double lo = div ? qMin(div->lowerBound(), div->upperBound()) : 0.1;
+                    double hi = div ? qMax(div->lowerBound(), div->upperBound()) : 100.0;
+                    const int newType = on ? 1 : 0;
+                    if (on) {
+                        if (hi <= 0.0) {
+                            lo = 0.1;
+                            hi = 100.0;
+                        } else if (lo <= 0.0) {
+                            lo = qMax(1e-6, hi * 1e-4);
+                        }
+                    }
+                    const int keepMajor = qMax(2, p->axisMaxMajor(qwtAxis));
+                    const int keepMinor = on ? 8 : qMax(0, p->axisMaxMinor(qwtAxis));
+                    safeG->setScale(qwtAxis, lo, hi, 0.0, keepMajor, keepMinor, newType, inverted);
+                    safeG->notifyChanges();
+                    safeMl->pushUndoSnapshot(
+                            ApplicationWindow::tr("Toggle Axis Scale Type"), before);
+                });
+            }
             cm.addAction(IconLoader::duotoneIcon(QStringLiteral("zoom-auto"), 16),
                          tr("Rescale This Axis"), this, [safeG, safeMl, qwtAxis]() {
                              if (!safeG || !safeMl)
@@ -1905,6 +1963,8 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
 
         // 2. Clean, focused canvas actions (B4-5: no bloated 9 nested analysis submenus).
         cm.addAction(actionUnzoom);
+        cm.addAction(actionShowCurvesDialog);
+        cm.addAction(actionAddErrorBars);
         cm.addAction(actionAddText);
         cm.addAction(actionNewLegend);
         cm.addAction(IconLoader::duotoneIcon(QStringLiteral("mean-line"), 16),
@@ -1912,6 +1972,10 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
                          if (safeG)
                              GraphInspectorDock::addReferenceLineInteractive(safeG.data(), 0);
                      });
+        if (btnArrow)
+            cm.addAction(btnArrow);
+        if (btnLine)
+            cm.addAction(btnLine);
         if (ag->visibleCurves() != ag->curves())
             cm.addAction(actionShowAllCurves);
         cm.addSeparator();
@@ -1959,14 +2023,23 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
                                SLOT(showStylePresetManagerDialog()));
         cm.addSeparator();
 
-        // 4. PowerPoint copy & format copy/paste.
+        // 4. PowerPoint copy, image copy & format copy/paste.
         cm.addAction(actionCopyGraphOle);
+        if (QAction *actPpt = findChild<QAction *>(QStringLiteral("actionSendToPowerPoint")))
+            cm.addAction(actPpt);
+        cm.addAction(IconLoader::duotoneIcon(QStringLiteral("copy"), 16),
+                     tr("Copy as Image (High-Res PNG)"), this, [safeMl]() {
+                         if (safeMl)
+                             safeMl->copyPageAsImage(0);
+                     });
         cm.addAction(actionCopyGraphFormat);
         cm.addAction(actionPasteGraphFormat);
         cm.addSeparator();
 
-        // 5. Axis properties & export.
+        // 5. Axis properties & layer arrangement.
         cm.addAction(actionShowAxisDialog);
+        if (actionShowLayerDialog)
+            cm.addAction(actionShowLayerDialog);
     }
 
     if (copiedLayer) {

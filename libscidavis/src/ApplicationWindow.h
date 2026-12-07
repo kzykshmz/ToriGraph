@@ -658,6 +658,8 @@ public slots:
 
     //! Creates a new empty multilayer plot
     MultiLayer *newGraph(const QString &caption = tr("Graph"));
+    //! Plots the active/split worksheet as Line+Symbol when plottable, or opens an empty graph with hint
+    void newGraphOrQuickPlot();
 
     //! \name Reading from a Project File
     //@{
