@@ -7985,3 +7985,6 @@ Open or create a graph to see the tips.	ヒントを表示するにはグラフ�
 Shortcuts and Usage Records	ショートカットと利用状況の記録
 Off by default. Records which commands and dialogs you use, with the time, to show frequent and unused commands. Values, file names and typed text are not recorded, and nothing is sent over the network.	既定ではオフです。使ったコマンドとダイアログを時刻とともに記録し、よく使うコマンドと使っていないコマンドを示します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。
 Line width (pt)	線幅 (pt)	PenWidget
+Frame set %1 mm, drawn %2 mm	描画枠 指定 %1 mm → 実際 %2 mm	MultiLayer
+Unit of the page size. For a page in mm, cm or inches, px only shows the size in pixels (96 per inch); the page keeps its unit.	ページの大きさの単位。mm・cm・inch のページで px を選んでも、ピクセル (1 inch = 96) で表示するだけで、ページの単位は変わらない。	GraphInspectorDock
+The legend is outside the frame, so the page width was set to %1 mm instead of %2 mm.	凡例を枠の外に置いたため、ページ幅を %2 mm でなく %1 mm にしました。	MultiLayer

@@ -39,6 +39,7 @@ set( HEADERS
   "src/MultiLayer_Internal.h"
   "src/LayoutLint.h"
   "src/LayerDialog.h"
+  "src/PxMmSpinBox.h"
   "src/IntDialog.h"
   "src/Bar.h"
   "src/Cone3D.h"

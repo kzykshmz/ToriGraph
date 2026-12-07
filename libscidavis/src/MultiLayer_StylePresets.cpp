@@ -331,6 +331,12 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             if (gk && !d_inset_specs.contains(const_cast<Graph *>(gk)) && !gk->linkedParentLayer()
                 && gk->isLegendVisible() && gk->plotWidget()
                 && gk->plotWidget()->property("_outsideRightMargin").toInt() > 0) {
+                // 監査 20: a preset named for its width says when the page is wider than that.
+                d_last_preset_warnings
+                        << tr("The legend is outside the frame, so the page width was set to "
+                              "%1 mm instead of %2 mm.")
+                                   .arg(115)
+                                   .arg(pageW, 0, 'g', 4);
                 pageW = 115.0;
                 break;
             }

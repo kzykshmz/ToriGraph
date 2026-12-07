@@ -106,6 +106,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 133, "runSuite133GuiRecordReplay", &runSuite133GuiRecordReplay },
     { 134, "runSuite134FormatPainterAndUndoHistory", &runSuite134FormatPainterAndUndoHistory },
     { 135, "runSuite135UserAssist", &runSuite135UserAssist },
+    { 143, "runSuite143PageAndFrameSizes", &runSuite143PageAndFrameSizes },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)
