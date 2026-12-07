@@ -4,6 +4,7 @@
 #include "ExportDialog.h"
 #include "future/core/column/Column.h"
 
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QElapsedTimer>
 #include <QInputDialog>
@@ -293,6 +294,56 @@ int runSuite125EverydayFormatting(ApplicationWindow *)
             pump125();
             CHECK125(std::fabs(page->activeGraph()->axisTitleFont(QwtPlot::xBottom).pointSizeF()
                                - oldSize) < 0.01, "title size Undo failed");
+
+            // Changing the axis label size changes only that text: the plot frame keeps its size
+            // and place, and the tick numbers keep their size (with or without "all 4 axes").
+            for (int lockAll = 0; lockAll < 2; ++lockAll) {
+                if (auto *lock = dock->findChild<QCheckBox *>(
+                            QStringLiteral("InspectorLockAllAxesFont")))
+                    lock->setChecked(lockAll == 1);
+                pump125();
+                // Undo rebuilds the layers from a snapshot: look the frame up again each time.
+                auto frameOf = [page]() {
+                    QWidget *cv = page->activeGraph()->plotWidget()->canvas();
+                    return QRect(cv->mapTo(page, QPoint(0, 0)), cv->size());
+                };
+                Graph *g = page->activeGraph();
+                const QRect frameBefore = frameOf();
+                double tickBefore[QwtPlot::axisCnt];
+                for (int a = 0; a < QwtPlot::axisCnt; ++a)
+                    tickBefore[a] = g->axisFont(a).pointSizeF();
+                const double tickSpinBefore = tickSize->value();
+                titleSize->setValue(oldSize + 6.0);
+                pump125(250);
+                const QRect frameAfter = frameOf();
+                CHECK125(std::abs(frameAfter.width() - frameBefore.width()) <= 1
+                                 && std::abs(frameAfter.height() - frameBefore.height()) <= 1,
+                         "axis label size changed the plot frame size");
+                CHECK125(std::abs(frameAfter.x() - frameBefore.x()) <= 1
+                                 && std::abs(frameAfter.y() - frameBefore.y()) <= 1,
+                         "axis label size moved the plot frame");
+                for (int a = 0; a < QwtPlot::axisCnt; ++a)
+                    CHECK125(std::fabs(g->axisFont(a).pointSizeF() - tickBefore[a]) < 0.01,
+                             "axis label size changed the tick number size");
+                CHECK125(std::fabs(tickSize->value() - tickSpinBefore) < 0.01,
+                         "axis label size changed the tick size field");
+                page->undoStack()->undo();
+                pump125(250);
+                CHECK125(frameOf() == frameBefore, "Undo did not restore the plot frame");
+
+                // The tick number size keeps the frame too.
+                tickSize->setValue(tickSpinBefore + 4.0);
+                pump125(250);
+                const QRect frameTick = frameOf();
+                CHECK125(std::abs(frameTick.width() - frameBefore.width()) <= 1
+                                 && std::abs(frameTick.height() - frameBefore.height()) <= 1
+                                 && std::abs(frameTick.x() - frameBefore.x()) <= 1
+                                 && std::abs(frameTick.y() - frameBefore.y()) <= 1,
+                         "tick number size changed the plot frame");
+                page->undoStack()->undo();
+                pump125(250);
+                CHECK125(frameOf() == frameBefore, "Undo of the tick size did not restore the frame");
+            }
             advanced->click();
             pump125();
             CHECK125(!body->isHidden() && major->isVisibleTo(dock), "expanded settings are inaccessible");

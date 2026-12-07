@@ -230,6 +230,39 @@ static QLabel *makeSectionHeaderLabel(QWidget *parent)
     return lbl;
 }
 
+//! Keeps the plot frame of each layer where it is while only a text size changes. Qwt keeps the
+//! layer rectangle and lets the frame inside it shrink or grow when an axis title or the tick
+//! numbers change size; a font size field should change the text and nothing else.
+class KeepLayerFrames
+{
+public:
+    explicit KeepLayerFrames(const QVector<Graph *> &layers)
+    {
+        for (Graph *g : layers) {
+            // A linked (twin-axis) layer follows its parent's frame on its own.
+            if (!g || g->linkedParentLayer())
+                continue;
+            const QRect frame = MultiLayer::layerFrameRect(g);
+            if (frame.isValid())
+                d_frames.append(qMakePair(QPointer<Graph>(g), frame));
+        }
+    }
+    void restore() const
+    {
+        for (const auto &f : d_frames) {
+            Graph *g = f.first.data();
+            if (!g || MultiLayer::layerFrameRect(g) == f.second)
+                continue;
+            MultiLayer::setLayerFrameRect(g, f.second);
+            g->syncChildLinkedLayers();
+            g->replot();
+        }
+    }
+
+private:
+    QVector<QPair<QPointer<Graph>, QRect>> d_frames;
+};
+
 } // namespace
 
 QWidget *GraphInspectorDock::buildPageLayerInspector()
@@ -1473,6 +1506,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     }
 
     d_chk_lock_all_axes_font = new QCheckBox(page);
+    d_chk_lock_all_axes_font->setObjectName(QStringLiteral("InspectorLockAllAxesFont"));
     d_chk_lock_all_axes_font->setChecked(true); // Default checked per OriginPro ergonomics!
     lay->addWidget(d_chk_lock_all_axes_font);
 
@@ -1492,22 +1526,10 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                 if (d_syncing_props || !d_target_ml || !g || targets.isEmpty())
                     return;
                 const bool lockAll4 = d_chk_lock_all_axes_font && d_chk_lock_all_axes_font->isChecked();
-                const double oldTitlePt = qMax(
-                        PlotStyleLimits::kFontSizeMin,
-                        g->axisTitleFont(d_active_axis).pointSizeF() > 0.0
-                                ? g->axisTitleFont(d_active_axis).pointSizeF()
-                                : 14.0);
-                const double oldTickPt = qMax(
-                        PlotStyleLimits::kFontSizeMin,
-                        g->axisFont(d_active_axis).pointSizeF() > 0.0
-                                ? g->axisFont(d_active_axis).pointSizeF()
-                                : 12.0);
-                const double scaledTickPt = qBound(
-                        PlotStyleLimits::kFontSizeMin,
-                        std::round(oldTickPt * pt / oldTitlePt * 10.0) / 10.0,
-                        PlotStyleLimits::kFontSizeMax);
-
+                // Only the axis titles change: the tick numbers keep their size and the plot
+                // frame keeps its size and place.
                 const QString before = d_target_ml->captureUndoSnapshot();
+                const KeepLayerFrames keepFrames(targets);
                 auto applyLayerFonts = [&](Graph *lg) {
                     if (!lg)
                         return;
@@ -1518,12 +1540,6 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                                 tf.setFamily(QStringLiteral("Arial"));
                             tf.setPointSizeF(pt);
                             lg->setAxisTitleFont(a, tf);
-
-                            QFont nf = lg->axisFont(a);
-                            if (nf.family().trimmed().isEmpty())
-                                nf.setFamily(QStringLiteral("Arial"));
-                            nf.setPointSizeF(scaledTickPt);
-                            lg->setAxisFont(a, nf);
                         }
                         for (Graph *cand : d_target_ml->layersList()) {
                             if (cand && cand->linkedParentLayer() == lg) {
@@ -1533,12 +1549,6 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                                         ctf.setFamily(QStringLiteral("Arial"));
                                     ctf.setPointSizeF(pt);
                                     cand->setAxisTitleFont(a, ctf);
-
-                                    QFont cnf = cand->axisFont(a);
-                                    if (cnf.family().trimmed().isEmpty())
-                                        cnf.setFamily(QStringLiteral("Arial"));
-                                    cnf.setPointSizeF(scaledTickPt);
-                                    cand->setAxisFont(a, cnf);
                                 }
                                 cand->replot();
                             }
@@ -1554,11 +1564,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                 };
                 for (Graph *lg : targets)
                     applyLayerFonts(lg);
+                keepFrames.restore();
 
-                if (lockAll4 && d_spin_axis_tick_pt) {
-                    QSignalBlocker bTick(d_spin_axis_tick_pt);
-                    d_spin_axis_tick_pt->setValue(scaledTickPt);
-                }
                 d_target_ml->pushUndoSnapshot(tr("Axis Title Font Size"), before,
                                               kMergeAxisTitlePt);
             });
@@ -1574,6 +1581,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                     return;
                 const bool lockAll4 = d_chk_lock_all_axes_font && d_chk_lock_all_axes_font->isChecked();
                 const QString before = d_target_ml->captureUndoSnapshot();
+                const KeepLayerFrames keepFrames(targets);
                 for (Graph *lg : targets) {
                     if (!lg)
                         continue;
@@ -1606,6 +1614,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                     }
                     lg->replot();
                 }
+                keepFrames.restore();
                 d_target_ml->pushUndoSnapshot(tr("Axis Tick Font Size"), before, kMergeAxisTickPt);
             });
 
