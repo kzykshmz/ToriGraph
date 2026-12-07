@@ -6,6 +6,7 @@
 
 #include <QComboBox>
 #include <QElapsedTimer>
+#include <QGroupBox>
 #include <QListWidget>
 #include <QPointer>
 #include <QTabWidget>
@@ -26,6 +27,8 @@
 //        applied to that axis only and one Undo takes it back; an untouched Apply leaves an
 //        unset title colour unset
 //   147c "Apply Tick & Axis Style to All 4 Axes" takes the title colour and alignment along
+//   147d the axis / tick-label colour picked before switching to another axis is applied
+//   147e a canvas frame colour changed on its own is applied (ColorButton emits changed only)
 // =============================================================================
 
 namespace {
@@ -329,6 +332,61 @@ int runSuite147AxisTitleDetails(ApplicationWindow *)
                          "147c: the " << axisName147(ax) << " title colour was not applied");
                 CHECK147(g && hAlign147(g, ax) == Qt::AlignRight,
                          "147c: the " << axisName147(ax) << " title alignment was not applied");
+            }
+        }
+        // ---- 147d: the axis and tick-label colour buttons count as edits ----------------------
+        // ColorButton picks its colour itself and only emits changed(QColor); a colour set there
+        // must survive switching to another axis before Apply.
+        g = ml->activeGraph();
+        if (g) {
+            const QColor green(10, 140, 60);
+            const QColor purple(120, 30, 150);
+            AxesDialog dlg;
+            dlg.setGraph(g);
+            dlg.showAxesPage();
+            dlg.setCurrentQwtAxis(QwtPlot::yLeft);
+            auto *axCol = dlg.findChild<ColorButton *>(QStringLiteral("AxesDialogAxisColor"));
+            auto *numCol =
+                    dlg.findChild<ColorButton *>(QStringLiteral("AxesDialogAxisNumbersColor"));
+            CHECK147(axCol && numCol, "147d: no axis / tick-label colour button");
+            if (axCol && numCol) {
+                axCol->setColor(green);
+                numCol->setColor(purple);
+                dlg.setCurrentQwtAxis(QwtPlot::xBottom);
+                pump147();
+                CHECK147(dlg.updatePlot(), "147d: updatePlot failed");
+                pump147();
+                g = ml->activeGraph();
+                CHECK147(g && g->axisColor(QwtPlot::yLeft) == green,
+                         "147d: the left axis colour set before switching axes was lost");
+                CHECK147(g && g->axisNumbersColor(QwtPlot::yLeft) == purple,
+                         "147d: the left tick-label colour set before switching axes was lost");
+            }
+        }
+
+        // ---- 147e: a new canvas frame colour on its own is applied ---------------------------
+        g = ml->activeGraph();
+        if (g) {
+            const QColor orange(230, 120, 10);
+            AxesDialog dlg;
+            dlg.setGraph(g);
+            dlg.showGeneralPage();
+            auto *frCol =
+                    dlg.findChild<ColorButton *>(QStringLiteral("AxesDialogCanvasFrameColor"));
+            auto *framed = frCol ? qobject_cast<QGroupBox *>(frCol->parentWidget()) : nullptr;
+            CHECK147(frCol && framed, "147e: no canvas frame colour button");
+            if (frCol && framed) {
+                if (!framed->isChecked()) {
+                    framed->setChecked(true);
+                    CHECK147(dlg.updatePlot(), "147e: updatePlot (frame on) failed");
+                    pump147();
+                }
+                frCol->setColor(orange);
+                CHECK147(dlg.updatePlot(), "147e: updatePlot failed");
+                pump147();
+                g = ml->activeGraph();
+                CHECK147(g && g->canvasFrameColor() == orange,
+                         "147e: a canvas frame colour changed on its own was not applied");
             }
         }
     }

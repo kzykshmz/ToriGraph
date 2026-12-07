@@ -190,8 +190,6 @@ public slots:
     void updateShowBox(int axis);
     void drawFrame(bool framed);
 
-    void pickAxisColor();
-    void pickAxisNumColor();
     void updateAxisColor(int);
     int mapToQwtAxisId();
     void updateTickLabelsList(bool);
@@ -216,7 +214,6 @@ public slots:
     void changeBaselineDist(int baseline);
     void changeMinorTicksLength(int minLength);
     void changeMajorTicksLength(int majLength);
-    void pickCanvasFrameColor();
     void changeAxesLinewidth(int);
     void drawAxesBackbones(bool);
     void showGeneralPage();

@@ -1162,6 +1162,7 @@ void AxesDialog::initAxesPage()
 
     leftBoxLayout->addWidget(new QLabel(tr("Color")), 2, 0);
     boxAxisColor = new ColorButton();
+    boxAxisColor->setObjectName(QStringLiteral("AxesDialogAxisColor"));
     leftBoxLayout->addWidget(boxAxisColor, 2, 1);
 
     leftBoxLayout->addWidget(new QLabel(tr("Major Ticks")), 3, 0);
@@ -1230,6 +1231,7 @@ void AxesDialog::initAxesPage()
 
     rightBoxLayout->addWidget(new QLabel(tr("Color")), 5, 0);
     boxAxisNumColor = new ColorButton();
+    boxAxisNumColor->setObjectName(QStringLiteral("AxesDialogAxisNumbersColor"));
     rightBoxLayout->addWidget(boxAxisNumColor, 5, 1);
 
     boxShowFormula = new QCheckBox(tr("For&mula"));
@@ -1282,8 +1284,11 @@ void AxesDialog::initAxesPage()
 
     connect(boxShowLabels, SIGNAL(clicked(bool)), this, SLOT(updateTickLabelsList(bool)));
 
-    connect(boxAxisColor, SIGNAL(clicked()), this, SLOT(pickAxisColor()));
-    connect(boxAxisNumColor, SIGNAL(clicked()), this, SLOT(pickAxisNumColor()));
+    // ColorButton opens its own chooser and only emits changed(QColor) (never clicked()), so
+    // the axis and tick-label colours are staged from that signal, as the title colour is.
+    connect(boxAxisColor, &ColorButton::changed, this, [this](const QColor &) { markAxisDirty(); });
+    connect(boxAxisNumColor, &ColorButton::changed, this,
+            [this](const QColor &) { markAxisDirty(); });
     connect(boxShowFormula, SIGNAL(clicked()), this, SLOT(showFormulaBox()));
 
     connect(boxMajorTicksType, SIGNAL(activated(int)), this, SLOT(updateMajTicksType(int)));
@@ -1333,6 +1338,7 @@ void AxesDialog::initFramePage()
     QGridLayout *boxFramedLayout = new QGridLayout(boxFramed);
     boxFramedLayout->addWidget(new QLabel(tr("Color")), 0, 0);
     boxFrameColor = new ColorButton(boxFramed);
+    boxFrameColor->setObjectName(QStringLiteral("AxesDialogCanvasFrameColor"));
     boxFramedLayout->addWidget(boxFrameColor, 0, 1);
 
     boxFramedLayout->addWidget(new QLabel(tr("Width")), 1, 0);
@@ -1393,7 +1399,8 @@ void AxesDialog::initFramePage()
 
     generalDialog.addTab(frame, tr("General"));
 
-    connect(boxFrameColor, SIGNAL(clicked()), this, SLOT(pickCanvasFrameColor()));
+    // ColorButton only emits changed(QColor): a new frame colour alone must count as an edit.
+    connect(boxFrameColor, &ColorButton::changed, this, [this](const QColor &) { markFrameDirty(); });
     connect(boxFrameColor, &ColorButton::changed, this,
             [this](const QColor &) { markFrameDirty(); });
     connect(boxBackbones, SIGNAL(toggled(bool)), this, SLOT(drawAxesBackbones(bool)));
@@ -1716,18 +1723,6 @@ void AxesDialog::drawFrame(bool)
 
 void AxesDialog::updateFrame(int)
 {
-    markFrameDirty();
-}
-
-void AxesDialog::pickCanvasFrameColor()
-{
-    QPointer<AxesDialog> self(this);
-    QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(boxFrameColor->color(), msgParent.data());
-    if (!self || !c.isValid() || c == boxFrameColor->color())
-        return;
-
-    boxFrameColor->setColor(c);
     markFrameDirty();
 }
 
@@ -3177,30 +3172,6 @@ void AxesDialog::onAxisUnitFormatChanged(int index)
             }
         }
     }
-}
-
-void AxesDialog::pickAxisColor()
-{
-    QPointer<AxesDialog> self(this);
-    QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(boxAxisColor->color(), msgParent.data());
-    if (!self || !c.isValid() || c == boxAxisColor->color())
-        return;
-
-    boxAxisColor->setColor(c);
-    markAxisDirty();
-}
-
-void AxesDialog::pickAxisNumColor()
-{
-    QPointer<AxesDialog> self(this);
-    QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(boxAxisNumColor->color(), msgParent.data());
-    if (!self || !c.isValid() || c == boxAxisNumColor->color())
-        return;
-
-    boxAxisNumColor->setColor(c);
-    markAxisDirty();
 }
 
 void AxesDialog::setAxisType(int)
