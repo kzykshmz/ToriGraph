@@ -189,8 +189,9 @@ private:
     Fit *d_fitter;
     int d_accept_depth = 0;
     QPointer<Graph> d_graph;
-    QPointer<Legend> d_result_box;
+    Legend *d_result_box = nullptr;
     QPointer<Graph> d_result_box_graph;
+    int d_result_box_key = -1;
     QwtPlotCurve *d_preview_curve = nullptr;
     QStringList d_user_functions, d_user_function_names, d_user_function_params;
     QStringList d_built_in_function_names, d_built_in_functions;

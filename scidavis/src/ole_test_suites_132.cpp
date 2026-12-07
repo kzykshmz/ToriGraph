@@ -400,12 +400,19 @@ int runSuite132LayoutLint(ApplicationWindow * /*mw*/)
     };
     {
         // the X-Y sample (pixel page), as reported
+        const bool prevTabbed132 = w->isTabbedWorkspaceView();
+        if (prevTabbed132)
+            w->setTabbedWorkspaceView(false);
         Table *tbl = nullptr;
         Matrix *mtx = nullptr;
         MultiLayer *mlI = CurveMathTools::loadSampleDataset(w, QStringLiteral("intro_simple_xy"),
                                                             true, &tbl, &mtx);
+        if (mlI)
+            mlI->showNormal();
         settle132(mlI);
         checkLeftAlone(mlI, "132i-sample");
+        if (prevTabbed132)
+            w->setTabbedWorkspaceView(true);
         // a journal page (85 mm), where the frame could be shrunk
         MultiLayer *mlJ = makeGraph132(w, QStringLiteral("Lint132J"));
         if (mlJ && mlJ->activeGraph())

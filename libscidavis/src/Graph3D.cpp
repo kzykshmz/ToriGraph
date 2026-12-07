@@ -2697,8 +2697,30 @@ QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
     }
     ignoreFonts = prevIgnoreFonts;
 
-    if (im.isNull() || im.width() < 16 || im.height() < 16) {
-        // Fallback when headless QOpenGLWidget cannot allocate a framebuffer under software OpenGL
+    bool unrenderedZeroFb = false;
+    if (!im.isNull() && im.width() >= 16 && im.height() >= 16) {
+        const QImage probe = (im.format() == QImage::Format_ARGB32
+                              || im.format() == QImage::Format_ARGB32_Premultiplied
+                              || im.format() == QImage::Format_RGB32)
+                ? im
+                : im.convertToFormat(QImage::Format_ARGB32);
+        const int stepX = qMax(1, probe.width() / 32);
+        const int stepY = qMax(1, probe.height() / 32);
+        bool anyNonZero = false;
+        for (int y = 0; y < probe.height() && !anyNonZero; y += stepY) {
+            const QRgb *line = reinterpret_cast<const QRgb *>(probe.constScanLine(y));
+            for (int x = 0; x < probe.width(); x += stepX) {
+                if (line[x] != 0u) {
+                    anyNonZero = true;
+                    break;
+                }
+            }
+        }
+        unrenderedZeroFb = !anyNonZero;
+    }
+
+    if (im.isNull() || im.width() < 16 || im.height() < 16 || unrenderedZeroFb) {
+        // Fallback when headless QOpenGLWidget cannot allocate or paint a framebuffer under software OpenGL
         const QSize fbSize(qMax(320, targetSize.width()), qMax(240, targetSize.height()));
         im = QImage(fbSize, QImage::Format_ARGB32);
         im.fill(bgCol.isValid() ? bgCol : QColor(Qt::white));

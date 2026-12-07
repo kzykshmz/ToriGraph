@@ -976,7 +976,7 @@ int runSuite48Phase8RibbonDockWorksheetAndGraphErgonomicsGate(ApplicationWindow 
                 QCoreApplication::sendPostedEvents();
                 QApplication::processEvents();
             }
-            if (testW == 1280 && (ti == 0 || ti == 1 || ti == 3 || ti == 5)) {
+            if (testW == 1280 && (ti == 0 || ti == 1 || ti == 2 || ti == 3)) {
                 for (QScrollArea *sa : rib48->findChildren<QScrollArea *>()) {
                     if (!sa || !sa->isVisible())
                         continue;
@@ -1036,7 +1036,7 @@ int runSuite48Phase8RibbonDockWorksheetAndGraphErgonomicsGate(ApplicationWindow 
                                        .c_str());
                 }
 
-                if (testW == 1380 && ti == 1) {
+                if (testW == 1380 && ti == 2) {
                     const QString txt = btn->text();
                     const bool isLinked = txt.contains(QStringLiteral("Linked Layer"), Qt::CaseInsensitive)
                             || txt.contains(QString::fromUtf8("\xE9\x80\xA3\xE5\x8B\x95\xE3\x83\xAC\xE3\x82\xA4\xE3\x83\xA4\xE3\x83\xBC"));
@@ -1062,9 +1062,9 @@ int runSuite48Phase8RibbonDockWorksheetAndGraphErgonomicsGate(ApplicationWindow 
                     }
                 }
             }
-            if (testW == 1380 && ti == 1) {
+            if (testW == 1380 && ti == 2) {
                 CHECK_COND(foundLinkedLayer && foundZoomInset,
-                           "Suite 48(c): Tab 2 ('Plot 2D/3D') missing visible 'Linked Layer' and/or 'Zoom Inset' QToolButton at 1380px!");
+                           "Suite 48(c): Tab 3 ('Plot') missing visible 'Linked Layer' and/or 'Zoom Inset' QToolButton at 1380px!");
             }
         }
     }
@@ -4172,6 +4172,10 @@ int runSuite51Campaign6FinalEndToEndInvariants(ApplicationWindow *mw)
         CHECK_COND(!ml51g->keepAspectRatio(),
                    "Suite 51g(b): setKeepAspectRatio(false) did not unlock aspect ratio!");
 
+        const bool prevTabbed51g = w51->isTabbedWorkspaceView();
+        if (prevTabbed51g)
+            w51->setTabbedWorkspaceView(false);
+        ml51g->showNormal();
         ml51g->resize(700, 360);
         if (ml51g->canvasWidget())
             ml51g->canvasWidget()->resize(680, 310);
@@ -4207,6 +4211,8 @@ int runSuite51Campaign6FinalEndToEndInvariants(ApplicationWindow *mw)
                            .arg(tallRect.height())
                            .toStdString()
                            .c_str());
+        if (prevTabbed51g)
+            w51->setTabbedWorkspaceView(true);
 
         // (c) GraphInspectorDock shows Quick Start empty-state panel when no graph is active
         w51->setHeadlessMode(false);

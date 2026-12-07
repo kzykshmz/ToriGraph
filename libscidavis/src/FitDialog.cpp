@@ -31,6 +31,7 @@
 #include "ApplicationWindow.h"
 #include "ColorButton.h"
 #include "Fit.h"
+#include "Legend.h"
 #include "MultiPeakFit.h"
 #include "ExponentialFit.h"
 #include "PolynomialFit.h"
@@ -1570,9 +1571,11 @@ void FitDialog::setFunction(bool ok)
                     lst << "A" << "xc" << "w" << "y0";
             }
             boxParam->setText(lst.join(", "));
-        if (cat == 3 && d_plugin_params.size() > 0 && funcBox->currentRow() >= 0
-        && funcBox->currentRow() < d_plugin_params.size())
-        boxParam->setText(d_plugin_params[funcBox->currentRow()]);
+        } else if (categoryBox->currentRow() == 3 && d_plugin_params.size() > 0
+                   && funcBox->currentRow() >= 0
+                   && funcBox->currentRow() < d_plugin_params.size())
+            boxParam->setText(d_plugin_params[funcBox->currentRow()]);
+    }
     updateCustomEditPaneVisibility();
 }
 
@@ -2412,23 +2415,28 @@ void FitDialog::accept()
         refreshRecentModelsBox();
     }
     auto removeTrackedResultBox = [this](Graph *g, QPoint *outPrevOrigin) -> bool {
-        if (!g || !d_result_box)
+        if (!g || (!d_result_box && d_result_box_key < 0))
             return false;
         if (d_result_box_graph && d_result_box_graph != g) {
             d_result_box = nullptr;
             d_result_box_graph = nullptr;
+            d_result_box_key = -1;
             return false;
         }
         for (int key : g->textMarkerKeys()) {
-            if (g->textMarker(key) == d_result_box.data()) {
-                if (outPrevOrigin)
-                    *outPrevOrigin = d_result_box->origin();
-                g->removeMarker(key);
+            Legend *mrk = g->textMarker(key);
+            if ((d_result_box && mrk == d_result_box) || (d_result_box_key >= 0 && key == d_result_box_key)) {
+                if (outPrevOrigin && mrk)
+                    *outPrevOrigin = mrk->origin();
+                g->setSelectedMarker(key, false);
+                g->removeMarker();
                 d_result_box = nullptr;
+                d_result_box_key = -1;
                 return true;
             }
         }
         d_result_box = nullptr;
+        d_result_box_key = -1;
         return false;
     };
     if (summaryOnGraphBox && summaryOnGraphBox->isChecked() && d_graph && !d_fitter->results().empty()
@@ -2438,7 +2446,8 @@ void FitDialog::accept()
         d_fitter->insertFitSummaryBoxOnGraph();
         const QVector<int> keysAfter = d_graph->textMarkerKeys();
         if (!keysAfter.isEmpty()) {
-            d_result_box = d_graph->textMarker(keysAfter.last());
+            d_result_box_key = keysAfter.last();
+            d_result_box = d_graph->textMarker(d_result_box_key);
             d_result_box_graph = d_graph;
             if (hadPrev && d_result_box) {
                 d_result_box->setOrigin(prevOrigin);

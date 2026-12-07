@@ -650,6 +650,8 @@ int runSuite122DataPointsInFrontOfAxes(ApplicationWindow * /*mw*/)
                          "122c: 'off' not restored");
                 // The reopened graph draws the same way (screen).
                 if (Graph *g = onLayers.value(0)) {
+                    rd->activateSubWindow(mlOn);
+                    QApplication::processEvents();
                     const EdgeProbe122 p = probeEdge122(screenImage122(g), Side122::Left);
                     CHECK122(p.frameRedFrac > 0.99 && p.outsideRed,
                              "122c: reopened layer not drawn in front (" << p.str().toStdString()
@@ -672,6 +674,8 @@ int runSuite122DataPointsInFrontOfAxes(ApplicationWindow * /*mw*/)
                 Graph *g = mlOn->layersList().first();
                 CHECK122(!g->dataInFront(),
                          "122c: a project without the setting must open with it off");
+                rd->activateSubWindow(mlOn);
+                QApplication::processEvents();
                 const EdgeProbe122 p = probeEdge122(screenImage122(g), Side122::Left);
                 CHECK122(p.frameOk && p.frameRedFrac < 0.01,
                          "122c: old project not drawn as before (" << p.str().toStdString()

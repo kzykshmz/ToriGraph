@@ -2218,7 +2218,11 @@ void ModernRibbonBar::importDataUnified()
                || ext == QLatin1String("dat")) {
         d_app->open(fn);
     } else {
-        d_app->importASCII(QStringList{ fn }, ImportASCIIDialog::NewTables);
+        d_app->importASCII(QStringList{ fn }, ImportASCIIDialog::NewTables,
+                           d_app->columnSeparator, d_app->ignoredLines,
+                           d_app->renameColumns, d_app->strip_spaces,
+                           d_app->simplify_spaces, true,
+                           d_app->d_ASCII_import_locale);
     }
 }
 

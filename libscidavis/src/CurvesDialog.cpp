@@ -29,6 +29,7 @@
 #include "CurvesDialog.h"
 #include "AssociationsDialog.h"
 #include "Graph.h"
+#include "ScaleDraw.h"
 #include "I18nJapanese.h"
 #include "MultiLayer.h"
 #include "Table.h"

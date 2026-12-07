@@ -448,9 +448,14 @@ int runSuite65E11ExtraGraphTypes(ApplicationWindow *mw)
     }
     {
         // pixels: inside the symmetric band tinted, outside white (band 25 % opacity)
+        const bool prevTabbed65 = mw->isTabbedWorkspaceView();
+        if (prevTabbed65)
+            mw->setTabbedWorkspaceView(false);
+        mlBand->showNormal();
         g->setScale(QwtPlot::xBottom, 0.0, 10.0);
         g->setScale(QwtPlot::yLeft, 0.0, 22.0);
         mlBand->resize(700, 600);
+        QCoreApplication::processEvents();
         g->replot();
         QwtPlotCanvas *cv = g->plotWidget()->canvas();
         // New graphs have no canvas fill (Suite 123): on screen the white page shows through,
@@ -484,6 +489,8 @@ int runSuite65E11ExtraGraphTypes(ApplicationWindow *mw)
         CHECK_COND(down.red() + down.green() + down.blue() < 3 * 250, "65a: − half of the band missing");
         CHECK_COND(beyondUp.red() > 245 && beyondUp.green() > 245 && beyondUp.blue() > 245,
                    "65a: + half extends beyond +1");
+        if (prevTabbed65)
+            mw->setTabbedWorkspaceView(true);
     }
 
     // ---------------- 65b: colour-mapped scatter ----------------
@@ -1786,10 +1793,10 @@ int runSuite68RibbonFoldingRecentModelsAndMiniToolbarKeys(ApplicationWindow *mw)
                    "68c: File folded while less used groups are still open");
 
         // the folded button is "<group> ▾" and lists the group's own commands
-        rib->setCurrentTabIndex(3);
+        rib->setCurrentTabIndex(4);
         suite68Settle();
-        const QString recalcTitle = rib->groupTitles(3).last();
-        QToolButton *fb = rib->collapsedGroupButton(3, recalcTitle);
+        const QString recalcTitle = rib->groupTitles(4).last();
+        QToolButton *fb = rib->collapsedGroupButton(4, recalcTitle);
         CHECK_COND(fb && fb->isVisible() && fb->menu(), "68c: folded Recalculation button not shown");
         CHECK_COND(fb->text().startsWith(recalcTitle) && fb->text().contains(QString::fromUtf8("\xE2\x96\xBE")),
                    "68c: folded button text is not '<group> ▾'");

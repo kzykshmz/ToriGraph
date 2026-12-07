@@ -484,9 +484,10 @@ QSize MultiLayer::arrangeLayers(bool userSize)
                      qMax(200, height() - LayerButton::btnSize() - 36));
     }
 
+    const int nGraphs = qMin(graphs, graphsList.size());
     QList<Graph *> primaryGraphs;
-    primaryGraphs.reserve(graphs);
-    for (int k = 0; k < graphs; ++k) {
+    primaryGraphs.reserve(nGraphs);
+    for (int k = 0; k < nGraphs; ++k) {
         Graph *gr = (Graph *)graphsList.at(k);
         if (!gr)
             continue;
@@ -499,9 +500,12 @@ QSize MultiLayer::arrangeLayers(bool userSize)
         return QSize(l_canvas_width, l_canvas_height);
     }
 
-    const int nPrimary = primaryGraphs.size();
     const int nRows = qMax(1, rows);
     const int nCols = qMax(1, cols);
+    const int gridCap = nRows * nCols;
+    if (primaryGraphs.size() > gridCap)
+        primaryGraphs = primaryGraphs.mid(0, gridCap);
+    const int nPrimary = primaryGraphs.size();
 
     QVector<int> topHeights(nPrimary, 0);
     QVector<int> bottomHeights(nPrimary, 0);
@@ -734,7 +738,8 @@ QSize MultiLayer::arrangeLayers(bool userSize)
 void MultiLayer::findBestLayout(int &rows, int &cols)
 {
     int NumGraph = 0;
-    for (int k = 0; k < graphs; ++k) {
+    const int nGraphs = qMin(graphs, graphsList.size());
+    for (int k = 0; k < nGraphs; ++k) {
         Graph *gr = (Graph *)graphsList.at(k);
         if (gr && !gr->linkedParentLayer() && !d_inset_specs.contains(gr))
             ++NumGraph;
@@ -3037,7 +3042,8 @@ void MultiLayer::updateCanvasStatusPill()
                     .arg(presetPrefix, wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
             + caret;
     const QString shortStatusText =
-            QStringLiteral("%1%2%3 %4 %5 %6 DPI").arg(wStr, times, hStr, unitStr, sep, dpiStr)
+            QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7")
+                    .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
             + caret;
     const QString miniStatusText =
             QStringLiteral("%1%2%3%4 %5 %6 %5 %7").arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
@@ -3235,9 +3241,12 @@ void MultiLayer::applySquareCanvasFrame70Percent()
     if (pageSz.width() < 120 || pageSz.height() < 120)
         pageSz = QSize(520, 520);
 
-    const int nPrimary = primaryGraphs.size();
     const int nRows = qMax(1, rows);
     const int nCols = qMax(1, cols);
+    const int gridCap = nRows * nCols;
+    if (primaryGraphs.size() > gridCap)
+        primaryGraphs = primaryGraphs.mid(0, gridCap);
+    const int nPrimary = primaryGraphs.size();
     const int outerPad = qMax(4, qMin(left_margin, top_margin));
     const int gapX = (nCols > 1) ? qMax(0, colsSpace) : 0;
     const int gapY = (nRows > 1) ? qMax(0, rowsSpace) : 0;

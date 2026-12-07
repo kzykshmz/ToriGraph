@@ -264,8 +264,10 @@ public:
 
     QSize sizeHint() const override
     {
-        if (QWidget *w = currentWidget())
-            return w->sizeHint();
+        if (QWidget *w = currentWidget()) {
+            const QSize s = w->sizeHint();
+            return QSize(qMin(s.width(), 220), s.height());
+        }
         return QStackedWidget::sizeHint();
     }
 
@@ -3196,7 +3198,7 @@ void GraphInspectorDock::retranslateUi()
     if (d_chk_plot_title_bold)
         d_chk_plot_title_bold->setText(tr("Bold"));
     if (d_lbl_plot_title_color)
-        d_lbl_plot_title_color->setText(tr("Color:"));
+        d_lbl_plot_title_color->setText(tr("Text Color:"));
 
     // Reference Line editor
     if (d_sec_ref_editor_lbl)
@@ -3227,9 +3229,6 @@ void GraphInspectorDock::retranslateUi()
         d_lbl_ref_color->setText(tr("Color:"));
     if (d_btn_ref_delete)
         d_btn_ref_delete->setText(tr("Delete Reference Line"));
-        d_chk_plot_title_bold->setText(tr("Bold"));
-    if (d_lbl_plot_title_color)
-        d_lbl_plot_title_color->setText(tr("Text Color:"));
 
     for (QToolButton *tb : findChildren<QToolButton *>()) {
         if (!tb)

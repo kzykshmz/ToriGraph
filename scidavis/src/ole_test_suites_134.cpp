@@ -189,7 +189,6 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         const int nBefore = gB->curve(1)->dataSize();
         const double xLo = pB->axisScaleDiv(QwtPlot::xBottom)->lowerBound();
         const double xHi = pB->axisScaleDiv(QwtPlot::xBottom)->upperBound();
-        const QRect frameB = MultiLayer::layerFrameRect(gB);
         const QColor oldColor = gB->curve(1)->pen().color();
         const int stepsB = mlB->undoStack()->count();
         beforeCurvePaste = mlB->undoStack()->index();
@@ -201,6 +200,7 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
         CHECK134(cursorIsBrush134(), "134a: the cursor did not turn into a brush");
 
         focus134(window, mlB);
+        const QRect frameB = MultiLayer::layerFrameRect(gB);
         click134(pB->canvas(), at134(gB, 1.0, 17.0));
         pump134();
         relink();
@@ -368,8 +368,8 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
                          && painter->kind() == FormatPainter::Kind::Text,
                  "134c: double-clicking the button did not keep the painter on");
 
-        const QRect frameB = MultiLayer::layerFrameRect(gB);
         focus134(window, mlB);
+        const QRect frameB = MultiLayer::layerFrameRect(gB);
         QwtScaleWidget *yAxisW = pB->axisWidget(QwtPlot::yLeft);
         if (yAxisW && gB->scalePicker)
             click134(yAxisW, gB->scalePicker->titleRect(yAxisW).center());
@@ -583,7 +583,6 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *)
     window->setOleEmbeddedMode(true);
     delete window;
     pump134();
-    relink();
     qApp->setProperty("torigraph_noninteractive", previousInteractive);
     QApplication::setQuitOnLastWindowClosed(previousQuit);
     if (failures134 == 0)

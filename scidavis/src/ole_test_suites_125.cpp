@@ -407,7 +407,7 @@ int runSuite125EverydayFormatting(ApplicationWindow *)
             Table *roleTable = window->newTable(QStringLiteral("Role125"), 3, 2);
             window->activateSubWindow(roleTable);
             roleTable->show();
-            ribbon->setCurrentTabIndex(4);
+            ribbon->setCurrentTabIndex(1);
             pump125();
             roleTable->deselect();
             CHECK125(roleTable->selectedColumns().isEmpty(),
@@ -435,7 +435,7 @@ int runSuite125EverydayFormatting(ApplicationWindow *)
                 GraphInspectorDock::PageTabAxis, GraphInspectorDock::PageTabLegend
             };
             for (int i = 0; i < 4; ++i) {
-                ribbon->setCurrentTabIndex(i == 0 ? 0 : 5);
+                ribbon->setCurrentTabIndex(i == 0 ? 0 : 3);
                 dock->setCollapsedRail(true);
                 auto *button = ribbon->findChild<QToolButton *>(QString::fromLatin1(names[i]));
                 CHECK125(button && button->isEnabled(), "direct formatting button missing/disabled");
@@ -453,7 +453,7 @@ int runSuite125EverydayFormatting(ApplicationWindow *)
             if (export3D && saveGraph) {
                 window->activateSubWindow(export3D);
                 export3D->show();
-                ribbon->setCurrentTabIndex(5);
+                ribbon->setCurrentTabIndex(3);
                 pump125();
                 bool openedImageDialog = false;
                 qApp->setProperty("torigraph_noninteractive", QVariant());

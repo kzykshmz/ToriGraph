@@ -50,6 +50,7 @@
 #include <QDialog>
 #include <QMenuBar>
 #include <QClipboard>
+#include <QThread>
 #include <QToolBar>
 #include <QtDebug>
 #include <QMimeData>
@@ -670,6 +671,23 @@ void Table::addColumns()
     RESET_CURSOR;
 }
 
+static void setClipboardTextWithRetry(const QString &text)
+{
+    QClipboard *cb = QApplication::clipboard();
+    if (!cb)
+        return;
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        cb->setText(text);
+        if (cb->text() == text)
+            return;
+        // On Windows, another process (e.g. Clipboard History) may hold OpenClipboard
+        // while waiting for our STA thread to answer a previous OLE clipboard GetData call;
+        // pump non-user-input events so it can release the clipboard before we retry.
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
+        QThread::msleep(20);
+    }
+}
+
 void Table::cutSelection()
 {
     if (!d_view)
@@ -679,8 +697,12 @@ void Table::cutSelection()
         return;
 
     WAIT_CURSOR;
-    beginMacro(tr("%1: cut selected cell(s)").arg(name()));
     copySelection();
+    if (!d_view) {
+        RESET_CURSOR;
+        return;
+    }
+    beginMacro(tr("%1: cut selected cell(s)").arg(name()));
     clearSelectedCells();
     endMacro();
     RESET_CURSOR;
@@ -747,7 +769,7 @@ void Table::copySelection()
         if (r < rows - 1)
             output_str += "\n";
     }
-    QApplication::clipboard()->setText(output_str);
+    setClipboardTextWithRetry(output_str);
     RESET_CURSOR;
 }
 
@@ -814,7 +836,7 @@ void Table::copySelectionWithHeaders()
         }
         lines << rowCells.join(QLatin1Char('\t'));
     }
-    QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+    setClipboardTextWithRetry(lines.join(QLatin1Char('\n')));
     RESET_CURSOR;
 }
 

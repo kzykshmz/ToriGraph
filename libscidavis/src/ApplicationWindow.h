@@ -1465,13 +1465,6 @@ private:
 
     QString helpFilePath;
 
-#ifdef SEARCH_FOR_UPDATES
-    //! Used when checking for new versions
-    QNetworkAccessManager http;
-    //! Used when checking for new versions
-    QByteArray version_buffer;
-#endif
-
     Graph *lastCopiedLayer;
     QSplitter *explorerSplitter;
 
@@ -1489,8 +1482,8 @@ private:
             *actionShowCurvePlotDialog;
     QAction *actionNewProject, *actionNewNote, *actionNewTable, *actionNewFunctionPlot,
             *actionNewSurfacePlot, *actionNewMatrix, *actionNewGraph;
-    QAction *actionOpen, *actionLoadImage, *actionSaveProject, *actionSaveProjectAs,
-            *actionImportImage;
+    QAction *actionOpen = nullptr, *actionLoadImage = nullptr, *actionSaveProject = nullptr,
+            *actionSaveProjectAs = nullptr, *actionImportImage = nullptr;
     QAction *actionLoad, *actionUndo, *actionRedo;
     QAction *actionCopyWindow;
     QAction *actionCutSelection, *actionCopySelection, *actionPasteSelection, *actionClearSelection;

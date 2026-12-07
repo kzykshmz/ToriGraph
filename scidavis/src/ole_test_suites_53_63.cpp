@@ -3822,7 +3822,9 @@ int runSuite62BeginnerNavigationMenusAndScreenFit(ApplicationWindow *mw)
     }
 
     // ---- 62f (C4): ribbon buttons for actions follow the action state
-    for (const char *name : { "actionUndo", "actionRedo", "btnPointer", "btnZoomIn", "btnCursor" }) {
+    for (const char *name :
+         { "actionUndo", "actionRedo", "btnPointer", "btnZoomIn", "btnCursor", "actionAddText",
+           "actionNewLegend" }) {
         QToolButton *b = ribbon->actionBoundButton(name);
         QAction *a = mw->findChild<QAction *>(name);
         CHECK_COND(b != nullptr && a != nullptr, "62f: ribbon button/action missing: " << name);
@@ -3832,10 +3834,9 @@ int runSuite62BeginnerNavigationMenusAndScreenFit(ApplicationWindow *mw)
     {
         QMenu *addMenu = ribbon->findChild<QMenu *>("RibbonAddToGraphMenu");
         CHECK_COND(addMenu != nullptr, "62f: ribbon 'Add' menu missing");
-        for (const char *name : { "actionAddText", "actionNewLegend", "actionAddErrorBars" }) {
-            QAction *a = mw->findChild<QAction *>(name);
-            CHECK_COND(a && addMenu->actions().contains(a), "62f: ribbon 'Add' menu lacks " << name);
-        }
+        QAction *aErr = mw->findChild<QAction *>("actionAddErrorBars");
+        CHECK_COND(aErr && addMenu->actions().contains(aErr),
+                   "62f: ribbon 'Add' menu lacks actionAddErrorBars");
         const QList<QMenu *> ribbonMenus = ribbon->findChildren<QMenu *>();
         for (const char *name : { "actionPlot2VerticalLayers", "actionPlot4Layers" }) {
             QAction *a = mw->findChild<QAction *>(name);
@@ -4006,13 +4007,17 @@ int runSuite62BeginnerNavigationMenusAndScreenFit(ApplicationWindow *mw)
         mw->projectname = prevName;
     }
 
-    // ---- 62n (C14): ribbon tabs are short nouns; materials analyses come right after Plot
+    // ---- 62n (C14): ribbon tabs follow workflow order: Plot at 2, Materials at 5
     {
         CHECK_COND(ribbon->tabCount() == 7, "62n: ribbon tab count changed");
         const QString t2 = ribbon->tabTitle(2);
-        CHECK_COND(t2 == QLatin1String("Materials")
-                           || t2.contains(QString::fromUtf8("\xE6\x9D\x90\xE6\x96\x99")),
-                   "62n: materials tab is not next to Plot");
+        const QString t5 = ribbon->tabTitle(5);
+        CHECK_COND(t2 == QLatin1String("Plot")
+                           || t2.contains(QString::fromUtf8("\xE4\xBD\x9C\xE5\x9B\xB3")),
+                   "62n: Plot tab is not at index 2");
+        CHECK_COND(t5 == QLatin1String("Materials")
+                           || t5.contains(QString::fromUtf8("\xE6\x9D\x90\xE6\x96\x99")),
+                   "62n: materials tab is not at index 5");
     }
 
     qApp->setProperty("torigraph_noninteractive", QVariant());

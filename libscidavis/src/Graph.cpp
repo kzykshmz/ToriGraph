@@ -76,6 +76,7 @@
 #include <QFontMetricsF>
 #include <QBitmap>
 #include <QClipboard>
+#include <QScopedValueRollback>
 #include <QCursor>
 #include <QFile>
 #include <QImage>
@@ -1506,6 +1507,8 @@ bool Graph::dataInFront() const
 
 bool Graph::focusNextPrevChild(bool next)
 {
+    if (d_in_set_selection)
+        return false;
     QVector<GraphSelection> targets;
     targets.reserve(n_curves + d_texts.size() + d_lines.size() + d_images.size()
                     + d_ref_lines.size() + 10);
@@ -3500,6 +3503,7 @@ void Graph::removeShadedBandByTitle(const QString &title)
 
 void Graph::setCurrentSelection(const GraphSelection &sel, bool notify)
 {
+    QScopedValueRollback<bool> setSelGuard(d_in_set_selection, true);
     const bool changed = (d_selection != sel);
     d_selection = sel;
 

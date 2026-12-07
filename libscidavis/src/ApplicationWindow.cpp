@@ -1503,6 +1503,13 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
         d_modern_ribbon->updateActiveContext(qobject_cast<MyWidget *>(w));
 
     MultiLayer *targetMl = qobject_cast<MultiLayer *>(w);
+    if (!targetMl && !w) {
+        MultiLayer *curr = qobject_cast<MultiLayer *>(d_workspace.currentSubWindow());
+        if (curr && !hiddenWindows.contains(curr) && !outWindows.contains(curr)
+            && (!current_folder || !curr->folder() || curr->folder() == current_folder)
+            && curr->isVisible())
+            targetMl = curr;
+    }
     if (!targetMl && w && d_modern_ribbon
         && d_modern_ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph) {
         const QList<QMdiSubWindow *> history =
@@ -1634,7 +1641,8 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
 {
     QString s = "geometry\t";
     const bool hide = hidden(w) || w->status() == MyWidget::Hidden;
-    if (w->status() == MyWidget::Maximized && !hide) {
+    const bool tabbed = isTabbedWorkspaceView();
+    if (!tabbed && w->status() == MyWidget::Maximized && !hide) {
         if (w == w->folder()->activeWindow())
             return s + "maximized\tactive\n";
         else
@@ -1643,7 +1651,18 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
 
     if (!w->parent())
         s += "0\t0\t500\t400\t";
-    else {
+    else if (tabbed) {
+        QSize sz = w->isMaximized() ? w->normalGeometry().size() : w->frameGeometry().size();
+        if (w->isMaximized() && (!sz.isValid() || sz.width() < 100 || sz.height() < 100)) {
+            if (auto *ml = qobject_cast<MultiLayer *>(w)) {
+                Q_UNUSED(ml);
+                sz = QSize(520, 520);
+            } else {
+                sz = w->frameGeometry().size();
+            }
+        }
+        s += QStringLiteral("0\t0\t%1\t%2\t").arg(sz.width()).arg(sz.height());
+    } else {
         QPoint p = w->pos(); // store position
         s += QString::number(p.x()) + "\t";
         s += QString::number(p.y()) + "\t";
@@ -2775,9 +2794,11 @@ void ApplicationWindow::newProject()
 
 void ApplicationWindow::savedProject()
 {
-    actionSaveProject->setEnabled(false);
+    if (actionSaveProject)
+        actionSaveProject->setEnabled(false);
     saved = true;
-    d_project->undoStack()->clear();
+    if (d_project && d_project->undoStack())
+        d_project->undoStack()->clear();
     removeRecoveryFile();
 }
 
@@ -2788,15 +2809,18 @@ void ApplicationWindow::savedProject()
  */
 void ApplicationWindow::markProjectSaved()
 {
-    actionSaveProject->setEnabled(false);
+    if (actionSaveProject)
+        actionSaveProject->setEnabled(false);
     saved = true;
-    d_project->undoStack()->setClean();
+    if (d_project && d_project->undoStack())
+        d_project->undoStack()->setClean();
     removeRecoveryFile();
 }
 
 void ApplicationWindow::modifiedProject()
 {
-    actionSaveProject->setEnabled(true);
+    if (actionSaveProject)
+        actionSaveProject->setEnabled(true);
     saved = false;
     updateStatusBarForWindow(d_status_info, d_workspace.activeSubWindow());
 }
@@ -5920,18 +5944,16 @@ void ApplicationWindow::updateGraphInspectorResponsiveness()
             ? (d_central_container->width() + dockCurW)
             : width();
 
-    const int expandedDockEstW = d_graph_inspector_dock->isCollapsedRail()
-            ? 300
-            : qMax(252, dockCurW);
+    const int expandedDockEstW = 288;
     const int estCentralW = totalAvailW - expandedDockEstW;
 
     bool shouldCollapse = false;
     if (!activeIsGraph && !hasSplitGraphTarget) {
         // Keep Quick Start expanded down to 920px so 1366x768 @125% laptop users see the
         // onboarding card; collapse only on very narrow windows (< 920px) or when Explorer
-        // narrows the central workspace below 780px.
-        shouldCollapse = (width() < 920) || (!explorerWindow.isHidden() && estCentralW < 780);
-    } else if (width() < 1080 || estCentralW < 780) {
+        // narrows the central workspace below 700px.
+        shouldCollapse = (width() < 920) || (!explorerWindow.isHidden() && estCentralW < 700);
+    } else if (width() < 1080 || estCentralW < 700) {
         shouldCollapse = true;
     } else if (isSplitLayout && totalAvailW < 1680) {
         shouldCollapse = true;

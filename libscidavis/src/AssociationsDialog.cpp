@@ -60,7 +60,7 @@ struct DataCurveTableRebinder : public DataCurve
         if (!c || !newTable || c->table() == newTable)
             return;
         const bool wasFull = c->isFullRange();
-        Table *DataCurve::*tblMember = &DataCurveTableRebinder::d_table;
+        QPointer<Table> DataCurve::*tblMember = &DataCurveTableRebinder::d_table;
         int DataCurve::*startMember = &DataCurveTableRebinder::d_start_row;
         int DataCurve::*endMember = &DataCurveTableRebinder::d_end_row;
         c->*tblMember = newTable;

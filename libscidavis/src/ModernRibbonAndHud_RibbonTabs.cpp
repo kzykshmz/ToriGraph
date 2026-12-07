@@ -1748,13 +1748,6 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() { return tr("Select a data range on the curve before fitting (Ctrl+Alt+S)"); },
                 QStringLiteral("btnSelect"), true);
         addRibbonButton(
-                gFit, QStringLiteral("gadget-quick-fit"), [this]() { return tr("Quick Range Fit"); },
-                [this]() { return tr("Fit within a draggable ROI range box on the graph"); },
-                [this]() {
-                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
-                        d_app->attachQuickFitGadget();
-                });
-        addRibbonButton(
                 gFit, QStringLiteral("fit-linear"), [this]() { return tr("Linear Fit"); },
                 [this]() { return tr("Linear Regression Fit"); },
                 [this]() {
@@ -2490,13 +2483,13 @@ void ModernRibbonBar::buildAllTabs()
         }
         addRibbonButton(
                 gQuickFormat, QStringLiteral("axis-scale"),
-                [this]() { return tr("Axes & Text"); },
+                [this]() { return tr("Axes"); },
                 [this]() { return tr("Edit axis ranges, tick labels and title fonts"); },
                 [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabAxis); })
                 ->setObjectName(QStringLiteral("RibbonFormatAxesBtn"));
         addRibbonButton(
                 gQuickFormat, QStringLiteral("text-label"),
-                [this]() { return tr("Legend & Text"); },
+                [this]() { return tr("Legend"); },
                 [this]() { return tr("Edit legend, annotation and plot title fonts"); },
                 [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabLegend); })
                 ->setObjectName(QStringLiteral("RibbonFormatTextBtn"));
@@ -2538,7 +2531,7 @@ void ModernRibbonBar::buildAllTabs()
         QMenu *customPresetMenu = nullptr;
         addRibbonMenuButton(
                 gPresets, QStringLiteral("page-setup"),
-                [this, kCaret]() { return tr("More Presets") + kCaret; },
+                [this, kCaret]() { return tr("Presets") + kCaret; },
                 [this]() { return tr("Apply User Presets or Edit / Add Custom Graph Style Presets"); },
                 &customPresetMenu, false);
         if (customPresetMenu) {
@@ -2592,7 +2585,7 @@ void ModernRibbonBar::buildAllTabs()
         // A1-6: Match Home tab Copy for PowerPoint behavior (works for 2D & 3D graphs, disabled when no graph)
         d_btn_export_copy_ole = addRibbonButton(
                 gExport, QStringLiteral("copy-ole"),
-                [this]() { return tr("Copy for PowerPoint (Editable)"); },
+                [this]() { return tr("Copy for PowerPoint"); },
                 []() { return ToriGraphOleUi::copyForPowerPointToolTip(); },
                 [this, activateResolvedGraphIfSplit]() {
                     if (!d_app)
@@ -2623,7 +2616,7 @@ void ModernRibbonBar::buildAllTabs()
         }
         addRibbonButton(
                 gExport, QStringLiteral("export-image"),
-                [this]() { return tr("Export Image / PDF..."); },
+                [this]() { return tr("Export Image / PDF"); },
                 [this]() { return tr("Export Graph to PNG / TIFF / PDF / SVG / EMF"); },
                 [this, activateResolvedGraphIfSplit]() {
                     if (!d_app)
@@ -2634,7 +2627,7 @@ void ModernRibbonBar::buildAllTabs()
         QMenu *moreExportMenu = nullptr;
         addRibbonMenuButton(
                 gExport, QStringLiteral("export-pdf"),
-                [this, kCaret]() { return tr("More Export") + kCaret; },
+                [this, kCaret]() { return tr("More") + kCaret; },
                 [this]() { return tr("Copy High-DPI Image, Export PDF, or Export Python Script"); },
                 &moreExportMenu);
         addRibbonMenuAction(
@@ -2681,7 +2674,7 @@ void ModernRibbonBar::buildAllTabs()
         QMenu *logScaleMenu = nullptr;
         addRibbonMenuButton(
                 gStyle, QStringLiteral("axis-scale"),
-                [this, kCaret]() { return tr("Log10") + kCaret; },
+                [this, kCaret]() { return tr("Log Scale") + kCaret; },
                 [this]() { return tr("Toggle X or Y axis between Linear and Log10 scale"); },
                 &logScaleMenu);
         if (logScaleMenu) {
@@ -2830,7 +2823,7 @@ void ModernRibbonBar::buildAllTabs()
         QMenu *formatBatchMenu = nullptr;
         addRibbonMenuButton(
                 gStyle, QStringLiteral("format-copy"),
-                [this, kCaret]() { return tr("Format & Batch") + kCaret; },
+                [this, kCaret]() { return tr("Format") + kCaret; },
                 [this]() { return tr("Copy/Paste Graph Format & Batch Plot"); }, &formatBatchMenu);
         addRibbonMenuAction(
                 formatBatchMenu, QStringLiteral("format-copy"),

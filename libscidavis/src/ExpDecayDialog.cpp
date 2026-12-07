@@ -239,25 +239,34 @@ void ExpDecayDialog::fit()
             && fitter->chiSquare() >= 0.0) {
             QPoint prevOrigin;
             bool hadPrev = false;
-            const quintptr ownerTag = reinterpret_cast<quintptr>(this);
-            for (int key : graph->textMarkerKeys()) {
-                Legend *mrk = graph->textMarker(key);
-                if (mrk && mrk->property("_tg_exp_fit_box_owner").toULongLong() == ownerTag) {
-                    prevOrigin = mrk->origin();
-                    hadPrev = true;
-                    graph->removeMarker(key);
-                    break;
+            if (d_has_result_box && d_result_box_graph == graph && d_result_box_key >= 0) {
+                for (int key : graph->textMarkerKeys()) {
+                    if (key == d_result_box_key) {
+                        if (Legend *mrk = graph->textMarker(key))
+                            prevOrigin = mrk->origin();
+                        else
+                            prevOrigin = d_result_box_origin;
+                        hadPrev = true;
+                        graph->setSelectedMarker(key, false);
+                        graph->removeMarker();
+                        break;
+                    }
                 }
             }
+            d_has_result_box = false;
+            d_result_box_key = -1;
             fitter->insertFitSummaryBoxOnGraph();
             const QVector<int> keysAfter = graph->textMarkerKeys();
             if (!keysAfter.isEmpty()) {
-                if (Legend *mrk = graph->textMarker(keysAfter.last())) {
-                    mrk->setProperty("_tg_exp_fit_box_owner", static_cast<qulonglong>(ownerTag));
+                d_result_box_key = keysAfter.last();
+                d_result_box_graph = graph;
+                d_has_result_box = true;
+                if (Legend *mrk = graph->textMarker(d_result_box_key)) {
                     if (hadPrev) {
                         mrk->setOrigin(prevOrigin);
                         graph->replot();
                     }
+                    d_result_box_origin = mrk->origin();
                 }
             }
         }

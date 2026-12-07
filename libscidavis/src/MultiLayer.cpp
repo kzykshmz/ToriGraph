@@ -63,6 +63,7 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QScrollArea>
 #include <QShowEvent>
 #include <QSpinBox>
@@ -777,6 +778,7 @@ LayerButton *MultiLayer::addLayerButton()
 
 Graph *MultiLayer::addLayer(int x, int y, int width, int height)
 {
+    QScopedValueRollback<bool> suppressResize(d_suppress_canvas_resize_layout, true);
     Graph *styleTemplate = nullptr;
     if (!d_is_restoring_snapshot) {
         for (int i = 0; i < graphsList.count(); ++i) {
@@ -789,7 +791,6 @@ Graph *MultiLayer::addLayer(int x, int y, int width, int height)
         }
     }
 
-    addLayerButton();
     if (!width && !height) {
         width = graph_width;
         height = graph_height;
@@ -840,6 +841,7 @@ Graph *MultiLayer::addLayer(int x, int y, int width, int height)
     }
 
     graphsList.append(g);
+    addLayerButton();
 
     active_graph = g;
     g->show();
@@ -1943,7 +1945,7 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
 
         return false;
     } else if (e->type() == QEvent::Resize && object == (QObject *)canvas) {
-        if (!d_suppress_canvas_resize_layout)
+        if (!d_suppress_canvas_resize_layout && !d_is_restoring_snapshot)
             resizeLayers((const QResizeEvent *)e);
         updateCanvasStatusPill();
     } else if (e->type() == QEvent::Show && object == (QObject *)canvas) {
@@ -2231,7 +2233,13 @@ QString MultiLayer::pageSetupTagsString(bool includeWindowSize) const
                  .arg((d_page_bg_color.isValid() ? d_page_bg_color : QColor(Qt::white))
                               .name(QColor::HexArgb));
     if (includeWindowSize) {
-        const QSize normSz = isMaximized() ? normalGeometry().size() : size();
+        QSize normSz = isMaximized() ? normalGeometry().size() : size();
+        if (isMaximized() && (!normSz.isValid() || normSz.width() < 100 || normSz.height() < 100)) {
+            normSz = (d_base_page_px.isValid() && d_base_page_px.width() >= 100
+                      && d_base_page_px.height() >= 100)
+                    ? d_base_page_px
+                    : QSize(520, 520);
+        }
         if (normSz.width() >= 100 && normSz.height() >= 100) {
             s += QString("<ToriWinSize w=\"%1\" h=\"%2\"/>\n")
                          .arg(normSz.width())

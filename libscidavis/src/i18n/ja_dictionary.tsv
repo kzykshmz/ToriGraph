@@ -5845,6 +5845,10 @@ LOWESS, Whittaker, IIR & Matrix 2D Filters	LOWESS・Whittaker・IIR・2D行列�
 Lock or Unlock Active Graph Aspect Ratio on Window Resize	ウィンドウサイズ変更時にアクティブなグラフの縦横比を固定/解除
 Mask Outlier Points, Mask Region, or Clear Masks	外れ値点マスク・領域マスク・マスク解除
 Materials & Tools	材料・曲線ツール
+Legend Label:	凡例ラベル:
+Open Table	ワークシートを開く
+Overall Font:	全体フォント:
+Axis break, tick length & grid	軸の省略記号・目盛り長さ・グリッド
 More Export	その他エクスポート
 More Gadgets	その他ガジェット
 More New	その他新規
@@ -7984,7 +7988,10 @@ Summary of the usage record kept on this PC (off by default)	この PC に保存
 Open or create a graph to see the tips.	ヒントを表示するにはグラフを開くか作成してください。
 Shortcuts and Usage Records	ショートカットと利用状況の記録
 Off by default. Records which commands and dialogs you use, with the time, to show frequent and unused commands. Values, file names and typed text are not recorded, and nothing is sent over the network.	既定ではオフです。使ったコマンドとダイアログを時刻とともに記録し、よく使うコマンドと使っていないコマンドを示します。数値・ファイル名・入力した文字は記録せず、ネットワークには一切送りません。
-ISIJ 85mm	ISIJ 85mm	ModernRibbonBar
+ISIJ 85mm	ISIJ 85mm 論文	ModernRibbonBar
+Math & Tools	演算・ツール	ModernRibbonBar
+Multivariate	多変量	ModernRibbonBar
+Advanced Fit	高度回帰	ModernRibbonBar
 More	その他	ModernRibbonBar
 Add or reconstruct legend on the active graph (Ctrl+L)	アクティブなグラフに凡例を追加または再作成 (Ctrl+L)
 Add or remove curves on the active graph (Ctrl+Shift+D)	アクティブなグラフの曲線を追加または削除 (Ctrl+Shift+D)
@@ -7996,6 +8003,7 @@ Arrow	矢印
 Assign Curve to Right Y Axis	曲線を右 Y 軸に割り当て
 Assign to Right &Y Axis	右 Y 軸に割り当て(&Y)
 Auto Margins	余白を自動調整
+Auto-adjust Margins	余白を自動調整
 Auto-Adjust Margins & Layout	余白・レイアウトを自動調整
 Automatically adjust plot margins to prevent label clipping	ラベルが切れないようプロット余白を自動調整
 Clear Role	役割を解除
