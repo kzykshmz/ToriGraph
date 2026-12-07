@@ -3553,14 +3553,16 @@ void ApplicationWindow::showCurveWorksheet(Graph *g, int curveIndex)
             g->createTable(pc);
         } else {
             const QString colTitle = it->title().text();
-            showTable(colTitle);
             DataCurve *dc = dynamic_cast<DataCurve *>(pc);
             Table *t = dc ? dc->table() : table(colTitle);
-            if (!t)
-                t = table(colTitle);
             if (t) {
+                // Table/column names can contain underscores: resolve the owner from the
+                // curve before showing it, rather than guessing from a display string.
+                showTable(t->name());
                 const int colIdx = t->colIndex(colTitle);
                 if (colIdx >= 0) {
+                    if (t->numRows() > 0)
+                        t->setCellsSelected(0, colIdx, t->numRows() - 1, colIdx);
                     if (clickedRow >= 0 && clickedRow < t->numRows()) {
                         t->deselectAll();
                         t->setCellSelected(clickedRow, colIdx, true);

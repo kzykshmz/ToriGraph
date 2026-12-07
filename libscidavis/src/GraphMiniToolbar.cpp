@@ -27,6 +27,7 @@
 
 #include <QApplication>
 #include <QColorDialog>
+#include <QInputDialog>
 #include <QCoreApplication>
 #include <QCursor>
 #include <QElapsedTimer>
@@ -327,6 +328,21 @@ void registerMiniToolbarTranslations()
     reg("Alt+F10: move the keyboard focus into this toolbar (Tab: next button, Esc: back to the graph)",
         "Alt+F10: キーボードでこのツールバーに移動 (Tab: 次のボタン、Esc: グラフに戻る)");
     reg("Select Symbol Shape", "シンボル形状を選択");
+    regCtx("Color", "色");
+    regCtx("Text color", "文字色");
+    regCtx("More...", "その他...");
+    regCtx("Line style", "線種");
+    regCtx("Solid", "実線");
+    regCtx("Dash", "破線");
+    regCtx("Dot", "点線");
+    regCtx("Dash dot", "一点鎖線");
+    regCtx("Width %1 pt", "線幅 %1 pt");
+    regCtx("Symbol %1 pt", "記号 %1 pt");
+    regCtx("Size %1 pt", "文字 %1 pt");
+    reg("Enter font size", "文字サイズを入力");
+    reg("Axis labels and title (pt)", "目盛ラベルと軸タイトル (pt)");
+    reg("Text size (pt)", "文字サイズ (pt)");
+    reg("Change Line Style", "線種を変更");
     reg("Change Symbol Shape", "シンボル形状を変更");
     regCtx("Circle", "丸 (●)");
     regCtx("Square", "四角 (■)");
@@ -749,6 +765,68 @@ void GraphMiniToolbar::addSeparatorLine()
     d_layout->addWidget(sep);
 }
 
+void GraphMiniToolbar::foldSecondaryActions(int first, int last)
+{
+    if (!d_layout || first < 0 || last < first || last >= d_layout->count())
+        return;
+    auto *more = new QToolButton(this);
+    more->setObjectName(QStringLiteral("MiniMoreActions"));
+    more->setText(tr("More..."));
+    more->setToolTip(tr("More..."));
+    more->setFocusPolicy(Qt::TabFocus);
+    QList<QPointer<QToolButton>> buttons;
+    for (int i = first; i <= last; ++i) {
+        QLayoutItem *item = d_layout->takeAt(first);
+        QWidget *widget = item->widget();
+        if (auto *button = qobject_cast<QToolButton *>(widget)) {
+            button->setParent(more);
+            button->hide();
+            buttons.append(button);
+        } else if (widget) {
+            widget->deleteLater();
+        }
+        delete item;
+    }
+    d_layout->insertWidget(first, more);
+    connect(more, &QToolButton::clicked, this, [this, more, buttons]() {
+        QMenu menu;
+        QMap<QAction *, QPointer<QToolButton>> targets;
+        for (const auto &button : buttons) {
+            if (!button)
+                continue;
+            QAction *action = menu.addAction(button->icon(), button->toolTip());
+            action->setCheckable(button->isCheckable());
+            action->setChecked(button->isChecked());
+            action->setEnabled(button->isEnabled());
+            targets.insert(action, button);
+        }
+        QPointer<GraphMiniToolbar> self(this);
+        QPointer<Graph> graph(d_graph);
+        const auto target = d_target;
+        const int axis = d_axis_id;
+        const int curve = d_curve_index;
+        const long curveKey = graph && target == TargetCurve && curve >= 0
+                        && curve < graph->curves() ? graph->curveKey(curve) : -1;
+        Legend *legend = d_legend;
+        d_in_modal_dialog = true;
+        QAction *chosen = menu.exec(more->mapToGlobal(QPoint(0, more->height())));
+        if (!self)
+            return;
+        d_in_modal_dialog = false;
+        if (!graph || d_graph != graph || d_target != target || d_axis_id != axis
+            || d_curve_index != curve || d_legend != legend)
+            return;
+        if (target == TargetCurve
+            && (curve < 0 || curve >= graph->curves() || graph->curveKey(curve) != curveKey))
+            return;
+        if (target == TargetLegend && !isLegendValid())
+            return;
+        const auto button = targets.value(chosen);
+        if (button && button->isEnabled())
+            button->click();
+    });
+}
+
 QRect GraphMiniToolbar::computeAvailableBounds(const QPoint &anchorGlobal) const
 {
     QScreen *scr = QGuiApplication::screenAt(anchorGlobal);
@@ -1001,10 +1079,10 @@ void GraphMiniToolbar::rebuildCurrentButtons()
 
         // 1. Color swatch
         QToolButton *colorBtn =
-                addActionBtn(QString(), tr("Select Curve Color"), SLOT(onCurvePickColor()));
+                addActionBtn(tr("Color"), tr("Select Curve Color"), SLOT(onCurvePickColor()));
         colorBtn->setIcon(makeColorSwatchIcon(curCol, isHollow));
         colorBtn->setIconSize(QSize(16, 16));
-        colorBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        colorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
         addSeparatorLine();
 
@@ -1028,7 +1106,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         wDecBtn->setEnabled(hasLine);
 
         QToolButton *wReadoutBtn = addActionBtn(
-                hasLine ? QStringLiteral("%1 pt").arg(wStr) : tr("Off"),
+                hasLine ? tr("Width %1 pt").arg(wStr) : tr("Off"),
                 hasLine ? tr("Line Width: %1 pt — click to choose a preset").arg(wStr)
                         : tr("Line Width: Off (Scatter mode) — click to show line"),
                 SLOT(onCurvePickLineWidth()));
@@ -1040,6 +1118,11 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                         : tr("Show Line (currently hidden in Scatter mode)"),
                 SLOT(onCurveLineWidthInc()));
         wIncBtn->setProperty("miniStepper", true);
+
+        QToolButton *lineStyleBtn = addActionBtn(tr("Line style"), tr("Line style"),
+                                                SLOT(onCurvePickLineStyle()));
+        lineStyleBtn->setEnabled(hasLine);
+        lineStyleBtn->setObjectName(QStringLiteral("MiniLineStyle"));
 
         addSeparatorLine();
 
@@ -1069,7 +1152,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         sDecBtn->setEnabled(hasSym);
 
         QToolButton *sReadoutBtn = addActionBtn(
-                hasSym ? QStringLiteral("%1 pt").arg(sStr) : tr("Off"),
+                hasSym ? tr("Symbol %1 pt").arg(sStr) : tr("Off"),
                 hasSym ? tr("Symbol Size: %1 pt — click to choose a preset").arg(sStr)
                        : tr("Symbol Size: Off — click to show symbols"),
                 SLOT(onCurvePickSymbolSize()));
@@ -1084,6 +1167,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
 
         addSeparatorLine();
 
+        const int curveSetupStart = d_layout->count();
         // 9. Right-Y Axis toggle + conditional Match Y-Right Axis Color
         const bool onRightY = (c->yAxis() == QwtPlot::yRight);
         QToolButton *rightYBtn = addActionBtn(QString(), tr("Assign to Right Y Axis"),
@@ -1145,6 +1229,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                          false, false, QStringLiteral("unmask-points"));
         }
 
+        foldSecondaryActions(curveSetupStart, d_layout->count() - 1);
         // 12. Full Curve settings dialog
         addSeparatorLine();
         addActionBtn(tr("Details..."), tr("Open full Curve settings dialog"),
@@ -1177,6 +1262,24 @@ void GraphMiniToolbar::rebuildCurrentButtons()
             oppAxis = QwtPlot::yLeft;
         const bool oppVisible = d_graph->isAxisBackboneVisible(oppAxis);
 
+        QToolButton *axisColorBtn = addActionBtn(tr("Text color"), tr("Select Text Color"),
+                                                SLOT(onAxisPickTextColor()));
+        axisColorBtn->setIcon(makeColorSwatchIcon(d_graph->axisNumbersColor(d_axis_id), false));
+        axisColorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        axisColorBtn->setObjectName(QStringLiteral("MiniAxisTextColor"));
+
+        // Frequent text formatting precedes axis setup commands.
+        const double axPt = PlotStyleLimits::effectiveFontPointSizeF(p->axisFont(d_axis_id), 12.0);
+        addActionBtn(QString(), tr("Decrease Axis Font Size"), SLOT(onAxisFontDec()),
+                     false, false, QStringLiteral("font-dec"));
+        QToolButton *axFontLbl = addActionBtn(tr("Size %1 pt").arg(formatCompactPt(axPt)),
+                                             tr("Enter font size"), SLOT(onAxisPickFontSize()));
+        axFontLbl->setProperty("miniReadout", true);
+        axFontLbl->setObjectName(QStringLiteral("MiniAxisFontSize"));
+        addActionBtn(QString(), tr("Increase Axis Font Size"), SLOT(onAxisFontInc()),
+                     false, false, QStringLiteral("font-inc"));
+
+        addSeparatorLine();
         // 1. Rescale This Axis
         addActionBtn(QString(), tr("Rescale This Axis"), SLOT(onAxisAutoRange()),
                      false, false, QStringLiteral("zoom-auto"));
@@ -1185,6 +1288,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                      isLog ? tr("Scale: Log10 — click for Linear")
                            : tr("Scale: Linear — click for Log10"),
                      SLOT(onAxisToggleLog()), true, isLog, QStringLiteral("axis-log"));
+        const int axisSetupStart = d_layout->count();
         // 3. Reverse Axis toggle (tooltip reports current state)
         QToolButton *revBtn = addActionBtn(
                 QString(),
@@ -1225,17 +1329,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                      false, false, QStringLiteral("curve-add"));
 
         addSeparatorLine();
-        // 7-8. Font - [readout pt] +
-        const double axPt = PlotStyleLimits::effectiveFontPointSizeF(p->axisFont(d_axis_id), 12.0);
-        addActionBtn(QString(), tr("Decrease Axis Font Size"), SLOT(onAxisFontDec()),
-                     false, false, QStringLiteral("font-dec"));
-        QLabel *axFontLbl = new QLabel(QStringLiteral("%1 pt").arg(formatCompactPt(axPt)), this);
-        axFontLbl->setProperty("miniReadoutLabel", true);
-        axFontLbl->setFocusPolicy(Qt::NoFocus);
-        d_layout->addWidget(axFontLbl);
-        addActionBtn(QString(), tr("Increase Axis Font Size"), SLOT(onAxisFontInc()),
-                     false, false, QStringLiteral("font-inc"));
-
+        foldSecondaryActions(axisSetupStart, d_layout->count() - 1);
         // 9. Full Axis settings dialog (opens on exact QwtPlot::Axis via setCurrentQwtAxis)
         addSeparatorLine();
         addActionBtn(tr("Details..."), tr("Open full Axis settings dialog"),
@@ -1366,19 +1460,25 @@ void GraphMiniToolbar::rebuildCurrentButtons()
 
         // Text Color swatch
         QToolButton *txtColorBtn =
-                addActionBtn(QString(), tr("Select Text Color"), SLOT(onLegendPickTextColor()));
+                addActionBtn(tr("Text color"), tr("Select Text Color"), SLOT(onLegendPickTextColor()));
         txtColorBtn->setIcon(makeColorSwatchIcon(d_legend->textColor(), false));
         txtColorBtn->setIconSize(QSize(16, 16));
-        txtColorBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        txtColorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
-        // Box Frame & Transparent Background
-        addActionBtn(QString(), tr("Box Frame"), SLOT(onLegendToggleFrame()),
-                     true, framed, QStringLiteral("frame-box-inward"));
-        addActionBtn(QString(), tr("Transparent Background"),
-                     SLOT(onLegendToggleTransparent()), true, transp, QStringLiteral("legend"));
+        // Font - [readout pt] +
+        const double legPt = PlotStyleLimits::effectiveFontPointSizeF(d_legend->font(), 12.0);
+        addActionBtn(QString(),
+                     isMainLegend ? tr("Decrease Legend Font Size") : tr("Decrease Text Font Size"),
+                     SLOT(onLegendFontDec()), false, false, QStringLiteral("font-dec"));
+        QToolButton *legFontLbl = addActionBtn(tr("Size %1 pt").arg(formatCompactPt(legPt)),
+                                              tr("Enter font size"), SLOT(onLegendPickFontSize()));
+        legFontLbl->setProperty("miniReadout", true);
+        legFontLbl->setObjectName(QStringLiteral("MiniLegendFontSize"));
+        addActionBtn(QString(),
+                     isMainLegend ? tr("Increase Legend Font Size") : tr("Increase Text Font Size"),
+                     SLOT(onLegendFontInc()), false, false, QStringLiteral("font-inc"));
 
         addSeparatorLine();
-
         // A3-4: Multi-line primary legends edit individual lines inline instead of applying
         // whole-legend all-line sub/superscript toggles; single-line legends and TextAnnotations
         // keep direct x2 / x^2 toggles.
@@ -1396,19 +1496,11 @@ void GraphMiniToolbar::rebuildCurrentButtons()
 
         addSeparatorLine();
 
-        // Font - [readout pt] +
-        const double legPt = PlotStyleLimits::effectiveFontPointSizeF(d_legend->font(), 12.0);
-        addActionBtn(QString(),
-                     isMainLegend ? tr("Decrease Legend Font Size") : tr("Decrease Text Font Size"),
-                     SLOT(onLegendFontDec()), false, false, QStringLiteral("font-dec"));
-        QLabel *legFontLbl = new QLabel(QStringLiteral("%1 pt").arg(formatCompactPt(legPt)), this);
-        legFontLbl->setProperty("miniReadoutLabel", true);
-        legFontLbl->setFocusPolicy(Qt::NoFocus);
-        d_layout->addWidget(legFontLbl);
-        addActionBtn(QString(),
-                     isMainLegend ? tr("Increase Legend Font Size") : tr("Increase Text Font Size"),
-                     SLOT(onLegendFontInc()), false, false, QStringLiteral("font-inc"));
-
+        const int legendSetupStart = d_layout->count();
+        addActionBtn(QString(), tr("Box Frame"), SLOT(onLegendToggleFrame()),
+                     true, framed, QStringLiteral("frame-box-inward"));
+        addActionBtn(QString(), tr("Transparent Background"),
+                     SLOT(onLegendToggleTransparent()), true, transp, QStringLiteral("legend"));
         if (isMainLegend) {
             addSeparatorLine();
             addActionBtn(QString(), tr("Horizontal Legend"), SLOT(onLegendCycleColumns()),
@@ -1416,6 +1508,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
             addActionBtn(QString(), tr("Reconstruct Legend"), SLOT(onLegendReconstruct()),
                          false, false, QStringLiteral("recalc-now"));
         }
+        foldSecondaryActions(legendSetupStart, d_layout->count() - 1);
 
         // Full Legend / Text settings dialog
         addSeparatorLine();
@@ -1976,6 +2069,51 @@ void GraphMiniToolbar::onCurvePickSymbolShape()
     d_graph->replot();
     d_graph->notifyChanges();
     commitGraphUndo(tr("Change Symbol Shape"), beforeSnap);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onCurvePickLineStyle()
+{
+    if (!d_graph || d_curve_index < 0 || d_curve_index >= d_graph->curves())
+        return;
+    const QwtPlotCurve *curve = d_graph->curve(d_curve_index);
+    if (!curve || curve->style() == QwtPlotCurve::NoCurve)
+        return;
+    const int index = d_curve_index;
+    const long key = d_graph->curveKey(index);
+    const Qt::PenStyle current = curve->pen().style();
+    QMenu menu;
+    const QStringList names = { tr("Solid"), tr("Dash"), tr("Dot"), tr("Dash dot") };
+    const Qt::PenStyle styles[] = { Qt::SolidLine, Qt::DashLine, Qt::DotLine, Qt::DashDotLine };
+    for (int i = 0; i < names.size(); ++i) {
+        QAction *action = menu.addAction(names[i]);
+        action->setData(int(styles[i]));
+        action->setCheckable(true);
+        action->setChecked(current == styles[i]);
+    }
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    d_in_modal_dialog = true;
+    QAction *picked = menu.exec(mapToGlobal(QPoint(0, height() + 2)));
+    if (!self)
+        return;
+    d_in_modal_dialog = false;
+    if (!picked || !graph || d_graph != graph || d_target != TargetCurve
+        || d_curve_index != index || index >= graph->curves() || graph->curveKey(index) != key)
+        return;
+    QwtPlotCurve *target = graph->curve(index);
+    const auto style = static_cast<Qt::PenStyle>(picked->data().toInt());
+    if (!target || target->style() == QwtPlotCurve::NoCurve || target->pen().style() == style)
+        return;
+    const QString before = beginGraphUndo();
+    QPen pen = target->pen();
+    pen.setStyle(style);
+    target->setPen(pen);
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(tr("Change Line Style"), before);
     rebuildCurrentButtons();
     adjustSize();
     reclampToAvailableBounds();
@@ -2876,6 +3014,107 @@ void GraphMiniToolbar::onAxisFontDec()
 void GraphMiniToolbar::onAxisFontInc()
 {
     adjustAxisFont(1);
+}
+
+void GraphMiniToolbar::onAxisPickFontSize()
+{
+    pickFontSize(true);
+}
+
+void GraphMiniToolbar::onAxisPickTextColor()
+{
+    if (!d_graph || d_target != TargetAxis)
+        return;
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    const int axis = d_axis_id;
+    const QColor chosen = pickColorWithPalettePopup(qobject_cast<QWidget *>(sender()),
+            graph->axisNumbersColor(axis), tr("Select Text Color"));
+    if (!self || !graph || d_graph != graph || d_target != TargetAxis || d_axis_id != axis
+        || !chosen.isValid())
+        return;
+    if (graph->axisNumbersColor(axis) == chosen && graph->axisTitleColor(axis) == chosen)
+        return;
+    QStringList colors = graph->axesNumColors();
+    if (axis < 0 || axis >= colors.size())
+        return;
+    const QString before = beginGraphUndo();
+    colors[axis] = chosen.name();
+    graph->setAxesNumColors(colors);
+    graph->setAxisTitleColor(axis, chosen);
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(tr("Change Text Color"), before);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onLegendPickFontSize()
+{
+    pickFontSize(false);
+}
+
+void GraphMiniToolbar::pickFontSize(bool axis)
+{
+    if (!d_graph || !d_graph->plotWidget() || (axis ? d_target != TargetAxis : !isLegendValid()))
+        return;
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    const int axisId = d_axis_id;
+    Legend *legend = d_legend;
+    int markerKey = -1;
+    if (!axis) {
+        for (int key : graph->plotWidget()->markerKeys()) {
+            if (graph->plotWidget()->marker(key) == legend) {
+                markerKey = key;
+                break;
+            }
+        }
+    }
+    const QFont current = axis ? graph->plotWidget()->axisFont(axisId) : legend->font();
+    bool accepted = false;
+    d_in_modal_dialog = true;
+    // Parentless: the graph or toolbar may be destroyed while the nested event loop runs.
+    const double value = QInputDialog::getDouble(nullptr, tr("Enter font size"),
+            axis ? tr("Axis labels and title (pt)") : tr("Text size (pt)"),
+            PlotStyleLimits::effectiveFontPointSizeF(current, 12.0),
+            PlotStyleLimits::kFontSizeMin, PlotStyleLimits::kFontSizeMax, 1, &accepted);
+    if (!self)
+        return;
+    d_in_modal_dialog = false;
+    if (!accepted || !graph || d_graph != graph || !graph->plotWidget())
+        return;
+    if (axis) {
+        if (d_target != TargetAxis || d_axis_id != axisId)
+            return;
+    } else if (d_target != TargetLegend || d_legend != legend || markerKey < 0
+               || graph->plotWidget()->marker(markerKey) != legend) {
+        return;
+    }
+    QFont font = axis ? graph->plotWidget()->axisFont(axisId) : legend->font();
+    QFont title;
+    if (axis)
+        title = graph->axisTitleFont(axisId);
+    if (qFuzzyCompare(font.pointSizeF(), value)
+        && (!axis || qFuzzyCompare(title.pointSizeF(), value)))
+        return;
+    const QString before = beginGraphUndo();
+    font.setPointSizeF(value);
+    if (axis) {
+        graph->setAxisFont(axisId, font);
+        title.setPointSizeF(value);
+        graph->setAxisTitleFont(axisId, title);
+    } else {
+        legend->setFont(font);
+    }
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(axis ? tr("Adjust Axis Font Size") : tr("Adjust Legend Font Size"), before,
+                    kMergeMiniFont);
+    rebuildCurrentButtons();
+    adjustSize();
+    reclampToAvailableBounds();
 }
 
 void GraphMiniToolbar::onCanvasToggleBoxFrame()

@@ -126,6 +126,52 @@ using namespace GraphInspectorInternal;
 
 namespace {
 
+// Keep less frequent controls available without making everyday formatting scroll past them.
+// Moving layout items preserves their signals, visibility rules and keyboard focus handling.
+void foldInspectorSection(QVBoxLayout *layout, int first, int last,
+                          const char *title, const QString &name)
+{
+    if (first < 0 || last < first)
+        return;
+    QWidget *parent = layout->parentWidget();
+    auto *body = new QWidget(parent);
+    body->setObjectName(name + QStringLiteral("Body"));
+    auto *contents = new QVBoxLayout(body);
+    contents->setContentsMargins(0, 0, 0, 0);
+    contents->setSpacing(layout->spacing());
+    for (int i = first; i <= last; ++i) {
+        QLayoutItem *item = layout->takeAt(first);
+        if (QWidget *widget = item->widget()) {
+            // Preserve conditional hides when reparenting into the disclosure body.
+            const bool explicitlyHidden = widget->isHidden()
+                    && widget->testAttribute(Qt::WA_WState_ExplicitShowHide);
+            contents->addWidget(widget);
+            widget->setVisible(!explicitlyHidden);
+            delete item;
+        } else if (QLayout *child = item->layout()) {
+            contents->addLayout(child);
+        } else {
+            contents->addItem(item);
+        }
+    }
+    auto *toggle = new QToolButton(parent);
+    toggle->setObjectName(name);
+    toggle->setProperty("inspectorSectionTitle", QString::fromLatin1(title));
+    toggle->setText(QCoreApplication::translate("GraphInspectorDock", title));
+    toggle->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    toggle->setArrowType(Qt::RightArrow);
+    toggle->setCheckable(true);
+    toggle->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    toggle->setMinimumHeight(28);
+    QObject::connect(toggle, &QToolButton::toggled, body, [toggle, body](bool expanded) {
+        body->setVisible(expanded);
+        toggle->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+    });
+    layout->insertWidget(first, toggle);
+    layout->insertWidget(first + 1, body);
+    body->hide();
+}
+
 // Font size box: whole sizes read "14 pt", fractional ones "12.9 pt" (the lab slide preset).
 class InspectorPtSpinBox : public QDoubleSpinBox
 {
@@ -1567,7 +1613,15 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     fntGrid->addWidget(d_spin_axis_title_pt, 0, 1);
     fntGrid->addWidget(d_lbl_tick_pt, 1, 0);
     fntGrid->addWidget(d_spin_axis_tick_pt, 1, 1);
-    lay->addLayout(fntGrid);
+    // Font sizes belong beside the title, before range, breaks and tick configuration.
+    const int fontIndex = lay->indexOf(d_axis_sym_bar) + 1;
+    lay->insertLayout(fontIndex, fntGrid);
+    lay->removeWidget(d_chk_lock_all_axes_font);
+    lay->insertWidget(fontIndex + 1, d_chk_lock_all_axes_font);
+    d_spin_axis_title_pt->setObjectName(QStringLiteral("InspectorAxisTitleSize"));
+    d_spin_axis_tick_pt->setObjectName(QStringLiteral("InspectorAxisTickSize"));
+    foldInspectorSection(lay, lay->indexOf(d_chk_axis_break), lay->count() - 1,
+                         "Ticks, breaks and reference lines", QStringLiteral("InspectorAxisAdvanced"));
 
     lay->addStretch(1);
     return page;
@@ -3362,8 +3416,8 @@ QWidget *GraphInspectorDock::buildLegendInspector()
 
     d_leg_sym_bar = buildRichTextBar(d_leg_text_wrap, RichTargetMode::LegendOrAnnot);
 
-    legGrid->addWidget(d_lbl_leg_frame, 0, 0);
-    legGrid->addWidget(d_combo_leg_frame, 0, 1);
+    legGrid->addWidget(d_lbl_leg_font_pt, 0, 0);
+    legGrid->addWidget(d_spin_leg_font_pt, 0, 1);
     legGrid->addWidget(d_lbl_leg_header, 1, 0);
     legGrid->addWidget(d_edit_leg_header, 1, 1);
     legGrid->addWidget(d_edit_annot_text, 1, 1);
@@ -3371,9 +3425,16 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     legGrid->addWidget(d_leg_sym_bar, 3, 0, 1, 2);
     legGrid->addWidget(d_lbl_leg_cols, 4, 0);
     legGrid->addWidget(d_spin_leg_cols, 4, 1);
-    legGrid->addWidget(d_lbl_leg_font_pt, 5, 0);
-    legGrid->addWidget(d_spin_leg_font_pt, 5, 1);
-    legWrapLay->addLayout(legGrid);
+    legGrid->addWidget(d_lbl_leg_frame, 5, 0);
+    legGrid->addWidget(d_combo_leg_frame, 5, 1);
+    // Put text editing before the six positioning presets and overlap controls.
+    legWrapLay->removeWidget(d_sec_legend_style_lbl);
+    legWrapLay->insertWidget(0, d_sec_legend_style_lbl);
+    legWrapLay->insertLayout(1, legGrid);
+    d_spin_leg_font_pt->setObjectName(QStringLiteral("InspectorLegendFontSize"));
+    foldInspectorSection(legWrapLay, legWrapLay->indexOf(d_sec_legend_pos_lbl),
+                         legWrapLay->count() - 1, "Legend placement",
+                         QStringLiteral("InspectorLegendPlacement"));
 
     // A3-4: Per-curve legend label editor (compact swatch + QLineEdit per curve, primary legend only)
     d_leg_entries_wrap = new QWidget(d_leg_text_wrap);

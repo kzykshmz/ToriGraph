@@ -415,6 +415,10 @@ static void registerInspectorExtraTranslations()
         reg("Colorbar Title", "カラーバータイトル");
         reg("Enter colorbar title...", "カラーバータイトルを入力...");
         reg("Edit Colorbar Title", "カラーバータイトルの編集");
+        reg("Ticks, breaks and reference lines", "目盛・軸の省略・基準線");
+        reg("Legend placement", "凡例の配置");
+        reg("Objects", "対象一覧");
+        reg("ISIJ Style", "ISIJ様式");
         reg("Quick Start Guide", "クイックスタートガイド");
         reg("Create publication-ready graphs in 3 easy steps",
             "3ステップで論文品質のグラフを作成できます");
@@ -1539,7 +1543,7 @@ void GraphInspectorDock::buildUi()
 
     // --- Top Pane: Object Manager ---
     QWidget *topPane = new QWidget(d_splitter);
-    topPane->setMinimumHeight(76);
+    topPane->setMinimumHeight(150);
     QVBoxLayout *topLayout = new QVBoxLayout(topPane);
     topLayout->setContentsMargins(6, 4, 6, 4);
     topLayout->setSpacing(4);
@@ -2360,7 +2364,7 @@ void GraphInspectorDock::retranslateUi()
     }
 
     if (d_obj_mgr_title_lbl)
-        d_obj_mgr_title_lbl->setText(tr("Object Manager"));
+        d_obj_mgr_title_lbl->setText(tr("Objects"));
     if (d_btn_add_curve) {
         d_btn_add_curve->setText(tr("+ Add"));
         d_btn_add_curve->setToolTip(tr("Add Curve(s) from Worksheet"));
@@ -2431,7 +2435,7 @@ void GraphInspectorDock::retranslateUi()
     if (d_sec_presets_lbl)
         d_sec_presets_lbl->setText(tr("1-Click Publication & Slide Presets"));
     if (d_btn_preset_isij) {
-        d_btn_preset_isij->setText(tr("ISIJ 85mm"));
+        d_btn_preset_isij->setText(tr("ISIJ Style"));
         d_btn_preset_isij->setToolTip(
                 tr("85 mm single-column journal preset with Arial fonts and inward ticks"));
     }
@@ -3078,6 +3082,11 @@ void GraphInspectorDock::retranslateUi()
         tb->setToolTip(tipArg.isEmpty() ? translated : translated.arg(tipArg));
     }
 
+    for (QToolButton *button : findChildren<QToolButton *>()) {
+        const QByteArray title = button->property("inspectorSectionTitle").toString().toLatin1();
+        if (!title.isEmpty())
+            button->setText(QCoreApplication::translate("GraphInspectorDock", title.constData()));
+    }
     // C2 "Details..." button (built once in the constructor, so it is retranslated here).
     if (QPushButton *detailsBtn = findChild<QPushButton *>(QStringLiteral("InspectorDetailsButton"))) {
         detailsBtn->setText(tr("Details..."));

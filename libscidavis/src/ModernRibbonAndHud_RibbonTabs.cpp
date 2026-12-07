@@ -46,6 +46,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontMetrics>
+#include <QWidgetAction>
 #include <QFormLayout>
 #include <QGraphicsDropShadowEffect>
 #include <QGridLayout>
@@ -299,6 +300,13 @@ void registerRibbonCollapseTranslations()
             ToriGraphFullJapaneseTranslator::registerExtraTranslation(QString::fromUtf8(en),
                                                                       QString::fromUtf8(ja));
         };
+        reg("Graph Format", "グラフの書式");
+        reg("Line & Symbol", "線・記号");
+        reg("Axes & Text", "軸・文字");
+        reg("Legend & Text", "凡例・文字");
+        reg("Edit graph line colors, widths and symbols", "線の色・太さ・種類と記号を変更します");
+        reg("Edit axis ranges, tick labels and title fonts", "軸の範囲、目盛ラベル、軸タイトルの文字を変更します");
+        reg("Edit legend, annotation and plot title fonts", "凡例・注釈・グラフタイトルの文字を変更します");
         reg("File", "ファイル");
         reg("Undo / Redo", "元に戻す/やり直し");
         reg("Clipboard", "クリップボード");
@@ -373,6 +381,7 @@ void registerRibbonCollapseTranslations()
         reg("Apply a saved graph template (.qpt) to the active worksheet",
             "保存済みのグラフテンプレート (.qpt) を現在のワークシートへ適用します");
         reg("Worksheet", "ワークシート");
+        reg("Show or hide the worksheet panel", "ワークシートパネルを表示・非表示にします");
         reg("Set X", "X列に設定");
         reg("Set selected column(s) as X axis data", "選択列をX軸データに設定");
         reg("Set Y", "Y列に設定");
@@ -382,6 +391,12 @@ void registerRibbonCollapseTranslations()
         reg("Set Label", "ラベルに設定");
         reg("Set selected column(s) as text labels", "選択列をテキストラベル列に設定");
         reg("Formula F(x)=", "数式 F(x)=");
+        reg("Column Settings", "列の設定");
+        reg("Select a column in worksheet %1 first.",
+            "先にワークシート「%1」で対象の列を選択してください。");
+        reg("Save Graph...", "グラフを保存…");
+        reg("Export Graph to PNG / TIFF / PDF / SVG / EMF",
+            "グラフを PNG / TIFF / PDF / SVG / EMF 形式で保存します");
         reg("Edit column formula, long name, units, and numeric format",
             "列の数式、長い名前、単位、数値書式を編集");
         reg("Sort...", "並べ替え...");
@@ -868,6 +883,19 @@ void ModernRibbonBar::buildAllTabs()
 
     const QString kCaret = QString::fromUtf8(" \xE2\x96\xBE");
 
+    auto openInspectorPage = [this](GraphInspectorDock::InspectorPageIndex page) {
+        if (MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
+            if (GraphInspectorDock *inspector = d_app->graphInspectorDock()) {
+                inspector->setTargetMultiLayer(ml);
+                inspector->setCollapsedRail(false);
+                inspector->show();
+                inspector->raise();
+                inspector->switchToInspectorPage(page);
+                syncCheckableStates();
+            }
+        }
+    };
+
     // ------------------------------------------------------------------------
     // Tab 1: Home & Data
     // ------------------------------------------------------------------------
@@ -876,7 +904,6 @@ void ModernRibbonBar::buildAllTabs()
         QWidget *page = createRibbonScrollPage(&row);
         QHBoxLayout *gFile = nullptr;
         QHBoxLayout *gCreate = nullptr;
-        QHBoxLayout *gRecalc = nullptr;
         QHBoxLayout *gPanels = nullptr;
 
         createRibbonGroup(row, &gFile, true, [this]() { return tr("File"); }, 90);
@@ -1039,28 +1066,14 @@ void ModernRibbonBar::buildAllTabs()
                     }
                 });
 
-        createRibbonGroup(row, &gRecalc, true, [this]() { return tr("Recalculation"); }, 20);
-        d_btn_auto_recalc = addRibbonButton(
-                gRecalc, QStringLiteral("recalc-auto"), [this]() { return tr("Auto"); },
-                [this]() { return tr("Toggle Automatic Analysis Recalculation"); },
-                [this]() {
-                    if (!d_app)
-                        return;
-                    if (d_btn_auto_recalc && d_btn_auto_recalc->isChecked())
-                        d_app->setRecalcModeAuto();
-                    else
-                        d_app->setRecalcModeManual();
-                    syncCheckableStates();
-                },
-                true);
+        QHBoxLayout *gFormat = nullptr;
+        createRibbonGroup(row, &gFormat, true, [this]() { return tr("Graph Format"); }, 100);
         addRibbonButton(
-                gRecalc, QStringLiteral("recalc-now"), [this]() { return tr("Recalc"); },
-                [this]() { return tr("Recalculate Pending Analysis Links Now"); },
-                [this]() {
-                    if (d_app)
-                        d_app->recalculatePendingLinksNow();
-                });
-
+                gFormat, QStringLiteral("color-palette"),
+                [this]() { return tr("Graph Format"); },
+                [this]() { return tr("Edit graph line colors, widths and symbols"); },
+                [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabCurve); })
+                ->setObjectName(QStringLiteral("RibbonHomeGraphFormatBtn"));
         createRibbonGroup(row, &gPanels, false, [this]() { return tr("Panels"); }, 30);
         QMenu *panelsMenu = nullptr;
         addRibbonMenuButton(
@@ -1626,6 +1639,28 @@ void ModernRibbonBar::buildAllTabs()
 
         createRibbonGroup(row, &gFit, true, [this]() { return tr("Curve Fitting"); }, 90);
         addRibbonButton(
+                gFit, QStringLiteral("fit-linear"), [this]() { return tr("Linear Fit"); },
+                [this]() { return tr("Linear Regression Fit"); },
+                [this]() {
+                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
+                        d_app->fitLinear();
+                });
+        addRibbonButton(
+                gFit, QStringLiteral("fit-nonlinear"), [this]() { return tr("Nonlinear Fit"); },
+                [this]() { return tr("Nonlinear Curve Fit Wizard"); },
+                [this]() {
+                    if (!d_app)
+                        return;
+                    if (Table *tbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
+                        if (!tbl->drawableColumnSelection().isEmpty()) {
+                            d_app->showFitDialog();
+                            return;
+                        }
+                    }
+                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
+                        d_app->showFitDialog();
+                });
+        addRibbonButton(
                 gFit, QStringLiteral("peak-analyzer"), [this]() { return tr("Peak Analyzer"); },
                 [this]() { return tr("Interactive Baseline & Multi-Peak Deconvolution"); },
                 [this]() {
@@ -1668,28 +1703,6 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() {
                     if (d_app)
                         d_app->show2DPeakAnalysisDialog();
-                });
-        addRibbonButton(
-                gFit, QStringLiteral("fit-linear"), [this]() { return tr("Linear Fit"); },
-                [this]() { return tr("Linear Regression Fit"); },
-                [this]() {
-                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
-                        d_app->fitLinear();
-                });
-        addRibbonButton(
-                gFit, QStringLiteral("fit-nonlinear"), [this]() { return tr("Nonlinear Fit"); },
-                [this]() { return tr("Nonlinear Curve Fit Wizard"); },
-                [this]() {
-                    if (!d_app)
-                        return;
-                    if (Table *tbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
-                        if (!tbl->drawableColumnSelection().isEmpty()) {
-                            d_app->showFitDialog();
-                            return;
-                        }
-                    }
-                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
-                        d_app->showFitDialog();
                 });
         QMenu *advFitMenu = nullptr;
         addRibbonMenuButton(
@@ -2124,6 +2137,29 @@ void ModernRibbonBar::buildAllTabs()
                         d_app->showROCCurveDialog();
                 });
 
+        QHBoxLayout *gRecalc = nullptr;
+        createRibbonGroup(row, &gRecalc, true, [this]() { return tr("Recalculation"); }, 20);
+        d_btn_auto_recalc = addRibbonButton(
+                gRecalc, QStringLiteral("recalc-auto"), [this]() { return tr("Auto"); },
+                [this]() { return tr("Toggle Automatic Analysis Recalculation"); },
+                [this]() {
+                    if (!d_app)
+                        return;
+                    if (d_btn_auto_recalc && d_btn_auto_recalc->isChecked())
+                        d_app->setRecalcModeAuto();
+                    else
+                        d_app->setRecalcModeManual();
+                    syncCheckableStates();
+                },
+                true);
+        addRibbonButton(
+                gRecalc, QStringLiteral("recalc-now"), [this]() { return tr("Recalc"); },
+                [this]() { return tr("Recalculate Pending Analysis Links Now"); },
+                [this]() {
+                    if (d_app)
+                        d_app->recalculatePendingLinksNow();
+                });
+
         row->addStretch(1);
         addTabPage([this]() { return tr("Analysis"); }, page);
     }
@@ -2160,11 +2196,12 @@ void ModernRibbonBar::buildAllTabs()
         trackTblBtn(addRibbonButton(
                 gRoles, QStringLiteral("text-label"), [this]() { return tr("Set Label"); },
                 [this]() { return tr("Set selected column(s) as text labels"); },
-                [this]() { applyWorksheetColumnRole(-100); }));
+                [this]() { applyWorksheetColumnRole(-100); }))
+                ->setObjectName(QStringLiteral("RibbonWorksheetSetLabelBtn"));
 
         createRibbonGroup(row, &gFormula, true, [this]() { return tr("Formula & Data"); }, 80);
         trackTblBtn(addRibbonButton(
-                gFormula, QStringLiteral("formula"), [this]() { return tr("Formula F(x)="); },
+                gFormula, QStringLiteral("formula"), [this]() { return tr("Column Settings"); },
                 [this]() { return tr("Edit column formula, long name, units, and numeric format"); },
                 [this]() {
                     if (Table *tbl = resolvedWorksheetTarget()) {
@@ -2260,34 +2297,27 @@ void ModernRibbonBar::buildAllTabs()
         QHBoxLayout *gExport = nullptr;
         QHBoxLayout *gStyle = nullptr;
 
-        createRibbonGroup(row, &gPresets, true, [this]() { return tr("Journal Presets"); }, 70);
+        QHBoxLayout *gQuickFormat = nullptr;
+        createRibbonGroup(row, &gQuickFormat, true, [this]() { return tr("Graph Format"); }, 100);
         addRibbonButton(
-                gPresets, QStringLiteral("preset-isij"),
-                [this]() { return tr("ISIJ 85mm Fig"); },
-                [this]() { return tr("Apply ISIJ 1-Column 85x85 mm Journal Preset (600 DPI)"); },
-                [this]() {
-                    if (MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
-                        if (d_app->d_workspace.activeSubWindow() != ml)
-                            d_app->d_workspace.setActiveSubWindow(ml);
-                        d_app->applyStyleISIJJournal();
-                    }
-                },
-                false, true);
+                gQuickFormat, QStringLiteral("plot-line-symbol"),
+                [this]() { return tr("Line & Symbol"); },
+                [this]() { return tr("Edit graph line colors, widths and symbols"); },
+                [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabCurve); })
+                ->setObjectName(QStringLiteral("RibbonFormatCurveBtn"));
         addRibbonButton(
-                gPresets, QStringLiteral("preset-slide"),
-                [this]() { return tr("Lab Slide (18pt)"); },
-                [this]() {
-                    return tr("83.3 mm square, 12.9 pt Arial. Becomes 18 pt on the slide with 'Send to PowerPoint' (140% paste).");
-                },
-                [this]() {
-                    if (MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
-                        ml->applyStylePresetById(QStringLiteral("lab_slide_83mm"));
-                        d_app->modifiedProject();
-                        if (GraphInspectorDock *insp = d_app->graphInspectorDock())
-                            insp->refreshAll();
-                    }
-                },
-                false, true);
+                gQuickFormat, QStringLiteral("axis-scale"),
+                [this]() { return tr("Axes & Text"); },
+                [this]() { return tr("Edit axis ranges, tick labels and title fonts"); },
+                [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabAxis); })
+                ->setObjectName(QStringLiteral("RibbonFormatAxesBtn"));
+        addRibbonButton(
+                gQuickFormat, QStringLiteral("text-label"),
+                [this]() { return tr("Legend & Text"); },
+                [this]() { return tr("Edit legend, annotation and plot title fonts"); },
+                [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabLegend); })
+                ->setObjectName(QStringLiteral("RibbonFormatTextBtn"));
+        createRibbonGroup(row, &gPresets, false, [this]() { return tr("Journal Presets"); }, 30);
         QMenu *customPresetMenu = nullptr;
         addRibbonMenuButton(
                 gPresets, QStringLiteral("page-setup"),
@@ -2341,28 +2371,6 @@ void ModernRibbonBar::buildAllTabs()
                 });
             });
         }
-        d_btn_lock_aspect = addRibbonButton(
-                gPresets, QStringLiteral("lock"),
-                [this]() { return tr("Lock Aspect"); },
-                [this]() {
-                    return tr("Lock or Unlock Active Graph Aspect Ratio on Window Resize");
-                },
-                [this]() {
-                    if (!d_app || !d_btn_lock_aspect)
-                        return;
-                    if (MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
-                        const QString before = ml->captureUndoSnapshot();
-                        ml->setKeepAspectRatio(d_btn_lock_aspect->isChecked());
-                        ml->pushUndoSnapshot(tr("Toggle Lock Aspect Ratio"), before);
-                        d_app->modifiedProject();
-                        if (GraphInspectorDock *insp = d_app->graphInspectorDock())
-                            insp->refreshAll();
-                    }
-                    syncCheckableStates();
-                },
-                true);
-        d_btn_lock_aspect->setObjectName(QStringLiteral("RibbonLockAspectRatioBtn"));
-
         createRibbonGroup(row, &gExport, true, [this]() { return tr("Export"); }, 90);
         // A1-6: Match Home tab Copy for PowerPoint behavior (works for 2D & 3D graphs, disabled when no graph)
         d_btn_export_copy_ole = addRibbonButton(
@@ -2395,12 +2403,12 @@ void ModernRibbonBar::buildAllTabs()
             });
         }
         addRibbonButton(
-                gExport, QStringLiteral("export-image"), [this]() { return tr("Export"); },
-                [this]() { return tr("Export Graph to PNG / TIFF / SVG / EMF"); },
+                gExport, QStringLiteral("export-image"), [this]() { return tr("Save Graph..."); },
+                [this]() { return tr("Export Graph to PNG / TIFF / PDF / SVG / EMF"); },
                 [this]() {
-                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
+                    if (d_app)
                         d_app->exportGraph();
-                });
+                })->setObjectName(QStringLiteral("RibbonSaveGraphBtn"));
         QMenu *moreExportMenu = nullptr;
         addRibbonMenuButton(
                 gExport, QStringLiteral("export-pdf"),
@@ -2441,6 +2449,35 @@ void ModernRibbonBar::buildAllTabs()
                     return tr("Frame Style, Page Size & DPI, Trim Page, Square 70% & Color Palette");
                 },
                 &framePageMenu);
+        QWidget *aspectWidget = new QWidget(framePageMenu);
+        QHBoxLayout *aspectRow = new QHBoxLayout(aspectWidget);
+        aspectRow->setContentsMargins(6, 2, 6, 2);
+        d_btn_lock_aspect = addRibbonButton(
+                aspectRow, QStringLiteral("lock"),
+                [this]() { return tr("Lock Aspect"); },
+                [this]() {
+                    return tr("Lock or Unlock Active Graph Aspect Ratio on Window Resize");
+                },
+                [this]() {
+                    if (!d_app || !d_btn_lock_aspect)
+                        return;
+                    if (MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
+                        const QString before = ml->captureUndoSnapshot();
+                        ml->setKeepAspectRatio(d_btn_lock_aspect->isChecked());
+                        ml->pushUndoSnapshot(tr("Toggle Lock Aspect Ratio"), before);
+                        d_app->modifiedProject();
+                        if (GraphInspectorDock *insp = d_app->graphInspectorDock())
+                            insp->refreshAll();
+                    }
+                    syncCheckableStates();
+                },
+                true);
+        d_btn_lock_aspect->setObjectName(QStringLiteral("RibbonLockAspectRatioBtn"));
+
+        QWidgetAction *aspectAction = new QWidgetAction(framePageMenu);
+        aspectAction->setDefaultWidget(aspectWidget);
+        framePageMenu->addAction(aspectAction);
+        framePageMenu->addSeparator();
         addRibbonMenuAction(
                 framePageMenu, QStringLiteral("frame-box-inward"),
                 [this]() { return tr("Box Inward"); },

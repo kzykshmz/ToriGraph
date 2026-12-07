@@ -2167,8 +2167,10 @@ void ModernRibbonBar::applyWorksheetColumnRole(int roleCode)
         const int firstSel = tbl->firstSelectedColumn();
         if (firstSel >= 0 && firstSel < tbl->numCols())
             colIndices.append(firstSel);
-        else
-            colIndices.append(0);
+        else {
+            d_app->showUxHint(tr("Select a column in worksheet %1 first.").arg(tbl->name()));
+            return;
+        }
     }
 
     tbl->d_future_table->beginMacro(

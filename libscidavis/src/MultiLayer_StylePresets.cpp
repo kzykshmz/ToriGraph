@@ -1976,6 +1976,13 @@ bool MultiLayer::applyPendingNewGraphStylePreset()
 
 QString MultiLayer::userStylePresetsFilePath()
 {
+    // An isolated settings file (tests/automation) must also isolate its companion presets.
+    // Otherwise a regression run can overwrite the user's real GUI presets.
+    const QByteArray overrideIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    if (!overrideIni.isEmpty()) {
+        const QFileInfo settingsFile(QString::fromLocal8Bit(overrideIni));
+        return settingsFile.absoluteFilePath() + QStringLiteral(".graph_style_presets.json");
+    }
     QString base = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
     if (base.isEmpty())
         base = QDir::homePath() + QStringLiteral("/.torigraph");

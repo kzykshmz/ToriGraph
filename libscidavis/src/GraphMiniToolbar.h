@@ -79,6 +79,7 @@ private slots:
     void onCurvePickColor();
     void onCurvePickSymbolShape();
     void onCurvePickLineWidth();
+    void onCurvePickLineStyle();
     void onCurveLineWidthDec();
     void onCurveLineWidthInc();
     void onCurvePickSymbolSize();
@@ -105,6 +106,8 @@ private slots:
     void onAxisAddRefLineDialog();
     void onAxisFontDec();
     void onAxisFontInc();
+    void onAxisPickFontSize();
+    void onAxisPickTextColor();
 
     // Layer / Canvas actions
     void onCanvasToggleBoxFrame();
@@ -125,6 +128,7 @@ private slots:
     void onLegendEditInline();
     void onLegendFontDec();
     void onLegendFontInc();
+    void onLegendPickFontSize();
     void onLegendReconstruct();
     void onLegendCycleColumns();
 
@@ -147,6 +151,7 @@ private:
                               bool checkable = false, bool checked = false,
                               const QString &semanticIconId = QString());
     void addSeparatorLine();
+    void foldSecondaryActions(int first, int last);
     void ensureEventFilterInstalled();
     void schedulePopup(const QPoint &globalPos);
     void showNearGlobalPos(const QPoint &globalPos);
@@ -158,6 +163,7 @@ private:
                                  const QString &undoLabel);
     void adjustAxisFont(int deltaPt);
     void adjustLegendFont(int deltaPt);
+    void pickFontSize(bool axis);
     QColor pickColorWithPalettePopup(QWidget *anchorWidget, const QColor &initial,
                                      const QString &dialogTitle);
     void shutdownForQuit();

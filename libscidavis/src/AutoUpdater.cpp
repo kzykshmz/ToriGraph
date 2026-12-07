@@ -528,6 +528,11 @@ void registerAutoUpdaterExtraTranslations()
 
 QString updateStagingDirectory()
 {
+    // Keep test/automation staging and stale-file cleanup out of the user's installation data.
+    const QByteArray overrideIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    if (!overrideIni.isEmpty())
+        return QFileInfo(QString::fromLocal8Bit(overrideIni)).absoluteFilePath()
+                + QStringLiteral(".UpdateStaging");
     QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     if (base.isEmpty())
         base = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)

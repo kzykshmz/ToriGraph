@@ -81,6 +81,12 @@ function Initialize-VsBuildEnv {
 
 function Set-QtRuntimeEnv {
     $env:QT_OPENGL = "software"
+    # Qt's software backend is not deployed beside the development executable.
+    # Resolve the bundled DLL explicitly so hidden/automated 3D exports can create a context.
+    $softwareOpenGl = Join-Path $repoRoot ".deps\Library\bin\opengl32sw.dll"
+    if (-not $env:QT_OPENGL_DLL -and (Test-Path -LiteralPath $softwareOpenGl)) {
+        $env:QT_OPENGL_DLL = $softwareOpenGl
+    }
     $depsPlugins = Join-Path $repoRoot ".deps\Library\plugins\platforms"
     $depsBin = Join-Path $repoRoot ".deps\Library\bin"
     if (Test-Path $depsPlugins) {
@@ -176,7 +182,7 @@ switch ($Action) {
                     $allModularIds += [int]$matches[1]
                 }
             }
-            $serialClipboardSet = @(47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 120)
+            $serialClipboardSet = @(47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 117, 120)
             $bucket0Suites = @($allModularIds | Where-Object { $serialClipboardSet -contains $_ })
             $parallelIds = @($allModularIds | Where-Object { $serialClipboardSet -notcontains $_ })
 

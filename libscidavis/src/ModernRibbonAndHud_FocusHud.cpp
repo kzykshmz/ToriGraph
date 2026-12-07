@@ -558,7 +558,7 @@ void FocusTableDrawer::retranslateUi()
     if (d_shutting_down)
         return;
     if (d_title_label)
-        d_title_label->setText(tr("Linked Worksheet"));
+        d_title_label->setText(tr("Worksheet"));
     if (d_btn_new_table)
         d_btn_new_table->setToolTip(tr("New Table"));
     if (d_btn_add_col)
@@ -1474,7 +1474,7 @@ void FocusCanvasHudOverlay::retranslateUi()
     }
     if (d_btn_worksheet) {
         d_btn_worksheet->setText(tr("Worksheet"));
-        d_btn_worksheet->setToolTip(tr("Toggle Slide-Over Linked Worksheet Drawer"));
+        d_btn_worksheet->setToolTip(tr("Show or hide the worksheet panel"));
     }
     if (d_btn_exit_focus) {
         d_btn_exit_focus->setText(tr("Exit Focus (F11)"));

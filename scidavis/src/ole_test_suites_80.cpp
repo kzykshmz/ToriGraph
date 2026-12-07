@@ -3141,6 +3141,10 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
                         tmpDockD->setCollapsedRail(false);
                         tmpDockD->setTargetMultiLayer(mlModal, true);
                         tmpDockD->switchToInspectorPage(GraphInspectorDock::PageTabAxis);
+                        auto *advanced = tmpDockD->findChild<QToolButton *>(
+                                QStringLiteral("InspectorAxisAdvanced"));
+                        CHECK_COND(advanced != nullptr, "80f-insp-modal-uaf-D: advanced section missing");
+                        advanced->setChecked(true);
                         QCoreApplication::processEvents();
 
                         QPushButton *btnRefD = nullptr;

@@ -2,6 +2,7 @@
 
 #include "Graph3D.h"
 #include "MyParser.h"
+#include <QOpenGLContext>
 
 int runSuite36Round3SurgicalZero(ApplicationWindow *mw)
 {
@@ -844,7 +845,8 @@ int runSuite39GitHubAutoUpdaterEngine(ApplicationWindow *mw)
     const QString scriptPath = AutoUpdater::writeWindowsStagingUpdaterScript(
             goodDest, mockInstallDir, "ToriGraph.exe", 424242, true, &psErr);
     CHECK_COND(!scriptPath.isEmpty() && QFile::exists(scriptPath),
-               "writeWindowsStagingUpdaterScript failed to generate PowerShell script");
+               "writeWindowsStagingUpdaterScript failed to generate PowerShell script: "
+                       << psErr.toStdString());
     {
         QFile sf(scriptPath);
         CHECK_COND(sf.open(QIODevice::ReadOnly), "Failed to read generated staging PowerShell script");
@@ -1899,7 +1901,8 @@ int runSuite42Round2CriticRegressionGate(ApplicationWindow *mw)
         const QString scriptPath = AutoUpdater::writeWindowsStagingUpdaterScript(
                 zipPath, bracketedDir, "ToriGraph.exe", 99999999, /*relaunch=*/false, &psErr);
         CHECK_COND(!scriptPath.isEmpty() && QFile::exists(scriptPath),
-                   "writeWindowsStagingUpdaterScript failed for bracketed [x64] path");
+                   "writeWindowsStagingUpdaterScript failed for bracketed [x64] path: "
+                           << psErr.toStdString());
 
         {
             QFile psFile(scriptPath);
@@ -2544,7 +2547,17 @@ int runSuite44Round4UnifiedRegressionGate(ApplicationWindow *mw)
             return 1;
         }
         try {
-            g3d->exportPDF(pdf3dPath);
+            QString pdfError;
+            const bool exportedPdf = g3d->exportVectorChecked(pdf3dPath, QStringLiteral("PDF"), &pdfError);
+            if (!exportedPdf) {
+                QOpenGLContext probe;
+                std::cout << "[INFO] Suite 44 OpenGL diagnostic: widgetContext="
+                          << (g3d->sp->context() != nullptr) << ", standaloneContext="
+                          << probe.create() << ", platform="
+                          << QGuiApplication::platformName().toStdString() << "\n";
+            }
+            CHECK_COND(exportedPdf,
+                       "3D PDF export failed: " << pdfError.toStdString());
         } catch (const std::exception &ex) {
             std::cerr << "[FAIL] Suite 44 exportPDF threw: " << ex.what() << std::endl;
             return 1;

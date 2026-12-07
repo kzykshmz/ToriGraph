@@ -34,6 +34,7 @@
 #include <QPushButton>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QToolButton>
 
 #include "ApplicationWindow.h"
 #include "I18nJapanese.h"
@@ -53,6 +54,8 @@ void registerExportDialogTranslations()
             "ロングネームと単位の行を書き出す(短い名前の代わりに)(&U)");
         reg("Add a UTF-8 &BOM (Excel then shows Japanese text correctly)",
             "UTF-8 の BOM を付ける(Excel で日本語が化けない)(&B)");
+        reg("Choose &Destination...", "保存先を選ぶ…(&D)");
+        reg("File &Options", "ファイルの詳細設定(&O)");
     });
 }
 } // namespace
@@ -122,11 +125,30 @@ ExportDialog::ExportDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent
     vl1->addLayout(gl1);
     vl1->addWidget(boxNames);
     vl1->addWidget(boxSelection);
-    vl1->addWidget(boxLongNameUnits);
-    vl1->addWidget(boxBom);
+    auto *details = new QToolButton(this);
+    details->setObjectName(QStringLiteral("ExportFileOptionsToggle"));
+    details->setText(tr("File &Options"));
+    details->setCheckable(true);
+    details->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    details->setArrowType(Qt::RightArrow);
+    details->setFocusPolicy(Qt::StrongFocus);
+    auto *options = new QWidget(this);
+    options->setObjectName(QStringLiteral("ExportFileOptionsBody"));
+    auto *optionsLayout = new QVBoxLayout(options);
+    optionsLayout->setContentsMargins(16, 0, 0, 0);
+    optionsLayout->addWidget(boxLongNameUnits);
+    optionsLayout->addWidget(boxBom);
+    options->hide();
+    vl1->addWidget(details);
+    vl1->addWidget(options);
+    connect(details, &QToolButton::toggled, this, [details, options](bool expanded) {
+        details->setArrowType(expanded ? Qt::DownArrow : Qt::RightArrow);
+        options->setVisible(expanded);
+    });
 
     QHBoxLayout *hbox3 = new QHBoxLayout();
-    buttonOk = new QPushButton(tr("&OK"));
+    buttonOk = new QPushButton(tr("Choose &Destination..."));
+    buttonOk->setObjectName(QStringLiteral("ExportChooseDestination"));
     buttonOk->setDefault(true);
     hbox3->addWidget(buttonOk);
     buttonCancel = new QPushButton(tr("&Cancel"));

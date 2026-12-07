@@ -44,6 +44,9 @@
 #include <QComboBox>
 #include <QCloseEvent>
 #include <QMdiSubWindow>
+#include <QLineEdit>
+#include <QFileInfo>
+#include <QScopedValueRollback>
 #include <cmath>
 
 namespace {
@@ -277,15 +280,70 @@ ImageExportDialog::ImageExportDialog(QWidget *parent, bool vector_options, bool 
         layout()->addWidget(d_info_label);
 
 #if QT_VERSION >= 0x040300
-    connect(this, SIGNAL(filterSelected(const QString &)), this,
-            SLOT(updateAdvancedOptions(const QString &)));
+    connect(this, &QFileDialog::filterSelected, this, &ImageExportDialog::selectUserFormat);
 #else
     QList<QComboBox *> combo_boxes = findChildren<QComboBox *>();
     if (combo_boxes.size() >= 2)
         connect(combo_boxes[1], SIGNAL(currentIndexChanged(const QString &)), this,
                 SLOT(updateAdvancedOptions(const QString &)));
 #endif
+    // currentIndexChanged precedes QFileDialog's activated handler, which rewrites
+    // the filename before it emits filterSelected. Keep the original spelling.
+    if (auto *formats = findChild<QComboBox *>(QStringLiteral("fileTypeCombo"))) {
+        connect(formats, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int) {
+            if (!d_syncingFormat) {
+                if (auto *name = findChild<QLineEdit *>(QStringLiteral("fileNameEdit"))) {
+                    d_nameBeforeFormatChange = name->text();
+                    d_hasNameBeforeFormatChange = true;
+                }
+            }
+        });
+    }
+    if (auto *fileName = findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+        connect(fileName, &QLineEdit::textChanged, this,
+                &ImageExportDialog::syncFormatFromFileName);
     updateAdvancedOptions(selectedNameFilter());
+}
+
+void ImageExportDialog::syncFormatFromFileName(const QString &name)
+{
+    if (fileMode() == QFileDialog::Directory)
+        return;
+    QString plainName = name;
+    if (plainName.startsWith(QLatin1Char('"')) && plainName.endsWith(QLatin1Char('"')))
+        plainName = plainName.mid(1, plainName.size() - 2);
+    QString suffix = QFileInfo(plainName).suffix().toLower();
+    if (suffix == QLatin1String("tiff"))
+        suffix = QStringLiteral("tif");
+    const QString filter = QStringLiteral("*.") + suffix;
+    if (supportedFilters().contains(filter) && selectedNameFilter() != filter)
+        selectFilter(filter);
+}
+
+void ImageExportDialog::selectUserFormat(const QString &filter)
+{
+    const QString next = normalizedFilter(filter);
+    QLineEdit *fileName = findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+    QString name = d_hasNameBeforeFormatChange && fileMode() != QFileDialog::Directory
+            ? d_nameBeforeFormatChange : (fileName ? fileName->text() : QString());
+    d_hasNameBeforeFormatChange = false;
+    if (fileMode() != QFileDialog::Directory) {
+        if (!name.isEmpty() && !QFileInfo(name).isDir()) {
+            QString plainName = name;
+            if (plainName.startsWith(QLatin1Char('"')) && plainName.endsWith(QLatin1Char('"')))
+                plainName = plainName.mid(1, plainName.size() - 2);
+            const QString suffix = QFileInfo(plainName).suffix();
+            const QString old = QStringLiteral("*.") + suffix.toLower();
+            if ((supportedFilters().contains(old) || old == QLatin1String("*.tiff"))
+                && normalizedFilter(old) != next) {
+                plainName.chop(suffix.size());
+                name = plainName + next.mid(2);
+            }
+        }
+    }
+    if (fileName)
+        fileName->setText(name);
+    selectFilter(next);
 }
 
 void ImageExportDialog::initAdvancedOptions()
@@ -417,6 +475,8 @@ QString ImageExportDialog::infoText() const
 
 void ImageExportDialog::showEvent(QShowEvent *e)
 {
+    if (auto *fileName = findChild<QLineEdit *>(QStringLiteral("fileNameEdit")))
+        syncFormatFromFileName(fileName->text());
     updateInfoLabel();
     ExtensibleFileDialog::showEvent(e);
 }
@@ -500,6 +560,16 @@ void ImageExportDialog::selectFilter(const QString &filter)
     // Settings from older builds may hold ".png", "*.tiff", "*.jpg" or "*.eps": map them onto
     // the supported list (PNG when nothing matches), then select the descriptive entry.
     const QString f = normalizedFilter(filter);
+    QScopedValueRollback<bool> syncing(d_syncingFormat, true);
+    QLineEdit *fileName = findChild<QLineEdit *>(QStringLiteral("fileNameEdit"));
+    const QString originalName = fileName ? fileName->text() : QString();
+    const bool wasBlocked = fileName ? fileName->blockSignals(true) : false;
     QFileDialog::selectNameFilter(displayFilterFor(f));
+    // Qt replaces any final dotted suffix here, including a date or sample number.
+    // Only selectUserFormat is allowed to replace a known image suffix.
+    if (fileName) {
+        fileName->setText(originalName);
+        fileName->blockSignals(wasBlocked);
+    }
     updateAdvancedOptions(f);
 }

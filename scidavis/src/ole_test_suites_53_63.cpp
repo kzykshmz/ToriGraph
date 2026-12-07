@@ -3531,7 +3531,10 @@ int runSuite60PowerPointOleLink(ApplicationWindow *mw)
     {
         const QString before = suite60RegistryExe();
         const SciDAVisOle::RegistrationInfo info = SciDAVisOle::queryRegistration();
-        CHECK_COND(info.state == SciDAVisOle::RegistrationInfo::Valid,
+        // Development runs deliberately leave a missing/stale registration untouched.
+        // In that mode test the no-write policy below, not installer-created registration.
+        CHECK_COND(qEnvironmentVariableIntValue("TORIGRAPH_NO_OLE_REGISTER") == 1
+                           || info.state == SciDAVisOle::RegistrationInfo::Valid,
                    "60h: registration not valid after start-up policy ran");
         QString err;
         CHECK_COND(SciDAVisOle::ensureRegistrationAtStartup(&err), "60h: start-up policy failed");

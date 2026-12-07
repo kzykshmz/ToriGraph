@@ -1750,15 +1750,16 @@ int runSuite68RibbonFoldingRecentModelsAndMiniToolbarKeys(ApplicationWindow *mw)
     {
         const QStringList folded = rib->collapsedGroupTitles(0);
         const QStringList all = rib->groupTitles(0);
-        CHECK_COND(all.size() >= 6, "68b: Home should have 6 groups (file, undo, clipboard, create, recalc, panels)");
-        // File and Clipboard (Copy for PowerPoint) are used most and stay open at 1280 px;
-        // Recalculation folds first. Undo/Redo (two icons) and Panels (already one
-        // drop-down) never fold: a "<group> ▾" button would not be narrower.
+        CHECK_COND(all.size() >= 6, "68b: Home should contain file, undo, clipboard, create, format and panels");
+        // Daily formatting must be accessible without opening a folded group.
+        auto *formatButton = rib->findChild<QToolButton *>(QStringLiteral("RibbonHomeGraphFormatBtn"));
+        rib->setCurrentTabIndex(0);
+        suite68Settle();
+        CHECK_COND(formatButton && formatButton->isVisibleTo(rib),
+                   "68b: daily formatting entry folded at 1280 px");
         CHECK_COND(!folded.contains(all.at(0)) && !folded.contains(all.at(2)),
                    "68b: File / Clipboard folded at 1280 px");
-        CHECK_COND(folded.contains(all.at(4)), "68b: Recalculation not folded at 1280 px");
-        CHECK_COND(!folded.contains(all.at(1)) && !folded.contains(all.at(5)),
-                   "68b: a group folded although its drop-down saves no space");
+        CHECK_COND(!folded.contains(all.at(1)), "68b: Undo/Redo folded at 1280 px");
     }
 
     // ---- 68c (C14): 1366x768 at 150 % = 911 px logical - folding instead of scrolling
@@ -1775,22 +1776,22 @@ int runSuite68RibbonFoldingRecentModelsAndMiniToolbarKeys(ApplicationWindow *mw)
     }
     CHECK_COND(foldedTabs >= 3, "68c: hardly any group folded at 911 px");
     {
-        // the less used groups fold first: Recalculation before File on Home
+        // Less used creation controls fold before the daily formatting entry on Home.
         const QStringList all = rib->groupTitles(0);
         const QStringList folded = rib->collapsedGroupTitles(0);
         CHECK_COND(!folded.isEmpty(), "68c: nothing folded on Home at 911 px");
-        CHECK_COND(folded.contains(all.at(4)), "68c: Recalculation not folded first on Home");
+        CHECK_COND(!folded.contains(all.at(4)), "68c: daily formatting folded before lower-priority groups");
         CHECK_COND(!folded.contains(all.at(0))
-                           || (folded.contains(all.at(2)) && folded.contains(all.at(3))
-                               && folded.contains(all.at(4))),
+                           || (folded.contains(all.at(2)) && folded.contains(all.at(3))),
                    "68c: File folded while less used groups are still open");
 
         // the folded button is "<group> ▾" and lists the group's own commands
-        rib->setCurrentTabIndex(0);
+        rib->setCurrentTabIndex(3);
         suite68Settle();
-        QToolButton *fb = rib->collapsedGroupButton(0, all.at(4));
+        const QString recalcTitle = rib->groupTitles(3).last();
+        QToolButton *fb = rib->collapsedGroupButton(3, recalcTitle);
         CHECK_COND(fb && fb->isVisible() && fb->menu(), "68c: folded Recalculation button not shown");
-        CHECK_COND(fb->text().startsWith(all.at(4)) && fb->text().contains(QString::fromUtf8("\xE2\x96\xBE")),
+        CHECK_COND(fb->text().startsWith(recalcTitle) && fb->text().contains(QString::fromUtf8("\xE2\x96\xBE")),
                    "68c: folded button text is not '<group> ▾'");
         CHECK_COND(fb->focusPolicy() != Qt::NoFocus, "68c: folded button not reachable with Tab");
         emit fb->menu()->aboutToShow();

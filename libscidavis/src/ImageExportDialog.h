@@ -73,6 +73,11 @@ private:
     QLabel *d_info_label = nullptr;
     void saveOptionsToApp();
     void updateInfoLabel();
+    void syncFormatFromFileName(const QString &name);
+    void selectUserFormat(const QString &filter);
+    QString d_nameBeforeFormatChange;
+    bool d_hasNameBeforeFormatChange = false;
+    bool d_syncingFormat = false;
 
 public:
     //! Constructor

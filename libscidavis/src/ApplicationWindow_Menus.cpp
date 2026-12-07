@@ -816,6 +816,8 @@ void ApplicationWindow::insertTranslatedStrings()
     multiPeakMenu->setTitle(tr("Fit &Multi-Peak"));
     if (QMenu *menuMoreGadgets = findChild<QMenu *>(QStringLiteral("menuMoreGadgets")))
         menuMoreGadgets->setTitle(tr("&More Gadgets"));
+    if (QMenu *settingsFiles = findChild<QMenu *>(QStringLiteral("menuSettingsFiles")))
+        settingsFiles->setTitle(tr("Settings File"));
     if (QMenu *menuFileTemplates = findChild<QMenu *>(QStringLiteral("menuFileTemplates")))
         menuFileTemplates->setTitle(tr("&Templates (.qpt)"));
     if (stylePresetsMenu)
@@ -1049,8 +1051,10 @@ void ApplicationWindow::initMainMenu()
     edit->addSeparator();
 
     edit->addAction(actionShowConfigureDialog);
+    QMenu *settingsFiles = edit->addMenu(tr("Settings File"));
+    settingsFiles->setObjectName(QStringLiteral("menuSettingsFiles"));
     for (int i = 0; i < SettingsTransfer::ActCount; ++i) // I10: export / import / reset settings
-        edit->addAction(SettingsTransfer::action(this, SettingsTransfer::ActionId(i)));
+        settingsFiles->addAction(SettingsTransfer::action(this, SettingsTransfer::ActionId(i)));
 
     view = new QMenu(this);
     view->setFont(appFont);
