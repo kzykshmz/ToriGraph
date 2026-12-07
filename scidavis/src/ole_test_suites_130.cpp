@@ -31,34 +31,6 @@ int failures130 = 0;
         }                                                                                         \
     } while (0)
 
-// 新しい ApplicationWindow は設定ファイルの「前回のグラフ」(2DPlots/LastGraphSettings) を
-// 新規グラフに引き継ぐ。前のスイートが正方形の mm ページを保存していると、130b の「旧来の
-// px ページ」が mm ページ＋固定枠で作られてしまう（58,69,79,130 の順でのみ失敗した）。
-// スイートの開始時に設定ファイルを控えて前回のグラフを消し、終わったら元に戻す。
-struct SettingsFileRestore130
-{
-    QList<QPair<QString, QVariant>> before;
-    SettingsFileRestore130()
-    {
-        QSettings &st = ApplicationWindow::getSettings();
-        st.sync();
-        for (const QString &k : st.allKeys())
-            before << qMakePair(k, st.value(k));
-        st.remove(QStringLiteral("2DPlots/LastGraphSettings"));
-        st.sync();
-    }
-    ~SettingsFileRestore130()
-    {
-        QSettings &st = ApplicationWindow::getSettings();
-        st.clear();
-        for (const auto &kv : before)
-            st.setValue(kv.first, kv.second);
-        st.sync();
-    }
-    SettingsFileRestore130(const SettingsFileRestore130 &) = delete;
-    SettingsFileRestore130 &operator=(const SettingsFileRestore130 &) = delete;
-};
-
 void pump130(int ms = 60)
 {
     QElapsedTimer timer;
@@ -119,8 +91,10 @@ int runSuite130LayoutMenusRibbon(ApplicationWindow *)
 {
     std::cout << "[INFO] Running Suite 130: plot frame size, menus and ribbon...\n";
     failures130 = 0;
-    // Declared before the window, so it restores the file after the window is gone.
-    const SettingsFileRestore130 settingsRestore130;
+    // 新しい ApplicationWindow は設定ファイルの「前回のグラフ」(2DPlots/LastGraphSettings) を
+    // 新規グラフに引き継ぐ。130b の「旧来の px ページ」は、それが無い実行開始時の設定を前提に
+    // する。スイートを走らせる側（ole_test.cpp の runIsolatedSuite）が、前のスイートの保存した
+    // 設定を戻してから呼ぶ（以前は 58,69,79,130 の順でのみ失敗した）。
     const QVariant previousInteractive = qApp->property("torigraph_noninteractive");
     const bool previousQuit = QApplication::quitOnLastWindowClosed();
     qApp->setProperty("torigraph_noninteractive", true);

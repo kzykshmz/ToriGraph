@@ -113,6 +113,277 @@ static const ModularSuiteEntry *findModularSuite(int id)
     return nullptr;
 }
 
+// -------------------------------------------------------------------------------------------
+// 各スイートの隔離（設定ファイルとクリップボード）
+// -------------------------------------------------------------------------------------------
+
+//! 実行開始時の設定ファイル（TORIGRAPH_SETTINGS_INI）の中身。各スイートはこの状態から始まる。
+//! ApplicationWindow::saveSettings() は「前回のグラフ」(2DPlots/LastGraphSettings) などを書き、
+//! 後から作られた ApplicationWindow はそれを新規グラフに引き継ぐ。そのため、前のスイートが
+//! 保存した設定が次のスイートに漏れ、並べる順番で結果が変わっていた（58,69,79,130 の順でだけ
+//! 130b が落ちる、76 の後でだけ 102j が落ちる）。スイートの前後でこの状態に戻して漏れを断つ。
+//! 戻すのはスイートとスイートの間だけなので、スイートの中で設定を保存して読み直す確認や、
+//! アプリ本体の設定の扱いは変わらない。
+struct SuiteSettingsBaseline
+{
+    QByteArray iniPath; //!< 実行の設定ファイル（スイートが一時的に差し替えても戻す）
+    QList<QPair<QString, QVariant>> values;
+};
+
+static SuiteSettingsBaseline captureSuiteSettingsBaseline()
+{
+    SuiteSettingsBaseline b;
+    b.iniPath = qgetenv("TORIGRAPH_SETTINGS_INI");
+    QSettings &st = ApplicationWindow::getSettings();
+    st.sync();
+    const QStringList keys = st.allKeys();
+    for (const QString &k : keys)
+        b.values << qMakePair(k, st.value(k));
+    return b;
+}
+
+static void restoreSuiteSettingsBaseline(const SuiteSettingsBaseline &b)
+{
+    // TORIGRAPH_TEST_NO_SETTINGS_ISOLATION=1 lets the settings flow from suite to suite as before
+    // (to reproduce or bisect an order dependence).
+    if (qEnvironmentVariableIntValue("TORIGRAPH_TEST_NO_SETTINGS_ISOLATION") != 0)
+        return;
+    // A suite that failed half way may not have put back an INI it switched to.
+    if (qgetenv("TORIGRAPH_SETTINGS_INI") != b.iniPath)
+        qputenv("TORIGRAPH_SETTINGS_INI", b.iniPath);
+    QSettings &st = ApplicationWindow::getSettings();
+    st.clear();
+    for (const auto &kv : b.values)
+        st.setValue(kv.first, kv.second);
+    st.sync();
+}
+
+//! クリップボードを使うスイート（dev.ps1 の $serialClipboardSet と同じ一覧。変えるときは両方）
+static const int kClipboardSuites[] = { 47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 117, 120 };
+
+static bool suiteUsesClipboard(int id)
+{
+    for (int s : kClipboardSuites) {
+        if (s == id)
+            return true;
+    }
+    return false;
+}
+
+//! PC 全体（同じログオンセッション）で、クリップボードを使うスイートを一度に1つだけにする。
+//! システムのクリップボードはすべてのプロセスで共有なので、複数の作業ツリーや dev.ps1 の
+//! 並列実行から同時に走らせると、互いのコピーを上書きして偽の失敗が出た（120e の Ctrl+X など）。
+//! 名前付きミューテックスを、クリップボードを使うスイートの実行中だけ取る。待っている間は
+//! 誰が持っているかを出力し、TORIGRAPH_TEST_CLIPBOARD_LOCK_TIMEOUT_S（既定 900 秒）を過ぎたら
+//! そのスイートを失敗にする。TORIGRAPH_TEST_NO_CLIPBOARD_LOCK=1 で排他を使わない。
+class ClipboardSuiteLock
+{
+public:
+    ClipboardSuiteLock() = default;
+    ~ClipboardSuiteLock() { release(); }
+    ClipboardSuiteLock(const ClipboardSuiteLock &) = delete;
+    ClipboardSuiteLock &operator=(const ClipboardSuiteLock &) = delete;
+
+    //! Takes the lock for \a what ("Suite 120"). False only when it was not released in time.
+    bool acquire(const QString &what)
+    {
+        release();
+        if (qEnvironmentVariableIntValue("TORIGRAPH_TEST_NO_CLIPBOARD_LOCK") != 0)
+            return true;
+        m_mutex = CreateMutexW(nullptr, FALSE, kMutexName);
+        if (!m_mutex) {
+            std::cerr << "[WARN] " << what.toStdString()
+                      << ": could not create the clipboard lock (error " << GetLastError()
+                      << "); running without it\n";
+            return true;
+        }
+        bool ok = false;
+        const int timeoutS = qEnvironmentVariableIsSet("TORIGRAPH_TEST_CLIPBOARD_LOCK_TIMEOUT_S")
+                ? qMax(1, qEnvironmentVariableIntValue("TORIGRAPH_TEST_CLIPBOARD_LOCK_TIMEOUT_S"))
+                : 900;
+        QElapsedTimer waited;
+        waited.start();
+        qint64 nextReportMs = 0;
+        bool reportedWait = false;
+        for (;;) {
+            const DWORD r = WaitForSingleObject(m_mutex, reportedWait ? 100 : 0);
+            if (r == WAIT_OBJECT_0 || r == WAIT_ABANDONED) {
+                if (r == WAIT_ABANDONED)
+                    std::cout << "[WARN] " << what.toStdString()
+                              << ": the previous holder of the clipboard lock exited without "
+                                 "releasing it; taking it over\n";
+                ok = true;
+                break;
+            }
+            if (r == WAIT_FAILED) {
+                std::cerr << "[WARN] " << what.toStdString()
+                          << ": waiting for the clipboard lock failed (error " << GetLastError()
+                          << "); running without it\n";
+                CloseHandle(m_mutex);
+                m_mutex = nullptr;
+                return true;
+            }
+            const qint64 ms = waited.elapsed();
+            if (ms >= qint64(timeoutS) * 1000) {
+                std::cerr << "[FAIL] " << what.toStdString()
+                          << ": the clipboard lock (" << QString::fromWCharArray(kMutexName).toStdString()
+                          << ") was not released within " << timeoutS << " s; held by "
+                          << holderText().toStdString()
+                          << " (TORIGRAPH_TEST_CLIPBOARD_LOCK_TIMEOUT_S sets the limit)\n";
+                CloseHandle(m_mutex);
+                m_mutex = nullptr;
+                return false;
+            }
+            if (ms >= nextReportMs) {
+                std::cout << "[INFO] " << what.toStdString() << ": "
+                          << (reportedWait ? "still waiting" : "waiting")
+                          << " for the clipboard lock (" << ms / 1000 << " s, held by "
+                          << holderText().toStdString() << ")\n";
+                reportedWait = true;
+                nextReportMs = ms + 15000;
+            }
+            // Keep answering window messages while waiting: the holder may need this process
+            // (still the clipboard owner after an earlier suite) to render or release its data.
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        }
+        m_owned = ok;
+        if (reportedWait)
+            std::cout << "[INFO] " << what.toStdString() << ": got the clipboard lock after "
+                      << waited.elapsed() / 1000 << " s\n";
+        writeHolder(what);
+        return true;
+    }
+
+    void release()
+    {
+        if (m_owned) {
+            clearHolder();
+            ReleaseMutex(m_mutex);
+            m_owned = false;
+        }
+        if (m_mutex) {
+            CloseHandle(m_mutex);
+            m_mutex = nullptr;
+        }
+    }
+
+private:
+    static constexpr const wchar_t *kMutexName = L"Local\\ToriGraphOleTestClipboard";
+    static constexpr const wchar_t *kHolderName = L"Local\\ToriGraphOleTestClipboardHolder";
+
+    //! Who holds the lock (only for the waiting message; written by the holder)
+    struct HolderInfo
+    {
+        DWORD pid;
+        wchar_t what[64];
+        wchar_t exe[MAX_PATH];
+    };
+
+    HolderInfo *mapHolder(HANDLE *mapping) const
+    {
+        *mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
+                                      sizeof(HolderInfo), kHolderName);
+        if (!*mapping)
+            return nullptr;
+        auto *info = static_cast<HolderInfo *>(
+                MapViewOfFile(*mapping, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(HolderInfo)));
+        if (!info) {
+            CloseHandle(*mapping);
+            *mapping = nullptr;
+        }
+        return info;
+    }
+
+    QString holderText() const
+    {
+        HANDLE mapping = nullptr;
+        HolderInfo *info = mapHolder(&mapping);
+        QString text = QStringLiteral("another test run");
+        if (info) {
+            if (info->pid != 0) {
+                text = QStringLiteral("process %1, %2, %3")
+                               .arg(info->pid)
+                               .arg(QString::fromWCharArray(info->what))
+                               .arg(QDir::toNativeSeparators(QString::fromWCharArray(info->exe)));
+            }
+            UnmapViewOfFile(info);
+        }
+        if (mapping)
+            CloseHandle(mapping);
+        return text;
+    }
+
+    void writeHolder(const QString &what)
+    {
+        if (!m_owned)
+            return;
+        m_holderInfo = mapHolder(&m_holderMapping);
+        if (!m_holderInfo)
+            return;
+        HolderInfo info {};
+        info.pid = GetCurrentProcessId();
+        what.left(63).toWCharArray(info.what);
+        GetModuleFileNameW(nullptr, info.exe, MAX_PATH - 1);
+        *m_holderInfo = info;
+    }
+
+    void clearHolder()
+    {
+        if (m_holderInfo) {
+            if (m_holderInfo->pid == GetCurrentProcessId())
+                *m_holderInfo = HolderInfo {};
+            UnmapViewOfFile(m_holderInfo);
+            m_holderInfo = nullptr;
+        }
+        if (m_holderMapping) {
+            CloseHandle(m_holderMapping);
+            m_holderMapping = nullptr;
+        }
+    }
+
+    HANDLE m_mutex = nullptr;
+    bool m_owned = false;
+    HANDLE m_holderMapping = nullptr;
+    HolderInfo *m_holderInfo = nullptr;
+};
+
+//! Runs one modular suite from the run's settings baseline, holding the clipboard lock when the
+//! suite uses the clipboard. Every path (--suite lists, the full run) goes through here.
+static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *mw,
+                            const SuiteSettingsBaseline &baseline)
+{
+    restoreSuiteSettingsBaseline(baseline);
+    ClipboardSuiteLock clipboardLock;
+    if (suiteUsesClipboard(entry.id)
+        && !clipboardLock.acquire(QStringLiteral("Suite %1").arg(entry.id)))
+        return 1;
+    const int rc = entry.run(mw);
+    mw->savedProject();
+    clipboardLock.release();
+    restoreSuiteSettingsBaseline(baseline);
+    return rc;
+}
+
+//! 全体実行の順番（以前の呼び出しの並びを保つ）。ここに無い登録済みスイートは、この後に
+//! kModularSuites の順で走る。新しいスイートは kModularSuites に登録するだけでよい。
+static const int kFullRunLeadingOrder[] = { 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48,
+                                            49, 50, 51, 52, 53, 70, 71, 64, 65, 58, 55, 57, 56,
+                                            59, 63, 61, 60, 62, 67, 68, 66, 69, 72, 74, 73, 75 };
+
+static QList<int> fullRunSuiteOrder()
+{
+    QList<int> order;
+    for (int id : kFullRunLeadingOrder) {
+        if (findModularSuite(id))
+            order << id;
+    }
+    for (const auto &entry : kModularSuites) {
+        if (!order.contains(entry.id))
+            order << entry.id;
+    }
+    return order;
+}
+
 static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir);
 
 int main(int argc, char **argv)
@@ -195,6 +466,8 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     // those suites; Suite 58 sets the real default (isij_85mm) and checks it explicitly.
     MultiLayer::setNewGraphStylePresetId(QString());
     mw->saveSettings();
+    // The settings every modular suite starts from (see SuiteSettingsBaseline).
+    const SuiteSettingsBaseline settingsBaseline = captureSuiteSettingsBaseline();
     if (args.contains("--list-suites")) {
         for (const auto &entry : kModularSuites) {
             std::cout << "Suite " << entry.id << ": " << entry.name << "\n";
@@ -274,8 +547,7 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
             const ModularSuiteEntry *entry = findModularSuite(sid);
             if (!entry)
                 continue;
-            rcSelected = entry->run(mw);
-            mw->savedProject();
+            rcSelected = runIsolatedSuite(*entry, mw, settingsBaseline);
             if (rcSelected != 0)
                 break;
         }
@@ -284,6 +556,12 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
         SciDAVisOle::shutdownOleServer();
         return rcSelected;
     }
+
+    // Suites 1..35 below copy to the clipboard (12: OLE copy) and run in bucket-0 of
+    // dev.ps1 test -Parallel with the clipboard suites, so they hold the clipboard lock too.
+    ClipboardSuiteLock legacyClipboardLock;
+    CHECK_COND(legacyClipboardLock.acquire(QStringLiteral("Suites 1..35")),
+               "the clipboard lock for Suites 1..35 was not released in time");
 
     // =========================================================================
     // 1. OriginPro 2021 Reference Scatter Plot & Visual Parity
@@ -5429,289 +5707,18 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     if (legacyOnly) {
         mw->savedProject();
         std::cout << "[PASS] Legacy Suites 1..35 passed.\n";
+        legacyClipboardLock.release();
         mw->setOleEmbeddedMode(true);
         delete mw;
         SciDAVisOle::shutdownOleServer();
         return 0;
     }
+    legacyClipboardLock.release();
 
-    if (runSuite36Round3SurgicalZero(mw) != 0)
-        return 1;
-    if (runSuite37DuotoneIconsAndTheme(mw) != 0)
-        return 1;
-    if (runSuite38RibbonSplitPaletteAndFocusHud(mw) != 0)
-        return 1;
-    if (runSuite39GitHubAutoUpdaterEngine(mw) != 0)
-        return 1;
-    if (runSuite40PythonJsonRpcServerDispatch(mw) != 0)
-        return 1;
-    if (runSuite41Phase6JapaneseZeroMissAndArialGate(mw) != 0)
-        return 1;
-
-    mw->savedProject();
-    if (runSuite42Round2CriticRegressionGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite43Round3CriticRegressionGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite44Round4UnifiedRegressionGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite45Round5ZeroDefectGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite46OleAntialiasingAndSubpixelSmoothnessGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite47Phase7GraphGuiUsabilityAndZeroLeakGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite48Phase8RibbonDockWorksheetAndGraphErgonomicsGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite49PhaseBUxRenderMatSciAndApiGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite50MegaWave1PlotsMatSciAutonomyUndoPerf(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite51Campaign6FinalEndToEndInvariants(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite52Phase12OpjuApiGraphMathAndGuiGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite53SaveSafetyUndoAndRecovery(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite70IconCleanupAndLightTheme(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite71LabSlideTextAndZoomFollowsText(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite64XlsxImport(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite65E11ExtraGraphTypes(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite58FigureDefaultsPresetsAndExport(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite55TensileAndWorkHardeningCorrectness(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite57NumericalRobustnessXrdWeibullKissinger(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite56FitConvergenceAndStatistics(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite59DataImportAndWorksheet(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite63JapaneseUiAccessibilityGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite61DistributionVersionAndUpdaterSafety(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite60PowerPointOleLink(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite62BeginnerNavigationMenusAndScreenFit(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite67Density2DAndPoleFigure(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite68RibbonFoldingRecentModelsAndMiniToolbarKeys(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite66Workbooks(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite69SettingsTransferAndScriptCoverage(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite72ToriGraphStandardDefaultPalette(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite74LegacyUiHidden(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite73SendToPowerPoint(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite75CopyAndExportKeepGraphState(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite76ReviewPolishAndEdgeCases(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite77Nov22NightReviewRegressions(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite78ZeroBaseUxAndQualityGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite79ZeroBaseOverhaulV2Gate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite80Round4P0P1RegressionGate(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite81NumericalTransformCorrectness(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite82JsonRpcParamValidation(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite83ImportRobustness(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite84ProjectSerializationFidelity(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite85TableMatrixCoreIntegrity(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite86AxisScaleCorrectness(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite87Graph3DMatrixOrientation(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite88ExportAndFftSampling(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite89CurveDataMapping(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite90FftWindowTeardown(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite91GraphCopyStackTransforms(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite92RenamePropagation(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite93WorksheetSortAndBlankRows(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite94RpcWorksheetDataFidelity(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite95FitDataDriven(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite96XrdPeaksAndUnsortedDiff(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite97PlotDataFidelity(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite98RpcImportRobustness(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite99DateTimeParsingAndWideTables(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite100NumericsRound2(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite101WorksheetRound2(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite102PlotRound2(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite103ImportRound2(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite104ImportRound3(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite105RpcImportColumnTypes(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite106NumericsRound3(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite107PlotFixesRound3(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite108PlotGeometryCloneRoundTrip(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite109WorksheetFormulaRefsAndMasks(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite110CurveMathKeepsGraphAndColumns(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite111DualYHeadroomAndRemovedColumnUndo(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite112HeatmapHolesAndHistogramBins(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite113SwarmAuditRegressions(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite114DeepSwarmAuditRegressions(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite115Campaign2SwarmAuditRegressions(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite116OleServerPersistenceRegressions(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite117ClipboardEmfRegressions(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite118PptxZeroComRegressions(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite119GraphMouseKeyboardInteraction(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite120WorksheetClipboardAndKeys(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite121PlotDialogLayerFrameGeometry(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite122DataPointsInFrontOfAxes(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite123TransparentGraphBackgroundDefault(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite124InspectorTickLength(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite125EverydayFormatting(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite126UndoWindowDeletion(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite127CanvasDirectEditing(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite128InspectorEditing(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite129DialogsAndColors(mw) != 0)
-        return 1;
-    mw->savedProject();
-    if (runSuite130LayoutMenusRibbon(mw) != 0)
-        return 1;
+    for (int sid : fullRunSuiteOrder()) {
+        if (runIsolatedSuite(*findModularSuite(sid), mw, settingsBaseline) != 0)
+            return 1;
+    }
     mw->savedProject();
     if (runSuite131SampleGraphsAndLegendDrag(mw) != 0)
         return 1;
