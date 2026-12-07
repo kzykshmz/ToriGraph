@@ -87,6 +87,11 @@ Spectrogram *effectiveSelectedSpectrogram(Graph *g, int *outIdx = nullptr);
 QVector<QwtErrorPlotCurve *> effectiveSelectedErrorBars(Graph *g);
 QString friendlyCurveDisplayName(Graph *g, int curveIdx);
 int resolveMasterCurveIndex(Graph *g, int curveIdx);
+//! Index of the only data curve (not error bars, not a spectrogram) of g, or -1 when the layer
+//! has none or several.
+int soleDataCurveIndex(Graph *g);
+//! Picked curve (or the master of picked error bars); with fallbackToFirstDataCurve, the
+//! sole data curve of the layer when nothing is picked (never the first of several).
 int effectiveSelectedCurveIndex(Graph *g, bool fallbackToFirstDataCurve = true);
 double pageUnitToMmFactor(MultiLayer::PageUnit unit);
 bool isLegendEntryLine(const QString &line);

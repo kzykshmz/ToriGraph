@@ -66,6 +66,7 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QFontDialog>
 #include <QEvent>
 #include <QFile>
 #include <QFileDialog>
@@ -944,6 +945,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     lay->addWidget(d_sec_axis_title_lbl);
 
     d_edit_axis_title = new QLineEdit(page);
+    d_edit_axis_title->setObjectName(QStringLiteral("InspectorAxisTitleEdit"));
     d_axis_title_timer = new QTimer(this);
     d_axis_title_timer->setSingleShot(true);
     d_axis_title_timer->setInterval(300);
@@ -988,6 +990,28 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_lbl_axis_title_preview->setTextFormat(Qt::RichText);
     d_lbl_axis_title_preview->setWordWrap(true);
     lay->addWidget(d_lbl_axis_title_preview);
+
+    // Item 26: say whether the title follows the column name, and offer the way back.
+    {
+        QHBoxLayout *autoRow = new QHBoxLayout();
+        autoRow->setContentsMargins(0, 0, 0, 0);
+        autoRow->setSpacing(4);
+        d_lbl_axis_title_auto_state = new QLabel(page);
+        d_lbl_axis_title_auto_state->setObjectName(QStringLiteral("InspectorAxisTitleAutoState"));
+        d_lbl_axis_title_auto_state->setWordWrap(true);
+        d_btn_axis_title_reset = new QPushButton(page);
+        d_btn_axis_title_reset->setObjectName(QStringLiteral("InspectorAxisTitleResetBtn"));
+        d_btn_axis_title_reset->setIcon(IconLoader::duotoneIcon(QStringLiteral("undo"), 12));
+        connect(d_btn_axis_title_reset, &QPushButton::clicked, this,
+                &GraphInspectorDock::resetAxisTitleToColumn);
+        autoRow->addWidget(d_lbl_axis_title_auto_state, 1);
+        autoRow->addWidget(d_btn_axis_title_reset, 0);
+        lay->addLayout(autoRow);
+    }
+    d_lbl_axis_edit_hint = new QLabel(page);
+    d_lbl_axis_edit_hint->setObjectName(QStringLiteral("InspectorEditHint"));
+    d_lbl_axis_edit_hint->setWordWrap(true);
+    lay->addWidget(d_lbl_axis_edit_hint);
 
     d_axis_sym_bar = buildRichTextBar(page, RichTargetMode::AxisTitle);
     lay->addWidget(d_axis_sym_bar);
@@ -1585,10 +1609,47 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                 d_target_ml->pushUndoSnapshot(tr("Axis Tick Font Size"), before, kMergeAxisTickPt);
             });
 
+    // Item 9: typeface of the graph text, with the scope spelled out next to it.
+    d_lbl_font_family = new QLabel(page);
+    d_combo_font_family = new QComboBox(page);
+    d_combo_font_family->setObjectName(QStringLiteral("InspectorFontFamily"));
+    d_combo_font_family->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    d_combo_font_family->setMinimumContentsLength(10);
+    connect(d_combo_font_family, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (d_syncing_props || idx < 0)
+                    return;
+                QString family = d_combo_font_family->itemData(idx).toString();
+                if (family == QLatin1String("__other__")) {
+                    Graph *g = activeLayer();
+                    const QString cur = currentLayerFontFamily(g);
+                    family.clear();
+                    if (!ApplicationWindow::isNonInteractiveContext(d_app)) {
+                        bool ok = false;
+                        const QFont picked = QFontDialog::getFont(
+                                &ok, QFont(cur), this, tr("Typeface for the Graph Text"));
+                        if (ok)
+                            family = picked.family();
+                    }
+                    if (family.isEmpty()) {
+                        refreshFontFamilyCombo(cur);
+                        return;
+                    }
+                }
+                applyFontFamilyFromUi(family);
+            });
+    d_combo_font_scope = new QComboBox(page);
+    d_combo_font_scope->setObjectName(QStringLiteral("InspectorFontScope"));
+    d_combo_font_scope->addItem(QString(), 0);
+    d_combo_font_scope->addItem(QString(), 1);
+
     fntGrid->addWidget(d_lbl_title_pt, 0, 0);
     fntGrid->addWidget(d_spin_axis_title_pt, 0, 1);
     fntGrid->addWidget(d_lbl_tick_pt, 1, 0);
     fntGrid->addWidget(d_spin_axis_tick_pt, 1, 1);
+    fntGrid->addWidget(d_lbl_font_family, 2, 0);
+    fntGrid->addWidget(d_combo_font_family, 2, 1);
+    fntGrid->addWidget(d_combo_font_scope, 3, 1);
     // Font sizes belong beside the title, before range, breaks and tick configuration.
     const int fontIndex = lay->indexOf(d_axis_sym_bar) + 1;
     lay->insertLayout(fontIndex, fntGrid);
@@ -1614,6 +1675,15 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     d_lbl_active_curve_name->setObjectName(QStringLiteral("InspectorSubTitle"));
     d_lbl_active_curve_name->setWordWrap(true);
     lay->addWidget(d_lbl_active_curve_name);
+
+    // Item 8: color, line width, line style and symbol shape / size can go to every curve.
+    d_chk_curve_apply_all = new QCheckBox(page);
+    d_chk_curve_apply_all->setObjectName(QStringLiteral("InspectorCurveApplyAll"));
+    connect(d_chk_curve_apply_all, &QCheckBox::toggled, this, [this](bool) {
+        if (!d_syncing_props)
+            syncCurveControls();
+    });
+    lay->addWidget(d_chk_curve_apply_all);
 
     // =========================================================================
     // Regular 2D Curve / ErrorBar / Group Auto-Style Container
@@ -1757,18 +1827,22 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     d_lbl_line_color = new QLabel(d_curve_regular_wrap);
     d_btn_line_color = new QPushButton(d_curve_regular_wrap);
     updateColorSwatchButton(d_btn_line_color, QColor(Qt::black));
+    d_btn_line_color->setProperty("tgInspectorRole", QStringLiteral("CurveSeriesColor"));
     connect(d_btn_line_color, &QPushButton::clicked, this, [this]() {
         QPointer<GraphInspectorDock> self(this);
         QPointer<MultiLayer> mlGuard(d_target_ml);
         QPointer<Graph> gGuard(activeLayer());
         if (!mlGuard || !gGuard)
             return;
-        const int ci = effectiveSelectedCurveIndex(gGuard);
+        const QVector<int> targets = curveEditTargets(gGuard);
+        const int ci = targets.isEmpty() ? -1 : targets.first();
         const QwtPlotCurve *preCv =
                 (ci >= 0 && ci < gGuard->curves()) ? gGuard->curve(ci) : nullptr;
         if (!preCv)
             return;
-        const long curveKey = gGuard->curveKey(ci);
+        QVector<long> curveKeys;
+        for (int idx : targets)
+            curveKeys.append(gGuard->curveKey(idx));
         const bool hasLine =
                 (preCv->style() != QwtPlotCurve::NoCurve && preCv->pen().style() != Qt::NoPen);
         const QColor cur = (hasLine && preCv->pen().color().isValid())
@@ -1777,47 +1851,30 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         QColor chosen = pickColorInteractive(this, cur, tr("Select Series Color"));
         if (!self || !mlGuard || !gGuard || !gGuard->plotWidget())
             return;
-        if (!chosen.isValid() || chosen == cur)
-            return;
-        const int liveIdx = gGuard->curveIndex(curveKey);
-        QwtPlotCurve *cv =
-                (liveIdx >= 0 && liveIdx < gGuard->curves()) ? gGuard->curve(liveIdx) : nullptr;
-        if (!cv)
+        if (!chosen.isValid() || (chosen == cur && curveKeys.size() == 1))
             return;
 
         if (self->d_spin_curve_opacity && chosen.alpha() == 255
-            && self->d_spin_curve_opacity->value() < 100)
+            && self->d_spin_curve_opacity->value() < 100 && curveKeys.size() == 1)
             chosen.setAlpha(qRound(self->d_spin_curve_opacity->value() * 2.55));
 
+        // Item 7: line, symbol and error bars share one series colour unless unlinked.
+        const bool linkSym = !self->d_chk_link_sym_color
+                || self->d_chk_link_sym_color->isChecked() || curveKeys.size() > 1;
         const QString before = mlGuard->captureUndoSnapshot();
-        QPen lp = cv->pen();
-        lp.setColor(chosen);
-        cv->setPen(lp);
-
-        const bool linkSym =
-                !self->d_chk_link_sym_color || self->d_chk_link_sym_color->isChecked();
-        if (linkSym) {
-            QwtSymbol sym = cv->symbol();
-            const bool wasHollow = Graph::isSymbolWhiteHollow(sym)
-                    || (self->d_chk_sym_hollow && self->d_chk_sym_hollow->isChecked());
-            QPen sp = sym.pen();
-            QColor edgeCol = chosen;
-            edgeCol.setAlpha(chosen.alpha());
-            sp.setColor(edgeCol);
-            sym.setPen(sp);
-            if (wasHollow)
-                sym.setBrush(QBrush(QColor(Qt::white)));
-            else if (sym.brush().style() != Qt::NoBrush)
-                sym.setBrush(QBrush(chosen));
-            cv->setSymbol(sym);
+        bool changed = false;
+        for (long key : curveKeys) {
+            const int liveIdx = gGuard->curveIndex(key);
+            QwtPlotCurve *cv = (liveIdx >= 0 && liveIdx < gGuard->curves())
+                    ? gGuard->curve(liveIdx)
+                    : nullptr;
+            if (!cv)
+                continue;
+            self->applySeriesColorToCurve(cv, chosen, linkSym);
+            changed = true;
         }
-
-        if (cv->brush().style() != Qt::NoBrush) {
-            QColor areaCol = chosen;
-            const int curAlpha = cv->brush().color().alpha();
-            areaCol.setAlpha(curAlpha > 0 && curAlpha < 255 ? curAlpha : 65);
-            cv->setBrush(QBrush(areaCol));
-        }
+        if (!changed)
+            return;
         gGuard->updatePlot();
         emit gGuard->modifiedGraph();
         mlGuard->pushUndoSnapshot(tr("Change Series Color"), before);
@@ -1827,6 +1884,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_line_width = new QLabel(d_curve_regular_wrap);
     d_spin_line_width = new QDoubleSpinBox(d_curve_regular_wrap);
+    d_spin_line_width->setObjectName(QStringLiteral("InspectorCurveLineWidth"));
     d_spin_line_width->setRange(0.5, double(PlotStyleLimits::kLineWidthMax));
     d_spin_line_width->setDecimals(1);
     d_spin_line_width->setSingleStep(0.5);
@@ -1836,14 +1894,18 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                 Graph *g = activeLayer();
                 if (d_syncing_props || !d_target_ml || !g)
                     return;
-                const int ci = effectiveSelectedCurveIndex(g);
-                QwtPlotCurve *cv = (ci >= 0 && ci < g->curves()) ? g->curve(ci) : nullptr;
-                if (!cv)
+                const QVector<int> targets = curveEditTargets(g);
+                if (targets.isEmpty())
                     return;
                 const QString before = d_target_ml->captureUndoSnapshot();
-                QPen lp = cv->pen();
-                lp.setWidthF(w);
-                cv->setPen(lp);
+                for (int ci : targets) {
+                    QwtPlotCurve *cv = g->curve(ci);
+                    if (!cv)
+                        continue;
+                    QPen lp = cv->pen();
+                    lp.setWidthF(w);
+                    cv->setPen(lp);
+                }
                 g->updatePlot();
                 emit g->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Line Width"), before, kMergeCurveWidth);
@@ -1852,39 +1914,45 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_line_pen = new QLabel(d_curve_regular_wrap);
     d_combo_line_pen = new QComboBox(d_curve_regular_wrap);
+    d_combo_line_pen->setObjectName(QStringLiteral("InspectorCurveLineStyle"));
     d_combo_line_pen->addItem(QString(), int(Qt::SolidLine));
     d_combo_line_pen->addItem(QString(), int(Qt::DashLine));
     d_combo_line_pen->addItem(QString(), int(Qt::DotLine));
     d_combo_line_pen->addItem(QString(), int(Qt::DashDotLine));
+    d_combo_line_pen->addItem(QString(), int(Qt::DashDotDotLine));
     d_combo_line_pen->addItem(QString(), int(Qt::NoPen));
     connect(d_combo_line_pen, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int idx) {
                 Graph *g = activeLayer();
                 if (d_syncing_props || !d_target_ml || !g || idx < 0)
                     return;
-                const int ci = effectiveSelectedCurveIndex(g);
-                QwtPlotCurve *cv = (ci >= 0 && ci < g->curves()) ? g->curve(ci) : nullptr;
-                if (!cv)
+                const QVector<int> targets = curveEditTargets(g);
+                if (targets.isEmpty())
                     return;
                 const auto ps = static_cast<Qt::PenStyle>(d_combo_line_pen->itemData(idx).toInt());
                 const QString before = d_target_ml->captureUndoSnapshot();
-                QPen lp = cv->pen();
-                lp.setStyle(ps);
-                cv->setPen(lp);
-                const int ctype = g->curveType(ci);
-                const bool isVectorCurve =
-                        (ctype == Graph::VectXYXY || ctype == Graph::VectXYAM);
-                if (!isVectorCurve) {
-                    if (ps == Qt::NoPen) {
-                        if (cv->style() == QwtPlotCurve::Lines)
-                            cv->setStyle(QwtPlotCurve::NoCurve);
-                    } else if (cv->style() == QwtPlotCurve::NoCurve) {
-                        if (ctype == Graph::HorizontalSteps || ctype == Graph::VerticalSteps)
-                            cv->setStyle(QwtPlotCurve::Steps);
-                        else if (ctype == Graph::VerticalDropLines)
-                            cv->setStyle(QwtPlotCurve::Sticks);
-                        else
-                            cv->setStyle(QwtPlotCurve::Lines);
+                for (int ci : targets) {
+                    QwtPlotCurve *cv = g->curve(ci);
+                    if (!cv)
+                        continue;
+                    QPen lp = cv->pen();
+                    lp.setStyle(ps);
+                    cv->setPen(lp);
+                    const int ctype = g->curveType(ci);
+                    const bool isVectorCurve =
+                            (ctype == Graph::VectXYXY || ctype == Graph::VectXYAM);
+                    if (!isVectorCurve) {
+                        if (ps == Qt::NoPen) {
+                            if (cv->style() == QwtPlotCurve::Lines)
+                                cv->setStyle(QwtPlotCurve::NoCurve);
+                        } else if (cv->style() == QwtPlotCurve::NoCurve) {
+                            if (ctype == Graph::HorizontalSteps || ctype == Graph::VerticalSteps)
+                                cv->setStyle(QwtPlotCurve::Steps);
+                            else if (ctype == Graph::VerticalDropLines)
+                                cv->setStyle(QwtPlotCurve::Sticks);
+                            else
+                                cv->setStyle(QwtPlotCurve::Lines);
+                        }
                     }
                 }
                 g->updatePlot();
@@ -1981,38 +2049,45 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                 Graph *g = activeLayer();
                 if (d_syncing_props || !d_target_ml || !g || idx < 0)
                     return;
-                const int ci = effectiveSelectedCurveIndex(g);
-                QwtPlotCurve *cv = (ci >= 0 && ci < g->curves()) ? g->curve(ci) : nullptr;
-                if (!cv)
+                const QVector<int> targets = curveEditTargets(g);
+                if (targets.isEmpty())
                     return;
                 const auto st =
                         static_cast<QwtSymbol::Style>(d_combo_sym_shape->itemData(idx).toInt());
                 const QString before = d_target_ml->captureUndoSnapshot();
-                QwtSymbol sym = cv->symbol();
-                const bool hasLine =
-                        (cv->style() != QwtPlotCurve::NoCurve && cv->pen().style() != Qt::NoPen);
-                const QColor baseCol = (hasLine && cv->pen().color().isValid())
-                        ? cv->pen().color()
-                        : sym.pen().color();
-                sym.setStyle(st);
-                if (st != QwtSymbol::NoSymbol) {
-                    if (sym.size().width() <= 0)
-                        sym.setSize(QSize(d_spin_sym_size->value(), d_spin_sym_size->value()));
-                    QPen sp = sym.pen();
-                    if (!sp.color().isValid())
-                        sp.setColor(baseCol);
-                    if (sp.widthF() <= 0.0)
-                        sp.setWidth(qMax(1, cv->pen().width()));
-                    sym.setPen(sp);
-                    if (d_chk_sym_hollow->isChecked()) {
-                        sym.setBrush(QBrush(QColor(Qt::white)));
-                    } else if (!d_chk_link_sym_color || d_chk_link_sym_color->isChecked()
-                               || sym.brush().style() == Qt::NoBrush
-                               || Graph::isSymbolWhiteHollow(sym)) {
-                        sym.setBrush(QBrush(sp.color()));
+                const bool many = targets.size() > 1;
+                for (int ci : targets) {
+                    QwtPlotCurve *cv = g->curve(ci);
+                    if (!cv)
+                        continue;
+                    QwtSymbol sym = cv->symbol();
+                    const bool hasLine =
+                            (cv->style() != QwtPlotCurve::NoCurve && cv->pen().style() != Qt::NoPen);
+                    const QColor baseCol = (hasLine && cv->pen().color().isValid())
+                            ? cv->pen().color()
+                            : sym.pen().color();
+                    sym.setStyle(st);
+                    if (st != QwtSymbol::NoSymbol) {
+                        if (sym.size().width() <= 0)
+                            sym.setSize(QSize(d_spin_sym_size->value(), d_spin_sym_size->value()));
+                        QPen sp = sym.pen();
+                        if (!sp.color().isValid())
+                            sp.setColor(baseCol);
+                        if (sp.widthF() <= 0.0)
+                            sp.setWidth(qMax(1, cv->pen().width()));
+                        sym.setPen(sp);
+                        const bool hollow = many ? Graph::isSymbolWhiteHollow(cv->symbol())
+                                                 : d_chk_sym_hollow->isChecked();
+                        if (hollow) {
+                            sym.setBrush(QBrush(QColor(Qt::white)));
+                        } else if (!d_chk_link_sym_color || d_chk_link_sym_color->isChecked()
+                                   || sym.brush().style() == Qt::NoBrush
+                                   || Graph::isSymbolWhiteHollow(sym)) {
+                            sym.setBrush(QBrush(sp.color()));
+                        }
                     }
+                    cv->setSymbol(sym);
                 }
-                cv->setSymbol(sym);
                 g->updatePlot();
                 emit g->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Symbol Shape"), before);
@@ -2021,6 +2096,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_sym_size = new QLabel(d_curve_regular_wrap);
     d_spin_sym_size = new QSpinBox(d_curve_regular_wrap);
+    d_spin_sym_size->setObjectName(QStringLiteral("InspectorCurveSymbolSize"));
     d_spin_sym_size->setRange(PlotStyleLimits::kSymbolSizeMin, PlotStyleLimits::kSymbolSizeMax);
     d_spin_sym_size->setValue(8);
     d_spin_sym_size->setSuffix(QStringLiteral(" pt"));
@@ -2028,14 +2104,18 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         Graph *g = activeLayer();
         if (d_syncing_props || !d_target_ml || !g)
             return;
-        const int ci = effectiveSelectedCurveIndex(g);
-        QwtPlotCurve *cv = (ci >= 0 && ci < g->curves()) ? g->curve(ci) : nullptr;
-        if (!cv)
+        const QVector<int> targets = curveEditTargets(g);
+        if (targets.isEmpty())
             return;
         const QString before = d_target_ml->captureUndoSnapshot();
-        QwtSymbol sym = cv->symbol();
-        sym.setSize(QSize(sz, sz));
-        cv->setSymbol(sym);
+        for (int ci : targets) {
+            QwtPlotCurve *cv = g->curve(ci);
+            if (!cv)
+                continue;
+            QwtSymbol sym = cv->symbol();
+            sym.setSize(QSize(sz, sz));
+            cv->setSymbol(sym);
+        }
         g->updatePlot();
         emit g->modifiedGraph();
         d_target_ml->pushUndoSnapshot(tr("Change Symbol Size"), before, kMergeSymSize);
@@ -2087,6 +2167,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     regLay->addWidget(d_chk_sym_hollow);
 
     d_chk_link_sym_color = new QCheckBox(d_curve_regular_wrap);
+    d_chk_link_sym_color->setObjectName(QStringLiteral("InspectorCurveLinkColor"));
     d_chk_link_sym_color->setChecked(true);
     regLay->addWidget(d_chk_link_sym_color);
 
@@ -2737,14 +2818,23 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     regLay->addWidget(d_combo_series_scheme);
 
     d_chk_cycle_sym_shapes = new QCheckBox(d_curve_regular_wrap);
-    d_chk_cycle_sym_shapes->setChecked(true);
+    // Item 27: changing colours alone must not change the symbol shapes.
+    d_chk_cycle_sym_shapes->setChecked(false);
+    d_chk_cycle_sym_shapes->setObjectName(QStringLiteral("InspectorSchemeCycleShapes"));
     regLay->addWidget(d_chk_cycle_sym_shapes);
+
+    // Item 28: solid, dashed, dotted, ... in turn for black-and-white printing.
+    d_chk_cycle_line_styles = new QCheckBox(d_curve_regular_wrap);
+    d_chk_cycle_line_styles->setChecked(false);
+    d_chk_cycle_line_styles->setObjectName(QStringLiteral("InspectorSchemeCycleLineStyles"));
+    regLay->addWidget(d_chk_cycle_line_styles);
 
     d_chk_paired_hollow = new QCheckBox(d_curve_regular_wrap);
     d_chk_paired_hollow->setChecked(false);
     regLay->addWidget(d_chk_paired_hollow);
 
     d_btn_apply_scheme_all = new QPushButton(d_curve_regular_wrap);
+    d_btn_apply_scheme_all->setObjectName(QStringLiteral("InspectorSchemeApplyAll"));
     d_btn_apply_scheme_all->setIcon(
             IconLoader::duotoneIcon(QStringLiteral("color-palette"), 14));
     connect(d_btn_apply_scheme_all, &QPushButton::clicked, this,
@@ -3212,94 +3302,36 @@ QWidget *GraphInspectorDock::buildLegendInspector()
 
     d_lbl_leg_header = new QLabel(d_leg_text_wrap);
     d_edit_leg_header = new QLineEdit(d_leg_text_wrap);
+    d_edit_leg_header->setObjectName(QStringLiteral("InspectorLegendHeaderEdit"));
     d_edit_leg_header->installEventFilter(this);
     wirePendingEditCue(d_edit_leg_header);
+    // Item 20: like the axis title, typing applies after a short pause and Enter confirms.
+    d_leg_header_timer = new QTimer(this);
+    d_leg_header_timer->setSingleShot(true);
+    d_leg_header_timer->setInterval(300);
+    connect(d_leg_header_timer, &QTimer::timeout, this,
+            &GraphInspectorDock::flushPendingLegendHeaderEdit);
+    connect(d_edit_leg_header, &QLineEdit::textEdited, this, [this]() {
+        if (d_syncing_props)
+            return;
+        Graph *g = activeLayer();
+        if (!g)
+            return;
+        if (!d_leg_header_timer->isActive()) {
+            d_leg_header_edit_layer = g;
+            d_leg_header_edit_sel = g->currentSelection();
+        }
+        d_leg_header_timer->start();
+    });
     connect(d_edit_leg_header, &QLineEdit::editingFinished, this, [this]() {
         if (d_syncing_props || !d_edit_leg_header)
             return;
-        const bool isMod = d_edit_leg_header->isModified();
-        const bool isDiff = (d_edit_leg_header->text().trimmed()
-                             != d_edit_leg_header->property("_syncedText").toString());
-        if (!isMod && !isDiff) {
-            setLineEditPendingCue(d_edit_leg_header, false);
+        if (d_leg_header_timer && d_leg_header_timer->isActive()) {
+            flushPendingLegendHeaderEdit();
             return;
         }
         Graph *g = activeLayer();
-        if (!d_target_ml || !g)
-            return;
-
-        const auto selKind = g->currentSelection().kind;
-        Legend *leg = nullptr;
-        if (selKind == Graph::GraphSelection::TextAnnotation)
-            leg = g->textMarker(g->currentSelection().primaryId);
-        else if (selKind != Graph::GraphSelection::ArrowAnnotation
-                 && selKind != Graph::GraphSelection::ImageAnnotation
-                 && selKind != Graph::GraphSelection::PlotTitle)
-            leg = g->legend();
-
-        const bool isPrimaryLegend = (g && leg && leg == g->legend())
-                || (g && !leg && selKind == Graph::GraphSelection::LegendBox);
-
-        if (!isPrimaryLegend) {
-            if (!leg)
-                return;
-            const QString nextHdr =
-                    CanvasInlineTextEditor::normalizeOriginRichText(d_edit_leg_header->text());
-            QStringList lines = leg->text().split('\n');
-            if (lines.isEmpty())
-                lines.append(nextHdr);
-            else
-                lines[0] = nextHdr;
-            const QString nextTxt = lines.join('\n');
-            d_edit_leg_header->setProperty("_syncedText", nextHdr.trimmed());
-            d_edit_leg_header->setModified(false);
-            setLineEditPendingCue(d_edit_leg_header, false);
-            if (leg->text() == nextTxt)
-                return;
-            const QString before = d_target_ml->captureUndoSnapshot();
-            leg->setText(nextTxt);
-            g->replot();
-            emit g->modifiedGraph();
-            d_target_ml->pushUndoSnapshot(tr("Edit Annotation Text"), before, kMergeLegendHeader);
-            refreshObjectTree();
-            return;
-        }
-
-        const QString before = d_target_ml->captureUndoSnapshot();
-        const bool createdLegend = !g->hasLegend();
-        if (createdLegend)
-            g->newLegend();
-        leg = g->legend();
-        if (!leg)
-            return;
-
-        QStringList lines = leg->text().split('\n');
-        while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
-            lines.removeLast();
-
-        const QString hdr =
-                CanvasInlineTextEditor::normalizeOriginRichText(d_edit_leg_header->text().trimmed());
-        if (!lines.isEmpty() && !isLegendEntryLine(lines.first())) {
-            if (hdr.isEmpty())
-                lines.removeFirst();
-            else
-                lines[0] = hdr;
-        } else if (!hdr.isEmpty()) {
-            lines.prepend(hdr);
-        }
-
-        const QString updated = lines.join(QStringLiteral("\n"));
-        d_edit_leg_header->setProperty("_syncedText", hdr);
-        d_edit_leg_header->setModified(false);
-        setLineEditPendingCue(d_edit_leg_header, false);
-        if (!createdLegend && leg->text() == updated)
-            return;
-
-        if (leg->text() != updated)
-            leg->setText(updated);
-        g->replot();
-        emit g->modifiedGraph();
-        d_target_ml->pushUndoSnapshot(tr("Edit Legend Header"), before, kMergeLegendHeader);
+        applyLegendHeaderFromUi(g, g ? g->currentSelection() : Graph::GraphSelection());
     });
 
     d_lbl_leg_cols = new QLabel(d_leg_text_wrap);
@@ -3340,14 +3372,31 @@ QWidget *GraphInspectorDock::buildLegendInspector()
                     target = g->legend();
                 if (!target)
                     return;
+                // Item 1: the primary legend follows the panel scope; frames stay put.
+                QVector<QPair<Graph *, Legend *>> legends;
+                legends.append(qMakePair(g, target));
+                if (target == g->legend() && d_scope_all_panels) {
+                    for (Graph *lg : targetLayersForScope()) {
+                        if (lg && lg != g && lg->legend())
+                            legends.append(qMakePair(lg, lg->legend()));
+                    }
+                }
+                QVector<Graph *> layers;
+                for (const auto &pr : legends)
+                    layers.append(pr.first);
                 const QString before = d_target_ml->captureUndoSnapshot();
-                QFont f = target->font();
-                if (f.family().trimmed().isEmpty())
-                    f.setFamily(QStringLiteral("Arial"));
-                f.setPointSizeF(pt);
-                target->setFont(f);
-                g->replot();
-                emit g->modifiedGraph();
+                const LayerFrameKeeper keepFrames(layers);
+                for (const auto &pr : legends) {
+                    QFont f = pr.second->font();
+                    if (f.family().trimmed().isEmpty())
+                        f.setFamily(QStringLiteral("Arial"));
+                    f.setPointSizeF(pt);
+                    pr.second->setFont(f);
+                    pr.first->replot();
+                }
+                keepFrames.restore();
+                for (Graph *lg : layers)
+                    emit lg->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Legend Font Size"), before,
                                               kMergeLegendFontPt);
             });
@@ -3362,10 +3411,10 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     d_edit_annot_text->installEventFilter(this);
     d_annot_commit_timer = new QTimer(this);
     d_annot_commit_timer->setSingleShot(true);
-    d_annot_commit_timer->setInterval(450);
+    d_annot_commit_timer->setInterval(300);
     connect(d_edit_annot_text, &QPlainTextEdit::textChanged, this, [this]() {
         if (d_edit_annot_text && !d_edit_annot_text->isHidden())
-            updateRichPreviewLabel(d_lbl_leg_preview, d_edit_annot_text->toPlainText(), false);
+            updateRichPreviewLabel(d_lbl_leg_preview, d_edit_annot_text->toPlainText(), true);
         if (d_syncing_props)
             return;
         Graph *g = activeLayer();
@@ -3387,10 +3436,13 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     d_lbl_leg_preview->hide();
     connect(d_edit_leg_header, &QLineEdit::textChanged, this, [this](const QString &txt) {
         if (d_edit_leg_header && !d_edit_leg_header->isHidden())
-            updateRichPreviewLabel(d_lbl_leg_preview, txt, false);
+            updateRichPreviewLabel(d_lbl_leg_preview, txt, true);
     });
 
     d_leg_sym_bar = buildRichTextBar(d_leg_text_wrap, RichTargetMode::LegendOrAnnot);
+    d_lbl_leg_edit_hint = new QLabel(d_leg_text_wrap);
+    d_lbl_leg_edit_hint->setObjectName(QStringLiteral("InspectorEditHint"));
+    d_lbl_leg_edit_hint->setWordWrap(true);
 
     legGrid->addWidget(d_lbl_leg_font_pt, 0, 0);
     legGrid->addWidget(d_spin_leg_font_pt, 0, 1);
@@ -3398,11 +3450,12 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     legGrid->addWidget(d_edit_leg_header, 1, 1);
     legGrid->addWidget(d_edit_annot_text, 1, 1);
     legGrid->addWidget(d_lbl_leg_preview, 2, 0, 1, 2);
-    legGrid->addWidget(d_leg_sym_bar, 3, 0, 1, 2);
-    legGrid->addWidget(d_lbl_leg_cols, 4, 0);
-    legGrid->addWidget(d_spin_leg_cols, 4, 1);
-    legGrid->addWidget(d_lbl_leg_frame, 5, 0);
-    legGrid->addWidget(d_combo_leg_frame, 5, 1);
+    legGrid->addWidget(d_lbl_leg_edit_hint, 3, 0, 1, 2);
+    legGrid->addWidget(d_leg_sym_bar, 4, 0, 1, 2);
+    legGrid->addWidget(d_lbl_leg_cols, 5, 0);
+    legGrid->addWidget(d_spin_leg_cols, 5, 1);
+    legGrid->addWidget(d_lbl_leg_frame, 6, 0);
+    legGrid->addWidget(d_combo_leg_frame, 6, 1);
     // Put text editing before the six positioning presets and overlap controls.
     legWrapLay->removeWidget(d_sec_legend_style_lbl);
     legWrapLay->insertWidget(0, d_sec_legend_style_lbl);
@@ -3667,10 +3720,30 @@ QWidget *GraphInspectorDock::buildLegendInspector()
 
     d_lbl_plot_title_text = new QLabel(d_plot_title_wrap);
     d_edit_plot_title = new QLineEdit(d_plot_title_wrap);
+    d_edit_plot_title->setObjectName(QStringLiteral("InspectorPlotTitleEdit"));
     wirePendingEditCue(d_edit_plot_title);
+    d_plot_title_timer = new QTimer(this);
+    d_plot_title_timer->setSingleShot(true);
+    d_plot_title_timer->setInterval(300);
+    connect(d_plot_title_timer, &QTimer::timeout, this,
+            &GraphInspectorDock::flushPendingPlotTitleEdit);
+    connect(d_edit_plot_title, &QLineEdit::textEdited, this, [this]() {
+        if (d_syncing_props)
+            return;
+        Graph *g = activeLayer();
+        if (!g)
+            return;
+        if (!d_plot_title_timer->isActive())
+            d_plot_title_edit_layer = g;
+        d_plot_title_timer->start();
+    });
     connect(d_edit_plot_title, &QLineEdit::editingFinished, this, [this]() {
         if (d_syncing_props || !d_edit_plot_title)
             return;
+        if (d_plot_title_timer && d_plot_title_timer->isActive()) {
+            flushPendingPlotTitleEdit();
+            return;
+        }
         const bool isMod = d_edit_plot_title->isModified();
         const bool isDiff = (d_edit_plot_title->text().trimmed()
                              != d_edit_plot_title->property("_syncedText").toString());
@@ -3686,12 +3759,16 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     d_lbl_plot_title_preview->setWordWrap(true);
     d_lbl_plot_title_preview->hide();
     connect(d_edit_plot_title, &QLineEdit::textChanged, this, [this](const QString &txt) {
-        updateRichPreviewLabel(d_lbl_plot_title_preview, txt, false);
+        updateRichPreviewLabel(d_lbl_plot_title_preview, txt, true);
     });
     d_plot_title_sym_bar = buildRichTextBar(d_plot_title_wrap, RichTargetMode::PlotTitle);
+    d_lbl_plot_title_edit_hint = new QLabel(d_plot_title_wrap);
+    d_lbl_plot_title_edit_hint->setObjectName(QStringLiteral("InspectorEditHint"));
+    d_lbl_plot_title_edit_hint->setWordWrap(true);
 
     d_lbl_plot_title_pt = new QLabel(d_plot_title_wrap);
     d_spin_plot_title_pt = new InspectorPtSpinBox(d_plot_title_wrap);
+    d_spin_plot_title_pt->setObjectName(QStringLiteral("InspectorPlotTitleSize"));
     d_spin_plot_title_pt->setRange(PlotStyleLimits::kFontSizeMin, PlotStyleLimits::kFontSizeMax);
     d_spin_plot_title_pt->setValue(16.0);
     d_spin_plot_title_pt->setSuffix(QStringLiteral(" pt"));
@@ -3730,16 +3807,228 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     ptGrid->addWidget(d_lbl_plot_title_text, 0, 0);
     ptGrid->addWidget(d_edit_plot_title, 0, 1);
     ptGrid->addWidget(d_lbl_plot_title_preview, 1, 0, 1, 2);
-    ptGrid->addWidget(d_plot_title_sym_bar, 2, 0, 1, 2);
-    ptGrid->addWidget(d_lbl_plot_title_pt, 3, 0);
-    ptGrid->addWidget(d_spin_plot_title_pt, 3, 1);
-    ptGrid->addWidget(d_chk_plot_title_bold, 4, 0, 1, 2);
-    ptGrid->addWidget(d_lbl_plot_title_color, 5, 0);
-    ptGrid->addWidget(d_btn_plot_title_color, 5, 1);
+    ptGrid->addWidget(d_lbl_plot_title_edit_hint, 2, 0, 1, 2);
+    ptGrid->addWidget(d_plot_title_sym_bar, 3, 0, 1, 2);
+    ptGrid->addWidget(d_lbl_plot_title_pt, 4, 0);
+    ptGrid->addWidget(d_spin_plot_title_pt, 4, 1);
+    ptGrid->addWidget(d_chk_plot_title_bold, 5, 0, 1, 2);
+    ptGrid->addWidget(d_lbl_plot_title_color, 6, 0);
+    ptGrid->addWidget(d_btn_plot_title_color, 6, 1);
     ptLay->addLayout(ptGrid);
     d_plot_title_wrap->hide();
     lay->addWidget(d_plot_title_wrap);
 
     lay->addStretch(1);
     return page;
+}
+
+void GraphInspectorDock::applyLegendHeaderFromUi(Graph *g, const Graph::GraphSelection &sel)
+{
+    if (d_leg_header_timer)
+        d_leg_header_timer->stop();
+    d_leg_header_edit_layer = nullptr;
+    if (d_syncing_props || !d_edit_leg_header)
+        return;
+    const bool isMod = d_edit_leg_header->isModified();
+    const bool isDiff = (d_edit_leg_header->text().trimmed()
+                         != d_edit_leg_header->property("_syncedText").toString());
+    if (!isMod && !isDiff) {
+        setLineEditPendingCue(d_edit_leg_header, false);
+        return;
+    }
+    if (!d_target_ml || !g || g->multiLayerParent() != d_target_ml.data())
+        return;
+
+    const auto selKind = sel.kind;
+    Legend *leg = nullptr;
+    if (selKind == Graph::GraphSelection::TextAnnotation)
+        leg = g->textMarker(sel.primaryId);
+    else if (selKind != Graph::GraphSelection::ArrowAnnotation
+             && selKind != Graph::GraphSelection::ImageAnnotation
+             && selKind != Graph::GraphSelection::PlotTitle)
+        leg = g->legend();
+
+    const bool isPrimaryLegend = (g && leg && leg == g->legend())
+            || (g && !leg && selKind == Graph::GraphSelection::LegendBox);
+
+    if (!isPrimaryLegend) {
+        if (!leg)
+            return;
+        const QString nextHdr =
+                CanvasInlineTextEditor::normalizeOriginRichText(d_edit_leg_header->text());
+        QStringList lines = leg->text().split('\n');
+        if (lines.isEmpty())
+            lines.append(nextHdr);
+        else
+            lines[0] = nextHdr;
+        const QString nextTxt = lines.join('\n');
+        d_edit_leg_header->setProperty("_syncedText", nextHdr.trimmed());
+        d_edit_leg_header->setModified(false);
+        setLineEditPendingCue(d_edit_leg_header, false);
+        if (leg->text() == nextTxt)
+            return;
+        const QString before = d_target_ml->captureUndoSnapshot();
+        leg->setText(nextTxt);
+        g->replot();
+        emit g->modifiedGraph();
+        d_target_ml->pushUndoSnapshot(tr("Edit Annotation Text"), before, kMergeLegendHeader);
+        refreshObjectTree();
+        return;
+    }
+
+    const QString before = d_target_ml->captureUndoSnapshot();
+    const bool createdLegend = !g->hasLegend();
+    if (createdLegend)
+        g->newLegend();
+    leg = g->legend();
+    if (!leg)
+        return;
+
+    QStringList lines = leg->text().split('\n');
+    while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
+        lines.removeLast();
+
+    const QString hdr =
+            CanvasInlineTextEditor::normalizeOriginRichText(d_edit_leg_header->text().trimmed());
+    if (!lines.isEmpty() && !isLegendEntryLine(lines.first())) {
+        if (hdr.isEmpty())
+            lines.removeFirst();
+        else
+            lines[0] = hdr;
+    } else if (!hdr.isEmpty()) {
+        lines.prepend(hdr);
+    }
+
+    const QString updated = lines.join(QStringLiteral("\n"));
+    d_edit_leg_header->setProperty("_syncedText", hdr);
+    d_edit_leg_header->setModified(false);
+    setLineEditPendingCue(d_edit_leg_header, false);
+    if (!createdLegend && leg->text() == updated)
+        return;
+
+    if (leg->text() != updated)
+        leg->setText(updated);
+    g->replot();
+    emit g->modifiedGraph();
+    d_target_ml->pushUndoSnapshot(tr("Edit Legend Header"), before, kMergeLegendHeader);
+}
+
+void GraphInspectorDock::flushPendingLegendHeaderEdit()
+{
+    // The single-shot timer is no longer active inside its own timeout: what is pending is
+    // recorded by the layer captured when typing began.
+    if (!d_leg_header_timer || !d_leg_header_edit_layer)
+        return;
+    d_leg_header_timer->stop();
+    QPointer<Graph> g = d_leg_header_edit_layer;
+    const Graph::GraphSelection sel = d_leg_header_edit_sel;
+    applyLegendHeaderFromUi(g.data(), sel);
+}
+
+void GraphInspectorDock::flushPendingPlotTitleEdit()
+{
+    if (!d_plot_title_timer || !d_plot_title_edit_layer)
+        return;
+    d_plot_title_timer->stop();
+    QPointer<Graph> g = d_plot_title_edit_layer;
+    d_plot_title_edit_layer = nullptr;
+    if (g)
+        applyPlotTitleFromUi(tr("Edit Plot Title"), kMergePlotTitle, g.data());
+}
+
+namespace {
+constexpr int kMergeInsetGeometry = 3411;
+
+// Millimetres per canvas pixel at the current view zoom (page pixels are 96 per inch at 100 %).
+double inspectorMmPerPx(const MultiLayer *ml)
+{
+    const double zoom = (ml && ml->pageZoom() > 0.01) ? ml->pageZoom() : 1.0;
+    return 25.4 / (96.0 * zoom);
+}
+} // namespace
+
+void GraphInspectorDock::buildInsetGeometryControls()
+{
+    if (!d_inset_wrap || !d_inset_wrap->layout())
+        return;
+    d_inset_geo_wrap = new QWidget(d_inset_wrap);
+    d_inset_geo_wrap->setObjectName(QStringLiteral("InspectorInsetGeometry"));
+    QGridLayout *grid = new QGridLayout(d_inset_geo_wrap);
+    grid->setContentsMargins(0, 2, 0, 0);
+    grid->setHorizontalSpacing(4);
+    grid->setVerticalSpacing(4);
+    d_lbl_inset_geo = new QLabel(d_inset_geo_wrap);
+    d_lbl_inset_geo->setWordWrap(true);
+    grid->addWidget(d_lbl_inset_geo, 0, 0, 1, 4);
+    auto makeMmSpin = [this](const char *objName, double minV) {
+        QDoubleSpinBox *sb = new QDoubleSpinBox(d_inset_geo_wrap);
+        sb->setObjectName(QString::fromLatin1(objName));
+        sb->setRange(minV, 1000.0);
+        sb->setDecimals(1);
+        sb->setSingleStep(0.5);
+        sb->setSuffix(QStringLiteral(" mm"));
+        sb->setKeyboardTracking(false);
+        connect(sb, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+                [this](double) { applyInsetGeometryFromUi(); });
+        return sb;
+    };
+    d_lbl_inset_x_mm = new QLabel(d_inset_geo_wrap);
+    d_spin_inset_x_mm = makeMmSpin("InspectorInsetLeftMm", 0.0);
+    d_lbl_inset_y_mm = new QLabel(d_inset_geo_wrap);
+    d_spin_inset_y_mm = makeMmSpin("InspectorInsetTopMm", 0.0);
+    d_lbl_inset_w_mm = new QLabel(d_inset_geo_wrap);
+    d_spin_inset_w_mm = makeMmSpin("InspectorInsetWidthMm", 5.0);
+    d_lbl_inset_h_mm = new QLabel(d_inset_geo_wrap);
+    d_spin_inset_h_mm = makeMmSpin("InspectorInsetHeightMm", 5.0);
+    grid->addWidget(d_lbl_inset_x_mm, 1, 0);
+    grid->addWidget(d_spin_inset_x_mm, 1, 1);
+    grid->addWidget(d_lbl_inset_y_mm, 1, 2);
+    grid->addWidget(d_spin_inset_y_mm, 1, 3);
+    grid->addWidget(d_lbl_inset_w_mm, 2, 0);
+    grid->addWidget(d_spin_inset_w_mm, 2, 1);
+    grid->addWidget(d_lbl_inset_h_mm, 2, 2);
+    grid->addWidget(d_spin_inset_h_mm, 2, 3);
+    d_inset_wrap->layout()->addWidget(d_inset_geo_wrap);
+}
+
+void GraphInspectorDock::syncInsetGeometryControls()
+{
+    Graph *g = activeLayer();
+    if (!d_inset_geo_wrap || !d_target_ml || !g || !d_target_ml->isInsetLayer(g)) {
+        if (d_inset_geo_wrap)
+            d_inset_geo_wrap->setVisible(false);
+        return;
+    }
+    d_inset_geo_wrap->setVisible(true);
+    const QRect frame = MultiLayer::layerFrameRect(g);
+    if (!frame.isValid())
+        return;
+    const double k = inspectorMmPerPx(d_target_ml);
+    QSignalBlocker b1(d_spin_inset_x_mm);
+    QSignalBlocker b2(d_spin_inset_y_mm);
+    QSignalBlocker b3(d_spin_inset_w_mm);
+    QSignalBlocker b4(d_spin_inset_h_mm);
+    d_spin_inset_x_mm->setValue(frame.x() * k);
+    d_spin_inset_y_mm->setValue(frame.y() * k);
+    d_spin_inset_w_mm->setValue(frame.width() * k);
+    d_spin_inset_h_mm->setValue(frame.height() * k);
+}
+
+void GraphInspectorDock::applyInsetGeometryFromUi()
+{
+    Graph *g = activeLayer();
+    if (d_syncing_props || !d_target_ml || !g || !d_target_ml->isInsetLayer(g)
+        || !d_spin_inset_x_mm)
+        return;
+    const double k = inspectorMmPerPx(d_target_ml);
+    const QRect frame(qRound(d_spin_inset_x_mm->value() / k), qRound(d_spin_inset_y_mm->value() / k),
+                      qMax(8, qRound(d_spin_inset_w_mm->value() / k)),
+                      qMax(8, qRound(d_spin_inset_h_mm->value() / k)));
+    if (frame == MultiLayer::layerFrameRect(g))
+        return;
+    const QString before = d_target_ml->captureUndoSnapshot();
+    MultiLayer::setLayerFrameRect(g, frame);
+    g->replot();
+    emit g->modifiedGraph();
+    d_target_ml->pushUndoSnapshot(tr("Move / Resize Inset"), before, kMergeInsetGeometry);
 }

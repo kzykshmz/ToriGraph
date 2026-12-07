@@ -140,6 +140,7 @@ private:
 
     struct RichTextBarEntry {
         RichTargetMode targetMode = RichTargetMode::AxisTitle;
+        QToolButton *btnBold = nullptr;
         QToolButton *btnItalic = nullptr;
         QToolButton *btnSub = nullptr;
         QToolButton *btnSup = nullptr;
@@ -215,6 +216,7 @@ private:
     void rebuildRichTextBarMenus();
     void rebuildGreekSymbolMenu(QMenu *menu, RichTargetMode mode);
     void rebuildUnitsSymbolMenu(QMenu *menu, RichTargetMode mode);
+    void relabelJournalTemplates(QMenu *menu, RichTargetMode mode);
     void applyAdjacentErrorBars();
     void openErrorBarsDialog();
     void matchRightYAxisColorToCurve();
@@ -223,8 +225,33 @@ private:
     void rebuildLegendCurveEntryRows(Graph *g, Legend *leg);
     void applyArrowControlsFromUi(const QString &undoLabel, int mergeId = -1);
     void applyImageGeometryFromUi();
-    void applyPlotTitleFromUi(const QString &undoLabel, int mergeId = -1);
+    void applyPlotTitleFromUi(const QString &undoLabel, int mergeId = -1,
+                              Graph *target = nullptr);
     QVector<Graph *> targetLayersForScope() const;
+
+    // --- 2026-12-07 graph operation improvements (B) ---
+    //! Curve the curve page edits: the selected curve, or the only data curve of the layer.
+    //! Never falls back to the first of several curves when nothing is selected.
+    int editableCurveIndex(Graph *g) const;
+    //! Curves an edit on the curve page applies to (all curves, the curves picked in the object
+    //! tree, or editableCurveIndex()).
+    QVector<int> curveEditTargets(Graph *g) const;
+    bool curveEditTargetsMany(Graph *g) const;
+    void onObjectTreeSelectionChanged();
+    void restoreTreeMultiCurveSelection();
+    void applySeriesColorToCurve(QwtPlotCurve *cv, const QColor &chosen, bool linkSym);
+    void applyFontFamilyFromUi(const QString &family);
+    void refreshFontFamilyCombo(const QString &current);
+    QString currentLayerFontFamily(Graph *g) const;
+    void syncAxisTitleAutoState(Graph *g, int axis);
+    void resetAxisTitleToColumn();
+    void applyLegendHeaderFromUi(Graph *g, const Graph::GraphSelection &sel);
+    void flushPendingLegendHeaderEdit();
+    void flushPendingPlotTitleEdit();
+    void buildInsetGeometryControls();
+    void syncInsetGeometryControls();
+    void applyInsetGeometryFromUi();
+    QFont richPreviewFont(RichTargetMode mode) const;
 
     static QIcon buildCurveSwatchIcon(Graph *g, int curveIndex);
     static QColor pickColorInteractive(QWidget *parent, const QColor &initial, const QString &title);
@@ -352,6 +379,17 @@ private:
     QLabel *d_lbl_inset_ymax = nullptr;
     QLineEdit *d_edit_inset_ymax = nullptr;
     QCheckBox *d_chk_inset_connectors = nullptr;
+    // Inset frame position and size in mm at 100 % (item 35)
+    QWidget *d_inset_geo_wrap = nullptr;
+    QLabel *d_lbl_inset_geo = nullptr;
+    QLabel *d_lbl_inset_x_mm = nullptr;
+    QDoubleSpinBox *d_spin_inset_x_mm = nullptr;
+    QLabel *d_lbl_inset_y_mm = nullptr;
+    QDoubleSpinBox *d_spin_inset_y_mm = nullptr;
+    QLabel *d_lbl_inset_w_mm = nullptr;
+    QDoubleSpinBox *d_spin_inset_w_mm = nullptr;
+    QLabel *d_lbl_inset_h_mm = nullptr;
+    QDoubleSpinBox *d_spin_inset_h_mm = nullptr;
 
     QLabel *d_sec_layer_frame_lbl = nullptr;
     QPushButton *d_btn_box_inward = nullptr;
@@ -428,6 +466,14 @@ private:
     int d_axis_title_edit_axis = -1;
     QWidget *d_axis_sym_bar = nullptr;
     QCheckBox *d_chk_lock_all_axes_font = nullptr;
+    // Axis title: column-derived or typed, and the way back to the column name (item 26)
+    QLabel *d_lbl_axis_title_auto_state = nullptr;
+    QPushButton *d_btn_axis_title_reset = nullptr;
+    // Typeface for the graph text (item 9)
+    QLabel *d_lbl_font_family = nullptr;
+    QComboBox *d_combo_font_family = nullptr;
+    QComboBox *d_combo_font_scope = nullptr;
+    QLabel *d_lbl_axis_edit_hint = nullptr;
     QLabel *d_lbl_title_pt = nullptr;
     QDoubleSpinBox *d_spin_axis_title_pt = nullptr; // pt, 0.1 steps shown (12.9)
     QLabel *d_lbl_tick_pt = nullptr;
@@ -435,6 +481,9 @@ private:
 
     // --- Page 2: Curve / Series / ErrorBar / Heatmap Controls ---
     QLabel *d_lbl_active_curve_name = nullptr;
+    QCheckBox *d_chk_curve_apply_all = nullptr; //!< edits on this page go to every curve
+    QVector<long> d_multi_curve_keys;           //!< curves picked together in the object tree
+    QPointer<Graph> d_multi_curve_layer;
     QWidget *d_curve_regular_wrap = nullptr;
     QLabel *d_lbl_plot_style = nullptr;
     QComboBox *d_combo_curve_style = nullptr;
@@ -506,6 +555,7 @@ private:
     bool d_series_scheme_user_chosen = false; //!< user picked a scheme in the combo
     QCheckBox *d_chk_cycle_sym_shapes = nullptr;
     QCheckBox *d_chk_paired_hollow = nullptr;
+    QCheckBox *d_chk_cycle_line_styles = nullptr;
     QPushButton *d_btn_apply_scheme_all = nullptr;
 
     QLabel *d_sec_y_stack_lbl = nullptr;
@@ -555,6 +605,10 @@ private:
     QComboBox *d_combo_leg_frame = nullptr;
     QLabel *d_lbl_leg_header = nullptr;
     QLineEdit *d_edit_leg_header = nullptr;
+    QTimer *d_leg_header_timer = nullptr;
+    QPointer<Graph> d_leg_header_edit_layer;
+    Graph::GraphSelection d_leg_header_edit_sel;
+    QLabel *d_lbl_leg_edit_hint = nullptr;
     // C16: text annotations can have several lines, so they get a multi-line editor.
     QPlainTextEdit *d_edit_annot_text = nullptr;
     QLabel *d_lbl_leg_preview = nullptr;
@@ -612,6 +666,9 @@ private:
     QLabel *d_sec_plot_title_lbl = nullptr;
     QLabel *d_lbl_plot_title_text = nullptr;
     QLineEdit *d_edit_plot_title = nullptr;
+    QTimer *d_plot_title_timer = nullptr;
+    QPointer<Graph> d_plot_title_edit_layer;
+    QLabel *d_lbl_plot_title_edit_hint = nullptr;
     QLabel *d_lbl_plot_title_preview = nullptr;
     QWidget *d_plot_title_sym_bar = nullptr;
     QLabel *d_lbl_plot_title_pt = nullptr;

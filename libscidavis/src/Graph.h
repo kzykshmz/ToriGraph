@@ -671,6 +671,8 @@ public slots:
     void refreshAutoAxisTitlesFromColumns();
     void setAxisTitleAuto(int axis, bool autoSync);
     bool isAxisTitleAuto(int axis) const;
+    //! Title the axis would get from its data columns ("列名から自動"), empty if none.
+    QString columnAxisTitle(int axis) const { return resolvedAutoAxisTitle(axis, d_axis_unit_format); }
     void setAxisUnitFormat(Column::UnitFormat fmt);
     Column::UnitFormat axisUnitFormat() const { return d_axis_unit_format; }
 

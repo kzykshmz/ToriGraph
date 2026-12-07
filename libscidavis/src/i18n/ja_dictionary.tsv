@@ -7625,3 +7625,57 @@ Minor Tick Length:	副目盛り長:
 Length of the major ticks, shared by all four axes of the layer	主目盛りの長さです。レイヤーの 4 軸で共通です。
 Length of the minor ticks, shared by all four axes of the layer (not longer than the major ticks)	副目盛りの長さです。レイヤーの 4 軸で共通で、主目盛りより長くはできません。
 Change Tick Length	目盛りの長さを変更
+# --- 2026-12-07 グラフ操作改善 (B) ---
+No curve is selected. Pick one in the object list or on the graph (Ctrl / Shift picks several), or tick "Edit all curves together".	曲線が選ばれていません。オブジェクト一覧かグラフ上で選んでください (Ctrl / Shift で複数選択)。「全曲線をまとめて編集」に印を付けると全曲線を変えます。	GraphInspectorDock
+Editing %1 curves: %2	%1 本の曲線を編集中: %2	GraphInspectorDock
+Editing: %1	編集中: %1	GraphInspectorDock
+Axis Title & Font (%1)	軸タイトル・文字 (%1)	GraphInspectorDock
+Legend Frame & Typography (%1)	凡例の枠・文字 (%1)	GraphInspectorDock
+Insert at Cursor: %1	カーソル位置に挿入: %1	GraphInspectorDock
+Replace Selection: %1	選択部分を置き換え: %1	GraphInspectorDock
+Add at Cursor: %1	カーソル位置に追加: %1	GraphInspectorDock
+Replace: %1	置き換え: %1	GraphInspectorDock
+Arial (sans-serif)	Arial (ゴシック系)	GraphInspectorDock
+Helvetica (sans-serif)	Helvetica (ゴシック系)	GraphInspectorDock
+Times New Roman (serif)	Times New Roman (明朝系)	GraphInspectorDock
+Yu Gothic	游ゴシック	GraphInspectorDock
+Yu Mincho	游明朝	GraphInspectorDock
+%1 (in use)	%1 (使用中)	GraphInspectorDock
+Other Typeface...	その他の書体…	GraphInspectorDock
+Typeface of the graph text. The box below says whether it changes every text in the graph or only the axis titles and tick numbers. The plot frame keeps its size.	グラフの文字の書体。下の欄で、グラフのすべての文字を変えるか、軸タイトルと目盛り数字だけを変えるかを選びます。描画枠の大きさは変わりません。	GraphInspectorDock
+Typeface for the Graph Text	グラフの文字の書体	GraphInspectorDock
+Change Typeface	書体の変更	GraphInspectorDock
+Typeface:	書体:	GraphInspectorDock
+Every Text in the Graph	グラフのすべての文字	GraphInspectorDock
+Axis Titles and Tick Numbers Only	軸タイトルと目盛り数字だけ	GraphInspectorDock
+Which text the typeface above changes	上の書体をどの文字に使うか	GraphInspectorDock
+Typed title (no data column to follow)	手入力のタイトル (連動する列なし)	GraphInspectorDock
+From the column name (follows renames)	列名から自動 (列名の変更に追従)	GraphInspectorDock
+Typed title: no longer follows the column name	手入力のタイトル: 列名には連動していません	GraphInspectorDock
+This axis has no data column to take a name from	この軸には名前を取れるデータ列がありません	GraphInspectorDock
+Use the column name again: %1	列名に戻す: %1	GraphInspectorDock
+Use Column Name as Axis Title	軸タイトルを列名に戻す	GraphInspectorDock
+Use Column Name	列名に戻す	GraphInspectorDock
+Apply each size to all four axes at once. The axis title size and the tick number size stay separate (changing one leaves the other), and the plot frame keeps its size and place.	上下左右の 4 軸に同じ大きさをまとめて適用します。軸タイトル pt と目盛り数字 pt は別々に扱い (片方を変えてももう片方は変わりません)、描画枠の大きさと位置も変わりません。	GraphInspectorDock
+Axis Title Size:	軸タイトル pt:	GraphInspectorDock
+Typing shows on the graph after a short pause; Enter confirms.	入力は少し間を置いてグラフに反映されます。Enter で確定します。	GraphInspectorDock
+Typing shows on the graph after a short pause; Enter confirms. In a note, Shift+Enter starts a new line.	入力は少し間を置いてグラフに反映されます。Enter で確定します。注記では Shift+Enter で改行します。	GraphInspectorDock
+Dash-Dot-Dot	二点鎖線	GraphInspectorDock
+Dot	点線	GraphInspectorDock
+Edit All Curves Together	全曲線をまとめて編集	GraphInspectorDock
+Color, line width, line style and symbol shape / size go to every curve of this layer (one Undo step). Ctrl / Shift in the object list picks several curves instead.	色・線の太さ・線種・シンボルの形と大きさを、このレイヤーのすべての曲線に適用します (元に戻すは 1 回)。一部の曲線だけなら、オブジェクト一覧で Ctrl / Shift を押して複数選択します。	GraphInspectorDock
+One Series Color for Line, Symbol and Error Bars	線・シンボル・エラーバーを同じ色にする	GraphInspectorDock
+On: the color button colors the line, the symbol and the error bars together. Off: the symbol keeps its own outline and fill colors.	オン: 色ボタンで線・シンボル・エラーバーをまとめて同じ色にします。オフ: シンボルの輪郭の色と塗りの色は個別に保ちます。	GraphInspectorDock
+Cycle Line Styles (for black-and-white print)	線種も順に変える (白黒印刷向け)	GraphInspectorDock
+Legend / Note Size:	凡例・注記 pt:	GraphInspectorDock
+Plot Title Size:	グラフタイトル pt:	GraphInspectorDock
+Inset frame (mm at 100 %, from the page top-left):	挿入グラフの枠 (100 % 表示の mm、ページ左上から):	GraphInspectorDock
+Left:	左:	GraphInspectorDock
+Top:	上:	GraphInspectorDock
+Move / Resize Inset	挿入グラフの移動・サイズ変更	GraphInspectorDock
+Edge Color:	輪郭の色:	GraphInspectorDock
+Edge Width:	輪郭の太さ:	GraphInspectorDock
+Bar Width:	エラーバーの太さ:	GraphInspectorDock
+Edit Plot Title	グラフタイトルの編集	GraphInspectorDock
+Edit Legend Header	凡例見出しの編集	GraphInspectorDock
+Edit Annotation Text	注記テキストの編集	GraphInspectorDock

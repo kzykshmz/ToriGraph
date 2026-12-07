@@ -759,14 +759,9 @@ QVector<QwtErrorPlotCurve *> effectiveSelectedErrorBars(Graph *g)
         ci = sel.primaryId;
     else
         ci = g->selectedCurveIndex();
-    if (ci < 0 || ci >= g->curves() || g->curveType(ci) == Graph::ErrorBars) {
-        for (int k = 0; k < g->curves(); ++k) {
-            if (g->curve(k) && g->curveType(k) != Graph::ErrorBars) {
-                ci = k;
-                break;
-            }
-        }
-    }
+    ci = resolveMasterCurveIndex(g, ci);
+    if (ci < 0 || ci >= g->curves() || g->curveType(ci) == Graph::ErrorBars)
+        ci = soleDataCurveIndex(g);
     if (ci >= 0 && ci < g->curves()) {
         if (auto *dc = dynamic_cast<DataCurve *>(g->curve(ci))) {
             for (DataCurve *eb : dc->errorBarsList()) {
@@ -826,6 +821,21 @@ int resolveMasterCurveIndex(Graph *g, int curveIdx)
     return curveIdx;
 }
 
+int soleDataCurveIndex(Graph *g)
+{
+    if (!g)
+        return -1;
+    int only = -1;
+    for (int k = 0; k < g->curves(); ++k) {
+        if (!g->curve(k) || g->curveType(k) == Graph::ErrorBars)
+            continue;
+        if (only >= 0)
+            return -1;
+        only = k;
+    }
+    return only;
+}
+
 int effectiveSelectedCurveIndex(Graph *g, bool fallbackToFirstDataCurve)
 {
     if (!g)
@@ -838,15 +848,11 @@ int effectiveSelectedCurveIndex(Graph *g, bool fallbackToFirstDataCurve)
     } else {
         ci = resolveMasterCurveIndex(g, g->selectedCurveIndex());
     }
+    // Without a picked curve only an unambiguous layer (one data curve) is edited: the curve
+    // page must never quietly change the first of several curves (item 15).
     if ((ci < 0 || ci >= g->curves() || g->curveType(ci) == Graph::ErrorBars)
-        && fallbackToFirstDataCurve && g->curves() > 0) {
-        for (int k = 0; k < g->curves(); ++k) {
-            if (g->curveType(k) != Graph::ErrorBars) {
-                ci = k;
-                break;
-            }
-        }
-    }
+        && fallbackToFirstDataCurve)
+        ci = soleDataCurveIndex(g);
     if (ci < 0 || ci >= g->curves() || g->curveType(ci) == Graph::ErrorBars)
         return -1;
     return ci;
@@ -1078,6 +1084,8 @@ void GraphInspectorDock::closeEvent(QCloseEvent *event)
         flushPendingAnnotationEdit();
     if (d_axis_title_timer && d_axis_title_timer->isActive())
         flushPendingAxisTitleEdit();
+    flushPendingPlotTitleEdit();
+    flushPendingLegendHeaderEdit();
     if (event && event->spontaneous())
         emit closeRequestedByUser();
     QDockWidget::closeEvent(event);
@@ -1124,6 +1132,20 @@ void GraphInspectorDock::updatePropScrollCue()
 bool GraphInspectorDock::eventFilter(QObject *obj, QEvent *event)
 {
     if (event) {
+        if (obj == d_edit_annot_text && d_edit_annot_text && event->type() == QEvent::KeyPress) {
+            // Item 20: Enter confirms like every other text field; Shift+Enter starts a line.
+            auto *ke = static_cast<QKeyEvent *>(event);
+            if (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter) {
+                if (ke->modifiers() & Qt::ShiftModifier) {
+                    QTextCursor c = d_edit_annot_text->textCursor();
+                    c.insertBlock();
+                    d_edit_annot_text->setTextCursor(c);
+                } else if (d_annot_commit_timer && d_annot_commit_timer->isActive()) {
+                    flushPendingAnnotationEdit();
+                }
+                return true;
+            }
+        }
         if (obj == d_edit_annot_text && event->type() == QEvent::FocusOut) {
             if (d_annot_commit_timer && d_annot_commit_timer->isActive())
                 flushPendingAnnotationEdit();
@@ -1322,6 +1344,8 @@ void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
         flushPendingAnnotationEdit();
     if (d_axis_title_timer && d_axis_title_timer->isActive())
         flushPendingAxisTitleEdit();
+    flushPendingPlotTitleEdit();
+    flushPendingLegendHeaderEdit();
 
     if (d_coalesce_refresh_timer && d_coalesce_refresh_timer->isActive())
         d_coalesce_refresh_timer->stop();
@@ -1601,7 +1625,8 @@ void GraphInspectorDock::buildUi()
     d_object_tree->setIndentation(14);
     d_object_tree->setUniformRowHeights(true);
     d_object_tree->setIconSize(QSize(22, 14));
-    d_object_tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    // Ctrl / Shift picks several curves; edits on the curve page then go to all of them (item 8).
+    d_object_tree->setSelectionMode(QAbstractItemView::ExtendedSelection);
     d_object_tree->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(d_object_tree, &QTreeWidget::itemClicked, this,
             &GraphInspectorDock::onTreeItemClicked);
@@ -1611,6 +1636,8 @@ void GraphInspectorDock::buildUi()
             &GraphInspectorDock::onObjectTreeContextMenu);
     connect(d_object_tree, &QTreeWidget::itemChanged, this,
             &GraphInspectorDock::onTreeItemChanged);
+    connect(d_object_tree, &QTreeWidget::itemSelectionChanged, this,
+            &GraphInspectorDock::onObjectTreeSelectionChanged);
     d_object_tree->installEventFilter(this);
     topLayout->addWidget(d_object_tree, 1);
 
@@ -1678,6 +1705,7 @@ void GraphInspectorDock::buildUi()
 
     d_prop_stack = new ActivePageStackedWidget(d_prop_scroll);
     d_prop_stack->addWidget(buildPageLayerInspector());
+    buildInsetGeometryControls();
     d_prop_stack->addWidget(buildAxisInspector());
     d_prop_stack->addWidget(buildCurveInspector());
     d_prop_stack->addWidget(buildLegendInspector());
@@ -2698,7 +2726,8 @@ void GraphInspectorDock::retranslateUi()
         d_chk_minor_grid->setText(tr("Minor Grid"));
 
     if (d_sec_axis_title_lbl)
-        d_sec_axis_title_lbl->setText(tr("Axis Label & Font (Arial)"));
+        d_sec_axis_title_lbl->setText(
+                tr("Axis Title & Font (%1)").arg(currentLayerFontFamily(activeLayer())));
     if (d_lbl_unit_format)
         d_lbl_unit_format->setText(tr("Unit Format:"));
     if (d_combo_unit_format && d_combo_unit_format->count() >= 3) {
@@ -2712,13 +2741,40 @@ void GraphInspectorDock::retranslateUi()
     rebuildRichTextBarMenus();
     if (d_chk_lock_all_axes_font) {
         d_chk_lock_all_axes_font->setText(tr("Apply Font Size to All 4 Axes"));
+        // Item 1: the axis title size and the tick number size are set separately.
         d_chk_lock_all_axes_font->setToolTip(
-                tr("Scale tick number font sizes proportionally and apply to all 4 axes together"));
+                tr("Apply each size to all four axes at once. The axis title size and the tick "
+                   "number size stay separate (changing one leaves the other), and the plot frame "
+                   "keeps its size and place."));
     }
     if (d_lbl_title_pt)
-        d_lbl_title_pt->setText(tr("Label Size:"));
+        d_lbl_title_pt->setText(tr("Axis Title Size:"));
     if (d_lbl_tick_pt)
         d_lbl_tick_pt->setText(tr("Tick Numbers:"));
+    if (d_lbl_font_family)
+        d_lbl_font_family->setText(tr("Typeface:"));
+    if (d_combo_font_scope && d_combo_font_scope->count() >= 2) {
+        d_combo_font_scope->setItemText(0, tr("Every Text in the Graph"));
+        d_combo_font_scope->setItemText(1, tr("Axis Titles and Tick Numbers Only"));
+        d_combo_font_scope->setToolTip(tr("Which text the typeface above changes"));
+    }
+    if (d_combo_font_family)
+        refreshFontFamilyCombo(currentLayerFontFamily(activeLayer()));
+    if (d_btn_axis_title_reset) {
+        d_btn_axis_title_reset->setText(tr("Use Column Name"));
+        if (Graph *ag = activeLayer())
+            syncAxisTitleAutoState(ag, qBound(0, d_active_axis, 3));
+    }
+    const QString typingHint =
+            tr("Typing shows on the graph after a short pause; Enter confirms.");
+    if (d_lbl_axis_edit_hint)
+        d_lbl_axis_edit_hint->setText(typingHint);
+    if (d_lbl_plot_title_edit_hint)
+        d_lbl_plot_title_edit_hint->setText(typingHint);
+    if (d_lbl_leg_edit_hint)
+        d_lbl_leg_edit_hint->setText(
+                tr("Typing shows on the graph after a short pause; Enter confirms. In a note, "
+                   "Shift+Enter starts a new line."));
 
     // Page 2: Curve / Series / ErrorBars / Heatmap
     if (d_lbl_plot_style)
@@ -2745,12 +2801,21 @@ void GraphInspectorDock::retranslateUi()
         d_lbl_line_width->setText(tr("Line Width:"));
     if (d_lbl_line_pen)
         d_lbl_line_pen->setText(tr("Line Style:"));
-    if (d_combo_line_pen && d_combo_line_pen->count() >= 5) {
+    if (d_combo_line_pen && d_combo_line_pen->count() >= 6) {
+        // Item 11: the same six choices as the plot details dialog.
         d_combo_line_pen->setItemText(0, tr("Solid Line"));
         d_combo_line_pen->setItemText(1, tr("Dash"));
         d_combo_line_pen->setItemText(2, tr("Dot"));
         d_combo_line_pen->setItemText(3, tr("Dash-Dot"));
-        d_combo_line_pen->setItemText(4, tr("None"));
+        d_combo_line_pen->setItemText(4, tr("Dash-Dot-Dot"));
+        d_combo_line_pen->setItemText(5, tr("None"));
+    }
+    if (d_chk_curve_apply_all) {
+        d_chk_curve_apply_all->setText(tr("Edit All Curves Together"));
+        d_chk_curve_apply_all->setToolTip(
+                tr("Color, line width, line style and symbol shape / size go to every curve of "
+                   "this layer (one Undo step). Ctrl / Shift in the object list picks several "
+                   "curves instead."));
     }
     if (d_lbl_curve_opacity)
         d_lbl_curve_opacity->setText(tr("Opacity:"));
@@ -2786,8 +2851,12 @@ void GraphInspectorDock::retranslateUi()
     }
     if (d_chk_sym_hollow)
         d_chk_sym_hollow->setText(tr("Hollow Symbol (White Fill)"));
-    if (d_chk_link_sym_color)
-        d_chk_link_sym_color->setText(tr("Link Symbol Color to Line"));
+    if (d_chk_link_sym_color) {
+        d_chk_link_sym_color->setText(tr("One Series Color for Line, Symbol and Error Bars"));
+        d_chk_link_sym_color->setToolTip(
+                tr("On: the color button colors the line, the symbol and the error bars "
+                   "together. Off: the symbol keeps its own outline and fill colors."));
+    }
     if (d_lbl_sym_edge_color)
         d_lbl_sym_edge_color->setText(tr("Edge Color:"));
     if (d_lbl_sym_fill_color)
@@ -2873,6 +2942,8 @@ void GraphInspectorDock::retranslateUi()
     refreshPaletteSchemeCombo();
     if (d_chk_cycle_sym_shapes)
         d_chk_cycle_sym_shapes->setText(tr("Cycle Symbol Shapes (● ■ ▲ ▼ ◆)"));
+    if (d_chk_cycle_line_styles)
+        d_chk_cycle_line_styles->setText(tr("Cycle Line Styles (for black-and-white print)"));
     if (d_chk_paired_hollow)
         d_chk_paired_hollow->setText(tr("Paired Filled / Hollow (● ○ ■ □)"));
     if (d_btn_apply_scheme_all)
@@ -2976,8 +3047,13 @@ void GraphInspectorDock::retranslateUi()
                 tr("Rebuild the legend text from the current curves (custom text is replaced)"));
     }
 
-    if (d_sec_legend_style_lbl)
-        d_sec_legend_style_lbl->setText(tr("Legend Frame & Typography (Arial)"));
+    if (d_sec_legend_style_lbl) {
+        Graph *lg = activeLayer();
+        const QString legFamily = (lg && lg->legend() && !lg->legend()->font().family().isEmpty())
+                ? lg->legend()->font().family()
+                : QStringLiteral("Arial");
+        d_sec_legend_style_lbl->setText(tr("Legend Frame & Typography (%1)").arg(legFamily));
+    }
     if (d_lbl_leg_frame)
         d_lbl_leg_frame->setText(tr("Frame:"));
     if (d_combo_leg_frame && d_combo_leg_frame->count() >= 3) {
@@ -2997,7 +3073,7 @@ void GraphInspectorDock::retranslateUi()
     if (d_lbl_leg_cols)
         d_lbl_leg_cols->setText(tr("Columns:"));
     if (d_lbl_leg_font_pt)
-        d_lbl_leg_font_pt->setText(tr("Font Size:"));
+        d_lbl_leg_font_pt->setText(tr("Legend / Note Size:"));
     if (d_sec_leg_entries_lbl)
         d_sec_leg_entries_lbl->setText(tr("Curve Legend Labels"));
 
@@ -3030,6 +3106,17 @@ void GraphInspectorDock::retranslateUi()
     // Image Annotation editor (A3-5, C2-3)
     if (d_sec_img_lbl)
         d_sec_img_lbl->setText(tr("Image Geometry"));
+    // Item 35: inset frame position and size
+    if (d_lbl_inset_geo)
+        d_lbl_inset_geo->setText(tr("Inset frame (mm at 100 %, from the page top-left):"));
+    if (d_lbl_inset_x_mm)
+        d_lbl_inset_x_mm->setText(tr("Left:"));
+    if (d_lbl_inset_y_mm)
+        d_lbl_inset_y_mm->setText(tr("Top:"));
+    if (d_lbl_inset_w_mm)
+        d_lbl_inset_w_mm->setText(tr("Width:"));
+    if (d_lbl_inset_h_mm)
+        d_lbl_inset_h_mm->setText(tr("Height:"));
     if (d_lbl_img_filename)
         d_lbl_img_filename->setText(tr("File: (none)"));
     if (!d_target_ml) {
@@ -3064,7 +3151,7 @@ void GraphInspectorDock::retranslateUi()
     if (d_edit_plot_title)
         d_edit_plot_title->setPlaceholderText(tr("Enter plot title..."));
     if (d_lbl_plot_title_pt)
-        d_lbl_plot_title_pt->setText(tr("Font Size:"));
+        d_lbl_plot_title_pt->setText(tr("Plot Title Size:"));
     if (d_chk_plot_title_bold)
         d_chk_plot_title_bold->setText(tr("Bold"));
     if (d_lbl_plot_title_color)
