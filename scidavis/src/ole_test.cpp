@@ -96,6 +96,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 123, "runSuite123TransparentGraphBackgroundDefault", &runSuite123TransparentGraphBackgroundDefault },
     { 124, "runSuite124InspectorTickLength", &runSuite124InspectorTickLength },
     { 125, "runSuite125EverydayFormatting", &runSuite125EverydayFormatting },
+    { 126, "runSuite126UndoWindowDeletion", &runSuite126UndoWindowDeletion },
     { 127, "runSuite127CanvasDirectEditing", &runSuite127CanvasDirectEditing },
     { 128, "runSuite128InspectorEditing", &runSuite128InspectorEditing },
     { 129, "runSuite129DialogsAndColors", &runSuite129DialogsAndColors },
@@ -5694,6 +5695,9 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
         return 1;
     mw->savedProject();
     if (runSuite125EverydayFormatting(mw) != 0)
+        return 1;
+    mw->savedProject();
+    if (runSuite126UndoWindowDeletion(mw) != 0)
         return 1;
     mw->savedProject();
     if (runSuite127CanvasDirectEditing(mw) != 0)

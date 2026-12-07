@@ -416,6 +416,8 @@ public slots:
     void saveFitFunctionsList(const QStringList &l);
     void clearSurfaceFunctionsList();
     void clearLogInfo();
+    //! The menu's "Clear Log Information": asks before clearing.
+    void confirmClearLogInfo();
     void clearParamFunctionsList();
     void clearPolarFunctionsList();
     void updateFunctionLists(int type, QStringList &formulas);
@@ -563,6 +565,9 @@ public slots:
     bool hidden(MyWidget *window);
     void closeActiveWindow();
     void closeWindow(MyWidget *window);
+    //! Deletes \a window as the user's Delete does: a graph or a note can then be restored
+    //! with Undo. Asks nothing.
+    void deleteWindowByUser(MyWidget *window);
 
     //!  Does all the cleaning work before actually deleting a window!
     void removeWindowFromLists(MyWidget *w);
@@ -1260,6 +1265,15 @@ private slots:
 
     // TODO: a lot of this stuff should be private
 public:
+    //! A deleted graph or note as its Undo step keeps it (defined in ApplicationWindow.cpp).
+    struct DeletedWindowRecord;
+    bool captureDeletedWindow(MyWidget *window, DeletedWindowRecord &rec);
+    MyWidget *restoreDeletedWindow(const DeletedWindowRecord &rec);
+    //! Whether the next Undo / Redo is a window deletion (see d_window_delete_undo_run).
+    bool windowDeletionUndoIsNext() const;
+    bool windowDeletionRedoIsNext() const;
+    //! A step was added to, or undone in, a history other than by a window deletion.
+    void undoHistoryChangedElsewhere();
     //! Tests only: keep recovery copies in \a path instead of the per-user folder (empty = the
     //! regular folder). Lets several test processes run side by side without sharing copies.
     static void setRecoveryDirPathOverride(const QString &path);
@@ -1609,6 +1623,13 @@ private:
             *actionPlotPolarData = nullptr, *actionApplyStyleToMultipleGraphs = nullptr,
             *actionApplyTableTemplate = nullptr, *actionQuickLinearFit = nullptr;
     bool d_in_aspect_about_to_be_removed = false;
+    //! Graph and note windows the user deleted can be brought back with Undo (A-1). Graphs
+    //! keep their own Undo history, so while the most recent edits were such deletions,
+    //! Undo / Redo take them first whatever window is active: how many of them are next to
+    //! undo / redo; any other new step sets both back to 0.
+    int d_window_delete_undo_run = 0;
+    int d_window_delete_redo_run = 0;
+    bool d_in_window_delete_step = false;
     QPointer<QDialog> d_active_peak_analyzer_dlg;
     QToolButton *d_btn_style_presets_popup = nullptr;
     QWidget *d_explorer_container = nullptr;

@@ -977,8 +977,10 @@ ApplicationWindow::ApplicationWindow()
             [this](bool) { updateUndoRedoActionsForActiveWindow(); });
     connect(d_project->undoStack(), &QUndoStack::canRedoChanged, this,
             [this](bool) { updateUndoRedoActionsForActiveWindow(); });
-    connect(d_project->undoStack(), &QUndoStack::indexChanged, this,
-            [this](int) { updateUndoRedoActionsForActiveWindow(); });
+    connect(d_project->undoStack(), &QUndoStack::indexChanged, this, [this](int) {
+        undoHistoryChangedElsewhere();
+        updateUndoRedoActionsForActiveWindow();
+    });
 
     {
         PeakAnchorEventFilter *winResizeFilter = new PeakAnchorEventFilter(this);
@@ -2003,6 +2005,19 @@ void ApplicationWindow::undo()
     MyWidget *aw = activeWindow();
     const bool nonInteractive = isNonInteractiveContext(this);
     ScopedUndoReplayGuard replayGuard(this);
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw))
+        ml->flushPendingWheelUndo(); // a newer step than a deletion before it
+    // A-1: the most recent steps were window deletions: restore the last deleted window,
+    // whatever window is active (graphs keep their own history otherwise).
+    if (windowDeletionUndoIsNext()) {
+        d_in_window_delete_step = true;
+        d_project->undoStack()->undo();
+        d_in_window_delete_step = false;
+        --d_window_delete_undo_run;
+        ++d_window_delete_redo_run;
+        updateUndoRedoActionsForActiveWindow();
+        return;
+    }
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw)) {
         // A wheel zoom from the last 300 ms is not on the stack yet: push it first so Undo
         // reverts the zoom instead of the step before it.
@@ -2079,6 +2094,17 @@ void ApplicationWindow::redo()
     MyWidget *aw = activeWindow();
     const bool nonInteractive = isNonInteractiveContext(this);
     ScopedUndoReplayGuard replayGuard(this);
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw))
+        ml->flushPendingWheelUndo(); // a new step: ends the run of undone deletions
+    if (windowDeletionRedoIsNext()) {
+        d_in_window_delete_step = true;
+        d_project->undoStack()->redo();
+        d_in_window_delete_step = false;
+        --d_window_delete_redo_run;
+        ++d_window_delete_undo_run;
+        updateUndoRedoActionsForActiveWindow();
+        return;
+    }
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw)) {
         // Pushing a pending wheel zoom clears the redo stack, as any new step does.
         ml->flushPendingWheelUndo();
@@ -2321,9 +2347,207 @@ void ApplicationWindow::updateWindowLists(MyWidget *w)
 
 void ApplicationWindow::closeActiveWindow()
 {
-    QWidget *w = (QWidget *)d_workspace.activeSubWindow();
+    QPointer<QWidget> w = (QWidget *)d_workspace.activeSubWindow();
+    if (!w)
+        return;
+    // a user's request: if the window is deleted (not hidden), Undo can restore it
+    w->setProperty(MyWidget::kUserCloseRequestProperty, true);
+    w->close();
     if (w)
-        w->close();
+        w->setProperty(MyWidget::kUserCloseRequestProperty, QVariant());
+}
+
+// A-1: a graph or note window the user deleted, kept by the Undo step that restores it.
+struct ApplicationWindow::DeletedWindowRecord
+{
+    enum Kind { GraphWindow, NoteWindow };
+    Kind kind = GraphWindow;
+    QString name;
+    QString label;
+    int captionPolicy = MyWidget::Name;
+    QPointer<Folder> folder;
+    bool hidden = false;
+    int status = MyWidget::Normal;
+    QRect geometry; //!< position and frame size inside the workspace (normal state)
+    QString snapshot; //!< MultiLayer::saveToString() of a graph
+    int activeLayer = -1;
+    QString noteText;
+    bool noteAutoExec = false;
+};
+
+namespace {
+//! Undo restores the deleted window; Redo (after an Undo) deletes it again. The first redo()
+//! (run by QUndoStack::push) does nothing: the window was already deleted.
+class WindowDeleteUndoCommand final : public QUndoCommand
+{
+public:
+    WindowDeleteUndoCommand(ApplicationWindow *app,
+                            const ApplicationWindow::DeletedWindowRecord &rec,
+                            const QString &text)
+        : QUndoCommand(text), d_app(app), d_rec(new ApplicationWindow::DeletedWindowRecord(rec))
+    {
+    }
+
+    void undo() override
+    {
+        if (d_app)
+            d_window = d_app->restoreDeletedWindow(*d_rec);
+    }
+
+    void redo() override
+    {
+        if (!d_pushed) {
+            d_pushed = true;
+            return;
+        }
+        if (!d_app || !d_window)
+            return;
+        // keep what the window shows now (it may have been edited since the Undo)
+        ApplicationWindow::DeletedWindowRecord now;
+        if (d_app->captureDeletedWindow(d_window, now))
+            *d_rec = now;
+        d_window->askOnCloseEvent(false);
+        d_app->closeWindow(d_window);
+        d_window.clear();
+    }
+
+private:
+    QPointer<ApplicationWindow> d_app;
+    std::unique_ptr<ApplicationWindow::DeletedWindowRecord> d_rec;
+    QPointer<MyWidget> d_window;
+    bool d_pushed = false;
+};
+
+const WindowDeleteUndoCommand *windowDeleteCommandAt(QUndoStack *us, int index)
+{
+    if (!us || index < 0 || index >= us->count())
+        return nullptr;
+    return dynamic_cast<const WindowDeleteUndoCommand *>(us->command(index));
+}
+} // namespace
+
+bool ApplicationWindow::captureDeletedWindow(MyWidget *window, DeletedWindowRecord &rec)
+{
+    if (!window)
+        return false;
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(window)) {
+        rec.kind = DeletedWindowRecord::GraphWindow;
+        rec.snapshot = ml->saveToString(QString());
+        if (rec.snapshot.trimmed().isEmpty())
+            return false;
+        rec.activeLayer = -1;
+        if (Graph *ag = ml->activeGraph())
+            rec.activeLayer = ml->layerWidgets().indexOf(ag);
+    } else if (Note *note = qobject_cast<Note *>(window)) {
+        rec.kind = DeletedWindowRecord::NoteWindow;
+        rec.noteText = note->text();
+        rec.noteAutoExec = note->autoexec();
+    } else {
+        return false; // tables and matrices have their own Undo; 3D graphs have none
+    }
+    rec.name = window->name();
+    rec.label = window->windowLabel();
+    rec.captionPolicy = int(window->captionPolicy());
+    rec.folder = window->folder();
+    rec.hidden = hidden(window) || window->status() == MyWidget::Hidden;
+    rec.status = rec.hidden ? int(MyWidget::Normal) : int(window->status());
+    rec.geometry = window->isMaximized() || window->isMinimized()
+            ? window->normalGeometry()
+            : QRect(window->pos(), window->frameGeometry().size());
+    return true;
+}
+
+MyWidget *ApplicationWindow::restoreDeletedWindow(const DeletedWindowRecord &rec)
+{
+    const bool isGraph = rec.kind == DeletedWindowRecord::GraphWindow;
+    QString name = rec.name;
+    if (name.isEmpty() || alreadyUsedName(name))
+        name = generateUniqueName(isGraph ? tr("Graph") : tr("Notes"));
+
+    MyWidget *w = nullptr;
+    if (isGraph) {
+        auto *ml = new MultiLayer("", &d_workspace, 0);
+        ml->setAttribute(Qt::WA_DeleteOnClose);
+        initBareMultilayerPlot(ml, name);
+        ml->restoreSnapshotInPlace(this, rec.snapshot, rec.activeLayer, false);
+        // the restored graph starts a new history of its own
+        if (ml->undoStack())
+            ml->undoStack()->clear();
+        customMenu(ml);
+        w = ml;
+    } else {
+        auto *note = new Note(scriptEnv, "", &d_workspace);
+        initNote(note, name);
+        note->setText(rec.noteText);
+        note->setAutoexec(rec.noteAutoExec);
+        w = note;
+    }
+
+    w->setWindowLabel(rec.label);
+    w->setCaptionPolicy(static_cast<MyWidget::CaptionPolicy>(rec.captionPolicy));
+    setListViewLabel(w->name(), rec.label);
+
+    if (isTabbedWorkspaceView() || rec.status == MyWidget::Maximized) {
+        w->showMaximized();
+    } else {
+        w->showNormal();
+        if (rec.geometry.width() > 40 && rec.geometry.height() > 40)
+            w->setGeometry(rec.geometry);
+        if (rec.status == MyWidget::Minimized)
+            w->showMinimized();
+    }
+
+    Folder *dest = rec.folder.data();
+    const bool otherFolder = dest && dest != current_folder;
+    if (rec.hidden)
+        hideWindow(w);
+    if (otherFolder) {
+        // back into the folder it was deleted from (not shown: that folder is not open)
+        current_folder->removeWindow(w);
+        w->hide();
+        dest->addWindow(w);
+        w->setFolder(dest);
+        const QList<QTreeWidgetItem *> items =
+                lv.findItems(w->name(), Qt::MatchExactly | Qt::MatchCaseSensitive);
+        if (!items.isEmpty())
+            delete items.at(0);
+    } else if (!rec.hidden) {
+        activateSubWindow(w);
+    }
+    emit modified();
+    return w;
+}
+
+bool ApplicationWindow::windowDeletionUndoIsNext() const
+{
+    if (d_window_delete_undo_run <= 0 || !d_project)
+        return false;
+    QUndoStack *us = d_project->undoStack();
+    return us && us->canUndo() && windowDeleteCommandAt(us, us->index() - 1);
+}
+
+bool ApplicationWindow::windowDeletionRedoIsNext() const
+{
+    if (d_window_delete_redo_run <= 0 || !d_project)
+        return false;
+    QUndoStack *us = d_project->undoStack();
+    return us && us->canRedo() && windowDeleteCommandAt(us, us->index());
+}
+
+void ApplicationWindow::undoHistoryChangedElsewhere()
+{
+    if (d_in_window_delete_step)
+        return;
+    d_window_delete_undo_run = 0;
+    d_window_delete_redo_run = 0;
+}
+
+void ApplicationWindow::deleteWindowByUser(MyWidget *window)
+{
+    if (!window)
+        return;
+    window->setProperty(MyWidget::kUserDeleteProperty, true);
+    closeWindow(window);
 }
 
 void ApplicationWindow::removeWindowFromLists(MyWidget *w)
@@ -2405,6 +2629,19 @@ void ApplicationWindow::closeWindow(MyWidget *window)
 
     QPointer<MyWidget> guardedWin(window);
 
+    // A-1: a graph or note the user deleted is kept for Undo. Windows closed by the program
+    // (temporary windows, results replaced by a recalculation, scripts) are not marked.
+    std::unique_ptr<DeletedWindowRecord> deletedRec;
+    if (window->property(MyWidget::kUserDeleteProperty).toBool()) {
+        window->setProperty(MyWidget::kUserDeleteProperty, QVariant());
+        if (!Table::isUndoRedoReplaying() && !d_in_aspect_about_to_be_removed && d_project
+            && d_project->undoStack()) {
+            auto rec = std::make_unique<DeletedWindowRecord>();
+            if (captureDeletedWindow(window, *rec))
+                deletedRec = std::move(rec);
+        }
+    }
+
     removeWindowFromLists(window);
     if (Folder *origFolder = window->folder()) {
         if (Table *tbl = qobject_cast<Table *>(window)) {
@@ -2470,6 +2707,21 @@ void ApplicationWindow::closeWindow(MyWidget *window)
     }
     if (d_workspace.subWindowList().isEmpty() && actionPasteSelection)
         actionPasteSelection->setEnabled(true);
+    if (deletedRec && d_project && d_project->undoStack()) {
+        const QString what = deletedRec->kind == DeletedWindowRecord::GraphWindow
+                ? tr("Delete Graph %1").arg(deletedRec->name)
+                : tr("Delete Note %1").arg(deletedRec->name);
+        d_in_window_delete_step = true;
+        d_project->undoStack()->push(new WindowDeleteUndoCommand(this, *deletedRec, what));
+        d_in_window_delete_step = false;
+        ++d_window_delete_undo_run;
+        d_window_delete_redo_run = 0;
+        updateUndoRedoActionsForActiveWindow();
+        if (statusBar() && !isNonInteractiveContext(this))
+            statusBar()->showMessage(tr("Deleted %1. Press Ctrl+Z to restore it.")
+                                             .arg(deletedRec->name),
+                                     8000);
+    }
     emit modified();
 }
 
@@ -3140,8 +3392,13 @@ void ApplicationWindow::deleteSelectedItems()
         }
     }
     for (const QPointer<MyWidget> &wp : targetWindows) {
-        if (wp && windowsList().contains(wp.data()))
+        if (wp && windowsList().contains(wp.data())) {
+            // the user's request: a deleted graph or note can be restored with Undo
+            wp->setProperty(MyWidget::kUserCloseRequestProperty, true);
             wp->close();
+            if (wp)
+                wp->setProperty(MyWidget::kUserCloseRequestProperty, QVariant());
+        }
     }
 }
 
@@ -3334,6 +3591,21 @@ void ApplicationWindow::showHelp()
                                          + QStringLiteral("<p><a href=\"%1\">%1</a></p>")
                                                    .arg(url.toString().toHtmlEscaped()));
     }
+}
+
+void ApplicationWindow::confirmClearLogInfo()
+{
+    // A-2: the menu asks first, since the log (fit results and the like) cannot be brought
+    // back once cleared. clearLogInfo() itself, used by scripts and tests, asks nothing.
+    if (logInfo.isEmpty())
+        return;
+    if (!isNonInteractiveContext(this)
+        && QMessageBox::question(this, tr("Clear Log Information"),
+                                 tr("Clear all results in the log? This cannot be undone."),
+                                 QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                != QMessageBox::Yes)
+        return;
+    clearLogInfo();
 }
 
 void ApplicationWindow::clearLogInfo()
@@ -5751,6 +6023,15 @@ void ApplicationWindow::updateUndoRedoActionsForActiveWindow()
             undoText += target;
         if (canR)
             redoText += target;
+    }
+    // A-1: right after deleting graphs or notes, Undo / Redo take those deletions first
+    if (windowDeletionUndoIsNext()) {
+        canU = true;
+        undoText = tr("&Undo %1").arg(d_project->undoStack()->undoText().trimmed());
+    }
+    if (windowDeletionRedoIsNext()) {
+        canR = true;
+        redoText = tr("&Redo %1").arg(d_project->undoStack()->redoText().trimmed());
     }
     const QString scopeTip = qobject_cast<MultiLayer *>(aw)
             ? tr("Undo history of this graph window (each graph has its own).")

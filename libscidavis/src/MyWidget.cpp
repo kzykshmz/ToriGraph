@@ -76,11 +76,18 @@ void MyWidget::updateCaption()
 void MyWidget::closeEvent(QCloseEvent *e)
 {
     if (askOnClose && !ApplicationWindow::isNonInteractiveContext(this)) {
+        // say whether a deletion can be undone (A-1)
+        QString undoNote;
+        if (inherits("Graph3D"))
+            undoNote = "<p>" + tr("A deleted 3D graph cannot be restored with Undo.");
+        else if (inherits("MultiLayer") || inherits("Note"))
+            undoNote = "<p>" + tr("A deleted window can be restored with Undo (Ctrl+Z).");
         switch (QMessageBox::information(this, tr("ToriGraph"),
                                          tr("Do you want to hide or delete") + "<p><b>'"
-                                                 + objectName() + "'</b> ?",
+                                                 + objectName() + "'</b> ?" + undoNote,
                                          tr("Delete"), tr("Hide"), tr("Cancel"), 1, 2)) {
         case 0:
+            setProperty(kUserDeleteProperty, true);
             emit closedWindow(this);
             e->accept();
             break;
@@ -95,9 +102,23 @@ void MyWidget::closeEvent(QCloseEvent *e)
             break;
         }
     } else {
+        // no question asked: still the user's deletion when they closed the window themselves
+        // (title bar, Ctrl+W, the project explorer); not when the program closes it
+        if (property(kUserCloseRequestProperty).toBool())
+            setProperty(kUserDeleteProperty, true);
         emit closedWindow(this);
         e->accept();
     }
+}
+
+void MyWidget::mouseReleaseEvent(QMouseEvent *e)
+{
+    // QMdiSubWindow closes itself from here when the close button was clicked
+    QPointer<MyWidget> self(this);
+    setProperty(kUserCloseRequestProperty, true);
+    QMdiSubWindow::mouseReleaseEvent(e);
+    if (self)
+        self->setProperty(kUserCloseRequestProperty, QVariant());
 }
 
 QString MyWidget::aspect()

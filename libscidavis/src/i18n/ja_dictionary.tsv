@@ -7829,3 +7829,9 @@ Plot frame %1 x %2 mm	描画枠 %1 × %2 mm
 %1 pt (medium)	%1 pt (中)
 %1 pt (standard)	%1 pt (標準)
 %1 pt (thick)	%1 pt (太)
+Delete Graph %1	グラフ「%1」を削除
+Delete Note %1	ノート「%1」を削除
+Deleted %1. Press Ctrl+Z to restore it.	「%1」を削除しました。Ctrl+Z で元に戻せます。
+A deleted 3D graph cannot be restored with Undo.	削除した3Dグラフは元に戻せません。
+A deleted window can be restored with Undo (Ctrl+Z).	削除しても「元に戻す (Ctrl+Z)」で復元できます。
+Clear all results in the log? This cannot be undone.	結果ログをすべて消去しますか? この操作は元に戻せません。

@@ -38,7 +38,9 @@
 #include "NonLinearFit.h"
 #include "SigmoidalFit.h"
 #include "Matrix.h"
+#include "MultiLayer.h"
 #include <muParserError.h>
+#include <QUndoStack>
 
 #include <QListWidget>
 #include <QTableWidget>
@@ -2688,7 +2690,17 @@ void FitDialog::deleteFitCurves()
 {
     if (!d_graph)
         return;
+    // A-2: one Undo step brings the fit curves back (the fit itself is undoable as well)
+    MultiLayer *ml = d_graph->multiLayerParent();
+    QUndoStack *us = ml ? ml->undoStack() : nullptr;
+    const QString before = ml ? ml->captureUndoSnapshot() : QString();
+    const int countBefore = us ? us->count() : 0;
+    const int indexBefore = us ? us->index() : 0;
     d_graph->deleteFitCurves();
+    if (ml && !before.isEmpty() && !ml->isRestoringSnapshot()
+        && (!us || (us->count() == countBefore && us->index() == indexBefore))
+        && ml->captureUndoSnapshot() != before)
+        ml->pushUndoSnapshot(tr("Delete Fit Curves"), before);
     boxCurve->clear();
     boxCurve->addItems(d_graph->analysableCurvesList());
 }
