@@ -2551,6 +2551,81 @@ bool Graph::isAxisTitleAuto(int axis) const
     return (axis >= 0 && axis < 4) ? d_axis_title_auto[axis] : false;
 }
 
+QString Graph::convertTypedScriptShorthand(const QString &text)
+{
+    if (text.trimmed().isEmpty())
+        return text;
+    return formatScientificMarkupTokens(text);
+}
+
+QString Graph::rewriteTitleUnitFormat(const QString &raw, Column::UnitFormat fmt)
+{
+    static const QRegularExpression rxParen(
+            QStringLiteral("^(.*\\S)\\s+\\(([^()\\[\\]]+)\\)\\s*$"));
+    static const QRegularExpression rxBracket(QStringLiteral("^(.*\\S)\\s+\\[([^\\[\\]]+)\\]\\s*$"));
+    // "Name / Unit": the last " / " outside tags, parentheses and brackets.
+    auto matchSlashOutsideTags = [](const QString &s, QString &base, QString &unit) -> bool {
+        int parenDepth = 0;
+        int bracketDepth = 0;
+        int bestSlash = -1;
+        for (int i = 0; i < s.size(); ++i) {
+            const QChar c = s.at(i);
+            if (c == QLatin1Char('<')) {
+                const int closeIdx = s.indexOf(QLatin1Char('>'), i + 1);
+                if (closeIdx > i + 1) {
+                    const QChar nextCh = s.at(i + 1);
+                    if (nextCh == QLatin1Char('/') || nextCh.isLetter()) {
+                        i = closeIdx;
+                        continue;
+                    }
+                }
+            }
+            if (c == QLatin1Char('('))
+                ++parenDepth;
+            else if (c == QLatin1Char(')') && parenDepth > 0)
+                --parenDepth;
+            else if (c == QLatin1Char('['))
+                ++bracketDepth;
+            else if (c == QLatin1Char(']') && bracketDepth > 0)
+                --bracketDepth;
+            else if (c == QLatin1Char('/') && parenDepth == 0 && bracketDepth == 0 && i > 0
+                     && s.at(i - 1).isSpace() && i + 1 < s.size() && s.at(i + 1).isSpace()) {
+                bestSlash = i;
+            }
+        }
+        if (bestSlash <= 0)
+            return false;
+        base = s.left(bestSlash).trimmed();
+        unit = s.mid(bestSlash + 1).trimmed();
+        return !base.isEmpty() && !unit.isEmpty();
+    };
+
+    QString base, unit;
+    QRegularExpressionMatch m = rxParen.match(raw);
+    if (m.hasMatch()) {
+        base = m.captured(1);
+        unit = m.captured(2);
+    } else if ((m = rxBracket.match(raw)).hasMatch()) {
+        base = m.captured(1);
+        unit = m.captured(2);
+    } else if (!matchSlashOutsideTags(raw, base, unit)) {
+        return raw;
+    }
+    const QString uTrim = unit.trimmed();
+    if (fmt == Column::UnitFormat::ISIJSlash) {
+        // "Count / a.u." reads as a division: dimensionless units keep their parentheses.
+        if (uTrim == QLatin1String("-") || uTrim == QString::fromUtf8("\xE2\x80\x94")
+            || uTrim.compare(QLatin1String("a.u."), Qt::CaseInsensitive) == 0
+            || uTrim.compare(QLatin1String("arb. units"), Qt::CaseInsensitive) == 0) {
+            return base + QStringLiteral(" (") + uTrim + QStringLiteral(")");
+        }
+        return base + QStringLiteral(" / ") + uTrim;
+    }
+    if (fmt == Column::UnitFormat::Bracket)
+        return base + QStringLiteral(" [") + uTrim + QStringLiteral("]");
+    return base + QStringLiteral(" (") + uTrim + QStringLiteral(")");
+}
+
 void Graph::setAxisUnitFormat(Column::UnitFormat fmt)
 {
     if (d_axis_unit_format == fmt)

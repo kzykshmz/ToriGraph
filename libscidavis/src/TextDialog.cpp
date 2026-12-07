@@ -29,6 +29,7 @@
 
 #include "TextDialog.h"
 #include "ApplicationWindow.h"
+#include "Graph.h"
 #include "PlotStyleLimits.h"
 
 #include <QFontDialog>
@@ -221,15 +222,21 @@ void TextDialog::apply()
     if (selectedFont.family().trimmed().isEmpty())
         selectedFont.setFamily(QStringLiteral("Arial"));
 
+    // A changed text gets the m^2 / T_m shorthand turned into super/subscripts, as the axis
+    // titles do; an untouched text (which may hold a literal ^ or _) is passed on as it is.
+    QString text = textEditBox->toPlainText();
+    if (text != d_initial_text)
+        text = Graph::convertTypedScriptShorthand(text);
+
     if (textType == TextDialog::AxisTitle) {
         emit changeAlignment(alignment());
-        emit changeText(textEditBox->toPlainText());
+        emit changeText(text);
         emit changeColor(colorBtn->color());
         emit changeFont(selectedFont);
     } else {
         QColor c = backgroundBtn->color();
         c.setAlpha(boxBackgroundTransparency->value());
-        emit values(textEditBox->toPlainText(), angle(), backgroundBox->currentIndex(),
+        emit values(text, angle(), backgroundBox->currentIndex(),
                     selectedFont, colorBtn->color(), c);
     }
 }
@@ -335,6 +342,7 @@ int TextDialog::angle()
 
 void TextDialog::setText(const QString &t)
 {
+    d_initial_text = t;
     QTextCursor cursor = textEditBox->textCursor();
     // select the whole (old) text
     cursor.movePosition(QTextCursor::Start);

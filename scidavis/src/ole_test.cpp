@@ -108,6 +108,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 135, "runSuite135UserAssist", &runSuite135UserAssist },
     { 141, "runSuite141PlotDialogCancelKeepsOutsideEdits",
       &runSuite141PlotDialogCancelKeepsOutsideEdits },
+    { 144, "runSuite144TextAndFonts", &runSuite144TextAndFonts },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

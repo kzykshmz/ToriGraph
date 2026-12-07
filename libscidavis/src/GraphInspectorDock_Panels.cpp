@@ -1524,74 +1524,6 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                         return;
                     const int mode = d_combo_unit_format->itemData(idx).toInt();
                     const QString before = d_target_ml->captureUndoSnapshot();
-                    static const QRegularExpression rxParen(
-                            QStringLiteral("^(.*\\S)\\s+\\(([^()\\[\\]]+)\\)\\s*$"));
-                    static const QRegularExpression rxBracket(
-                            QStringLiteral("^(.*\\S)\\s+\\[([^\\[\\]]+)\\]\\s*$"));
-                    auto matchSlashOutsideTags = [](const QString &raw, QString &base,
-                                                    QString &unit) -> bool {
-                        int parenDepth = 0;
-                        int bracketDepth = 0;
-                        int bestSlash = -1;
-                        for (int i = 0; i < raw.size(); ++i) {
-                            const QChar c = raw.at(i);
-                            if (c == QLatin1Char('<')) {
-                                const int closeIdx = raw.indexOf(QLatin1Char('>'), i + 1);
-                                if (closeIdx > i + 1) {
-                                    const QChar nextCh = raw.at(i + 1);
-                                    if (nextCh == QLatin1Char('/') || nextCh.isLetter()) {
-                                        i = closeIdx;
-                                        continue;
-                                    }
-                                }
-                            }
-                            if (c == QLatin1Char('('))
-                                ++parenDepth;
-                            else if (c == QLatin1Char(')') && parenDepth > 0)
-                                --parenDepth;
-                            else if (c == QLatin1Char('['))
-                                ++bracketDepth;
-                            else if (c == QLatin1Char(']') && bracketDepth > 0)
-                                --bracketDepth;
-                            else if (c == QLatin1Char('/') && parenDepth == 0 && bracketDepth == 0
-                                     && i > 0 && raw.at(i - 1).isSpace()
-                                     && i + 1 < raw.size() && raw.at(i + 1).isSpace()) {
-                                bestSlash = i;
-                            }
-                        }
-                        if (bestSlash <= 0)
-                            return false;
-                        base = raw.left(bestSlash).trimmed();
-                        unit = raw.mid(bestSlash + 1).trimmed();
-                        return !base.isEmpty() && !unit.isEmpty();
-                    };
-                    auto rewriteManualTitle = [&](const QString &raw, int dstMode) -> QString {
-                        QString base, unit;
-                        QRegularExpressionMatch m = rxParen.match(raw);
-                        if (m.hasMatch()) {
-                            base = m.captured(1);
-                            unit = m.captured(2);
-                        } else if ((m = rxBracket.match(raw)).hasMatch()) {
-                            base = m.captured(1);
-                            unit = m.captured(2);
-                        } else if (!matchSlashOutsideTags(raw, base, unit)) {
-                            return raw;
-                        }
-                        const QString uTrim = unit.trimmed();
-                        if (dstMode == 1) {
-                            if (uTrim == QLatin1String("-")
-                                || uTrim == QString::fromUtf8("\xE2\x80\x94")
-                                || uTrim.compare(QLatin1String("a.u."), Qt::CaseInsensitive) == 0
-                                || uTrim.compare(QLatin1String("arb. units"), Qt::CaseInsensitive)
-                                        == 0) {
-                                return base + QStringLiteral(" (") + uTrim + QStringLiteral(")");
-                            }
-                            return base + QStringLiteral(" / ") + uTrim;
-                        }
-                        if (dstMode == 2)
-                            return base + QStringLiteral(" [") + uTrim + QStringLiteral("]");
-                        return base + QStringLiteral(" (") + uTrim + QStringLiteral(")");
-                    };
                     const Column::UnitFormat targetFmt = (mode == 1)
                             ? Column::UnitFormat::ISIJSlash
                             : (mode == 2 ? Column::UnitFormat::Bracket
@@ -1606,7 +1538,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                         for (int a = 0; a < 4; ++a) {
                             if (!lg->isAxisTitleAuto(a)) {
                                 const QString cur = lg->axisTitle(a);
-                                const QString rew = rewriteManualTitle(cur, mode);
+                                const QString rew = Graph::rewriteTitleUnitFormat(cur, targetFmt);
                                 if (rew != cur)
                                     lg->setAxisTitle(a, rew);
                             }
@@ -1741,7 +1673,10 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_combo_font_family->setObjectName(QStringLiteral("InspectorFontFamily"));
     d_combo_font_family->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     d_combo_font_family->setMinimumContentsLength(10);
-    connect(d_combo_font_family, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+    // activated, not currentIndexChanged: choosing the typeface already shown applies it again,
+    // so a legend or title in another typeface can be brought in line with the axes. Changing
+    // the scope box below does not rewrite anything by itself; choose the typeface after it.
+    connect(d_combo_font_family, QOverload<int>::of(&QComboBox::activated), this,
             [this](int idx) {
                 if (d_syncing_props || idx < 0)
                     return;
@@ -3982,7 +3917,7 @@ void GraphInspectorDock::applyLegendHeaderFromUi(Graph *g, const Graph::GraphSel
         if (!leg)
             return;
         const QString nextHdr =
-                CanvasInlineTextEditor::normalizeOriginRichText(d_edit_leg_header->text());
+                CanvasInlineTextEditor::normalizeTypedRichText(d_edit_leg_header->text());
         QStringList lines = leg->text().split('\n');
         if (lines.isEmpty())
             lines.append(nextHdr);
@@ -4016,7 +3951,7 @@ void GraphInspectorDock::applyLegendHeaderFromUi(Graph *g, const Graph::GraphSel
         lines.removeLast();
 
     const QString hdr =
-            CanvasInlineTextEditor::normalizeOriginRichText(d_edit_leg_header->text().trimmed());
+            CanvasInlineTextEditor::normalizeTypedRichText(d_edit_leg_header->text().trimmed());
     if (!lines.isEmpty() && !isLegendEntryLine(lines.first())) {
         if (hdr.isEmpty())
             lines.removeFirst();

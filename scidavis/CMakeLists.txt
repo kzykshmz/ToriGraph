@@ -256,6 +256,7 @@ if( WIN32 )
     "src/ole_test_suites_134.cpp"
     "src/ole_test_suites_135.cpp"
     "src/ole_test_suites_141.cpp"
+    "src/ole_test_suites_144.cpp"
     "src/ole_test_common.h"
   )
   add_executable( scidavis_ole_test ${OLE_TEST_SRCS} "${RESOURCES}" )
