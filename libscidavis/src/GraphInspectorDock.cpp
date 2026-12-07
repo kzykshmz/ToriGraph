@@ -1915,7 +1915,7 @@ QWidget *GraphInspectorDock::buildQuickStartEmptyState()
     // 1-Click Quick Action Buttons
     d_btn_qs_import_csv = new QPushButton(content);
     d_btn_qs_import_csv->setObjectName(QStringLiteral("QuickStartPrimaryBtn"));
-    d_btn_qs_import_csv->setIcon(IconLoader::duotoneIcon(QStringLiteral("import-csv"), 16));
+    d_btn_qs_import_csv->setIcon(IconLoader::duotoneIcon(QStringLiteral("import-csv"), 16, true));
     d_btn_qs_import_csv->setMinimumHeight(32);
     d_btn_qs_import_csv->setCursor(Qt::PointingHandCursor);
     connect(d_btn_qs_import_csv, &QPushButton::clicked, this, [this]() {
@@ -2295,13 +2295,13 @@ void GraphInspectorDock::applyTheme()
                           "  background: %8; color: %7; border: 1px solid %7; font-weight: 600;"
                           "}"
                           "QToolButton#InspectorSymbolChipBtn {"
-                          "  background: @CHIP_BG@; color: %5; border: 1px solid %4; border-radius: 4px; font-size: 9pt; padding: 1px 3px; min-height: 22px; min-width: 22px;"
+                          "  background: @CHIP_BG@; color: %5; border: 1px solid %4; border-radius: 4px; font-size: 9pt; padding: 1px 1px; min-height: 22px; min-width: 18px;"
                           "}"
                           "QToolButton#InspectorMenuChipBtn {"
-                          "  background: @CHIP_BG@; color: %5; border: 1px solid %4; border-radius: 4px; font-size: 9pt; padding: 1px 16px 1px 5px; min-height: 22px; min-width: 56px;"
+                          "  background: @CHIP_BG@; color: %5; border: 1px solid %4; border-radius: 4px; font-size: 8.5pt; padding: 1px 12px 1px 4px; min-height: 22px; min-width: 36px;"
                           "}"
                           "QToolButton#InspectorMenuChipBtn::menu-indicator {"
-                          "  subcontrol-origin: padding; subcontrol-position: right center; right: 4px; width: 8px;"
+                          "  subcontrol-origin: padding; subcontrol-position: right center; right: 3px; width: 7px;"
                           "}"
                           "QToolButton#InspectorSymbolChipBtn:hover, QToolButton#InspectorMenuChipBtn:hover {"
                           "  background: @CHIP_HOV_BG@; color: %7; border: 1px solid @CHIP_HOV_BD@;"

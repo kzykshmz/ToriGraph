@@ -1,13 +1,16 @@
 #include "ole_test_common.h"
+#include "GraphInspectorDock.h"
 #include "GuiEventRecorder.h"
 #include "PythonAutomationServer.h"
 
+#include <QAction>
 #include <QApplication>
 #include <QDialog>
 #include <QFileInfo>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QTemporaryDir>
@@ -22,6 +25,7 @@
 //   139c: gui.key types text into a targeted QLineEdit and triggers a shortcut
 //   139d: gui.screenshot saves valid PNGs for main window and a widget objectName
 //   139e: gui.layout_lint reports graph page metrics and runs auto_adjust safely
+//   139f: transient windowActivated(nullptr) keeps active 2D graph ribbon/inspector context
 // =============================================================================
 
 namespace {
@@ -251,6 +255,32 @@ int runSuite139GuiIntrospectionRpc(ApplicationWindow * /*mw*/)
                  "e: element_count should be > 0");
         CHECK139(res.value(QStringLiteral("px_per_mm")).toDouble() > 0.0,
                  "e: px_per_mm should be > 0");
+    }
+
+    // -------------------------------------------------------------------------
+    // 139f: transient windowActivated(nullptr) keeps active 2D graph context
+    // -------------------------------------------------------------------------
+    if (ml) {
+        w->activateSubWindow(ml);
+        QApplication::processEvents();
+        QLabel *badge = w->findChild<QLabel *>(QStringLiteral("RibbonContextBadge"));
+        CHECK139(badge != nullptr, "f: missing RibbonContextBadge");
+        const QString expectedGraphBadge = badge ? badge->text() : QString();
+        CHECK139(w->graphInspectorDock() && w->graphInspectorDock()->targetMultiLayer() == ml,
+                 "f: inspector target not set to active graph");
+        QAction *copyPptAct = w->findChild<QAction *>(QStringLiteral("actionCopyGraphOle"));
+        CHECK139(copyPptAct && copyPptAct->isEnabled(),
+                 "f: actionCopyGraphOle should be enabled when graph is active");
+
+        // Simulate transient focus loss emitting windowActivated(nullptr) while ml stays visible
+        w->windowActivated(nullptr);
+        QApplication::processEvents();
+        CHECK139(badge && badge->text() == expectedGraphBadge,
+                 "f: RibbonContextBadge dropped on transient windowActivated(nullptr)");
+        CHECK139(w->graphInspectorDock() && w->graphInspectorDock()->targetMultiLayer() == ml,
+                 "f: inspector target dropped on transient windowActivated(nullptr)");
+        CHECK139(copyPptAct && copyPptAct->isEnabled(),
+                 "f: actionCopyGraphOle disabled on transient windowActivated(nullptr)");
     }
 
     if (g139Failures == 0)

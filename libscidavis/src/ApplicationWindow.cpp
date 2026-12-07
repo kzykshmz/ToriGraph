@@ -1496,21 +1496,29 @@ Matrix *ApplicationWindow::matrix(const QString &name)
 
 void ApplicationWindow::windowActivated(QMdiSubWindow *w)
 {
-    if (GraphMiniToolbar *mt = GraphMiniToolbar::instance())
-        mt->cancelScheduledAndHide();
+    QMdiSubWindow *effW = w;
+    bool transientFocusLoss = false;
+    if (!effW) {
+        QMdiSubWindow *currSub = d_workspace.currentSubWindow();
+        MyWidget *currMw = qobject_cast<MyWidget *>(currSub);
+        if (currMw && !hiddenWindows.contains(currMw) && !outWindows.contains(currMw)
+            && (!current_folder || !currMw->folder() || currMw->folder() == current_folder)
+            && currMw->isVisible()) {
+            effW = currSub;
+            transientFocusLoss = true;
+        }
+    }
+
+    if (GraphMiniToolbar *mt = GraphMiniToolbar::instance()) {
+        if (!transientFocusLoss)
+            mt->cancelScheduledAndHide();
+    }
 
     if (d_modern_ribbon)
-        d_modern_ribbon->updateActiveContext(qobject_cast<MyWidget *>(w));
+        d_modern_ribbon->updateActiveContext(qobject_cast<MyWidget *>(effW));
 
-    MultiLayer *targetMl = qobject_cast<MultiLayer *>(w);
-    if (!targetMl && !w) {
-        MultiLayer *curr = qobject_cast<MultiLayer *>(d_workspace.currentSubWindow());
-        if (curr && !hiddenWindows.contains(curr) && !outWindows.contains(curr)
-            && (!current_folder || !curr->folder() || curr->folder() == current_folder)
-            && curr->isVisible())
-            targetMl = curr;
-    }
-    if (!targetMl && w && d_modern_ribbon
+    MultiLayer *targetMl = qobject_cast<MultiLayer *>(effW);
+    if (!targetMl && effW && d_modern_ribbon
         && d_modern_ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph) {
         const QList<QMdiSubWindow *> history =
                 d_workspace.subWindowList(QMdiArea::ActivationHistoryOrder);
@@ -1532,10 +1540,10 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
 
     updateGraphInspectorResponsiveness();
     updateUndoRedoActionsForActiveWindow();
-    updateStatusBarForWindow(d_status_info, w);
+    updateStatusBarForWindow(d_status_info, effW);
 
-    if (!w || !w->inherits("MyWidget")) {
-        if (!w) {
+    if (!effW || !effW->inherits("MyWidget")) {
+        if (!effW) {
             customToolBars(nullptr);
             customMenu(nullptr);
             syncExplorerSelectionToWindow(lv, nullptr);
@@ -1544,14 +1552,14 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
         return;
     }
 
-    customToolBars((MyWidget *)w);
-    customMenu((MyWidget *)w);
+    customToolBars((MyWidget *)effW);
+    customMenu((MyWidget *)effW);
 
-    Folder *f = ((MyWidget *)w)->folder();
+    Folder *f = ((MyWidget *)effW)->folder();
     if (f)
-        f->setActiveWindow((MyWidget *)w);
+        f->setActiveWindow((MyWidget *)effW);
 
-    syncExplorerSelectionToWindow(lv, static_cast<MyWidget *>(w));
+    syncExplorerSelectionToWindow(lv, static_cast<MyWidget *>(effW));
     syncGraphPageAndToolbarMenuState();
 }
 

@@ -394,9 +394,9 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
         lay->addLayout(overallFontRow);
     }
 
-    QHBoxLayout *quickFrameRow = new QHBoxLayout();
-    quickFrameRow->setContentsMargins(0, 0, 0, 0);
-    quickFrameRow->setSpacing(4);
+    QVBoxLayout *quickFrameCol = new QVBoxLayout();
+    quickFrameCol->setContentsMargins(0, 0, 0, 0);
+    quickFrameCol->setSpacing(4);
     d_btn_box_inward = new QPushButton(page);
     d_btn_box_inward->setIcon(IconLoader::duotoneIcon(QStringLiteral("frame-box"), 15));
     d_btn_box_inward->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -470,9 +470,9 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
         switchToInspectorPage(PageTabAxis);
         refreshAll();
     });
-    quickFrameRow->addWidget(d_btn_box_inward, 1);
-    quickFrameRow->addWidget(d_btn_link_right_y, 1);
-    lay->addLayout(quickFrameRow);
+    quickFrameCol->addWidget(d_btn_box_inward);
+    quickFrameCol->addWidget(d_btn_link_right_y);
+    lay->addLayout(quickFrameCol);
 
     d_btn_square_frame70 = new QPushButton(page);
     d_btn_square_frame70->setIcon(IconLoader::duotoneIcon(QStringLiteral("aspect-square"), 15));
@@ -1901,7 +1901,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     // Compact selected-point bar (A-4: Row N, Open Table, Mask/Unmask)
     d_curve_pt_bar = new QWidget(page);
-    QHBoxLayout *ptBarLay = new QHBoxLayout(d_curve_pt_bar);
+    QVBoxLayout *ptBarLay = new QVBoxLayout(d_curve_pt_bar);
     ptBarLay->setContentsMargins(0, 0, 0, 0);
     ptBarLay->setSpacing(4);
     d_lbl_curve_pt_info = new QLabel(d_curve_pt_bar);
@@ -1947,9 +1947,13 @@ QWidget *GraphInspectorDock::buildCurveInspector()
             syncCurveControls();
         }
     });
-    ptBarLay->addWidget(d_lbl_curve_pt_info, 1);
-    ptBarLay->addWidget(d_btn_curve_pt_table, 0);
-    ptBarLay->addWidget(d_btn_curve_pt_mask, 0);
+    ptBarLay->addWidget(d_lbl_curve_pt_info);
+    QHBoxLayout *ptBtnRow = new QHBoxLayout();
+    ptBtnRow->setContentsMargins(0, 0, 0, 0);
+    ptBtnRow->setSpacing(4);
+    ptBtnRow->addWidget(d_btn_curve_pt_table, 1);
+    ptBtnRow->addWidget(d_btn_curve_pt_mask, 1);
+    ptBarLay->addLayout(ptBtnRow);
     d_curve_pt_bar->hide();
     lay->addWidget(d_curve_pt_bar);
 
@@ -3841,33 +3845,28 @@ QWidget *GraphInspectorDock::buildLegendInspector()
             QStringLiteral("QLabel { font-size: 8.5pt; color: #64748B; }"));
     d_lbl_leg_slide_pt->hide();
 
-    QHBoxLayout *legTopBar = new QHBoxLayout();
-    legTopBar->setContentsMargins(0, 0, 0, 0);
-    legTopBar->setSpacing(6);
-    legTopBar->addWidget(d_chk_leg_visible, 0);
-    legTopBar->addWidget(d_btn_leg_auto_avoid, 1);
-
     QHBoxLayout *legPtRow = new QHBoxLayout();
     legPtRow->setContentsMargins(0, 0, 0, 0);
     legPtRow->setSpacing(4);
     legPtRow->addWidget(d_spin_leg_font_pt, 1);
     legPtRow->addWidget(d_lbl_leg_slide_pt, 0);
 
-    legGrid->addLayout(legTopBar, 0, 0, 1, 2);
-    legGrid->addWidget(d_lbl_leg_frame, 1, 0);
-    legGrid->addWidget(d_combo_leg_frame, 1, 1);
-    legGrid->addWidget(d_lbl_leg_cols, 2, 0);
-    legGrid->addWidget(d_spin_leg_cols, 2, 1);
-    legGrid->addWidget(d_lbl_leg_font_pt, 3, 0);
-    legGrid->addLayout(legPtRow, 3, 1);
-    legGrid->addWidget(d_lbl_leg_text_color, 4, 0);
-    legGrid->addWidget(d_btn_leg_text_color, 4, 1);
-    legGrid->addWidget(d_lbl_leg_header, 5, 0);
-    legGrid->addWidget(d_edit_leg_header, 5, 1);
-    legGrid->addWidget(d_edit_annot_text, 5, 1);
-    legGrid->addWidget(d_lbl_leg_preview, 6, 0, 1, 2);
-    legGrid->addWidget(d_lbl_leg_edit_hint, 7, 0, 1, 2);
-    legGrid->addWidget(d_leg_sym_bar, 8, 0, 1, 2);
+    legGrid->addWidget(d_chk_leg_visible, 0, 0, 1, 2);
+    legGrid->addWidget(d_btn_leg_auto_avoid, 1, 0, 1, 2);
+    legGrid->addWidget(d_lbl_leg_frame, 2, 0);
+    legGrid->addWidget(d_combo_leg_frame, 2, 1);
+    legGrid->addWidget(d_lbl_leg_cols, 3, 0);
+    legGrid->addWidget(d_spin_leg_cols, 3, 1);
+    legGrid->addWidget(d_lbl_leg_font_pt, 4, 0);
+    legGrid->addLayout(legPtRow, 4, 1);
+    legGrid->addWidget(d_lbl_leg_text_color, 5, 0);
+    legGrid->addWidget(d_btn_leg_text_color, 5, 1);
+    legGrid->addWidget(d_lbl_leg_header, 6, 0);
+    legGrid->addWidget(d_edit_leg_header, 6, 1);
+    legGrid->addWidget(d_edit_annot_text, 6, 1);
+    legGrid->addWidget(d_lbl_leg_preview, 7, 0, 1, 2);
+    legGrid->addWidget(d_lbl_leg_edit_hint, 8, 0, 1, 2);
+    legGrid->addWidget(d_leg_sym_bar, 9, 0, 1, 2);
 
     legWrapLay->removeWidget(d_sec_legend_style_lbl);
     legWrapLay->removeWidget(d_btn_leg_auto_avoid);

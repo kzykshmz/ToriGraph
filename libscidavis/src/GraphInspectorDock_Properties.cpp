@@ -2436,7 +2436,7 @@ QWidget *GraphInspectorDock::buildRichTextBar(QWidget *parent, RichTargetMode mo
     fmtRow->setContentsMargins(0, 0, 0, 0);
     fmtRow->setSpacing(2);
 
-    auto makeFmtBtn = [&](const QString &label, bool compact) -> QToolButton * {
+    auto makeFmtBtn = [&](const QString &label, bool compact, int stretch = 1) -> QToolButton * {
         QToolButton *b = new QToolButton(wrap);
         b->setObjectName(compact ? QStringLiteral("InspectorSymbolChipBtn")
                                  : QStringLiteral("InspectorMenuChipBtn"));
@@ -2444,13 +2444,13 @@ QWidget *GraphInspectorDock::buildRichTextBar(QWidget *parent, RichTargetMode mo
         b->setText(label);
         b->setFixedHeight(24);
         if (compact) {
-            b->setFixedWidth(25);
+            b->setFixedWidth(20);
             b->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
             fmtRow->addWidget(b, 0);
         } else {
-            b->setMinimumWidth(56);
-            b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-            fmtRow->addWidget(b, 1);
+            b->setMinimumWidth(36);
+            b->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Fixed);
+            fmtRow->addWidget(b, stretch);
         }
         b->setCursor(Qt::PointingHandCursor);
         return b;
@@ -2492,14 +2492,14 @@ QWidget *GraphInspectorDock::buildRichTextBar(QWidget *parent, RichTargetMode mo
         applyRichMarkupToTarget(mode, QStringLiteral("<sup>"), QStringLiteral("</sup>"));
     });
 
-    entry.btnGreek = makeFmtBtn(tr("Greek"), false);
+    entry.btnGreek = makeFmtBtn(tr("Greek"), false, 3);
     entry.btnGreek->setProperty("_tg_tip_fmt", QStringLiteral("Insert Greek Symbol"));
     entry.btnGreek->setPopupMode(QToolButton::InstantPopup);
     entry.menuGreek = new QMenu(d_app ? static_cast<QWidget *>(d_app.data()) : nullptr);
     rebuildGreekSymbolMenu(entry.menuGreek, mode);
     entry.btnGreek->setMenu(entry.menuGreek);
 
-    entry.btnUnit = makeFmtBtn(tr("Units"), false);
+    entry.btnUnit = makeFmtBtn(tr("Units"), false, 2);
     entry.btnUnit->setProperty("_tg_tip_fmt",
                               QStringLiteral("Insert Symbol, Unit, or Journal Axis Template"));
     entry.btnUnit->setPopupMode(QToolButton::InstantPopup);

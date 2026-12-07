@@ -8015,6 +8015,7 @@ Copy active graph page to clipboard as a high-resolution PNG image	アクティ�
 Copy as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)
 Copy for &PowerPoint (Editable)	PowerPoint 用にコピー (編集可)(&P)
 Copy for PowerPoint (Editable)	PowerPoint 用にコピー (編集可)
+Curve legend label...	曲線の凡例ラベル...
 Ctrl+Shift+O	Ctrl+Shift+O
 Curve format copied — click a target curve to paste (Esc to cancel).	曲線の書式をコピーしました — 貼り付け先の曲線をクリックしてください (Esc で取り消し)。
 Data & Origin Files (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;CSV / ASCII Data (*.csv *.tsv *.tab *.txt *.dat *.asc);;Excel Workbooks (*.xlsx *.xlsm);;Origin Projects (*.opju *.opj);;All Files (*)	データ・Origin ファイル (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;CSV / ASCII データ (*.csv *.tsv *.tab *.txt *.dat *.asc);;Excel ワークブック (*.xlsx *.xlsm);;Origin プロジェクト (*.opju *.opj);;すべてのファイル (*)
@@ -8039,10 +8040,12 @@ Nothing to redo in the active window	現在のウィンドウにやり直す操�
 Nothing to undo in the active window	現在のウィンドウに元に戻す操作はありません
 Open Project (.tgprj / .opju / .opj) or Data File (.xlsx / .csv / .txt)	プロジェクト (.tgprj / .opju / .opj) またはデータファイル (.xlsx / .csv / .txt) を開く
 Open Worksheet Row %1 (X=%2, Y=%3)	ワークシートの行 %1 を開く (X=%2, Y=%3)
+Plot Title (click to add)	グラフタイトル (クリックして追加)
 Quick Range Fit	クイック範囲フィット
 Requires a graph with multiple layers	複数のレイヤーを持つグラフが必要です
 Return Curve to Left Y Axis	曲線を左 Y 軸に戻す
 Return to &Left Y Axis	左 Y 軸に戻す(&L)
+Row %1: (%2, %3)	行 %1: (%2, %3)
 Select Range	範囲選択
 Select a curve data range with the mouse (Ctrl+Alt+S)	マウスで曲線のデータ範囲を選択 (Ctrl+Alt+S)
 Select a data range on the curve before fitting (Ctrl+Alt+S)	フィット前に曲線上のデータ範囲を選択 (Ctrl+Alt+S)
