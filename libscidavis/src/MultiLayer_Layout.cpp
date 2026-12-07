@@ -484,9 +484,10 @@ QSize MultiLayer::arrangeLayers(bool userSize)
                      qMax(200, height() - LayerButton::btnSize() - 36));
     }
 
+    const int nGraphs = qMin(graphs, graphsList.size());
     QList<Graph *> primaryGraphs;
-    primaryGraphs.reserve(graphs);
-    for (int k = 0; k < graphs; ++k) {
+    primaryGraphs.reserve(nGraphs);
+    for (int k = 0; k < nGraphs; ++k) {
         Graph *gr = (Graph *)graphsList.at(k);
         if (!gr)
             continue;
@@ -499,9 +500,12 @@ QSize MultiLayer::arrangeLayers(bool userSize)
         return QSize(l_canvas_width, l_canvas_height);
     }
 
-    const int nPrimary = primaryGraphs.size();
     const int nRows = qMax(1, rows);
     const int nCols = qMax(1, cols);
+    const int gridCap = nRows * nCols;
+    if (primaryGraphs.size() > gridCap)
+        primaryGraphs = primaryGraphs.mid(0, gridCap);
+    const int nPrimary = primaryGraphs.size();
 
     QVector<int> topHeights(nPrimary, 0);
     QVector<int> bottomHeights(nPrimary, 0);
@@ -734,7 +738,8 @@ QSize MultiLayer::arrangeLayers(bool userSize)
 void MultiLayer::findBestLayout(int &rows, int &cols)
 {
     int NumGraph = 0;
-    for (int k = 0; k < graphs; ++k) {
+    const int nGraphs = qMin(graphs, graphsList.size());
+    for (int k = 0; k < nGraphs; ++k) {
         Graph *gr = (Graph *)graphsList.at(k);
         if (gr && !gr->linkedParentLayer() && !d_inset_specs.contains(gr))
             ++NumGraph;
@@ -2120,15 +2125,26 @@ void MultiLayer::showPageSetupDialog()
 
     vGrid->addWidget(new QLabel(tr("Background Color:"), grpView), 2, 0);
     ColorButton *btnBg = new ColorButton(grpView);
-    btnBg->setColor(d_page_bg_color);
+    QColor initBg = d_page_bg_color;
+    const bool initTransparent = (initBg.isValid() && initBg.alpha() == 0);
+    if (initTransparent)
+        initBg = QColor(Qt::white);
+    btnBg->setColor(initBg);
+    btnBg->setEnabled(!initTransparent);
     vGrid->addWidget(btnBg, 2, 1);
+
+    QCheckBox *chkTransparentBg = new QCheckBox(tr("Transparent page background"), grpView);
+    chkTransparentBg->setChecked(initTransparent);
+    vGrid->addWidget(chkTransparentBg, 3, 0, 1, 2);
+    QObject::connect(chkTransparentBg, &QCheckBox::toggled, btnBg,
+                     [btnBg](bool on) { btnBg->setEnabled(!on); });
 
     QHBoxLayout *fitRow = new QHBoxLayout();
     QPushButton *btnFitPage = new QPushButton(tr("Fit Page to Layers"), grpView);
     QPushButton *btnFitLayers = new QPushButton(tr("Fit Layers to Page"), grpView);
     fitRow->addWidget(btnFitPage);
     fitRow->addWidget(btnFitLayers);
-    vGrid->addLayout(fitRow, 3, 0, 1, 2);
+    vGrid->addLayout(fitRow, 4, 0, 1, 2);
 
     mainLayout->addWidget(grpView);
 
@@ -2218,7 +2234,9 @@ void MultiLayer::showPageSetupDialog()
         if (!self)
             return;
         const PageUnit u = PageUnit(comboUnit->currentData().toInt());
-        setPageBackgroundColor(btnBg->color());
+        QColor bg = btnBg->color();
+        bg.setAlpha(chkTransparentBg->isChecked() ? 0 : 255);
+        setPageBackgroundColor(bg);
         setPageViewMode(chkPageView->isChecked());
         setPageZoom(spinZoom->value() / 100.0);
         setPageSizePhysical(spinW->value(), spinH->value(), u, spinDpi->value());
@@ -3003,18 +3021,34 @@ void MultiLayer::updateCanvasStatusPill()
     const QString wStr = fmtDim(wDisp);
     const QString hStr = fmtDim(hDisp);
     const QString dpiStr = QString::number(d_page_dpi);
-    const QString fullStatusText = (zoomPct == 100)
-            ? QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7")
-                      .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
-            : QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7 %5 %8")
-                      .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam, zoomText);
+    const QString caret = QStringLiteral(" %1").arg(QChar(0x25BE));
+    QString presetLabel;
+    const QString presetId = appliedStylePresetId();
+    if (!presetId.isEmpty()) {
+        GraphStylePresetSpec spec;
+        if (findStylePreset(presetId, &spec) && !spec.name.isEmpty())
+            presetLabel = spec.name;
+    }
+    const QString presetPrefix =
+            presetLabel.isEmpty() ? QString() : (presetLabel + QStringLiteral(" ") + sep + QStringLiteral(" "));
+    const QString fullStatusText = ((zoomPct == 100)
+            ? QStringLiteral("%1%2%3%4 %5 %6 %7 DPI %6 %8")
+                      .arg(presetPrefix, wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
+            : QStringLiteral("%1%2%3%4 %5 %6 %7 DPI %6 %8 %6 %9")
+                      .arg(presetPrefix, wStr, times, hStr, unitStr, sep, dpiStr, fontFam, zoomText))
+            + caret;
     const QString compactStatusText =
-            QStringLiteral("%1%2%3 %4 %5 %6 %5 %7").arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam);
+            QStringLiteral("%1%2%3%4 %5 %6 %7 %6 %8")
+                    .arg(presetPrefix, wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
+            + caret;
     const QString shortStatusText =
-            QStringLiteral("%1%2%3 %4 %5 %6 DPI").arg(wStr, times, hStr, unitStr, sep, dpiStr);
+            QStringLiteral("%1%2%3 %4 %5 %6 DPI %5 %7")
+                    .arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
+            + caret;
     const QString miniStatusText =
-            QStringLiteral("%1%2%3%4 %5 %6 %5 %7").arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam);
-    const QString microStatusText = QStringLiteral("%1%2%3 %4").arg(wStr, times, hStr, unitStr);
+            QStringLiteral("%1%2%3%4 %5 %6 %5 %7").arg(wStr, times, hStr, unitStr, sep, dpiStr, fontFam)
+            + caret;
+    const QString microStatusText = QStringLiteral("%1%2%3 %4").arg(wStr, times, hStr, unitStr) + caret;
     const QString picoStatusText = QStringLiteral("%1 DPI").arg(dpiStr);
 
     const QString detailTipText =
@@ -3207,9 +3241,12 @@ void MultiLayer::applySquareCanvasFrame70Percent()
     if (pageSz.width() < 120 || pageSz.height() < 120)
         pageSz = QSize(520, 520);
 
-    const int nPrimary = primaryGraphs.size();
     const int nRows = qMax(1, rows);
     const int nCols = qMax(1, cols);
+    const int gridCap = nRows * nCols;
+    if (primaryGraphs.size() > gridCap)
+        primaryGraphs = primaryGraphs.mid(0, gridCap);
+    const int nPrimary = primaryGraphs.size();
     const int outerPad = qMax(4, qMin(left_margin, top_margin));
     const int gapX = (nCols > 1) ? qMax(0, colsSpace) : 0;
     const int gapY = (nRows > 1) ? qMax(0, rowsSpace) : 0;

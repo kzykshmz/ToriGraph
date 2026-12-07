@@ -84,7 +84,8 @@ private:
     void done(int result) override;
 
     void init();
-    bool addCurve(const QString &name, bool *outMissingX = nullptr, bool *outSelfX = nullptr);
+    bool addCurve(const QString &name, const QString &overrideXColName = QString(),
+                  bool useRightY = false, bool *outMissingX = nullptr, bool *outSelfX = nullptr);
     void moveSelectedCurveBy(int delta);
     void applyAvailableFilter();
     ApplicationWindow *appWindow() const;
@@ -104,6 +105,8 @@ private:
     QPushButton *btnEditFunction;
     QPushButton *btnRange;
     QLineEdit *boxFilter = nullptr;
+    QComboBox *boxWorksheet = nullptr;
+    QComboBox *boxTargetAxis = nullptr;
     QListWidget *available;
     QListWidget *contents;
     QComboBox *boxStyle;

@@ -44,6 +44,7 @@
 #include "core/datatypes/Double2DateTimeFilter.h"
 
 #include <QKeyEvent>
+#include <QAbstractButton>
 #include <QtDebug>
 #include <QHeaderView>
 #include <QRect>
@@ -85,6 +86,7 @@
 #include <cmath>
 #include "ApplicationWindow.h"
 #include "Graph.h"
+#include <qwt_plot.h>
 #include "I18nJapanese.h"
 #include "IconLoader.h"
 #include "MultiLayer.h"
@@ -122,6 +124,21 @@ static void registerTableViewTranslations()
     reg("e.g. col(\"1\")*2 (Enter)", "例: col(\"1\")*2 (Enter)");
     reg("N = %1  |  Mean = %2  |  SD = %3", "N = %1  |  平均 = %2  |  SD = %3");
     reg("N = 1  |  Mean = %1  |  SD = --", "N = 1  |  平均 = %1  |  SD = --");
+    reg("Col", "列");
+    reg("Func", "関数");
+    reg("Insert column reference col(\"...\")", "列参照 col(\"...\") を挿入");
+    reg("Insert mathematical function", "数式関数を挿入");
+    reg("Apply formula (Enter)", "数式を適用 (Enter)");
+    reg("Discard formula edits (Esc)", "編集を取り消す (Esc)");
+    reg("Add to \"%1\"", "グラフ「%1」に追加");
+    reg("Add to \"%1\" (Right Y)", "グラフ「%1」に追加 (右Y軸)");
+    reg("Add to New Graph", "新規グラフに追加");
+    reg("New Graph", "新規グラフ");
+    reg("Add to Specific Graph", "グラフを選んで追加");
+    reg("Left Y", "左Y軸");
+    reg("Right Y", "右Y軸");
+    reg("Add selected Y column(s) to graph \"%1\"", "選択中のY列をグラフ「%1」に追加します");
+    reg("Add selected Y column(s) to a new graph", "選択中のY列から新規グラフを作成します");
 }
 
 static QChar toUnicodeSubChar(QChar ch, bool *converted = nullptr)
@@ -319,7 +336,9 @@ static void updateWorksheetQuickBarMetrics(QFrame *quickBar, QToolButton *btnX, 
             return 0;
         b->ensurePolished();
         st = effectiveStyle(b, st);
-        const int arrowW = (b == btnTools && b->menu()) ? 12 : 0;
+        const int arrowW = (b && b->menu() && b->popupMode() == QToolButton::MenuButtonPopup)
+                ? 14
+                : ((b == btnTools && b->menu()) ? 12 : 0);
         if (st == Qt::ToolButtonIconOnly)
             return b->iconSize().width() + 10 + arrowW;
         QFont bf = b->font();
@@ -617,6 +636,10 @@ void TableView::init()
     rootVBox->addLayout(d_main_layout, 1);
 
     d_view_widget = new TableViewWidget(this);
+    d_corner_btn = d_view_widget->findChild<QAbstractButton *>(QString(),
+                                                               Qt::FindDirectChildrenOnly);
+    if (d_corner_btn)
+        d_corner_btn->installEventFilter(this);
     auto &settings = ApplicationWindow::getSettings();
     settings.beginGroup("[Table]");
     int defaultRowHeight = qMax(27, settings.value("DefaultRowHeight", 27).toInt());
@@ -1110,6 +1133,25 @@ void TableView::retranslateStrings()
         d_btn_quick_add_graph->setToolTip(
                 tr("Add selected Y column(s) (or all Y columns) to most recent graph"));
     }
+    if (d_btn_quick_fx_col) {
+        d_btn_quick_fx_col->setText(tr("Col"));
+        d_btn_quick_fx_col->setToolTip(tr("Insert column reference col(\"...\")"));
+    }
+    if (d_btn_quick_fx_func) {
+        d_btn_quick_fx_func->setText(tr("Func"));
+        d_btn_quick_fx_func->setToolTip(tr("Insert mathematical function"));
+    }
+    if (d_btn_quick_fx_apply) {
+        d_btn_quick_fx_apply->setText(QString::fromUtf8("\xE2\x9C\x93"));
+        d_btn_quick_fx_apply->setToolTip(tr("Apply formula (Enter)"));
+    }
+    if (d_btn_quick_fx_cancel) {
+        d_btn_quick_fx_cancel->setText(QString::fromUtf8("\xC3\x97"));
+        d_btn_quick_fx_cancel->setToolTip(tr("Discard formula edits (Esc)"));
+    }
+    updateCornerLabelsMinWidth();
+    if (d_corner_btn)
+        d_corner_btn->update();
     if (d_quick_bar) {
         if (QToolButton *btnAddCol = d_quick_bar->findChild<QToolButton *>(
                     QStringLiteral("WorksheetQuickAddColumnBtn"))) {
@@ -1285,15 +1327,19 @@ void TableView::toggleComments()
 void TableView::showComments(bool on)
 {
     d_horizontal_header->showComments(on);
+    updateCornerLabelsMinWidth();
+    if (d_corner_btn)
+        d_corner_btn->update();
     update();
 }
 
 void TableView::currentColumnChanged(const QModelIndex &current, const QModelIndex &previous)
 {
-    Q_UNUSED(previous);
     int col = current.column();
     if (col < 0 || (d_table && col >= d_table->columnCount()))
         return;
+    if (col != previous.column())
+        d_quick_fx_dirty = false;
     setColumnForControlTabs(col);
     d_table->setCurrentColumn(col);
 }
@@ -2275,6 +2321,59 @@ void TableView::getCurrentCell(int *row, int *col)
 
 bool TableView::eventFilter(QObject *watched, QEvent *event)
 {
+    if (d_corner_btn && watched == d_corner_btn && event && event->type() == QEvent::Paint) {
+        QPainter p(d_corner_btn);
+        const QRect r = d_corner_btn->rect();
+        p.fillRect(r, QColor(0xF1, 0xF5, 0xF9));
+        p.setPen(QColor(0xCB, 0xD5, 0xE1));
+        p.drawLine(r.topRight(), r.bottomRight());
+        p.drawLine(r.bottomLeft(), r.bottomRight());
+        if (d_horizontal_header && d_horizontal_header->areCommentsShown()) {
+            const int topH = d_horizontal_header->topHeaderHeight();
+            const int lineH = d_horizontal_header->subRowLineHeight();
+            const int nRows = d_horizontal_header->subRowCount();
+            p.drawLine(r.left(), topH - 1, r.right(), topH - 1);
+            const QString labels[4] = {
+                TableCommentsHeaderView::tr("Long Name"),
+                TableCommentsHeaderView::tr("Units"),
+                TableCommentsHeaderView::tr("Comments"),
+                QStringLiteral("F(x)=")
+            };
+            QFont f = d_horizontal_header->font();
+            const int maxRows = qMin(4, nRows);
+            for (int row = 0; row < maxRows; ++row) {
+                const int rowTop = topH + 2 + row * lineH;
+                if (rowTop >= r.bottom())
+                    break;
+                const QRect rowRect(r.left(), rowTop, r.width() - 1, lineH);
+                if (row < maxRows - 1 && rowRect.bottom() < r.bottom()) {
+                    p.setPen(QColor(0xE2, 0xE8, 0xF0));
+                    p.drawLine(r.left() + 1, rowRect.bottom(), r.right() - 1, rowRect.bottom());
+                }
+                QFont rf = f;
+                if (row == 3)
+                    rf.setWeight(QFont::DemiBold);
+                p.setFont(rf);
+                p.setPen(row == 3 ? QColor(0x1D, 0x4E, 0xD8) : QColor(0x47, 0x55, 0x69));
+                const QRect txtRect = rowRect.adjusted(5, 0, -5, 0);
+                if (txtRect.width() > 4) {
+                    const QFontMetrics fm(rf);
+                    p.drawText(txtRect, Qt::AlignLeft | Qt::AlignVCenter,
+                               fm.elidedText(labels[row], Qt::ElideRight, txtRect.width()));
+                }
+            }
+        }
+        return true;
+    }
+
+    if (d_edit_quick_fx && watched == d_edit_quick_fx && event && event->type() == QEvent::KeyPress) {
+        QKeyEvent *ke = static_cast<QKeyEvent *>(event);
+        if (ke->key() == Qt::Key_Escape) {
+            cancelQuickFormula();
+            return true;
+        }
+    }
+
     if (event && event->type() == QEvent::FocusIn
         && (watched == d_long_name_edit || watched == d_units_edit || watched == ui.comment_box)) {
         d_last_desc_edit = qobject_cast<QWidget *>(watched);
@@ -2371,6 +2470,10 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
 
     if (watched == d_quick_bar && event
         && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+        if (event->type() == QEvent::Show) {
+            ensureSubWindowActivationHook();
+            scheduleQuickBarSync();
+        }
         QToolButton *moreBtn =
                 d_quick_bar ? d_quick_bar->findChild<QToolButton *>(
                         QStringLiteral("WorksheetMoreRoleBtn"))
@@ -2568,6 +2671,35 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
             "#WorksheetQuickBar QLineEdit#WorksheetQuickFormulaEdit[wsFormulaError=\"true\"] {"
             "  border-color: #DC2626;"
             "  background: #FEF2F2;"
+            "}"
+            "#WorksheetQuickBar QToolButton[wsFxBtn=\"true\"] {"
+            "  background: #FFFFFF;"
+            "  color: #334155;"
+            "  border: 1px solid #CBD5E1;"
+            "  border-radius: 4px;"
+            "  padding: 1px 6px;"
+            "  min-height: 23px;"
+            "  max-height: 25px;"
+            "  font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', sans-serif;"
+            "  font-size: 9.8pt;"
+            "  font-weight: 600;"
+            "}"
+            "#WorksheetQuickBar QToolButton[wsFxBtn=\"true\"]:hover {"
+            "  background: #EFF6FF;"
+            "  border-color: #60A5FA;"
+            "  color: #1D4ED8;"
+            "}"
+            "#WorksheetQuickBar QToolButton[wsFxMenuBtn=\"true\"] {"
+            "  padding: 1px 15px 1px 6px;"
+            "}"
+            "#WorksheetQuickBar QToolButton[wsFxMenuBtn=\"true\"]::menu-indicator {"
+            "  subcontrol-origin: padding;"
+            "  subcontrol-position: right center;"
+            "  right: 4px;"
+            "  width: 8px;"
+            "}"
+            "#WorksheetQuickBar QToolButton#WorksheetQuickAddGraphBtn {"
+            "  padding-right: 17px;"
             "}"));
 
     QVBoxLayout *qv = new QVBoxLayout(d_quick_bar);
@@ -2678,6 +2810,14 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
     plotLay->addWidget(d_btn_quick_plot_scatter);
 
     d_btn_quick_add_graph = makePlotBtn("wsAddBtn");
+    d_btn_quick_add_graph->setObjectName(QStringLiteral("WorksheetQuickAddGraphBtn"));
+    d_btn_quick_add_graph->setPopupMode(QToolButton::MenuButtonPopup);
+    d_menu_quick_add_graph = new QMenu(d_btn_quick_add_graph);
+    connect(d_menu_quick_add_graph, &QMenu::aboutToShow, this, [this]() {
+        ::Table *legacyTbl = qobject_cast<::Table *>(this);
+        populateAddToGraphMenu(d_menu_quick_add_graph, legacyTbl, this, false);
+    });
+    d_btn_quick_add_graph->setMenu(d_menu_quick_add_graph);
     connect(d_btn_quick_add_graph, &QToolButton::clicked, this,
             [this]() { triggerQuickAddToGraph(); });
     plotLay->addWidget(d_btn_quick_add_graph);
@@ -2813,8 +2953,96 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
     d_edit_quick_fx->setObjectName(QStringLiteral("WorksheetQuickFormulaEdit"));
     d_edit_quick_fx->setMinimumWidth(80);
     d_edit_quick_fx->setClearButtonEnabled(true);
+    d_edit_quick_fx->installEventFilter(this);
+    connect(d_edit_quick_fx, &QLineEdit::textEdited, this,
+            [this](const QString &) { d_quick_fx_dirty = true; });
     connect(d_edit_quick_fx, &QLineEdit::returnPressed, this, [this]() { applyQuickFormula(); });
     qh2->addWidget(d_edit_quick_fx, 1);
+
+    auto makeFxBtn = [this](const QString &objName, bool isMenu) -> QToolButton * {
+        QToolButton *b = new QToolButton(d_quick_bar);
+        b->setObjectName(objName);
+        b->setAutoRaise(false);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setProperty("wsFxBtn", true);
+        if (isMenu) {
+            b->setProperty("wsFxMenuBtn", true);
+            b->setPopupMode(QToolButton::InstantPopup);
+        }
+        return b;
+    };
+
+    d_btn_quick_fx_col = makeFxBtn(QStringLiteral("WorksheetQuickFxColBtn"), true);
+    QMenu *fxColMenu = new QMenu(d_btn_quick_fx_col);
+    connect(fxColMenu, &QMenu::aboutToShow, this, [this, fxColMenu]() {
+        fxColMenu->clear();
+        if (!d_table)
+            return;
+        for (int i = 0; i < d_table->columnCount(); ++i) {
+            Column *c = d_table->column(i);
+            if (!c)
+                continue;
+            const QString cName = c->name();
+            const QString ln = c->longName().trimmed();
+            const QString un = c->units().trimmed();
+            QString label = cName;
+            if (!ln.isEmpty() && !un.isEmpty())
+                label = QStringLiteral("%1 [%2 / %3]").arg(cName, ln, un);
+            else if (!ln.isEmpty())
+                label = QStringLiteral("%1 [%2]").arg(cName, ln);
+            else if (!un.isEmpty())
+                label = QStringLiteral("%1 [/ %2]").arg(cName, un);
+            QString escaped = cName;
+            escaped.replace(QLatin1Char('\\'), QLatin1String("\\\\"));
+            escaped.replace(QLatin1Char('"'), QLatin1String("\\\""));
+            const QString refStr = QStringLiteral("col(\"%1\")").arg(escaped);
+            QAction *act = fxColMenu->addAction(label);
+            connect(act, &QAction::triggered, this,
+                    [this, refStr]() { insertQuickFxSnippet(refStr); });
+        }
+    });
+    d_btn_quick_fx_col->setMenu(fxColMenu);
+    qh2->addWidget(d_btn_quick_fx_col);
+
+    d_btn_quick_fx_func = makeFxBtn(QStringLiteral("WorksheetQuickFxFuncBtn"), true);
+    QMenu *fxFuncMenu = new QMenu(d_btn_quick_fx_func);
+    struct FxFuncSpec
+    {
+        const char *expr;
+        int selOffset;
+        int selLen;
+    };
+    static const FxFuncSpec kFxFuncs[] = {
+        { "sin(x)", 4, 1 },
+        { "cos(x)", 4, 1 },
+        { "tan(x)", 4, 1 },
+        { "exp(x)", 4, 1 },
+        { "ln(x)", 3, 1 },
+        { "log10(x)", 6, 1 },
+        { "sqrt(x)", 5, 1 },
+        { "abs(x)", 4, 1 },
+        { "pow(x, y)", 4, 1 },
+        { "avg(col(\"...\"))", 9, 3 },
+        { "sum(col(\"...\"))", 9, 3 },
+    };
+    for (const FxFuncSpec &spec : kFxFuncs) {
+        const QString expr = QString::fromLatin1(spec.expr);
+        QAction *act = fxFuncMenu->addAction(expr);
+        const int off = spec.selOffset;
+        const int len = spec.selLen;
+        connect(act, &QAction::triggered, this,
+                [this, expr, off, len]() { insertQuickFxSnippet(expr, off, len); });
+    }
+    d_btn_quick_fx_func->setMenu(fxFuncMenu);
+    qh2->addWidget(d_btn_quick_fx_func);
+
+    d_btn_quick_fx_apply = makeFxBtn(QStringLiteral("WorksheetQuickFxApplyBtn"), false);
+    connect(d_btn_quick_fx_apply, &QToolButton::clicked, this, [this]() { applyQuickFormula(); });
+    qh2->addWidget(d_btn_quick_fx_apply);
+
+    d_btn_quick_fx_cancel = makeFxBtn(QStringLiteral("WorksheetQuickFxCancelBtn"), false);
+    connect(d_btn_quick_fx_cancel, &QToolButton::clicked, this, [this]() { cancelQuickFormula(); });
+    qh2->addWidget(d_btn_quick_fx_cancel);
 
     qv->addLayout(qh2);
 
@@ -2855,35 +3083,63 @@ void TableView::syncQuickBarState()
     if (!activeCol && !cols.isEmpty())
         activeCol = cols.first();
 
-    if (d_edit_quick_fx && !d_edit_quick_fx->hasFocus()) {
-        QSignalBlocker sb(d_edit_quick_fx);
-        QString fxStr;
-        if (activeCol) {
-            const QList<Interval<int>> fIntervals = activeCol->formulaIntervals();
-            for (const Interval<int> &iv : fIntervals) {
-                const QString f = activeCol->formula(iv.start()).trimmed();
-                if (!f.isEmpty()) {
-                    fxStr = f;
-                    break;
+    if (d_edit_quick_fx) {
+        d_edit_quick_fx->setEnabled(activeCol != nullptr);
+        if (!d_edit_quick_fx->hasFocus() && !d_quick_fx_dirty) {
+            QSignalBlocker sb(d_edit_quick_fx);
+            QString fxStr;
+            if (activeCol) {
+                const QList<Interval<int>> fIntervals = activeCol->formulaIntervals();
+                for (const Interval<int> &iv : fIntervals) {
+                    const QString f = activeCol->formula(iv.start()).trimmed();
+                    if (!f.isEmpty()) {
+                        fxStr = f;
+                        break;
+                    }
+                }
+                if (fxStr.isEmpty())
+                    fxStr = activeCol->formula(0).trimmed();
+            }
+            d_edit_quick_fx->setText(fxStr);
+            const QString colErr = activeCol ? activeCol->formulaError().trimmed() : QString();
+            const bool hasErr = !colErr.isEmpty();
+            if (d_edit_quick_fx->property("wsFormulaError").toBool() != hasErr) {
+                d_edit_quick_fx->setProperty("wsFormulaError", hasErr);
+                if (QStyle *st = d_edit_quick_fx->style()) {
+                    st->unpolish(d_edit_quick_fx);
+                    st->polish(d_edit_quick_fx);
                 }
             }
-            if (fxStr.isEmpty())
-                fxStr = activeCol->formula(0).trimmed();
+            d_edit_quick_fx->setToolTip(
+                    hasErr ? colErr
+                           : tr("Enter formula for selected column(s) and press Enter to recalculate"));
         }
-        d_edit_quick_fx->setText(fxStr);
-        d_edit_quick_fx->setEnabled(activeCol != nullptr);
-        const QString colErr = activeCol ? activeCol->formulaError().trimmed() : QString();
-        const bool hasErr = !colErr.isEmpty();
-        if (d_edit_quick_fx->property("wsFormulaError").toBool() != hasErr) {
-            d_edit_quick_fx->setProperty("wsFormulaError", hasErr);
-            if (QStyle *st = d_edit_quick_fx->style()) {
-                st->unpolish(d_edit_quick_fx);
-                st->polish(d_edit_quick_fx);
-            }
+    }
+    const bool hasActiveCol = (activeCol != nullptr);
+    if (d_btn_quick_fx_col)
+        d_btn_quick_fx_col->setEnabled(hasActiveCol);
+    if (d_btn_quick_fx_func)
+        d_btn_quick_fx_func->setEnabled(hasActiveCol);
+    if (d_btn_quick_fx_apply)
+        d_btn_quick_fx_apply->setEnabled(hasActiveCol);
+    if (d_btn_quick_fx_cancel)
+        d_btn_quick_fx_cancel->setEnabled(hasActiveCol);
+
+    if (d_btn_quick_add_graph) {
+        ensureSubWindowActivationHook();
+        const QList<MultiLayer *> graphs = open2DGraphs(findOwningAppWindow(this));
+        if (!graphs.isEmpty()) {
+            const QString gName = graphs.first()->name();
+            QString shortName = gName;
+            if (shortName.size() > 14)
+                shortName = shortName.left(13) + QChar(0x2026);
+            d_btn_quick_add_graph->setText(tr("Add to \"%1\"").arg(shortName));
+            d_btn_quick_add_graph->setToolTip(
+                    tr("Add selected Y column(s) to graph \"%1\"").arg(gName));
+        } else {
+            d_btn_quick_add_graph->setText(tr("Add to Graph"));
+            d_btn_quick_add_graph->setToolTip(tr("Add selected Y column(s) to a new graph"));
         }
-        d_edit_quick_fx->setToolTip(
-                hasErr ? colErr
-                       : tr("Enter formula for selected column(s) and press Enter to recalculate"));
     }
 
     auto columnRoleCode = [](Column *c) -> int {
@@ -3024,6 +3280,7 @@ void TableView::applyQuickFormula()
     if (fx.startsWith(QLatin1Char('=')))
         fx = fx.mid(1).trimmed();
 
+    d_quick_fx_dirty = false;
     {
         QSignalBlocker sb(d_edit_quick_fx);
         d_edit_quick_fx->setText(fx);
@@ -3097,6 +3354,284 @@ void TableView::applyQuickFormula()
     }
     if (errorLines.isEmpty() && d_view_widget)
         d_view_widget->setFocus();
+}
+
+void TableView::cancelQuickFormula()
+{
+    d_quick_fx_dirty = false;
+    if (d_edit_quick_fx) {
+        Column *activeCol = nullptr;
+        if (d_table && d_view_widget && d_view_widget->selectionModel()) {
+            const int curIdx = d_view_widget->selectionModel()->currentIndex().column();
+            if (curIdx >= 0 && curIdx < d_table->columnCount())
+                activeCol = d_table->column(curIdx);
+        }
+        if (!activeCol && d_table && d_table->columnCount() > 0)
+            activeCol = d_table->column(0);
+        QString fxStr;
+        if (activeCol) {
+            const QList<Interval<int>> fIntervals = activeCol->formulaIntervals();
+            for (const Interval<int> &iv : fIntervals) {
+                const QString f = activeCol->formula(iv.start()).trimmed();
+                if (!f.isEmpty()) {
+                    fxStr = f;
+                    break;
+                }
+            }
+            if (fxStr.isEmpty())
+                fxStr = activeCol->formula(0).trimmed();
+        }
+        {
+            QSignalBlocker sb(d_edit_quick_fx);
+            d_edit_quick_fx->setText(fxStr);
+        }
+        if (d_edit_quick_fx->property("wsFormulaError").toBool()) {
+            d_edit_quick_fx->setProperty("wsFormulaError", false);
+            if (QStyle *st = d_edit_quick_fx->style()) {
+                st->unpolish(d_edit_quick_fx);
+                st->polish(d_edit_quick_fx);
+            }
+        }
+    }
+    if (d_view_widget)
+        d_view_widget->setFocus();
+    syncQuickBarState();
+}
+
+void TableView::insertQuickFxSnippet(const QString &snippet, int selectStartInSnippet,
+                                     int selectLen)
+{
+    if (!d_edit_quick_fx)
+        return;
+    const int selStart = d_edit_quick_fx->selectionStart();
+    const int insPos = (selStart >= 0) ? selStart : d_edit_quick_fx->cursorPosition();
+    d_edit_quick_fx->insert(snippet);
+    d_quick_fx_dirty = true;
+    if (selectStartInSnippet >= 0 && selectLen > 0)
+        d_edit_quick_fx->setSelection(insPos + selectStartInSnippet, selectLen);
+    d_edit_quick_fx->setFocus();
+}
+
+void TableView::updateCornerLabelsMinWidth()
+{
+    if (!d_view_widget || !d_view_widget->verticalHeader())
+        return;
+    QHeaderView *vh = d_view_widget->verticalHeader();
+    if (d_horizontal_header && d_horizontal_header->areCommentsShown()) {
+        QFont f = d_horizontal_header->font();
+        const QFontMetrics fm(f);
+        QFont bf = f;
+        bf.setWeight(QFont::DemiBold);
+        const QFontMetrics bfm(bf);
+        int w = qMax(fm.horizontalAdvance(TableCommentsHeaderView::tr("Long Name")),
+                     fm.horizontalAdvance(TableCommentsHeaderView::tr("Units")));
+        w = qMax(w, fm.horizontalAdvance(TableCommentsHeaderView::tr("Comments")));
+        w = qMax(w, bfm.horizontalAdvance(QStringLiteral("F(x)=")));
+        vh->setMinimumWidth(qMax(68, w + 14));
+    } else {
+        vh->setMinimumWidth(0);
+    }
+}
+
+void TableView::ensureSubWindowActivationHook()
+{
+    if (d_mdi_hooked)
+        return;
+    ApplicationWindow *app = findOwningAppWindow(this);
+    if (!app)
+        return;
+    d_mdi_hooked = true;
+    connect(&app->d_workspace, &QMdiArea::subWindowActivated, this,
+            [this](QMdiSubWindow *) { scheduleQuickBarSync(); });
+}
+
+QList<MultiLayer *> TableView::open2DGraphs(ApplicationWindow *app)
+{
+    QList<MultiLayer *> result;
+    if (!app)
+        return result;
+    if (QMdiSubWindow *act = app->d_workspace.activeSubWindow()) {
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(act)) {
+            if (ml->activeGraph() || ml->layer(1))
+                result.append(ml);
+        }
+    }
+    const QList<QMdiSubWindow *> hist =
+            app->d_workspace.subWindowList(QMdiArea::ActivationHistoryOrder);
+    for (int i = hist.size() - 1; i >= 0; --i) {
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(hist.at(i))) {
+            if ((ml->activeGraph() || ml->layer(1)) && !result.contains(ml))
+                result.append(ml);
+        }
+    }
+    const QList<MyWidget *> wins = app->windowsList();
+    for (int i = wins.size() - 1; i >= 0; --i) {
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(wins.at(i))) {
+            if ((ml->activeGraph() || ml->layer(1)) && !result.contains(ml))
+                result.append(ml);
+        }
+    }
+    return result;
+}
+
+void TableView::addTableToGraphTarget(ApplicationWindow *app, ::Table *legacyTbl, TableView *view,
+                                      MultiLayer *targetMl, bool rightY)
+{
+    if (!app || !legacyTbl || legacyTbl->numCols() <= 0)
+        return;
+
+    if (!targetMl) {
+        for (QWidget *p = legacyTbl; p != nullptr; p = p->parentWidget()) {
+            if (QMdiSubWindow *sub = qobject_cast<QMdiSubWindow *>(p)) {
+                if (QMdiArea *mdi = sub->mdiArea())
+                    mdi->setActiveSubWindow(sub);
+                break;
+            }
+        }
+        const int plotStyle = (app->defaultCurveStyle >= 0) ? app->defaultCurveStyle : Graph::LineSymbols;
+        app->selectPlotType(plotStyle);
+        return;
+    }
+
+    const QList<MultiLayer *> graphs = open2DGraphs(app);
+    if (!rightY && !graphs.isEmpty() && targetMl == graphs.first()
+        && legacyTbl->selectedRowCount(false) >= 2) {
+        app->addTableSelectionToActiveOrRecentGraph(legacyTbl);
+        return;
+    }
+
+    future::Table *ft = legacyTbl->d_future_table;
+    if (!ft)
+        return;
+
+    QList<int> cols = view ? view->selectedColumnIndices(false) : QList<int>();
+    bool hasDrawable = false;
+    for (int c : cols) {
+        if (Column *col = ft->column(c)) {
+            const auto pd = col->plotDesignation();
+            if (pd != SciDAVis::X) {
+                hasDrawable = true;
+                break;
+            }
+        }
+    }
+    if (!hasDrawable) {
+        QList<int> yCols;
+        for (int c = 0; c < ft->columnCount(); ++c) {
+            if (Column *col = ft->column(c)) {
+                const auto pd = col->plotDesignation();
+                if (pd == SciDAVis::Y || pd == SciDAVis::yErr || pd == SciDAVis::xErr)
+                    yCols.append(c);
+            }
+        }
+        if (!yCols.isEmpty())
+            cols = yCols;
+    }
+    const int curIdx = ft->currentColumn() ? ft->columnIndex(ft->currentColumn()) : -1;
+    if (cols.isEmpty() && curIdx >= 0)
+        cols.append(curIdx);
+
+    const QByteArray payload = buildColumnMimePayload(ft, cols, curIdx);
+    if (payload.isEmpty())
+        return;
+
+    QMimeData mimeData;
+    mimeData.setData(QString::fromUtf8(MultiLayer::kColumnMimeType), payload);
+    Graph *targetGraph = targetMl->activeGraph() ? targetMl->activeGraph() : targetMl->layer(1);
+    app->handleColumnMimeDrop(&mimeData, targetMl, targetGraph,
+                              rightY ? QwtPlot::yRight : QwtPlot::yLeft, false);
+}
+
+void TableView::populateAddToGraphMenu(QMenu *menu, ::Table *legacyTbl, TableView *view,
+                                       bool includeDirectActions)
+{
+    if (!menu)
+        return;
+    if (!includeDirectActions)
+        menu->clear();
+
+    ApplicationWindow *app = findOwningAppWindow(view ? static_cast<QWidget *>(view) : legacyTbl);
+    const QList<MultiLayer *> graphs = open2DGraphs(app);
+    const bool hasCols = (legacyTbl && legacyTbl->numCols() > 0);
+    QPointer<::Table> tblPtr(legacyTbl);
+    QPointer<TableView> viewPtr(view);
+    QPointer<ApplicationWindow> appPtr(app);
+
+    if (includeDirectActions) {
+        if (!graphs.isEmpty()) {
+            QPointer<MultiLayer> recentMl(graphs.first());
+            QAction *actLeft = menu->addAction(tr("Add to \"%1\"").arg(recentMl->name()));
+            actLeft->setEnabled(hasCols);
+            connect(actLeft, &QAction::triggered, menu, [appPtr, tblPtr, viewPtr, recentMl]() {
+                if (appPtr && tblPtr && recentMl)
+                    addTableToGraphTarget(appPtr, tblPtr, viewPtr, recentMl, false);
+            });
+            QAction *actRight =
+                    menu->addAction(tr("Add to \"%1\" (Right Y)").arg(recentMl->name()));
+            actRight->setEnabled(hasCols);
+            connect(actRight, &QAction::triggered, menu, [appPtr, tblPtr, viewPtr, recentMl]() {
+                if (appPtr && tblPtr && recentMl)
+                    addTableToGraphTarget(appPtr, tblPtr, viewPtr, recentMl, true);
+            });
+        } else {
+            QAction *actNew = menu->addAction(tr("Add to New Graph"));
+            actNew->setEnabled(hasCols);
+            connect(actNew, &QAction::triggered, menu, [appPtr, tblPtr, viewPtr]() {
+                if (appPtr && tblPtr)
+                    addTableToGraphTarget(appPtr, tblPtr, viewPtr, nullptr, false);
+            });
+        }
+
+        if (graphs.size() > 1) {
+            QMenu *sub = menu->addMenu(tr("Add to Specific Graph"));
+            sub->setEnabled(hasCols);
+            for (MultiLayer *ml : graphs) {
+                QPointer<MultiLayer> mlPtr(ml);
+                QMenu *gSub = sub->addMenu(ml->name());
+                QAction *actL = gSub->addAction(tr("Left Y"));
+                connect(actL, &QAction::triggered, sub, [appPtr, tblPtr, viewPtr, mlPtr]() {
+                    if (appPtr && tblPtr && mlPtr)
+                        addTableToGraphTarget(appPtr, tblPtr, viewPtr, mlPtr, false);
+                });
+                QAction *actR = gSub->addAction(tr("Right Y"));
+                connect(actR, &QAction::triggered, sub, [appPtr, tblPtr, viewPtr, mlPtr]() {
+                    if (appPtr && tblPtr && mlPtr)
+                        addTableToGraphTarget(appPtr, tblPtr, viewPtr, mlPtr, true);
+                });
+            }
+            sub->addSeparator();
+            QAction *actNew = sub->addAction(tr("New Graph"));
+            connect(actNew, &QAction::triggered, sub, [appPtr, tblPtr, viewPtr]() {
+                if (appPtr && tblPtr)
+                    addTableToGraphTarget(appPtr, tblPtr, viewPtr, nullptr, false);
+            });
+        }
+        return;
+    }
+
+    for (MultiLayer *ml : graphs) {
+        QPointer<MultiLayer> mlPtr(ml);
+        QMenu *gSub = menu->addMenu(ml->name());
+        gSub->setEnabled(hasCols);
+        QAction *actL = gSub->addAction(tr("Left Y"));
+        connect(actL, &QAction::triggered, menu, [appPtr, tblPtr, viewPtr, mlPtr]() {
+            if (appPtr && tblPtr && mlPtr)
+                addTableToGraphTarget(appPtr, tblPtr, viewPtr, mlPtr, false);
+        });
+        QAction *actR = gSub->addAction(tr("Right Y"));
+        connect(actR, &QAction::triggered, menu, [appPtr, tblPtr, viewPtr, mlPtr]() {
+            if (appPtr && tblPtr && mlPtr)
+                addTableToGraphTarget(appPtr, tblPtr, viewPtr, mlPtr, true);
+        });
+    }
+    if (!graphs.isEmpty())
+        menu->addSeparator();
+    QAction *actNew = menu->addAction(tr("New Graph"));
+    actNew->setEnabled(hasCols);
+    connect(actNew, &QAction::triggered, menu, [appPtr, tblPtr, viewPtr]() {
+        if (appPtr && tblPtr)
+            addTableToGraphTarget(appPtr, tblPtr, viewPtr, nullptr, false);
+    });
 }
 
 void TableView::triggerQuickPlot(int curveStyle)

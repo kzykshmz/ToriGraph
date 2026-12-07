@@ -1686,17 +1686,8 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
     }
 
     // Plot designations as for CSV files: a text first column followed by numbers keeps no
-    // designation and the next column becomes X.
-    const int n = cols.size();
-    if (n >= 3 && !colIsNumeric[0] && colIsNumeric[1] && colIsNumeric[2]) {
-        cols[0]->setPlotDesignation(SciDAVis::noDesignation);
-        cols[1]->setPlotDesignation(SciDAVis::X);
-        for (int c = 2; c < n; ++c)
-            cols[c]->setPlotDesignation(SciDAVis::Y);
-    } else {
-        for (int c = 0; c < n; ++c)
-            cols[c]->setPlotDesignation(c == 0 ? SciDAVis::X : SciDAVis::Y);
-    }
+    // designation and the next column becomes X, with conservative X1/Y1/X2/Y2 and yErr detection.
+    Table::assignImportedPlotDesignations(cols, colIsNumeric);
 
     if (outLayout)
         *outLayout = layout;

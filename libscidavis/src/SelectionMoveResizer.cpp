@@ -198,10 +198,10 @@ void SelectionMoveResizer::detachAndDelete()
     d_line_markers.clear();
     d_image_markers.clear();
     d_widgets.clear();
-    hide();
-    setParent(nullptr);
     if (hadFocus && focusRestoreTarget)
         focusRestoreTarget->setFocus();
+    hide();
+    setParent(nullptr);
     deleteLater();
 }
 

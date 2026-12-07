@@ -1390,6 +1390,7 @@ private:
     mutable QMap<int, QString> d_last_auto_curve_labels;
     GraphSelection d_selection;
     QWidget *d_selection_overlay = nullptr;
+    bool d_in_set_selection = false;
     bool d_legend_visible = true;
     QVector<AxisViewportState> d_zoom_history;
     int d_zoom_history_pos = 0;

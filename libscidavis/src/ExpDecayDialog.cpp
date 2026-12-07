@@ -32,6 +32,7 @@
 #include "ApplicationWindow.h"
 #include "Fit.h"
 #include "ExponentialFit.h"
+#include "Legend.h"
 
 #include <QMessageBox>
 #include <QLayout>
@@ -46,7 +47,7 @@ ExpDecayDialog::ExpDecayDialog(int type, QWidget *parent, Qt::WindowFlags fl) : 
 {
     slopes = type;
 
-    setWindowTitle(tr("Verify initial guesses"));
+    setWindowTitle(tr("Exponential Fit"));
 
     QGroupBox *gb1 = new QGroupBox();
     QGridLayout *gl1 = new QGridLayout();
@@ -234,6 +235,42 @@ void ExpDecayDialog::fit()
         fitter->generateFunction(app->generateUniformFitPoints, app->fitPoints);
         fitter->fit();
 
+        if (app->pasteFitResultsToPlot && graph && !fitter->results().empty()
+            && fitter->chiSquare() >= 0.0) {
+            QPoint prevOrigin;
+            bool hadPrev = false;
+            if (d_has_result_box && d_result_box_graph == graph && d_result_box_key >= 0) {
+                for (int key : graph->textMarkerKeys()) {
+                    if (key == d_result_box_key) {
+                        if (Legend *mrk = graph->textMarker(key))
+                            prevOrigin = mrk->origin();
+                        else
+                            prevOrigin = d_result_box_origin;
+                        hadPrev = true;
+                        graph->setSelectedMarker(key, false);
+                        graph->removeMarker();
+                        break;
+                    }
+                }
+            }
+            d_has_result_box = false;
+            d_result_box_key = -1;
+            fitter->insertFitSummaryBoxOnGraph();
+            const QVector<int> keysAfter = graph->textMarkerKeys();
+            if (!keysAfter.isEmpty()) {
+                d_result_box_key = keysAfter.last();
+                d_result_box_graph = graph;
+                d_has_result_box = true;
+                if (Legend *mrk = graph->textMarker(d_result_box_key)) {
+                    if (hadPrev) {
+                        mrk->setOrigin(prevOrigin);
+                        graph->replot();
+                    }
+                    d_result_box_origin = mrk->origin();
+                }
+            }
+        }
+
         auto &results = fitter->results();
         boxFirst->setText(QString::number(results[1], 'g', precision));
         if (slopes < 2) {
@@ -253,11 +290,8 @@ void ExpDecayDialog::fit()
 void ExpDecayDialog::closeEvent(QCloseEvent *e)
 {
     if (fitter) {
-        ApplicationWindow *app = (ApplicationWindow *)this->parent();
-        if (app && app->pasteFitResultsToPlot)
-            fitter->showLegend();
-
         delete fitter;
+        fitter = nullptr;
     }
 
     e->accept();

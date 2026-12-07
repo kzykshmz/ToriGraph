@@ -106,6 +106,8 @@ public:
     //! Return whether comments are show currently
     bool areCommentsShown() const;
     int topHeaderHeight() const;
+    int subRowLineHeight() const { return d_slave ? d_slave->subRowLineHeight() : 22; }
+    int subRowCount() const { return d_slave ? d_slave->subRowCount() : 4; }
     bool handleSubHeaderDoubleClick(const QPoint &pos);
     void beginInlineSubHeaderEdit(int logicalCol, int subRow);
     void commitInlineSubHeaderEdit();
@@ -147,7 +149,7 @@ protected:
     QString d_inline_initial_text;
     bool d_inline_had_multiline_comment = false;
     bool d_committing_inline = false;
-    int d_last_subrow_count = 3;
+    int d_last_subrow_count = 4;
     bool d_refresh_pending = false;
     bool d_subrow_check_pending = false;
     QPointer<QAbstractItemModel> d_observed_model;

@@ -3108,8 +3108,14 @@ bool Table::pasteText(const QString &rawText, bool transposed)
 
     int dataStartRow = 0;
     if (startRow == 0 && !formulaModeActive() && !transposed && pastedRows >= 2) {
-        bool row0HasNonNumericHeaderOnNumCol = false;
-        bool row0HasNumericOnNumCol = false;
+        bool anyNumericTargetCol = false;
+        for (int c = 0; c < pastedCols; ++c) {
+            Column *colPtr = column(startCol + c);
+            if (colPtr && colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
+                anyNumericTargetCol = true;
+                break;
+            }
+        }
         auto rowNumericStatsOnNumCols = [&](int rIdx, bool &anyNum, bool &anyNonNumText) {
             anyNum = false;
             anyNonNumText = false;
@@ -3117,7 +3123,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 return;
             for (int c = 0; c < pastedCols; ++c) {
                 Column *colPtr = column(startCol + c);
-                if (!colPtr || colPtr->columnMode() != SciDAVis::ColumnMode::Numeric)
+                if (!colPtr)
+                    continue;
+                if (anyNumericTargetCol && colPtr->columnMode() != SciDAVis::ColumnMode::Numeric)
                     continue;
                 const QString token = (c < grid[rIdx].size()) ? grid[rIdx][c].trimmed() : QString();
                 if (token.isEmpty() || isMissingToken(token))
@@ -3136,6 +3144,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             return s.simplified();
         };
 
+        bool row0HasNumericOnNumCol = false;
+        bool row0HasNonNumericHeaderOnNumCol = false;
         rowNumericStatsOnNumCols(0, row0HasNumericOnNumCol, row0HasNonNumericHeaderOnNumCol);
         auto allRowsPureNumericFrom = [&](int fromRow) -> bool {
             if (fromRow >= pastedRows)
@@ -3159,11 +3169,60 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         const bool allowMixedHeaderRow0 = row0HasNonNumericHeaderOnNumCol && row0HasNumericOnNumCol
                 && row0AllColsNonBlank
                 && (allRowsPureNumericFrom(1)
-                    || (pastedRows >= 3 && allRowsPureNumericFrom(2)));
+                    || (pastedRows >= 3 && allRowsPureNumericFrom(2))
+                    || (pastedRows >= 4 && allRowsPureNumericFrom(3)));
         if (row0HasNonNumericHeaderOnNumCol && (!row0HasNumericOnNumCol || allowMixedHeaderRow0)) {
             bool row1AnyNum = false;
             bool row1AnyNonNum = false;
             rowNumericStatsOnNumCols(1, row1AnyNum, row1AnyNonNum);
+            auto rowHasUnitSyntax = [](const QString &raw) -> bool {
+                const QString s = raw.trimmed();
+                if (s.isEmpty() || s.size() > 24)
+                    return false;
+                if (s == QLatin1String("-") || s == QStringLiteral("\u2014")
+                    || s == QStringLiteral("\u2013"))
+                    return true;
+                if ((s.startsWith(QLatin1Char('(')) && s.endsWith(QLatin1Char(')')))
+                    || (s.startsWith(QLatin1Char('[')) && s.endsWith(QLatin1Char(']')))) {
+                    return true;
+                }
+                for (const QChar ch : s) {
+                    const ushort u = ch.unicode();
+                    if (u == '/' || u == '^' || u == '%' || u == '*' || u == '-'
+                        || u == 0x2030 || u == 0x00B0 || u == 0x2103 || u == 0x2109
+                        || u == 0x03A9 || u == 0x03BC || u == 0x00B5 || u == 0x00C5
+                        || u == 0x00B7 || u == 0x22C5 || u == 0x00B2 || u == 0x00B3
+                        || u == 0x207B) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+            struct RowUnitScan
+            {
+                int recognized = 0;
+                int fallback = 0;
+                int nonEmpty = 0;
+                bool inlineHdrUnit = false;
+            };
+            auto scanRowUnits = [&](int rIdx) -> RowUnitScan {
+                RowUnitScan res;
+                for (int c = 0; c < pastedCols && c < grid[rIdx].size(); ++c) {
+                    const QString t = grid[rIdx][c].trimmed();
+                    if (t.isEmpty())
+                        continue;
+                    ++res.nonEmpty;
+                    QString sn, ln, un;
+                    AsciiTableImportFilter::splitHeaderNameAndUnits(t, sn, ln, un);
+                    if (!ln.isEmpty() && !un.isEmpty() && ln != t)
+                        res.inlineHdrUnit = true;
+                    if (AsciiTableImportFilter::looksLikeUnitCell(t))
+                        ++res.recognized;
+                    else if (rowHasUnitSyntax(t))
+                        ++res.fallback;
+                }
+                return res;
+            };
             int headerRows = 0;
             if (row1AnyNum) {
                 headerRows = 1;
@@ -3180,17 +3239,133 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 bool row2AnyNum = false;
                 bool row2AnyNonNum = false;
                 rowNumericStatsOnNumCols(2, row2AnyNum, row2AnyNonNum);
-                if (row1HasUnitToken && row2AnyNum)
+
+                // Check 3-row Origin-style header (Long Name + Units + Comments) when row 2 is
+                // also non-numeric text and row 3+ contains sufficient numeric data.
+                if (pastedRows >= 4 && !row2AnyNum && row2AnyNonNum) {
+                    int numFrom3 = 0;
+                    int txtFrom3 = 0;
+                    for (int r = 3; r < pastedRows; ++r) {
+                        for (int c = 0; c < pastedCols; ++c) {
+                            Column *colPtr = column(startCol + c);
+                            if (!colPtr)
+                                continue;
+                            if (anyNumericTargetCol
+                                && colPtr->columnMode() != SciDAVis::ColumnMode::Numeric)
+                                continue;
+                            const QString tk =
+                                    (c < grid[r].size()) ? grid[r][c].trimmed() : QString();
+                            if (tk.isEmpty() || isMissingToken(tk))
+                                continue;
+                            double dv = 0.0;
+                            if (tryParseDouble(tk, dv) && !std::isnan(dv))
+                                ++numFrom3;
+                            else
+                                ++txtFrom3;
+                        }
+                    }
+                    bool row3AnyNum = false;
+                    bool row3AnyNonNum = false;
+                    rowNumericStatsOnNumCols(3, row3AnyNum, row3AnyNonNum);
+                    const bool enoughDataFrom3 = (numFrom3 > 0)
+                            && (pastedRows == 4 ? (row3AnyNum && !row3AnyNonNum)
+                                                : (qint64(numFrom3) >= 9 * qint64(txtFrom3)));
+                    if (enoughDataFrom3) {
+                        const RowUnitScan u1 = scanRowUnits(1);
+                        const RowUnitScan u2 = scanRowUnits(2);
+                        const bool row1UnitLike = !u1.inlineHdrUnit
+                                && (u1.recognized > 0 || u1.fallback > 0 || u1.nonEmpty == 0);
+                        const bool row2StrictUnits =
+                                (u2.nonEmpty > 0 && u2.recognized == u2.nonEmpty);
+                        if (row1UnitLike && (u1.recognized >= u2.recognized || !row2StrictUnits))
+                            headerRows = 3;
+                    }
+                }
+                if (headerRows == 0 && row1HasUnitToken && row2AnyNum)
                     headerRows = 2;
             }
 
-            if (headerRows == 1 || headerRows == 2) {
+            if (headerRows >= 1 && headerRows <= 3) {
+                auto isPureDigitsStr = [](const QString &s) -> bool {
+                    if (s.isEmpty())
+                        return false;
+                    for (QChar ch : s) {
+                        if (!ch.isDigit())
+                            return false;
+                    }
+                    return true;
+                };
+                auto isValidAutoShortName = [&isPureDigitsStr](const QString &s) -> bool {
+                    if (s.isEmpty() || isPureDigitsStr(s))
+                        return false;
+                    bool hasAlnum = false;
+                    for (QChar ch : s) {
+                        if (ch.isSpace())
+                            return false;
+                        const ushort u = ch.unicode();
+                        if (u == ',' || u == ';' || u == '(' || u == ')' || u == '[' || u == ']'
+                            || u == '/' || u == '\\' || u == ':' || u == '"' || u == '\'') {
+                            return false;
+                        }
+                        if (ch.isLetterOrNumber())
+                            hasAlnum = true;
+                    }
+                    return hasAlnum;
+                };
+                auto isColumnReferenced = [this](int colIdx) -> bool {
+                    Column *cp = column(colIdx);
+                    if (!cp)
+                        return true;
+                    const QString cName = cp->name();
+                    const QString fullCol = name() + QLatin1Char('_') + cName;
+                    ApplicationWindow *aw = owningApplicationWindowForTable(this);
+                    QList<Table *> allTables;
+                    if (aw) {
+                        for (MyWidget *mw : aw->windowsList()) {
+                            if (Table *t = qobject_cast<Table *>(mw))
+                                allTables.append(t);
+                            else if (MultiLayer *ml = qobject_cast<MultiLayer *>(mw)) {
+                                for (QWidget *gw : ml->graphPtrs()) {
+                                    Graph *g = qobject_cast<Graph *>(gw);
+                                    if (!g)
+                                        continue;
+                                    for (int ci = 0; ci < g->curves(); ++ci) {
+                                        if (auto *dc = dynamic_cast<DataCurve *>(g->curve(ci))) {
+                                            if (dc->table() == this
+                                                && (dc->xColumnName() == fullCol
+                                                    || dc->yColumnName() == fullCol)) {
+                                                return true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        allTables.append(this);
+                    }
+                    for (Table *t : allTables) {
+                        for (int i = 0; i < t->numCols(); ++i) {
+                            Column *oc = t->column(i);
+                            if (!oc)
+                                continue;
+                            for (const Interval<int> &iv : oc->formulaIntervals()) {
+                                const QString fx = oc->formula(iv.start());
+                                if (fx.contains(QLatin1Char('"') + cName + QLatin1Char('"')))
+                                    return true;
+                            }
+                        }
+                    }
+                    return false;
+                };
+
                 for (int c = 0; c < pastedCols; ++c) {
                     Column *colPtr = column(startCol + c);
                     if (!colPtr)
                         continue;
                     const QString h0 =
                             (c < grid[0].size()) ? normalizeHeaderCell(grid[0][c]) : QString();
+                    QString shortCandidate;
                     if (headerRows == 1) {
                         if (!h0.isEmpty()) {
                             QString shortName, parsedLongName, parsedUnit;
@@ -3199,6 +3374,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             colPtr->setLongName(parsedLongName.isEmpty() ? h0 : parsedLongName);
                             if (!parsedUnit.isEmpty())
                                 colPtr->setUnits(parsedUnit);
+                            shortCandidate = shortName;
                         }
                     } else {
                         const QString h1 =
@@ -3210,11 +3386,39 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             colPtr->setLongName((!unit1.isEmpty() && unit0.isEmpty())
                                                         ? h0
                                                         : (long0.isEmpty() ? h0 : long0));
+                            shortCandidate = short0;
                         }
                         if (!unit1.isEmpty())
                             colPtr->setUnits(unit1);
                         else if (!unit0.isEmpty())
                             colPtr->setUnits(unit0);
+                        if (headerRows == 3) {
+                            const QString h2 = (c < grid[2].size())
+                                    ? normalizeHeaderCell(grid[2][c])
+                                    : QString();
+                            if (!h2.isEmpty())
+                                colPtr->setComment(h2);
+                        }
+                    }
+                    if (isPureDigitsStr(colPtr->name()) && isValidAutoShortName(shortCandidate)
+                        && !isColumnReferenced(startCol + c)) {
+                        QString uniqueShort = shortCandidate;
+                        auto nameUsedElsewhere = [&](const QString &cand) -> bool {
+                            for (int ci = 0; ci < numCols(); ++ci) {
+                                if (ci == startCol + c)
+                                    continue;
+                                if (Column *oc = column(ci)) {
+                                    if (oc->name() == cand)
+                                        return true;
+                                }
+                            }
+                            return false;
+                        };
+                        int suffix = 2;
+                        while (nameUsedElsewhere(uniqueShort))
+                            uniqueShort = QStringLiteral("%1_%2").arg(shortCandidate).arg(suffix++);
+                        if (uniqueShort != colPtr->name())
+                            colPtr->setName(uniqueShort);
                     }
                     autoExpandColumnWidthForHeader(startCol + c, false);
                 }
@@ -3276,34 +3480,49 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         }
 
         QVector<bool> invalid(dataRowCount, false);
-        if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
-            QVector<qreal> values(dataRowCount, 0.0);
-            int textCells = 0;
+        auto parsePasteColumnStats = [&](QVector<qreal> &values, int &numCells, int &textCells) {
+            values.fill(0.0, dataRowCount);
+            invalid.fill(false);
+            numCells = 0;
+            textCells = 0;
             for (int r = 0; r < dataRowCount; ++r) {
                 const QString &cellStr = cells.at(r);
                 double val = 0.0;
                 if (isMissingToken(cellStr)) {
                     invalid[r] = true;
-                } else if (tryParseDouble(cellStr, val) && !std::isnan(val)) {
+                } else if (tryParseDouble(cellStr, val) && !std::isnan(val) && std::isfinite(val)) {
                     values[r] = val;
+                    ++numCells;
                 } else {
                     invalid[r] = true;
                     ++textCells;
                 }
             }
+        };
+
+        if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            QVector<qreal> values;
+            int numCells = 0;
+            int textCells = 0;
+            parsePasteColumnStats(values, numCells, textCells);
             if (textCells > 0) {
-                // A column that holds no numbers outside the pasted range becomes a text
-                // column (sample names, dates as text, ...). A column with other numbers keeps
-                // its type; the text cells are left empty and counted below.
-                bool otherNumbers = false;
-                for (int r = 0; r < colPtr->rowCount() && !otherNumbers; ++r) {
-                    if ((r < startRow || r >= startRow + dataRowCount) && !colPtr->isInvalid(r))
-                        otherNumbers = true;
-                }
-                if (!otherNumbers && colPtr->formulaIntervals().isEmpty()) {
-                    colPtr->setColumnMode(SciDAVis::ColumnMode::Text);
-                } else {
+                // Keep Numeric if >= 90% of non-missing pasted cells are finite numbers (stray
+                // text becomes invalid/NaN). Otherwise convert to Text if no other numbers exist.
+                const bool keepNumericByMajority =
+                        (numCells > 0) && (qint64(numCells) >= 9 * qint64(textCells));
+                if (keepNumericByMajority) {
                     droppedTextCells += textCells;
+                } else {
+                    bool otherNumbers = false;
+                    for (int r = 0; r < colPtr->rowCount() && !otherNumbers; ++r) {
+                        if ((r < startRow || r >= startRow + dataRowCount) && !colPtr->isInvalid(r))
+                            otherNumbers = true;
+                    }
+                    if (!otherNumbers && colPtr->formulaIntervals().isEmpty()) {
+                        colPtr->setColumnMode(SciDAVis::ColumnMode::Text);
+                    } else {
+                        droppedTextCells += textCells;
+                    }
                 }
             }
             if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
@@ -3311,6 +3530,46 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 markInvalidRuns(colPtr, startRow, invalid);
                 clearPastedRowFormulas(colPtr);
                 continue;
+            }
+            invalid.fill(false);
+        } else if (colPtr->columnMode() == SciDAVis::ColumnMode::Text
+                   && !colPtr->property("_tg_label_role").toBool()
+                   && colPtr->formulaIntervals().isEmpty()) {
+            // Auto-recover from Text -> Numeric when overwriting all existing cells (or when no
+            // non-numeric text exists outside the pasted range) and pasted data is >= 90% numeric.
+            QVector<qreal> values;
+            int numCells = 0;
+            int textCells = 0;
+            parsePasteColumnStats(values, numCells, textCells);
+            const bool numericMajority =
+                    (numCells > 0) && (qint64(numCells) >= 9 * qint64(textCells));
+            if (numericMajority) {
+                bool otherNonNumericText = false;
+                if (!(startRow == 0 && startRow + dataRowCount >= colPtr->rowCount())) {
+                    for (int r = 0; r < colPtr->rowCount(); ++r) {
+                        if (r >= startRow && r < startRow + dataRowCount)
+                            continue;
+                        if (colPtr->isInvalid(r))
+                            continue;
+                        const QString t = colPtr->textAt(r).trimmed();
+                        if (t.isEmpty() || isMissingToken(t))
+                            continue;
+                        double dv = 0.0;
+                        if (!tryParseDouble(t, dv) || std::isnan(dv)) {
+                            otherNonNumericText = true;
+                            break;
+                        }
+                    }
+                }
+                if (!otherNonNumericText) {
+                    colPtr->setColumnMode(SciDAVis::ColumnMode::Numeric);
+                    if (textCells > 0)
+                        droppedTextCells += textCells;
+                    colPtr->replaceValues(startRow, values);
+                    markInvalidRuns(colPtr, startRow, invalid);
+                    clearPastedRowFormulas(colPtr);
+                    continue;
+                }
             }
             invalid.fill(false);
         }
@@ -3387,6 +3646,14 @@ void Table::fillSelectionDown()
         if (formulaModeActive()) {
             col->setFormula(Interval<int>(fillFrom, lastRow), col->formula(srcRow));
             continue;
+        }
+        const QString srcFormula = col->formula(srcRow);
+        if (!srcFormula.isEmpty()) {
+            col->setFormula(Interval<int>(fillFrom, lastRow), srcFormula);
+            if (recalculateColumnInternal(c, false, true))
+                continue;
+        } else if (!col->formulaIntervals().isEmpty()) {
+            col->setFormula(Interval<int>(fillFrom, lastRow), QString());
         }
         const bool srcInvalid = col->isInvalid(srcRow);
         if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
@@ -4730,12 +4997,14 @@ void Table::showColumnPropertiesDialog(int col)
     QLineEdit *editUnits = new QLineEdit(grpMeta);
     editUnits->setPlaceholderText(tr("e.g. MPa, %, K, eV"));
 
+    static constexpr int kRoleLabelCode = 100;
     QComboBox *boxDesignation = new QComboBox(grpMeta);
     boxDesignation->addItem(tr("X (Abscissa)"), int(SciDAVis::X));
     boxDesignation->addItem(tr("Y (Ordinate)"), int(SciDAVis::Y));
     boxDesignation->addItem(tr("Z"), int(SciDAVis::Z));
     boxDesignation->addItem(tr("X Error"), int(SciDAVis::xErr));
     boxDesignation->addItem(tr("Y Error"), int(SciDAVis::yErr));
+    boxDesignation->addItem(tr("Label"), kRoleLabelCode);
     boxDesignation->addItem(tr("None (Disregard)"), int(SciDAVis::noDesignation));
 
     QHBoxLayout *typeRowLay = new QHBoxLayout();
@@ -4943,6 +5212,17 @@ void Table::showColumnPropertiesDialog(int col)
         loadingUi = false;
     };
 
+    auto columnRoleCode = [](const Column *cp) -> int {
+        if (!cp)
+            return int(SciDAVis::noDesignation);
+        if (cp->plotDesignation() == SciDAVis::noDesignation) {
+            const QVariant prop = cp->property("_tg_label_role");
+            if (prop.isValid() ? prop.toBool() : (cp->columnMode() == SciDAVis::ColumnMode::Text))
+                return kRoleLabelCode;
+        }
+        return int(cp->plotDesignation());
+    };
+
     auto loadColIntoUi = [&](int cIdx) {
         if (cIdx < 0 || cIdx >= numCols())
             return;
@@ -4955,7 +5235,7 @@ void Table::showColumnPropertiesDialog(int col)
         editShortName->setText(cp->name());
         editLongName->setText(cp->longName());
         editUnits->setText(cp->units());
-        const int pdIdx = boxDesignation->findData(int(cp->plotDesignation()));
+        const int pdIdx = boxDesignation->findData(columnRoleCode(cp));
         boxDesignation->setCurrentIndex(pdIdx >= 0 ? pdIdx : 0);
         const int dtIdx = boxDataType->findData(int(cp->columnMode()));
         boxDataType->setCurrentIndex(dtIdx >= 0 ? dtIdx : 0);
@@ -4994,10 +5274,14 @@ void Table::showColumnPropertiesDialog(int col)
         const QString newLong = editLongName->text().trimmed();
         const QString newUnits = editUnits->text().trimmed();
         const QString newComment = editComments->toPlainText();
-        const SciDAVis::PlotDesignation newPd =
-                static_cast<SciDAVis::PlotDesignation>(boxDesignation->currentData().toInt());
-        const SciDAVis::ColumnMode newMode =
-                static_cast<SciDAVis::ColumnMode>(boxDataType->currentData().toInt());
+        const int newRoleCode = boxDesignation->currentData().toInt();
+        const bool wantLabel = (newRoleCode == kRoleLabelCode);
+        const SciDAVis::PlotDesignation newPd = wantLabel
+                ? SciDAVis::noDesignation
+                : static_cast<SciDAVis::PlotDesignation>(newRoleCode);
+        const SciDAVis::ColumnMode newMode = wantLabel
+                ? SciDAVis::ColumnMode::Text
+                : static_cast<SciDAVis::ColumnMode>(boxDataType->currentData().toInt());
         const QString newFx = stripLeadingFormulaEquals(editFormula->toPlainText());
 
         QString curFx;
@@ -5016,7 +5300,8 @@ void Table::showColumnPropertiesDialog(int col)
         const bool longChanged = (newLong != cp->longName());
         const bool unitsChanged = (newUnits != cp->units());
         const bool commentChanged = (newComment != cp->comment());
-        const bool pdChanged = (newPd != cp->plotDesignation());
+        const bool roleChanged = (newRoleCode != columnRoleCode(cp));
+        const bool pdChanged = (newPd != cp->plotDesignation()) || roleChanged;
         const bool modeChanged = (newMode != cp->columnMode());
         const bool fxChanged = (newFx != curFx);
 
@@ -5034,7 +5319,9 @@ void Table::showColumnPropertiesDialog(int col)
             cp->setUnits(newUnits);
         if (commentChanged)
             cp->setComment(newComment);
-        if (pdChanged)
+        if (roleChanged)
+            cp->setProperty("_tg_label_role", wantLabel);
+        if (newPd != cp->plotDesignation())
             cp->setPlotDesignation(newPd);
         if (modeChanged)
             cp->setColumnMode(newMode);
@@ -5082,6 +5369,35 @@ void Table::showColumnPropertiesDialog(int col)
     rebuildCombos();
     loadColIntoUi(currentCol);
     editLongName->setFocus();
+
+    connect(boxDesignation,
+            static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dlg,
+            [&](int) {
+                if (loadingUi)
+                    return;
+                if (boxDesignation->currentData().toInt() == kRoleLabelCode) {
+                    const int txtIdx = boxDataType->findData(int(SciDAVis::ColumnMode::Text));
+                    if (txtIdx >= 0 && boxDataType->currentIndex() != txtIdx) {
+                        QSignalBlocker sb(boxDataType);
+                        boxDataType->setCurrentIndex(txtIdx);
+                    }
+                }
+            });
+    connect(boxDataType,
+            static_cast<void (QComboBox::*)(int)>(&QComboBox::currentIndexChanged), &dlg,
+            [&](int) {
+                if (loadingUi)
+                    return;
+                if (boxDataType->currentData().toInt() != int(SciDAVis::ColumnMode::Text)
+                    && boxDesignation->currentData().toInt() == kRoleLabelCode) {
+                    const int noneIdx =
+                            boxDesignation->findData(int(SciDAVis::noDesignation));
+                    if (noneIdx >= 0) {
+                        QSignalBlocker sb(boxDesignation);
+                        boxDesignation->setCurrentIndex(noneIdx);
+                    }
+                }
+            });
 
     connect(btnInsertRef, &QPushButton::clicked, &dlg, [&]() {
         editFormula->insertPlainText(boxRefCol->currentText());
@@ -5815,5 +6131,161 @@ void Table::importASCII(const QString &fname, const QString &sep, int ignoredLin
         d_import_failed = true;
         d_last_import_error = tr("Could not open the file: %1\n%2")
                                       .arg(QDir::toNativeSeparators(fname), file.errorString());
+    }
+}
+
+void Table::assignImportedPlotDesignations(QList<Column *> &cols, const QVector<bool> &colIsNumeric)
+{
+    const int n = cols.size();
+    if (n <= 0)
+        return;
+
+    auto isColNum = [&colIsNumeric](int idx) -> bool {
+        return idx >= 0 && idx < colIsNumeric.size() && colIsNumeric[idx];
+    };
+
+    int firstXIdx = 0;
+    if (n >= 3 && !isColNum(0) && isColNum(1) && isColNum(2)) {
+        if (cols[0])
+            cols[0]->setPlotDesignation(SciDAVis::noDesignation);
+        firstXIdx = 1;
+    }
+    if (cols[firstXIdx])
+        cols[firstXIdx]->setPlotDesignation(SciDAVis::X);
+
+    auto isPureDigits = [](const QString &s) -> bool {
+        if (s.isEmpty())
+            return false;
+        for (QChar ch : s) {
+            if (!ch.isDigit())
+                return false;
+        }
+        return true;
+    };
+
+    auto stripTrailingIndex = [&isPureDigits](const QString &raw, QString &outBase, int &outNum) {
+        outBase.clear();
+        outNum = 0;
+        const QString s = raw.trimmed();
+        if (s.isEmpty())
+            return;
+        static const QRegularExpression kIdxRe(QStringLiteral("^(.+?)[_\\-\\s]*(\\d+)$"));
+        const QRegularExpressionMatch m = kIdxRe.match(s);
+        if (m.hasMatch()) {
+            const QString b = m.captured(1).trimmed();
+            bool ok = false;
+            const int num = m.captured(2).toInt(&ok);
+            if (ok && !b.isEmpty() && !isPureDigits(b)) {
+                outBase = b.toLower();
+                outNum = num;
+                return;
+            }
+        }
+        if (!isPureDigits(s))
+            outBase = s.toLower();
+    };
+
+    Column *firstX = cols[firstXIdx];
+    QString xShortBase, xLongBase;
+    int xShortNum = 0, xLongNum = 0;
+    if (firstX) {
+        stripTrailingIndex(firstX->name(), xShortBase, xShortNum);
+        stripTrailingIndex(firstX->longName(), xLongBase, xLongNum);
+    }
+    const QString xUnits = firstX ? firstX->units().trimmed() : QString();
+
+    auto looksLikeYErr = [](const Column *col) -> bool {
+        if (!col)
+            return false;
+        static const QRegularExpression kXErrGuardRe(
+                QStringLiteral("(?:^|[\\s_\\(\\[\\-])x_?err(?:$|[\\s_\\)\\]\\d])"),
+                QRegularExpression::CaseInsensitiveOption);
+        static const QRegularExpression kYErrRe(
+                QStringLiteral("(?:^|[\\s_\\(\\[\\-])(sd|se|sem|stddev|std\\.?\\s*dev|stdev|err|"
+                               "error|yerr|\\x{00B1}|\\+/-|sigma)(?:$|[\\s_\\)\\]\\d])"),
+                QRegularExpression::CaseInsensitiveOption);
+        const QString sName = col->name().trimmed();
+        const QString lName = col->longName().trimmed();
+        if (kXErrGuardRe.match(sName).hasMatch() || kXErrGuardRe.match(lName).hasMatch())
+            return false;
+        return kYErrRe.match(sName).hasMatch() || kYErrRe.match(lName).hasMatch();
+    };
+
+    auto looksLikeSecondaryX = [&](const Column *col, int colIdx) -> bool {
+        if (!col)
+            return false;
+        const QString sName = col->name().trimmed();
+        const QString lName = col->longName().trimmed();
+        const QString uName = col->units().trimmed();
+
+        // Explicit [X] / [X2] marker (or splitHeaderNameAndUnits put "X" into units from "Time [X]")
+        static const QRegularExpression kExplicitXRe(
+                QStringLiteral("(?:^|[\\s_])\\[X\\d*\\](?:$|[\\s_])"),
+                QRegularExpression::CaseInsensitiveOption);
+        if (kExplicitXRe.match(sName).hasMatch() || kExplicitXRe.match(lName).hasMatch()
+            || uName.compare(QLatin1String("X"), Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+
+        // Conservative sequential X pattern: require at least one following numeric Y candidate
+        bool hasFollowingNumeric = false;
+        for (int k = colIdx + 1; k < n; ++k) {
+            if (isColNum(k)) {
+                hasFollowingNumeric = true;
+                break;
+            }
+        }
+        if (!hasFollowingNumeric)
+            return false;
+
+        if (!xUnits.isEmpty() && !uName.isEmpty()
+            && xUnits.compare(uName, Qt::CaseInsensitive) != 0) {
+            return false;
+        }
+
+        QString cShortBase, cLongBase;
+        int cShortNum = 0, cLongNum = 0;
+        stripTrailingIndex(sName, cShortBase, cShortNum);
+        stripTrailingIndex(lName, cLongBase, cLongNum);
+
+        if (cShortBase == QLatin1String("x") && cShortNum >= 2)
+            return true;
+        if (cLongBase == QLatin1String("x") && cLongNum >= 2)
+            return true;
+
+        auto matchesFirstXBase = [&](const QString &cBase, int cNum) -> bool {
+            if (cBase.isEmpty() || cNum < 2)
+                return false;
+            return (!xShortBase.isEmpty() && cBase == xShortBase)
+                    || (!xLongBase.isEmpty() && cBase == xLongBase);
+        };
+        if (matchesFirstXBase(cShortBase, cShortNum) || matchesFirstXBase(cLongBase, cLongNum))
+            return true;
+
+        // Duplicate header columns like "Strain, Stress, Strain, Stress" produce shortName
+        // "Strain_2" with longName "Strain".
+        if (!lName.isEmpty() && firstX && !firstX->longName().trimmed().isEmpty()
+            && lName.compare(firstX->longName().trimmed(), Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+        return false;
+    };
+
+    bool seenY = false;
+    for (int c = firstXIdx + 1; c < n; ++c) {
+        if (!cols[c])
+            continue;
+        SciDAVis::PlotDesignation pd = SciDAVis::Y;
+        if (isColNum(c)) {
+            if (seenY && looksLikeYErr(cols[c])) {
+                pd = SciDAVis::yErr;
+            } else if (seenY && looksLikeSecondaryX(cols[c], c)) {
+                pd = SciDAVis::X;
+                seenY = false;
+            } else {
+                seenY = true;
+            }
+        }
+        cols[c]->setPlotDesignation(pd);
     }
 }

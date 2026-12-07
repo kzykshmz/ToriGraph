@@ -72,6 +72,8 @@ public:
     //! Appends (or inserts at \a index) a new empty sheet; shows it when \a activate.
     Table *addSheet(const QString &book, const QString &label = QString(), int index = -1,
                     bool activate = true, QString *err = nullptr);
+    //! Duplicates \a t (columns, metadata, formulas, formats, and data) as a new sheet right after it.
+    Table *duplicateSheet(Table *t, QString *err = nullptr);
     //! Moves a stand-alone table of the same folder into \a book.
     bool attachTable(const QString &book, Table *t, int index = -1, QString *err = nullptr);
     //! Takes \a t out of its workbook; it becomes a stand-alone table (shown when \a show;

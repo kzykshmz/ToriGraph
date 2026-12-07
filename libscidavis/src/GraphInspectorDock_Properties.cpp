@@ -294,6 +294,10 @@ void GraphInspectorDock::syncPageLayerControls()
     }
 
     d_syncing_props = false;
+    if (d_combo_overall_font)
+        populateFontFamilyCombo(d_combo_overall_font, currentLayerFontFamily(activeLayer()));
+    if (d_btn_auto_adjust_margins)
+        d_btn_auto_adjust_margins->setEnabled(d_target_ml && d_target_ml->layers() > 0);
     syncInsetControls();
     // D: 描画枠の大きさの行（buildPageLayerInspector）へ表示の同期を知らせる。
     if (QWidget *frameRow = findChild<QWidget *>(QStringLiteral("InspectorFrameSizeRow"))) {
@@ -613,9 +617,13 @@ void GraphInspectorDock::syncAxisControls()
         updateAxisTitlePreview(d_edit_axis_title->text());
 
         const QFont tf = g->axisTitleFont(ax);
-        d_spin_axis_title_pt->setValue(tf.pointSizeF() > 0.0 ? tf.pointSizeF() : 14.0);
+        const double tfPt = tf.pointSizeF() > 0.0 ? tf.pointSizeF() : 14.0;
+        d_spin_axis_title_pt->setValue(tfPt);
+        updateSlidePtHintLabel(d_lbl_axis_title_slide_pt, tfPt);
         const QFont nf = g->axisFont(ax);
-        d_spin_axis_tick_pt->setValue(nf.pointSizeF() > 0.0 ? nf.pointSizeF() : 12.0);
+        const double nfPt = nf.pointSizeF() > 0.0 ? nf.pointSizeF() : 12.0;
+        d_spin_axis_tick_pt->setValue(nfPt);
+        updateSlidePtHintLabel(d_lbl_axis_tick_slide_pt, nfPt);
     }
 
     // Item 9: the heading names the typeface actually used, not a fixed "Arial".
@@ -723,24 +731,77 @@ void GraphInspectorDock::syncCurveControls()
     d_spin_line_width->setEnabled(hasTargets);
     d_combo_line_pen->setEnabled(hasTargets);
     if (d_spin_curve_opacity)
-        d_spin_curve_opacity->setEnabled(hasCurve);
+        d_spin_curve_opacity->setEnabled(hasTargets);
     d_combo_sym_shape->setEnabled(hasTargets);
     d_spin_sym_size->setEnabled(hasTargets);
     if (d_spin_sym_skip)
-        d_spin_sym_skip->setEnabled(hasCurve);
-    d_chk_sym_hollow->setEnabled(hasCurve);
+        d_spin_sym_skip->setEnabled(hasTargets);
+    d_chk_sym_hollow->setEnabled(hasTargets);
     if (d_btn_sym_edge_color)
-        d_btn_sym_edge_color->setEnabled(hasCurve);
+        d_btn_sym_edge_color->setEnabled(hasTargets);
     if (d_btn_sym_fill_color)
-        d_btn_sym_fill_color->setEnabled(hasCurve);
+        d_btn_sym_fill_color->setEnabled(hasTargets);
     if (d_chk_link_sym_color)
-        d_chk_link_sym_color->setEnabled(hasCurve);
+        d_chk_link_sym_color->setEnabled(hasTargets);
+    if (d_spin_sym_edge_width)
+        d_spin_sym_edge_width->setEnabled(hasTargets);
     d_chk_curve_right_y->setEnabled(hasCurve);
     if (d_btn_match_right_y_color)
         d_btn_match_right_y_color->setEnabled(hasCurve);
     d_btn_err_adjacent->setEnabled(hasCurve);
     if (d_btn_err_dialog)
         d_btn_err_dialog->setEnabled(hasCurve);
+
+    if (d_edit_curve_leg_label) {
+        QSignalBlocker bLbl(d_edit_curve_leg_label);
+        d_edit_curve_leg_label->setEnabled(hasCurve);
+        if (hasCurve && cv) {
+            QString lbl = g->resolvedAutoCurveLabel(ci);
+            if (Legend *leg = g->legend()) {
+                const QString token = QStringLiteral("\\c{%1}").arg(ci + 1);
+                for (const QString &ln : leg->text().split(QLatin1Char('\n'))) {
+                    const QString t = ln.trimmed();
+                    if (t.startsWith(token)) {
+                        lbl = t.mid(token.length()).trimmed();
+                        break;
+                    }
+                }
+            }
+            syncLineEditClean(d_edit_curve_leg_label, lbl);
+        } else {
+            syncLineEditClean(d_edit_curve_leg_label, QString());
+        }
+    }
+
+    if (d_curve_pt_bar) {
+        const auto curSel = g->currentSelection();
+        const int ptIdx = (hasCurve && curSel.kind == Graph::GraphSelection::Curve
+                           && curSel.primaryId == ci)
+                ? curSel.secondaryId
+                : -1;
+        const bool showPtBar = (cv && ptIdx >= 0 && ptIdx < cv->dataSize());
+        d_curve_pt_bar->setVisible(showPtBar);
+        if (showPtBar) {
+            DataCurve *dc = dynamic_cast<DataCurve *>(cv);
+            const int tblRow = dc ? dc->tableRow(ptIdx) : -1;
+            const int row1 = (tblRow >= 0 ? tblRow : ptIdx) + 1;
+            const bool ptMasked = dc && dc->isPointMasked(ptIdx);
+            if (d_lbl_curve_pt_info) {
+                d_lbl_curve_pt_info->setText(
+                        tr("Row %1: (%2, %3)")
+                                .arg(row1)
+                                .arg(cv->x(ptIdx), 0, 'g', 5)
+                                .arg(cv->y(ptIdx), 0, 'g', 5));
+            }
+            if (d_btn_curve_pt_table)
+                d_btn_curve_pt_table->setEnabled(dc != nullptr);
+            if (d_btn_curve_pt_mask) {
+                d_btn_curve_pt_mask->setEnabled(dc != nullptr);
+                d_btn_curve_pt_mask->setChecked(ptMasked);
+                d_btn_curve_pt_mask->setText(ptMasked ? tr("Unmask") : tr("Mask"));
+            }
+        }
+    }
 
     if (!cv) {
         if (d_err_style_wrap)
@@ -1194,6 +1255,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
             gp->replot();
             emit gp->modifiedGraph();
             d_target_ml->pushUndoSnapshot(tr("Edit Legend Label"), before, kMergeLegendHeader);
+            syncCurveControls();
         };
 
         connect(edit, &QLineEdit::textChanged, this, [this, previewLbl](const QString &txt) {
@@ -1415,6 +1477,7 @@ void GraphInspectorDock::syncLegendControls()
     const bool isImageAnn = (selKind == Graph::GraphSelection::ImageAnnotation);
     const bool isPlotTitle = (selKind == Graph::GraphSelection::PlotTitle);
     const bool isTextAnn = (selKind == Graph::GraphSelection::TextAnnotation);
+    const bool isRefLine = (selKind == Graph::GraphSelection::ReferenceLine);
 
     if (d_arrow_editor_wrap)
         d_arrow_editor_wrap->setVisible(isArrowAnn);
@@ -1422,14 +1485,62 @@ void GraphInspectorDock::syncLegendControls()
         d_image_editor_wrap->setVisible(isImageAnn);
     if (d_plot_title_wrap)
         d_plot_title_wrap->setVisible(isPlotTitle);
+    if (d_ref_editor_wrap)
+        d_ref_editor_wrap->setVisible(isRefLine);
     if (d_leg_text_wrap)
-        d_leg_text_wrap->setVisible(!isArrowAnn && !isImageAnn && !isPlotTitle);
+        d_leg_text_wrap->setVisible(!isArrowAnn && !isImageAnn && !isPlotTitle && !isRefLine);
 
     // Keep Suite 63e invariant: d_edit_annot_text is ALWAYS hidden unless TextAnnotation is selected.
     if (d_edit_annot_text)
         d_edit_annot_text->setHidden(!isTextAnn);
     if (d_edit_leg_header)
         d_edit_leg_header->setHidden(isTextAnn && d_edit_annot_text);
+
+    if (isRefLine) {
+        d_lbl_legend_target->setText(tr("Reference Line"));
+        const QVector<Graph::ReferenceLineSpec> lines = g->referenceLines();
+        const int idx = sel.primaryId;
+        const bool validRef = (idx >= 0 && idx < lines.size());
+        if (d_combo_ref_orient)
+            d_combo_ref_orient->setEnabled(validRef);
+        if (d_edit_ref_val)
+            d_edit_ref_val->setEnabled(validRef);
+        if (d_edit_ref_label)
+            d_edit_ref_label->setEnabled(validRef);
+        if (d_combo_ref_style)
+            d_combo_ref_style->setEnabled(validRef);
+        if (d_spin_ref_width)
+            d_spin_ref_width->setEnabled(validRef);
+        if (d_btn_ref_color)
+            d_btn_ref_color->setEnabled(validRef);
+        if (d_btn_ref_delete)
+            d_btn_ref_delete->setEnabled(validRef);
+        if (validRef) {
+            const Graph::ReferenceLineSpec &spec = lines.at(idx);
+            QSignalBlocker bo(d_combo_ref_orient);
+            QSignalBlocker bs(d_combo_ref_style);
+            QSignalBlocker bw(d_spin_ref_width);
+            const int oIdx = d_combo_ref_orient ? d_combo_ref_orient->findData(spec.orientation) : 0;
+            if (d_combo_ref_orient && oIdx >= 0)
+                d_combo_ref_orient->setCurrentIndex(oIdx);
+            if (d_edit_ref_val) {
+                syncLineEditClean(d_edit_ref_val,
+                                  spec.statMode.isEmpty() ? QString::number(spec.value, 'g', 8)
+                                                          : spec.statMode);
+            }
+            if (d_edit_ref_label)
+                syncLineEditClean(d_edit_ref_label, spec.label);
+            const int stIdx = d_combo_ref_style ? d_combo_ref_style->findData(int(spec.style)) : 0;
+            if (d_combo_ref_style && stIdx >= 0)
+                d_combo_ref_style->setCurrentIndex(stIdx);
+            if (d_spin_ref_width)
+                d_spin_ref_width->setValue(qBound(0.5, spec.width, 20.0));
+            if (d_btn_ref_color)
+                updateColorSwatchButton(d_btn_ref_color, spec.color);
+        }
+        d_syncing_props = false;
+        return;
+    }
 
     // A3-5 / C2-3: Arrow / Line Annotation editor
     if (isArrowAnn) {
@@ -1531,10 +1642,11 @@ void GraphInspectorDock::syncLegendControls()
             syncTypedLineEdit(d_edit_plot_title, t.text());
             updateRichPreviewLabel(d_lbl_plot_title_preview, t.text(), true);
             const QFont tf = t.font();
-            d_spin_plot_title_pt->setValue(
-                    qBound(PlotStyleLimits::kFontSizeMin,
-                           tf.pointSizeF() > 0.0 ? tf.pointSizeF() : 16.0,
-                           PlotStyleLimits::kFontSizeMax));
+            const double ptVal = qBound(PlotStyleLimits::kFontSizeMin,
+                                        tf.pointSizeF() > 0.0 ? tf.pointSizeF() : 16.0,
+                                        PlotStyleLimits::kFontSizeMax);
+            d_spin_plot_title_pt->setValue(ptVal);
+            updateSlidePtHintLabel(d_lbl_plot_title_slide_pt, ptVal);
             d_chk_plot_title_bold->setChecked(tf.bold());
             updateColorSwatchButton(d_btn_plot_title_color,
                                     t.color().isValid() ? t.color() : QColor(Qt::black));
@@ -1551,6 +1663,16 @@ void GraphInspectorDock::syncLegendControls()
     d_lbl_legend_target->setText(isPrimaryLegend ? tr("Graph Legend") : tr("Text Annotation"));
     d_lbl_leg_header->setText(isPrimaryLegend ? tr("Header:") : tr("Text:"));
 
+    if (d_chk_leg_visible) {
+        QSignalBlocker bv(d_chk_leg_visible);
+        d_chk_leg_visible->setEnabled(isPrimaryLegend);
+        d_chk_leg_visible->setChecked(g->hasLegend() && g->isLegendVisible());
+    }
+    if (d_btn_leg_text_color) {
+        d_btn_leg_text_color->setEnabled(leg != nullptr);
+        if (leg)
+            updateColorSwatchButton(d_btn_leg_text_color, leg->textColor());
+    }
     if (d_btn_leg_tl)
         d_btn_leg_tl->setEnabled(isPrimaryLegend);
     if (d_btn_leg_tc)
@@ -1620,7 +1742,9 @@ void GraphInspectorDock::syncLegendControls()
         }
 
         const QFont lf = leg->font();
-        d_spin_leg_font_pt->setValue(lf.pointSizeF() > 0.0 ? lf.pointSizeF() : 12.0);
+        const double legPt = lf.pointSizeF() > 0.0 ? lf.pointSizeF() : 12.0;
+        d_spin_leg_font_pt->setValue(legPt);
+        updateSlidePtHintLabel(d_lbl_leg_slide_pt, legPt);
         if (d_sec_legend_style_lbl)
             d_sec_legend_style_lbl->setText(
                     tr("Legend Frame & Typography (%1)")
@@ -2104,6 +2228,16 @@ void GraphInspectorDock::updateRichPreviewLabel(QLabel *lbl, const QString &raw,
 
 void GraphInspectorDock::updateAxisTitlePreview(const QString &raw)
 {
+    const bool hasMarkup = raw.contains(QLatin1Char('<'));
+    const bool hasFocus = d_edit_axis_title && d_edit_axis_title->hasFocus();
+    if (raw.trimmed().isEmpty() || (!hasMarkup && !hasFocus)) {
+        if (d_lbl_axis_title_preview) {
+            d_lbl_axis_title_preview->clear();
+            d_lbl_axis_title_preview->hide();
+        }
+        QTimer::singleShot(0, this, &GraphInspectorDock::updatePropScrollCue);
+        return;
+    }
     updateRichPreviewLabel(d_lbl_axis_title_preview, raw, true);
 }
 
@@ -2229,10 +2363,20 @@ void GraphInspectorDock::insertRichTokenToTarget(RichTargetMode mode, const QStr
     QLineEdit *le = nullptr;
     QPlainTextEdit *pe = nullptr;
     resolveRichTarget(mode, le, pe);
+    auto wrapUnit = [this, &token]() -> QString {
+        Graph *g = activeLayer();
+        const Column::UnitFormat fmt =
+                g ? g->axisUnitFormat() : Column::UnitFormat::Paren;
+        if (fmt == Column::UnitFormat::ISIJSlash)
+            return QStringLiteral(" / ") + token;
+        if (fmt == Column::UnitFormat::Bracket)
+            return QStringLiteral(" [") + token + QStringLiteral("]");
+        return QStringLiteral(" (") + token + QStringLiteral(")");
+    };
     if (pe && pe->isEnabled()) {
         QTextCursor c = pe->textCursor();
         if (isJournalTemplate && isUnitOnly && !pe->toPlainText().trimmed().isEmpty())
-            c.insertText(QStringLiteral(" (") + token + QStringLiteral(")"));
+            c.insertText(wrapUnit());
         else
             c.insertText(token);
         pe->setTextCursor(c);
@@ -2251,7 +2395,7 @@ void GraphInspectorDock::insertRichTokenToTarget(RichTargetMode mode, const QStr
             le->setCursorPosition(start + token.length());
         } else if (isUnitOnly && !le->text().trimmed().isEmpty()) {
             const int pos = le->cursorPosition();
-            const QString wrapped = QStringLiteral(" (") + token + QStringLiteral(")");
+            const QString wrapped = wrapUnit();
             QString txt = le->text();
             txt.insert(pos, wrapped);
             le->setText(txt);
@@ -2371,34 +2515,36 @@ QWidget *GraphInspectorDock::buildRichTextBar(QWidget *parent, RichTargetMode mo
     }
     vlay->addLayout(fmtRow);
 
-    QHBoxLayout *matSymRow = new QHBoxLayout();
-    matSymRow->setContentsMargins(0, 0, 0, 0);
-    matSymRow->setSpacing(3);
-    const QList<QString> quickSyms = {
-        QString::fromUtf8("\xCF\x83"),     // σ
-        QString::fromUtf8("\xCE\xB5"),     // ε
-        QString::fromUtf8("2\xCE\xB8"),    // 2θ
-        QString::fromUtf8("\xCE\xBC" "m"), // μm
-        QString::fromUtf8("\xC2\xB0" "C"), // °C
-        QString::fromUtf8("\xC3\x85"),     // Å
-    };
-    for (const QString &sym : quickSyms) {
-        QToolButton *b = new QToolButton(wrap);
-        b->setObjectName(QStringLiteral("InspectorSymbolChipBtn"));
-        b->setFocusPolicy(Qt::NoFocus);
-        b->setText(sym);
-        b->setToolTip(QCoreApplication::translate("QObject", "Insert %1").arg(sym));
-        b->setProperty("_tg_tip_fmt", QStringLiteral("Insert %1"));
-        b->setProperty("_tg_tip_arg", sym);
-        b->setFixedHeight(22);
-        b->setMinimumWidth(24);
-        b->setCursor(Qt::PointingHandCursor);
-        b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
-        connect(b, &QToolButton::clicked, this,
-                [this, mode, sym]() { insertRichTokenToTarget(mode, sym); });
-        matSymRow->addWidget(b);
+    if (mode != RichTargetMode::AxisTitle) {
+        QHBoxLayout *matSymRow = new QHBoxLayout();
+        matSymRow->setContentsMargins(0, 0, 0, 0);
+        matSymRow->setSpacing(3);
+        const QList<QString> quickSyms = {
+            QString::fromUtf8("\xCF\x83"),     // σ
+            QString::fromUtf8("\xCE\xB5"),     // ε
+            QString::fromUtf8("2\xCE\xB8"),    // 2θ
+            QString::fromUtf8("\xCE\xBC" "m"), // μm
+            QString::fromUtf8("\xC2\xB0" "C"), // °C
+            QString::fromUtf8("\xC3\x85"),     // Å
+        };
+        for (const QString &sym : quickSyms) {
+            QToolButton *b = new QToolButton(wrap);
+            b->setObjectName(QStringLiteral("InspectorSymbolChipBtn"));
+            b->setFocusPolicy(Qt::NoFocus);
+            b->setText(sym);
+            b->setToolTip(QCoreApplication::translate("QObject", "Insert %1").arg(sym));
+            b->setProperty("_tg_tip_fmt", QStringLiteral("Insert %1"));
+            b->setProperty("_tg_tip_arg", sym);
+            b->setFixedHeight(22);
+            b->setMinimumWidth(24);
+            b->setCursor(Qt::PointingHandCursor);
+            b->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+            connect(b, &QToolButton::clicked, this,
+                    [this, mode, sym]() { insertRichTokenToTarget(mode, sym); });
+            matSymRow->addWidget(b);
+        }
+        vlay->addLayout(matSymRow);
     }
-    vlay->addLayout(matSymRow);
 
     d_rich_bars.append(entry);
     return wrap;
@@ -2955,12 +3101,12 @@ QString GraphInspectorDock::currentLayerFontFamily(Graph *g) const
     return QStringLiteral("Arial");
 }
 
-void GraphInspectorDock::refreshFontFamilyCombo(const QString &current)
+void GraphInspectorDock::populateFontFamilyCombo(QComboBox *combo, const QString &current)
 {
-    if (!d_combo_font_family)
+    if (!combo)
         return;
-    QSignalBlocker block(d_combo_font_family);
-    d_combo_font_family->clear();
+    QSignalBlocker block(combo);
+    combo->clear();
     // Typefaces journals ask for most often come first (item 9).
     const QList<QPair<QString, QString>> favourites = {
         { QStringLiteral("Arial"), tr("Arial (sans-serif)") },
@@ -2971,20 +3117,145 @@ void GraphInspectorDock::refreshFontFamilyCombo(const QString &current)
     };
     int currentIdx = -1;
     for (const auto &fav : favourites) {
-        d_combo_font_family->addItem(fav.second, fav.first);
+        combo->addItem(fav.second, fav.first);
         if (fav.first.compare(current, Qt::CaseInsensitive) == 0)
-            currentIdx = d_combo_font_family->count() - 1;
+            currentIdx = combo->count() - 1;
     }
     if (currentIdx < 0 && !current.trimmed().isEmpty()) {
-        d_combo_font_family->insertItem(0, tr("%1 (in use)").arg(current), current);
+        combo->insertItem(0, tr("%1 (in use)").arg(current), current);
         currentIdx = 0;
     }
-    d_combo_font_family->insertSeparator(d_combo_font_family->count());
-    d_combo_font_family->addItem(tr("Other Typeface..."), QStringLiteral("__other__"));
-    d_combo_font_family->setCurrentIndex(qMax(0, currentIdx));
-    d_combo_font_family->setToolTip(
+    combo->insertSeparator(combo->count());
+    combo->addItem(tr("Other Typeface..."), QStringLiteral("__other__"));
+    combo->setCurrentIndex(qMax(0, currentIdx));
+    combo->setToolTip(
             tr("Typeface of the graph text. The box below says whether it changes every text in "
                "the graph or only the axis titles and tick numbers. The plot frame keeps its size."));
+}
+
+void GraphInspectorDock::refreshFontFamilyCombo(const QString &current)
+{
+    populateFontFamilyCombo(d_combo_font_family, current);
+    populateFontFamilyCombo(d_combo_overall_font, current);
+}
+
+void GraphInspectorDock::updateSlidePtHintLabel(QLabel *lbl, double pt) const
+{
+    if (!lbl)
+        return;
+    double pct = 0.0;
+    if (d_target_ml && !d_target_ml->appliedStylePresetId().isEmpty()) {
+        MultiLayer::GraphStylePresetSpec spec;
+        if (MultiLayer::findStylePreset(d_target_ml->appliedStylePresetId(), &spec))
+            pct = spec.slidePastePercent;
+    }
+    if (pct > 0.0 && qAbs(pct - 100.0) > 1.0) {
+        lbl->setText(tr("(Slide: %1 pt)").arg(pt * pct / 100.0, 0, 'f', 1));
+        lbl->show();
+    } else {
+        lbl->clear();
+        lbl->hide();
+    }
+}
+
+void GraphInspectorDock::commitCurveLegendLabel(Graph *g, int curveIdx, const QString &newLabel)
+{
+    if (d_syncing_props || !g || !d_target_ml || curveIdx < 0 || curveIdx >= g->curves())
+        return;
+    const QString before = d_target_ml->captureUndoSnapshot();
+    const bool createdLegend = !g->hasLegend();
+    if (createdLegend)
+        g->newLegend();
+    Legend *curLeg = g->legend();
+    if (!curLeg)
+        return;
+
+    static const QRegularExpression rxLegEnt(
+            QStringLiteral("^\\\\(?:c|l)\\s*(?:\\{(\\d+)\\}|\\((\\d+)\\))"));
+    const int curveNum = curveIdx + 1;
+    QStringList lines = curLeg->text().split(QLatin1Char('\n'));
+    while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
+        lines.removeLast();
+
+    const QString normLbl = CanvasInlineTextEditor::normalizeOriginRichText(newLabel);
+    const QString newLine = QStringLiteral("\\c{%1}%2").arg(curveNum).arg(normLbl);
+    bool replaced = false;
+    for (int li = 0; li < lines.size(); ++li) {
+        const QRegularExpressionMatch m = rxLegEnt.match(lines[li].trimmed());
+        if (!m.hasMatch())
+            continue;
+        bool ok = false;
+        const int parsedNum = !m.captured(1).isEmpty() ? m.captured(1).toInt(&ok)
+                                                       : m.captured(2).toInt(&ok);
+        if (ok && parsedNum == curveNum) {
+            lines[li] = newLine;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced)
+        lines.append(newLine);
+
+    const QString updated = lines.join(QStringLiteral("\n"));
+    const QString prevCustom = g->curveCustomLabel(curveIdx);
+    QString nextCustom = prevCustom;
+    if (!prevCustom.isEmpty())
+        nextCustom = (normLbl.trimmed() == g->columnCurveLabel(curveIdx).trimmed())
+                ? QString()
+                : normLbl.trimmed();
+    if (!createdLegend && curLeg->text() == updated && nextCustom == prevCustom)
+        return;
+
+    if (nextCustom != prevCustom)
+        g->setCurveCustomLabel(curveIdx, nextCustom);
+    if (curLeg->text() != updated)
+        curLeg->setText(updated);
+    g->replot();
+    emit g->modifiedGraph();
+    d_target_ml->pushUndoSnapshot(tr("Edit Legend Label"), before, kMergeLegendHeader);
+    syncCurveControls();
+    syncLegendControls();
+}
+
+void GraphInspectorDock::applyReferenceLineFromUi(const QString &undoLabel, int mergeId)
+{
+    Graph *g = activeLayer();
+    if (d_syncing_props || !d_target_ml || !g)
+        return;
+    const auto sel = g->currentSelection();
+    if (sel.kind != Graph::GraphSelection::ReferenceLine)
+        return;
+    const int idx = sel.primaryId;
+    if (idx < 0 || idx >= g->referenceLines().size())
+        return;
+
+    Graph::ReferenceLineSpec spec = g->referenceLines().at(idx);
+    if (d_combo_ref_orient)
+        spec.orientation = d_combo_ref_orient->currentData().toInt();
+    if (d_edit_ref_val) {
+        const QString txt = d_edit_ref_val->text().trimmed();
+        bool ok = false;
+        double v = QLocale::c().toDouble(txt, &ok);
+        if (!ok)
+            v = QLocale().toDouble(txt, &ok);
+        if (ok && std::isfinite(v)) {
+            spec.statMode.clear();
+            spec.value = v;
+        }
+    }
+    if (d_edit_ref_label)
+        spec.label = d_edit_ref_label->text();
+    if (d_combo_ref_style)
+        spec.style = static_cast<Qt::PenStyle>(d_combo_ref_style->currentData().toInt());
+    if (d_spin_ref_width)
+        spec.width = d_spin_ref_width->value();
+
+    const QString before = d_target_ml->captureUndoSnapshot();
+    g->updateReferenceLine(idx, spec);
+    g->replot();
+    emit g->modifiedGraph();
+    d_target_ml->pushUndoSnapshot(undoLabel, before, mergeId);
+    refreshObjectTree();
 }
 
 void GraphInspectorDock::applyFontFamilyFromUi(const QString &family)

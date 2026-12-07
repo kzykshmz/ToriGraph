@@ -2400,7 +2400,7 @@ void ApplicationWindow::defineErrorBars(const QString &name, int type, const QSt
                 const double diff = v - average;
                 dev += diff * diff;
             }
-            dev = std::sqrt(dev / validCount);
+            dev = (validCount >= 2) ? std::sqrt(dev / double(validCount - 1)) : 0.0;
             for (int i = 0; i < rows; i++) {
                 if (data->isInvalid(i) || data->isMasked(i) || !std::isfinite(data->valueAt(i)))
                     errors->setInvalid(i, true);
@@ -2437,19 +2437,20 @@ void ApplicationWindow::defineErrorBars(const QString &curveName, const QString 
     }
 
     Table *errTable = table(errColumnName);
-    if (!errTable || w->numRows() != errTable->numRows()) {
+    if (!errTable) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::critical(this, tr("Error"),
-                                  tr("The selected columns have different numbers of rows!"));
-
+                                  tr("The selected error column could not be found!"));
             addErrorBars();
         }
         return;
     }
 
     int errCol = errTable->colIndex(errColumnName);
-    if (errCol < 0 || !errTable->d_future_table->column(errCol)
-        || errTable->d_future_table->column(errCol)->dataType() != SciDAVis::TypeDouble) {
+    Column *errColPtr = (errCol >= 0 && errTable->d_future_table)
+            ? errTable->d_future_table->column(errCol)
+            : nullptr;
+    if (!errColPtr || errColPtr->dataType() != SciDAVis::TypeDouble) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::critical(this, tr("Error"),
                                   tr("You can only define error bars for numeric columns."));
@@ -2465,6 +2466,38 @@ void ApplicationWindow::defineErrorBars(const QString &curveName, const QString 
     Graph *g = ml->activeGraph();
     if (!g)
         return;
+
+    auto countValidNumeric = [](Column *col) -> int {
+        if (!col || col->dataType() != SciDAVis::TypeDouble)
+            return 0;
+        int cnt = 0;
+        const int n = col->rowCount();
+        for (int r = 0; r < n; ++r) {
+            if (!col->isInvalid(r) && std::isfinite(col->valueAt(r)))
+                ++cnt;
+        }
+        return cnt;
+    };
+
+    const int validErrRows = countValidNumeric(errColPtr);
+    int validDataRows = 0;
+    if (DataCurve *mc = dynamic_cast<DataCurve *>(g->curve(curveName))) {
+        const QString dataColName =
+                (direction == QwtErrorPlotCurve::Horizontal) ? mc->xColumnName() : curveName;
+        const int dataColIdx = w->colIndex(dataColName);
+        Column *dataColPtr = (dataColIdx >= 0 && w->d_future_table)
+                ? w->d_future_table->column(dataColIdx)
+                : nullptr;
+        validDataRows = countValidNumeric(dataColPtr);
+    }
+    if (validErrRows == 0 || (validDataRows > 0 && validDataRows != validErrRows)) {
+        if (!isNonInteractiveContext(this)) {
+            QMessageBox::critical(this, tr("Error"),
+                                  tr("The selected columns have different numbers of valid rows!"));
+            addErrorBars();
+        }
+        return;
+    }
 
     const QString beforeSnap = ml->captureUndoSnapshot();
     g->addErrorBars(curveName, errTable, errColumnName, direction);
@@ -5083,6 +5116,90 @@ static QStringList collectAllDrawableColumnsInOrder(Table *table)
     }
     return cols;
 }
+
+static QString resolveErrorMasterCurveName(Graph *g, Table *tbl, int errColIdx,
+                                           const QStringList &candidateMasters,
+                                           const QString &fallbackMaster)
+{
+    if (tbl && errColIdx >= 0 && errColIdx < tbl->numCols()) {
+        const int yIdx = tbl->colY(errColIdx);
+        if (yIdx >= 0 && yIdx < tbl->numCols()) {
+            const QString cand = QString(tbl->name()) + QLatin1Char('_') + tbl->colLabel(yIdx);
+            if (candidateMasters.contains(cand))
+                return cand;
+            if (g) {
+                if (auto *dc = dynamic_cast<DataCurve *>(g->curve(cand))) {
+                    if (!dynamic_cast<QwtErrorPlotCurve *>(dc))
+                        return cand;
+                }
+            }
+        }
+    }
+    return fallbackMaster;
+}
+
+static void inheritGraphCurveAppearance(Graph *g, bool hasExplicitStyle, int &styleInOut,
+                                        int &lineWidthInOut, int &symSizeInOut)
+{
+    if (!g)
+        return;
+    for (int ci = 0; ci < g->curves(); ++ci) {
+        const int ct = g->curveType(ci);
+        if (ct == Graph::Line || ct == Graph::Scatter || ct == Graph::LineSymbols
+            || ct == Graph::Spline || ct == Graph::VerticalSteps
+            || ct == Graph::HorizontalSteps) {
+            if (!hasExplicitStyle)
+                styleInOut = ct;
+            if (const QwtPlotCurve *ec = g->curve(ci)) {
+                if (ec->pen().width() > 0)
+                    lineWidthInOut = ec->pen().width();
+                if (ec->symbol().size().width() > 0)
+                    symSizeInOut = ec->symbol().size().width();
+            }
+            break;
+        }
+    }
+}
+
+static void configureRightYAxisSetup(Graph *g)
+{
+    if (!g || !g->plotWidget())
+        return;
+    g->enableAxis(QwtPlot::yRight, true);
+    QStringList tickLbls = g->enabledTickLabels();
+    if (tickLbls.size() > QwtPlot::yRight) {
+        tickLbls[QwtPlot::yRight] = QStringLiteral("1");
+        g->setEnabledTickLabels(tickLbls);
+    }
+    g->setAxisTicksLength(QwtPlot::yRight, ScaleDraw::In, ScaleDraw::In, g->minorTickLength(),
+                          g->majorTickLength());
+    QFont rf = g->axisTitleFont(QwtPlot::yRight);
+    rf.setFamily(QStringLiteral("Arial"));
+    g->setAxisTitleFont(QwtPlot::yRight, rf);
+    QFont rtf = g->axisFont(QwtPlot::yRight);
+    rtf.setFamily(QStringLiteral("Arial"));
+    g->setAxisFont(QwtPlot::yRight, rtf);
+}
+
+static void syncSingleRightAxisColor(Graph *g)
+{
+    if (!g)
+        return;
+    int rightCurveCount = 0;
+    int rightCurveIdx = -1;
+    for (int ci = 0; ci < g->curves(); ++ci) {
+        if (g->curveType(ci) == Graph::ErrorBars)
+            continue;
+        if (const QwtPlotCurve *cv = g->curve(ci)) {
+            if (cv->yAxis() == QwtPlot::yRight) {
+                ++rightCurveCount;
+                rightCurveIdx = ci;
+            }
+        }
+    }
+    if (rightCurveCount == 1 && rightCurveIdx >= 0)
+        g->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
+}
 } // namespace
 
 void ApplicationWindow::selectPlotType(int type)
@@ -5115,21 +5232,141 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
     if (!table)
         return nullptr;
 
-    const int plotStyle = (style >= 0) ? style : defaultCurveStyle;
-    const QString blocker = plotBlockerForTable(table, plotStyle);
-    if (!blocker.isEmpty()) {
-        if (!isNonInteractiveContext(this))
-            QMessageBox::information(this, tr("Nothing to plot yet"), blocker);
-        else if (statusBar())
-            statusBar()->showMessage(
-                    QString(blocker).replace(QStringLiteral("<p>"), QStringLiteral(" ")), 8000);
-        return nullptr;
+    // Consume dynamic routing properties set by caller (e.g. worksheet quick bar).
+    QObject *propTargetObj = table->property("_tg_add_target_ml").value<QObject *>();
+    const bool useRightY = table->property("_tg_add_use_right_y").toBool();
+    table->setProperty("_tg_add_target_ml", QVariant());
+    table->setProperty("_tg_add_use_right_y", QVariant());
+
+    MultiLayer *explicitTargetMl = qobject_cast<MultiLayer *>(propTargetObj);
+    if (explicitTargetMl && !windowsList().contains(explicitTargetMl))
+        explicitTargetMl = nullptr;
+
+    const bool hasExplicitStyle = (style >= 0);
+    int plotStyle = hasExplicitStyle ? style : defaultCurveStyle;
+
+    // Resolve target MultiLayer early so error-only selections can attach to existing curves.
+    MultiLayer *targetMl = explicitTargetMl;
+    if (!targetMl || targetMl->isEmpty()) {
+        targetMl = nullptr;
+        const QList<MyWidget *> folderWins =
+                current_folder ? current_folder->windowsList() : windowsList();
+        const QList<QMdiSubWindow *> hist =
+                d_workspace.subWindowList(QMdiArea::ActivationHistoryOrder);
+        for (int i = hist.size() - 1; i >= 0; --i) {
+            MultiLayer *cand = qobject_cast<MultiLayer *>(hist.at(i));
+            if (cand && !cand->isEmpty() && folderWins.contains(cand)) {
+                targetMl = cand;
+                break;
+            }
+        }
+        if (!targetMl) {
+            for (int i = folderWins.size() - 1; i >= 0; --i) {
+                MyWidget *mw = folderWins.at(i);
+                if (mw && mw->inherits("MultiLayer")) {
+                    MultiLayer *cand = static_cast<MultiLayer *>(mw);
+                    if (!cand->isEmpty()) {
+                        targetMl = cand;
+                        break;
+                    }
+                }
+            }
+        }
     }
-    if (!validFor2DPlot(table, plotStyle))
-        return nullptr;
+
+    const QList<int> selIdx = table->selectedColumnIndices();
+    QVector<int> selXCols, selYCols, selErrCols;
+    for (int ci : selIdx) {
+        if (ci < 0 || ci >= table->numCols())
+            continue;
+        const SciDAVis::PlotDesignation pd = table->colPlotDesignation(ci);
+        if (pd == SciDAVis::X)
+            selXCols.append(ci);
+        else if (pd == SciDAVis::xErr || pd == SciDAVis::yErr)
+            selErrCols.append(ci);
+        else
+            selYCols.append(ci);
+    }
+
+    const bool pureErrToExisting = selYCols.isEmpty() && !selErrCols.isEmpty() && targetMl
+            && targetMl->activeGraph() && !targetMl->activeGraph()->isPiePlot()
+            && targetMl->activeGraph()->curves() > 0 && plotStyle != Graph::Histogram
+            && plotStyle != Graph::Pie && plotStyle != Graph::Box;
+
+    if (!pureErrToExisting) {
+        const QString blocker = plotBlockerForTable(table, plotStyle);
+        if (!blocker.isEmpty()) {
+            if (!isNonInteractiveContext(this))
+                QMessageBox::information(this, tr("Nothing to plot yet"), blocker);
+            else if (statusBar())
+                statusBar()->showMessage(
+                        QString(blocker).replace(QStringLiteral("<p>"), QStringLiteral(" ")),
+                        8000);
+            return nullptr;
+        }
+        if (!validFor2DPlot(table, plotStyle))
+            return nullptr;
+    }
 
     const int startRow = (table->selectedRowCount(false) >= 2) ? table->firstSelectedRow(false) : 0;
     const int endRow = (table->selectedRowCount(false) >= 2) ? table->lastSelectedRow(false) : -1;
+
+    if (pureErrToExisting) {
+        Graph *ag = targetMl->activeGraph();
+        if (ag->linkedParentLayer())
+            ag = ag->linkedParentLayer();
+        QString fallbackMaster;
+        for (int k = ag->curves() - 1; k >= 0; --k) {
+            if (auto *dc = dynamic_cast<DataCurve *>(ag->curve(k))) {
+                if (!dynamic_cast<QwtErrorPlotCurve *>(dc) && dc->table() == table) {
+                    fallbackMaster = dc->title().text();
+                    break;
+                }
+            }
+        }
+        if (fallbackMaster.isEmpty()) {
+            for (int k = ag->curves() - 1; k >= 0; --k) {
+                if (auto *dc = dynamic_cast<DataCurve *>(ag->curve(k))) {
+                    if (!dynamic_cast<QwtErrorPlotCurve *>(dc)) {
+                        fallbackMaster = dc->title().text();
+                        break;
+                    }
+                }
+            }
+        }
+        if (!fallbackMaster.isEmpty()) {
+            const QString before = targetMl->captureUndoSnapshot();
+            invalidateModelessGraphDialogs(targetMl);
+            bool anyAdded = false;
+            for (int eIdx : selErrCols) {
+                const QString errFull =
+                        QString(table->name()) + QLatin1Char('_') + table->colLabel(eIdx);
+                const QString masterCol = resolveErrorMasterCurveName(
+                        ag, table, eIdx, QStringList(), fallbackMaster);
+                const int dir = (table->colPlotDesignation(eIdx) == SciDAVis::xErr)
+                        ? QwtErrorPlotCurve::Horizontal
+                        : QwtErrorPlotCurve::Vertical;
+                if (ag->addErrorBars(masterCol, table, errFull, dir))
+                    anyAdded = true;
+            }
+            if (anyAdded) {
+                ag->updatePlot();
+                ag->replot();
+                targetMl->pushUndoSnapshot(tr("Add Error Bars from Worksheet"), before);
+                if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == targetMl)
+                    d_graph_inspector_dock->setTargetMultiLayer(targetMl, true);
+                activateSubWindow(targetMl);
+                emit modified();
+                if (statusBar()) {
+                    statusBar()->showMessage(tr("Added %1 error bar column(s) from %2 to %3.")
+                                                     .arg(selErrCols.size())
+                                                     .arg(table->name(), targetMl->name()),
+                                             3000);
+                }
+                return targetMl;
+            }
+        }
+    }
 
     QStringList cols;
     if (plotStyle == Graph::Histogram || plotStyle == Graph::Pie || plotStyle == Graph::Box) {
@@ -5146,58 +5383,158 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
     if (cols.isEmpty())
         return nullptr;
 
-    MultiLayer *targetMl = nullptr;
-    const QList<MyWidget *> folderWins =
-            current_folder ? current_folder->windowsList() : windowsList();
-    const QList<QMdiSubWindow *> hist = d_workspace.subWindowList(QMdiArea::ActivationHistoryOrder);
-    for (int i = hist.size() - 1; i >= 0; --i) {
-        MultiLayer *cand = qobject_cast<MultiLayer *>(hist.at(i));
-        if (cand && !cand->isEmpty() && folderWins.contains(cand)) {
-            targetMl = cand;
-            break;
-        }
-    }
-    if (!targetMl) {
-        for (int i = folderWins.size() - 1; i >= 0; --i) {
-            MyWidget *mw = folderWins.at(i);
-            if (mw && mw->inherits("MultiLayer")) {
-                MultiLayer *cand = static_cast<MultiLayer *>(mw);
-                if (!cand->isEmpty()) {
-                    targetMl = cand;
-                    break;
-                }
-            }
-        }
-    }
-
     if (!targetMl || !targetMl->activeGraph() || targetMl->activeGraph()->isPiePlot()
         || plotStyle == Graph::Pie)
         return multilayerPlot(table, cols, plotStyle, startRow, endRow);
 
     Graph *ag = targetMl->activeGraph();
+    if (ag->linkedParentLayer())
+        ag = ag->linkedParentLayer();
+
     const QString before = targetMl->captureUndoSnapshot();
     invalidateModelessGraphDialogs(targetMl);
-    ag->insertCurvesList(table, cols, plotStyle, defaultCurveLineWidth, defaultSymbolSize, startRow,
-                         endRow);
+
+    if (plotStyle == Graph::Histogram || plotStyle == Graph::Box) {
+        ag->insertCurvesList(table, cols, plotStyle, defaultCurveLineWidth, defaultSymbolSize,
+                             startRow, endRow);
+        if (ag->hasLegend())
+            ag->reconstructLegend();
+        else
+            ag->newLegend();
+        applyWorksheetMetadataToGraph(ag, table, cols, plotStyle);
+        ag->refreshAutoAxisTitlesFromColumns();
+        ag->setAutoScale();
+        ag->updatePlot();
+        targetMl->pushUndoSnapshot(tr("Add Curves from Worksheet"), before);
+        if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == targetMl)
+            d_graph_inspector_dock->setTargetMultiLayer(targetMl, true);
+        activateSubWindow(targetMl);
+        emit modified();
+        if (statusBar()) {
+            statusBar()->showMessage(tr("Added %1 column(s) from %2 to %3.")
+                                             .arg(cols.size())
+                                             .arg(table->name(), targetMl->name()),
+                                     3000);
+        }
+        return targetMl;
+    }
+
+    // 2D curves: align behavior with handleColumnMimeDrop (style inheritance, right Y axis,
+    // per-error-column master pairing).
+    QVector<int> yColIndices;
+    QVector<int> errColIndices;
+    if (!selYCols.isEmpty()) {
+        yColIndices = selYCols;
+        errColIndices = selErrCols;
+    } else {
+        for (int ci = 0; ci < table->numCols(); ++ci) {
+            const SciDAVis::PlotDesignation pd = table->colPlotDesignation(ci);
+            if (pd == SciDAVis::Y)
+                yColIndices.append(ci);
+            else if (pd == SciDAVis::xErr || pd == SciDAVis::yErr)
+                errColIndices.append(ci);
+        }
+    }
+
+    if (yColIndices.isEmpty())
+        return multilayerPlot(table, cols, plotStyle, startRow, endRow);
+
+    int inheritedLineWidth = defaultCurveLineWidth;
+    int inheritedSymSize = defaultSymbolSize;
+    inheritGraphCurveAppearance(ag, hasExplicitStyle, plotStyle, inheritedLineWidth,
+                                inheritedSymSize);
+
+    const int explicitSingleX = (selXCols.size() == 1) ? selXCols.first() : -1;
+    QStringList insertedFullCols;
+    for (int yIdx : yColIndices) {
+        if (yIdx < 0 || yIdx >= table->numCols())
+            continue;
+        int curXIdx = (explicitSingleX >= 0) ? explicitSingleX : table->colX(yIdx);
+        if (curXIdx < 0 || curXIdx >= table->numCols())
+            curXIdx = table->firstXCol();
+        if (curXIdx < 0 || curXIdx >= table->numCols())
+            curXIdx = (yColIndices.size() == 1 && yIdx == 0 && table->numCols() > 1) ? 1 : 0;
+
+        const QString xFullCol =
+                QString(table->name()) + QLatin1Char('_') + table->colLabel(curXIdx);
+        const QString yFullCol = QString(table->name()) + QLatin1Char('_') + table->colLabel(yIdx);
+        if (!ag->insertCurve(table, xFullCol, yFullCol, plotStyle, startRow, endRow))
+            continue;
+
+        const int newCurveIdx = ag->curves() - 1;
+        int dataCurveOrder = 0;
+        for (int ci = 0; ci < newCurveIdx; ++ci) {
+            if (ag->curveType(ci) != Graph::ErrorBars)
+                ++dataCurveOrder;
+        }
+        CurveLayout cl = ag->initCurveLayout(plotStyle, dataCurveOrder);
+        cl.sSize = inheritedSymSize;
+        cl.lWidth = inheritedLineWidth;
+        ag->updateCurveLayout(newCurveIdx, &cl);
+
+        if (useRightY) {
+            if (QwtPlotCurve *cv = ag->curve(newCurveIdx))
+                cv->setAxis(cv->xAxis(), QwtPlot::yRight);
+        }
+        insertedFullCols.append(yFullCol);
+    }
+
+    if (insertedFullCols.isEmpty())
+        return nullptr;
+
+    if (useRightY)
+        configureRightYAxisSetup(ag);
+
+    if (!errColIndices.isEmpty()) {
+        const QString fallbackMaster = insertedFullCols.last();
+        for (int eIdx : errColIndices) {
+            if (eIdx < 0 || eIdx >= table->numCols())
+                continue;
+            const QString errFull =
+                    QString(table->name()) + QLatin1Char('_') + table->colLabel(eIdx);
+            const QString masterCol = resolveErrorMasterCurveName(
+                    ag, table, eIdx, insertedFullCols, fallbackMaster);
+            const int dir = (table->colPlotDesignation(eIdx) == SciDAVis::xErr)
+                    ? QwtErrorPlotCurve::Horizontal
+                    : QwtErrorPlotCurve::Vertical;
+            ag->addErrorBars(masterCol, table, errFull, dir);
+        }
+    }
+
+    if (useRightY) {
+        applyWorksheetMetadataToGraph(ag, table, insertedFullCols, plotStyle);
+        syncSingleRightAxisColor(ag);
+    } else {
+        ag->refreshAutoAxisTitlesFromColumns();
+    }
+
     if (ag->hasLegend())
         ag->reconstructLegend();
     else
         ag->newLegend();
-    applyWorksheetMetadataToGraph(ag, table, cols, plotStyle);
-    ag->refreshAutoAxisTitlesFromColumns();
-    ag->setAutoScale();
+    disambiguateMultiTableLegendLabels(ag);
+
+    if (useRightY) {
+        if (!ag->isAxisUserLocked(QwtPlot::yRight))
+            ag->setAutoScaleAxis(QwtPlot::yRight);
+    } else {
+        if (!ag->isAxisUserLocked(QwtPlot::yLeft))
+            ag->setAutoScaleAxis(QwtPlot::yLeft);
+    }
+    if (!ag->isAxisUserLocked(QwtPlot::xBottom))
+        ag->setAutoScaleAxis(QwtPlot::xBottom);
     ag->updatePlot();
+    ag->replot();
     targetMl->pushUndoSnapshot(tr("Add Curves from Worksheet"), before);
     if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == targetMl)
         d_graph_inspector_dock->setTargetMultiLayer(targetMl, true);
     activateSubWindow(targetMl);
     emit modified();
     if (statusBar()) {
-        statusBar()->showMessage(
-                tr("Added %1 column(s) from %2 to %3.")
-                        .arg(cols.size())
-                        .arg(table->name(), targetMl->name()),
-                3000);
+        statusBar()->showMessage(tr("Added %1 column(s) from %2 to %3.")
+                                         .arg(insertedFullCols.size())
+                                         .arg(table->name(), targetMl->name()),
+                                 3000);
     }
     return targetMl;
 }
@@ -5946,10 +6283,12 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
                 for (int eIdx : errColIndices) {
                     const QString errFull =
                             QString(tbl->name()) + QStringLiteral("_") + tbl->colLabel(eIdx);
+                    const QString masterCol = resolveErrorMasterCurveName(
+                            ag, tbl, eIdx, QStringList(), targetMaster);
                     const int dir = (tbl->colPlotDesignation(eIdx) == SciDAVis::xErr)
                             ? QwtErrorPlotCurve::Horizontal
                             : QwtErrorPlotCurve::Vertical;
-                    if (ag->addErrorBars(targetMaster, tbl, errFull, dir))
+                    if (ag->addErrorBars(masterCol, tbl, errFull, dir))
                         anyAdded = true;
                 }
                 if (anyAdded) {
@@ -6010,24 +6349,9 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
 
     int inheritedLineWidth = defaultCurveLineWidth;
     int inheritedSymSize = defaultSymbolSize;
-    if (!createdNewGraph && !replaceExisting && targetGraph) {
-        for (int ci = 0; ci < targetGraph->curves(); ++ci) {
-            const int ct = targetGraph->curveType(ci);
-            if (ct == Graph::Line || ct == Graph::Scatter || ct == Graph::LineSymbols
-                || ct == Graph::Spline || ct == Graph::VerticalSteps
-                || ct == Graph::HorizontalSteps) {
-                if (!hasExplicitStyle)
-                    style = ct;
-                if (const QwtPlotCurve *ec = targetGraph->curve(ci)) {
-                    if (ec->pen().width() > 0)
-                        inheritedLineWidth = ec->pen().width();
-                    if (ec->symbol().size().width() > 0)
-                        inheritedSymSize = ec->symbol().size().width();
-                }
-                break;
-            }
-        }
-    }
+    if (!createdNewGraph && !replaceExisting && targetGraph)
+        inheritGraphCurveAppearance(targetGraph, hasExplicitStyle, style, inheritedLineWidth,
+                                    inheritedSymSize);
 
     QStringList insertedFullCols;
     for (int pos = 0; pos < yColIndices.size(); ++pos) {
@@ -6080,31 +6404,18 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
         return false;
     }
 
-    if (useRightY && targetGraph->plotWidget()) {
-        targetGraph->enableAxis(QwtPlot::yRight, true);
-        QStringList tickLbls = targetGraph->enabledTickLabels();
-        if (tickLbls.size() > QwtPlot::yRight) {
-            tickLbls[QwtPlot::yRight] = QStringLiteral("1");
-            targetGraph->setEnabledTickLabels(tickLbls);
-        }
-        targetGraph->setAxisTicksLength(QwtPlot::yRight, ScaleDraw::In, ScaleDraw::In,
-                                        targetGraph->minorTickLength(),
-                                        targetGraph->majorTickLength());
-        QFont rf = targetGraph->axisTitleFont(QwtPlot::yRight);
-        rf.setFamily(QStringLiteral("Arial"));
-        targetGraph->setAxisTitleFont(QwtPlot::yRight, rf);
-        QFont rtf = targetGraph->axisFont(QwtPlot::yRight);
-        rtf.setFamily(QStringLiteral("Arial"));
-        targetGraph->setAxisFont(QwtPlot::yRight, rtf);
-    }
+    if (useRightY)
+        configureRightYAxisSetup(targetGraph);
 
     if (!errColIndices.isEmpty()) {
-        const QString masterCol = insertedFullCols.last();
+        const QString fallbackMaster = insertedFullCols.last();
         for (int eIdx : errColIndices) {
             if (eIdx < 0 || eIdx >= tbl->numCols())
                 continue;
             const QString errFull =
                     QString(tbl->name()) + QStringLiteral("_") + tbl->colLabel(eIdx);
+            const QString masterCol = resolveErrorMasterCurveName(
+                    targetGraph, tbl, eIdx, insertedFullCols, fallbackMaster);
             const int dir = (tbl->colPlotDesignation(eIdx) == SciDAVis::xErr)
                     ? QwtErrorPlotCurve::Horizontal
                     : QwtErrorPlotCurve::Vertical;
@@ -6115,22 +6426,8 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
     if (createdNewGraph) {
         targetGraph->newLegend();
         applyWorksheetMetadataToGraph(targetGraph, tbl, insertedFullCols, style);
-        if (useRightY) {
-            int rightCurveCount = 0;
-            int rightCurveIdx = -1;
-            for (int ci = 0; ci < targetGraph->curves(); ++ci) {
-                if (targetGraph->curveType(ci) == Graph::ErrorBars)
-                    continue;
-                if (const QwtPlotCurve *cv = targetGraph->curve(ci)) {
-                    if (cv->yAxis() == QwtPlot::yRight) {
-                        ++rightCurveCount;
-                        rightCurveIdx = ci;
-                    }
-                }
-            }
-            if (rightCurveCount == 1 && rightCurveIdx >= 0)
-                targetGraph->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
-        }
+        if (useRightY)
+            syncSingleRightAxisColor(targetGraph);
         targetGraph->setAutoScale();
         targetMl->arrangeLayers(false, false);
         if (targetMl->undoStack())
@@ -6142,22 +6439,8 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
         else
             targetGraph->refreshAutoAxisTitlesFromColumns();
 
-        if (useRightY) {
-            int rightCurveCount = 0;
-            int rightCurveIdx = -1;
-            for (int ci = 0; ci < targetGraph->curves(); ++ci) {
-                if (targetGraph->curveType(ci) == Graph::ErrorBars)
-                    continue;
-                if (const QwtPlotCurve *cv = targetGraph->curve(ci)) {
-                    if (cv->yAxis() == QwtPlot::yRight) {
-                        ++rightCurveCount;
-                        rightCurveIdx = ci;
-                    }
-                }
-            }
-            if (rightCurveCount == 1 && rightCurveIdx >= 0)
-                targetGraph->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
-        }
+        if (useRightY)
+            syncSingleRightAxisColor(targetGraph);
 
         if (targetGraph->legend())
             targetGraph->reconstructLegend();

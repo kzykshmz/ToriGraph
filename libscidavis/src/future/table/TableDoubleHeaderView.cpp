@@ -205,7 +205,7 @@ bool TableCommentsHeaderView::anyColumnHasFormula() const
 
 int TableCommentsHeaderView::subRowCount() const
 {
-    return anyColumnHasFormula() ? 4 : 3;
+    return 4;
 }
 
 QSize TableCommentsHeaderView::sizeHint() const
@@ -262,25 +262,16 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
             if (!ln.isEmpty()) {
                 cellTxt = ln;
                 lineFont.setWeight(QFont::DemiBold);
-            } else if (logicalIndex == 0) {
-                cellTxt = tr("Long Name");
-                isPlaceholder = true;
             }
         } else if (r == 1) {
             if (!u.isEmpty()) {
                 cellTxt = QStringLiteral("[") + u + QStringLiteral("]");
                 lineCol = QColor(0x47, 0x55, 0x69);
-            } else if (logicalIndex == 0) {
-                cellTxt = tr("Units");
-                isPlaceholder = true;
             }
         } else if (r == 2) {
             if (!cmt.isEmpty() && cmt != ln) {
                 cellTxt = cmt;
                 lineCol = QColor(0x47, 0x55, 0x69);
-            } else if (logicalIndex == 0) {
-                cellTxt = tr("Comments");
-                isPlaceholder = true;
             }
         } else {
             if (!fx.isEmpty() || !fxErr.isEmpty()) {
@@ -325,9 +316,6 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
                                       lfm.elidedText(exprTxt, Qt::ElideRight, exprRect.width()));
                 }
                 continue;
-            } else if (logicalIndex == 0) {
-                cellTxt = QStringLiteral("F(x)=");
-                isPlaceholder = true;
             }
         }
 
@@ -432,7 +420,7 @@ void TableDoubleHeaderView::setModel(QAbstractItemModel *model)
     connect(model, &QAbstractItemModel::layoutChanged, this, [this]() { refresh(); });
     connect(model, &QAbstractItemModel::dataChanged, this,
             [this](const QModelIndex &, const QModelIndex &) { scheduleSubRowCheck(); });
-    d_last_subrow_count = d_slave ? d_slave->subRowCount() : 3;
+    d_last_subrow_count = d_slave ? d_slave->subRowCount() : 4;
 }
 
 void TableDoubleHeaderView::paintSection(QPainter *painter, const QRect &rect,
@@ -526,7 +514,7 @@ void TableDoubleHeaderView::scheduleSubRowCheck()
 void TableDoubleHeaderView::refresh()
 {
     d_refresh_pending = false;
-    d_last_subrow_count = d_slave ? d_slave->subRowCount() : 3;
+    d_last_subrow_count = d_slave ? d_slave->subRowCount() : 4;
     // adjust geometry and repaint header (still looking for a more elegant solution)
     d_slave->setStretchLastSection(true); // ugly hack (flaw in Qt? Does anyone know a better way?)
     d_slave->updateGeometry();
@@ -591,11 +579,12 @@ void TableDoubleHeaderView::mouseMoveEvent(QMouseEvent *event)
         const QPoint pos = event->pos();
         const int dist = (pos - d_drag_start_pos).manhattanLength();
         const bool verticalEscape = (pos.y() > height() + 4 || pos.y() < -4);
+        const bool horizontalEscape = (pos.x() < -4 || pos.x() > width() + 4);
         const bool modifierDrag =
                 (event->modifiers() & (Qt::AltModifier | Qt::ControlModifier))
                 && (dist >= QApplication::startDragDistance());
 
-        if (verticalEscape || modifierDrag) {
+        if (verticalEscape || horizontalEscape || modifierDrag) {
             d_drag_started = true;
             d_drag_candidate = false;
             const int clickedCol = d_pressed_logical_col;
@@ -709,7 +698,7 @@ bool TableDoubleHeaderView::handleSubHeaderDoubleClick(const QPoint &pos)
         return false;
 
     const int lineH = d_slave ? d_slave->subRowLineHeight() : 17;
-    const int maxRows = d_slave ? d_slave->subRowCount() : 3;
+    const int maxRows = d_slave ? d_slave->subRowCount() : 4;
     const int subRow = qBound(0, (pos.y() - topH - 2) / qMax(1, lineH), qMax(0, maxRows - 1));
     beginInlineSubHeaderEdit(col, subRow);
     return true;
@@ -994,7 +983,7 @@ bool TableDoubleHeaderView::eventFilter(QObject *watched, QEvent *event)
             const int curCol = d_inline_col;
             const int curSub = d_inline_subrow;
             const int totalCols = count();
-            const int maxRows = d_slave ? d_slave->subRowCount() : 3;
+            const int maxRows = d_slave ? d_slave->subRowCount() : 4;
             commitInlineSubHeaderEdit();
             int nextCol = curCol;
             int nextSub = curSub;
@@ -1031,17 +1020,28 @@ bool TableDoubleHeaderView::eventFilter(QObject *watched, QEvent *event)
 
 bool TableDoubleHeaderView::viewportEvent(QEvent *event)
 {
-    if (event && event->type() == QEvent::ToolTip && d_show_comments && d_slave && d_slave->model()) {
+    if (event && event->type() == QEvent::ToolTip) {
         QHelpEvent *he = static_cast<QHelpEvent *>(event);
-        if (he->pos().y() >= topHeaderHeight()) {
-            const int col = logicalIndexAt(he->pos());
-            if (col >= 0) {
-                const QString tip =
+        const int col = logicalIndexAt(he->pos());
+        if (col >= 0) {
+            const QString dragHint = tr("Drag column header to a graph to add a curve");
+            if (he->pos().y() >= topHeaderHeight() && d_show_comments && d_slave
+                && d_slave->model()) {
+                QString tip =
                         d_slave->model()->headerData(col, Qt::Horizontal, Qt::ToolTipRole).toString();
                 if (!tip.isEmpty()) {
+                    if (Qt::mightBeRichText(tip))
+                        tip += QStringLiteral("<br/>") + dragHint.toHtmlEscaped();
+                    else
+                        tip += QLatin1Char('\n') + dragHint;
                     QToolTip::showText(he->globalPos(), tip, this);
                     return true;
                 }
+            } else if (he->pos().y() < topHeaderHeight() && model()) {
+                QString tip = model()->headerData(col, Qt::Horizontal, Qt::ToolTipRole).toString();
+                tip = tip.isEmpty() ? dragHint : (tip + QLatin1Char('\n') + dragHint);
+                QToolTip::showText(he->globalPos(), tip, this);
+                return true;
             }
         }
     }

@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "ErrDialog.h"
+#include "I18nJapanese.h"
 #include "Table.h"
 #include "ApplicationWindow.h"
 #include "MultiLayer.h"
@@ -51,6 +52,25 @@
 #include <QSignalBlocker>
 #include <QWidget>
 #include <cmath>
+
+namespace {
+QString formatErrColumnDisplay(Table *t, int colIdx, const QString &rawName)
+{
+    if (!t || colIdx < 0 || colIdx >= t->numCols())
+        return rawName;
+    const QString shortCol = t->colLabel(colIdx);
+    const QString longName = t->colLongName(colIdx).trimmed();
+    const QString units = t->colUnits(colIdx).trimmed();
+    QString meta;
+    if (!longName.isEmpty() && longName != shortCol && !units.isEmpty())
+        meta = QStringLiteral(" [%1 (%2)]").arg(longName, units);
+    else if (!longName.isEmpty() && longName != shortCol)
+        meta = QStringLiteral(" [%1]").arg(longName);
+    else if (!units.isEmpty())
+        meta = QStringLiteral(" [(%1)]").arg(units);
+    return rawName + meta;
+}
+} // namespace
 
 ErrDialog::ErrDialog(QWidget *parent, Qt::WindowFlags fl)
     : QDialog(parent, fl), srcTables(nullptr)
@@ -204,6 +224,44 @@ int ErrDialog::findMatchingTableIndex(const QString &curveName, QString *outShor
     return chosen;
 }
 
+QString ErrDialog::currentCurveName() const
+{
+    if (!nameLabel)
+        return QString();
+    const QString data = nameLabel->currentData().toString();
+    return data.isEmpty() ? nameLabel->currentText() : data;
+}
+
+void ErrDialog::refreshCurveDisplayNames()
+{
+    if (!nameLabel)
+        return;
+    QSignalBlocker blocker(nameLabel);
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
+    for (int i = 0; i < nameLabel->count(); ++i) {
+        QString raw = nameLabel->itemData(i).toString();
+        if (raw.isEmpty()) {
+            raw = nameLabel->itemText(i);
+            nameLabel->setItemData(i, raw);
+        }
+        QString shortCol;
+        const int tabIdx = findMatchingTableIndex(raw, &shortCol);
+        Table *t = nullptr;
+        if (srcTables && tabIdx >= 0 && tabIdx < srcTables->size())
+            t = qobject_cast<Table *>(srcTables->at(tabIdx));
+        if (!t && app)
+            t = app->table(raw);
+        int colIdx = -1;
+        if (t) {
+            if (!shortCol.isEmpty())
+                colIdx = t->colIndex(shortCol);
+            if (colIdx < 0)
+                colIdx = t->colIndex(raw);
+        }
+        nameLabel->setItemText(i, formatErrColumnDisplay(t, colIdx, raw));
+    }
+}
+
 void ErrDialog::preselectBestErrorColumn(int tabnr)
 {
     if (!srcTables || tabnr < 0 || tabnr >= srcTables->size() || colNamesBox->count() <= 0)
@@ -213,13 +271,14 @@ void ErrDialog::preselectBestErrorColumn(int tabnr)
     if (!t || t->numCols() <= 0)
         return;
 
+    const QString curCurve = currentCurveName();
     QString shortColName;
-    const int matchedTab = findMatchingTableIndex(nameLabel->currentText(), &shortColName);
+    const int matchedTab = findMatchingTableIndex(curCurve, &shortColName);
     int yColIdx = -1;
     if (matchedTab == tabnr && !shortColName.isEmpty())
         yColIdx = t->colIndex(shortColName);
     if (yColIdx < 0)
-        yColIdx = t->colIndex(nameLabel->currentText());
+        yColIdx = t->colIndex(curCurve);
 
     int baseColIdx = yColIdx;
     if (xErrBox->isChecked() && yColIdx >= 0) {
@@ -279,7 +338,7 @@ void ErrDialog::onCurveOrDirectionChanged()
     if (!srcTables || srcTables->isEmpty())
         return;
 
-    const int matched = findMatchingTableIndex(nameLabel->currentText());
+    const int matched = findMatchingTableIndex(currentCurveName());
     if (matched >= 0 && matched != tableNamesBox->currentIndex()) {
         {
             QSignalBlocker blocker(tableNamesBox);
@@ -296,8 +355,10 @@ void ErrDialog::setCurveNames(const QStringList &names)
     {
         QSignalBlocker blocker(nameLabel);
         nameLabel->clear();
-        nameLabel->addItems(names);
+        for (const QString &n : names)
+            nameLabel->addItem(n, n);
     }
+    refreshCurveDisplayNames();
     onCurveOrDirectionChanged();
 }
 
@@ -316,12 +377,13 @@ void ErrDialog::setSrcTables(QList<MyWidget *> *tables)
                 tableNamesBox->addItem(tName);
             }
         }
-        const int matched = findMatchingTableIndex(nameLabel->currentText());
+        const int matched = findMatchingTableIndex(currentCurveName());
         if (matched >= 0)
             tableNamesBox->setCurrentIndex(matched);
         else if (tableNamesBox->count() > 0)
             tableNamesBox->setCurrentIndex(0);
     }
+    refreshCurveDisplayNames();
     selectSrcTable(tableNamesBox->currentIndex());
 }
 
@@ -331,8 +393,12 @@ void ErrDialog::selectSrcTable(int tabnr)
         QSignalBlocker blocker(colNamesBox);
         colNamesBox->clear();
         if (srcTables && tabnr >= 0 && tabnr < srcTables->size()) {
-            if (Table *t = qobject_cast<Table *>(srcTables->at(tabnr)))
-                colNamesBox->addItems(t->colNames());
+            if (Table *t = qobject_cast<Table *>(srcTables->at(tabnr))) {
+                for (int c = 0; c < t->numCols(); ++c) {
+                    const QString shortName = t->colLabel(c);
+                    colNamesBox->addItem(formatErrColumnDisplay(t, c, shortName), shortName);
+                }
+            }
         }
     }
     preselectBestErrorColumn(tabnr);
@@ -340,7 +406,7 @@ void ErrDialog::selectSrcTable(int tabnr)
 
 void ErrDialog::add()
 {
-    const QString curveName = nameLabel->currentText();
+    const QString curveName = currentCurveName();
     if (curveName.isEmpty())
         return;
 
@@ -351,8 +417,10 @@ void ErrDialog::add()
             app ? qobject_cast<MultiLayer *>(app->d_workspace.activeSubWindow()) : nullptr;
 
     if (columnBox->isChecked()) {
-        emit options(curveName,
-                     tableNamesBox->currentText() + QLatin1Char('_') + colNamesBox->currentText(),
+        const QString colShort = colNamesBox->currentData().toString().isEmpty()
+                ? colNamesBox->currentText()
+                : colNamesBox->currentData().toString();
+        emit options(curveName, tableNamesBox->currentText() + QLatin1Char('_') + colShort,
                      direction);
     } else if (adjacentColBox->isChecked()) {
         QString shortColName;
@@ -470,6 +538,10 @@ ErrDialog::~ErrDialog() { }
 
 void ErrDialog::languageChange()
 {
+    ToriGraphFullJapaneseTranslator::registerContextTranslation(
+            QStringLiteral("ErrDialog"),
+            QStringLiteral("Unbiased Standard Deviation of entire Y column (uniform)"),
+            QString::fromUtf8("Y列全体の不偏標準偏差（全点一律）"));
     setWindowTitle(tr("Error Bars"));
     xErrBox->setText(tr("&X Error Bars"));
     buttonAdd->setText(tr("&Add"));
@@ -478,7 +550,7 @@ void ErrDialog::languageChange()
     adjacentColBox->setText(tr("Adjacent Column (Next to Y)"));
     percentBox->setText(tr("Percent of data (%)"));
     valueBox->setText(tr("5"));
-    standardBox->setText(tr("Standard Deviation of Data"));
+    standardBox->setText(tr("Unbiased Standard Deviation of entire Y column (uniform)"));
     standardErrorBox->setText(tr("Standard Error of Mean (SE)"));
     yErrBox->setText(tr("&Y Error Bars"));
     buttonCancel->setText(tr("&Close"));

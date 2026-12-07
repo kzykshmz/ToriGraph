@@ -60,7 +60,7 @@ struct DataCurveTableRebinder : public DataCurve
         if (!c || !newTable || c->table() == newTable)
             return;
         const bool wasFull = c->isFullRange();
-        Table *DataCurve::*tblMember = &DataCurveTableRebinder::d_table;
+        QPointer<Table> DataCurve::*tblMember = &DataCurveTableRebinder::d_table;
         int DataCurve::*startMember = &DataCurveTableRebinder::d_start_row;
         int DataCurve::*endMember = &DataCurveTableRebinder::d_end_row;
         c->*tblMember = newTable;
@@ -162,9 +162,14 @@ void AssociationsDialog::updateCurves()
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
 
+    bool addedAnyErrorCurve = false;
     for (int i = 0; i < associations->count(); i++) {
-        if (associations->item(i))
+        if (associations->item(i)) {
+            const int beforeCurves = graphGuard->curves();
             changePlotAssociation(i, plotAssociation(associations->item(i)->text()));
+            if (graphGuard->curves() != beforeCurves)
+                addedAnyErrorCurve = true;
+        }
     }
     if (graphGuard)
         graphGuard->updatePlot();
@@ -173,6 +178,12 @@ void AssociationsDialog::updateCurves()
 
     if (mlGuard && !beforeSnap.isEmpty())
         mlGuard->pushUndoSnapshot(tr("Plot Associations"), beforeSnap);
+    if (addedAnyErrorCurve && graphGuard) {
+        const int curRow = associations->currentRow();
+        setGraph(graphGuard.data());
+        if (curRow >= 0 && curRow < associations->count())
+            associations->setCurrentRow(curRow);
+    }
 }
 
 void AssociationsDialog::changePlotAssociation(int curve, const QString &text)
@@ -199,6 +210,39 @@ void AssociationsDialog::changePlotAssociation(int curve, const QString &text)
         c->setXColumnName(lst[0].remove("(X)"));
         c->setTitle(lst[1].remove("(Y)"));
         c->loadData();
+    } else if (lst.count() >= 3 && !dynamic_cast<QwtErrorPlotCurve *>(c)
+               && !dynamic_cast<VectorCurve *>(c)) {
+        // XY DataCurve with newly assigned or updated xErr / yErr column(s)
+        c->setXColumnName(lst[0].remove("(X)"));
+        c->setTitle(lst[1].remove("(Y)"));
+        c->loadData();
+        for (int k = 2; k < lst.count(); ++k) {
+            QString tok = lst[k];
+            if (!tok.contains("(xErr)") && !tok.contains("(yErr)"))
+                continue;
+            const int dir = tok.contains("(xErr)") ? QwtErrorPlotCurve::Horizontal
+                                                   : QwtErrorPlotCurve::Vertical;
+            const QString erColShort = tok.remove("(xErr)").remove("(yErr)").trimmed();
+            if (erColShort.isEmpty() || !c->table())
+                continue;
+            QwtErrorPlotCurve *existingEr = nullptr;
+            for (int ci = 0; ci < graphGuard->curves(); ++ci) {
+                auto *er = dynamic_cast<QwtErrorPlotCurve *>(graphGuard->curve(ci));
+                if (er && er->masterCurve() == c && er->direction() == dir) {
+                    existingEr = er;
+                    break;
+                }
+            }
+            if (existingEr) {
+                if (existingEr->table() != c->table())
+                    DataCurveTableRebinder::rebindTable(existingEr, c->table());
+                existingEr->setTitle(erColShort);
+                existingEr->loadData();
+            } else {
+                const QString fullErr = c->table()->name() + QLatin1Char('_') + erColShort;
+                graphGuard->addErrorBars(c->title().text(), c->table(), fullErr, dir);
+            }
+        }
     } else if (lst.count() == 3) { // curve with error bars
         QwtErrorPlotCurve *er = dynamic_cast<QwtErrorPlotCurve *>(c);
         if (!er)
@@ -505,9 +549,11 @@ void AssociationsDialog::updateColumnTypes()
     QString yColName = cols[1].remove("(Y)");
 
     int n = (int)cols.count();
+    table->showColumn(3);
+    table->showColumn(4);
     if (n == 2) {
-        table->hideColumn(3);
-        table->hideColumn(4);
+        table->horizontalHeaderItem(3)->setText(tr("xErr"));
+        table->horizontalHeaderItem(4)->setText(tr("yErr"));
     }
 
     QScopedValueRollback<bool> guard(d_updatingCheckboxes, true);
@@ -526,28 +572,57 @@ void AssociationsDialog::updateColumnTypes()
 
     bool xerr = false, yerr = false, vectors = false;
     QString errColName, xEndColName, yEndColName;
+    QString existingXErrCol, existingYErrCol;
+    if (n == 2 && graphGuard) {
+        const int rowIdx = associations->currentRow();
+        if (rowIdx >= 0 && rowIdx < dataCurvesList.size()) {
+            DataCurve *curDc = dynamic_cast<DataCurve *>(graphGuard->curve(dataCurvesList[rowIdx]));
+            if (curDc) {
+                for (int ci = 0; ci < graphGuard->curves(); ++ci) {
+                    auto *er = dynamic_cast<QwtErrorPlotCurve *>(graphGuard->curve(ci));
+                    if (!er || er->masterCurve() != curDc)
+                        continue;
+                    QString shortErr = er->title().text();
+                    if (er->table()) {
+                        const QString pfx = er->table()->name() + QLatin1Char('_');
+                        if (shortErr.startsWith(pfx))
+                            shortErr = shortErr.mid(pfx.length());
+                    }
+                    if (er->direction() == QwtErrorPlotCurve::Horizontal)
+                        existingXErrCol = shortErr;
+                    else
+                        existingYErrCol = shortErr;
+                }
+            }
+        }
+    }
     if (n > 2) {
-        table->showColumn(3);
-        table->showColumn(4);
-
         if (cols[2].contains("(xErr)") || cols[2].contains("(yErr)")) { // if error bars
             table->horizontalHeaderItem(3)->setText(tr("xErr"));
             table->horizontalHeaderItem(4)->setText(tr("yErr"));
         }
 
-        if (cols[2].contains("(xErr)")) {
-            xerr = true;
-            errColName = cols[2].remove("(xErr)");
-        } else if (cols[2].contains("(yErr)")) {
-            yerr = true;
-            errColName = cols[2].remove("(yErr)");
-        } else if (cols.count() > 3 && cols[2].contains("(X)") && cols[3].contains("(Y)")) {
+        for (int k = 2; k < n; ++k) {
+            if (cols[k].contains("(xErr)")) {
+                xerr = true;
+                QString s = cols[k];
+                errColName = s.remove("(xErr)");
+                existingXErrCol = errColName;
+            } else if (cols[k].contains("(yErr)")) {
+                yerr = true;
+                QString s = cols[k];
+                errColName = s.remove("(yErr)");
+                existingYErrCol = errColName;
+            }
+        }
+        if (!xerr && !yerr && cols.count() > 3 && cols[2].contains("(X)") && cols[3].contains("(Y)")) {
             vectors = true;
             xEndColName = cols[2].remove("(X)");
             yEndColName = cols[3].remove("(Y)");
             table->horizontalHeaderItem(3)->setText(tr("xEnd"));
             table->horizontalHeaderItem(4)->setText(tr("yEnd"));
-        } else if (cols.count() > 3 && cols[2].contains("(A)") && cols[3].contains("(M)")) {
+        } else if (!xerr && !yerr && cols.count() > 3 && cols[2].contains("(A)")
+                   && cols[3].contains("(M)")) {
             vectors = true;
             xEndColName = cols[2].remove("(A)");
             yEndColName = cols[3].remove("(M)");
@@ -561,11 +636,13 @@ void AssociationsDialog::updateColumnTypes()
         const QString colName = colItem ? colItem->text() : QString();
         if (auto *it = qobject_cast<QCheckBox *>(table->cellWidget(i, 3))) {
             QSignalBlocker b(it);
-            it->setChecked((xerr || vectors) && (colName == errColName || colName == xEndColName));
+            it->setChecked((!existingXErrCol.isEmpty() && colName == existingXErrCol)
+                           || (vectors && colName == xEndColName));
         }
         if (auto *it = qobject_cast<QCheckBox *>(table->cellWidget(i, 4))) {
             QSignalBlocker b(it);
-            it->setChecked((yerr || vectors) && (colName == errColName || colName == yEndColName));
+            it->setChecked((!existingYErrCol.isEmpty() && colName == existingYErrCol)
+                           || (vectors && colName == yEndColName));
         }
     }
 }
@@ -651,23 +728,59 @@ void AssociationsDialog::updatePlotAssociation(int row, int col)
     } else if (col == 2) {
         cols[1] = rowItem->text() + "(Y)";
         text = lst[0] + ": " + cols.join(",");
-    } else if (col == 3 && cols.size() >= 3) {
-        if (text.contains("(A)") || text.count("(X)") == 2) {
+    } else if (col == 3) {
+        if (cols.size() >= 3 && (text.contains("(A)") || text.count("(X)") == 2)) {
             cols[2] = rowItem->text() + (text.contains("(A)") ? "(A)" : "(X)");
             text = lst[0] + ": " + cols.join(",");
         } else if (text.count("(X)") == 1) {
-            cols[2] = rowItem->text() + "(xErr)";
-            text = lst[0] + ": " + cols.join(",");
-            uncheckCol(4);
+            const bool isPlainDataCurve = (index < dataCurvesList.size() && graphGuard
+                                           && !dynamic_cast<QwtErrorPlotCurve *>(
+                                                   graphGuard->curve(dataCurvesList[index])));
+            if (isPlainDataCurve) {
+                int xErrSlot = -1;
+                for (int k = 2; k < cols.size(); ++k) {
+                    if (cols[k].contains("(xErr)")) {
+                        xErrSlot = k;
+                        break;
+                    }
+                }
+                if (xErrSlot >= 0)
+                    cols[xErrSlot] = rowItem->text() + "(xErr)";
+                else
+                    cols.append(rowItem->text() + "(xErr)");
+                text = lst[0] + ": " + cols.join(",");
+            } else if (cols.size() >= 3) {
+                cols[2] = rowItem->text() + "(xErr)";
+                text = lst[0] + ": " + cols.join(",");
+                uncheckCol(4);
+            }
         }
-    } else if (col == 4 && cols.size() >= 3) {
-        if (text.contains("(M)") && cols.size() >= 4) { // vect XYAM curve
+    } else if (col == 4) {
+        if (cols.size() >= 4 && text.contains("(M)")) { // vect XYAM curve
             cols[3] = rowItem->text() + "(M)";
             text = lst[0] + ": " + cols.join(",");
         } else if (!text.contains("(M)") && text.count("(X)") == 1) {
-            cols[2] = rowItem->text() + "(yErr)";
-            text = lst[0] + ": " + cols.join(",");
-            uncheckCol(3);
+            const bool isPlainDataCurve = (index < dataCurvesList.size() && graphGuard
+                                           && !dynamic_cast<QwtErrorPlotCurve *>(
+                                                   graphGuard->curve(dataCurvesList[index])));
+            if (isPlainDataCurve) {
+                int yErrSlot = -1;
+                for (int k = 2; k < cols.size(); ++k) {
+                    if (cols[k].contains("(yErr)")) {
+                        yErrSlot = k;
+                        break;
+                    }
+                }
+                if (yErrSlot >= 0)
+                    cols[yErrSlot] = rowItem->text() + "(yErr)";
+                else
+                    cols.append(rowItem->text() + "(yErr)");
+                text = lst[0] + ": " + cols.join(",");
+            } else if (cols.size() >= 3) {
+                cols[2] = rowItem->text() + "(yErr)";
+                text = lst[0] + ": " + cols.join(",");
+                uncheckCol(3);
+            }
         } else if (text.count("(Y)") == 2 && cols.size() >= 4) { // vect XYXY curve
             cols[3] = rowItem->text() + "(Y)";
             text = lst[0] + ": " + cols.join(",");

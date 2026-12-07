@@ -818,6 +818,43 @@ Table *WorkbookManager::addSheet(const QString &book, const QString &label, int 
     return t;
 }
 
+Table *WorkbookManager::duplicateSheet(Table *t, QString *err)
+{
+    if (!t) {
+        setErr(err, wbTr("No worksheet was given."));
+        return nullptr;
+    }
+    Book *b = bookFor(t);
+    if (!b) {
+        setErr(err, wbTr("The worksheet is not in a workbook."));
+        return nullptr;
+    }
+    const QString bookName = b->name;
+    const int idx = b->sheets.indexOf(t);
+    const QString srcLabel = sheetLabel(b->prefix, t->name());
+    const QString baseLabel = srcLabel.isEmpty() ? QStringLiteral("Sheet_Copy")
+                                                 : (srcLabel + QStringLiteral("_Copy"));
+    QPointer<Table> srcPtr(t);
+    Table *dst = addSheet(bookName, baseLabel, idx >= 0 ? idx + 1 : -1, false, err);
+    if (!dst || !srcPtr)
+        return dst;
+
+    dst->copy(srcPtr);
+    const int nCols = std::min(srcPtr->numCols(), dst->numCols());
+    for (int c = 0; c < nCols; ++c)
+        dst->setColumnWidth(c, srcPtr->columnWidth(c));
+    dst->showComments(srcPtr->areCommentsShown());
+    if (!srcPtr->windowLabel().isEmpty()) {
+        dst->setWindowLabel(srcPtr->windowLabel());
+        dst->setCaptionPolicy(srcPtr->captionPolicy());
+    }
+    setCurrentSheet(dst, true);
+    refreshExplorer();
+    if (d_app)
+        d_app->modifiedProject();
+    return dst;
+}
+
 bool WorkbookManager::attachTable(const QString &book, Table *t, int index, QString *err)
 {
     Book *b = find(book);
@@ -1722,6 +1759,12 @@ void WorkbookManager::buildSheetMenu(QMenu *menu, Table *t, bool fromTab)
                     addSheet(book, QString(), -1, true);
             });
         });
+        menu->addAction(wbTr("D&uplicate Sheet"), this, [this, sp, later]() {
+            later([this, sp]() {
+                if (sp)
+                    duplicateSheet(sp);
+            });
+        });
         menu->addAction(wbTr("&Rename Sheet..."), this, [this, sp]() {
             if (sp)
                 showRenameSheetDialog(sp);
@@ -2256,6 +2299,7 @@ void WorkbookManager::registerTranslations()
         "新しいブック: 1 つのウィンドウに複数のワークシートをシートのタブとしてまとめます");
     reg("&Workbook", "ブック(&W)");
     reg("&Add Sheet", "シートを追加(&A)");
+    reg("D&uplicate Sheet", "シートを複製(&U)");
     reg("&Rename Sheet...", "シート名の変更(&R)...");
     reg("&Delete Sheet...", "シートを削除(&D)...");
     reg("Move Sheet &Left", "シートを左へ移動(&L)");

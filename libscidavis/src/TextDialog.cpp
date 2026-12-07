@@ -60,6 +60,18 @@ void clampFontPointSize(QFont &f)
 }
 } // namespace
 
+namespace {
+int alphaToOpacityPct(int alpha)
+{
+    return qBound(0, qRound(alpha * 100.0 / 255.0), 100);
+}
+
+int opacityPctToAlpha(int pct)
+{
+    return qBound(0, qRound(pct * 255.0 / 100.0), 255);
+}
+} // namespace
+
 TextDialog::TextDialog(TextType type, QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
     setWindowTitle(tr("Text options"));
@@ -126,9 +138,10 @@ TextDialog::TextDialog(TextType type, QWidget *parent, Qt::WindowFlags fl) : QDi
                                               // should be implemented
         topLayout->addWidget(new QLabel(tr("Opacity")), 3, 0);
         boxBackgroundTransparency = new QSpinBox();
-        boxBackgroundTransparency->setRange(0, 255);
+        boxBackgroundTransparency->setRange(0, 100);
         boxBackgroundTransparency->setSingleStep(5);
-        boxBackgroundTransparency->setWrapping(true);
+        boxBackgroundTransparency->setSuffix(QStringLiteral("%"));
+        boxBackgroundTransparency->setWrapping(false);
         boxBackgroundTransparency->setSpecialValueText(tr("Transparent"));
         // add background button
         topLayout->addWidget(boxBackgroundTransparency, 3, 1);
@@ -228,7 +241,7 @@ void TextDialog::apply()
         emit changeFont(selectedFont);
     } else {
         QColor c = backgroundBtn->color();
-        c.setAlpha(boxBackgroundTransparency->value());
+        c.setAlpha(opacityPctToAlpha(boxBackgroundTransparency->value()));
         emit values(textEditBox->toPlainText(), angle(), backgroundBox->currentIndex(),
                     selectedFont, colorBtn->color(), c);
     }
@@ -244,7 +257,7 @@ void TextDialog::setDefaultValues()
         selectedFont.setFamily(QStringLiteral("Arial"));
 
     QColor c = backgroundBtn->color();
-    c.setAlpha(boxBackgroundTransparency->value());
+    c.setAlpha(opacityPctToAlpha(boxBackgroundTransparency->value()));
     app->setLegendDefaultSettings(backgroundBox->currentIndex(), selectedFont, colorBtn->color(),
                                   c);
 }
@@ -359,8 +372,9 @@ void TextDialog::setTextColor(QColor c)
 
 void TextDialog::setBackgroundColor(QColor c)
 {
-    boxBackgroundTransparency->setValue(c.alpha());
-    backgroundBtn->setEnabled(c.alpha());
+    const int pct = alphaToOpacityPct(c.alpha());
+    boxBackgroundTransparency->setValue(pct);
+    backgroundBtn->setEnabled(pct > 0);
     backgroundBtn->setColor(c);
 }
 
@@ -384,19 +398,21 @@ void TextDialog::setFont(const QFont &fnt)
         textEditBox->setFont(selectedFont);
 }
 
-void TextDialog::updateTransparency(int alpha)
+void TextDialog::updateTransparency(int pct)
 {
+    const int alpha = opacityPctToAlpha(pct);
     if (alpha != backgroundBtn->color().alpha()) {
         QColor c = backgroundBtn->color();
         c.setAlpha(alpha);
         backgroundBtn->setColor(c);
     }
-    backgroundBtn->setEnabled(alpha);
+    backgroundBtn->setEnabled(pct > 0);
 }
 
 void TextDialog::pickBackgroundColor(const QColor &c)
 {
-    if (c.alpha() != boxBackgroundTransparency->value()) {
-        boxBackgroundTransparency->setValue(c.alpha());
+    const int pct = alphaToOpacityPct(c.alpha());
+    if (pct != boxBackgroundTransparency->value()) {
+        boxBackgroundTransparency->setValue(pct);
     }
 }

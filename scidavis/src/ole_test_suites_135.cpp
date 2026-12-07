@@ -343,8 +343,8 @@ int runSuite135UserAssist(ApplicationWindow *)
             CHECK135(!QApplication::activeModalWidget() && card && !card->isWindow(),
                      "135e: the guide is modal or a separate window");
             auto *frc = qobject_cast<FirstRunGuideCard *>(card);
-            CHECK135(frc && frc->dontShowAgainBox() && frc->dontShowAgainBox()->isChecked(),
-                     "135e: no 'don't show again' box");
+            CHECK135(frc && frc->dontShowAgainBox() && !frc->dontShowAgainBox()->isChecked(),
+                     "135e: 'don't show again' must default to unchecked");
             window->activateSubWindow(ml2);
             pump135(800);
             CHECK135(!ToriFirstRunGuide::cardOn(ml2), "135e: the guide appeared a second time");
@@ -352,18 +352,33 @@ int runSuite135UserAssist(ApplicationWindow *)
                 frc->closeCard();
             pump135(100);
             CHECK135(!ToriFirstRunGuide::cardOn(ml1), "135e: the card did not close");
+            CHECK135(!ToriFirstRunGuide::isDismissed(),
+                     "135e: closing unchecked must keep guide enabled");
+
+            // Now dismiss persistently by checking 'don't show again'
+            window->activateSubWindow(ml1);
+            pump135(50);
+            act135(window, "actionShowGraphGuide")->trigger();
+            pump135(100);
+            auto *again = qobject_cast<FirstRunGuideCard *>(ToriFirstRunGuide::cardOn(ml1));
+            CHECK135(again != nullptr, "135e: Help menu did not show the guide");
+            if (again) {
+                again->dontShowAgainBox()->setChecked(true);
+                again->closeCard();
+                pump135(100);
+            }
             CHECK135(ToriFirstRunGuide::isDismissed(), "135e: 'don't show again' not stored");
             ToriFirstRunGuide::resetSessionState();
             CHECK135(ToriFirstRunGuide::autoShowBlocker(window, ml1) == QLatin1String("dismissed"),
                      "135e: dismissed guide would appear again");
 
-            // Help menu shows it on demand
+            // Help menu shows it on demand and unchecked close preserves dismissed state
             window->activateSubWindow(ml1);
             pump135(500);
             CHECK135(!ToriFirstRunGuide::cardOn(ml1), "135e: dismissed guide appeared again");
             act135(window, "actionShowGraphGuide")->trigger();
             pump135(100);
-            auto *again = qobject_cast<FirstRunGuideCard *>(ToriFirstRunGuide::cardOn(ml1));
+            again = qobject_cast<FirstRunGuideCard *>(ToriFirstRunGuide::cardOn(ml1));
             CHECK135(again != nullptr, "135e: Help menu did not show the guide");
             if (again) {
                 again->dontShowAgainBox()->setChecked(false);

@@ -81,6 +81,10 @@ private:
     QComboBox *aspectPresetBox;
     QDoubleSpinBox *customAspectBox;
     QComboBox *alignHorBox, *alignVertBox;
+    QCheckBox *panelLabelsBox = nullptr;
+    QComboBox *panelLabelPosBox = nullptr;
+    QComboBox *panelLabelFormatBox = nullptr;
+    QCheckBox *hideInnerAxesBox = nullptr;
 
     QComboBox *targetLayerBox;
     QComboBox *parentLayerBox;

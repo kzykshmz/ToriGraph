@@ -189,7 +189,10 @@ int main(int argc, char **argv)
 {
     QCoreApplication::setAttribute(Qt::AA_EnableHighDpiScaling, true);
     QCoreApplication::setAttribute(Qt::AA_UseHighDpiPixmaps, true);
-    QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL, true);
+    if (qEnvironmentVariable("QT_OPENGL").compare(QStringLiteral("software"), Qt::CaseInsensitive) == 0)
+        QCoreApplication::setAttribute(Qt::AA_UseSoftwareOpenGL, true);
+    else
+        QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL, true);
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
     // Fractional scales (125 % / 150 %) must not be rounded to 100 % / 200 %: plots and fonts
     // would otherwise be drawn at the wrong physical size. Must precede QApplication creation.

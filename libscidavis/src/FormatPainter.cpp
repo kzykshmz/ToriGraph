@@ -150,7 +150,22 @@ void FormatPainter::toggle(Graph *g, const Graph::GraphSelection &sel)
         if (!d_sticky && !d_clicked_since_arm && d_armed_at.isValid()
             && d_armed_at.elapsed() <= QApplication::doubleClickInterval()) {
             d_sticky = true;
-            showStatus(g, tr("Format Painter stays on: click each target, press Esc to finish."));
+            QString kindMsg;
+            switch (d_kind) {
+            case Kind::Curve:
+                kindMsg = tr("Format Painter stays on (Curve): click each target curve, press Esc to finish.");
+                break;
+            case Kind::Text:
+                kindMsg = tr("Format Painter stays on (Text): click each target text, axis, or legend, press Esc to finish.");
+                break;
+            case Kind::Layer:
+                kindMsg = tr("Format Painter stays on (Graph): click each target graph, press Esc to finish.");
+                break;
+            case Kind::None:
+                kindMsg = tr("Format Painter stays on: click each target, press Esc to finish.");
+                break;
+            }
+            showStatus(g, kindMsg);
             emit armedChanged(true);
             return;
         }
@@ -280,7 +295,22 @@ void FormatPainter::arm(bool sticky)
             d_cursor_set = true;
         }
     }
-    showStatus(nullptr, tr("Click the target to paste the format (Esc to cancel)."));
+    QString statusMsg;
+    switch (d_kind) {
+    case Kind::Curve:
+        statusMsg = tr("Curve format copied — click a target curve to paste (Esc to cancel).");
+        break;
+    case Kind::Text:
+        statusMsg = tr("Text format copied — click a target text, axis, or legend to paste (Esc to cancel).");
+        break;
+    case Kind::Layer:
+        statusMsg = tr("Graph format copied — click a target graph to paste (Esc to cancel).");
+        break;
+    case Kind::None:
+        statusMsg = tr("Click the target to paste the format (Esc to cancel).");
+        break;
+    }
+    showStatus(nullptr, statusMsg);
     emit armedChanged(true);
 }
 

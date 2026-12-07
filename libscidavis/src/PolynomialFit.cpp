@@ -922,7 +922,8 @@ void PolynomialFit::fit()
     if (app && app->writeFitResultsToLog && !d_silent && d_graph)
         app->updateLog(logFitInfo(d_results, 0, 0, d_graph->parentPlotName()));
 
-    if ((show_legend || (app && app->pasteFitResultsToPlot)) && !d_suppress_curve_output && d_graph)
+    if ((show_legend || (app && app->pasteFitResultsToPlot)) && !d_suppress_curve_output
+        && !property("_tg_skip_poly_legend").toBool() && d_graph)
         showLegend();
 
     if (!d_suppress_curve_output && d_graph) {
@@ -936,24 +937,33 @@ QString PolynomialFit::legendInfo()
 {
     ApplicationWindow *app = (ApplicationWindow *)parent();
     QString legend = "";
+    const int dispPrec = qBound(3, d_prec, 5);
     if (show_legend) {
-        legend = "Y=" + QLocale().toString(d_results[0], 'g', d_prec);
+        legend = "Y = " + QLocale().toString(d_results[0], 'g', dispPrec);
         for (unsigned j = 1; j < d_p; j++) {
             double cj = d_results[j];
-            if (cj > 0 && !legend.isEmpty())
-                legend += "+";
+            if (cj >= 0 && !legend.isEmpty())
+                legend += " + ";
+            else if (cj < 0)
+                legend += " ";
 
             QString s;
             s.asprintf("%.5f", cj);
             if (s != "1.00000")
-                legend += QLocale().toString(cj, 'g', d_prec);
+                legend += QLocale().toString(cj, 'g', dispPrec);
 
             legend += "X";
             if (j > 1)
                 legend += "<sup>" + QString::number(j) + "</sup>";
         }
+        if (!(app && app->pasteFitResultsToPlot)) {
+            const double r2 = rSquare();
+            legend += "\n" + tr("R\u00B2") + " = "
+                    + (std::isfinite(r2) ? QLocale().toString(r2, 'f', 4)
+                                         : QString::fromUtf8("—"));
+        }
     }
-    if (app->pasteFitResultsToPlot) {
+    if (app && app->pasteFitResultsToPlot) {
         if (show_legend) {
             legend += "\n";
         }

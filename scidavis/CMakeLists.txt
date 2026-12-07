@@ -255,6 +255,9 @@ if( WIN32 )
     "src/ole_test_suites_133.cpp"
     "src/ole_test_suites_134.cpp"
     "src/ole_test_suites_135.cpp"
+    "src/ole_test_suites_136.cpp"
+    "src/ole_test_suites_137.cpp"
+    "src/ole_test_suites_138.cpp"
     "src/ole_test_common.h"
   )
   add_executable( scidavis_ole_test ${OLE_TEST_SRCS} "${RESOURCES}" )
@@ -276,8 +279,8 @@ if( WIN32 )
     )
   endif()
 
-  # Register modular regression suites (36..135, note: 54 was never allocated) with CTest
-  foreach( _sid RANGE 36 135 )
+  # Register modular regression suites (36..138, note: 54 was never allocated) with CTest
+  foreach( _sid RANGE 36 138 )
     if( NOT _sid EQUAL 54 )
       add_test(
         NAME "ole_suite_${_sid}"

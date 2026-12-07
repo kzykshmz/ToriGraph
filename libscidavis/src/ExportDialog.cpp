@@ -56,6 +56,9 @@ void registerExportDialogTranslations()
             "UTF-8 の BOM を付ける(Excel で日本語が化けない)(&B)");
         reg("Choose &Destination...", "保存先を選ぶ…(&D)");
         reg("File &Options", "ファイルの詳細設定(&O)");
+        reg("Comma (,) - CSV", "カンマ (,) — CSV");
+        reg("Tab (TAB) - TSV", "タブ (TAB) — TSV");
+        reg("Space (SPACE)", "空白 (SPACE)");
     });
 }
 } // namespace
@@ -79,14 +82,14 @@ ExportDialog::ExportDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent
     gl1->addWidget(sepText, 1, 0);
 
     boxSeparator = new QComboBox();
-    boxSeparator->addItem(tr("TAB"));
-    boxSeparator->addItem(tr("SPACE"));
-    boxSeparator->addItem(";" + tr("TAB"));
-    boxSeparator->addItem("," + tr("TAB"));
-    boxSeparator->addItem(";" + tr("SPACE"));
-    boxSeparator->addItem("," + tr("SPACE"));
-    boxSeparator->addItem(";");
-    boxSeparator->addItem(",");
+    boxSeparator->addItem(tr("Comma (,) - CSV"), QStringLiteral(","));
+    boxSeparator->addItem(tr("Tab (TAB) - TSV"), QStringLiteral("\t"));
+    boxSeparator->addItem(tr("Space (SPACE)"), QStringLiteral(" "));
+    boxSeparator->addItem(QStringLiteral(";") + tr("TAB"), QStringLiteral(";\t"));
+    boxSeparator->addItem(QStringLiteral(",") + tr("TAB"), QStringLiteral(",\t"));
+    boxSeparator->addItem(QStringLiteral(";") + tr("SPACE"), QStringLiteral("; "));
+    boxSeparator->addItem(QStringLiteral(",") + tr("SPACE"), QStringLiteral(", "));
+    boxSeparator->addItem(QStringLiteral(";"), QStringLiteral(";"));
     boxSeparator->setSizePolicy(QSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed));
     boxSeparator->setEditable(true);
     gl1->addWidget(boxSeparator, 1, 1);
@@ -192,14 +195,53 @@ void ExportDialog::enableTableName(bool ok)
     boxTable->setEnabled(!ok);
 }
 
+QString ExportDialog::columnSeparator() const
+{
+    const int idx = boxSeparator->currentIndex();
+    if (idx >= 0 && boxSeparator->currentText() == boxSeparator->itemText(idx)
+        && boxSeparator->itemData(idx).isValid()) {
+        return boxSeparator->itemData(idx).toString();
+    }
+    QString sep = boxSeparator->currentText();
+    sep.replace(tr("TAB"), QStringLiteral("\t"), Qt::CaseInsensitive);
+    sep.replace(tr("SPACE"), QStringLiteral(" "), Qt::CaseInsensitive);
+    sep.replace(QStringLiteral("\\s"), QStringLiteral(" "));
+    sep.replace(QStringLiteral("\\t"), QStringLiteral("\t"));
+    return sep;
+}
+
+bool ExportDialog::exportLongNameUnits() const
+{
+    if (QCheckBox *cb = findChild<QCheckBox *>(QStringLiteral("ExportLongNameUnits")))
+        return cb->isChecked();
+    return true;
+}
+
+bool ExportDialog::exportUtf8Bom() const
+{
+    if (QCheckBox *cb = findChild<QCheckBox *>(QStringLiteral("ExportUtf8Bom")))
+        return cb->isChecked();
+    return true;
+}
+
+bool ExportDialog::saveSettings()
+{
+    const QString sep = columnSeparator();
+    if (sep.contains(QRegExp("[0-9.eE+-]")))
+        return false;
+
+    auto &settings = ApplicationWindow::getSettings();
+    settings.setValue("/General/ExportASCII/Separator", sep);
+    settings.setValue("/General/ExportASCII/IncludeNames", boxNames->isChecked());
+    settings.setValue("/General/ExportASCII/ExportSelection", boxSelection->isChecked());
+    settings.setValue("/General/ExportASCII/LongNameUnits", exportLongNameUnits());
+    settings.setValue("/General/ExportASCII/UTF8BOM", exportUtf8Bom());
+    return true;
+}
+
 void ExportDialog::accept()
 {
-    QString sep = boxSeparator->currentText();
-    sep.replace(tr("TAB"), "\t", Qt::CaseInsensitive);
-    sep.replace(tr("SPACE"), " ");
-    sep.replace("\\s", " ");
-    sep.replace("\\t", "\t");
-
+    const QString sep = columnSeparator();
     if (sep.contains(QRegExp("[0-9.eE+-]"))) {
         QMessageBox::warning(
                 0, tr("Import options error"),
@@ -207,14 +249,8 @@ void ExportDialog::accept()
         return;
     }
 
-    auto &settings = ApplicationWindow::getSettings();
-    settings.setValue("/General/ExportASCII/Separator", sep);
-    settings.setValue("/General/ExportASCII/IncludeNames", boxNames->isChecked());
-    settings.setValue("/General/ExportASCII/ExportSelection", boxSelection->isChecked());
-    if (QCheckBox *cb = findChild<QCheckBox *>(QStringLiteral("ExportLongNameUnits")))
-        settings.setValue("/General/ExportASCII/LongNameUnits", cb->isChecked());
-    if (QCheckBox *cb = findChild<QCheckBox *>(QStringLiteral("ExportUtf8Bom")))
-        settings.setValue("/General/ExportASCII/UTF8BOM", cb->isChecked());
+    if (!d_defer_settings_save)
+        saveSettings();
 
     hide();
     if (boxAllTables->isChecked())
@@ -234,23 +270,10 @@ void ExportDialog::setColumnSeparator(const QString &sep)
         if (effective.isEmpty())
             effective = QStringLiteral("\t");
     }
-    if (effective == "\t")
-        boxSeparator->setCurrentIndex(0);
-    else if (effective == " ")
-        boxSeparator->setCurrentIndex(1);
-    else if (effective == ";\t")
-        boxSeparator->setCurrentIndex(2);
-    else if (effective == ",\t")
-        boxSeparator->setCurrentIndex(3);
-    else if (effective == "; ")
-        boxSeparator->setCurrentIndex(4);
-    else if (effective == ", ")
-        boxSeparator->setCurrentIndex(5);
-    else if (effective == ";")
-        boxSeparator->setCurrentIndex(6);
-    else if (effective == ",")
-        boxSeparator->setCurrentIndex(7);
-    else {
+    const int idx = boxSeparator->findData(effective);
+    if (idx >= 0) {
+        boxSeparator->setCurrentIndex(idx);
+    } else {
         QString separator = effective;
         boxSeparator->setEditText(separator.replace(" ", "\\s").replace("\t", "\\t"));
     }

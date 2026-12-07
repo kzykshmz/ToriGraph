@@ -47,6 +47,7 @@ class QRadioButton;
 class QLineEdit;
 class ColorButton;
 class Fit;
+class Legend;
 class QwtPlotCurve;
 
 //! Fit Wizard
@@ -157,6 +158,10 @@ public slots:
 private slots:
     //! Enable the "Apply" button
     void enableApplyChanges(int = 0);
+    //! Activate graph range selector tool for From/To x bounds
+    void selectRangeOnGraph();
+    //! Collapse or expand custom function editor depending on selected category
+    void updateCustomEditPaneVisibility();
 
 signals:
     void clearFunctionsList();
@@ -184,6 +189,9 @@ private:
     Fit *d_fitter;
     int d_accept_depth = 0;
     QPointer<Graph> d_graph;
+    Legend *d_result_box = nullptr;
+    QPointer<Graph> d_result_box_graph;
+    int d_result_box_key = -1;
     QwtPlotCurve *d_preview_curve = nullptr;
     QStringList d_user_functions, d_user_function_names, d_user_function_params;
     QStringList d_built_in_function_names, d_built_in_functions;
@@ -221,10 +229,12 @@ private:
     QPushButton *btnParamTable, *btnCovMatrix, *btnResidualPlot;
     QLineEdit *covMatrixName, *paramTableName;
     QLineEdit *boxLinearConstraints = nullptr;
-    QCheckBox *plotLabelBox, *logBox, *scaleErrorsBox;
-    QCheckBox *confBandBox, *predBandBox, *summaryOnGraphBox;
+    QCheckBox *plotLabelBox = nullptr, *logBox = nullptr, *scaleErrorsBox = nullptr;
+    QCheckBox *confBandBox = nullptr, *predBandBox = nullptr, *summaryOnGraphBox = nullptr;
     QCheckBox *chkLivePreview = nullptr;
     QPushButton *btnBootstrapCI = nullptr;
+    QPushButton *btnSelectRange = nullptr;
+    QWidget *customEditPane = nullptr;
 };
 
 #endif // FITDIALOG_H

@@ -264,8 +264,10 @@ public:
 
     QSize sizeHint() const override
     {
-        if (QWidget *w = currentWidget())
-            return w->sizeHint();
+        if (QWidget *w = currentWidget()) {
+            const QSize s = w->sizeHint();
+            return QSize(qMin(s.width(), 220), s.height());
+        }
         return QStackedWidget::sizeHint();
     }
 
@@ -1146,6 +1148,13 @@ bool GraphInspectorDock::eventFilter(QObject *obj, QEvent *event)
                 }
                 return true;
             }
+        }
+        if (obj == d_edit_axis_title
+            && (event->type() == QEvent::FocusIn || event->type() == QEvent::FocusOut)) {
+            QTimer::singleShot(0, this, [this]() {
+                if (d_edit_axis_title)
+                    updateAxisTitlePreview(d_edit_axis_title->text());
+            });
         }
         if (obj == d_edit_annot_text && event->type() == QEvent::FocusOut) {
             if (d_annot_commit_timer && d_annot_commit_timer->isActive())
@@ -2598,12 +2607,22 @@ void GraphInspectorDock::retranslateUi()
 
     if (d_sec_layer_frame_lbl)
         d_sec_layer_frame_lbl->setText(tr("Frame, Linked Axes & Panels"));
+    if (d_lbl_overall_font)
+        d_lbl_overall_font->setText(tr("Overall Font:"));
+    if (d_combo_overall_font)
+        populateFontFamilyCombo(d_combo_overall_font, currentLayerFontFamily(activeLayer()));
     if (d_btn_box_inward)
         d_btn_box_inward->setText(tr("Box Frame + Inward Ticks"));
     if (d_btn_link_right_y)
         d_btn_link_right_y->setText(tr("+ Link Right-Y Axis"));
     if (d_btn_link_top_x)
         d_btn_link_top_x->setText(tr("+ Link Top-X Axis (Arrhenius)"));
+    if (d_btn_export_image)
+        d_btn_export_image->setText(tr("Export Image / PDF..."));
+    if (d_btn_copy_pptx)
+        d_btn_copy_pptx->setText(tr("Copy for PowerPoint"));
+    if (d_btn_auto_adjust_margins)
+        d_btn_auto_adjust_margins->setText(tr("Auto-adjust Margins"));
     if (d_chk_panel_labels)
         d_chk_panel_labels->setText(tr("Panel Labels (a), (b)"));
     if (d_combo_panel_pos && d_combo_panel_pos->count() >= 2) {
@@ -2777,8 +2796,12 @@ void GraphInspectorDock::retranslateUi()
     }
     const QString typingHint =
             tr("Typing shows on the graph after a short pause; Enter confirms.");
-    if (d_lbl_axis_edit_hint)
+    if (d_lbl_axis_edit_hint) {
         d_lbl_axis_edit_hint->setText(typingHint);
+        d_lbl_axis_edit_hint->hide();
+    }
+    if (d_edit_axis_title)
+        d_edit_axis_title->setToolTip(typingHint);
     if (d_lbl_plot_title_edit_hint)
         d_lbl_plot_title_edit_hint->setText(typingHint);
     if (d_lbl_leg_edit_hint)
@@ -2787,6 +2810,12 @@ void GraphInspectorDock::retranslateUi()
                    "Shift+Enter starts a new line."));
 
     // Page 2: Curve / Series / ErrorBars / Heatmap
+    if (d_btn_curve_pt_table)
+        d_btn_curve_pt_table->setText(tr("Open Table"));
+    if (d_lbl_curve_leg_label)
+        d_lbl_curve_leg_label->setText(tr("Legend Label:"));
+    if (d_edit_curve_leg_label)
+        d_edit_curve_leg_label->setPlaceholderText(tr("Curve legend label..."));
     if (d_lbl_plot_style)
         d_lbl_plot_style->setText(tr("Plot Style:"));
     if (d_combo_curve_style && d_combo_curve_style->count() >= 10) {
@@ -3064,6 +3093,10 @@ void GraphInspectorDock::retranslateUi()
                 : QStringLiteral("Arial");
         d_sec_legend_style_lbl->setText(tr("Legend Frame & Typography (%1)").arg(legFamily));
     }
+    if (d_chk_leg_visible)
+        d_chk_leg_visible->setText(tr("Show Legend"));
+    if (d_lbl_leg_text_color)
+        d_lbl_leg_text_color->setText(tr("Text Color:"));
     if (d_lbl_leg_frame)
         d_lbl_leg_frame->setText(tr("Frame:"));
     if (d_combo_leg_frame && d_combo_leg_frame->count() >= 3) {
@@ -3166,6 +3199,36 @@ void GraphInspectorDock::retranslateUi()
         d_chk_plot_title_bold->setText(tr("Bold"));
     if (d_lbl_plot_title_color)
         d_lbl_plot_title_color->setText(tr("Text Color:"));
+
+    // Reference Line editor
+    if (d_sec_ref_editor_lbl)
+        d_sec_ref_editor_lbl->setText(tr("Reference Line"));
+    if (d_lbl_ref_orient)
+        d_lbl_ref_orient->setText(tr("Orientation:"));
+    if (d_combo_ref_orient && d_combo_ref_orient->count() >= 2) {
+        d_combo_ref_orient->setItemText(0, tr("Horizontal (Y)"));
+        d_combo_ref_orient->setItemText(1, tr("Vertical (X)"));
+    }
+    if (d_lbl_ref_val)
+        d_lbl_ref_val->setText(tr("Value:"));
+    if (d_lbl_ref_label)
+        d_lbl_ref_label->setText(tr("Label:"));
+    if (d_edit_ref_label)
+        d_edit_ref_label->setPlaceholderText(tr("Optional label..."));
+    if (d_lbl_ref_style)
+        d_lbl_ref_style->setText(tr("Line Style:"));
+    if (d_combo_ref_style && d_combo_ref_style->count() >= 4) {
+        d_combo_ref_style->setItemText(0, tr("Solid Line"));
+        d_combo_ref_style->setItemText(1, tr("Dash"));
+        d_combo_ref_style->setItemText(2, tr("Dot"));
+        d_combo_ref_style->setItemText(3, tr("Dash-Dot"));
+    }
+    if (d_lbl_ref_width)
+        d_lbl_ref_width->setText(tr("Line Width:"));
+    if (d_lbl_ref_color)
+        d_lbl_ref_color->setText(tr("Color:"));
+    if (d_btn_ref_delete)
+        d_btn_ref_delete->setText(tr("Delete Reference Line"));
 
     for (QToolButton *tb : findChildren<QToolButton *>()) {
         if (!tb)

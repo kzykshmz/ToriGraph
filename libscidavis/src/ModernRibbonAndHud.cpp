@@ -99,6 +99,8 @@
 #include "ApplicationWindow.h"
 #include "CurveMathTools.h"
 #include "ExtraPlotTypes.h"
+#include "ImportASCIIDialog.h"
+#include "LayoutLint.h"
 #include "SettingsTransfer.h"
 #include "Graph.h"
 #include "GraphInspectorDock.h"
@@ -108,6 +110,7 @@
 #include "MultiLayer.h"
 #include "MyWidget.h"
 #include "Note.h"
+#include "Plot.h"
 #include "PlotCurve.h"
 #include "RecalcEngine.h"
 #include "Table.h"
@@ -124,6 +127,8 @@
 #include <QPlainTextEdit>
 #include <QShortcut>
 #include <QTextEdit>
+#include <qwt_scale_div.h>
+#include <qwt_scale_engine.h>
 #include <mutex>
 
 namespace ModernRibbonHudInternal {
@@ -707,6 +712,60 @@ ModernRibbonBar::ModernRibbonBar(ApplicationWindow *app, QWidget *parent)
     d_context_pill->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     topLayout->addWidget(d_context_pill);
 
+    auto makeHeaderCompactToggle = [topStrip](const QString &iconId, const QString &objName,
+                                              bool checkable) -> QToolButton * {
+        QToolButton *b = new QToolButton(topStrip);
+        b->setObjectName(objName);
+        b->setProperty("class", QStringLiteral("RibbonHeaderPill"));
+        b->setToolButtonStyle(Qt::ToolButtonIconOnly);
+        if (!iconId.isEmpty())
+            b->setIcon(IconLoader::duotoneIcon(iconId, 16, false));
+        b->setIconSize(QSize(14, 14));
+        b->setCheckable(checkable);
+        b->setFixedSize(26, 24);
+        b->setCursor(Qt::PointingHandCursor);
+        b->setFocusPolicy(Qt::TabFocus);
+        return b;
+    };
+
+    d_btn_hdr_explorer = makeHeaderCompactToggle(
+            QStringLiteral("explorer"), QStringLiteral("RibbonHeaderExplorerBtn"), true);
+    connect(d_btn_hdr_explorer, &QToolButton::clicked, this, [this]() {
+        if (!d_app)
+            return;
+        d_app->explorerWindow.setVisible(d_app->explorerWindow.isHidden());
+        syncCheckableStates();
+    });
+    topLayout->addWidget(d_btn_hdr_explorer);
+
+    d_btn_hdr_log = makeHeaderCompactToggle(
+            QStringLiteral("log-window"), QStringLiteral("RibbonHeaderLogBtn"), true);
+    connect(d_btn_hdr_log, &QToolButton::clicked, this, [this]() {
+        if (!d_app)
+            return;
+        d_app->logWindow.setVisible(d_app->logWindow.isHidden());
+        syncCheckableStates();
+    });
+    topLayout->addWidget(d_btn_hdr_log);
+
+    d_btn_hdr_inspector = makeHeaderCompactToggle(
+            QStringLiteral("table-drawer"), QStringLiteral("RibbonHeaderInspectorBtn"), true);
+    connect(d_btn_hdr_inspector, &QToolButton::clicked, this, [this]() {
+        if (!d_app)
+            return;
+        d_app->toggleGraphInspectorDock();
+        syncCheckableStates();
+    });
+    topLayout->addWidget(d_btn_hdr_inspector);
+
+    d_btn_hdr_minimize = makeHeaderCompactToggle(
+            QString(), QStringLiteral("RibbonHeaderMinimizeBtn"), false);
+    d_btn_hdr_minimize->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    d_btn_hdr_minimize->setText(QString::fromUtf8("\xE2\x96\xB2"));
+    connect(d_btn_hdr_minimize, &QToolButton::clicked, this,
+            [this]() { setRibbonMinimized(!d_minimized); });
+    topLayout->addWidget(d_btn_hdr_minimize);
+
     rootLayout->addWidget(topStrip);
 
     // Single-Row Slim Contextual Action Strip
@@ -1287,8 +1346,11 @@ void ModernRibbonBar::updateActiveContext(MyWidget *activeWindow)
 
     Table *activeTable = qobject_cast<Table *>(activeWindow);
     Table *wsTarget = activeTable ? activeTable : resolvedWorksheetTarget();
-    MultiLayer *activeMl = qobject_cast<MultiLayer *>(activeWindow);
-    const bool hasGraph = (activeMl != nullptr || qobject_cast<Graph3D *>(activeWindow) != nullptr);
+    MultiLayer *activeMl = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this);
+    Graph3D *active3d = qobject_cast<Graph3D *>(activeWindow);
+    if (!active3d && d_layout_mode == LayoutSplitTableGraph)
+        active3d = qobject_cast<Graph3D *>(d_split_plot.data());
+    const bool hasGraph = (activeMl != nullptr || active3d != nullptr);
 
     if (activeMl) {
         if (Table *srcTbl = ModernRibbonHudInternal::sourceTableFromMultiLayer(activeMl))
@@ -1316,6 +1378,8 @@ void ModernRibbonBar::updateActiveContext(MyWidget *activeWindow)
             aCopyOle->setEnabled(hasGraph);
             aCopyOle->setToolTip(copyOleTip);
         }
+        if (QAction *aCopyImg = d_app->findChild<QAction *>(QStringLiteral("actionCopyPageImage")))
+            aCopyImg->setEnabled(activeMl != nullptr);
     }
     if (d_btn_export_copy_ole) {
         d_btn_export_copy_ole->setEnabled(hasGraph);
@@ -2125,6 +2189,43 @@ void ModernRibbonBar::triggerPlot2D(int curveType)
         applySplitWorkspaceGeometry();
 }
 
+void ModernRibbonBar::importDataUnified()
+{
+    if (d_shutting_down || !d_app)
+        return;
+    const QString filter = tr(
+            "Data & Origin Files (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;"
+            "CSV / ASCII Data (*.csv *.tsv *.tab *.txt *.dat *.asc);;"
+            "Excel Workbooks (*.xlsx *.xlsm);;"
+            "Origin Projects (*.opju *.opj);;"
+            "All Files (*)");
+    const QString fn = QFileDialog::getOpenFileName(
+            d_app, tr("Import Data or Origin Project"), d_app->workingDir, filter);
+    if (fn.isEmpty())
+        return;
+    d_app->workingDir = QFileInfo(fn).absolutePath();
+    const QString ext = QFileInfo(fn).suffix().toLower();
+    if (ext == QLatin1String("opj") || ext == QLatin1String("opju")) {
+        d_app->importOPJ(fn);
+    } else if (ext == QLatin1String("xlsx") || ext == QLatin1String("xlsm")) {
+        QString summary;
+        if (XlsxImport::importDroppedFile(d_app, fn, &summary) && d_app->statusBar()
+            && !summary.isEmpty()) {
+            d_app->statusBar()->showMessage(tr("Imported %1").arg(summary), 15000);
+        }
+    } else if (ext == QLatin1String("csv") || ext == QLatin1String("tsv")
+               || ext == QLatin1String("tab") || ext == QLatin1String("txt")
+               || ext == QLatin1String("dat")) {
+        d_app->open(fn);
+    } else {
+        d_app->importASCII(QStringList{ fn }, ImportASCIIDialog::NewTables,
+                           d_app->columnSeparator, d_app->ignoredLines,
+                           d_app->renameColumns, d_app->strip_spaces,
+                           d_app->simplify_spaces, true,
+                           d_app->d_ASCII_import_locale);
+    }
+}
+
 void ModernRibbonBar::importOpjInteractive()
 {
     if (d_shutting_down || !d_app)
@@ -2134,6 +2235,68 @@ void ModernRibbonBar::importOpjInteractive()
             tr("Origin Projects (*.opj *.OPJ *.opju *.OPJU);;All Files (*)"));
     if (!fn.isEmpty())
         d_app->importOPJ(fn);
+}
+
+bool ModernRibbonBar::isAxisLog10(const Graph *g, int axisId)
+{
+    if (!g || !g->plotWidget() || axisId < 0 || axisId >= QwtPlot::axisCnt)
+        return false;
+    const Graph::AxisBreakSpec brk = g->axisBreak(axisId);
+    const QwtScaleEngine *eng = g->plotWidget()->axisScaleEngine(axisId);
+    return brk.enabled ? (brk.log10Before && brk.log10After)
+                       : Plot::isLog10ScaleEngine(eng);
+}
+
+void ModernRibbonBar::toggleAxisLog10(MultiLayer *ml, Graph *g, int axisId, ApplicationWindow *app)
+{
+    if (!ml || !g || !g->plotWidget() || axisId < 0 || axisId >= QwtPlot::axisCnt)
+        return;
+    Plot *p = g->plotWidget();
+    const QString before = ml->captureUndoSnapshot();
+    const Graph::AxisBreakSpec brk = g->axisBreak(axisId);
+    const QwtScaleEngine *eng = p->axisScaleEngine(axisId);
+    const bool inverted = eng && eng->testAttribute(QwtScaleEngine::Inverted);
+    const bool currentlyLog = brk.enabled ? (brk.log10Before && brk.log10After)
+                                          : Plot::isLog10ScaleEngine(eng);
+    const QwtScaleDiv *div = p->axisScaleDiv(axisId);
+    double lo = div ? qMin(div->lowerBound(), div->upperBound()) : 0.1;
+    double hi = div ? qMax(div->lowerBound(), div->upperBound()) : 100.0;
+    const int newType = currentlyLog ? 0 : 1;
+    if (newType == 1) {
+        if (hi <= 0.0) {
+            lo = 0.1;
+            hi = 100.0;
+        } else if (lo <= 0.0) {
+            lo = qMax(1e-6, hi * 1e-4);
+        }
+    }
+    const int keepMajor = qMax(2, p->axisMaxMajor(axisId));
+    const int keepMinor = (newType == 1) ? 8 : qMax(0, p->axisMaxMinor(axisId));
+    g->setScale(axisId, lo, hi, 0.0, keepMajor, keepMinor, newType, inverted);
+    g->notifyChanges();
+    ml->pushUndoSnapshot(tr("Toggle Axis Scale Type"), before);
+    if (app) {
+        app->modifiedProject();
+        if (GraphInspectorDock *insp = app->graphInspectorDock())
+            insp->refreshAll();
+    }
+}
+
+void ModernRibbonBar::autoAdjustGraphMargins(MultiLayer *ml, ApplicationWindow *app)
+{
+    if (!ml)
+        return;
+    QString msg;
+    const bool changed = LayoutLint::autoAdjustMargins(ml, &msg);
+    if (app) {
+        if (changed) {
+            app->modifiedProject();
+            if (GraphInspectorDock *insp = app->graphInspectorDock())
+                insp->refreshAll();
+        }
+        if (!msg.isEmpty())
+            app->showUxHint(msg, 5000);
+    }
 }
 
 void ModernRibbonBar::invokeAppToggleLanguage()
@@ -2304,8 +2467,10 @@ void ModernRibbonBar::updateStatusBarZoomIndicator(MultiLayer *ml)
         d_zoom_bound_ml = ml;
         QPointer<MultiLayer> mlPtr(ml);
         connect(ml, &MultiLayer::modifiedPlot, this, [this, mlPtr]() {
-            if (!d_shutting_down && mlPtr && d_zoom_bound_ml == mlPtr)
+            if (!d_shutting_down && mlPtr && d_zoom_bound_ml == mlPtr) {
                 updateStatusBarZoomIndicator(mlPtr.data());
+                syncCheckableStates();
+            }
         });
         connect(ml, &MultiLayer::pageZoomChanged, this, [this, mlPtr](double) {
             if (!d_shutting_down && mlPtr && d_zoom_bound_ml == mlPtr)

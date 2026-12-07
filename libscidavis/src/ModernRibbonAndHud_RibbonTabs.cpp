@@ -99,6 +99,7 @@
 #include "CurveMathTools.h"
 #include "ExtraPlotTypes.h"
 #include "SettingsTransfer.h"
+#include "UserAssist.h"
 #include "Graph.h"
 #include "GraphInspectorDock.h"
 #include "IconLoader.h"
@@ -394,9 +395,66 @@ void registerRibbonCollapseTranslations()
         reg("Column Settings", "列の設定");
         reg("Select a column in worksheet %1 first.",
             "先にワークシート「%1」で対象の列を選択してください。");
-        reg("Save Graph...", "グラフを保存…");
+        reg("Save Graph...", "画像を保存...");
+        reg("Export Image / PDF...", "画像 / PDF として書き出し...");
         reg("Export Graph to PNG / TIFF / PDF / SVG / EMF",
-            "グラフを PNG / TIFF / PDF / SVG / EMF 形式で保存します");
+            "グラフを PNG / TIFF / PDF / SVG / EMF 形式で書き出します");
+        reg("Copy as Image (High-DPI PNG)", "画像としてコピー (高解像度 PNG)");
+        reg("Copy active graph page to clipboard as a high-resolution PNG image",
+            "アクティブなグラフページを高解像度 PNG 画像としてクリップボードへコピー");
+        reg("Open Project (.tgprj / .opju / .opj) or Data File (.xlsx / .csv / .txt)",
+            "プロジェクト (.tgprj / .opju / .opj) またはデータファイル (.xlsx / .csv / .txt) を開く");
+        reg("Import Data or Origin Project", "データまたは Origin プロジェクトをインポート");
+        reg("Import Data File (CSV / Excel / OPJU)...", "データファイルをインポート (CSV / Excel / OPJU)...");
+        reg("Select Range", "範囲選択");
+        reg("Select a curve data range with the mouse (Ctrl+Alt+S)",
+            "マウスで曲線上のデータ範囲を選択します (Ctrl+Alt+S)");
+        reg("Select a data range on the curve before fitting (Ctrl+Alt+S)",
+            "フィット前に曲線上のデータ範囲を選択します (Ctrl+Alt+S)");
+        reg("Quick Range Fit", "範囲フィット");
+        reg("Fit within a draggable ROI range box on the graph",
+            "グラフ上のドラッグ可能な ROI 範囲枠内でフィットを実行します");
+        reg("Add/Remove Curve", "曲線の追加/削除");
+        reg("Add or remove curves on the active graph (Ctrl+Shift+D)",
+            "アクティブなグラフの曲線を追加・削除します (Ctrl+Shift+D)");
+        reg("Text", "テキスト");
+        reg("Add text label annotation on the active graph (Ctrl+Shift+T)",
+            "アクティブなグラフにテキスト注釈を追加します (Ctrl+Shift+T)");
+        reg("Arrow", "矢印");
+        reg("Legend", "凡例");
+        reg("Add or reconstruct legend on the active graph (Ctrl+L)",
+            "アクティブなグラフに凡例を追加または再構成します (Ctrl+L)");
+        reg("More Add", "その他追加");
+        reg("Draw Line, Add Image, Error Bars & Reference Lines",
+            "直線、画像、エラーバー、基準線をグラフに追加");
+        reg("Slide 18pt", "スライド 18pt");
+        reg("More Presets", "その他プリセット");
+        reg("Auto Margins", "余白を自動調整");
+        reg("Automatically adjust plot margins to prevent label clipping",
+            "ラベルやタイトルのはみ出しを防ぐため余白を自動調整します");
+        reg("Log10", "対数軸 (Log10)");
+        reg("Toggle X or Y axis between Linear and Log10 scale",
+            "X軸またはY軸を線形スケールと対数 (Log10) スケールで切り替えます");
+        reg("X Axis (Log10)", "X軸 対数 (Log10)");
+        reg("Y Axis (Log10)", "Y軸 対数 (Log10)");
+        reg("More", "その他");
+        reg("Set selected column(s) to Z, ±X Error, or clear role",
+            "選択列の役割を Z列・±X誤差・未設定 に変更します");
+        reg("Set Z", "Z列に設定");
+        reg("Set selected column(s) as Z axis data", "選択列をZ軸データに設定");
+        reg("Set ±X Error", "±X誤差に設定");
+        reg("Set selected column(s) as X error bars (xErr)", "選択列をXエラーバー (xErr) に設定");
+        reg("Clear Role", "役割を解除");
+        reg("Clear plot designation from selected column(s)", "選択列の役割設定を解除");
+        reg("Keyboard Shortcuts...", "キーボードショートカット...");
+        reg("View and customize ToriGraph keyboard shortcuts",
+            "キーボードショートカットの一覧表示とカスタマイズ");
+        reg("Toggle Explorer Panel (Ctrl+E)", "エクスプローラパネルの表示切替 (Ctrl+E)");
+        reg("Toggle Results Log Panel", "結果ログパネルの表示切替");
+        reg("Toggle Graph Inspector Dock (Ctrl+Shift+I)", "グラフインスペクタの表示切替 (Ctrl+Shift+I)");
+        reg("Minimize or Expand Ribbon (Ctrl+F1)", "リボンの折りたたみ / 展開 (Ctrl+F1)");
+        reg("Show or Hide Explorer, Inspector & Results Log Panels",
+            "エクスプローラ・インスペクタ・結果ログパネルの表示/非表示");
         reg("Edit column formula, long name, units, and numeric format",
             "列の数式、長い名前、単位、数値書式を編集");
         reg("Sort...", "並べ替え...");
@@ -681,6 +739,10 @@ void ModernRibbonBar::updateHeaderResponsiveness()
         addW(d_btn_lang_switch, t.showLang);
         addW(d_btn_help_guide, true);
         addW(d_context_pill, t.showCtx);
+        addW(d_btn_hdr_explorer, true);
+        addW(d_btn_hdr_log, true);
+        addW(d_btn_hdr_inspector, true);
+        addW(d_btn_hdr_minimize, true);
         return rw;
     };
 
@@ -896,6 +958,18 @@ void ModernRibbonBar::buildAllTabs()
         }
     };
 
+    auto activateResolvedGraphIfSplit = [this]() {
+        if (!d_app || d_layout_mode != LayoutSplitTableGraph)
+            return;
+        if (MultiLayer *ml = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this)) {
+            if (d_app->d_workspace.activeSubWindow() != ml)
+                d_app->d_workspace.setActiveSubWindow(ml);
+        } else if (Graph3D *g3d = qobject_cast<Graph3D *>(d_split_plot.data())) {
+            if (d_app->d_workspace.activeSubWindow() != g3d)
+                d_app->d_workspace.setActiveSubWindow(g3d);
+        }
+    };
+
     // ------------------------------------------------------------------------
     // Tab 1: Home & Data
     // ------------------------------------------------------------------------
@@ -916,7 +990,9 @@ void ModernRibbonBar::buildAllTabs()
                 }), QStringLiteral("actionNewProject"));
         setShortcutHintAction(addRibbonButton(
                 gFile, QStringLiteral("file-open"), [this]() { return tr("Open"); },
-                [this]() { return tr("Open Project File"); },
+                [this]() {
+                    return tr("Open Project (.tgprj / .opju / .opj) or Data File (.xlsx / .csv / .txt)");
+                },
                 [this]() {
                     if (d_app)
                         d_app->open();
@@ -929,10 +1005,20 @@ void ModernRibbonBar::buildAllTabs()
                         d_app->saveProject();
                 }), QStringLiteral("actionSaveProject"));
         QMenu *importMenu = nullptr;
-        addRibbonMenuButton(
+        QToolButton *importBtn = addRibbonMenuButton(
                 gFile, QStringLiteral("import-csv"),
-                [this, kCaret]() { return tr("Import") + kCaret; },
+                [this]() { return tr("Import"); },
                 [this]() { return tr("Import Data or Origin Project"); }, &importMenu);
+        if (importBtn) {
+            importBtn->setPopupMode(QToolButton::MenuButtonPopup);
+            connect(importBtn, &QToolButton::clicked, this, &ModernRibbonBar::importDataUnified);
+        }
+        addRibbonMenuAction(
+                importMenu, QStringLiteral("import-csv"),
+                [this]() { return tr("Import Data File (CSV / Excel / OPJU)..."); },
+                [this]() { return tr("Import CSV, Excel (.xlsx), or Origin (.opju) file"); },
+                [this]() { importDataUnified(); });
+        importMenu->addSeparator();
         addRibbonMenuAction(
                 importMenu, QStringLiteral("import-csv"),
                 [this]() { return tr("Import CSV / ASCII..."); },
@@ -1012,7 +1098,7 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() { return tr("Create New 2D Graph Window"); },
                 [this]() {
                     if (d_app)
-                        d_app->newGraph();
+                        d_app->newGraphOrQuickPlot();
                 }), QStringLiteral("actionNewGraph"));
         QMenu *moreNewMenu = nullptr;
         addRibbonMenuButton(
@@ -1334,7 +1420,7 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() { return tr("Plot 3D Bars"); },
                 [this]() { triggerTable3DPlot(Graph3D::Bars); });
 
-        // C1-1: Canvas interaction modes (Pointer / Zoom / Data Reader) belong on Plot, not Analysis.
+        // C1-1: Canvas interaction modes (Pointer / Zoom / Data Reader / Select Range) belong on Plot.
         QHBoxLayout *gCanvasTools = nullptr;
         createRibbonGroup(row, &gCanvasTools, true, [this]() { return tr("Canvas Tools"); }, 65);
         for (QToolButton *tb :
@@ -1349,33 +1435,45 @@ void ModernRibbonBar::buildAllTabs()
                addActionButton(
                        gCanvasTools, QStringLiteral("data-reader"), [this]() { return tr("Reader"); },
                        [this]() { return tr("Read data values by clicking points (Ctrl+D)"); },
-                       QStringLiteral("btnCursor"), true) }) {
+                       QStringLiteral("btnCursor"), true),
+               addActionButton(
+                       gCanvasTools, QStringLiteral("range-selector"),
+                       [this]() { return tr("Select Range"); },
+                       [this]() { return tr("Select a curve data range with the mouse (Ctrl+Alt+S)"); },
+                       QStringLiteral("btnSelect"), true) }) {
             tb->setToolButtonStyle(Qt::ToolButtonIconOnly);
         }
 
-        // C4/A3-5/B5-9: graph additions (Text, Legend, Arrow, Line, Image, Error Bars, Reference Lines).
+        // C4/A3-5/B5-9: 1-click primary graph additions + overflow menu for remaining items.
         QHBoxLayout *gAdd = nullptr;
         createRibbonGroup(row, &gAdd, true, [this]() { return tr("Add to Graph"); }, 45);
+        addActionButton(
+                gAdd, QStringLiteral("plot-line-symbol"),
+                [this]() { return tr("Add/Remove Curve"); },
+                [this]() { return tr("Add or remove curves on the active graph (Ctrl+Shift+D)"); },
+                QStringLiteral("actionShowCurvesDialog"));
+        addActionButton(
+                gAdd, QStringLiteral("text-label"), [this]() { return tr("Text"); },
+                [this]() { return tr("Add text label annotation on the active graph (Ctrl+Shift+T)"); },
+                QStringLiteral("actionAddText"), true);
+        addActionButton(
+                gAdd, QStringLiteral("line-arrow"), [this]() { return tr("Arrow"); },
+                [this]() { return tr("Draw an arrow annotation on the active graph"); },
+                QStringLiteral("btnArrow"), true);
+        addActionButton(
+                gAdd, QStringLiteral("legend"), [this]() { return tr("Legend"); },
+                [this]() { return tr("Add or reconstruct legend on the active graph (Ctrl+L)"); },
+                QStringLiteral("actionNewLegend"));
         QMenu *addMenu = nullptr;
         addRibbonMenuButton(
-                gAdd, QStringLiteral("text-label"), [this, kCaret]() { return tr("Add") + kCaret; },
+                gAdd, QStringLiteral("curve-add"),
+                [this, kCaret]() { return tr("More Add") + kCaret; },
                 [this]() {
-                    return tr("Draw Arrow, Draw Line, Add Image, Text, Legend, Error Bars & Reference Lines");
+                    return tr("Draw Line, Add Image, Error Bars & Reference Lines");
                 },
                 &addMenu);
         addMenu->setObjectName(QStringLiteral("RibbonAddToGraphMenu"));
         if (d_app) {
-            for (const char *name : { "actionAddText", "actionNewLegend" }) {
-                if (QAction *a = d_app->findChild<QAction *>(QString::fromLatin1(name)))
-                    addMenu->addAction(a);
-            }
-            addRibbonMenuAction(
-                    addMenu, QStringLiteral("line-arrow"), [this]() { return tr("Draw Arrow"); },
-                    [this]() { return tr("Draw an arrow annotation on the active graph"); },
-                    [this]() {
-                        if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
-                            d_app->drawArrow();
-                    });
             addRibbonMenuAction(
                     addMenu, QStringLiteral("plot-line"), [this]() { return tr("Draw Line"); },
                     [this]() { return tr("Draw a straight line annotation on the active graph"); },
@@ -1427,17 +1525,6 @@ void ModernRibbonBar::buildAllTabs()
                         }
                     });
         }
-        addRibbonButton(
-                gAdd, QStringLiteral("error-bars"), [this]() { return tr("Error Bars"); },
-                [this]() { return tr("Add Error Bars from Column, SD, or Percentage"); },
-                [this]() {
-                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
-                        if (QAction *a = d_app->findChild<QAction *>(
-                                    QStringLiteral("actionAddErrorBars"))) {
-                            a->trigger();
-                        }
-                    }
-                });
 
         createRibbonGroup(row, &gLayer, false, [this]() { return tr("Layers"); }, 75);
         addRibbonButton(
@@ -1655,6 +1742,11 @@ void ModernRibbonBar::buildAllTabs()
         QHBoxLayout *gStats = nullptr;
 
         createRibbonGroup(row, &gFit, true, [this]() { return tr("Curve Fitting"); }, 90);
+        addActionButton(
+                gFit, QStringLiteral("range-selector"),
+                [this]() { return tr("Select Range"); },
+                [this]() { return tr("Select a data range on the curve before fitting (Ctrl+Alt+S)"); },
+                QStringLiteral("btnSelect"), true);
         addRibbonButton(
                 gFit, QStringLiteral("fit-linear"), [this]() { return tr("Linear Fit"); },
                 [this]() { return tr("Linear Regression Fit"); },
@@ -2215,6 +2307,25 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() { return tr("Set selected column(s) as text labels"); },
                 [this]() { applyWorksheetColumnRole(-100); }))
                 ->setObjectName(QStringLiteral("RibbonWorksheetSetLabelBtn"));
+        QMenu *moreRolesMenu = nullptr;
+        trackTblBtn(addRibbonMenuButton(
+                gRoles, QStringLiteral("add-column"),
+                [this, kCaret]() { return tr("More") + kCaret; },
+                [this]() { return tr("Set selected column(s) to Z, ±X Error, or clear role"); },
+                &moreRolesMenu));
+        addRibbonMenuAction(
+                moreRolesMenu, QStringLiteral("new-matrix"), [this]() { return tr("Set Z"); },
+                [this]() { return tr("Set selected column(s) as Z axis data"); },
+                [this]() { applyWorksheetColumnRole(int(SciDAVis::Z)); });
+        addRibbonMenuAction(
+                moreRolesMenu, QStringLiteral("error-bars"), [this]() { return tr("Set ±X Error"); },
+                [this]() { return tr("Set selected column(s) as X error bars (xErr)"); },
+                [this]() { applyWorksheetColumnRole(int(SciDAVis::xErr)); });
+        moreRolesMenu->addSeparator();
+        addRibbonMenuAction(
+                moreRolesMenu, QStringLiteral("clear-masks"), [this]() { return tr("Clear Role"); },
+                [this]() { return tr("Clear plot designation from selected column(s)"); },
+                [this]() { applyWorksheetColumnRole(int(SciDAVis::noDesignation)); });
 
         createRibbonGroup(row, &gFormula, true, [this]() { return tr("Formula & Data"); }, 80);
         trackTblBtn(addRibbonButton(
@@ -2372,23 +2483,57 @@ void ModernRibbonBar::buildAllTabs()
         }
         addRibbonButton(
                 gQuickFormat, QStringLiteral("axis-scale"),
-                [this]() { return tr("Axes & Text"); },
+                [this]() { return tr("Axes"); },
                 [this]() { return tr("Edit axis ranges, tick labels and title fonts"); },
                 [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabAxis); })
                 ->setObjectName(QStringLiteral("RibbonFormatAxesBtn"));
         addRibbonButton(
                 gQuickFormat, QStringLiteral("text-label"),
-                [this]() { return tr("Legend & Text"); },
+                [this]() { return tr("Legend"); },
                 [this]() { return tr("Edit legend, annotation and plot title fonts"); },
                 [openInspectorPage]() { openInspectorPage(GraphInspectorDock::PageTabLegend); })
                 ->setObjectName(QStringLiteral("RibbonFormatTextBtn"));
-        createRibbonGroup(row, &gPresets, false, [this]() { return tr("Journal Presets"); }, 30);
+        createRibbonGroup(row, &gPresets, true, [this]() { return tr("Journal Presets"); }, 85);
+        d_btn_preset_isij = addRibbonButton(
+                gPresets, QStringLiteral("preset-isij"), [this]() { return tr("ISIJ 85mm"); },
+                [this]() {
+                    return tr("Apply ISIJ International 85 mm single-column style preset (600 DPI)");
+                },
+                [this]() {
+                    if (MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
+                        ml->applyStylePresetById(QStringLiteral("isij_85mm"));
+                        d_app->modifiedProject();
+                        if (GraphInspectorDock *insp = d_app->graphInspectorDock())
+                            insp->refreshAll();
+                    }
+                    syncCheckableStates();
+                },
+                true, true);
+        d_btn_preset_isij->setObjectName(QStringLiteral("RibbonPresetIsijBtn"));
+        d_btn_preset_slide = addRibbonButton(
+                gPresets, QStringLiteral("preset-slide"), [this]() { return tr("Slide 18pt"); },
+                [this]() {
+                    return tr("Apply Lab Slide (83.3 mm, 12.9 pt -> 18 pt at 140% PowerPoint paste) preset");
+                },
+                [this]() {
+                    if (MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
+                        ml->applyStylePresetById(QStringLiteral("lab_slide_83mm"));
+                        if (ml->pageViewMode())
+                            ml->fitPageZoomToViewport();
+                        d_app->modifiedProject();
+                        if (GraphInspectorDock *insp = d_app->graphInspectorDock())
+                            insp->refreshAll();
+                    }
+                    syncCheckableStates();
+                },
+                true, true);
+        d_btn_preset_slide->setObjectName(QStringLiteral("RibbonPresetSlideBtn"));
         QMenu *customPresetMenu = nullptr;
         addRibbonMenuButton(
                 gPresets, QStringLiteral("page-setup"),
-                [this]() { return tr("Presets..."); },
+                [this, kCaret]() { return tr("Presets") + kCaret; },
                 [this]() { return tr("Apply User Presets or Edit / Add Custom Graph Style Presets"); },
-                &customPresetMenu, true);
+                &customPresetMenu, false);
         if (customPresetMenu) {
             connect(customPresetMenu, &QMenu::aboutToShow, this, [this, customPresetMenu]() {
                 customPresetMenu->clear();
@@ -2440,11 +2585,13 @@ void ModernRibbonBar::buildAllTabs()
         // A1-6: Match Home tab Copy for PowerPoint behavior (works for 2D & 3D graphs, disabled when no graph)
         d_btn_export_copy_ole = addRibbonButton(
                 gExport, QStringLiteral("copy-ole"),
-                []() { return ToriGraphOleUi::copyForPowerPointLabel(); },
+                [this]() { return tr("Copy for PowerPoint"); },
                 []() { return ToriGraphOleUi::copyForPowerPointToolTip(); },
-                [this]() {
-                    if (d_app)
-                        d_app->copyGraphAsOleObject();
+                [this, activateResolvedGraphIfSplit]() {
+                    if (!d_app)
+                        return;
+                    activateResolvedGraphIfSplit();
+                    d_app->copyGraphAsOleObject();
                 });
         // A3-7/A4-7/C1-6/D3-7: Distinct export-pptx icon & single ribbon entry (no duplicate in More Export).
         QToolButton *btnSendPptx = addRibbonButton(
@@ -2468,44 +2615,107 @@ void ModernRibbonBar::buildAllTabs()
             });
         }
         addRibbonButton(
-                gExport, QStringLiteral("export-image"), [this]() { return tr("Save Graph..."); },
+                gExport, QStringLiteral("export-image"),
+                [this]() { return tr("Export Image / PDF"); },
                 [this]() { return tr("Export Graph to PNG / TIFF / PDF / SVG / EMF"); },
-                [this]() {
-                    if (d_app)
-                        d_app->exportGraph();
+                [this, activateResolvedGraphIfSplit]() {
+                    if (!d_app)
+                        return;
+                    activateResolvedGraphIfSplit();
+                    d_app->exportGraph();
                 })->setObjectName(QStringLiteral("RibbonSaveGraphBtn"));
         QMenu *moreExportMenu = nullptr;
         addRibbonMenuButton(
                 gExport, QStringLiteral("export-pdf"),
-                [this, kCaret]() { return tr("More Export") + kCaret; },
+                [this, kCaret]() { return tr("More") + kCaret; },
                 [this]() { return tr("Copy High-DPI Image, Export PDF, or Export Python Script"); },
                 &moreExportMenu);
         addRibbonMenuAction(
                 moreExportMenu, QStringLiteral("copy-page-image"),
-                [this]() { return tr("Copy High-DPI Image"); },
-                [this]() { return tr("Copy High-Resolution Bitmap of Graph Page to Clipboard"); },
+                [this]() { return tr("Copy as Image (High-DPI PNG)"); },
                 [this]() {
-                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
+                    return tr("Copy active graph page to clipboard as a high-resolution PNG image");
+                },
+                [this, activateResolvedGraphIfSplit]() {
+                    if (ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
+                        activateResolvedGraphIfSplit();
                         d_app->copyPageAsHighDpiImage();
+                    }
                 });
         addRibbonMenuAction(
                 moreExportMenu, QStringLiteral("export-pdf"),
                 [this]() { return tr("Export PDF"); },
                 [this]() { return tr("Export Vector PDF Document"); },
-                [this]() {
-                    if (d_app)
-                        d_app->exportPDF();
+                [this, activateResolvedGraphIfSplit]() {
+                    if (!d_app)
+                        return;
+                    activateResolvedGraphIfSplit();
+                    d_app->exportPDF();
                 });
         addRibbonMenuAction(
                 moreExportMenu, QStringLiteral("code-export"),
                 [this]() { return tr("Export Python"); },
                 [this]() { return tr("Generate Reproducible Python Script from Active Graph"); },
-                [this]() {
-                    if (d_app)
-                        d_app->exportActiveGraphToPython();
+                [this, activateResolvedGraphIfSplit]() {
+                    if (!d_app)
+                        return;
+                    activateResolvedGraphIfSplit();
+                    d_app->exportActiveGraphToPython();
                 });
 
         createRibbonGroup(row, &gStyle, false, [this]() { return tr("Style"); }, 50);
+        addRibbonButton(
+                gStyle, QStringLiteral("fit-page"), [this]() { return tr("Auto Margins"); },
+                [this]() { return tr("Automatically adjust plot margins to prevent label clipping"); },
+                [this]() {
+                    if (MultiLayer *ml = ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app))
+                        ModernRibbonBar::autoAdjustGraphMargins(ml, d_app);
+                });
+        QMenu *logScaleMenu = nullptr;
+        addRibbonMenuButton(
+                gStyle, QStringLiteral("axis-scale"),
+                [this, kCaret]() { return tr("Log Scale") + kCaret; },
+                [this]() { return tr("Toggle X or Y axis between Linear and Log10 scale"); },
+                &logScaleMenu);
+        if (logScaleMenu) {
+            connect(logScaleMenu, &QMenu::aboutToShow, this, [this, logScaleMenu]() {
+                logScaleMenu->clear();
+                MultiLayer *ml = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this);
+                Graph *g = ml ? (ml->activeGraph() ? ml->activeGraph() : ml->layer(1)) : nullptr;
+                int xAxis = QwtPlot::xBottom;
+                int yAxis = QwtPlot::yLeft;
+                if (g) {
+                    const auto sel = g->currentSelection();
+                    if ((sel.kind == Graph::GraphSelection::Axis
+                         || sel.kind == Graph::GraphSelection::AxisTitle)
+                        && (sel.primaryId == QwtPlot::xBottom || sel.primaryId == QwtPlot::xTop)) {
+                        xAxis = sel.primaryId;
+                    } else if ((sel.kind == Graph::GraphSelection::Axis
+                                || sel.kind == Graph::GraphSelection::AxisTitle)
+                               && (sel.primaryId == QwtPlot::yLeft
+                                   || sel.primaryId == QwtPlot::yRight)) {
+                        yAxis = sel.primaryId;
+                    }
+                }
+                auto addLogAct = [&](const QString &label, int ax) {
+                    QAction *act = logScaleMenu->addAction(label);
+                    act->setCheckable(true);
+                    act->setChecked(ModernRibbonBar::isAxisLog10(g, ax));
+                    act->setEnabled(g != nullptr);
+                    connect(act, &QAction::triggered, this, [this, ax]() {
+                        if (MultiLayer *targetMl =
+                                    ModernRibbonHudInternal::activeMultiLayerOrUxHint(d_app)) {
+                            if (Graph *ag = targetMl->activeGraph() ? targetMl->activeGraph()
+                                                                    : targetMl->layer(1)) {
+                                ModernRibbonBar::toggleAxisLog10(targetMl, ag, ax, d_app);
+                            }
+                        }
+                    });
+                };
+                addLogAct(tr("X Axis (Log10)"), xAxis);
+                addLogAct(tr("Y Axis (Log10)"), yAxis);
+            });
+        }
         QMenu *framePageMenu = nullptr;
         addRibbonMenuButton(
                 gStyle, QStringLiteral("frame-box-inward"),
@@ -2613,7 +2823,7 @@ void ModernRibbonBar::buildAllTabs()
         QMenu *formatBatchMenu = nullptr;
         addRibbonMenuButton(
                 gStyle, QStringLiteral("format-copy"),
-                [this, kCaret]() { return tr("Format & Batch") + kCaret; },
+                [this, kCaret]() { return tr("Format") + kCaret; },
                 [this]() { return tr("Copy/Paste Graph Format & Batch Plot"); }, &formatBatchMenu);
         addRibbonMenuAction(
                 formatBatchMenu, QStringLiteral("format-copy"),
@@ -2707,9 +2917,11 @@ void ModernRibbonBar::buildAllTabs()
                 gPython, QStringLiteral("code-export"),
                 [this]() { return tr("Export Python"); },
                 [this]() { return tr("Generate Reproducible Python Script from Active Graph"); },
-                [this]() {
-                    if (d_app)
-                        d_app->exportActiveGraphToPython();
+                [this, activateResolvedGraphIfSplit]() {
+                    if (!d_app)
+                        return;
+                    activateResolvedGraphIfSplit();
+                    d_app->exportActiveGraphToPython();
                 });
 
         createRibbonGroup(row, &gSettings, false, [this]() { return tr("Settings"); }, 60);
@@ -2720,6 +2932,11 @@ void ModernRibbonBar::buildAllTabs()
                     if (d_app)
                         d_app->showPreferencesDialog();
                 });
+        addRibbonButton(
+                gSettings, QStringLiteral("help"),
+                [this]() { return tr("Keyboard Shortcuts..."); },
+                [this]() { return tr("View and customize ToriGraph keyboard shortcuts"); },
+                [this]() { ToriUserAssist::showShortcutDialog(d_app); });
         if (d_app) { // I10/C1-9: export / import / reset all settings (with caret)
             QMenu *settingsFileMenu = nullptr;
             addRibbonMenuButton(
@@ -2746,6 +2963,12 @@ void ModernRibbonBar::buildAllTabs()
         row->addStretch(1);
         addTabPage([this]() { return tr("Tools"); }, page);
     }
+
+    // Reorder tabs to match workflow: Home(0) -> Worksheet(1) -> Plot(2) -> Format & Export(3)
+    // -> Analysis(4) -> Materials(5) -> Tools(6)
+    moveTabPage(4, 1);
+    moveTabPage(5, 3);
+    moveTabPage(5, 4);
 }
 
 
@@ -2792,6 +3015,13 @@ void ModernRibbonBar::refreshButtonIcons()
                 IconLoader::duotoneIcon(QStringLiteral("language-ja-en"), 16, false));
     if (d_btn_help_guide)
         d_btn_help_guide->setIcon(IconLoader::duotoneIcon(QStringLiteral("help"), 16, false));
+    if (d_btn_hdr_explorer)
+        d_btn_hdr_explorer->setIcon(IconLoader::duotoneIcon(QStringLiteral("explorer"), 16, false));
+    if (d_btn_hdr_log)
+        d_btn_hdr_log->setIcon(IconLoader::duotoneIcon(QStringLiteral("log-window"), 16, false));
+    if (d_btn_hdr_inspector)
+        d_btn_hdr_inspector->setIcon(
+                IconLoader::duotoneIcon(QStringLiteral("table-drawer"), 16, false));
     if (d_status_fit_btn)
         d_status_fit_btn->setIcon(
                 IconLoader::duotoneIcon(QStringLiteral("zoom-auto"), 14, false));
@@ -2867,6 +3097,14 @@ void ModernRibbonBar::retranslateUi()
         d_btn_help_guide->setText(tr("Guide"));
         d_btn_help_guide->setToolTip(tr("Open Quick Guide (F1)"));
     }
+    if (d_btn_hdr_explorer)
+        d_btn_hdr_explorer->setToolTip(tr("Toggle Explorer Panel (Ctrl+E)"));
+    if (d_btn_hdr_log)
+        d_btn_hdr_log->setToolTip(tr("Toggle Results Log Panel"));
+    if (d_btn_hdr_inspector)
+        d_btn_hdr_inspector->setToolTip(tr("Toggle Graph Inspector Dock (Ctrl+Shift+I)"));
+    if (d_btn_hdr_minimize)
+        d_btn_hdr_minimize->setToolTip(tr("Minimize or Expand Ribbon (Ctrl+F1)"));
     if (d_act_ribbon_send_pptx) {
         d_act_ribbon_send_pptx->setText(ToriGraphPptx::sendToPowerPointLabel());
         d_act_ribbon_send_pptx->setToolTip(ToriGraphPptx::sendToPowerPointToolTip());
@@ -2924,10 +3162,21 @@ void ModernRibbonBar::syncCheckableStates()
     }
     if (d_btn_lock_aspect) {
         QSignalBlocker blocker(d_btn_lock_aspect);
-        MultiLayer *activeMl =
-                qobject_cast<MultiLayer *>(d_app->d_workspace.activeSubWindow());
+        MultiLayer *activeMl = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this);
         d_btn_lock_aspect->setEnabled(activeMl != nullptr);
         d_btn_lock_aspect->setChecked(activeMl && activeMl->keepAspectRatio());
+    }
+    {
+        MultiLayer *activeMl = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this);
+        const QString appliedId = activeMl ? activeMl->appliedStylePresetId() : QString();
+        if (d_btn_preset_isij) {
+            QSignalBlocker blocker(d_btn_preset_isij);
+            d_btn_preset_isij->setChecked(appliedId == QLatin1String("isij_85mm"));
+        }
+        if (d_btn_preset_slide) {
+            QSignalBlocker blocker(d_btn_preset_slide);
+            d_btn_preset_slide->setChecked(appliedId == QLatin1String("lab_slide_83mm"));
+        }
     }
     if (d_btn_classic_toolbars) {
         QSignalBlocker blocker(d_btn_classic_toolbars);
@@ -2949,6 +3198,22 @@ void ModernRibbonBar::syncCheckableStates()
         QSignalBlocker blocker(d_act_inspector);
         d_act_inspector->setChecked(inspectorChecked);
     }
+    if (d_btn_hdr_explorer) {
+        QSignalBlocker blocker(d_btn_hdr_explorer);
+        d_btn_hdr_explorer->setChecked(!d_app->explorerWindow.isHidden());
+    }
+    if (d_btn_hdr_log) {
+        QSignalBlocker blocker(d_btn_hdr_log);
+        d_btn_hdr_log->setChecked(!d_app->logWindow.isHidden());
+    }
+    if (d_btn_hdr_inspector) {
+        QSignalBlocker blocker(d_btn_hdr_inspector);
+        d_btn_hdr_inspector->setChecked(inspectorChecked);
+    }
+    if (d_btn_hdr_minimize) {
+        d_btn_hdr_minimize->setText(d_minimized ? QString::fromUtf8("\xE2\x96\xBC")
+                                                : QString::fromUtf8("\xE2\x96\xB2"));
+    }
 }
 
 
@@ -2960,13 +3225,34 @@ QToolButton *ModernRibbonBar::addActionButton(QHBoxLayout *groupLayout, const QS
     QToolButton *btn = addRibbonButton(
             groupLayout, iconId, std::move(textFn), std::move(tooltipFn),
             [this, actionObjectName]() {
-                QAction *a = d_app ? d_app->findChild<QAction *>(actionObjectName) : nullptr;
+                if (!d_app)
+                    return;
+                static const QSet<QString> kCanvasActions = {
+                    QStringLiteral("btnPointer"),
+                    QStringLiteral("btnZoomIn"),
+                    QStringLiteral("btnCursor"),
+                    QStringLiteral("btnSelect"),
+                    QStringLiteral("btnArrow"),
+                    QStringLiteral("actionAddText"),
+                    QStringLiteral("actionNewLegend"),
+                    QStringLiteral("actionShowCurvesDialog")
+                };
+                if (d_layout_mode == LayoutSplitTableGraph
+                    && kCanvasActions.contains(actionObjectName)
+                    && !qobject_cast<MultiLayer *>(d_app->d_workspace.activeSubWindow())) {
+                    if (MultiLayer *ml = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this))
+                        d_app->d_workspace.setActiveSubWindow(ml);
+                }
+                QAction *a = d_app->findChild<QAction *>(actionObjectName);
                 if (a && a->isEnabled())
                     a->trigger();
                 syncActionBoundButtons();
             },
             checkable);
-    d_action_buttons.insert(actionObjectName, btn);
+    if (!d_action_buttons.contains(actionObjectName))
+        d_action_buttons.insert(actionObjectName, btn);
+    else
+        d_extra_action_buttons.append(qMakePair(actionObjectName, QPointer<QToolButton>(btn)));
     setShortcutHintAction(btn, actionObjectName);
     if (QAction *a = d_app ? d_app->findChild<QAction *>(actionObjectName) : nullptr) {
         // C4: the button follows its QAction (enabled for the active window, checked mode).
@@ -2995,23 +3281,26 @@ void ModernRibbonBar::syncActionBoundButtons()
 {
     if (d_shutting_down || !d_app)
         return;
-    for (auto it = d_action_buttons.constBegin(); it != d_action_buttons.constEnd(); ++it) {
-        QToolButton *btn = it.value().data();
-        QAction *a = d_app->findChild<QAction *>(it.key());
+    auto syncOne = [this](const QString &actionName, QToolButton *btn) {
+        QAction *a = d_app->findChild<QAction *>(actionName);
         if (!btn || !a)
-            continue;
+            return;
         if (btn->isEnabled() != a->isEnabled())
             btn->setEnabled(a->isEnabled());
         if (btn->isCheckable() && btn->isChecked() != a->isChecked()) {
             QSignalBlocker blocker(btn);
             btn->setChecked(a->isChecked());
         }
-        const bool syncTip = (it.key() == QLatin1String("actionCopyGraphOle")
-                              || it.key() == QLatin1String("actionUndo")
-                              || it.key() == QLatin1String("actionRedo"));
+        const bool syncTip = (actionName == QLatin1String("actionCopyGraphOle")
+                              || actionName == QLatin1String("actionUndo")
+                              || actionName == QLatin1String("actionRedo"));
         if (syncTip && !a->toolTip().isEmpty() && btn->toolTip() != a->toolTip())
             btn->setToolTip(a->toolTip());
-    }
+    };
+    for (auto it = d_action_buttons.constBegin(); it != d_action_buttons.constEnd(); ++it)
+        syncOne(it.key(), it.value().data());
+    for (const auto &extra : d_extra_action_buttons)
+        syncOne(extra.first, extra.second.data());
 }
 
 int ModernRibbonBar::tabIndexOfPage(const QWidget *pageContainer) const
@@ -3230,6 +3519,10 @@ void ModernRibbonBar::setRibbonMinimized(bool minimized)
     if (d_shutting_down || d_minimized == minimized)
         return;
     d_minimized = minimized;
+    if (d_btn_hdr_minimize) {
+        d_btn_hdr_minimize->setText(minimized ? QString::fromUtf8("\xE2\x96\xBC")
+                                              : QString::fromUtf8("\xE2\x96\xB2"));
+    }
     if (d_tab_stack) {
         d_tab_stack->setVisible(!minimized);
         if (!minimized) {
@@ -3259,8 +3552,6 @@ void ModernRibbonBar::setAdvancedDomainFeaturesVisible(bool visible)
         if (ab.action && kAdvancedIcons.contains(ab.iconId))
             ab.action->setVisible(visible);
     }
-    if (d_btn_plot_3d)
-        d_btn_plot_3d->setVisible(visible);
     for (const RibbonButtonBinding &bb : d_button_bindings) {
         if (!bb.button)
             continue;

@@ -54,8 +54,11 @@
 #include "MyWidget.h"
 #include "lib/IntervalAttribute.h"
 
+class ApplicationWindow;
 class Column;
+class MultiLayer;
 class QFrame;
+class Table;
 namespace future {
 class Table;
 }
@@ -65,6 +68,9 @@ class TableDoubleHeaderView;
 class AbstractAspect;
 
 //! Helper class for TableView
+class QAbstractButton;
+class QAbstractItemModel;
+class QMenu;
 class TableViewWidget : public QTableView
 {
     Q_OBJECT
@@ -145,6 +151,11 @@ public:
     //! Build structured UTF-8 JSON MIME payload for MultiLayer::kColumnMimeType
     static QByteArray buildColumnMimePayload(future::Table *table, const QList<int> &colIndices,
                                              int anchorCol = -1);
+    static QList<MultiLayer *> open2DGraphs(ApplicationWindow *app);
+    static void addTableToGraphTarget(ApplicationWindow *app, ::Table *legacyTbl, TableView *view,
+                                      MultiLayer *targetMl, bool rightY);
+    static void populateAddToGraphMenu(QMenu *menu, ::Table *legacyTbl, TableView *view,
+                                       bool includeDirectActions = true);
     QByteArray buildSelectedColumnsMimePayload(int clickedCol = -1);
     bool startColumnDrag(const QList<int> &explicitCols, int clickedCol = -1,
                          QWidget *dragSource = nullptr);
@@ -258,9 +269,14 @@ protected:
     void scheduleQuickBarSync();
     void applyQuickColumnRole(int roleCode);
     void applyQuickFormula();
+    void cancelQuickFormula();
+    void insertQuickFxSnippet(const QString &snippet, int selectStartInSnippet = -1,
+                              int selectLen = 0);
     void triggerQuickPlot(int curveStyle);
     void triggerQuickAddToGraph();
     void updateSelectionStats();
+    void updateCornerLabelsMinWidth();
+    void ensureSubWindowActivationHook();
 
     bool eventFilter(QObject *watched, QEvent *event);
 
@@ -283,11 +299,17 @@ protected:
     QToolButton *d_btn_role_none = nullptr;
     QLabel *d_lbl_quick_fx = nullptr;
     QLineEdit *d_edit_quick_fx = nullptr;
+    QToolButton *d_btn_quick_fx_col = nullptr;
+    QToolButton *d_btn_quick_fx_func = nullptr;
+    QToolButton *d_btn_quick_fx_apply = nullptr;
+    QToolButton *d_btn_quick_fx_cancel = nullptr;
     QToolButton *d_btn_quick_plot_lp = nullptr;
     QToolButton *d_btn_quick_plot_scatter = nullptr;
     QToolButton *d_btn_quick_plot_line = nullptr;
     QToolButton *d_btn_quick_add_graph = nullptr;
+    QMenu *d_menu_quick_add_graph = nullptr;
     QToolButton *d_btn_quick_col_props = nullptr;
+    QPointer<QAbstractButton> d_corner_btn;
     TableDoubleHeaderView *d_horizontal_header;
     QPointer<future::Table> d_table;
     QLabel *d_long_name_label = nullptr;
@@ -297,6 +319,8 @@ protected:
     QPointer<QWidget> d_last_desc_edit;
     bool d_updating_ui = false;
     bool d_quick_bar_sync_pending = false;
+    bool d_quick_fx_dirty = false;
+    bool d_mdi_hooked = false;
     int d_bulk_column_change = 0;
     bool d_comment_dirty = false;
     bool d_user_hid_comments = false;

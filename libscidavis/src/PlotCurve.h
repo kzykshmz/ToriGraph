@@ -30,6 +30,7 @@
 #define PLOTCURVE_H
 
 #include <QLineF>
+#include <QPointer>
 #include <QPolygonF>
 #include <QRectF>
 #include <QVector>
@@ -201,7 +202,7 @@ public:
     QString yColumnName() const { return title().text(); }
     void setYColumnName(const QString &name) { setTitle(name); }
 
-    Table *table() const { return d_table; };
+    Table *table() const { return d_table.data(); };
 
     int startRow() const { return d_start_row; };
     int endRow() const { return d_end_row; };
@@ -319,7 +320,7 @@ protected:
 
 protected:
     //! The data source table.
-    Table *d_table;
+    QPointer<Table> d_table;
     //! List of the error bar curves associated to this curve.
     QList<DataCurve *> d_error_bars;
     //!\brief The name of the column used for abscissae values.

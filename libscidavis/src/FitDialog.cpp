@@ -31,6 +31,7 @@
 #include "ApplicationWindow.h"
 #include "ColorButton.h"
 #include "Fit.h"
+#include "Legend.h"
 #include "MultiPeakFit.h"
 #include "ExponentialFit.h"
 #include "PolynomialFit.h"
@@ -101,6 +102,11 @@ void registerFitDialogJapaneseStrings()
         reg("Models you fitted recently (up to 8)", "最近フィットに使ったモデル (最大 8 件)");
         reg("Choose a recent model", "最近使ったモデルから選ぶ");
         reg("(none yet)", "(まだありません)");
+        reg("Select Range on &Graph", "グラフ上で範囲を選択(&G)");
+        reg("Activate range selectors on the graph to pick From/To x interactively",
+            "グラフ上の範囲セレクターを起動し、xの開始・終了範囲をマウスで選びます");
+        reg("Next (Parameters && Fit) >>", "次へ (パラメータとフィット) >>");
+        reg("Show Fit Results Box on Graph", "グラフにフィット結果ボックスを表示");
         reg("The fit did not converge.", "フィットが収束していません。");
         reg("The curve and parameters shown are the last iterate. Check the initial values, "
             "increase the number of iterations, or fix some parameters, and fit again.",
@@ -463,6 +469,11 @@ void FitDialog::initFitPage()
     gl2->addWidget(new QLabel(tr("To x=")), 1, 0);
     boxTo = new QLineEdit();
     gl2->addWidget(boxTo, 1, 1);
+    btnSelectRange = new QPushButton(tr("Select Range on &Graph"));
+    btnSelectRange->setObjectName(QStringLiteral("fitSelectRangeButton"));
+    btnSelectRange->setToolTip(
+            tr("Activate range selectors on the graph to pick From/To x interactively"));
+    gl2->addWidget(btnSelectRange, 2, 0, 1, 2);
     QGroupBox *gb2 = new QGroupBox();
     gb2->setLayout(gl2);
 
@@ -510,24 +521,26 @@ void FitDialog::initFitPage()
     hbox3->addWidget(buttonEdit);
     btnDeleteFitCurves = new QPushButton(tr("&Delete Fit Curves"));
     hbox3->addWidget(btnDeleteFitCurves);
-    buttonOk = new QPushButton(tr("&Fit"));
-    buttonOk->setDefault(true);
-    hbox3->addWidget(buttonOk);
     btnBootstrapCI = new QPushButton(tr("&Bootstrap CI..."));
     hbox3->addWidget(btnBootstrapCI);
-    buttonCancel1 = new QPushButton(tr("&Close"));
-    hbox3->addWidget(buttonCancel1);
     buttonAdvanced = new QPushButton(tr("Custom &Output >>"));
     hbox3->addWidget(buttonAdvanced);
     hbox3->addStretch();
+    buttonOk = new QPushButton(tr("&Fit"));
+    buttonOk->setDefault(true);
+    hbox3->addWidget(buttonOk);
+    buttonCancel1 = new QPushButton(tr("&Close"));
+    hbox3->addWidget(buttonCancel1);
 
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
     QHBoxLayout *hboxBands = new QHBoxLayout();
     chkLivePreview = new QCheckBox(tr("Live Preview"));
     chkLivePreview->setToolTip(
             tr("Render a live dashed initial-guess curve on the graph as parameters change"));
     confBandBox = new QCheckBox(tr("95% Confidence Band"));
     predBandBox = new QCheckBox(tr("95% Prediction Band"));
-    summaryOnGraphBox = new QCheckBox(tr("Summary Table on Graph"));
+    summaryOnGraphBox = new QCheckBox(tr("Show Fit Results Box on Graph"));
+    summaryOnGraphBox->setChecked(app ? app->pasteFitResultsToPlot : false);
     hboxBands->addWidget(chkLivePreview);
     hboxBands->addWidget(confBandBox);
     hboxBands->addWidget(predBandBox);
@@ -567,6 +580,7 @@ void FitDialog::initFitPage()
     connect(buttonOk, SIGNAL(clicked()), this, SLOT(accept()));
     connect(btnBootstrapCI, SIGNAL(clicked()), this, SLOT(showBootstrapDialog()));
     connect(buttonCancel1, SIGNAL(clicked()), this, SLOT(close()));
+    connect(btnSelectRange, SIGNAL(clicked()), this, SLOT(selectRangeOnGraph()));
     connect(buttonEdit, SIGNAL(clicked()), this, SLOT(showEditPage()));
     connect(btnDeleteFitCurves, SIGNAL(clicked()), this, SLOT(deleteFitCurves()));
     connect(boxYErrorSource, SIGNAL(activated(int)), this, SLOT(yErrorSourceChanged(int)));
@@ -737,6 +751,13 @@ void FitDialog::initEditPage()
     hbox2->addWidget(editBox, 1);
     hbox2->addLayout(vbox1);
 
+    customEditPane = new QWidget();
+    QVBoxLayout *customEditLayout = new QVBoxLayout(customEditPane);
+    customEditLayout->setContentsMargins(0, 0, 0, 0);
+    customEditLayout->setSpacing(6);
+    customEditLayout->addWidget(gb);
+    customEditLayout->addLayout(hbox2);
+
     QWidget *editBody = new QWidget();
     QVBoxLayout *editBodyLayout = new QVBoxLayout(editBody);
     editBodyLayout->setContentsMargins(0, 0, 4, 0);
@@ -744,8 +765,7 @@ void FitDialog::initEditPage()
     editBodyLayout->addLayout(searchRow);
     editBodyLayout->addLayout(gl1, 1);
     editBodyLayout->addLayout(hbox1);
-    editBodyLayout->addWidget(gb);
-    editBodyLayout->addLayout(hbox2);
+    editBodyLayout->addWidget(customEditPane);
 
     QScrollArea *editScroll = new QScrollArea();
     editScroll->setFrameShape(QFrame::NoFrame);
@@ -757,7 +777,7 @@ void FitDialog::initEditPage()
     QHBoxLayout *editBottomBar = new QHBoxLayout();
     editBottomBar->setSpacing(8);
     editBottomBar->addStretch();
-    btnContinue = new QPushButton(tr("&Fit >>"));
+    btnContinue = new QPushButton(tr("Next (Parameters && Fit) >>"));
     btnContinue->setAutoDefault(false);
     btnContinue->setDefault(true);
     editBottomBar->addWidget(btnContinue);
@@ -855,10 +875,6 @@ void FitDialog::initAdvancedPage()
     logBox->setChecked(app->writeFitResultsToLog);
     connect(logBox, SIGNAL(stateChanged(int)), this, SLOT(enableApplyChanges(int)));
 
-    plotLabelBox = new QCheckBox(tr("&Paste Parameters to Plot"));
-    plotLabelBox->setChecked(app->pasteFitResultsToPlot);
-    connect(plotLabelBox, SIGNAL(stateChanged(int)), this, SLOT(enableApplyChanges(int)));
-
     QHBoxLayout *hbox1 = new QHBoxLayout();
 
     btnBack = new QPushButton(tr("<< &Fit"));
@@ -885,7 +901,6 @@ void FitDialog::initAdvancedPage()
     advBodyLayout->addWidget(gb2);
     advBodyLayout->addWidget(scaleErrorsBox);
     advBodyLayout->addWidget(logBox);
-    advBodyLayout->addWidget(plotLabelBox);
     advBodyLayout->addStretch();
 
     QScrollArea *advScroll = new QScrollArea();
@@ -917,7 +932,8 @@ void FitDialog::applyChanges()
 {
     ApplicationWindow *app = (ApplicationWindow *)this->parent();
     app->fit_output_precision = boxPrecision->value();
-    app->pasteFitResultsToPlot = plotLabelBox->isChecked();
+    if (summaryOnGraphBox)
+        app->pasteFitResultsToPlot = summaryOnGraphBox->isChecked();
     app->writeFitResultsToLog = logBox->isChecked();
     app->fitPoints = generatePointsBox->value();
     app->generateUniformFitPoints = generatePointsBtn->isChecked();
@@ -1240,6 +1256,8 @@ void FitDialog::setGraph(Graph *g)
         disconnect(d_graph, nullptr, this, nullptr);
 
     d_graph = g;
+    d_result_box = nullptr;
+    d_result_box_graph = nullptr;
     boxCurve->clear();
     boxCurve->addItems(d_graph->analysableCurvesList());
 
@@ -1553,9 +1571,22 @@ void FitDialog::setFunction(bool ok)
                     lst << "A" << "xc" << "w" << "y0";
             }
             boxParam->setText(lst.join(", "));
-        } else if (categoryBox->currentRow() == 3 && d_plugin_params.size() > 0)
+        } else if (categoryBox->currentRow() == 3 && d_plugin_params.size() > 0
+                   && funcBox->currentRow() >= 0
+                   && funcBox->currentRow() < d_plugin_params.size())
             boxParam->setText(d_plugin_params[funcBox->currentRow()]);
     }
+    updateCustomEditPaneVisibility();
+}
+
+void FitDialog::updateCustomEditPaneVisibility()
+{
+    if (!customEditPane)
+        return;
+    const int cat = categoryBox ? categoryBox->currentRow() : 0;
+    const bool showEditor =
+            (cat == 0) || (cat == 2) || (boxUseBuiltIn && !boxUseBuiltIn->isChecked());
+    customEditPane->setVisible(showEditor);
 }
 
 void FitDialog::clearUserFunctions()
@@ -1683,6 +1714,7 @@ void FitDialog::showFunctionsList(int category)
     }
     funcBox->blockSignals(false);
     funcBox->setCurrentRow(0);
+    updateCustomEditPaneVisibility();
 }
 
 bool FitDialog::jumpToModel(const QString &entry)
@@ -2369,16 +2401,12 @@ void FitDialog::accept()
             ((MultiPeakFit *)d_fitter)->setPeakCurvesColor(app->peakCurvesColor);
     }
 
-    const bool polyWillPaste = (dynamic_cast<PolynomialFit *>(d_fitter) != nullptr
-                                && dynamic_cast<LinearFit *>(d_fitter) == nullptr
-                                && app && app->pasteFitResultsToPlot);
+    // FitDialog manages its own single summary box via summaryOnGraphBox below, so
+    // suppress PolynomialFit's automatic showLegend() duplicate.
+    d_fitter->setProperty("_tg_skip_poly_legend", true);
     d_fitter->fit();
     if (!self || !d_fitter)
         return;
-    if (polyWillPaste && !d_fitter->results().empty() && d_fitter->chiSquare() >= 0.0)
-        d_fitter->setProperty("_tg_legend_pasted", true);
-    else
-        d_fitter->setProperty("_tg_legend_pasted", false);
     // F11: remember the built-in model for the "Recently used" list
     if (boxUseBuiltIn->isChecked()
         && (categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4)
@@ -2386,8 +2414,50 @@ void FitDialog::accept()
         recordRecentModel(funcBox->currentItem()->text());
         refreshRecentModelsBox();
     }
-    if (summaryOnGraphBox && summaryOnGraphBox->isChecked() && d_graph)
+    auto removeTrackedResultBox = [this](Graph *g, QPoint *outPrevOrigin) -> bool {
+        if (!g || (!d_result_box && d_result_box_key < 0))
+            return false;
+        if (d_result_box_graph && d_result_box_graph != g) {
+            d_result_box = nullptr;
+            d_result_box_graph = nullptr;
+            d_result_box_key = -1;
+            return false;
+        }
+        for (int key : g->textMarkerKeys()) {
+            Legend *mrk = g->textMarker(key);
+            if ((d_result_box && mrk == d_result_box) || (d_result_box_key >= 0 && key == d_result_box_key)) {
+                if (outPrevOrigin && mrk)
+                    *outPrevOrigin = mrk->origin();
+                g->setSelectedMarker(key, false);
+                g->removeMarker();
+                d_result_box = nullptr;
+                d_result_box_key = -1;
+                return true;
+            }
+        }
+        d_result_box = nullptr;
+        d_result_box_key = -1;
+        return false;
+    };
+    if (summaryOnGraphBox && summaryOnGraphBox->isChecked() && d_graph && !d_fitter->results().empty()
+        && d_fitter->chiSquare() >= 0.0) {
+        QPoint prevOrigin;
+        const bool hadPrev = removeTrackedResultBox(d_graph.data(), &prevOrigin);
         d_fitter->insertFitSummaryBoxOnGraph();
+        const QVector<int> keysAfter = d_graph->textMarkerKeys();
+        if (!keysAfter.isEmpty()) {
+            d_result_box_key = keysAfter.last();
+            d_result_box = d_graph->textMarker(d_result_box_key);
+            d_result_box_graph = d_graph;
+            if (hadPrev && d_result_box) {
+                d_result_box->setOrigin(prevOrigin);
+                d_graph->replot();
+            }
+        }
+    } else if (d_graph) {
+        if (removeTrackedResultBox(d_graph.data(), nullptr))
+            d_graph->replot();
+    }
     if (!d_fitter->converged() && (!app || !app->isHeadlessMode())
         && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
         registerFitDialogJapaneseStrings();
@@ -2659,14 +2729,22 @@ void FitDialog::yErrorSourceChanged(int index)
     }
 }
 
+void FitDialog::selectRangeOnGraph()
+{
+    if (!d_graph)
+        return;
+    if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent())) {
+        if (MultiLayer *ml = d_graph->multiLayerParent()) {
+            app->activateSubWindow(ml);
+            ml->setActiveGraph(d_graph.data());
+        }
+        app->showRangeSelectors();
+    }
+}
+
 void FitDialog::closeEvent(QCloseEvent *e)
 {
     clearPreviewCurve();
-    if (d_fitter && plotLabelBox && plotLabelBox->isChecked() && d_graph) {
-        if (!d_fitter->property("_tg_legend_pasted").toBool())
-            d_fitter->showLegend();
-    }
-
     e->accept();
 }
 

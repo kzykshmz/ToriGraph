@@ -673,6 +673,9 @@ ApplicationWindow::ApplicationWindow()
             d_explorer_user_shown_in_narrow_split = visible;
             d_explorer_auto_collapsed_for_split = false;
         }
+        if (d_modern_ribbon)
+            d_modern_ribbon->syncCheckableStates();
+        QTimer::singleShot(0, this, [this]() { updateGraphInspectorResponsiveness(); });
     });
     updateExplorerAdaptiveLayout();
 
@@ -689,6 +692,10 @@ ApplicationWindow::ApplicationWindow()
 
     logWindow.setWidget(results);
     logWindow.hide();
+    connect(&logWindow, &QDockWidget::visibilityChanged, this, [this](bool) {
+        if (d_modern_ribbon && !d_headless_mode)
+            d_modern_ribbon->syncCheckableStates();
+    });
 
 #ifdef SCRIPTING_CONSOLE
     consoleWindow.setObjectName("consoleWindow"); // this is needed for QMainWindow::restoreState()
@@ -726,9 +733,11 @@ ApplicationWindow::ApplicationWindow()
             });
 
     // Item 9: the Undo history of the active window, docked (closed by default; restoreState()
-    // in readSettings() opens it again when it was left open).
+    // in readSettings() opens it again when it was left open). Tabified behind the Inspector.
     d_undo_history_dock = new UndoHistoryDock(this, this);
     addDockWidget(Qt::RightDockWidgetArea, d_undo_history_dock);
+    tabifyDockWidget(d_graph_inspector_dock, d_undo_history_dock);
+    d_graph_inspector_dock->raise();
     d_undo_history_dock->hide();
 
     // Needs to be done after initialization of dock windows,
@@ -1494,6 +1503,13 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
         d_modern_ribbon->updateActiveContext(qobject_cast<MyWidget *>(w));
 
     MultiLayer *targetMl = qobject_cast<MultiLayer *>(w);
+    if (!targetMl && !w) {
+        MultiLayer *curr = qobject_cast<MultiLayer *>(d_workspace.currentSubWindow());
+        if (curr && !hiddenWindows.contains(curr) && !outWindows.contains(curr)
+            && (!current_folder || !curr->folder() || curr->folder() == current_folder)
+            && curr->isVisible())
+            targetMl = curr;
+    }
     if (!targetMl && w && d_modern_ribbon
         && d_modern_ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph) {
         const QList<QMdiSubWindow *> history =
@@ -1625,7 +1641,8 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
 {
     QString s = "geometry\t";
     const bool hide = hidden(w) || w->status() == MyWidget::Hidden;
-    if (w->status() == MyWidget::Maximized && !hide) {
+    const bool tabbed = isTabbedWorkspaceView();
+    if (!tabbed && w->status() == MyWidget::Maximized && !hide) {
         if (w == w->folder()->activeWindow())
             return s + "maximized\tactive\n";
         else
@@ -1634,7 +1651,18 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
 
     if (!w->parent())
         s += "0\t0\t500\t400\t";
-    else {
+    else if (tabbed) {
+        QSize sz = w->isMaximized() ? w->normalGeometry().size() : w->frameGeometry().size();
+        if (w->isMaximized() && (!sz.isValid() || sz.width() < 100 || sz.height() < 100)) {
+            if (auto *ml = qobject_cast<MultiLayer *>(w)) {
+                Q_UNUSED(ml);
+                sz = QSize(520, 520);
+            } else {
+                sz = w->frameGeometry().size();
+            }
+        }
+        s += QStringLiteral("0\t0\t%1\t%2\t").arg(sz.width()).arg(sz.height());
+    } else {
         QPoint p = w->pos(); // store position
         s += QString::number(p.x()) + "\t";
         s += QString::number(p.y()) + "\t";
@@ -2766,9 +2794,11 @@ void ApplicationWindow::newProject()
 
 void ApplicationWindow::savedProject()
 {
-    actionSaveProject->setEnabled(false);
+    if (actionSaveProject)
+        actionSaveProject->setEnabled(false);
     saved = true;
-    d_project->undoStack()->clear();
+    if (d_project && d_project->undoStack())
+        d_project->undoStack()->clear();
     removeRecoveryFile();
 }
 
@@ -2779,15 +2809,18 @@ void ApplicationWindow::savedProject()
  */
 void ApplicationWindow::markProjectSaved()
 {
-    actionSaveProject->setEnabled(false);
+    if (actionSaveProject)
+        actionSaveProject->setEnabled(false);
     saved = true;
-    d_project->undoStack()->setClean();
+    if (d_project && d_project->undoStack())
+        d_project->undoStack()->setClean();
     removeRecoveryFile();
 }
 
 void ApplicationWindow::modifiedProject()
 {
-    actionSaveProject->setEnabled(true);
+    if (actionSaveProject)
+        actionSaveProject->setEnabled(true);
     saved = false;
     updateStatusBarForWindow(d_status_info, d_workspace.activeSubWindow());
 }
@@ -2946,6 +2979,8 @@ void ApplicationWindow::dropEvent(QDropEvent *e)
             if (yCols.isEmpty())
                 yCols << t->colName(1);
             multilayerPlot(t, yCols, Graph::Line);
+        } else if (!autoPlotLine) {
+            offerPlotAfterImport(t);
         }
         importSummaries << fi.fileName() + QStringLiteral(": ")
                         + AsciiTableImportFilter::describeImportReport(report);
@@ -3223,8 +3258,9 @@ void ApplicationWindow::dropEvent(QDropEvent *e)
                      "(Ctrl+V).");
         } else {
             msg = tr("These files could not be read as data, graph or project files.\n"
-                     "Text tables (CSV, TXT, DAT), Rigaku .ras, images and project files can be "
-                     "dropped. For other formats, save the data as CSV first.");
+                     "Text tables (CSV, TSV, TXT, DAT), Excel workbooks (.xlsx, .xlsm), "
+                     "Rigaku .ras, images and project files can be dropped. For other formats, "
+                     "save the data as CSV or .xlsx first.");
         }
         msg += QStringLiteral("\n\n") + unsupportedFiles.join(QStringLiteral("\n"));
         setProperty("torigraph_last_drop_unsupported_message", msg);
@@ -5908,12 +5944,16 @@ void ApplicationWindow::updateGraphInspectorResponsiveness()
             ? (d_central_container->width() + dockCurW)
             : width();
 
+    const int expandedDockEstW = 288;
+    const int estCentralW = totalAvailW - expandedDockEstW;
+
     bool shouldCollapse = false;
     if (!activeIsGraph && !hasSplitGraphTarget) {
         // Keep Quick Start expanded down to 920px so 1366x768 @125% laptop users see the
-        // onboarding card; collapse only on very narrow windows (< 920px).
-        shouldCollapse = (width() < 920);
-    } else if (width() < 1080) {
+        // onboarding card; collapse only on very narrow windows (< 920px) or when Explorer
+        // narrows the central workspace below 700px.
+        shouldCollapse = (width() < 920) || (!explorerWindow.isHidden() && estCentralW < 700);
+    } else if (width() < 1080 || estCentralW < 700) {
         shouldCollapse = true;
     } else if (isSplitLayout && totalAvailW < 1680) {
         shouldCollapse = true;
@@ -6001,7 +6041,7 @@ void ApplicationWindow::updateEmptyGraphPanePlaceholder()
         btnGrid->setSpacing(8);
         QPushButton *newGraphBtn = new QPushButton(tr("New 2D Graph"), card);
         newGraphBtn->setProperty("accentButton", true);
-        connect(newGraphBtn, &QPushButton::clicked, this, [this]() { newGraph(); });
+        connect(newGraphBtn, &QPushButton::clicked, this, [this]() { newGraphOrQuickPlot(); });
         QPushButton *sampleBtn = new QPushButton(tr("Open Sample..."), card);
         connect(sampleBtn, &QPushButton::clicked, this, &ApplicationWindow::showSampleGalleryDialog);
         QPushButton *importBtn = new QPushButton(tr("Import CSV / Excel..."), card);
@@ -6107,4 +6147,23 @@ void ApplicationWindow::updateUndoRedoActionsForActiveWindow()
     actionRedo->setText(redoText);
     if (d_undo_history_dock)
         d_undo_history_dock->scheduleRefresh();
+}
+
+void ApplicationWindow::newGraphOrQuickPlot()
+{
+    Table *ws = d_modern_ribbon ? d_modern_ribbon->resolvedWorksheetTarget()
+                                : qobject_cast<Table *>(d_workspace.activeSubWindow());
+    if (ws && plotBlockerForTable(ws, Graph::LineSymbols).isEmpty()) {
+        if (plotColumnsFromTable(ws, Graph::LineSymbols)) {
+            if (d_modern_ribbon
+                && d_modern_ribbon->workspaceLayoutMode()
+                           == ModernRibbonBar::LayoutSplitTableGraph) {
+                d_modern_ribbon->applySplitWorkspaceGeometry();
+            }
+            return;
+        }
+    }
+    newGraph();
+    showUxHint(tr("Select worksheet columns to plot, or use \"Add/Remove Curve (Ctrl+Shift+D)\" "
+                  "to add data to this graph."));
 }

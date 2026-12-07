@@ -50,6 +50,7 @@
 #include <QDialog>
 #include <QMenuBar>
 #include <QClipboard>
+#include <QThread>
 #include <QToolBar>
 #include <QtDebug>
 #include <QMimeData>
@@ -252,6 +253,27 @@ Column *Table::column(const QString &name, bool legacy_kludge) const
                 Column *col = d_table_private.column(i);
                 if (col && col->name() == prefixStripped)
                     return col;
+            }
+            bool okPos = false;
+            const int oneBased = prefixStripped.toInt(&okPos);
+            if (okPos && oneBased >= 1 && oneBased <= columnCount()) {
+                const int n = columnCount();
+                int digitStyled = 0;
+                bool digitPosLike = false;
+                for (int i = 0; i < n; i++) {
+                    const Column *c = d_table_private.column(i);
+                    if (!c)
+                        continue;
+                    bool okC = false;
+                    const qint64 idx = c->name().toLongLong(&okC);
+                    if (okC && !c->name().isEmpty()) {
+                        ++digitStyled;
+                        if (idx >= 1 && idx <= 2 * qint64(n))
+                            digitPosLike = true;
+                    }
+                }
+                if (!(digitPosLike && 2 * digitStyled >= n))
+                    return d_table_private.column(oneBased - 1);
             }
         }
         const int pos = name.indexOf(QLatin1Char('_'));
@@ -649,6 +671,23 @@ void Table::addColumns()
     RESET_CURSOR;
 }
 
+static void setClipboardTextWithRetry(const QString &text)
+{
+    QClipboard *cb = QApplication::clipboard();
+    if (!cb)
+        return;
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        cb->setText(text);
+        if (cb->text() == text)
+            return;
+        // On Windows, another process (e.g. Clipboard History) may hold OpenClipboard
+        // while waiting for our STA thread to answer a previous OLE clipboard GetData call;
+        // pump non-user-input events so it can release the clipboard before we retry.
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
+        QThread::msleep(20);
+    }
+}
+
 void Table::cutSelection()
 {
     if (!d_view)
@@ -658,8 +697,12 @@ void Table::cutSelection()
         return;
 
     WAIT_CURSOR;
-    beginMacro(tr("%1: cut selected cell(s)").arg(name()));
     copySelection();
+    if (!d_view) {
+        RESET_CURSOR;
+        return;
+    }
+    beginMacro(tr("%1: cut selected cell(s)").arg(name()));
     clearSelectedCells();
     endMacro();
     RESET_CURSOR;
@@ -726,7 +769,7 @@ void Table::copySelection()
         if (r < rows - 1)
             output_str += "\n";
     }
-    QApplication::clipboard()->setText(output_str);
+    setClipboardTextWithRetry(output_str);
     RESET_CURSOR;
 }
 
@@ -793,7 +836,7 @@ void Table::copySelectionWithHeaders()
         }
         lines << rowCells.join(QLatin1Char('\t'));
     }
-    QApplication::clipboard()->setText(lines.join(QLatin1Char('\n')));
+    setClipboardTextWithRetry(lines.join(QLatin1Char('\n')));
     RESET_CURSOR;
 }
 
@@ -2169,6 +2212,10 @@ void Table::showTableViewContextMenu(const QPoint &pos)
         context_menu.addSeparator();
     }
 
+    TableView::populateAddToGraphMenu(&context_menu, qobject_cast<::Table *>(d_view.data()),
+                                      d_view.data(), true);
+    context_menu.addSeparator();
+
     createSelectionMenu(&context_menu);
     context_menu.addSeparator();
     createTableMenu(&context_menu);
@@ -2369,94 +2416,15 @@ QMenu *Table::createSelectionMenu(QMenu *append_to)
     return menu;
 }
 
-namespace {
-ApplicationWindow *findTableAppWindow(QWidget *viewWidget)
-{
-    for (QWidget *w = viewWidget; w; w = w->parentWidget()) {
-        if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(w))
-            return app;
-    }
-    const QWidgetList topWidgets = QApplication::topLevelWidgets();
-    for (QWidget *w : topWidgets) {
-        if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(w))
-            return app;
-    }
-    return nullptr;
-}
-
-MultiLayer *findActiveOrRecentMultiLayer(ApplicationWindow *app)
-{
-    if (!app)
-        return nullptr;
-    if (QMdiSubWindow *act = app->d_workspace.activeSubWindow()) {
-        if (MultiLayer *ml = qobject_cast<MultiLayer *>(act))
-            return ml;
-    }
-    const QList<QMdiSubWindow *> history =
-            app->d_workspace.subWindowList(QMdiArea::ActivationHistoryOrder);
-    for (int i = history.size() - 1; i >= 0; --i) {
-        if (MultiLayer *ml = qobject_cast<MultiLayer *>(history.at(i)))
-            return ml;
-    }
-    const QList<MyWidget *> wins = app->windowsList();
-    for (int i = wins.size() - 1; i >= 0; --i) {
-        if (MultiLayer *ml = qobject_cast<MultiLayer *>(wins.at(i)))
-            return ml;
-    }
-    return nullptr;
-}
-} // namespace
-
 QMenu *Table::createColumnMenu(QMenu *append_to)
 {
     QMenu *menu = append_to;
     if (!menu)
         menu = new QMenu();
 
-    QAction *actAddActiveGraph = menu->addAction(tr("Add to Active Graph"));
-    QAction *actAddActiveGraphRightY = menu->addAction(tr("Add to Active Graph (Right Y)"));
+    TableView::populateAddToGraphMenu(menu, qobject_cast<::Table *>(d_view.data()),
+                                      d_view.data(), true);
     menu->addSeparator();
-
-    QPointer<QAction> actLeftGuard(actAddActiveGraph);
-    QPointer<QAction> actRightGuard(actAddActiveGraphRightY);
-    auto updateAddToGraphState = [this, actLeftGuard, actRightGuard]() {
-        ApplicationWindow *app = findTableAppWindow(d_view);
-        MultiLayer *ml = findActiveOrRecentMultiLayer(app);
-        const bool canAdd = (app != nullptr && ml != nullptr && columnCount() > 0);
-        if (actLeftGuard)
-            actLeftGuard->setEnabled(canAdd);
-        if (actRightGuard)
-            actRightGuard->setEnabled(canAdd);
-    };
-    updateAddToGraphState();
-    QObject::connect(menu, &QMenu::aboutToShow, this, updateAddToGraphState);
-
-    auto triggerAddToActiveGraph = [this](bool rightY) {
-        ApplicationWindow *app = findTableAppWindow(d_view);
-        MultiLayer *targetMl = findActiveOrRecentMultiLayer(app);
-        if (!app || !targetMl || columnCount() <= 0)
-            return;
-
-        QList<int> cols = d_view ? d_view->selectedColumnIndices(false) : QList<int>();
-        const int curIdx = currentColumn() ? columnIndex(currentColumn()) : -1;
-        if (cols.isEmpty() && curIdx >= 0)
-            cols.append(curIdx);
-
-        const QByteArray payload = TableView::buildColumnMimePayload(this, cols, curIdx);
-        if (payload.isEmpty())
-            return;
-
-        QMimeData mimeData;
-        mimeData.setData(QString::fromUtf8(MultiLayer::kColumnMimeType), payload);
-        Graph *targetGraph =
-                targetMl->activeGraph() ? targetMl->activeGraph() : targetMl->layer(1);
-        const int targetAxisId = rightY ? QwtPlot::yRight : QwtPlot::yLeft;
-        app->handleColumnMimeDrop(&mimeData, targetMl, targetGraph, targetAxisId, false);
-    };
-    QObject::connect(actAddActiveGraph, &QAction::triggered, this,
-                     [triggerAddToActiveGraph]() { triggerAddToActiveGraph(false); });
-    QObject::connect(actAddActiveGraphRightY, &QAction::triggered, this,
-                     [triggerAddToActiveGraph]() { triggerAddToActiveGraph(true); });
 
     menu->addAction(action_edit_column_labels_formula);
     menu->addAction(action_copy_with_headers);

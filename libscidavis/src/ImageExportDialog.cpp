@@ -548,7 +548,6 @@ void ImageExportDialog::done(int r)
 
 void ImageExportDialog::closeEvent(QCloseEvent *e)
 {
-    saveOptionsToApp();
     e->accept();
 }
 

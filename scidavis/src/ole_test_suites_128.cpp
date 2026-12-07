@@ -240,7 +240,7 @@ int runSuite128InspectorEditing(ApplicationWindow *)
         auto *curveBtn = ribbon ? ribbon->findChild<QToolButton *>(QStringLiteral("RibbonFormatCurveBtn"))
                                 : nullptr;
         if (curveBtn) {
-            ribbon->setCurrentTabIndex(5);
+            ribbon->setCurrentTabIndex(3);
             curveBtn->click();
         } else {
             dock->switchToInspectorPage(GraphInspectorDock::PageTabCurve);

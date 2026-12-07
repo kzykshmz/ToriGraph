@@ -12,6 +12,7 @@
 #include "MultiLayer.h"
 #include "Plot.h"
 
+#include <QApplication>
 #include <QCloseEvent>
 #include <QFont>
 #include <QGuiApplication>
@@ -150,8 +151,15 @@ QString CanvasInlineTextEditor::normalizeOriginRichText(const QString &input)
     return out;
 }
 
+static Qt::WindowFlags inlineEditorWindowFlags()
+{
+    if (qApp && qApp->property("torigraph_automated_test").toBool())
+        return Qt::Tool | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint;
+    return Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint;
+}
+
 CanvasInlineTextEditor::CanvasInlineTextEditor(Graph *graph, TargetKind kind, QWidget *parent)
-    : QFrame(parent, Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint),
+    : QFrame(parent, inlineEditorWindowFlags()),
       d_graph(graph),
       d_kind(kind)
 {

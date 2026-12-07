@@ -30,12 +30,14 @@
 #define EXPDECAYDIALOG_H
 
 #include <QDialog>
+#include <QPointer>
 
 class QPushButton;
 class QLineEdit;
 class QComboBox;
 class QLabel;
 class Graph;
+class Legend;
 class ColorButton;
 class Fit;
 
@@ -78,6 +80,10 @@ private:
     QLineEdit *boxStart;
     QLineEdit *boxYOffset;
     QLabel *thirdLabel, *dampingLabel;
+    QPointer<Graph> d_result_box_graph;
+    int d_result_box_key = -1;
+    QPoint d_result_box_origin;
+    bool d_has_result_box = false;
     ColorButton *btnColor;
 };
 

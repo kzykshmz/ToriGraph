@@ -1133,6 +1133,10 @@ void registerTranslations()
         "スライド上で %4 pt になり、Origin のグラフと同じ見え方になります。");
     reg("Apply the lab slide preset to the graphs first (can be undone)",
         "書き出す前に、研究室スライドの体裁をグラフに当てる (元に戻せます)");
+    reg("Export with PowerPoint size (18 pt / 140%) without changing the original graph",
+        "元のグラフを変えず、PowerPoint 用サイズ (18pt/140%) で出力");
+    reg("Transparent page background (show slide background through)",
+        "ページ背景を透明にする (スライド背景が透けます)");
     reg("File", "ファイル");
     reg("Save to:", "保存先:");
     reg("Browse...", "参照...");
@@ -1463,7 +1467,36 @@ QImage captureGraph3D(Graph3D *g3d)
 } // namespace
 #endif
 
-bool buildSlideItem(ApplicationWindow *app, MyWidget *window, SlideItem *out, QString *outErr)
+struct ScopedTransparentWhitePageGuard
+{
+    QPointer<MultiLayer> ml;
+    QColor prevBg;
+    bool active = false;
+
+    ScopedTransparentWhitePageGuard(MultiLayer *m, bool enable) : ml(m)
+    {
+        if (!ml || !enable)
+            return;
+        const QColor bg = ml->pageBackgroundColor();
+        if (bg.isValid() && bg.alpha() == 255 && bg.red() == 255 && bg.green() == 255
+            && bg.blue() == 255) {
+            prevBg = bg;
+            QSignalBlocker sb(ml.data());
+            ml->setPageBackgroundColor(QColor(255, 255, 255, 0));
+            active = true;
+        }
+    }
+    ~ScopedTransparentWhitePageGuard()
+    {
+        if (active && ml) {
+            QSignalBlocker sb(ml.data());
+            ml->setPageBackgroundColor(prevBg);
+        }
+    }
+};
+
+bool buildSlideItemImpl(ApplicationWindow *app, MyWidget *window, bool transparentWhitePage,
+                        SlideItem *out, QString *outErr)
 {
     if (!window || !out)
         return false;
@@ -1480,7 +1513,10 @@ bool buildSlideItem(ApplicationWindow *app, MyWidget *window, SlideItem *out, QS
                 lg->replot();
             }
         }
-        rg = SciDAVisEmf::renderMultiLayer(ml, nullptr, false);
+        {
+            ScopedTransparentWhitePageGuard bgGuard(ml, transparentWhitePage);
+            rg = SciDAVisEmf::renderMultiLayer(ml, nullptr, false);
+        }
     } else if (window->inherits("Graph3D")) {
         const QImage img = captureGraph3D(static_cast<Graph3D *>(window));
         if (img.isNull()) {
@@ -1552,8 +1588,9 @@ bool buildSlideItem(ApplicationWindow *app, MyWidget *window, SlideItem *out, QS
 #endif
 }
 
-DeckResult exportGraphs(ApplicationWindow *app, const QList<MyWidget *> &windows,
-                        const DeckOptions &opt, const QString &path)
+DeckResult exportGraphsImpl(ApplicationWindow *app, const QList<MyWidget *> &windows,
+                            const DeckOptions &opt, const QString &path,
+                            bool transparentWhitePage)
 {
     QVector<SlideItem> items;
     QStringList warnings;
@@ -1561,7 +1598,7 @@ DeckResult exportGraphs(ApplicationWindow *app, const QList<MyWidget *> &windows
     for (MyWidget *w : windows) {
         SlideItem it;
         QString err;
-        if (buildSlideItem(app, w, &it, &err)) {
+        if (buildSlideItemImpl(app, w, transparentWhitePage, &it, &err)) {
             if (opt.perGraphPresetScale && it.scalePercent < 0.0 && w && w->inherits("MultiLayer")) {
                 const QString pid = w->property("toriAppliedStylePreset").toString().trimmed();
                 if (!pid.isEmpty())
@@ -1589,6 +1626,17 @@ DeckResult exportGraphs(ApplicationWindow *app, const QList<MyWidget *> &windows
     return res;
 }
 
+bool buildSlideItem(ApplicationWindow *app, MyWidget *window, SlideItem *out, QString *outErr)
+{
+    return buildSlideItemImpl(app, window, true, out, outErr);
+}
+
+DeckResult exportGraphs(ApplicationWindow *app, const QList<MyWidget *> &windows,
+                        const DeckOptions &opt, const QString &path)
+{
+    return exportGraphsImpl(app, windows, opt, path, true);
+}
+
 // ---------------------------------------------------------------------------
 // Dialog and menu command
 // ---------------------------------------------------------------------------
@@ -1601,6 +1649,7 @@ const char kKeyPerSlide[] = "/PptxExport/PerSlide";
 const char kKeyWide[] = "/PptxExport/Widescreen";
 const char kKeyFit[] = "/PptxExport/FitToSlide";
 const char kKeyShrink[] = "/PptxExport/ShrinkToFit";
+const char kKeyTransparentBg[] = "/PptxExport/TransparentBackground";
 
 QString canonicalProjectId(ApplicationWindow *app)
 {
@@ -2020,11 +2069,17 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
         hint->setWordWrap(true);
         vs->addWidget(hint);
         chkPreset = new QCheckBox(
-                T("Apply the lab slide preset to the graphs first (can be undone)"), gbScale);
+                T("Export with PowerPoint size (18 pt / 140%) without changing the original graph"),
+                gbScale);
         chkPreset->setObjectName(QStringLiteral("pptxApplyPreset"));
-        chkPreset->setChecked(false); // changes the graphs: never on by default
+        chkPreset->setChecked(false); // changes export styling: never on by default
         vs->addWidget(chkPreset);
     }
+    auto *chkTransparentBg = new QCheckBox(
+            T("Transparent page background (show slide background through)"), gbScale);
+    chkTransparentBg->setObjectName(QStringLiteral("pptxTransparentBg"));
+    chkTransparentBg->setChecked(st.value(QLatin1String(kKeyTransparentBg), true).toBool());
+    vs->addWidget(chkTransparentBg);
     auto *lblShrinkWarn = new QLabel(gbScale);
     lblShrinkWarn->setObjectName(QStringLiteral("pptxShrinkPreviewWarning"));
     lblShrinkWarn->setWordWrap(true);
@@ -2341,6 +2396,9 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
         QMessageBox::warning(app, title, err);
         return;
     }
+    bool transparentBg = true;
+    if (auto *chkBg = dlg->findChild<QCheckBox *>(QStringLiteral("pptxTransparentBg")))
+        transparentBg = chkBg->isChecked();
     dlg.reset();
     QList<QPointer<MyWidget>> safeWindows;
     safeWindows.reserve(rawWindows.size());
@@ -2390,6 +2448,7 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
     st.setValue(QLatin1String(kKeyWide), opt.widescreen);
     st.setValue(QLatin1String(kKeyFit), opt.scalePercent <= 0.0);
     st.setValue(QLatin1String(kKeyShrink), opt.shrinkToFit);
+    st.setValue(QLatin1String(kKeyTransparentBg), transparentBg);
 
 #ifdef Q_OS_WIN
     {
@@ -2424,17 +2483,12 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
         QVariant prevPresetProp;
     };
     QVector<PresetRollbackState> rollbackStates;
-    QString presetUndoLabel;
     const bool wasProjectSaved = app->saved;
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
     if (applyPreset) {
         MultiLayer::GraphStylePresetSpec spec;
         if (MultiLayer::findStylePreset(labSlidePresetId(), &spec)) {
-            presetUndoLabel = spec.name.trimmed().isEmpty()
-                    ? QCoreApplication::translate("MultiLayer", "Apply Style Preset")
-                    : QCoreApplication::translate("MultiLayer", "Apply Preset: %1")
-                              .arg(spec.name.trimmed());
             for (const QPointer<MyWidget> &wp : safeWindows) {
                 if (!wp || !wp->inherits("MultiLayer"))
                     continue;
@@ -2458,29 +2512,21 @@ void sendGraphsToPowerPoint(ApplicationWindow *app)
         if (wp)
             windows << wp.data();
     }
-    const DeckResult res = exportGraphs(app, windows, opt, path);
+    const DeckResult res = exportGraphsImpl(app, windows, opt, path, transparentBg);
+    // Non-destructive preset export: always restore the original graphs immediately after writing.
     if (!rollbackStates.isEmpty()) {
-        if (res.ok) {
-            for (const PresetRollbackState &rb : rollbackStates) {
-                if (rb.ml && !rb.snapshot.isEmpty())
-                    rb.ml->pushUndoSnapshot(presetUndoLabel, rb.snapshot);
-            }
-            app->modifiedProject();
-            app->updateUndoRedoActionsForActiveWindow();
-        } else {
-            for (const PresetRollbackState &rb : rollbackStates) {
-                if (!rb.ml)
-                    continue;
-                if (!rb.snapshot.isEmpty())
-                    rb.ml->restoreSnapshotInPlace(app, rb.snapshot);
-                rb.ml->setProperty("toriAppliedStylePreset", rb.prevPresetProp);
-            }
-            if (wasProjectSaved)
-                app->markProjectSaved();
-            app->updateUndoRedoActionsForActiveWindow();
-            if (GraphInspectorDock *insp = app->graphInspectorDock())
-                insp->refreshAll();
+        for (const PresetRollbackState &rb : rollbackStates) {
+            if (!rb.ml)
+                continue;
+            if (!rb.snapshot.isEmpty())
+                rb.ml->restoreSnapshotInPlace(app, rb.snapshot);
+            rb.ml->setProperty("toriAppliedStylePreset", rb.prevPresetProp);
         }
+        if (wasProjectSaved)
+            app->markProjectSaved();
+        app->updateUndoRedoActionsForActiveWindow();
+        if (GraphInspectorDock *insp = app->graphInspectorDock())
+            insp->refreshAll();
     }
     QApplication::restoreOverrideCursor();
 
