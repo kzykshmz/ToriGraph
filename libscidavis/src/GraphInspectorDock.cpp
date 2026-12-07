@@ -2569,6 +2569,10 @@ void GraphInspectorDock::retranslateUi()
         d_sec_page_size_lbl->setText(tr("Page Size & View"));
     if (d_lbl_page_unit)
         d_lbl_page_unit->setText(tr("Unit:"));
+    if (d_combo_page_unit)
+        d_combo_page_unit->setToolTip(
+                tr("Unit of the page size. For a page in mm, cm or inches, px only shows the "
+                   "size in pixels (96 per inch); the page keeps its unit."));
     if (d_lbl_page_w)
         d_lbl_page_w->setText(tr("Width:"));
     if (d_lbl_page_h)

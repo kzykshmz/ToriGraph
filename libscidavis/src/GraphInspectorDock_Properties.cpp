@@ -278,7 +278,11 @@ void GraphInspectorDock::syncPageLayerControls()
             d_chk_keep_aspect->setChecked(d_target_ml->keepAspectRatio());
 
         // B1-7: preserve UnitPx directly instead of silently converting to mm
-        const MultiLayer::PageUnit shownUnit = d_target_ml->pageUnit();
+        MultiLayer::PageUnit shownUnit = d_target_ml->pageUnit();
+        // 監査 8: px picked to view a page in mm / cm / in stays the shown unit.
+        if (shownUnit != MultiLayer::UnitPx && d_combo_page_unit
+            && d_combo_page_unit->property("_viewOnlyPx").toBool())
+            shownUnit = MultiLayer::UnitPx;
         if (d_combo_page_unit) {
             QSignalBlocker bu(d_combo_page_unit);
             const int uIdx = d_combo_page_unit->findData(int(shownUnit));

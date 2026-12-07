@@ -87,6 +87,7 @@
 #include <QScrollBar>
 #include <QStyle>
 #include <QUndoStack>
+#include "PxMmSpinBox.h"
 #include "Legend.h"
 #include "Plot.h"
 #include "Graph.h"
@@ -123,8 +124,10 @@ void registerPlotDialogTranslations()
                                                                   QString::fromUtf8(p.ja));
     // Layer page: position and size refer to the layer frame.
     static const Pair frameExtra[] = {
-        { "Position of the top-left corner of the layer frame on the page (pixels).",
-          "ページ上でのレイヤー枠の左上の位置 (ピクセル) です。" },
+        { "Position of the top-left corner of the layer frame on the page (mm at 100% zoom on "
+          "a page sized in mm, cm or inches; pixels of the page as shown on a pixel page).",
+          "ページ上でのレイヤー枠の左上の位置。mm・cm・inch のページでは 100% 表示の mm、"
+          "px のページでは表示中のピクセル。" },
         { "Width and height of the layer frame (the plot area enclosed by the axes). Tick labels "
           "and axis titles are added outside it.",
           "レイヤー枠 (軸で囲まれた描画領域) の幅と高さです。"
@@ -945,17 +948,17 @@ void PlotDialog::initLayerPage()
     QGroupBox *boxGeom = new QGroupBox(tr("Geometry"));
     QGridLayout *geomLayout = new QGridLayout(boxGeom);
     geomLayout->addWidget(new QLabel(tr("Position")), 0, 0);
-    boxLayerX = new QSpinBox();
+    boxLayerX = new PxMmSpinBox();
     boxLayerX->setRange(-2000, 10000);
-    boxLayerY = new QSpinBox();
+    boxLayerY = new PxMmSpinBox();
     boxLayerY->setRange(-2000, 10000);
     geomLayout->addWidget(boxLayerX, 0, 1);
     geomLayout->addWidget(boxLayerY, 0, 2);
 
     geomLayout->addWidget(new QLabel(tr("Size")), 1, 0);
-    boxLayerW = new QSpinBox();
+    boxLayerW = new PxMmSpinBox();
     boxLayerW->setRange(20, 10000);
-    boxLayerH = new QSpinBox();
+    boxLayerH = new PxMmSpinBox();
     boxLayerH->setRange(20, 10000);
     geomLayout->addWidget(boxLayerW, 1, 1);
     geomLayout->addWidget(boxLayerH, 1, 2);
@@ -2523,6 +2526,16 @@ void PlotDialog::setActiveLayer(LayerItem *item)
         frame = g->geometry();
     {
         QScopedValueRollback<bool> linking(d_linkingFrameSize, true);
+        // A page in mm / cm / in shows the frame in mm at 100 % zoom; a pixel page keeps the
+        // pixels of the page as shown. The values themselves stay in page pixels.
+        const bool physical = d_ml && d_ml->pageUnit() != MultiLayer::UnitPx;
+        const double zoom = d_ml ? qMax(0.25, d_ml->pageZoom()) : 1.0;
+        for (QSpinBox *sb : { boxLayerX, boxLayerY, boxLayerW, boxLayerH }) {
+            if (auto *pm = dynamic_cast<PxMmSpinBox *>(sb)) {
+                pm->setZoom(zoom);
+                pm->setMmMode(physical);
+            }
+        }
         boxLayerX->setValue(frame.x());
         boxLayerY->setValue(frame.y());
         boxLayerW->setValue(qMax(20, frame.width()));
@@ -4774,7 +4787,13 @@ void PlotDialog::initLayerFrameControls()
     boxAspectRatio->setObjectName(QStringLiteral("PlotDialogLayerAspectRatio"));
 
     const QString posTip =
-            tr("Position of the top-left corner of the layer frame on the page (pixels).");
+            tr("Position of the top-left corner of the layer frame on the page (mm at 100% "
+               "zoom on a page sized in mm, cm or inches; pixels of the page as shown on a "
+               "pixel page).");
+    for (QSpinBox *sb : { boxLayerX, boxLayerY, boxLayerW, boxLayerH }) {
+        if (auto *pm = dynamic_cast<PxMmSpinBox *>(sb))
+            pm->setPixelSuffixAndStep(QStringLiteral(" px"), 1);
+    }
     const QString sizeTip = tr("Width and height of the layer frame (the plot area enclosed by the "
                                "axes). Tick labels and axis titles are added outside it.");
     boxLayerX->setToolTip(posTip);

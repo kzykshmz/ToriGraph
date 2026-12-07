@@ -437,6 +437,7 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
 
     d_lbl_page_w = new QLabel(page);
     d_spin_page_w_mm = new QDoubleSpinBox(page);
+    d_spin_page_w_mm->setObjectName(QStringLiteral("InspectorPageWidth"));
     d_spin_page_w_mm->setRange(20.0, 1000.0);
     d_spin_page_w_mm->setDecimals(1);
     d_spin_page_w_mm->setSingleStep(5.0);
@@ -446,6 +447,7 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
 
     d_lbl_page_h = new QLabel(page);
     d_spin_page_h_mm = new QDoubleSpinBox(page);
+    d_spin_page_h_mm->setObjectName(QStringLiteral("InspectorPageHeight"));
     d_spin_page_h_mm->setRange(20.0, 1000.0);
     d_spin_page_h_mm->setDecimals(1);
     d_spin_page_h_mm->setSingleStep(5.0);
@@ -486,10 +488,20 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                 pageUnitToMmFactor(static_cast<MultiLayer::PageUnit>(inspectorPageUnit()));
         d_spin_page_w_mm->setProperty("_mmValue", d_spin_page_w_mm->value() * unitF);
         d_spin_page_h_mm->setProperty("_mmValue", d_spin_page_h_mm->value() * unitF);
+        MultiLayer::PageUnit unit = static_cast<MultiLayer::PageUnit>(inspectorPageUnit());
+        double w = d_spin_page_w_mm->value();
+        double h = d_spin_page_h_mm->value();
+        // 監査 8: px shown for a page in mm / cm / in is only a view of it; the size typed in px
+        // is set in the page's own unit, so the page stays a physical one.
+        const MultiLayer::PageUnit pageUnit = d_target_ml->pageUnit();
+        if (unit == MultiLayer::UnitPx && pageUnit != MultiLayer::UnitPx) {
+            const double toPage = unitF / pageUnitToMmFactor(pageUnit);
+            w *= toPage;
+            h *= toPage;
+            unit = pageUnit;
+        }
         const QString before = d_target_ml->captureUndoSnapshot();
-        d_target_ml->setPageSizePhysical(d_spin_page_w_mm->value(), d_spin_page_h_mm->value(),
-                                         static_cast<MultiLayer::PageUnit>(inspectorPageUnit()),
-                                         d_spin_page_dpi->value());
+        d_target_ml->setPageSizePhysical(w, h, unit, d_spin_page_dpi->value());
         d_target_ml->pushUndoSnapshot(tr("Resize Page"), before, kMergePageDims);
     };
     connect(d_combo_page_unit, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -501,6 +513,13 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                 const double wMm = d_spin_page_w_mm->property("_mmValue").toDouble();
                 const double hMm = d_spin_page_h_mm->property("_mmValue").toDouble();
                 configurePageSizeSpins(newUnit, wMm, hMm);
+                // 監査 8: on a page in mm / cm / in, px only changes how the size is shown; the
+                // page keeps its unit (a px page is not tied to mm and would change the figure).
+                const bool viewOnlyPx = newUnit == int(MultiLayer::UnitPx) && d_target_ml
+                        && d_target_ml->pageUnit() != MultiLayer::UnitPx;
+                d_combo_page_unit->setProperty("_viewOnlyPx", viewOnlyPx);
+                if (viewOnlyPx)
+                    return;
                 applyPageSize();
             });
     connect(d_spin_page_w_mm, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
@@ -587,10 +606,13 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                 frameW->setValue(mm.width());
             if (!frameH->hasFocus())
                 frameH->setValue(mm.height());
-            if (ml->hasFixedFrameSize() && ml->frameSizeClampedByPage())
-                frameNote->setText(tr("The page is too small for this frame; it is drawn "
-                                      "smaller until the page is enlarged."));
-            else
+            if (ml->hasFixedFrameSize() && ml->frameSizeClampedByPage()) {
+                // 監査 19: the boxes keep the size set; the note gives the size drawn now.
+                const QString clamp = ml->frameSizeClampText();
+                frameNote->setText((clamp.isEmpty() ? QString() : clamp + QLatin1Char('\n'))
+                                   + tr("The page is too small for this frame; it is drawn "
+                                        "smaller until the page is enlarged."));
+            } else
                 frameNote->clear();
             frameNote->setVisible(!frameNote->text().isEmpty());
         };
@@ -616,10 +638,31 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
             if (self->d_app && self->d_app->modernRibbonBar())
                 self->d_app->modernRibbonBar()->syncCheckableStates();
         };
+        // 監査 7: with "Keep aspect ratio" on, the other side follows the one typed (as in the
+        // Plot Details dialog), so typing a width does not change the locked shape.
+        auto followLocked = [self](QDoubleSpinBox *other, double value, bool typedWidth) {
+            MultiLayer *ml = self ? self->d_target_ml.data() : nullptr;
+            if (!ml || !ml->keepAspectRatio() || self->d_syncing_props)
+                return;
+            const QSizeF now = ml->frameSizeMm();
+            const double ratio = (now.isValid() && now.height() > 0.0)
+                    ? now.width() / now.height()
+                    : ml->targetAspectRatio();
+            if (!(ratio > 0.05))
+                return;
+            QSignalBlocker block(other);
+            other->setValue(typedWidth ? value / ratio : value * ratio);
+        };
         connect(frameW, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-                [applyFrame](double) { applyFrame(); });
+                [applyFrame, followLocked, frameH](double v) {
+                    followLocked(frameH, v, true);
+                    applyFrame();
+                });
         connect(frameH, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-                [applyFrame](double) { applyFrame(); });
+                [applyFrame, followLocked, frameW](double v) {
+                    followLocked(frameW, v, false);
+                    applyFrame();
+                });
         lay->addWidget(frameRow);
     }
 

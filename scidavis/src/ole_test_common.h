@@ -717,5 +717,6 @@ int runSuite134FormatPainterAndUndoHistory(ApplicationWindow *mw);
 int runSuite135UserAssist(ApplicationWindow *mw);
 int runSuite141PlotDialogCancelKeepsOutsideEdits(ApplicationWindow *mw);
 int runSuite144TextAndFonts(ApplicationWindow *mw);
+int runSuite143PageAndFrameSizes(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H
