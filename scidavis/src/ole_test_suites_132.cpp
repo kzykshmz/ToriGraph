@@ -110,8 +110,8 @@ int countLayoutFixable132(const LayoutLint::Report &rep)
     return rep.count(LayoutLint::ProblemKind::OutsidePage);
 }
 
-
-// DEBUG-DUMP-BEGIN
+//! With TG132_DUMP_DIR set, saves the page with the text boxes (blue) and problems (red) drawn
+//! over it, to compare the boxes with what is drawn.
 void debugDump132(MultiLayer *ml, const LayoutLint::Report &rep, const QString &name)
 {
     const QString dir = qEnvironmentVariable("TG132_DUMP_DIR");
@@ -128,7 +128,6 @@ void debugDump132(MultiLayer *ml, const LayoutLint::Report &rep, const QString &
     p.end();
     img.save(dir + QLatin1Char('/') + name + QStringLiteral(".png"));
 }
-// DEBUG-DUMP-END
 } // namespace
 
 int runSuite132LayoutLint(ApplicationWindow * /*mw*/)
@@ -161,8 +160,8 @@ int runSuite132LayoutLint(ApplicationWindow * /*mw*/)
         CHECK132(rep.page.isValid() && rep.pxPerMm > 1.0, "132a: page / scale missing");
         dumpReport132("132a", rep);
         debugDump132(mlA, rep, QStringLiteral("a"));
-        CHECK132(rep.isClean(), "132a: false alarm on a plain graph (" << rep.problems.size()
-                                                                       << " problems)");
+        CHECK132(rep.isClean(),
+                 "132a: false alarm on a plain graph (" << rep.problems.size() << " problems)");
         QString msg;
         CHECK132(!LayoutLint::autoAdjustMargins(mlA, &msg),
                  "132a: auto-adjust changed a clean graph");
@@ -283,8 +282,9 @@ int runSuite132LayoutLint(ApplicationWindow * /*mw*/)
         if (mlE->hasFixedFrameSize() && fixedBefore.isValid())
             CHECK132(mlE->frameSizeMm() == fixedBefore, "132e: fixed frame size changed");
         CHECK132(mlE->undoStack() && mlE->undoStack()->count() == undoBefore + 1,
-                 "132e: not exactly one undo step (" << (mlE->undoStack() ? mlE->undoStack()->count() : -1)
-                                                    << " vs " << undoBefore << ")");
+                 "132e: not exactly one undo step ("
+                         << (mlE->undoStack() ? mlE->undoStack()->count() : -1) << " vs "
+                         << undoBefore << ")");
         if (mlE->undoStack()) {
             mlE->undoStack()->undo();
             pump132();
@@ -294,7 +294,7 @@ int runSuite132LayoutLint(ApplicationWindow * /*mw*/)
                              && qAbs(frameU.top() - shiftedFrame.top()) <= 1
                              && qAbs(frameU.width() - shiftedFrame.width()) <= 1,
                      "132e: Undo did not bring the shifted frame back (" << frameU.left() << ","
-                                                                        << frameU.top() << ")");
+                                                                         << frameU.top() << ")");
         }
     }
 
@@ -371,8 +371,8 @@ int runSuite132LayoutLint(ApplicationWindow * /*mw*/)
                      "132g: expected one debounced check, got " << (mon->checksRun() - c0));
             CHECK132(mon->isNoticeShown(), "132g: no notice for the axis title");
             if (mon->noticeButton())
-                std::cout << "[INFO] 132g: notice \""
-                          << mon->noticeButton()->text().toStdString() << "\"\n";
+                std::cout << "[INFO] 132g: notice \"" << mon->noticeButton()->text().toStdString()
+                          << "\"\n";
             // repaints never run the check
             const int c1 = mon->checksRun();
             for (int i = 0; i < 5; ++i) {
@@ -425,8 +425,8 @@ int runSuite132LayoutLint(ApplicationWindow * /*mw*/)
                 continue;
             }
             ++withProblems;
-            std::cout << "[INFO] 132h sample " << s.id.toStdString() << ": "
-                      << rep.problems.size() << " problem(s)\n";
+            std::cout << "[INFO] 132h sample " << s.id.toStdString() << ": " << rep.problems.size()
+                      << " problem(s)\n";
             for (const QString &line : rep.logLines())
                 std::cout << "[INFO] 132h   " << line.toStdString() << "\n";
         }

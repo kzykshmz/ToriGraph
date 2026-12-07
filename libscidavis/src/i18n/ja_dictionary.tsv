@@ -7835,3 +7835,27 @@ Deleted %1. Press Ctrl+Z to restore it.	「%1」を削除しました。Ctrl+Z �
 A deleted 3D graph cannot be restored with Undo.	削除した3Dグラフは元に戻せません。
 A deleted window can be restored with Undo (Ctrl+Z).	削除しても「元に戻す (Ctrl+Z)」で復元できます。
 Clear all results in the log? This cannot be undone.	結果ログをすべて消去しますか? この操作は元に戻せません。
+Axis title	軸タイトル	LayoutLint
+Tick labels	目盛りの数字	LayoutLint
+Annotation	注記	LayoutLint
+Graph title	グラフタイトル	LayoutLint
+Panel label	パネルラベル	LayoutLint
+%1 extends beyond the page	%1がページからはみ出しています	LayoutLint
+%1 is cut off	%1が見切れています	LayoutLint
+%1 overlap each other	%1どうしが重なっています	LayoutLint
+%1 overlaps %2	%1と%2が重なっています	LayoutLint
+%1 overlaps %2 outside the plot frame	%1が描画枠の外の%2に重なっています	LayoutLint
+Layer %1: %2	レイヤー %1: %2	LayoutLint
+No layout change was needed.	調整の必要はありませんでした。	LayoutLint
+Moving the plot frames cannot fix this: %1.	描画枠を動かしても直せません: %1。	LayoutLint
+The margins could not be adjusted.	余白を調整できませんでした。	LayoutLint
+Margins adjusted: all text fits the page.	余白を調整しました。文字はすべてページに収まっています。	LayoutLint
+Margins adjusted, but %1 problem(s) remain.	余白を調整しましたが、%1件の問題が残っています。	LayoutLint
+Auto-adjust Margins	余白を自動調整	LayoutLint
+Developer	開発者向け	LayoutLint
+Show Layout Problems (Red Boxes)	レイアウトの問題を赤枠で表示	LayoutLint
+%1 more	ほか%1件	LayoutLint
+Hide This Notice	この知らせを閉じる	LayoutLint
+%1 (+%2 more)	%1 (ほか%2件)	LayoutLint
+Text extends beyond the page, is cut off or overlaps:	ページからのはみ出し・見切れ・重なりがあります:	LayoutLint
+Click for "Auto-adjust Margins".	クリックすると「余白を自動調整」を選べます。	LayoutLint

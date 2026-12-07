@@ -398,8 +398,8 @@ QStringList Report::logLines() const
     };
     for (const Problem &p : problems) {
         QString line = QStringLiteral("%1 [%2] \"%3\" %4 %5")
-                               .arg(p.describeEnglish(true), problemId(p.kind),
-                                    p.element.text, rectStr(p.element.rect), unit);
+                               .arg(p.describeEnglish(true), problemId(p.kind), p.element.text,
+                                    rectStr(p.element.rect), unit);
         if (p.kind == ProblemKind::Overlap || p.kind == ProblemKind::LegendOverlapsOuterText)
             line += QStringLiteral(" with layer %1 \"%2\"").arg(p.other.layer).arg(p.other.text);
         if (p.kind == ProblemKind::OutsidePage) {
@@ -580,9 +580,11 @@ Report check(MultiLayer *ml)
                 .arg(int(e.kind))
                 .arg(e.layer)
                 .arg(e.axis)
-                .arg(e.kind == ElementKind::TickLabel ? QString() : e.text + QString::number(e.markerId));
+                .arg(e.kind == ElementKind::TickLabel ? QString()
+                                                      : e.text + QString::number(e.markerId));
     };
-    auto add = [&](ProblemKind kind, const TextElement &a, const TextElement &b, const QRect &area) {
+    auto add = [&](ProblemKind kind, const TextElement &a, const TextElement &b,
+                   const QRect &area) {
         QString key = problemId(kind) + QLatin1Char('#') + groupKey(a);
         if (kind == ProblemKind::Overlap || kind == ProblemKind::LegendOverlapsOuterText) {
             QString kb = groupKey(b);
@@ -722,9 +724,7 @@ QVector<Track> makeTracks(const QVector<PanelBox> &panels, bool horizontal)
     QVector<int> order(panels.size());
     for (int i = 0; i < order.size(); ++i)
         order[i] = i;
-    auto lo = [&](int i) {
-        return horizontal ? panels[i].frame.left() : panels[i].frame.top();
-    };
+    auto lo = [&](int i) { return horizontal ? panels[i].frame.left() : panels[i].frame.top(); };
     auto hi = [&](int i) {
         return horizontal ? panels[i].frame.left() + panels[i].frame.width()
                           : panels[i].frame.top() + panels[i].frame.height();
@@ -749,8 +749,9 @@ QVector<Track> makeTracks(const QVector<PanelBox> &panels, bool horizontal)
             tLo = qMin(tLo, lo(idx));
             tHi = qMax(tHi, hi(idx));
             dLo = qMin(dLo, horizontal ? b.deco.left() : b.deco.top());
-            dHi = qMax(dHi, horizontal ? b.deco.left() + b.deco.width()
-                                       : b.deco.top() + b.deco.height());
+            dHi = qMax(dHi,
+                       horizontal ? b.deco.left() + b.deco.width()
+                                  : b.deco.top() + b.deco.height());
         }
         t.lo = tLo;
         t.len = tHi - tLo;
@@ -809,7 +810,8 @@ int layoutProblemCount(const Report &rep, MultiLayer *ml)
     for (const Problem &p : rep.problems) {
         if (p.kind == ProblemKind::OutsidePage)
             ++n;
-        else if (p.kind != ProblemKind::Clipped && panelOf(p.element.layer) != panelOf(p.other.layer))
+        else if (p.kind != ProblemKind::Clipped
+                 && panelOf(p.element.layer) != panelOf(p.other.layer))
             ++n;
     }
     return n;
@@ -838,10 +840,9 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
     const Report before = check(ml);
     if (layoutProblemCount(before, ml) == 0) {
         if (message) {
-            *message = before.isClean()
-                    ? tl("No layout change was needed.")
-                    : tl("Moving the plot frames cannot fix this: %1.")
-                              .arg(before.problems.first().describe(false));
+            *message = before.isClean() ? tl("No layout change was needed.")
+                                        : tl("Moving the plot frames cannot fix this: %1.")
+                                                  .arg(before.problems.first().describe(false));
         }
         return false;
     }
@@ -1146,25 +1147,25 @@ void LayoutLintMonitor::ensureNotice()
     d_notice->setCursor(Qt::PointingHandCursor);
     d_notice->setPopupMode(QToolButton::InstantPopup);
     d_notice->setToolButtonStyle(Qt::ToolButtonTextOnly);
-    d_notice->setStyleSheet(QStringLiteral(
-            "QToolButton#MultiLayerLayoutLintPill {"
-            "  background-color: rgba(255, 251, 235, 240);"
-            "  color: #92400E;"
-            "  border: 1px solid #FCD34D;"
-            "  border-radius: 11px;"
-            "  padding: 1px 10px;"
-            "  font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', sans-serif;"
-            "  font-size: 9pt;"
-            "  min-height: 20px;"
-            "}"
-            "QToolButton#MultiLayerLayoutLintPill:hover {"
-            "  background-color: #FEF3C7;"
-            "  border: 1px solid #D97706;"
-            "}"
-            "QToolButton#MultiLayerLayoutLintPill::menu-indicator {"
-            "  image: none;"
-            "  width: 0px;"
-            "}"));
+    d_notice->setStyleSheet(
+            QStringLiteral("QToolButton#MultiLayerLayoutLintPill {"
+                           "  background-color: rgba(255, 251, 235, 240);"
+                           "  color: #92400E;"
+                           "  border: 1px solid #FCD34D;"
+                           "  border-radius: 11px;"
+                           "  padding: 1px 10px;"
+                           "  font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', sans-serif;"
+                           "  font-size: 9pt;"
+                           "  min-height: 20px;"
+                           "}"
+                           "QToolButton#MultiLayerLayoutLintPill:hover {"
+                           "  background-color: #FEF3C7;"
+                           "  border: 1px solid #D97706;"
+                           "}"
+                           "QToolButton#MultiLayerLayoutLintPill::menu-indicator {"
+                           "  image: none;"
+                           "  width: 0px;"
+                           "}"));
     QMenu *menu = new QMenu(d_notice);
     connect(menu, &QMenu::aboutToShow, this, [this, menu]() {
         menu->clear();
@@ -1174,7 +1175,8 @@ void LayoutLintMonitor::ensureNotice()
             a->setEnabled(false);
         }
         if (d_report.problems.size() > shown) {
-            QAction *a = menu->addAction(LayoutLint::tl("%1 more").arg(d_report.problems.size() - shown));
+            QAction *a = menu->addAction(
+                    LayoutLint::tl("%1 more").arg(d_report.problems.size() - shown));
             a->setEnabled(false);
         }
         menu->addSeparator();
