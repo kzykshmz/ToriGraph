@@ -33,6 +33,12 @@ def _find_exe() -> Path | None:
         return None
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    config.addinivalue_line(
+        "markers", "smoke: starts the real ToriGraph executable (start-up / exit smoke test)"
+    )
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list) -> None:
     app_fixtures = {"tg_app", "torigraph_exe", "atlas_context"}
     for item in items:

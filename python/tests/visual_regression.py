@@ -5,6 +5,10 @@ Supports:
   - Computing pixel RMSE, channel max delta, non-white ink coverage, and diff ratio
   - Generating red-highlighted diff heatmap PNGs for rapid visual triage
   - Golden baseline comparison (`TORIGRAPH_UPDATE_GOLDENS=1` refreshes baselines)
+  - numpy-based, shift-tolerant comparison for golden galleries (`compare_shift_tolerant`):
+    a pixel only counts when no pixel within `shift_px` in the other image explains it, so
+    sub-pixel font placement does not fail a test while a missing label or line does.
+    Needs numpy plus Pillow *or* PyMuPDF (the Pillow-based helpers above need Pillow).
 """
 from __future__ import annotations
 
@@ -12,9 +16,12 @@ import math
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
-from PIL import Image, ImageChops
+try:
+    from PIL import Image, ImageChops
+except ImportError:  # the numpy helpers at the end fall back to PyMuPDF
+    Image = ImageChops = None  # type: ignore[assignment]
 
 
 @dataclass(frozen=True)
@@ -181,3 +188,192 @@ def assert_matches_golden(
             f"heatmap={metrics.diff_heatmap_path}"
         )
     return True, metrics
+
+
+# ---------------------------------------------------------------------------
+# numpy-based, shift-tolerant comparison (Pillow optional)
+# ---------------------------------------------------------------------------
+
+
+def array_backend_missing() -> Optional[str]:
+    """Why :func:`load_rgb_array` cannot work here, or ``None`` when it can."""
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        return "numpy is not installed"
+    if Image is not None:
+        return None
+    try:
+        import pymupdf  # noqa: F401
+    except ImportError:
+        try:
+            import fitz  # noqa: F401
+        except ImportError:
+            return "neither Pillow nor PyMuPDF is installed"
+    return None
+
+
+def _pymupdf() -> Any:
+    try:
+        import pymupdf
+    except ImportError:
+        import fitz as pymupdf  # type: ignore[no-redef]
+    return pymupdf
+
+
+def load_rgb_array(path: Path) -> Any:
+    """Read a PNG (or other raster) as an ``(h, w, 3)`` uint8 array, alpha composited on white."""
+    import numpy as np
+
+    if Image is not None:
+        with Image.open(path) as raw:
+            rgba = np.asarray(raw.convert("RGBA"), dtype=np.uint8)
+    else:
+        pm = _pymupdf()
+        pix = pm.Pixmap(str(path))
+        if pix.colorspace is None or pix.colorspace.n != 3:
+            pix = pm.Pixmap(pm.csRGB, pix)
+        flat = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.height, pix.stride)
+        arr = flat[:, : pix.width * pix.n].reshape(pix.height, pix.width, pix.n)
+        if pix.alpha:
+            rgba = arr
+        else:
+            alpha = np.full(arr.shape[:2] + (1,), 255, dtype=np.uint8)
+            rgba = np.concatenate([arr[:, :, :3], alpha], axis=2)
+    rgb = rgba[:, :, :3].astype(np.float32)
+    a = rgba[:, :, 3:4].astype(np.float32) / 255.0
+    return np.clip(rgb * a + 255.0 * (1.0 - a) + 0.5, 0, 255).astype(np.uint8)
+
+
+def save_rgb_array(path: Path, arr: Any) -> Path:
+    """Write an ``(h, w, 3)`` uint8 array as PNG with Pillow or PyMuPDF."""
+    import numpy as np
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = np.ascontiguousarray(arr, dtype=np.uint8)
+    if Image is not None:
+        Image.fromarray(data, "RGB").save(path)
+    else:
+        pm = _pymupdf()
+        h, w = data.shape[:2]
+        pm.Pixmap(pm.csRGB, w, h, data.tobytes(), False).save(str(path))
+    return path
+
+
+def _neighbourhood(arr: Any, radius: int, reducer: Any) -> Any:
+    """Per-channel min/max over a (2r+1)x(2r+1) window (edge pixels repeat)."""
+    import numpy as np
+
+    if radius <= 0:
+        return arr
+    h, w = arr.shape[:2]
+    padded = np.pad(arr, ((radius, radius), (radius, radius), (0, 0)), mode="edge")
+    out = arr.copy()
+    for dy in range(2 * radius + 1):
+        for dx in range(2 * radius + 1):
+            out = reducer(out, padded[dy : dy + h, dx : dx + w])
+    return out
+
+
+@dataclass(frozen=True)
+class ShiftTolerantDiff:
+    width: int
+    height: int
+    rmse: float
+    max_channel_delta: int
+    differing_pixels: int
+    differing_pixel_ratio: float
+    unexplained_pixels: int
+    unexplained_pixel_ratio: float
+    ink_ratio_actual: float
+    ink_ratio_reference: float
+
+    def summary(self) -> str:
+        return (
+            f"{self.width}x{self.height}px, unexplained={self.unexplained_pixels}px "
+            f"({self.unexplained_pixel_ratio:.4%}), plain diff={self.differing_pixels}px "
+            f"({self.differing_pixel_ratio:.4%}), RMSE={self.rmse:.2f}, "
+            f"max delta={self.max_channel_delta}, ink {self.ink_ratio_reference:.3%} -> "
+            f"{self.ink_ratio_actual:.3%}"
+        )
+
+
+def ink_ratio_array(arr: Any, white_threshold: int = 248) -> float:
+    """Fraction of pixels with any channel darker than ``white_threshold``."""
+    if arr.size == 0:
+        return 0.0
+    return float((arr.min(axis=2) < white_threshold).mean())
+
+
+def compare_shift_tolerant(
+    actual: Any,
+    reference: Any,
+    *,
+    channel_tolerance: int = 64,
+    shift_px: int = 1,
+) -> Tuple[ShiftTolerantDiff, Any, Any]:
+    """Compare two same-size RGB arrays, forgiving shifts of up to ``shift_px`` pixels.
+
+    A pixel is *unexplained* when its value lies more than ``channel_tolerance`` outside the
+    range spanned by the other image's ``(2*shift_px+1)**2`` neighbourhood, checked both
+    ways (ink that appeared and ink that vanished).  Returns the metrics, the unexplained
+    mask and the plain-difference mask (both ``(h, w)`` bool arrays).
+    """
+    import numpy as np
+
+    if actual.shape != reference.shape:
+        raise ValueError(f"Image size mismatch: actual={actual.shape} vs reference={reference.shape}")
+    act = actual.astype(np.int16)
+    ref = reference.astype(np.int16)
+    diff = np.abs(act - ref)
+    max_delta = diff.max(axis=2)
+    plain = max_delta > channel_tolerance
+
+    def outside(x: Any, y: Any) -> Any:
+        lo = _neighbourhood(y, shift_px, np.minimum)
+        hi = _neighbourhood(y, shift_px, np.maximum)
+        excess = np.maximum(lo - x, x - hi)
+        return excess.max(axis=2) > channel_tolerance
+
+    unexplained = plain & (outside(act, ref) | outside(ref, act))
+    h, w = max_delta.shape
+    total = max(1, h * w)
+    metrics = ShiftTolerantDiff(
+        width=w,
+        height=h,
+        rmse=float(np.sqrt((diff.astype(np.float64) ** 2).mean())) if diff.size else 0.0,
+        max_channel_delta=int(max_delta.max()) if max_delta.size else 0,
+        differing_pixels=int(plain.sum()),
+        differing_pixel_ratio=float(plain.sum()) / total,
+        unexplained_pixels=int(unexplained.sum()),
+        unexplained_pixel_ratio=float(unexplained.sum()) / total,
+        ink_ratio_actual=ink_ratio_array(actual),
+        ink_ratio_reference=ink_ratio_array(reference),
+    )
+    return metrics, unexplained, plain
+
+
+def diff_heatmap_array(reference: Any, unexplained: Any, plain: Any) -> Any:
+    """Faded reference with plain differences in orange and unexplained ones in red."""
+    import numpy as np
+
+    gray = reference.astype(np.float32).mean(axis=2)
+    faded = (180.0 + gray * (75.0 / 255.0)).astype(np.uint8)
+    heat = np.repeat(faded[:, :, None], 3, axis=2)
+    heat[plain] = (255, 170, 0)
+    heat[unexplained] = (230, 0, 0)
+    return heat
+
+
+def side_by_side_array(*images: Any, gap: int = 8) -> Any:
+    """Place images left to right on white (expected | actual | heatmap)."""
+    import numpy as np
+
+    h = max(img.shape[0] for img in images)
+    w = sum(img.shape[1] for img in images) + gap * (len(images) - 1)
+    canvas = np.full((h, w, 3), 255, dtype=np.uint8)
+    x = 0
+    for img in images:
+        canvas[: img.shape[0], x : x + img.shape[1]] = img
+        x += img.shape[1] + gap
+    return canvas

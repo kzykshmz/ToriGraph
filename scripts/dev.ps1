@@ -11,12 +11,14 @@
     .\scripts\dev.ps1 test -Suite 78
     .\scripts\dev.ps1 asan -Suite 78
     .\scripts\dev.ps1 py-test
+    .\scripts\dev.ps1 smoke
+    .\scripts\dev.ps1 smoke -BuildDir D:\other-worktree\build
     .\scripts\dev.ps1 lint
     .\scripts\dev.ps1 gate -Notify
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("configure", "build", "test", "asan", "py-test", "lint", "format", "cppcheck", "tidy", "sccache-stats", "gate", "gate-parallel")]
+    [ValidateSet("configure", "build", "test", "asan", "py-test", "smoke", "lint", "format", "cppcheck", "tidy", "sccache-stats", "gate", "gate-parallel")]
     [string]$Action = "build",
 
     [string]$BuildDir = "",
@@ -303,6 +305,24 @@ switch ($Action) {
             python -m pytest python/tests -m "not slow" -n auto --dist loadfile
         }
     }
+    "smoke" {
+        # Starts the real ToriGraph.exe (headless, with a visible window and via tg.launch):
+        # endpoint file written, one sample exported to PNG, exit code 0. The C++ suites never
+        # run main.cpp, so this is what catches start-up and shutdown crashes. ~10-20 s.
+        Set-QtRuntimeEnv
+        if (-not $env:QT_FONT_DPI) {
+            $env:QT_FONT_DPI = "96"
+        }
+        $exePath = Join-Path $resolvedBuildDir "scidavis\ToriGraph.exe"
+        if (-not (Test-Path $exePath)) {
+            throw "ToriGraph.exe not found at $exePath (run 'dev.ps1 build' first)."
+        }
+        $env:TORIGRAPH_EXE = (Resolve-Path $exePath).Path
+        $env:TORIGRAPH_SMOKE_REQUIRE_EXE = "1"
+        Invoke-Checked "Start-up smoke test ($env:TORIGRAPH_EXE)" {
+            python -m pytest python/tests/test_app_launch_smoke.py -q --tb=short
+        }
+    }
     "lint" {
         Invoke-Checked "Check Version Consistency" {
             python scripts/check_version.py
@@ -364,6 +384,7 @@ switch ($Action) {
     "gate" {
         & $PSCommandPath lint
         & $PSCommandPath build -BuildDir $resolvedBuildDir
+        & $PSCommandPath smoke -BuildDir $resolvedBuildDir
         if ($Suite) {
             & $PSCommandPath test -BuildDir $resolvedBuildDir -Suite $Suite
         } else {
@@ -412,6 +433,12 @@ switch ($Action) {
                 throw "ASan build failed with exit code $($pAsan.ExitCode)"
             }
             Write-Host ("[PASS] Parallel Release + ASan build ({0:F1}s)" -f $swBuild.Elapsed.TotalSeconds) -ForegroundColor Green
+
+            # A ToriGraph.exe that dies at start-up fails here in seconds instead of after the
+            # whole test wave (the C++ suites do not run main.cpp).
+            $swSmoke = [System.Diagnostics.Stopwatch]::StartNew()
+            & $PSCommandPath smoke -BuildDir $resolvedBuildDir
+            Write-Host ("[PASS] Start-up smoke test ({0:F1}s)" -f $swSmoke.Elapsed.TotalSeconds) -ForegroundColor Green
 
             $testExe = Join-Path $resolvedBuildDir "scidavis\scidavis_ole_test.exe"
             $asanSuites = $Suite
