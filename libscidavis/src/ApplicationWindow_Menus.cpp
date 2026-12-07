@@ -254,6 +254,7 @@ using namespace std;
 #endif
 
 #include "ApplicationWindow_Internal.h"
+#include "LayoutLint.h"
 
 using namespace std;
 using namespace Qwt3D;
@@ -1543,6 +1544,7 @@ void ApplicationWindow::initMainMenu()
     help->addAction(actionHelpBugReports);
     if (actionRepairOleRegistration)
         help->addAction(actionRepairOleRegistration);
+    LayoutLint::addDeveloperMenuActions(help, this);
     help->addSeparator();
     help->addAction(actionAbout);
 

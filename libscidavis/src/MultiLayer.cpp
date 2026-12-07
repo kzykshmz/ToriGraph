@@ -104,6 +104,7 @@
 #include "ModernRibbonAndHud.h"
 #include "ModernUiTheme.h"
 #include "I18nJapanese.h"
+#include "LayoutLint.h"
 #include <cmath>
 #include "ExtraPlotTypes.h"
 #include "OriginGadgets.h"
@@ -719,6 +720,8 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     setGeometry(QRect(0, 0, graph_width, graph_height));
     setFocusPolicy(Qt::StrongFocus);
     updateCanvasStatusPill();
+    // 文字のはみ出し・重なりの検査（変更のあと間を置いて走り、ステータス表示の近くで知らせる）
+    LayoutLintMonitor::attach(this);
 
     if (QAbstractEventDispatcher *ed = QAbstractEventDispatcher::instance()) {
         connect(ed, &QAbstractEventDispatcher::awake, this, [this]() {
