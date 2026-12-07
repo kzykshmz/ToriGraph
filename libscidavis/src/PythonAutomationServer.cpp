@@ -1220,6 +1220,22 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Capture main-window screenshot and ribbon/dock/table geometry diagnostics.",
       "path:str=''; width:int=0; height:int=0; ribbon_tab:int=0; show_explorer:bool=null; expand_inspector:bool=null; inspector_tab:int=null; scroll_inspector:bool|int=null; focus_hud:bool=null; workspace_mode:str=''\x5btabs|split|mdi]; dock_explorer:str=''\x5bleft|right|bottom]; explorer_width:int=null; focus_table_drawer:bool=null; check_all_tabs:bool=true",
       "app.call('app.grab_gui_diagnostic', path='ui.png')" },
+    { "gui.record_start", "gui", "Session.gui_record_start(path=None, *, record_hover=False, move_interval_ms=15)",
+      "Start recording the user's mouse, wheel and key operations (locally, until gui.record_stop; keys typed into password fields are not recorded).",
+      "path:str=''; record_hover:bool=false; move_interval_ms:int=15",
+      "app.gui_record_start()" },
+    { "gui.record_stop", "gui", "Session.gui_record_stop(path=None, *, include_recording=True)",
+      "Stop recording; return the JSON recording and/or save it to a local file.",
+      "path:str=''; include_recording:bool=true",
+      "rec = app.gui_record_stop('ops.json')" },
+    { "gui.record_status", "gui", "Session.gui_record_status()",
+      "Report whether an operation recording or replay is running and how many events were recorded.",
+      "", "app.gui_record_status()" },
+    { "gui.replay", "gui",
+      "Session.gui_replay(recording=None, *, path=None, speed=1.0, max_gap_ms=2000, screenshot=None, screenshot_target='main')",
+      "Replay a recorded operation sequence as real mouse / key events and optionally save a PNG of the result. Stops with an error naming the event whose widget cannot be found.",
+      "path:str=''; recording:dict=null; speed:float=1.0; max_gap_ms:int=2000; settle_ms:int=100; timeout_ms:int=120000; coords:str='auto'[auto|pixel|relative]; shortcuts:bool=true; screenshot:str=''; screenshot_target:str='main'; check:bool=true",
+      "app.gui_replay('ops.json', speed=0, screenshot='after.png')" },
 
     // 1b. Workbooks (several worksheets as sheet tabs of one window)
     { "workbook.create", "workbook", "Session.new_workbook(name=None, sheets=1, *, tables=None)",
@@ -5537,6 +5553,13 @@ QJsonObject PythonAutomationServer::dispatchMethod(const QString &method,
         return result;
     }
     if (dispatchAnalysisAndScienceMethod(d_app, method, params, result)) {
+        if (!result.contains(QStringLiteral("ok")))
+            result[QStringLiteral("ok")] = true;
+        markWatchCompleted(result);
+        return result;
+    }
+
+    if (dispatchGuiReplayMethod(d_app, method, params, result)) {
         if (!result.contains(QStringLiteral("ok")))
             result[QStringLiteral("ok")] = true;
         markWatchCompleted(result);

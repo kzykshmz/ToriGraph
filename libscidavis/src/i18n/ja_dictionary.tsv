@@ -7835,3 +7835,15 @@ Deleted %1. Press Ctrl+Z to restore it.	「%1」を削除しました。Ctrl+Z �
 A deleted 3D graph cannot be restored with Undo.	削除した3Dグラフは元に戻せません。
 A deleted window can be restored with Undo (Ctrl+Z).	削除しても「元に戻す (Ctrl+Z)」で復元できます。
 Clear all results in the log? This cannot be undone.	結果ログをすべて消去しますか? この操作は元に戻せません。
+&Developer	開発者向け(&D)
+Start/Stop &Recording Operations	操作の記録を開始/停止(&R)
+Re&play Recording...	記録を再生(&P)...
+Recording mouse and keyboard operations. Choose Help > Developer > Start/Stop Recording Operations again to stop.	マウスとキーボードの操作を記録しています。止めるときは、ヘルプの「開発者向け」から「操作の記録を開始/停止」をもう一度選んでください。
+Save Recorded Operations	記録した操作を保存
+Operation recordings (*.json)	操作の記録 (*.json)
+The recorded operations were discarded.	記録した操作を保存せずに破棄しました。
+Saved %1 recorded events to %2.	記録した %1 件の操作を %2 に保存しました。
+Replay Recording	記録を再生
+Stop the recording before replaying one.	記録を止めてから再生してください。
+The replay stopped after %1 of %2 events.\n%3	再生は %2 件中 %1 件で止まりました。\n%3
+Replayed %1 events.	%1 件の操作を再生しました。
