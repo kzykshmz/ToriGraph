@@ -25,6 +25,8 @@
 //   133c double-click on the axis title: the replay opens the in-place title editor
 //   133d keys: typed text is replayed; keys typed into a password field are not recorded
 //   133e a target widget that does not exist stops the replay with a readable error
+//   133f the frame drag replayed on a larger plot frame: the layer is still selected, the
+//        handle still hit, and the layer grows by the recorded number of pixels
 // Every user action is delivered like a window-system event (GuiEventRecorder::
 // deliverAsUser) to the widget the window system would pick (QWidget::childAt).
 // =============================================================================
@@ -180,6 +182,15 @@ int countType133(const QJsonObject &rec, const QString &type)
     return n;
 }
 
+//! TORIGRAPH_SUITE133_KEEP_DIR=<dir> keeps the recordings (for checking them by hand or
+//! replaying them in the real application).
+void keep133(const QJsonObject &rec, const QString &fileName)
+{
+    const QString dir = qEnvironmentVariable("TORIGRAPH_SUITE133_KEEP_DIR");
+    if (!dir.isEmpty() && !rec.isEmpty())
+        GuiEventRecorder::saveToFile(rec, QDir(dir).filePath(fileName));
+}
+
 GuiReplayOptions fast133()
 {
     GuiReplayOptions o;
@@ -205,7 +216,7 @@ int runSuite133GuiRecordReplay(ApplicationWindow * /*mw*/)
     // -------------------------------------------------------------------------
     QJsonObject recA;
     QRect frameBeforeA, frameAfterA;
-    QSize layerAfterA;
+    QSize layerAfterA, layerBeforeA;
     {
         AppWinGuard133 w(new ApplicationWindow());
         MultiLayer *ml = makeGraph133(w, QStringLiteral("GG133"));
@@ -215,6 +226,7 @@ int runSuite133GuiRecordReplay(ApplicationWindow * /*mw*/)
             QWidget *layerCanvas = g->parentWidget();
             frameBeforeA = MultiLayer::layerFrameRect(g);
             const QSize layerBefore = g->size();
+            layerBeforeA = layerBefore;
             CHECK133(recorder->start(w), "a: recording did not start");
             CHECK133(recorder->isRecording(), "a: recorder not recording");
 
@@ -309,6 +321,7 @@ int runSuite133GuiRecordReplay(ApplicationWindow * /*mw*/)
             CHECK133(loaded == recA, "a: the recording changed in the file round trip: "
                                              << err.toStdString());
             recA = loaded;
+            keep133(recA, QStringLiteral("suite133_layer_frame_drag.json"));
         }
     }
     // Replay in a fresh main window with the same project.
@@ -348,6 +361,31 @@ int runSuite133GuiRecordReplay(ApplicationWindow * /*mw*/)
     }
 
     // -------------------------------------------------------------------------
+    // 133f: the same drag on a larger plot frame (positions relative to the layer)
+    // -------------------------------------------------------------------------
+    if (!recA.isEmpty()) {
+        AppWinGuard133 w(new ApplicationWindow());
+        MultiLayer *ml = makeGraph133(w, QStringLiteral("GG133"));
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        if (g) {
+            MultiLayer::setLayerFrameRect(g, MultiLayer::layerFrameRect(g).adjusted(0, 0, 60, 60));
+            QApplication::processEvents();
+            const QSize s0 = g->size();
+            CHECK133(s0 != layerBeforeA, "f: enlarging the plot frame did not change the layer");
+            const GuiReplayResult res = GuiEventRecorder::replay(w, recA, fast133());
+            CHECK133(res.ok, "f: replay failed: " << res.error.toStdString());
+            QApplication::processEvents();
+            const QSize grow = g->size() - s0;
+            const QSize want = layerAfterA - layerBeforeA;
+            CHECK133(std::abs(grow.width() - want.width()) <= 1
+                             && std::abs(grow.height() - want.height()) <= 1,
+                     "f: on a larger frame the replayed drag grew the layer by "
+                             << grow.width() << "x" << grow.height() << " px (recorded "
+                             << want.width() << "x" << want.height() << ")");
+        }
+    }
+
+    // -------------------------------------------------------------------------
     // 133b: Alt + wheel on the x axis changes the axis range
     // -------------------------------------------------------------------------
     QJsonObject recB;
@@ -381,6 +419,7 @@ int runSuite133GuiRecordReplay(ApplicationWindow * /*mw*/)
             CHECK133(e.value(QStringLiteral("mods")).toArray().contains(QStringLiteral("alt")),
                      "b: the Alt modifier was not recorded");
             g->scalePicker->flushPendingWheelUndo();
+            keep133(recB, QStringLiteral("suite133_alt_wheel_x_axis.json"));
         }
     }
     if (!recB.isEmpty()) {
@@ -431,6 +470,7 @@ int runSuite133GuiRecordReplay(ApplicationWindow * /*mw*/)
                      "c: double-clicking the axis title did not open the editor");
             CHECK133(countType133(recC, QStringLiteral("dblclick")) == 1,
                      "c: the double-click was not recorded");
+            keep133(recC, QStringLiteral("suite133_axis_title_dblclick.json"));
             CanvasInlineTextEditor::cancelActiveForMultiLayer(ml);
             QApplication::processEvents();
         }

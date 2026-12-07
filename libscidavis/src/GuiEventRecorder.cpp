@@ -274,6 +274,10 @@ QJsonObject graphFields(QWidget *w, const QPoint &global)
     o[QStringLiteral("canvas_frac")] =
             fracJson(double(cp.x()) / canvas->width(), double(cp.y()) / canvas->height());
     o[QStringLiteral("canvas_size")] = QJsonArray { canvas->width(), canvas->height() };
+    // Outside the plot area (axes, titles, the layer's margin, the frame handles) the
+    // position is also kept relative to the layer widget.
+    o[QStringLiteral("layer_pos")] = pointJson(QPointF(g->mapFromGlobal(global)));
+    o[QStringLiteral("layer_size")] = QJsonArray { g->width(), g->height() };
     return o;
 }
 
@@ -393,25 +397,48 @@ private:
         const bool sameSize = hasSize && int(recSize.x()) == t->width()
                 && int(recSize.y()) == t->height();
         const QString mode = d_opt.coords;
-        if (mode != QLatin1String("pixel") && !(mode == QLatin1String("auto") && sameSize)) {
+        if (mode != QLatin1String("pixel")) {
+            // Graph windows: always relative to the layer (the same pixels when the layout is
+            // unchanged, the same place on the figure when it is not).
             bool done = false;
             const QJsonObject gf = ev.value(QStringLiteral("graph")).toObject();
             QPointF frac;
-            if (!gf.isEmpty() && jsonPoint(gf.value(QStringLiteral("canvas_frac")), &frac)) {
-                if (MultiLayer *ml = multiLayerAncestor(t)) {
-                    const QList<Graph *> layers = ml->layersList();
-                    Graph *g = layers.value(gf.value(QStringLiteral("layer")).toInt(-1));
-                    if (g && g->plotWidget() && g->plotWidget()->canvas()) {
-                        QWidget *canvas = g->plotWidget()->canvas();
-                        const QPoint cp(qRound(frac.x() * canvas->width()),
-                                        qRound(frac.y() * canvas->height()));
-                        pos = QPointF(t->mapFromGlobal(canvas->mapToGlobal(cp)));
-                        done = true;
-                    }
-                }
+            Graph *g = nullptr;
+            if (!gf.isEmpty()) {
+                if (MultiLayer *ml = multiLayerAncestor(t))
+                    g = ml->layersList().value(gf.value(QStringLiteral("layer")).toInt(-1));
+            }
+            const bool inCanvas = jsonPoint(gf.value(QStringLiteral("canvas_frac")), &frac)
+                    && frac.x() >= 0.0 && frac.x() <= 1.0 && frac.y() >= 0.0 && frac.y() <= 1.0;
+            if (g && inCanvas && g->plotWidget() && g->plotWidget()->canvas()) {
+                // Inside the plot area: the same place relative to the data frame.
+                QWidget *canvas = g->plotWidget()->canvas();
+                const QPoint cp(qRound(frac.x() * canvas->width()),
+                                qRound(frac.y() * canvas->height()));
+                pos = QPointF(t->mapFromGlobal(canvas->mapToGlobal(cp)));
+                done = true;
+            }
+            QPointF lp, ls;
+            if (!done && g && jsonPoint(gf.value(QStringLiteral("layer_pos")), &lp)
+                && jsonPoint(gf.value(QStringLiteral("layer_size")), &ls)) {
+                // Near or beyond an edge of the layer the distance to that edge is kept (frame
+                // handles, the selection margin, axis titles); elsewhere the fraction.
+                auto mapAxis = [](double p, double recLen, int curLen) {
+                    const double edge = 12.0;
+                    if (p < edge || recLen <= 2 * edge)
+                        return p;
+                    if (p > recLen - edge)
+                        return curLen - (recLen - p);
+                    return p * curLen / recLen;
+                };
+                const QPoint gp(qRound(mapAxis(lp.x(), ls.x(), g->width())),
+                                qRound(mapAxis(lp.y(), ls.y(), g->height())));
+                pos = QPointF(t->mapFromGlobal(g->mapToGlobal(gp)));
+                done = true;
             }
             QPointF rel;
-            if (!done && jsonPoint(ev.value(QStringLiteral("rel")), &rel))
+            if (!done && !(mode == QLatin1String("auto") && sameSize)
+                && jsonPoint(ev.value(QStringLiteral("rel")), &rel))
                 pos = QPointF(rel.x() * t->width(), rel.y() * t->height());
         }
         if (auto *menu = qobject_cast<QMenu *>(t)) {

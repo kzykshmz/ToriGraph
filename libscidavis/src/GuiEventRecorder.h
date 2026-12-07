@@ -34,9 +34,10 @@ struct GuiReplayOptions
     int settleMs = 100;
     //! The whole replay is stopped with an error after this many ms.
     int timeoutMs = 120000;
-    //! "auto": recorded pixels when the target has the recorded size, otherwise the graph
-    //! canvas fraction (graph windows) or the fraction of the widget size.
-    //! "pixel": always the recorded pixels. "relative": always fractions.
+    //! "auto": in graph windows relative to the layer (inside the plot area as a fraction of
+    //! the canvas; near or beyond a layer edge as the distance to that edge); elsewhere the
+    //! recorded pixels, or the fraction of the widget size if the widget has another size.
+    //! "pixel": always the recorded pixels. "relative": fractions also for same-size widgets.
     QString coords = QStringLiteral("auto");
     //! Key presses are offered to the shortcut map first, as for real key presses.
     bool shortcuts = true;
