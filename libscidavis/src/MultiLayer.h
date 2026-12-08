@@ -259,6 +259,8 @@ public:
     QFrame *layerSwitcherPill() const { return d_layer_pill_frame; }
     QToolButton *canvasStatusPill() const { return d_canvas_status_pill; }
     void updateCanvasStatusPill();
+    void setOriginProStyle(bool enabled);
+    bool isOriginProStyle() const { return d_origin_pro_style; }
 
     enum PanelLabelPlacement { PanelOutsideTopLeft = 0, PanelInsideTopLeft = 1 };
     static constexpr const char *kColumnMimeType = "application/x-torigraph-columns";
@@ -592,6 +594,8 @@ private:
     QVector<PendingInsetSpec> d_pending_inset_specs;
 
     void openLayerButtonContextMenu(LayerButton *btn, const QPoint &globalPos);
+    void applyLayerButtonStyle(LayerButton *btn);
+    void applyOriginProPageBackdrop();
     void repositionCanvasStatusPill();
     void openCanvasStatusQuickMenu();
     void openQuickLayerColumnsPopup();
@@ -679,6 +683,8 @@ private:
     int d_panel_label_font_pt = 0;
     QWidget *d_drop_zone_overlay = nullptr;
     QToolButton *d_quick_columns_btn = nullptr;
+    bool d_origin_pro_style = false;
+    bool d_applying_origin_backdrop = false;
 };
 
 //! While alive, arrangeLayers on @p ml may enlarge a page that cannot hold the grid even at the

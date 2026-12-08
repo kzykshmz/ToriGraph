@@ -583,6 +583,13 @@ void ConfigDialog::initAppPage()
     insertLanguagesList();
     topBoxLayout->addWidget(boxLanguage, 0, 1);
 
+    lblUiStyle = new QLabel();
+    topBoxLayout->addWidget(lblUiStyle, 1, 0);
+    boxUiStyle = new QComboBox();
+    boxUiStyle->setObjectName(QStringLiteral("ConfigUiStyleCombo"));
+    boxUiStyle->setAccessibleName(tr("UI Style"));
+    topBoxLayout->addWidget(boxUiStyle, 1, 1);
+
     // H6: the "Style" (Qt widget style) choice was removed. ToriGraph always uses its own
     // theme (ModernUiTheme), so the selection was saved but had no visible effect.
 
@@ -1004,6 +1011,17 @@ void ConfigDialog::languageChange()
     appTabWidget->setTabText(appTabWidget->indexOf(numericFormatPage), tr("Numeric Format"));
 
     lblLanguage->setText(tr("Language"));
+    if (lblUiStyle)
+        lblUiStyle->setText(tr("UI Style"));
+    if (boxUiStyle) {
+        const QSignalBlocker blockUi(boxUiStyle);
+        boxUiStyle->clear();
+        boxUiStyle->addItem(tr("ToriGraph UI (Ribbon)"), QStringLiteral("torigraph"));
+        boxUiStyle->addItem(tr("OriginPro Style"), QStringLiteral("origin"));
+        const QString curStyle = app ? app->uiStyleName() : QStringLiteral("torigraph");
+        const int idx = boxUiStyle->findData(curStyle);
+        boxUiStyle->setCurrentIndex(idx >= 0 ? idx : 0);
+    }
     lblUndoLimit->setText(tr("Undo/Redo History limit"));
     // D5-8: this timer writes a recovery copy (ApplicationWindow::timerEvent ->
     // writeRecoveryFile); it never overwrites the open project file, so "Save every" misled.
@@ -1277,6 +1295,12 @@ bool ConfigDialog::applySettings()
     app->undoLimit = boxUndoLimit->value();
     if (app->project() && app->project()->undoStack())
         app->project()->undoStack()->setUndoLimit(app->undoLimit);
+
+    if (boxUiStyle) {
+        const QString chosenStyle = boxUiStyle->currentData().toString();
+        if (!chosenStyle.isEmpty() && chosenStyle != app->uiStyleName())
+            app->setUiStyleByName(chosenStyle, true);
+    }
 
     // general page: numeric format tab
     app->d_decimal_digits = boxAppPrecision->value();

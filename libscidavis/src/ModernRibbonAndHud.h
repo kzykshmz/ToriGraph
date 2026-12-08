@@ -339,6 +339,8 @@ public:
     static bool isAxisLog10(const Graph *g, int axisId);
     static void toggleAxisLog10(MultiLayer *ml, Graph *g, int axisId, ApplicationWindow *app);
     static void autoAdjustGraphMargins(MultiLayer *ml, ApplicationWindow *app);
+    void setWelcomeHubSuppressed(bool suppressed);
+    void updateStatusBarZoomIndicator(MultiLayer *ml);
 
 public slots:
     void openCommandPalette();
@@ -424,7 +426,6 @@ private:
     void updateEmptyWelcomeHub();
     void retranslateWelcomeHub();
     void initStatusBarZoomControls();
-    void updateStatusBarZoomIndicator(MultiLayer *ml);
     int focusHudTileTopY(QWidget *workspaceViewport) const;
 
     QPointer<ApplicationWindow> d_app;
@@ -478,6 +479,7 @@ private:
     bool d_minimized = false;
     bool d_updating_collapse = false;
     bool d_updating_welcome_hub = false;
+    bool d_welcome_hub_suppressed = false;
     qint64 d_restored_by_click_ms = -1;
 
     WorkspaceLayoutMode d_layout_mode = LayoutTabbed;

@@ -1613,7 +1613,10 @@ void ApplicationWindow::initPlot3D(Graph3D *plot)
     connectSurfacePlot(plot);
 
     plot->setWindowIcon(IconLoader::load("plot-3d-ribbon"));
-    if (isTabbedWorkspaceView())
+    if (isOriginProUiStyle()) {
+        arrangeOriginProSubWindow(plot, true);
+        plot->setProperty("_tg_origin_framed", true);
+    } else if (isTabbedWorkspaceView())
         plot->showMaximized();
     else
         plot->show();
@@ -1668,6 +1671,10 @@ MultiLayer *ApplicationWindow::newGraph(const QString &caption)
         g->setAutoscaleFonts(autoScaleFonts); // restore user defined fonts behaviour
         g->setIgnoreResizeEvents(!autoResizeLayers);
         finalizeLastGraphSettings(ml);
+        if (isOriginProUiStyle()) {
+            arrangeOriginProSubWindow(ml, true);
+            ml->setProperty("_tg_origin_framed", true);
+        }
         customMenu(ml);
     }
     return ml;
@@ -1994,6 +2001,10 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
     else if (!ag->isTernaryPlot() && !ag->isPolarPlot())
         finalizeLastGraphSettings(g);
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
+    if (isOriginProUiStyle()) {
+        arrangeOriginProSubWindow(g, true);
+        g->setProperty("_tg_origin_framed", true);
+    }
     if (w)
         ToriUx::dismissPlotThisDataBar(w);
     customMenu(g);
@@ -2084,6 +2095,10 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
         }
     }
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
+    if (isOriginProUiStyle()) {
+        arrangeOriginProSubWindow(g, true);
+        g->setProperty("_tg_origin_framed", true);
+    }
     if (w)
         ToriUx::dismissPlotThisDataBar(w);
     customMenu(g);
@@ -2156,6 +2171,10 @@ MultiLayer *ApplicationWindow::multilayerPlot(const QStringList &colList)
     g->arrangeLayers(true, false);
     finalizeLastGraphSettings(g);
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
+    if (isOriginProUiStyle()) {
+        arrangeOriginProSubWindow(g, true);
+        g->setProperty("_tg_origin_framed", true);
+    }
     customMenu(g);
     emit modified();
     QApplication::restoreOverrideCursor();
@@ -2203,6 +2222,8 @@ void ApplicationWindow::initMultilayerPlot(MultiLayer *g, const QString &name)
         g->showMaximized();
     } else if (isSplitLayout) {
         g->show();
+    } else if (isOriginProUiStyle()) {
+        arrangeOriginProSubWindow(g, true);
     } else {
         applyLastGraphWindowGeometry(g);
     }
@@ -6001,8 +6022,9 @@ void ApplicationWindow::invalidateModelessGraphDialogs(MultiLayer *ml, QDialog *
         const QObject *peakTargetObj =
                 storedTargetPointer(peakTargetVar);
         if (!peakTargetVar.isValid() || peakTargetObj == static_cast<QObject *>(ml)) {
-            d_active_peak_analyzer_dlg->blockSignals(true);
-            d_active_peak_analyzer_dlg->disconnect();
+            // Never blockSignals(true) / 0-arg disconnect() before deleteLater() (keeps Qt 5's
+            // QObject::destroyed() hook into QStyleSheetStyleCaches intact).
+            disconnect(d_active_peak_analyzer_dlg, nullptr, this, nullptr);
             d_active_peak_analyzer_dlg->hide();
             d_active_peak_analyzer_dlg->deleteLater();
             d_active_peak_analyzer_dlg = nullptr;
@@ -6045,8 +6067,7 @@ void ApplicationWindow::invalidateModelessGraphDialogs(MultiLayer *ml, QDialog *
                                 || qobject_cast<FFTDialog *>(dlg) != nullptr);
         }
         if (shouldInvalidate) {
-            dlg->blockSignals(true);
-            dlg->disconnect();
+            disconnect(dlg, nullptr, this, nullptr);
             dlg->hide();
             dlg->deleteLater();
         }

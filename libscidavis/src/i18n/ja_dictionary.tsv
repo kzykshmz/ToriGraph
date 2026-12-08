@@ -8133,3 +8133,132 @@ Change Frame Line Width	枠線の太さを変更
 Line width of the major and minor ticks of new layers. 0 draws them as thick as the axes (frame) line	新しいレイヤーの主目盛りと副目盛りの線の太さです。0 にすると軸線 (枠線) と同じ太さで描きます。
 Line Width	枠線 (軸線) の太さ	AxesDialog
 Axes linewidth	枠線 (軸線) の太さ	ConfigDialog
+UI Style	UIスタイル
+OriginPro Style	OriginProスタイル
+ToriGraph UI (Ribbon)	ToriGraph UI (リボン)
+Switch to ToriGraph UI (Ribbon)	ToriGraph UI (リボン) に切替
+Switch to OriginPro-Compatible Menu and 4-Edge Toolbar UI	OriginPro互換メニュー・4辺ツールバーUIに切替
+Switch to ToriGraph Ribbon UI	ToriGraph リボン UI に切替
+Switch UI	UIを切替
+Standard	標準
+Format & Style	フォーマット・書式
+Format && Style	フォーマット・書式
+2D Graphs	2Dグラフ
+Standard Toolbar	標準ツールバー
+Format Toolbar	書式ツールバー
+Tools Toolbar	ツールバー
+2D Graphs Toolbar	2Dグラフ ツールバー
+Side Rail	サイドレール
+Origin Left Side Rail	Origin左サイドレール
+Toggle Project Explorer (Alt+1)	プロジェクトエクスプローラの表示切替 (Alt+1)
+Toggle Results Log (Alt+2)	結果ログの表示切替 (Alt+2)
+Toggle Python Console	Pythonコンソールの表示切替
+&Column	列(&C)
+Wor&ksheet	ワークシート(&K)	OriginStyleUiManager
+&Data	データ(&D)
+&Statistics	統計(&S)
+&Preferences	環境設定(&P)
+Import Origin Project (.opj/.opju)...	Originプロジェクト (.opj/.opju) をインポート...
+Import ASCII / CSV...	ASCII / CSV をインポート...
+Import Excel (.xlsx)...	Excel (.xlsx) をインポート...
+Copy (Including Labels)	ラベルを含めてコピー
+Find && Replace...	検索・置換...
+Sort Worksheet...	ワークシートを並べ替え...
+Column Properties && F(x)=...	列プロパティ・数式 F(x)=...
+Column Properties...	列プロパティ...
+Column Type && Format...	列データ型と書式...
+Show/Hide Comments	コメントの表示/非表示
+Show/Hide Control Tabs	コントロールタブの表示/非表示
+Worksheet Dimensions...	ワークシートのサイズ...
+Set Column Values...	列値の設定...
+Set Column Values / Formula...	列値・数式の設定...
+Set Column Values (F(x)=)	列値の設定 (F(x)=)
+Add New Columns	新規列を追加
+Sort Ascending	昇順で並べ替え
+Sort Descending	降順で並べ替え
+Auto Recalculate	自動再計算
+Set As X	X列に設定
+Set As Y	Y列に設定
+Set As Z	Z列に設定
+Set As Y Error	Yエラーバーに設定
+Set As X Error	Xエラーバーに設定
+Set As Label	ラベルに設定
+Set as X	X列に設定
+Set as Y	Y列に設定
+Set as Z	Z列に設定
+Set as Y Error	Yエラーバーに設定
+Set as X Error	Xエラーバーに設定
+Set as Label	ラベルに設定
+Disregard Column	役割を解除 (無視)
+Disregard (None)	役割を解除
+Disregard / None	役割を解除
+SD	標準偏差 (SD)
+Mean = %1   Sum = %2   Count = 1	平均 = %1   合計 = %2   点数 = 1
+Mean = %1   Sum = %2   SD = %3   Count = %4	平均 = %1   合計 = %2   SD = %3   点数 = %4
+Zoom: %1%	ズーム: %1%
+%1 (Layer %2)	%1 (レイヤー %2)
+%1 (%2 × %3)	%1 (%2 × %3)
+Ready	準備完了
+AU: ON	AU: ON
+AU: OFF	AU: OFF
+AU: ON *	AU: ON *
+AU: OFF *	AU: OFF *
+Active Window Indicator	アクティブウィンドウ表示
+Worksheet Selection Statistics	ワークシート選択統計
+Cursor or Cell Coordinate	カーソルまたはセル座標
+Auto Recalculate Indicator	自動再計算インジケータ
+Pending recalculation links exist — click to recalculate now	未更新の再計算リンクがあります — クリックして今すぐ再計算
+Auto Recalculate is ON (click to switch to Manual, right-click for options)	自動再計算はオンです (クリックで手動に切替、右クリックで詳細設定)
+Auto Recalculate is OFF (click to switch to Auto, right-click for options)	自動再計算はオフです (クリックで自動に切替、右クリックで詳細設定)
+Descriptive Statistics	記述統計
+Font Family	フォント
+Greek && Symbol	ギリシャ文字・特殊文字
+Line / Stroke Color	線・文字の色
+Symbol Shape	シンボル形状
+Apply ISIJ International 85mm Journal Preset	ISIJ International 85mm 論文プリセットを適用
+Apply 28pt Presentation Slide Preset	28pt 発表スライドプリセットを適用
+Rescale All	全体表示に再スケール
+Text Tool	テキストツール
+Arrow Tool	矢印ツール
+Line Tool	直線ツール
+Unmask Points	点マスク解除
+Line Plot	折れ線プロット
+Scatter Plot	散布図プロット
+Line + Symbol Plot	線 + シンボルプロット
+Step Plot	ステッププロット
+Column / Bar	縦棒グラフ
+Horizontal Bar	横棒グラフ
+Stacked Bar	積み上げ棒グラフ
+Area Plot	面グラフ
+Box Chart	箱ひげ図
+Stack Lines by Y Offset	Yオフセット積み上げ線図
+2-Panel Vertical	縦2パネル
+2-Panel Horizontal	横2パネル
+4-Panel Plot	4パネルプロット
+Multi-Panel Stack	マルチパネル積み上げ
+Pie Chart	円グラフ
+Polar Plot	極座標プロット
+Contour / Heatmap	等高線 / ヒートマップ
+Add Linked Top-Right Layer	リンクされた右上レイヤーを追加
+Copy Graph for PowerPoint (OLE)	PowerPoint 用にグラフをコピー (OLE)
+Hollow (White)	中抜き (白)
+No Fill	塗りつぶしなし
+Show or hide the live Property Inspector	プロパティインスペクタの表示/非表示を切り替え
+Toggle Properties Inspector	プロパティインスペクタの表示切替
+Duplicate Window	ウィンドウを複製
+Tabbed Workspace	タブ表示ワークスペース
+Cascade / Subwindows	重ねて表示 / サブウィンドウ
+Change Font Family	フォントを変更
+Change Font Size	フォントサイズを変更
+Toggle Bold	太字の切替
+Toggle Italic	斜体の切替
+Toggle Underline	下線の切替
+Insert Symbol	特殊文字を挿入
+Change Color	色を変更
+Change Fill Color	塗りつぶし色を変更
+Select a column in worksheet %1 first.	先にワークシート %1 の列を選択してください。
+UI	UI	OriginStyleUiManager
+85mm	85mm	OriginStyleUiManager
+28pt	28pt	OriginStyleUiManager
+ISIJ 85mm Preset	ISIJ 85mm 様式適用	OriginStyleUiManager
+28pt Slide Preset	28pt スライド様式適用	OriginStyleUiManager

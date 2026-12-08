@@ -130,6 +130,8 @@
 #include "UndoHistoryDock.h"
 #include "ModernUiTheme.h"
 #include "ModernRibbonAndHud.h"
+#include "OriginStyleSideRail.h"
+#include "OriginStyleUiManager.h"
 #include "UxNavigation.h"
 #include "AutoUpdater.h"
 #include "PythonAutomationServer.h"
@@ -832,6 +834,8 @@ void ApplicationWindow::insertTranslatedStrings()
         d_btn_style_presets_popup->setToolTip(tr("1-Click Publication & Slide Style Presets"));
     if (languageMenu)
         languageMenu->setTitle(tr("&Language (言語)"));
+    if (uiStyleMenu)
+        uiStyleMenu->setTitle(tr("UI Style"));
 
     type->setTitle(tr("&New"));
     recent->setTitle(tr("&Recent Projects"));
@@ -1140,6 +1144,16 @@ void ApplicationWindow::initMainMenu()
     languageMenu->addAction(actionLangEnglish);
     view->addSeparator();
     view->addMenu(languageMenu);
+
+    uiStyleMenu = new QMenu(this);
+    uiStyleMenu->setObjectName(QStringLiteral("menuUiStyle"));
+    uiStyleMenu->setFont(appFont);
+    uiStyleMenu->setTitle(tr("UI Style"));
+    if (actionUiStyleToriGraph)
+        uiStyleMenu->addAction(actionUiStyleToriGraph);
+    if (actionUiStyleOriginPro)
+        uiStyleMenu->addAction(actionUiStyleOriginPro);
+    view->addMenu(uiStyleMenu);
 
     colorPaletteMenu = new QMenu(this);
     colorPaletteMenu->setFont(appFont);
@@ -1920,6 +1934,12 @@ void ApplicationWindow::customMenu(MyWidget *w)
 
     if (windowsMenu)
         windowsMenu->setEnabled(w != nullptr);
+
+    if (isOriginProUiStyle() && d_origin_ui) {
+        d_origin_ui->updateForActiveWindow(w);
+        return;
+    }
+
     desiredMenus << windowsMenu << help;
 
     QList<QAction *> desiredActs;
@@ -2118,6 +2138,17 @@ void ApplicationWindow::customToolBars(MyWidget *w)
         plot_tools->setEnabled(false);
         graph_3D_tools->setEnabled(false);
         matrix_plot_tools->setEnabled(false);
+    }
+
+    if (isOriginProUiStyle()) {
+        for (QToolBar *tb :
+             { file_tools, edit_tools, table_tools, plot_tools, graph_tools, matrix_plot_tools,
+               graph_3D_tools }) {
+            if (tb)
+                tb->hide();
+        }
+        if (d_origin_ui)
+            d_origin_ui->updateForActiveWindow(w);
     }
 }
 
@@ -4811,6 +4842,28 @@ void ApplicationWindow::createActions()
     workspaceLayoutGroup->addAction(actionWorkspaceLayoutMdi);
     connect(actionWorkspaceLayoutMdi, SIGNAL(triggered()), this, SLOT(setWorkspaceLayoutMdi()));
 
+    uiStyleGroup = new QActionGroup(this);
+    uiStyleGroup->setExclusive(true);
+
+    actionUiStyleToriGraph = new QAction(
+            IconLoader::duotoneIcon(QStringLiteral("torigraph-ui-style")),
+            tr("ToriGraph UI (Ribbon)"), this);
+    actionUiStyleToriGraph->setObjectName(QStringLiteral("actionUiStyleToriGraph"));
+    actionUiStyleToriGraph->setCheckable(true);
+    actionUiStyleToriGraph->setChecked(true);
+    uiStyleGroup->addAction(actionUiStyleToriGraph);
+    connect(actionUiStyleToriGraph, &QAction::triggered, this,
+            [this]() { setUiStyle(UiStyle::ToriGraph, true); });
+
+    actionUiStyleOriginPro = new QAction(
+            IconLoader::duotoneIcon(QStringLiteral("origin-ui-style")),
+            tr("OriginPro Style"), this);
+    actionUiStyleOriginPro->setObjectName(QStringLiteral("actionUiStyleOriginPro"));
+    actionUiStyleOriginPro->setCheckable(true);
+    uiStyleGroup->addAction(actionUiStyleOriginPro);
+    connect(actionUiStyleOriginPro, &QAction::triggered, this,
+            [this]() { setUiStyle(UiStyle::OriginPro, true); });
+
     actionOpenPythonConsole =
             new QAction(IconLoader::duotoneIcon(QStringLiteral("python-console")),
                         tr("Open &Python Console..."), this);
@@ -6117,6 +6170,17 @@ void ApplicationWindow::translateActionsStrings()
         actionWorkspaceLayoutSplit->setText(tr("&Split View (Table + Graph)"));
     if (actionWorkspaceLayoutMdi)
         actionWorkspaceLayoutMdi->setText(tr("Free &MDI Windows"));
+    if (actionUiStyleToriGraph) {
+        actionUiStyleToriGraph->setText(tr("ToriGraph UI (Ribbon)"));
+        actionUiStyleToriGraph->setToolTip(tr("Use ToriGraph Modern Ribbon Interface"));
+    }
+    if (actionUiStyleOriginPro) {
+        actionUiStyleOriginPro->setText(tr("OriginPro Style"));
+        actionUiStyleOriginPro->setToolTip(
+                tr("Use OriginPro-Compatible Menu and 4-Edge Toolbar Interface"));
+    }
+    if (d_origin_ui)
+        d_origin_ui->retranslateUi();
     if (actionOpenPythonConsole) {
         actionOpenPythonConsole->setText(tr("Open &Python Console..."));
         actionOpenPythonConsole->setToolTip(tr("Open Interactive In-Process Python Console"));
@@ -6217,7 +6281,10 @@ QMenu *ApplicationWindow::createToolbarsMenu()
         menu = new QMenu(this);
         foreach (QToolBar *toolbar, toolbars) {
             if (!toolbar || toolbar == d_ribbon_toolbar
-                || toolbar->objectName() == QLatin1String("ModernRibbonToolBar"))
+                || toolbar->objectName() == QLatin1String("ModernRibbonToolBar")
+                || toolbar->property("originStyleToolbar").toBool()
+                || toolbar->objectName().startsWith(QLatin1String("OriginToolbar_"))
+                || toolbar->objectName() == QLatin1String("OriginLeftSideRail"))
                 continue;
             if (toolbar->parentWidget() == this)
                 menu->addAction(toolbar->toggleViewAction());
@@ -6229,8 +6296,24 @@ QMenu *ApplicationWindow::createToolbarsMenu()
 QMenu *ApplicationWindow::createPopupMenu()
 {
     QMenu *menu = QMainWindow::createPopupMenu();
-    if (menu && d_ribbon_toolbar && d_ribbon_toolbar->toggleViewAction())
+    if (!menu)
+        return nullptr;
+    if (d_ribbon_toolbar && d_ribbon_toolbar->toggleViewAction())
         menu->removeAction(d_ribbon_toolbar->toggleViewAction());
+    for (QToolBar *tb : findChildren<QToolBar *>()) {
+        if (!tb || !tb->toggleViewAction())
+            continue;
+        const bool isOriginTb = tb->property("originStyleToolbar").toBool()
+                || tb->objectName().startsWith(QLatin1String("OriginToolbar_"))
+                || tb->objectName() == QLatin1String("OriginLeftSideRail");
+        if (isOriginProUiStyle()) {
+            if (!isOriginTb && tb != d_ribbon_toolbar)
+                menu->removeAction(tb->toggleViewAction());
+        } else {
+            if (isOriginTb)
+                menu->removeAction(tb->toggleViewAction());
+        }
+    }
     return menu;
 }
 

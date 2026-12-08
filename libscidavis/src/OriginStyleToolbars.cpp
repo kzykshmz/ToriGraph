@@ -1,0 +1,2234 @@
+/***************************************************************************
+    File                 : OriginStyleToolbars.cpp
+    Project              : ToriGraph
+    Description          : 6 OriginPro 2021-compatible toolbars
+                           (Standard, Column, Format, Tools, 2D Graphs, Graph)
+                           with live selection sync, Undo support, and Style Presets
+ ***************************************************************************/
+
+#include "OriginStyleUiManager.h"
+#include "OriginStyleSideRail.h"
+
+#include "ApplicationWindow.h"
+#include "ArrowMarker.h"
+#include "CanvasInlineTextEditor.h"
+#include "ColorHistory.h"
+#include "CurveStyleOps.h"
+#include "Graph.h"
+#include "GraphInspectorDock.h"
+#include "GraphMiniToolbar.h"
+#include "I18nJapanese.h"
+#include "IconLoader.h"
+#include "Legend.h"
+#include "MultiLayer.h"
+#include "MyWidget.h"
+#include "Plot.h"
+#include "PlotCurve.h"
+#include "PlotStyleLimits.h"
+#include "QwtErrorPlotCurve.h"
+#include "Table.h"
+#include "future/core/column/Column.h"
+#include "future/table/future_Table.h"
+
+#include <QAction>
+#include <QApplication>
+#include <QColorDialog>
+#include <QComboBox>
+#include <QCoreApplication>
+#include <QEvent>
+#include <QFontDatabase>
+#include <QHBoxLayout>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPainter>
+#include <QPixmap>
+#include <QPlainTextEdit>
+#include <QSet>
+#include <QSignalBlocker>
+#include <QStyleOptionToolButton>
+#include <QTableView>
+#include <QToolBar>
+#include <QToolButton>
+
+#include <qwt_plot.h>
+#include <qwt_plot_curve.h>
+#include <qwt_symbol.h>
+#include <qwt_text.h>
+
+#include <algorithm>
+#include <cmath>
+#include <mutex>
+
+namespace {
+
+void registerOriginToolbarTranslations()
+{
+    static std::once_flag s_once;
+    std::call_once(s_once, []() {
+        auto reg = [](const char *src, const char *ja) {
+            ToriGraphFullJapaneseTranslator::registerContextTranslation(
+                    QStringLiteral("OriginStyleUiManager"), QString::fromUtf8(src),
+                    QString::fromUtf8(ja));
+        };
+        reg("Standard", "標準");
+        reg("Column", "列");
+        reg("Format", "フォーマット");
+        reg("Tools", "ツール");
+        reg("2D Graphs", "2Dグラフ");
+        reg("Graph", "グラフ");
+        reg("Import...", "インポート...");
+        reg("Import ASCII / CSV...", "ASCII / CSV インポート...");
+        reg("Import Excel (.xlsx)...", "Excel (.xlsx) インポート...");
+        reg("Import Origin Project (.opj/.opju)...", "Origin プロジェクト (.opj/.opju) インポート...");
+        reg("Switch UI", "UI 切替");
+        reg("UI", "UI");
+        reg("Switch to ToriGraph UI (Ribbon)", "ToriGraph UI (リボン) に切替");
+        reg("Add Column", "列を追加");
+        reg("Set Column Values / Formula...", "列値 / 数式を設定...");
+        reg("Sort Ascending", "昇順ソート");
+        reg("Sort Descending", "降順ソート");
+        reg("Descriptive Statistics", "基本統計量");
+        reg("Font Family", "フォント");
+        reg("Font Size", "フォントサイズ");
+        reg("Bold", "太字");
+        reg("Italic", "斜体");
+        reg("Underline", "下線");
+        reg("Subscript", "下付き");
+        reg("Superscript", "上付き");
+        reg("Greek && Symbol", "ギリシャ文字・記号");
+        reg("Line / Stroke Color", "線色 / 文字色");
+        reg("Fill Color", "塗りつぶし色");
+        reg("Line Width", "線幅");
+        reg("Line Style", "線種");
+        reg("Symbol Shape", "シンボル形状");
+        reg("Symbol Size", "シンボルサイズ");
+        reg("ISIJ 85mm", "ISIJ 85mm");
+        reg("28pt Slide", "28pt スライド");
+        reg("85mm", "85mm");
+        reg("28pt", "28pt");
+        reg("ISIJ 85mm Preset", "ISIJ 85mm 様式適用");
+        reg("28pt Slide Preset", "28pt スライド様式適用");
+        reg("Apply ISIJ International 85mm Journal Preset", "ISIJ International 85mm 論文体裁を適用");
+        reg("Apply 28pt Presentation Slide Preset", "28pt プレゼン用スライド体裁を適用");
+        reg("Hollow (White)", "白抜き (中空)");
+        reg("No Fill", "塗りつぶしなし");
+        reg("More Colors...", "その他の色...");
+        reg("Solid", "実線");
+        reg("Dash", "破線");
+        reg("Dot", "点線");
+        reg("DashDot", "一点鎖線");
+        reg("DashDotDot", "二点鎖線");
+        reg("None", "なし");
+        reg("Circle", "円");
+        reg("Square", "四角形");
+        reg("Up Triangle", "上三角");
+        reg("Down Triangle", "下三角");
+        reg("Diamond", "ひし形");
+        reg("Star", "星");
+        reg("Cross", "バツ");
+        reg("Rescale All", "全体表示に再スケール");
+        reg("Mask Region (ROI)", "領域マスク (ROI)");
+        reg("Unmask Region (ROI)", "領域マスク解除 (ROI)");
+        reg("Object Manager", "オブジェクトマネージャ");
+    });
+}
+
+QIcon makeColorSwatchIcon(const QColor &c, int size = 14)
+{
+    QPixmap pm(size, size);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, false);
+    if (c.isValid() && c.alpha() > 0) {
+        p.fillRect(1, 1, size - 2, size - 2, c);
+    } else {
+        p.fillRect(1, 1, size - 2, size - 2, Qt::white);
+        p.setPen(QColor(0xDC, 0x26, 0x26));
+        p.drawLine(2, size - 3, size - 3, 2);
+    }
+    p.setPen(QColor(0x64, 0x74, 0x8B));
+    p.drawRect(0, 0, size - 1, size - 1);
+    return QIcon(pm);
+}
+
+QIcon makeHollowSymbolSwatchIcon(int size = 14)
+{
+    QPixmap pm(size, size);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setBrush(Qt::white);
+    p.setPen(QPen(QColor(0x1E, 0x29, 0x3B), 1.5));
+    p.drawEllipse(QRectF(2.5, 2.5, size - 5.0, size - 5.0));
+    return QIcon(pm);
+}
+
+QIcon makeLineWidthIcon(double pt)
+{
+    QPixmap pm(26, 14);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QPen pen(QColor(0x1E, 0x29, 0x3B), qBound(0.8, pt * 1.1, 6.0));
+    pen.setCapStyle(Qt::FlatCap);
+    p.setPen(pen);
+    p.drawLine(QPointF(2, 7), QPointF(24, 7));
+    return QIcon(pm);
+}
+
+QIcon makeLineStyleIcon(Qt::PenStyle style)
+{
+    QPixmap pm(30, 14);
+    pm.fill(Qt::transparent);
+    QPainter p(&pm);
+    if (style == Qt::NoPen) {
+        p.setPen(QColor(0x94, 0xA3, 0xB8));
+        p.drawLine(4, 3, 26, 11);
+        p.drawLine(4, 11, 26, 3);
+    } else {
+        QPen pen(QColor(0x1E, 0x29, 0x3B), 1.6, style);
+        p.setPen(pen);
+        p.drawLine(2, 7, 28, 7);
+    }
+    return QIcon(pm);
+}
+
+class OriginSplitArrowPainter : public QObject
+{
+public:
+    explicit OriginSplitArrowPainter(QObject *parent = nullptr) : QObject(parent) { }
+
+    static OriginSplitArrowPainter *instance()
+    {
+        static QPointer<OriginSplitArrowPainter> s_inst;
+        if (!s_inst)
+            s_inst = new OriginSplitArrowPainter(QCoreApplication::instance());
+        return s_inst.data();
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (!event || event->type() != QEvent::Paint)
+            return false;
+        auto *tb = qobject_cast<QToolButton *>(watched);
+        if (!tb || tb->popupMode() != QToolButton::MenuButtonPopup
+            || tb->width() < 12 || tb->height() < 8 || d_painting.contains(tb)) {
+            return false;
+        }
+
+        d_painting.insert(tb);
+        QCoreApplication::sendEvent(tb, event);
+        d_painting.remove(tb);
+
+        QStyleOptionToolButton opt;
+        opt.initFrom(tb);
+        opt.features = QStyleOptionToolButton::MenuButtonPopup;
+        opt.subControls = QStyle::SC_All;
+        QRect menuR = tb->style()->subControlRect(QStyle::CC_ToolButton, &opt,
+                                                  QStyle::SC_ToolButtonMenu, tb);
+        if (!menuR.isValid() || menuR.width() < 6 || menuR.height() < 6)
+            menuR = QRect(tb->width() - 11, 1, 10, qMax(6, tb->height() - 2));
+
+        QPainter painter(tb);
+        if (!painter.isActive())
+            return true;
+        painter.setRenderHint(QPainter::Antialiasing, true);
+        const QColor col = tb->isEnabled() ? QColor(0x33, 0x41, 0x55) : QColor(0x94, 0xA3, 0xB8);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(col);
+        const qreal cx = QRectF(menuR).center().x();
+        const qreal cy = QRectF(menuR).center().y();
+        const QPointF pts[3] = {
+            QPointF(cx - 2.5, cy - 1.5),
+            QPointF(cx + 2.5, cy - 1.5),
+            QPointF(cx, cy + 1.5)
+        };
+        painter.drawPolygon(pts, 3);
+        return true;
+    }
+
+private:
+    QSet<const QWidget *> d_painting;
+};
+
+int resolvedTargetCurveIndex(Graph *g)
+{
+    if (!g || g->curves() <= 0)
+        return -1;
+    const Graph::GraphSelection sel = g->currentSelection();
+    if (sel.kind == Graph::GraphSelection::Curve && sel.primaryId >= 0
+        && sel.primaryId < g->curves()) {
+        return sel.primaryId;
+    }
+    if (sel.kind == Graph::GraphSelection::ErrorBars && sel.primaryId >= 0
+        && sel.primaryId < g->curves()) {
+        if (auto *err = dynamic_cast<QwtErrorPlotCurve *>(g->curve(sel.primaryId))) {
+            if (DataCurve *mc = err->masterCurve()) {
+                for (int i = 0; i < g->curves(); ++i) {
+                    if (g->curve(i) == mc)
+                        return i;
+                }
+            }
+        }
+        return sel.primaryId;
+    }
+    const int selIdx = g->selectedCurveIndex();
+    if (selIdx >= 0 && selIdx < g->curves())
+        return selIdx;
+    return 0;
+}
+
+void setAxisTitleColorById(Graph *g, int axisId, const QColor &c)
+{
+    if (!g)
+        return;
+    switch (axisId) {
+    case QwtPlot::xBottom:
+        g->setXAxisTitleColor(c);
+        break;
+    case QwtPlot::yLeft:
+        g->setYAxisTitleColor(c);
+        break;
+    case QwtPlot::yRight:
+        g->setRightAxisTitleColor(c);
+        break;
+    case QwtPlot::xTop:
+        g->setTopAxisTitleColor(c);
+        break;
+    default:
+        break;
+    }
+}
+
+void setAxisLineAndTickColorById(Graph *g, int axisId, const QColor &c)
+{
+    if (!g || axisId < 0 || axisId >= 4)
+        return;
+    QStringList axisCols = g->axesColors();
+    while (axisCols.size() < 4)
+        axisCols.append(QStringLiteral("#000000"));
+    axisCols[axisId] = c.name();
+    g->setAxesColors(axisCols);
+
+    QStringList numCols = g->axesNumColors();
+    while (numCols.size() < 4)
+        numCols.append(QStringLiteral("#000000"));
+    numCols[axisId] = c.name();
+    g->setAxesNumColors(numCols);
+}
+
+QFont tableDisplayFont(Table *tbl)
+{
+    if (!tbl)
+        return QFont();
+    if (QTableView *tv = tbl->findChild<QTableView *>())
+        return tv->font();
+    return tbl->font();
+}
+
+QColor tableDisplayTextColor(Table *tbl)
+{
+    if (!tbl)
+        return QColor(Qt::black);
+    if (QTableView *tv = tbl->findChild<QTableView *>())
+        return tv->palette().color(QPalette::Text);
+    return QColor(Qt::black);
+}
+
+} // namespace
+
+void OriginStyleUiManager::buildOriginToolbars()
+{
+    if (!d_app)
+        return;
+    registerOriginToolbarTranslations();
+
+    auto makeToolbar = [this](const QString &objName, const QString &title,
+                              Qt::ToolBarArea area) -> QToolBar * {
+        QToolBar *tb = new QToolBar(title, d_app);
+        tb->setObjectName(objName);
+        tb->setAccessibleName(title);
+        tb->setProperty("originStyleToolbar", true);
+        tb->setIconSize(QSize(18, 18));
+        tb->setMovable(true);
+        tb->setFloatable(false);
+        d_app->addToolBar(area, tb);
+        return tb;
+    };
+
+    auto addMirroredBtn = [this](QToolBar *tb, QAction *act, const QString &objName,
+                                 const QString &iconId, const QString &fallbackTip) -> QToolButton * {
+        if (!tb)
+            return nullptr;
+        QToolButton *btn = new QToolButton(tb);
+        btn->setObjectName(objName);
+        btn->setAutoRaise(true);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setIconSize(QSize(18, 18));
+
+        if (!iconId.isEmpty()) {
+            btn->setIcon(IconLoader::duotoneIcon(iconId, 18, false));
+        } else if (act && !act->icon().isNull()) {
+            btn->setIcon(act->icon());
+        }
+
+        if (act) {
+            btn->setCheckable(act->isCheckable());
+            btn->setChecked(act->isChecked());
+            btn->setEnabled(act->isEnabled());
+            QString tip = !fallbackTip.isEmpty() ? fallbackTip : act->toolTip();
+            if (!act->shortcut().isEmpty())
+                tip += QStringLiteral(" (%1)").arg(act->shortcut().toString(QKeySequence::NativeText));
+            btn->setToolTip(tip);
+            btn->setAccessibleName(fallbackTip.isEmpty() ? act->text().remove(QLatin1Char('&'))
+                                                       : fallbackTip);
+            connect(btn, &QToolButton::clicked, act, [act]() {
+                if (act->isEnabled())
+                    act->trigger();
+            });
+            connect(act, &QAction::changed, this, [this]() {
+                if (d_active)
+                    syncMirroredButtons();
+            });
+        } else {
+            btn->setEnabled(false);
+            btn->setToolTip(fallbackTip);
+            btn->setAccessibleName(fallbackTip);
+        }
+
+        d_mirrored_buttons.append({ btn, act, iconId, fallbackTip });
+        tb->addWidget(btn);
+        return btn;
+    };
+
+    auto addDirectBtn = [](QToolBar *tb, const QString &objName, const QString &iconId,
+                           const QString &tip, const std::function<void()> &onClick,
+                           bool checkable = false) -> QToolButton * {
+        QToolButton *btn = new QToolButton(tb);
+        btn->setObjectName(objName);
+        btn->setAccessibleName(tip);
+        btn->setToolTip(tip);
+        btn->setAutoRaise(true);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setIconSize(QSize(18, 18));
+        btn->setCheckable(checkable);
+        if (!iconId.isEmpty())
+            btn->setIcon(IconLoader::duotoneIcon(iconId, 18, false));
+        if (onClick)
+            QObject::connect(btn, &QToolButton::clicked, btn, [onClick]() { onClick(); });
+        tb->addWidget(btn);
+        return btn;
+    };
+
+    // -------------------------------------------------------------------------
+    // 1. Standard Toolbar (Top Row 1)
+    // -------------------------------------------------------------------------
+    d_tb_standard =
+            makeToolbar(QStringLiteral("OriginToolbar_Standard"), tr("Standard"), Qt::TopToolBarArea);
+    addMirroredBtn(d_tb_standard, d_app->actionNewProject, QStringLiteral("OriginTbStd_NewProjectBtn"),
+                   QString(), tr("New Project"));
+    addMirroredBtn(d_tb_standard, d_app->actionNewTable, QStringLiteral("OriginTbStd_NewTableBtn"),
+                   QString(), tr("New Worksheet"));
+    addMirroredBtn(d_tb_standard, d_app->actionNewGraph, QStringLiteral("OriginTbStd_NewGraphBtn"),
+                   QString(), tr("New Graph"));
+    addMirroredBtn(d_tb_standard, d_app->actionNewMatrix, QStringLiteral("OriginTbStd_NewMatrixBtn"),
+                   QString(), tr("New Matrix"));
+    addMirroredBtn(d_tb_standard, d_app->actionOpen, QStringLiteral("OriginTbStd_OpenBtn"), QString(),
+                   tr("Open Project"));
+
+    d_std_import_btn = new QToolButton(d_tb_standard);
+    d_std_import_btn->setObjectName(QStringLiteral("OriginTbStd_ImportBtn"));
+    d_std_import_btn->setAccessibleName(tr("Import..."));
+    d_std_import_btn->setToolTip(tr("Import..."));
+    d_std_import_btn->setAutoRaise(true);
+    d_std_import_btn->setFocusPolicy(Qt::NoFocus);
+    d_std_import_btn->setIconSize(QSize(18, 18));
+    d_std_import_btn->setPopupMode(QToolButton::MenuButtonPopup);
+    if (d_app->actionLoad && !d_app->actionLoad->icon().isNull())
+        d_std_import_btn->setIcon(d_app->actionLoad->icon());
+    else
+        d_std_import_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("import"), 18, false));
+
+    d_std_import_menu = new QMenu(d_std_import_btn);
+    d_std_import_menu->setObjectName(QStringLiteral("OriginTbStd_ImportMenu"));
+    if (d_app->actionLoad) {
+        QAction *impCsv = d_std_import_menu->addAction(tr("Import ASCII / CSV..."));
+        impCsv->setObjectName(QStringLiteral("OriginTbStd_ImportCsvAct"));
+        connect(impCsv, &QAction::triggered, d_app->actionLoad, &QAction::trigger);
+        connect(d_std_import_btn, &QToolButton::clicked, d_app->actionLoad, &QAction::trigger);
+    }
+    if (QAction *actExcel = d_app->findChild<QAction *>(QStringLiteral("actionImportExcel"))) {
+        QAction *impXlsx = d_std_import_menu->addAction(tr("Import Excel (.xlsx)..."));
+        impXlsx->setObjectName(QStringLiteral("OriginTbStd_ImportExcelAct"));
+        connect(impXlsx, &QAction::triggered, actExcel, &QAction::trigger);
+    }
+    if (d_act_import_opj) {
+        QAction *impOpj = d_std_import_menu->addAction(tr("Import Origin Project (.opj/.opju)..."));
+        impOpj->setObjectName(QStringLiteral("OriginTbStd_ImportOpjAct"));
+        connect(impOpj, &QAction::triggered, d_act_import_opj, &QAction::trigger);
+    }
+    d_std_import_btn->setMenu(d_std_import_menu);
+    d_std_import_btn->installEventFilter(OriginSplitArrowPainter::instance());
+    d_tb_standard->addWidget(d_std_import_btn);
+
+    addMirroredBtn(d_tb_standard, d_app->actionSaveProject, QStringLiteral("OriginTbStd_SaveBtn"),
+                   QString(), tr("Save Project"));
+    addMirroredBtn(d_tb_standard, d_app->actionPrint, QStringLiteral("OriginTbStd_PrintBtn"),
+                   QString(), tr("Print"));
+    d_tb_standard->addSeparator();
+
+    addMirroredBtn(d_tb_standard, d_app->actionCutSelection, QStringLiteral("OriginTbStd_CutBtn"),
+                   QString(), tr("Cut"));
+    addMirroredBtn(d_tb_standard, d_app->actionCopySelection, QStringLiteral("OriginTbStd_CopyBtn"),
+                   QString(), tr("Copy"));
+    addMirroredBtn(d_tb_standard, d_app->actionPasteSelection, QStringLiteral("OriginTbStd_PasteBtn"),
+                   QString(), tr("Paste"));
+    addMirroredBtn(d_tb_standard, d_app->actionUndo, QStringLiteral("OriginTbStd_UndoBtn"), QString(),
+                   tr("Undo"));
+    addMirroredBtn(d_tb_standard, d_app->actionRedo, QStringLiteral("OriginTbStd_RedoBtn"), QString(),
+                   tr("Redo"));
+    d_tb_standard->addSeparator();
+
+    addMirroredBtn(d_tb_standard, d_app->actionShowExplorer,
+                   QStringLiteral("OriginTbStd_ExplorerBtn"), QString(), tr("Project Explorer"));
+    addMirroredBtn(d_tb_standard, d_app->actionShowLog, QStringLiteral("OriginTbStd_LogBtn"),
+                   QString(), tr("Results Log"));
+    addMirroredBtn(d_tb_standard, d_app->actionToggleGraphInspector,
+                   QStringLiteral("OriginTbStd_ObjectManagerBtn"),
+                   QStringLiteral("object-manager"), tr("Object Manager"));
+    addMirroredBtn(d_tb_standard, d_app->actionCopyWindow, QStringLiteral("OriginTbStd_DuplicateBtn"),
+                   QString(), tr("Duplicate Window"));
+    addMirroredBtn(d_tb_standard, d_app->actionWorkspaceLayoutTabbed,
+                   QStringLiteral("OriginTbStd_TabbedViewBtn"), QString(), tr("Tabbed Workspace"));
+    addMirroredBtn(d_tb_standard, d_app->actionWorkspaceLayoutMdi,
+                   QStringLiteral("OriginTbStd_MdiViewBtn"), QString(), tr("Cascade / Subwindows"));
+    d_tb_standard->addSeparator();
+
+    d_std_switch_ui_btn = new QToolButton(d_tb_standard);
+    d_std_switch_ui_btn->setObjectName(QStringLiteral("OriginTbStd_SwitchUiBtn"));
+    d_std_switch_ui_btn->setAccessibleName(tr("Switch to ToriGraph UI (Ribbon)"));
+    d_std_switch_ui_btn->setToolTip(tr("Switch to ToriGraph UI (Ribbon)"));
+    d_std_switch_ui_btn->setAutoRaise(true);
+    d_std_switch_ui_btn->setFocusPolicy(Qt::NoFocus);
+    d_std_switch_ui_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    d_std_switch_ui_btn->setIconSize(QSize(18, 18));
+    d_std_switch_ui_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("torigraph-ui-style"), 18, false));
+    d_std_switch_ui_btn->setText(tr("UI"));
+    connect(d_std_switch_ui_btn, &QToolButton::clicked, this, [this]() {
+        if (!d_app)
+            return;
+        if (d_app->actionUiStyleToriGraph)
+            d_app->actionUiStyleToriGraph->trigger();
+    });
+    d_tb_standard->addWidget(d_std_switch_ui_btn);
+
+    // -------------------------------------------------------------------------
+    // 2. Column Toolbar (Top Row 1, right of Standard)
+    // -------------------------------------------------------------------------
+    d_tb_column =
+            makeToolbar(QStringLiteral("OriginToolbar_Column"), tr("Column"), Qt::TopToolBarArea);
+    d_col_btn_x = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SetXBtn"), QStringLiteral("col-role-x"),
+            tr("Set as X"), [this]() { applyColumnRoleToActiveTable(int(SciDAVis::X)); });
+    d_col_btn_y = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SetYBtn"), QStringLiteral("col-role-y"),
+            tr("Set as Y"), [this]() { applyColumnRoleToActiveTable(int(SciDAVis::Y)); });
+    d_col_btn_z = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SetZBtn"), QStringLiteral("col-role-z"),
+            tr("Set as Z"), [this]() { applyColumnRoleToActiveTable(int(SciDAVis::Z)); });
+    d_col_btn_yerr = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SetYErrBtn"), QStringLiteral("col-role-yerr"),
+            tr("Set as Y Error"), [this]() { applyColumnRoleToActiveTable(int(SciDAVis::yErr)); });
+    d_col_btn_xerr = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SetXErrBtn"), QStringLiteral("col-role-xerr"),
+            tr("Set as X Error"), [this]() { applyColumnRoleToActiveTable(int(SciDAVis::xErr)); });
+    d_col_btn_label = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SetLabelBtn"), QStringLiteral("col-role-label"),
+            tr("Set as Label"), [this]() { applyColumnRoleToActiveTable(-100); });
+    d_col_btn_none = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SetNoneBtn"), QStringLiteral("col-role-none"),
+            tr("Disregard / None"),
+            [this]() { applyColumnRoleToActiveTable(int(SciDAVis::noDesignation)); });
+    d_tb_column->addSeparator();
+
+    d_col_btn_add = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_AddColBtn"), QStringLiteral("col-add"),
+            tr("Add Column"), [this]() {
+                if (!d_app)
+                    return;
+                if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow()))
+                    tbl->addCol();
+            });
+    d_col_btn_formula = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_FormulaBtn"), QStringLiteral("col-formula"),
+            tr("Set Column Values / Formula..."), [this]() {
+                if (!d_app)
+                    return;
+                if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
+                    const int col = qMax(0, tbl->firstSelectedColumn(false));
+                    tbl->showColumnPropertiesDialog(col);
+                }
+            });
+    d_col_btn_sort_asc = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SortAscBtn"), QStringLiteral("sort-asc"),
+            tr("Sort Ascending"), [this]() { sortActiveTableColumns(true); });
+    d_col_btn_sort_desc = addDirectBtn(
+            d_tb_column, QStringLiteral("OriginTbCol_SortDescBtn"), QStringLiteral("sort-desc"),
+            tr("Sort Descending"), [this]() { sortActiveTableColumns(false); });
+    d_col_btn_stats = addMirroredBtn(d_tb_column, d_app->actionShowColStatistics,
+                                     QStringLiteral("OriginTbCol_StatsBtn"), QString(),
+                                     tr("Descriptive Statistics"));
+
+    // -------------------------------------------------------------------------
+    // Top Row Break before Format Toolbar!
+    // -------------------------------------------------------------------------
+    d_app->addToolBarBreak(Qt::TopToolBarArea);
+
+    // -------------------------------------------------------------------------
+    // 3. Format Toolbar (Top Row 2)
+    // -------------------------------------------------------------------------
+    d_tb_format =
+            makeToolbar(QStringLiteral("OriginToolbar_Format"), tr("Format"), Qt::TopToolBarArea);
+
+    d_fmt_font_combo = new QComboBox(d_tb_format);
+    d_fmt_font_combo->setObjectName(QStringLiteral("OriginTbFmt_FontCombo"));
+    d_fmt_font_combo->setAccessibleName(tr("Font Family"));
+    d_fmt_font_combo->setToolTip(tr("Font Family"));
+    d_fmt_font_combo->setMinimumWidth(104);
+    d_fmt_font_combo->setMaximumWidth(130);
+    populateFontCombo();
+    connect(d_fmt_font_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (d_syncing_format || !d_fmt_font_combo || idx < 0)
+                    return;
+                applyFormatFontFamily(d_fmt_font_combo->itemText(idx));
+            });
+    d_tb_format->addWidget(d_fmt_font_combo);
+
+    d_fmt_size_combo = new QComboBox(d_tb_format);
+    d_fmt_size_combo->setObjectName(QStringLiteral("OriginTbFmt_SizeCombo"));
+    d_fmt_size_combo->setAccessibleName(tr("Font Size"));
+    d_fmt_size_combo->setToolTip(tr("Font Size"));
+    d_fmt_size_combo->setEditable(true);
+    d_fmt_size_combo->setInsertPolicy(QComboBox::NoInsert);
+    d_fmt_size_combo->setMinimumWidth(46);
+    d_fmt_size_combo->setMaximumWidth(54);
+    for (int pt : { 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36 })
+        d_fmt_size_combo->addItem(QString::number(pt), double(pt));
+    connect(d_fmt_size_combo, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
+        if (d_syncing_format || !d_fmt_size_combo || idx < 0)
+            return;
+        bool ok = false;
+        const double pt = d_fmt_size_combo->itemText(idx).toDouble(&ok);
+        if (ok)
+            applyFormatFontSize(pt);
+    });
+    if (d_fmt_size_combo->lineEdit()) {
+        connect(d_fmt_size_combo->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
+            if (d_syncing_format || !d_fmt_size_combo)
+                return;
+            bool ok = false;
+            const double pt = d_fmt_size_combo->currentText().trimmed().toDouble(&ok);
+            if (ok)
+                applyFormatFontSize(pt);
+        });
+    }
+    d_tb_format->addWidget(d_fmt_size_combo);
+
+    d_fmt_bold_btn = addDirectBtn(
+            d_tb_format, QStringLiteral("OriginTbFmt_BoldBtn"), QStringLiteral("fmt-bold"),
+            tr("Bold"), [this]() { applyFormatTextFlag(0); }, true);
+    d_fmt_italic_btn = addDirectBtn(
+            d_tb_format, QStringLiteral("OriginTbFmt_ItalicBtn"), QStringLiteral("fmt-italic"),
+            tr("Italic"), [this]() { applyFormatTextFlag(1); }, true);
+    d_fmt_underline_btn = addDirectBtn(
+            d_tb_format, QStringLiteral("OriginTbFmt_UnderlineBtn"),
+            QStringLiteral("fmt-underline"), tr("Underline"), [this]() { applyFormatTextFlag(2); },
+            true);
+    d_fmt_sub_btn = addDirectBtn(
+            d_tb_format, QStringLiteral("OriginTbFmt_SubBtn"), QStringLiteral("fmt-sub"),
+            tr("Subscript"), [this]() { applyFormatSubSup(false); }, false);
+    d_fmt_sup_btn = addDirectBtn(
+            d_tb_format, QStringLiteral("OriginTbFmt_SupBtn"), QStringLiteral("fmt-sup"),
+            tr("Superscript"), [this]() { applyFormatSubSup(true); }, false);
+
+    d_fmt_greek_btn = new QToolButton(d_tb_format);
+    d_fmt_greek_btn->setObjectName(QStringLiteral("OriginTbFmt_GreekBtn"));
+    d_fmt_greek_btn->setAccessibleName(tr("Greek && Symbol"));
+    d_fmt_greek_btn->setToolTip(tr("Greek && Symbol"));
+    d_fmt_greek_btn->setAutoRaise(true);
+    d_fmt_greek_btn->setFocusPolicy(Qt::NoFocus);
+    d_fmt_greek_btn->setIconSize(QSize(18, 18));
+    d_fmt_greek_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("fmt-greek"), 18, false));
+    d_fmt_greek_btn->setPopupMode(QToolButton::InstantPopup);
+    d_fmt_greek_menu = new QMenu(d_fmt_greek_btn);
+    d_fmt_greek_menu->setObjectName(QStringLiteral("OriginTbFmt_GreekMenu"));
+    populateGreekMenu();
+    d_fmt_greek_btn->setMenu(d_fmt_greek_menu);
+    d_tb_format->addWidget(d_fmt_greek_btn);
+
+    d_tb_format->addSeparator();
+
+    d_fmt_line_color_btn = new QToolButton(d_tb_format);
+    d_fmt_line_color_btn->setObjectName(QStringLiteral("OriginTbFmt_LineColorBtn"));
+    d_fmt_line_color_btn->setAccessibleName(tr("Line / Stroke Color"));
+    d_fmt_line_color_btn->setToolTip(tr("Line / Stroke Color"));
+    d_fmt_line_color_btn->setAutoRaise(true);
+    d_fmt_line_color_btn->setFocusPolicy(Qt::NoFocus);
+    d_fmt_line_color_btn->setIconSize(QSize(18, 18));
+    d_fmt_line_color_btn->setPopupMode(QToolButton::MenuButtonPopup);
+    d_fmt_line_color_menu = new QMenu(d_fmt_line_color_btn);
+    d_fmt_line_color_menu->setObjectName(QStringLiteral("OriginTbFmt_LineColorMenu"));
+    populateColorMenu(d_fmt_line_color_menu, false);
+    d_fmt_line_color_btn->setMenu(d_fmt_line_color_menu);
+    d_fmt_line_color_btn->installEventFilter(OriginSplitArrowPainter::instance());
+    updateColorSwatchButtonIcon(d_fmt_line_color_btn, QStringLiteral("fmt-line-color"),
+                                d_last_line_color);
+    connect(d_fmt_line_color_btn, &QToolButton::clicked, this,
+            [this]() { applyFormatLineColor(d_last_line_color); });
+    d_tb_format->addWidget(d_fmt_line_color_btn);
+
+    d_fmt_fill_color_btn = new QToolButton(d_tb_format);
+    d_fmt_fill_color_btn->setObjectName(QStringLiteral("OriginTbFmt_FillColorBtn"));
+    d_fmt_fill_color_btn->setAccessibleName(tr("Fill Color"));
+    d_fmt_fill_color_btn->setToolTip(tr("Fill Color"));
+    d_fmt_fill_color_btn->setAutoRaise(true);
+    d_fmt_fill_color_btn->setFocusPolicy(Qt::NoFocus);
+    d_fmt_fill_color_btn->setIconSize(QSize(18, 18));
+    d_fmt_fill_color_btn->setPopupMode(QToolButton::MenuButtonPopup);
+    d_fmt_fill_color_menu = new QMenu(d_fmt_fill_color_btn);
+    d_fmt_fill_color_menu->setObjectName(QStringLiteral("OriginTbFmt_FillColorMenu"));
+    populateColorMenu(d_fmt_fill_color_menu, true);
+    d_fmt_fill_color_btn->setMenu(d_fmt_fill_color_menu);
+    d_fmt_fill_color_btn->installEventFilter(OriginSplitArrowPainter::instance());
+    updateColorSwatchButtonIcon(d_fmt_fill_color_btn, QStringLiteral("fmt-fill-color"),
+                                d_last_fill_color);
+    connect(d_fmt_fill_color_btn, &QToolButton::clicked, this,
+            [this]() { applyFormatFillColor(d_last_fill_color, false, false); });
+    d_tb_format->addWidget(d_fmt_fill_color_btn);
+
+    d_fmt_line_width_combo = new QComboBox(d_tb_format);
+    d_fmt_line_width_combo->setObjectName(QStringLiteral("OriginTbFmt_LineWidthCombo"));
+    d_fmt_line_width_combo->setAccessibleName(tr("Line Width"));
+    d_fmt_line_width_combo->setToolTip(tr("Line Width"));
+    d_fmt_line_width_combo->setIconSize(QSize(26, 14));
+    d_fmt_line_width_combo->setMinimumWidth(68);
+    d_fmt_line_width_combo->setMaximumWidth(76);
+    for (double w : { 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0 }) {
+        d_fmt_line_width_combo->addItem(makeLineWidthIcon(w),
+                                        QStringLiteral("%1").arg(w), w);
+    }
+    connect(d_fmt_line_width_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (d_syncing_format || !d_fmt_line_width_combo || idx < 0)
+                    return;
+                applyFormatLineWidth(d_fmt_line_width_combo->itemData(idx).toDouble());
+            });
+    d_tb_format->addWidget(d_fmt_line_width_combo);
+
+    d_fmt_line_style_combo = new QComboBox(d_tb_format);
+    d_fmt_line_style_combo->setObjectName(QStringLiteral("OriginTbFmt_LineStyleCombo"));
+    d_fmt_line_style_combo->setAccessibleName(tr("Line Style"));
+    d_fmt_line_style_combo->setToolTip(tr("Line Style"));
+    d_fmt_line_style_combo->setIconSize(QSize(24, 14));
+    d_fmt_line_style_combo->setMinimumWidth(106);
+    d_fmt_line_style_combo->setMaximumWidth(118);
+    const struct {
+        Qt::PenStyle style;
+        const char *label;
+    } kLineStyles[] = {
+        { Qt::SolidLine, "Solid" },
+        { Qt::DashLine, "Dash" },
+        { Qt::DotLine, "Dot" },
+        { Qt::DashDotLine, "DashDot" },
+        { Qt::DashDotDotLine, "DashDotDot" },
+        { Qt::NoPen, "None" },
+    };
+    for (const auto &it : kLineStyles) {
+        d_fmt_line_style_combo->addItem(makeLineStyleIcon(it.style), tr(it.label), int(it.style));
+    }
+    connect(d_fmt_line_style_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (d_syncing_format || !d_fmt_line_style_combo || idx < 0)
+                    return;
+                applyFormatLineStyle(d_fmt_line_style_combo->itemData(idx).toInt());
+            });
+    d_tb_format->addWidget(d_fmt_line_style_combo);
+
+    d_tb_format->addSeparator();
+
+    d_fmt_sym_shape_combo = new QComboBox(d_tb_format);
+    d_fmt_sym_shape_combo->setObjectName(QStringLiteral("OriginTbFmt_SymbolShapeCombo"));
+    d_fmt_sym_shape_combo->setAccessibleName(tr("Symbol Shape"));
+    d_fmt_sym_shape_combo->setToolTip(tr("Symbol Shape"));
+    d_fmt_sym_shape_combo->setMinimumWidth(90);
+    d_fmt_sym_shape_combo->setMaximumWidth(104);
+    const struct {
+        QwtSymbol::Style sym;
+        const char *label;
+    } kSymShapes[] = {
+        { QwtSymbol::NoSymbol, "None" },
+        { QwtSymbol::Ellipse, "Circle" },
+        { QwtSymbol::Rect, "Square" },
+        { QwtSymbol::UTriangle, "Up Triangle" },
+        { QwtSymbol::DTriangle, "Down Triangle" },
+        { QwtSymbol::Diamond, "Diamond" },
+        { QwtSymbol::Star1, "Star" },
+        { QwtSymbol::XCross, "Cross" },
+    };
+    for (const auto &it : kSymShapes) {
+        d_fmt_sym_shape_combo->addItem(tr(it.label), int(it.sym));
+    }
+    connect(d_fmt_sym_shape_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (d_syncing_format || !d_fmt_sym_shape_combo || idx < 0)
+                    return;
+                applyFormatSymbolShape(d_fmt_sym_shape_combo->itemData(idx).toInt());
+            });
+    d_tb_format->addWidget(d_fmt_sym_shape_combo);
+
+    d_fmt_sym_size_combo = new QComboBox(d_tb_format);
+    d_fmt_sym_size_combo->setObjectName(QStringLiteral("OriginTbFmt_SymbolSizeCombo"));
+    d_fmt_sym_size_combo->setAccessibleName(tr("Symbol Size"));
+    d_fmt_sym_size_combo->setToolTip(tr("Symbol Size"));
+    d_fmt_sym_size_combo->setMinimumWidth(46);
+    d_fmt_sym_size_combo->setMaximumWidth(54);
+    for (int sz : { 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20 }) {
+        d_fmt_sym_size_combo->addItem(QString::number(sz), sz);
+    }
+    connect(d_fmt_sym_size_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (d_syncing_format || !d_fmt_sym_size_combo || idx < 0)
+                    return;
+                applyFormatSymbolSize(d_fmt_sym_size_combo->itemData(idx).toInt());
+            });
+    d_tb_format->addWidget(d_fmt_sym_size_combo);
+
+    d_tb_format->addSeparator();
+
+    d_fmt_preset_isij_btn = new QToolButton(d_tb_format);
+    d_fmt_preset_isij_btn->setObjectName(QStringLiteral("OriginTbFmt_PresetIsijBtn"));
+    d_fmt_preset_isij_btn->setAccessibleName(tr("ISIJ 85mm Preset"));
+    d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset"));
+    d_fmt_preset_isij_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    d_fmt_preset_isij_btn->setIconSize(QSize(16, 16));
+    d_fmt_preset_isij_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-isij"), 16, false));
+    d_fmt_preset_isij_btn->setText(tr("85mm"));
+    d_fmt_preset_isij_btn->setAutoRaise(true);
+    d_fmt_preset_isij_btn->setFocusPolicy(Qt::NoFocus);
+    connect(d_fmt_preset_isij_btn, &QToolButton::clicked, this, [this]() {
+        if (d_app && d_app->actionStyleISIJ)
+            d_app->actionStyleISIJ->trigger();
+        else if (d_app)
+            d_app->applyStyleISIJJournal();
+    });
+    d_tb_format->addWidget(d_fmt_preset_isij_btn);
+
+    d_fmt_preset_slide_btn = new QToolButton(d_tb_format);
+    d_fmt_preset_slide_btn->setObjectName(QStringLiteral("OriginTbFmt_PresetSlideBtn"));
+    d_fmt_preset_slide_btn->setAccessibleName(tr("28pt Slide Preset"));
+    d_fmt_preset_slide_btn->setToolTip(tr("28pt Slide Preset"));
+    d_fmt_preset_slide_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    d_fmt_preset_slide_btn->setIconSize(QSize(16, 16));
+    d_fmt_preset_slide_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-slide"), 16, false));
+    d_fmt_preset_slide_btn->setText(tr("28pt"));
+    d_fmt_preset_slide_btn->setAutoRaise(true);
+    d_fmt_preset_slide_btn->setFocusPolicy(Qt::NoFocus);
+    connect(d_fmt_preset_slide_btn, &QToolButton::clicked, this, [this]() {
+        if (d_app && d_app->actionStyleSlide)
+            d_app->actionStyleSlide->trigger();
+        else if (d_app)
+            d_app->applyStylePresentationSlide();
+    });
+    d_tb_format->addWidget(d_fmt_preset_slide_btn);
+
+    addMirroredBtn(d_tb_format, d_app->actionFormatPainter,
+                   QStringLiteral("OriginTbFmt_FormatPainterBtn"), QString(), tr("Format Painter"));
+    addMirroredBtn(d_tb_format, d_app->actionCopyGraphFormat,
+                   QStringLiteral("OriginTbFmt_CopyFormatBtn"), QString(), tr("Copy Format"));
+    addMirroredBtn(d_tb_format, d_app->actionPasteGraphFormat,
+                   QStringLiteral("OriginTbFmt_PasteFormatBtn"), QString(), tr("Paste Format"));
+
+    // -------------------------------------------------------------------------
+    // 4. Tools Toolbar (Vertical strip next to MDI Canvas inside centralWorkspaceRowLayout)
+    // -------------------------------------------------------------------------
+    if (QHBoxLayout *rowLayout = d_app->centralWorkspaceRowLayout()) {
+        QWidget *parentWidget = d_app->centralWidget() ? d_app->centralWidget()
+                                                       : static_cast<QWidget *>(d_app);
+        d_tb_tools = new QToolBar(tr("Tools"), parentWidget);
+        d_tb_tools->setObjectName(QStringLiteral("OriginToolbar_Tools"));
+        d_tb_tools->setAccessibleName(tr("Tools"));
+        d_tb_tools->setProperty("originStyleToolbar", true);
+        d_tb_tools->setOrientation(Qt::Vertical);
+        d_tb_tools->setIconSize(QSize(18, 18));
+        d_tb_tools->setMovable(false);
+        d_tb_tools->setFloatable(false);
+        d_tb_tools->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        rowLayout->insertWidget(0, d_tb_tools);
+    } else {
+        d_tb_tools = makeToolbar(QStringLiteral("OriginToolbar_Tools"), tr("Tools"),
+                                 Qt::LeftToolBarArea);
+        d_tb_tools->setOrientation(Qt::Vertical);
+    }
+    addMirroredBtn(d_tb_tools, d_app->btnPointer, QStringLiteral("OriginTbTools_PointerBtn"),
+                   QString(), tr("Pointer"));
+    addMirroredBtn(d_tb_tools, d_app->btnPicker, QStringLiteral("OriginTbTools_DataReaderBtn"),
+                   QString(), tr("Data Reader"));
+    addMirroredBtn(d_tb_tools, d_app->btnCursor, QStringLiteral("OriginTbTools_ScreenReaderBtn"),
+                   QString(), tr("Screen Reader"));
+    addMirroredBtn(d_tb_tools, d_app->btnZoomIn, QStringLiteral("OriginTbTools_ZoomInBtn"),
+                   QString(), tr("Zoom In"));
+    addMirroredBtn(d_tb_tools, d_app->btnZoomOut, QStringLiteral("OriginTbTools_ZoomOutBtn"),
+                   QString(), tr("Zoom Out"));
+    addMirroredBtn(d_tb_tools, d_app->actionUnzoom, QStringLiteral("OriginTbTools_RescaleAllBtn"),
+                   QStringLiteral("rescale-all"), tr("Rescale All"));
+    d_tb_tools->addSeparator();
+
+    addMirroredBtn(d_tb_tools, d_app->actionAddText, QStringLiteral("OriginTbTools_TextBtn"),
+                   QString(), tr("Text Tool"));
+    addMirroredBtn(d_tb_tools, d_app->btnArrow, QStringLiteral("OriginTbTools_ArrowBtn"),
+                   QStringLiteral("arrow-draw"), tr("Arrow Tool"));
+    addMirroredBtn(d_tb_tools, d_app->btnLine, QStringLiteral("OriginTbTools_LineBtn"),
+                   QStringLiteral("line-draw"), tr("Line Tool"));
+    d_tb_tools->addSeparator();
+
+    addMirroredBtn(d_tb_tools, d_app->btnMaskPoints, QStringLiteral("OriginTbTools_MaskPtsBtn"),
+                   QString(), tr("Mask Points"));
+    addMirroredBtn(d_tb_tools, d_app->btnUnmaskPoints,
+                   QStringLiteral("OriginTbTools_UnmaskPtsBtn"), QString(), tr("Unmask Points"));
+    addMirroredBtn(d_tb_tools, d_app->actionMaskRegionROI,
+                   QStringLiteral("OriginTbTools_MaskRoiBtn"), QStringLiteral("mask-roi"),
+                   tr("Mask Region (ROI)"));
+    addMirroredBtn(d_tb_tools, d_app->actionUnmaskRegionROI,
+                   QStringLiteral("OriginTbTools_UnmaskRoiBtn"), QStringLiteral("unmask-roi"),
+                   tr("Unmask Region (ROI)"));
+
+    // -------------------------------------------------------------------------
+    // 5. 2D Graphs Toolbar (Bottom)
+    // -------------------------------------------------------------------------
+    d_tb_2dgraphs = makeToolbar(QStringLiteral("OriginToolbar_2DGraphs"), tr("2D Graphs"),
+                                Qt::BottomToolBarArea);
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotL, QStringLiteral("OriginTb2D_LineBtn"),
+                   QString(), tr("Line Plot"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotP, QStringLiteral("OriginTb2D_ScatterBtn"),
+                   QString(), tr("Scatter Plot"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotLP, QStringLiteral("OriginTb2D_LineSymbolBtn"),
+                   QString(), tr("Line + Symbol Plot"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotVerticalDropLines,
+                   QStringLiteral("OriginTb2D_DropLineBtn"), QString(), tr("Vertical Drop Lines"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotSpline, QStringLiteral("OriginTb2D_SplineBtn"),
+                   QString(), tr("Spline"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotVertSteps, QStringLiteral("OriginTb2D_StepBtn"),
+                   QString(), tr("Step Plot"));
+    d_tb_2dgraphs->addSeparator();
+
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotVerticalBars,
+                   QStringLiteral("OriginTb2D_ColumnBtn"), QString(), tr("Column / Bar"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotHorizontalBars,
+                   QStringLiteral("OriginTb2D_BarBtn"), QString(), tr("Horizontal Bar"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotStackedBars,
+                   QStringLiteral("OriginTb2D_StackedBarBtn"), QString(), tr("Stacked Bar"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotArea, QStringLiteral("OriginTb2D_AreaBtn"),
+                   QString(), tr("Area Plot"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotHistogram,
+                   QStringLiteral("OriginTb2D_HistogramBtn"), QString(), tr("Histogram"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionBoxPlot, QStringLiteral("OriginTb2D_BoxBtn"),
+                   QString(), tr("Box Chart"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotViolin, QStringLiteral("OriginTb2D_ViolinBtn"),
+                   QString(), tr("Violin Plot"));
+    d_tb_2dgraphs->addSeparator();
+
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotDoubleY,
+                   QStringLiteral("OriginTb2D_DoubleYBtn"), QString(), tr("Double-Y Plot"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotYOffsetStack,
+                   QStringLiteral("OriginTb2D_StackOffsetBtn"), QString(),
+                   tr("Stack Lines by Y Offset"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlot2VerticalLayers,
+                   QStringLiteral("OriginTb2D_Panel2VBtn"), QStringLiteral("plot-panel-2v"),
+                   tr("2-Panel Vertical"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlot2HorizontalLayers,
+                   QStringLiteral("OriginTb2D_Panel2HBtn"), QStringLiteral("plot-panel-2h"),
+                   tr("2-Panel Horizontal"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlot4Layers,
+                   QStringLiteral("OriginTb2D_Panel4Btn"), QStringLiteral("plot-panel-4"),
+                   tr("4-Panel Plot"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotStackedLayers,
+                   QStringLiteral("OriginTb2D_StackPanelBtn"), QString(), tr("Multi-Panel Stack"));
+    d_tb_2dgraphs->addSeparator();
+
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotPie, QStringLiteral("OriginTb2D_PieBtn"),
+                   QString(), tr("Pie Chart"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotPolarData,
+                   QStringLiteral("OriginTb2D_PolarBtn"), QString(), tr("Polar Plot"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotTernary,
+                   QStringLiteral("OriginTb2D_TernaryBtn"), QString(), tr("Ternary Plot"));
+    addMirroredBtn(d_tb_2dgraphs, d_app->actionColorMap, QStringLiteral("OriginTb2D_HeatmapBtn"),
+                   QString(), tr("Contour / Heatmap"));
+
+    // -------------------------------------------------------------------------
+    // 6. Graph Toolbar (Vertical strip on right edge of MDI Canvas, left of Object Manager)
+    // -------------------------------------------------------------------------
+    if (QHBoxLayout *rowLayout = d_app->centralWorkspaceRowLayout()) {
+        QWidget *parentWidget = d_app->centralWidget() ? d_app->centralWidget()
+                                                       : static_cast<QWidget *>(d_app);
+        d_tb_graph = new QToolBar(tr("Graph"), parentWidget);
+        d_tb_graph->setObjectName(QStringLiteral("OriginToolbar_Graph"));
+        d_tb_graph->setAccessibleName(tr("Graph"));
+        d_tb_graph->setProperty("originStyleToolbar", true);
+        d_tb_graph->setOrientation(Qt::Vertical);
+        d_tb_graph->setIconSize(QSize(18, 18));
+        d_tb_graph->setMovable(false);
+        d_tb_graph->setFloatable(false);
+        d_tb_graph->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
+        rowLayout->addWidget(d_tb_graph);
+    } else {
+        d_tb_graph = makeToolbar(QStringLiteral("OriginToolbar_Graph"), tr("Graph"),
+                                 Qt::RightToolBarArea);
+        d_tb_graph->setOrientation(Qt::Vertical);
+    }
+    addMirroredBtn(d_tb_graph, d_app->actionAddLayer, QStringLiteral("OriginTbGraph_AddLayerBtn"),
+                   QString(), tr("Add Layer"));
+    addMirroredBtn(d_tb_graph, d_app->actionAddLinkedLayer,
+                   QStringLiteral("OriginTbGraph_LinkedLayerBtn"), QString(),
+                   tr("Add Linked Top-Right Layer"));
+    addMirroredBtn(d_tb_graph, d_app->actionAddInsetLayer,
+                   QStringLiteral("OriginTbGraph_InsetLayerBtn"), QString(), tr("Add Inset Layer"));
+    addMirroredBtn(d_tb_graph, d_app->actionAutomaticLayout,
+                   QStringLiteral("OriginTbGraph_AutoLayoutBtn"), QString(), tr("Arrange Layers"));
+    d_tb_graph->addSeparator();
+
+    addMirroredBtn(d_tb_graph, d_app->actionNewLegend, QStringLiteral("OriginTbGraph_LegendBtn"),
+                   QString(), tr("New Legend"));
+    addMirroredBtn(d_tb_graph, d_app->actionUnzoom, QStringLiteral("OriginTbGraph_RescaleBtn"),
+                   QStringLiteral("rescale-all"), tr("Rescale to Show All"));
+    addMirroredBtn(d_tb_graph, d_app->actionFitPageToLayers,
+                   QStringLiteral("OriginTbGraph_FitPageBtn"), QStringLiteral("fit-page-layers"),
+                   tr("Fit Page to Layers"));
+    addMirroredBtn(d_tb_graph, d_app->actionFitLayersToPage,
+                   QStringLiteral("OriginTbGraph_FitLayersBtn"), QStringLiteral("fit-layers-page"),
+                   tr("Fit Layers to Page"));
+    d_tb_graph->addSeparator();
+
+    addMirroredBtn(d_tb_graph, d_app->actionMergeGraphs, QStringLiteral("OriginTbGraph_MergeBtn"),
+                   QString(), tr("Merge Graph Windows"));
+    addMirroredBtn(d_tb_graph, d_app->actionCopyGraphOle,
+                   QStringLiteral("OriginTbGraph_CopyOleBtn"), QString(),
+                   tr("Copy Graph for PowerPoint (OLE)"));
+    addMirroredBtn(d_tb_graph, d_app->actionExportGraph, QStringLiteral("OriginTbGraph_ExportBtn"),
+                   QString(), tr("Export Graph"));
+}
+
+void OriginStyleUiManager::populateFontCombo()
+{
+    if (!d_fmt_font_combo)
+        return;
+    const QSignalBlocker blocker(d_fmt_font_combo);
+    d_fmt_font_combo->clear();
+
+    QFontDatabase fdb;
+    const QStringList allFamilies = fdb.families();
+
+    // Curated common scientific / publication fonts first (omitting missing Helvetica)
+    const QStringList preferred = {
+        QStringLiteral("Arial"),       QStringLiteral("Times New Roman"),
+        QStringLiteral("Calibri"),     QStringLiteral("Segoe UI"),
+        QStringLiteral("Yu Gothic UI"), QStringLiteral("Meiryo UI"),
+        QStringLiteral("MS Gothic"),   QStringLiteral("Courier New"),
+        QStringLiteral("Consolas"),    QStringLiteral("Helvetica"),
+    };
+
+    QStringList added;
+    for (const QString &fam : preferred) {
+        if (allFamilies.contains(fam, Qt::CaseInsensitive)) {
+            d_fmt_font_combo->addItem(fam);
+            added.append(fam.toLower());
+        }
+    }
+    if (!added.isEmpty() && allFamilies.size() > added.size())
+        d_fmt_font_combo->insertSeparator(d_fmt_font_combo->count());
+
+    for (const QString &fam : allFamilies) {
+        if (fam == QLatin1String("Helvetica") && !allFamilies.contains(fam, Qt::CaseInsensitive))
+            continue;
+        if (!added.contains(fam.toLower()))
+            d_fmt_font_combo->addItem(fam);
+    }
+
+    const int arialIdx = d_fmt_font_combo->findText(QStringLiteral("Arial"), Qt::MatchFixedString);
+    if (arialIdx >= 0)
+        d_fmt_font_combo->setCurrentIndex(arialIdx);
+}
+
+void OriginStyleUiManager::populateGreekMenu()
+{
+    if (!d_fmt_greek_menu)
+        return;
+    d_fmt_greek_menu->clear();
+    const QStringList symbols = {
+        QStringLiteral("α"), QStringLiteral("β"), QStringLiteral("γ"), QStringLiteral("δ"),
+        QStringLiteral("ε"), QStringLiteral("θ"), QStringLiteral("λ"), QStringLiteral("μ"),
+        QStringLiteral("π"), QStringLiteral("ρ"), QStringLiteral("σ"), QStringLiteral("τ"),
+        QStringLiteral("φ"), QStringLiteral("ω"), QStringLiteral("Δ"), QStringLiteral("Σ"),
+        QStringLiteral("Ω"), QStringLiteral("±"), QStringLiteral("×"), QStringLiteral("°"),
+        QStringLiteral("⁻¹"), QStringLiteral("²"), QStringLiteral("Å")
+    };
+    for (const QString &sym : symbols) {
+        QAction *a = d_fmt_greek_menu->addAction(sym);
+        connect(a, &QAction::triggered, this, [this, sym]() { insertFormatGreekSymbol(sym); });
+    }
+}
+
+void OriginStyleUiManager::populateColorMenu(QMenu *menu, bool isFillColor)
+{
+    if (!menu)
+        return;
+    menu->clear();
+
+    if (isFillColor) {
+        QAction *hollowAct = menu->addAction(makeHollowSymbolSwatchIcon(), tr("Hollow (White)"));
+        connect(hollowAct, &QAction::triggered, this,
+                [this]() { applyFormatFillColor(Qt::white, false, true); });
+
+        QAction *noneAct = menu->addAction(makeColorSwatchIcon(Qt::transparent), tr("No Fill"));
+        connect(noneAct, &QAction::triggered, this,
+                [this]() { applyFormatFillColor(Qt::transparent, true, false); });
+        menu->addSeparator();
+    }
+
+    const QList<QColor> recent = ColorHistory::recent(6);
+    if (!recent.isEmpty()) {
+        for (const QColor &c : recent) {
+            QAction *a = menu->addAction(makeColorSwatchIcon(c), c.name().toUpper());
+            connect(a, &QAction::triggered, this, [this, c, isFillColor]() {
+                if (isFillColor)
+                    applyFormatFillColor(c, false, false);
+                else
+                    applyFormatLineColor(c);
+            });
+        }
+        menu->addSeparator();
+    }
+
+    const QList<QColor> defaults = ColorHistory::originDefaultColors();
+    for (const QColor &c : defaults) {
+        QAction *a = menu->addAction(makeColorSwatchIcon(c), c.name().toUpper());
+        connect(a, &QAction::triggered, this, [this, c, isFillColor]() {
+            if (isFillColor)
+                applyFormatFillColor(c, false, false);
+            else
+                applyFormatLineColor(c);
+        });
+    }
+
+    menu->addSeparator();
+    QAction *customAct = menu->addAction(tr("More Colors..."));
+    connect(customAct, &QAction::triggered, this, [this, isFillColor]() {
+        if (!d_app || ApplicationWindow::isNonInteractiveContext(d_app))
+            return;
+        const QColor seed = isFillColor ? d_last_fill_color : d_last_line_color;
+        const QColor picked = QColorDialog::getColor(seed, d_app, tr("Select Color"));
+        if (!picked.isValid())
+            return;
+        if (isFillColor)
+            applyFormatFillColor(picked, false, false);
+        else
+            applyFormatLineColor(picked);
+    });
+}
+
+void OriginStyleUiManager::updateColorSwatchButtonIcon(QToolButton *btn, const QString &semanticId,
+                                                       const QColor &color)
+{
+    if (!btn)
+        return;
+    const QIcon base = IconLoader::duotoneIcon(semanticId, 18, false);
+    QPixmap pm = base.pixmap(QSize(18, 18));
+    if (pm.isNull()) {
+        pm = QPixmap(18, 18);
+        pm.fill(Qt::transparent);
+    }
+    QPainter p(&pm);
+    const QColor bar = color.isValid() ? color : QColor(Qt::black);
+    p.fillRect(1, 14, 16, 3, bar);
+    p.setPen(QColor(0x64, 0x74, 0x8B));
+    p.drawRect(1, 14, 15, 2);
+    btn->setIcon(QIcon(pm));
+}
+
+void OriginStyleUiManager::syncMirroredButtons()
+{
+    MyWidget *w = d_bound_window ? d_bound_window.data()
+                                 : (d_app ? d_app->activeWindow() : nullptr);
+    syncMirroredButtonsForWindow(w);
+}
+
+void OriginStyleUiManager::syncMirroredButtonsForWindow(MyWidget *w)
+{
+    const WindowKind kind = classifyWindow(w);
+    const bool isTbl = (kind == WindowKind::Table);
+    const bool isGraph2D = (kind == WindowKind::Graph2D);
+    const bool isMatrix = (kind == WindowKind::Matrix);
+    const bool canPlot2D = (isTbl || isMatrix);
+    Table *tbl = isTbl ? qobject_cast<Table *>(w) : nullptr;
+    const bool hasColTarget = (tbl && tbl->numCols() > 0);
+
+    for (const MirroredButtonBinding &b : d_mirrored_buttons) {
+        if (!b.btn || !b.act)
+            continue;
+        bool allowedInContext = true;
+        QWidget *parentTb = b.btn->parentWidget();
+        if (parentTb == d_tb_column && b.btn == d_col_btn_stats) {
+            allowedInContext = hasColTarget;
+        } else if (parentTb == d_tb_2dgraphs) {
+            allowedInContext = canPlot2D;
+        } else if (parentTb == d_tb_graph) {
+            allowedInContext = isGraph2D;
+        } else if (parentTb == d_tb_tools) {
+            // Keep Pointer enabled in all windows; graph-only tools require a 2D graph.
+            allowedInContext = (d_app && b.act == d_app->btnPointer) || isGraph2D;
+        } else if (parentTb == d_tb_format && d_app
+                   && (b.act == d_app->actionFormatPainter
+                       || b.act == d_app->actionCopyGraphFormat
+                       || b.act == d_app->actionPasteGraphFormat)) {
+            allowedInContext = isGraph2D;
+        }
+
+        b.btn->setEnabled(allowedInContext && b.act->isEnabled());
+        b.btn->setCheckable(b.act->isCheckable());
+        if (b.act->isCheckable())
+            b.btn->setChecked(b.act->isChecked());
+        if (b.iconId.isEmpty() && !b.act->icon().isNull())
+            b.btn->setIcon(b.act->icon());
+        QString tip = !b.fallbackTip.isEmpty() ? b.fallbackTip : b.act->toolTip();
+        if (!b.act->shortcut().isEmpty())
+            tip += QStringLiteral(" (%1)").arg(b.act->shortcut().toString(QKeySequence::NativeText));
+        b.btn->setToolTip(tip);
+    }
+}
+
+void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
+{
+    if (!d_app || !d_active)
+        return;
+
+    const WindowKind kind = classifyWindow(w);
+    const bool isTbl = (kind == WindowKind::Table);
+
+    Table *tbl = isTbl ? qobject_cast<Table *>(w) : nullptr;
+    const bool hasColTarget = (tbl && tbl->numCols() > 0);
+    for (QToolButton *b : { d_col_btn_x, d_col_btn_y, d_col_btn_z, d_col_btn_yerr,
+                            d_col_btn_xerr, d_col_btn_label, d_col_btn_none,
+                            d_col_btn_formula, d_col_btn_sort_asc, d_col_btn_sort_desc }) {
+        if (b)
+            b->setEnabled(hasColTarget);
+    }
+    if (d_col_btn_add)
+        d_col_btn_add->setEnabled(tbl != nullptr);
+
+    // Keep user toolbar visibility choices intact
+    for (QToolBar *tb : originToolBars()) {
+        if (tb && d_toolbar_user_visible.value(tb, true) && !tb->isVisible())
+            tb->show();
+    }
+
+    syncMirroredButtonsForWindow(w);
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::retranslateOriginToolbars()
+{
+    if (d_tb_standard)
+        d_tb_standard->setWindowTitle(tr("Standard"));
+    if (d_tb_column)
+        d_tb_column->setWindowTitle(tr("Column"));
+    if (d_tb_format)
+        d_tb_format->setWindowTitle(tr("Format"));
+    if (d_tb_tools)
+        d_tb_tools->setWindowTitle(tr("Tools"));
+    if (d_tb_2dgraphs)
+        d_tb_2dgraphs->setWindowTitle(tr("2D Graphs"));
+    if (d_tb_graph)
+        d_tb_graph->setWindowTitle(tr("Graph"));
+    if (d_std_switch_ui_btn) {
+        d_std_switch_ui_btn->setText(tr("UI"));
+        d_std_switch_ui_btn->setToolTip(tr("Switch to ToriGraph UI (Ribbon)"));
+    }
+    if (d_std_import_btn)
+        d_std_import_btn->setToolTip(tr("Import..."));
+    if (d_fmt_preset_isij_btn) {
+        d_fmt_preset_isij_btn->setText(tr("85mm"));
+        d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset"));
+    }
+    if (d_fmt_preset_slide_btn) {
+        d_fmt_preset_slide_btn->setText(tr("28pt"));
+        d_fmt_preset_slide_btn->setToolTip(tr("28pt Slide Preset"));
+    }
+    syncMirroredButtons();
+}
+
+void OriginStyleUiManager::applyColumnRoleToActiveTable(int roleCode)
+{
+    if (!d_app)
+        return;
+    Table *tbl = qobject_cast<Table *>(d_app->activeWindow());
+    if (!tbl || !tbl->d_future_table || tbl->numCols() <= 0)
+        return;
+
+    QList<int> colIndices;
+    const QStringList selNames = tbl->selectedColumns();
+    for (const QString &name : selNames) {
+        const int idx = tbl->colIndex(name);
+        if (idx >= 0 && !colIndices.contains(idx))
+            colIndices.append(idx);
+    }
+    if (colIndices.isEmpty()) {
+        const int firstSel = tbl->firstSelectedColumn(false);
+        if (firstSel >= 0 && firstSel < tbl->numCols())
+            colIndices.append(firstSel);
+        else {
+            d_app->showUxHint(tr("Select a column in worksheet %1 first.").arg(tbl->name()));
+            return;
+        }
+    }
+
+    tbl->d_future_table->beginMacro(
+            tr("%1: set column plot designation").arg(tbl->name()));
+    for (int ci : colIndices) {
+        if (ci < 0 || ci >= tbl->numCols())
+            continue;
+        Column *c = tbl->column(ci);
+        if (!c)
+            continue;
+        if (roleCode == -100) {
+            c->setProperty("_tg_label_role", true);
+            if (c->columnMode() != SciDAVis::ColumnMode::Text)
+                c->setColumnMode(SciDAVis::ColumnMode::Text);
+            c->setPlotDesignation(SciDAVis::noDesignation);
+        } else {
+            c->setProperty("_tg_label_role", false);
+            c->setPlotDesignation(static_cast<SciDAVis::PlotDesignation>(roleCode));
+        }
+    }
+    tbl->d_future_table->endMacro();
+    tbl->notifyChanges();
+}
+
+void OriginStyleUiManager::sortActiveTableColumns(bool ascending)
+{
+    if (!d_app)
+        return;
+    Table *tbl = qobject_cast<Table *>(d_app->activeWindow());
+    if (!tbl || !tbl->d_future_table || tbl->numCols() <= 0)
+        return;
+
+    QList<Column *> cols;
+    const QStringList selNames = tbl->selectedColumns();
+    for (const QString &name : selNames) {
+        const int idx = tbl->colIndex(name);
+        if (idx >= 0) {
+            if (Column *c = tbl->column(idx))
+                cols.append(c);
+        }
+    }
+    if (cols.isEmpty()) {
+        const int firstSel = tbl->firstSelectedColumn(false);
+        if (firstSel >= 0 && firstSel < tbl->numCols()) {
+            if (Column *c = tbl->column(firstSel))
+                cols.append(c);
+        }
+    }
+    if (cols.isEmpty())
+        return;
+
+    Column *leading = cols.first();
+    tbl->d_future_table->sortColumns(leading, cols, ascending);
+    tbl->notifyChanges();
+}
+
+void OriginStyleUiManager::syncFormatToolbarFromSelection()
+{
+    if (!d_built || !d_app || d_syncing_format)
+        return;
+    d_syncing_format = true;
+
+    const QSignalBlocker bFont(d_fmt_font_combo);
+    const QSignalBlocker bSize(d_fmt_size_combo);
+    const QSignalBlocker bWidth(d_fmt_line_width_combo);
+    const QSignalBlocker bLStyle(d_fmt_line_style_combo);
+    const QSignalBlocker bSymShape(d_fmt_sym_shape_combo);
+    const QSignalBlocker bSymSize(d_fmt_sym_size_combo);
+    const QSignalBlocker bBold(d_fmt_bold_btn);
+    const QSignalBlocker bItalic(d_fmt_italic_btn);
+    const QSignalBlocker bUnder(d_fmt_underline_btn);
+
+    MyWidget *w = d_app->activeWindow();
+    MultiLayer *ml = qobject_cast<MultiLayer *>(w);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    Table *tbl = qobject_cast<Table *>(w);
+
+    bool enableFont = false;
+    bool enableLine = false;
+    bool enableFill = false;
+    bool enableSymbol = false;
+
+    QFont currentFont;
+    bool hasFont = false;
+    QColor lineColor = d_last_line_color;
+    QColor fillColor = d_last_fill_color;
+    double lineWidth = -1.0;
+    int lineStyleInt = -1;
+    int symShapeInt = -1;
+    int symSizePx = -1;
+
+    if (tbl) {
+        enableFont = true;
+        enableLine = true;
+        enableFill = true;
+        currentFont = tableDisplayFont(tbl);
+        hasFont = true;
+        lineColor = tableDisplayTextColor(tbl);
+    } else if (g) {
+        const Graph::GraphSelection sel = g->currentSelection();
+        switch (sel.kind) {
+        case Graph::GraphSelection::PlotTitle:
+            enableFont = true;
+            enableLine = true;
+            if (g->plotWidget()) {
+                currentFont = g->plotWidget()->title().font();
+                lineColor = g->plotWidget()->title().color();
+                hasFont = true;
+            }
+            break;
+        case Graph::GraphSelection::AxisTitle: {
+            enableFont = true;
+            enableLine = true;
+            const int ax = (sel.primaryId >= 0 && sel.primaryId < 4) ? sel.primaryId
+                                                                     : QwtPlot::xBottom;
+            currentFont = g->axisTitleFont(ax);
+            lineColor = g->axisTitleColor(ax);
+            hasFont = true;
+            break;
+        }
+        case Graph::GraphSelection::Axis: {
+            enableFont = true;
+            enableLine = true;
+            const int ax = (sel.primaryId >= 0 && sel.primaryId < 4) ? sel.primaryId
+                                                                     : QwtPlot::xBottom;
+            currentFont = g->axisFont(ax);
+            lineColor = g->axisColor(ax);
+            lineWidth = g->plotWidget() ? g->plotWidget()->axesLinewidth() : 1;
+            hasFont = true;
+            break;
+        }
+        case Graph::GraphSelection::LegendBox:
+        case Graph::GraphSelection::TextAnnotation: {
+            enableFont = true;
+            enableLine = true;
+            enableFill = true;
+            Legend *leg = (sel.kind == Graph::GraphSelection::LegendBox)
+                    ? g->legend()
+                    : g->textMarker(sel.primaryId);
+            if (leg) {
+                currentFont = leg->font();
+                lineColor = leg->textColor();
+                fillColor = leg->backgroundColor();
+                hasFont = true;
+            }
+            break;
+        }
+        case Graph::GraphSelection::ArrowAnnotation:
+            enableLine = true;
+            if (ArrowMarker *arr = g->arrow(sel.primaryId)) {
+                lineColor = arr->color();
+                lineWidth = arr->widthF();
+                lineStyleInt = int(arr->style());
+            }
+            break;
+        case Graph::GraphSelection::ReferenceLine:
+            enableLine = true;
+            if (sel.primaryId >= 0 && sel.primaryId < g->referenceLines().size()) {
+                const Graph::ReferenceLineSpec spec = g->referenceLines().at(sel.primaryId);
+                lineColor = spec.color;
+                lineWidth = spec.width;
+                lineStyleInt = int(spec.style);
+            }
+            break;
+        default: {
+            // Curve / ErrorBars / Layer / Page / None
+            const int ci = resolvedTargetCurveIndex(g);
+            enableFont = true;
+            currentFont = g->axisTitleFont(QwtPlot::xBottom);
+            hasFont = true;
+            if (ci >= 0 && ci < g->curves()) {
+                enableLine = true;
+                enableFill = true;
+                enableSymbol = true;
+                if (QwtPlotCurve *cv = g->curve(ci)) {
+                    lineColor = cv->pen().color();
+                    lineWidth = cv->pen().widthF();
+                    lineStyleInt = int(cv->pen().style());
+                    const QwtSymbol &sym = cv->symbol();
+                    symShapeInt = int(sym.style());
+                    symSizePx = sym.size().width();
+                    if (sym.style() != QwtSymbol::NoSymbol)
+                        fillColor = sym.brush().color();
+                    else if (cv->brush().style() != Qt::NoBrush)
+                        fillColor = cv->brush().color();
+                }
+            }
+            break;
+        }
+        }
+    }
+
+    const bool hasAnyWindow = (ml != nullptr || tbl != nullptr);
+    if (d_fmt_font_combo)
+        d_fmt_font_combo->setEnabled(hasAnyWindow && enableFont);
+    if (d_fmt_size_combo)
+        d_fmt_size_combo->setEnabled(hasAnyWindow && enableFont);
+    for (QToolButton *b : { d_fmt_bold_btn, d_fmt_italic_btn, d_fmt_underline_btn }) {
+        if (b)
+            b->setEnabled(hasAnyWindow && enableFont);
+    }
+    for (QToolButton *b : { d_fmt_sub_btn, d_fmt_sup_btn, d_fmt_greek_btn }) {
+        if (b)
+            b->setEnabled(ml != nullptr);
+    }
+    if (d_fmt_line_color_btn)
+        d_fmt_line_color_btn->setEnabled(hasAnyWindow && enableLine);
+    if (d_fmt_fill_color_btn)
+        d_fmt_fill_color_btn->setEnabled(hasAnyWindow && enableFill);
+    if (d_fmt_line_width_combo)
+        d_fmt_line_width_combo->setEnabled(ml != nullptr && enableLine);
+    if (d_fmt_line_style_combo)
+        d_fmt_line_style_combo->setEnabled(ml != nullptr && enableLine);
+    if (d_fmt_sym_shape_combo)
+        d_fmt_sym_shape_combo->setEnabled(ml != nullptr && enableSymbol);
+    if (d_fmt_sym_size_combo)
+        d_fmt_sym_size_combo->setEnabled(ml != nullptr && enableSymbol);
+    if (d_fmt_preset_isij_btn)
+        d_fmt_preset_isij_btn->setEnabled(ml != nullptr);
+    if (d_fmt_preset_slide_btn)
+        d_fmt_preset_slide_btn->setEnabled(ml != nullptr);
+
+    if (hasFont) {
+        if (d_fmt_font_combo) {
+            int fIdx = d_fmt_font_combo->findText(currentFont.family(), Qt::MatchFixedString);
+            if (fIdx < 0) {
+                d_fmt_font_combo->addItem(currentFont.family());
+                fIdx = d_fmt_font_combo->count() - 1;
+            }
+            d_fmt_font_combo->setCurrentIndex(fIdx);
+        }
+        if (d_fmt_size_combo) {
+            const double pt = PlotStyleLimits::effectiveFontPointSizeF(currentFont, 12.0);
+            const QString ptTxt = (std::abs(pt - std::round(pt)) < 0.05)
+                    ? QString::number(qRound(pt))
+                    : QString::number(pt, 'g', 3);
+            const int sIdx = d_fmt_size_combo->findText(ptTxt);
+            if (sIdx >= 0)
+                d_fmt_size_combo->setCurrentIndex(sIdx);
+            else
+                d_fmt_size_combo->setEditText(ptTxt);
+        }
+        if (d_fmt_bold_btn)
+            d_fmt_bold_btn->setChecked(currentFont.bold());
+        if (d_fmt_italic_btn)
+            d_fmt_italic_btn->setChecked(currentFont.italic());
+        if (d_fmt_underline_btn)
+            d_fmt_underline_btn->setChecked(currentFont.underline());
+    }
+
+    if (lineColor.isValid()) {
+        d_last_line_color = lineColor;
+        updateColorSwatchButtonIcon(d_fmt_line_color_btn, QStringLiteral("fmt-line-color"),
+                                    lineColor);
+    }
+    if (fillColor.isValid()) {
+        d_last_fill_color = fillColor;
+        updateColorSwatchButtonIcon(d_fmt_fill_color_btn, QStringLiteral("fmt-fill-color"),
+                                    fillColor);
+    }
+
+    if (d_fmt_line_width_combo && lineWidth > 0.0) {
+        int bestIdx = -1;
+        double bestDiff = 1e9;
+        for (int i = 0; i < d_fmt_line_width_combo->count(); ++i) {
+            const double d = std::abs(d_fmt_line_width_combo->itemData(i).toDouble() - lineWidth);
+            if (d < bestDiff) {
+                bestDiff = d;
+                bestIdx = i;
+            }
+        }
+        if (bestIdx >= 0)
+            d_fmt_line_width_combo->setCurrentIndex(bestIdx);
+    }
+    if (d_fmt_line_style_combo && lineStyleInt >= 0) {
+        const int idx = d_fmt_line_style_combo->findData(lineStyleInt);
+        if (idx >= 0)
+            d_fmt_line_style_combo->setCurrentIndex(idx);
+    }
+    if (d_fmt_sym_shape_combo && symShapeInt >= 0) {
+        const int idx = d_fmt_sym_shape_combo->findData(symShapeInt);
+        if (idx >= 0)
+            d_fmt_sym_shape_combo->setCurrentIndex(idx);
+    }
+    if (d_fmt_sym_size_combo && symSizePx > 0) {
+        int bestIdx = -1;
+        int bestDiff = 999999;
+        for (int i = 0; i < d_fmt_sym_size_combo->count(); ++i) {
+            const int d = std::abs(d_fmt_sym_size_combo->itemData(i).toInt() - symSizePx);
+            if (d < bestDiff) {
+                bestDiff = d;
+                bestIdx = i;
+            }
+        }
+        if (bestIdx >= 0)
+            d_fmt_sym_size_combo->setCurrentIndex(bestIdx);
+    }
+
+    d_syncing_format = false;
+}
+
+namespace {
+
+template <typename Fn>
+void runGraphFormatEdit(ApplicationWindow *app, MultiLayer *ml, Graph *g, const QString &undoLabel,
+                        bool keepLayerFrame, Fn &&fn)
+{
+    if (!app || !ml || !g)
+        return;
+    const QString before = ml->captureUndoSnapshot();
+    LayerFrameKeeper keeper(keepLayerFrame ? g : nullptr);
+    const bool changed = fn();
+    if (!changed)
+        return;
+    if (keepLayerFrame)
+        keeper.restore();
+    g->replot();
+    g->notifyChanges();
+    ml->pushUndoSnapshot(undoLabel, before);
+    app->modifiedProject();
+    if (app->graphInspectorDock())
+        app->graphInspectorDock()->syncInspectorFromSelection(false);
+}
+
+void applyFontMutationToGraphSelection(Graph *g, const std::function<void(QFont &)> &mutator)
+{
+    if (!g)
+        return;
+    const Graph::GraphSelection sel = g->currentSelection();
+    switch (sel.kind) {
+    case Graph::GraphSelection::PlotTitle:
+        if (g->plotWidget()) {
+            QFont f = g->plotWidget()->title().font();
+            mutator(f);
+            g->setTitleFont(f);
+        }
+        break;
+    case Graph::GraphSelection::AxisTitle: {
+        const int ax = (sel.primaryId >= 0 && sel.primaryId < 4) ? sel.primaryId : QwtPlot::xBottom;
+        QFont f = g->axisTitleFont(ax);
+        mutator(f);
+        g->setAxisTitleFont(ax, f);
+        break;
+    }
+    case Graph::GraphSelection::Axis: {
+        const int ax = (sel.primaryId >= 0 && sel.primaryId < 4) ? sel.primaryId : QwtPlot::xBottom;
+        QFont f = g->axisFont(ax);
+        mutator(f);
+        g->setAxisFont(ax, f);
+        break;
+    }
+    case Graph::GraphSelection::LegendBox:
+        if (Legend *leg = g->legend()) {
+            QFont f = leg->font();
+            mutator(f);
+            leg->setFont(f);
+        }
+        break;
+    case Graph::GraphSelection::TextAnnotation:
+        if (Legend *txt = g->textMarker(sel.primaryId)) {
+            QFont f = txt->font();
+            mutator(f);
+            txt->setFont(f);
+        }
+        break;
+    default: {
+        for (int ax : { QwtPlot::xBottom, QwtPlot::yLeft, QwtPlot::xTop, QwtPlot::yRight }) {
+            QFont tf = g->axisTitleFont(ax);
+            mutator(tf);
+            g->setAxisTitleFont(ax, tf);
+            QFont af = g->axisFont(ax);
+            mutator(af);
+            g->setAxisFont(ax, af);
+        }
+        if (Legend *leg = g->legend()) {
+            QFont lf = leg->font();
+            mutator(lf);
+            leg->setFont(lf);
+        }
+        if (g->plotWidget()) {
+            QFont pf = g->plotWidget()->title().font();
+            mutator(pf);
+            g->setTitleFont(pf);
+        }
+        break;
+    }
+    }
+}
+
+} // namespace
+
+void OriginStyleUiManager::applyFormatFontFamily(const QString &family)
+{
+    if (!d_app || family.isEmpty())
+        return;
+    MyWidget *w = d_app->activeWindow();
+    if (Table *tbl = qobject_cast<Table *>(w)) {
+        QFont f = tableDisplayFont(tbl);
+        f.setFamily(family);
+        tbl->setTextFont(f);
+        tbl->notifyChanges();
+        return;
+    }
+    MultiLayer *ml = qobject_cast<MultiLayer *>(w);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+    runGraphFormatEdit(d_app, ml, g, tr("Change Font Family"), true, [&]() {
+        applyFontMutationToGraphSelection(g, [&](QFont &f) { f.setFamily(family); });
+        return true;
+    });
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::applyFormatFontSize(double pt)
+{
+    if (!d_app)
+        return;
+    const double clamped = qBound(PlotStyleLimits::kFontSizeMin, pt, PlotStyleLimits::kFontSizeMax);
+    MyWidget *w = d_app->activeWindow();
+    if (Table *tbl = qobject_cast<Table *>(w)) {
+        QFont f = tableDisplayFont(tbl);
+        f.setPointSizeF(clamped);
+        tbl->setTextFont(f);
+        tbl->notifyChanges();
+        return;
+    }
+    MultiLayer *ml = qobject_cast<MultiLayer *>(w);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+    runGraphFormatEdit(d_app, ml, g, tr("Change Font Size"), true, [&]() {
+        applyFontMutationToGraphSelection(g, [&](QFont &f) { f.setPointSizeF(clamped); });
+        return true;
+    });
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::applyFormatTextFlag(int flagKind)
+{
+    if (!d_app)
+        return;
+
+    const QString openTag = (flagKind == 0) ? QStringLiteral("<b>")
+                          : (flagKind == 1) ? QStringLiteral("<i>")
+                                            : QStringLiteral("<u>");
+    const QString closeTag = (flagKind == 0) ? QStringLiteral("</b>")
+                           : (flagKind == 1) ? QStringLiteral("</i>")
+                                             : QStringLiteral("</u>");
+
+    if (CanvasInlineTextEditor::activeEditor()) {
+        if (QLineEdit *le = qobject_cast<QLineEdit *>(QApplication::focusWidget())) {
+            CanvasInlineTextEditor::toggleTagInField(le, openTag, closeTag);
+            return;
+        }
+        if (QPlainTextEdit *te = qobject_cast<QPlainTextEdit *>(QApplication::focusWidget())) {
+            CanvasInlineTextEditor::toggleTagInField(te, openTag, closeTag);
+            return;
+        }
+    }
+
+    MyWidget *w = d_app->activeWindow();
+    if (Table *tbl = qobject_cast<Table *>(w)) {
+        QFont f = tableDisplayFont(tbl);
+        if (flagKind == 0)
+            f.setBold(!f.bold());
+        else if (flagKind == 1)
+            f.setItalic(!f.italic());
+        else
+            f.setUnderline(!f.underline());
+        tbl->setTextFont(f);
+        tbl->notifyChanges();
+        syncFormatToolbarFromSelection();
+        return;
+    }
+
+    MultiLayer *ml = qobject_cast<MultiLayer *>(w);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+    const QString undoLabel = (flagKind == 0) ? tr("Toggle Bold")
+                            : (flagKind == 1) ? tr("Toggle Italic")
+                                              : tr("Toggle Underline");
+    runGraphFormatEdit(d_app, ml, g, undoLabel, true, [&]() {
+        const bool targetOn = (flagKind == 0 && d_fmt_bold_btn)       ? d_fmt_bold_btn->isChecked()
+                            : (flagKind == 1 && d_fmt_italic_btn)     ? d_fmt_italic_btn->isChecked()
+                            : (flagKind == 2 && d_fmt_underline_btn)  ? d_fmt_underline_btn->isChecked()
+                                                                      : true;
+        applyFontMutationToGraphSelection(g, [&](QFont &f) {
+            if (flagKind == 0)
+                f.setBold(targetOn);
+            else if (flagKind == 1)
+                f.setItalic(targetOn);
+            else
+                f.setUnderline(targetOn);
+        });
+        return true;
+    });
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::applyFormatSubSup(bool isSup)
+{
+    if (!d_app)
+        return;
+    const QString openTag = isSup ? QStringLiteral("<sup>") : QStringLiteral("<sub>");
+    const QString closeTag = isSup ? QStringLiteral("</sup>") : QStringLiteral("</sub>");
+
+    if (QLineEdit *le = qobject_cast<QLineEdit *>(QApplication::focusWidget())) {
+        CanvasInlineTextEditor::toggleTagInField(le, openTag, closeTag);
+        return;
+    }
+    if (QPlainTextEdit *te = qobject_cast<QPlainTextEdit *>(QApplication::focusWidget())) {
+        CanvasInlineTextEditor::toggleTagInField(te, openTag, closeTag);
+        return;
+    }
+
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+
+    const Graph::GraphSelection sel = g->currentSelection();
+    runGraphFormatEdit(
+            d_app, ml, g, isSup ? tr("Toggle Superscript") : tr("Toggle Subscript"), true, [&]() {
+                if (sel.kind == Graph::GraphSelection::PlotTitle && g->plotWidget()) {
+                    const QString t = g->plotWidget()->title().text();
+                    g->setTitle(GraphMiniToolbar::toggleMarkupPerLine(t, openTag, closeTag));
+                    return true;
+                }
+                if (sel.kind == Graph::GraphSelection::AxisTitle) {
+                    const int ax = (sel.primaryId >= 0 && sel.primaryId < 4) ? sel.primaryId
+                                                                             : QwtPlot::xBottom;
+                    const QString t = g->axisTitle(ax);
+                    g->setAxisTitle(ax, GraphMiniToolbar::toggleMarkupPerLine(t, openTag, closeTag));
+                    return true;
+                }
+                if (sel.kind == Graph::GraphSelection::LegendBox && g->legend()) {
+                    const QString t = g->legend()->text();
+                    g->legend()->setText(
+                            GraphMiniToolbar::toggleMarkupPerLine(t, openTag, closeTag));
+                    return true;
+                }
+                if (sel.kind == Graph::GraphSelection::TextAnnotation) {
+                    if (Legend *txt = g->textMarker(sel.primaryId)) {
+                        txt->setText(GraphMiniToolbar::toggleMarkupPerLine(txt->text(), openTag,
+                                                                           closeTag));
+                        return true;
+                    }
+                }
+                return false;
+            });
+}
+
+void OriginStyleUiManager::insertFormatGreekSymbol(const QString &sym)
+{
+    if (!d_app || sym.isEmpty())
+        return;
+    if (QLineEdit *le = qobject_cast<QLineEdit *>(QApplication::focusWidget())) {
+        le->insert(sym);
+        return;
+    }
+    if (QPlainTextEdit *te = qobject_cast<QPlainTextEdit *>(QApplication::focusWidget())) {
+        te->insertPlainText(sym);
+        return;
+    }
+
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+
+    const Graph::GraphSelection sel = g->currentSelection();
+    runGraphFormatEdit(d_app, ml, g, tr("Insert Symbol"), true, [&]() {
+        if (sel.kind == Graph::GraphSelection::PlotTitle && g->plotWidget()) {
+            g->setTitle(g->plotWidget()->title().text() + sym);
+            return true;
+        }
+        if (sel.kind == Graph::GraphSelection::AxisTitle) {
+            const int ax =
+                    (sel.primaryId >= 0 && sel.primaryId < 4) ? sel.primaryId : QwtPlot::xBottom;
+            g->setAxisTitle(ax, g->axisTitle(ax) + sym);
+            return true;
+        }
+        if (sel.kind == Graph::GraphSelection::LegendBox && g->legend()) {
+            g->legend()->setText(g->legend()->text() + sym);
+            return true;
+        }
+        if (sel.kind == Graph::GraphSelection::TextAnnotation) {
+            if (Legend *txt = g->textMarker(sel.primaryId)) {
+                txt->setText(txt->text() + sym);
+                return true;
+            }
+        }
+        return false;
+    });
+}
+
+void OriginStyleUiManager::applyFormatLineColor(const QColor &color)
+{
+    if (!d_app || !color.isValid())
+        return;
+    d_last_line_color = color;
+    ColorHistory::add(color);
+    updateColorSwatchButtonIcon(d_fmt_line_color_btn, QStringLiteral("fmt-line-color"), color);
+    populateColorMenu(d_fmt_line_color_menu, false);
+
+    MyWidget *w = d_app->activeWindow();
+    if (Table *tbl = qobject_cast<Table *>(w)) {
+        tbl->setTextColor(color);
+        tbl->notifyChanges();
+        return;
+    }
+
+    MultiLayer *ml = qobject_cast<MultiLayer *>(w);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+
+    const Graph::GraphSelection sel = g->currentSelection();
+    runGraphFormatEdit(d_app, ml, g, tr("Change Color"), false, [&]() {
+        switch (sel.kind) {
+        case Graph::GraphSelection::PlotTitle:
+            g->setTitleColor(color);
+            return true;
+        case Graph::GraphSelection::AxisTitle: {
+            const int ax =
+                    (sel.primaryId >= 0 && sel.primaryId < 4) ? sel.primaryId : QwtPlot::xBottom;
+            setAxisTitleColorById(g, ax, color);
+            return true;
+        }
+        case Graph::GraphSelection::Axis: {
+            const int ax =
+                    (sel.primaryId >= 0 && sel.primaryId < 4) ? sel.primaryId : QwtPlot::xBottom;
+            setAxisLineAndTickColorById(g, ax, color);
+            return true;
+        }
+        case Graph::GraphSelection::LegendBox:
+            if (Legend *leg = g->legend()) {
+                leg->setTextColor(color);
+                return true;
+            }
+            return false;
+        case Graph::GraphSelection::TextAnnotation:
+            if (Legend *txt = g->textMarker(sel.primaryId)) {
+                txt->setTextColor(color);
+                return true;
+            }
+            return false;
+        case Graph::GraphSelection::ArrowAnnotation:
+            if (ArrowMarker *arr = g->arrow(sel.primaryId)) {
+                arr->setColor(color);
+                return true;
+            }
+            return false;
+        case Graph::GraphSelection::ReferenceLine:
+            if (sel.primaryId >= 0 && sel.primaryId < g->referenceLines().size()) {
+                Graph::ReferenceLineSpec spec = g->referenceLines().at(sel.primaryId);
+                spec.color = color;
+                g->updateReferenceLine(sel.primaryId, spec);
+                return true;
+            }
+            return false;
+        case Graph::GraphSelection::ErrorBars:
+            if (auto *err = dynamic_cast<QwtErrorPlotCurve *>(g->curve(sel.primaryId))) {
+                err->setColor(color);
+                return true;
+            }
+            return false;
+        default: {
+            const int ci = resolvedTargetCurveIndex(g);
+            if (ci >= 0 && ci < g->curves()) {
+                if (QwtPlotCurve *cv = g->curve(ci)) {
+                    CurveStyleOps::applySeriesColor(cv, color, true);
+                    return true;
+                }
+            }
+            return false;
+        }
+        }
+    });
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::applyFormatFillColor(const QColor &color, bool noBrush, bool hollowWhite)
+{
+    if (!d_app)
+        return;
+    const QColor storedColor = hollowWhite ? QColor(Qt::white) : color;
+    if (storedColor.isValid()) {
+        d_last_fill_color = storedColor;
+        if (!noBrush && !hollowWhite)
+            ColorHistory::add(storedColor);
+    }
+    updateColorSwatchButtonIcon(d_fmt_fill_color_btn, QStringLiteral("fmt-fill-color"),
+                                noBrush ? QColor(Qt::transparent) : d_last_fill_color);
+    populateColorMenu(d_fmt_fill_color_menu, true);
+
+    MyWidget *w = d_app->activeWindow();
+    if (Table *tbl = qobject_cast<Table *>(w)) {
+        tbl->setBackgroundColor((noBrush || hollowWhite || !color.isValid()) ? QColor(Qt::white)
+                                                                             : color);
+        tbl->notifyChanges();
+        return;
+    }
+
+    MultiLayer *ml = qobject_cast<MultiLayer *>(w);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+
+    const Graph::GraphSelection sel = g->currentSelection();
+    runGraphFormatEdit(d_app, ml, g, tr("Change Fill Color"), false, [&]() {
+        if (sel.kind == Graph::GraphSelection::LegendBox && g->legend()) {
+            g->legend()->setBackgroundColor(noBrush ? QColor(Qt::transparent) : d_last_fill_color);
+            return true;
+        }
+        if (sel.kind == Graph::GraphSelection::TextAnnotation) {
+            if (Legend *txt = g->textMarker(sel.primaryId)) {
+                txt->setBackgroundColor(noBrush ? QColor(Qt::transparent) : d_last_fill_color);
+                return true;
+            }
+            return false;
+        }
+        const int ci = resolvedTargetCurveIndex(g);
+        if (ci < 0 || ci >= g->curves())
+            return false;
+        QwtPlotCurve *cv = g->curve(ci);
+        if (!cv)
+            return false;
+
+        if (hollowWhite) {
+            g->setCurveSymbolHollow(ci, true);
+            return true;
+        }
+        if (cv->symbol().style() != QwtSymbol::NoSymbol) {
+            g->setCurveSymbolHollow(ci, false);
+            QwtSymbol sym = cv->symbol();
+            sym.setBrush(noBrush ? QBrush(Qt::NoBrush) : QBrush(d_last_fill_color));
+            g->setCurveSymbol(ci, sym);
+        }
+        if (g->curveType(ci) == Graph::Area) {
+            cv->setBrush(noBrush ? QBrush(Qt::NoBrush) : QBrush(d_last_fill_color));
+        }
+        return true;
+    });
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::applyFormatLineWidth(double widthPt)
+{
+    if (!d_app || widthPt <= 0.0)
+        return;
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+
+    const Graph::GraphSelection sel = g->currentSelection();
+    runGraphFormatEdit(d_app, ml, g, tr("Change Line Width"), false, [&]() {
+        if (sel.kind == Graph::GraphSelection::Axis) {
+            g->setAxesLinewidth(qMax(1, qRound(widthPt)));
+            return true;
+        }
+        if (sel.kind == Graph::GraphSelection::ArrowAnnotation) {
+            if (ArrowMarker *arr = g->arrow(sel.primaryId)) {
+                arr->setWidthF(widthPt);
+                return true;
+            }
+            return false;
+        }
+        if (sel.kind == Graph::GraphSelection::ReferenceLine) {
+            if (sel.primaryId >= 0 && sel.primaryId < g->referenceLines().size()) {
+                Graph::ReferenceLineSpec spec = g->referenceLines().at(sel.primaryId);
+                spec.width = widthPt;
+                g->updateReferenceLine(sel.primaryId, spec);
+                return true;
+            }
+            return false;
+        }
+        if (sel.kind == Graph::GraphSelection::ErrorBars) {
+            if (auto *err = dynamic_cast<QwtErrorPlotCurve *>(g->curve(sel.primaryId))) {
+                err->setWidth(qMax(1, qRound(widthPt)));
+                return true;
+            }
+            return false;
+        }
+        const int ci = resolvedTargetCurveIndex(g);
+        if (ci >= 0 && ci < g->curves()) {
+            if (QwtPlotCurve *cv = g->curve(ci)) {
+                CurveStyleOps::ensureCurveVisible(g, ci, true, true);
+                QPen p = cv->pen();
+                p.setWidthF(widthPt);
+                cv->setPen(p);
+                return true;
+            }
+        }
+        return false;
+    });
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::applyFormatLineStyle(int penStyleInt)
+{
+    if (!d_app)
+        return;
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+
+    const Qt::PenStyle nextStyle = static_cast<Qt::PenStyle>(penStyleInt);
+    const Graph::GraphSelection sel = g->currentSelection();
+    runGraphFormatEdit(d_app, ml, g, tr("Change Line Style"), false, [&]() {
+        if (sel.kind == Graph::GraphSelection::ArrowAnnotation) {
+            if (ArrowMarker *arr = g->arrow(sel.primaryId)) {
+                arr->setStyle(nextStyle);
+                return true;
+            }
+            return false;
+        }
+        if (sel.kind == Graph::GraphSelection::ReferenceLine) {
+            if (sel.primaryId >= 0 && sel.primaryId < g->referenceLines().size()) {
+                Graph::ReferenceLineSpec spec = g->referenceLines().at(sel.primaryId);
+                spec.style = nextStyle;
+                g->updateReferenceLine(sel.primaryId, spec);
+                return true;
+            }
+            return false;
+        }
+        const int ci = resolvedTargetCurveIndex(g);
+        if (ci < 0 || ci >= g->curves())
+            return false;
+        QwtPlotCurve *cv = g->curve(ci);
+        if (!cv)
+            return false;
+
+        if (nextStyle == Qt::NoPen) {
+            if (cv->symbol().style() == QwtSymbol::NoSymbol) {
+                QwtSymbol sym = cv->symbol();
+                sym.setStyle(QwtSymbol::Ellipse);
+                sym.setSize(QSize(7, 7));
+                sym.setPen(QPen(cv->pen().color(), 1.2));
+                sym.setBrush(QBrush(cv->pen().color()));
+                g->setCurveSymbol(ci, sym);
+            }
+            CurveStyleOps::convertCurveTypeKeepingStyle(g, ci, Graph::Scatter, false);
+            QPen p = cv->pen();
+            p.setStyle(Qt::NoPen);
+            cv->setPen(p);
+            return true;
+        }
+
+        CurveStyleOps::ensureCurveVisible(g, ci, true, true);
+        QPen p = cv->pen();
+        p.setStyle(nextStyle);
+        if (p.widthF() <= 0.0)
+            p.setWidthF(1.5);
+        cv->setPen(p);
+        return true;
+    });
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::applyFormatSymbolShape(int symStyleInt)
+{
+    if (!d_app)
+        return;
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+
+    const QwtSymbol::Style nextSym = static_cast<QwtSymbol::Style>(symStyleInt);
+    runGraphFormatEdit(d_app, ml, g, tr("Change Symbol Shape"), false, [&]() {
+        const int ci = resolvedTargetCurveIndex(g);
+        if (ci < 0 || ci >= g->curves())
+            return false;
+        QwtPlotCurve *cv = g->curve(ci);
+        if (!cv)
+            return false;
+
+        if (nextSym == QwtSymbol::NoSymbol) {
+            CurveStyleOps::ensureCurveVisible(g, ci, true, true);
+            QwtSymbol sym = cv->symbol();
+            sym.setStyle(QwtSymbol::NoSymbol);
+            g->setCurveSymbol(ci, sym);
+            if (g->curveType(ci) == Graph::LineSymbols || g->curveType(ci) == Graph::Scatter)
+                CurveStyleOps::convertCurveTypeKeepingStyle(g, ci, Graph::Line, false);
+            return true;
+        }
+
+        if (g->curveType(ci) == Graph::Line)
+            CurveStyleOps::convertCurveTypeKeepingStyle(g, ci, Graph::LineSymbols, false);
+
+        QwtSymbol sym = cv->symbol();
+        const QColor sc = cv->pen().color().isValid() ? cv->pen().color() : QColor(Qt::black);
+        const bool wasHollow = Graph::isSymbolWhiteHollow(sym);
+        sym.setStyle(nextSym);
+        if (sym.size().width() <= 0)
+            sym.setSize(QSize(7, 7));
+        if (sym.pen().style() == Qt::NoPen)
+            sym.setPen(QPen(sc, 1.2));
+        if (!wasHollow && sym.brush().style() == Qt::NoBrush)
+            sym.setBrush(QBrush(sc));
+        g->setCurveSymbol(ci, sym);
+        return true;
+    });
+    syncFormatToolbarFromSelection();
+}
+
+void OriginStyleUiManager::applyFormatSymbolSize(int symSizePx)
+{
+    if (!d_app || symSizePx <= 0)
+        return;
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!ml || !g)
+        return;
+
+    runGraphFormatEdit(d_app, ml, g, tr("Change Symbol Size"), false, [&]() {
+        const int ci = resolvedTargetCurveIndex(g);
+        if (ci < 0 || ci >= g->curves())
+            return false;
+        QwtPlotCurve *cv = g->curve(ci);
+        if (!cv)
+            return false;
+
+        QwtSymbol sym = cv->symbol();
+        if (sym.style() == QwtSymbol::NoSymbol) {
+            if (g->curveType(ci) == Graph::Line)
+                CurveStyleOps::convertCurveTypeKeepingStyle(g, ci, Graph::LineSymbols, false);
+            sym = cv->symbol();
+            if (sym.style() == QwtSymbol::NoSymbol)
+                sym.setStyle(QwtSymbol::Ellipse);
+        }
+        sym.setSize(QSize(symSizePx, symSizePx));
+        g->setCurveSymbol(ci, sym);
+        return true;
+    });
+    syncFormatToolbarFromSelection();
+}

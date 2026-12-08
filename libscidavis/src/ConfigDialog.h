@@ -152,6 +152,8 @@ private:
             *boxUseGroupSeparator, *boxUseForeignSeparator, *boxConvertToTextColumn;
     QComboBox *boxMajTicks, *boxMinTicks, *boxCurveStyle, *boxSeparator, *boxLanguage,
             *boxDecimalSeparator;
+    QLabel *lblUiStyle = nullptr;
+    QComboBox *boxUiStyle = nullptr;
     QLabel *lblDefaultNumericFormat, *lblForeignSeparator, *lblConvertToTextColumn;
     QComboBox *boxDefaultNumericFormat;
     QLabel *boxSeparatorPreview;

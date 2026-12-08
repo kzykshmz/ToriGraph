@@ -2960,6 +2960,16 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() { setClassicToolbarsVisible(!d_classic_toolbars_visible); }, true);
         d_btn_classic_toolbars->setObjectName(QStringLiteral("RibbonClassicToolbarsButton"));
 
+        QToolButton *btnOriginUi = addRibbonButton(
+                gSettings, QStringLiteral("origin-ui-style"),
+                [this]() { return tr("OriginPro Style"); },
+                [this]() { return tr("Switch to OriginPro-Compatible Menu and 4-Edge Toolbar UI"); },
+                [this]() {
+                    if (d_app)
+                        d_app->setUiStyle(ApplicationWindow::UiStyle::OriginPro, true);
+                });
+        btnOriginUi->setObjectName(QStringLiteral("RibbonOriginStyleUiBtn"));
+
         row->addStretch(1);
         addTabPage([this]() { return tr("Tools"); }, page);
     }

@@ -44,6 +44,7 @@
 #include "core/datatypes/Double2DateTimeFilter.h"
 
 #include <QKeyEvent>
+#include <QChildEvent>
 #include <QAbstractButton>
 #include <QtDebug>
 #include <QHeaderView>
@@ -72,6 +73,8 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QVBoxLayout>
+#include <QScopedValueRollback>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QTextCursor>
 #include <QMdiArea>
@@ -635,7 +638,12 @@ void TableView::init()
     d_main_layout->setContentsMargins(0, 0, 0, 0);
     rootVBox->addLayout(d_main_layout, 1);
 
+    initOriginWorksheetTabBar(d_main_widget);
+    if (d_origin_tab_bar)
+        rootVBox->addWidget(d_origin_tab_bar);
+
     d_view_widget = new TableViewWidget(this);
+    d_view_widget->setObjectName(QStringLiteral("ToriTableViewWidget"));
     d_corner_btn = d_view_widget->findChild<QAbstractButton *>(QString(),
                                                                Qt::FindDirectChildrenOnly);
     if (d_corner_btn)
@@ -951,6 +959,127 @@ void TableView::init()
     if (d_table && d_table->columnCount() > 0)
         setColumnForControlTabs(0);
     syncQuickBarState();
+    if (qApp && qApp->property("_tg_origin_pro_ui_style").toBool())
+        setOriginProStyle(true);
+}
+
+void TableView::setOriginProStyle(bool enabled)
+{
+    d_origin_pro_style = enabled;
+    if (d_quick_bar)
+        d_quick_bar->setVisible(!enabled);
+    if (d_origin_tab_bar) {
+        d_origin_tab_bar->setVisible(enabled);
+        syncOriginWorksheetTabBar();
+    }
+    if (d_model)
+        d_model->setProperty("_tg_origin_pro_style", enabled);
+    if (d_horizontal_header) {
+        d_horizontal_header->setDefaultSectionSize(
+                enabled ? qMax(135, future::Table::defaultColumnWidth())
+                        : future::Table::defaultColumnWidth());
+        d_horizontal_header->setOriginProStyle(enabled);
+    }
+    if (d_view_widget) {
+        if (enabled) {
+            d_view_widget->setStyleSheet(QStringLiteral(
+                    "QTableView#ToriTableViewWidget {"
+                    "  background-color: #A0A0A0;"
+                    "  alternate-background-color: #FFFFFF;"
+                    "  gridline-color: #CBD2DC;"
+                    "  border: 1px solid #BFC6D1;"
+                    "  selection-background-color: #D6E6F9;"
+                    "  selection-color: #0F172A;"
+                    "}"
+                    "QTableView#ToriTableViewWidget::item:selected {"
+                    "  background-color: #D6E6F9;"
+                    "  color: #0F172A;"
+                    "}"
+                    "QTableView#ToriTableViewWidget QHeaderView:horizontal {"
+                    "  background-color: #A0A0A0;"
+                    "}"
+                    "QTableView#ToriTableViewWidget QHeaderView:vertical {"
+                    "  background-color: #A0A0A0;"
+                    "}"));
+        } else {
+            d_view_widget->setStyleSheet(QString());
+        }
+    }
+    if (d_table && d_horizontal_header) {
+        QScopedValueRollback<bool> progGuard(d_programmatic_col_resize, true);
+        const int cols = d_table->columnCount();
+        if (enabled) {
+            for (int i = 0; i < cols; ++i) {
+                const Column *colPtr = d_table->column(i);
+                if (!colPtr || d_origin_manual_resized_cols.contains(colPtr))
+                    continue;
+                const int curW = d_horizontal_header->sectionSize(i);
+                if (!d_saved_pre_origin_col_widths.contains(colPtr))
+                    d_saved_pre_origin_col_widths.insert(colPtr, curW);
+                if (curW < 135) {
+                    d_table->setColumnWidth(i, 135);
+                    d_horizontal_header->resizeSection(i, 135);
+                }
+                autoExpandColumnWidthForHeader(i, false);
+            }
+        } else {
+            for (int i = 0; i < cols; ++i) {
+                const Column *colPtr = d_table->column(i);
+                if (!colPtr || d_origin_manual_resized_cols.contains(colPtr))
+                    continue;
+                auto it = d_saved_pre_origin_col_widths.constFind(colPtr);
+                if (it != d_saved_pre_origin_col_widths.constEnd()) {
+                    const int restoredW = it.value();
+                    d_table->setColumnWidth(i, restoredW);
+                    d_horizontal_header->resizeSection(i, restoredW);
+                }
+            }
+            d_saved_pre_origin_col_widths.clear();
+        }
+    }
+    updateCornerLabelsMinWidth();
+    if (d_corner_btn)
+        d_corner_btn->update();
+    if (d_view_widget && d_view_widget->viewport()) {
+        QWidget *vp = d_view_widget->viewport();
+        static const char *const kHintNames[] = {
+            "ToriEmptyTableHintLabel",
+            "ToriEmptyTableActions",
+            "ToriPlotThisDataBar",
+        };
+        for (const char *objName : kHintNames) {
+            for (QWidget *w : vp->findChildren<QWidget *>(QString::fromLatin1(objName),
+                                                           Qt::FindDirectChildrenOnly)) {
+                if (!w)
+                    continue;
+                if (enabled) {
+                    w->installEventFilter(this);
+                    if (w->isVisible()) {
+                        w->setProperty("_tg_hidden_by_origin_style", true);
+                        w->hide();
+                    }
+                } else if (w->property("_tg_hidden_by_origin_style").toBool()) {
+                    w->setProperty("_tg_hidden_by_origin_style", false);
+                    w->show();
+                }
+            }
+        }
+        vp->update();
+    }
+    for (QFrame *bar : findChildren<QFrame *>(QStringLiteral("ToriPlotThisDataBar"))) {
+        if (!bar)
+            continue;
+        if (enabled) {
+            bar->installEventFilter(this);
+            if (bar->isVisible()) {
+                bar->setProperty("_tg_hidden_by_origin_style", true);
+                bar->hide();
+            }
+        } else if (bar->property("_tg_hidden_by_origin_style").toBool()) {
+            bar->setProperty("_tg_hidden_by_origin_style", false);
+            bar->show();
+        }
+    }
 }
 
 void TableView::rereadSectionSizes()
@@ -960,11 +1089,18 @@ void TableView::rereadSectionSizes()
 
     if (d_table) {
         const int defaultW = future::Table::defaultColumnWidth();
+        const int minW = d_origin_pro_style ? qMax(135, defaultW) : defaultW;
         int cols = d_table->columnCount();
         for (int i = 0; i < cols; i++) {
-            const int storedW = d_table->columnWidth(i);
+            int storedW = d_table->columnWidth(i);
+            const Column *colPtr = d_table->column(i);
+            if (d_origin_pro_style && storedW < minW
+                && (!colPtr || !d_origin_manual_resized_cols.contains(colPtr))) {
+                storedW = minW;
+                d_table->setColumnWidth(i, storedW);
+            }
             d_horizontal_header->resizeSection(i, storedW);
-            if (storedW <= defaultW)
+            if (storedW <= minW)
                 autoExpandColumnWidthForHeader(i, false);
         }
     }
@@ -980,6 +1116,8 @@ void TableView::autoExpandColumnWidthForHeader(int col, bool fitDataCellsToo)
 
     const Column *colPtr = d_table->column(col);
     if (!colPtr)
+        return;
+    if (!fitDataCellsToo && d_origin_pro_style && d_origin_manual_resized_cols.contains(colPtr))
         return;
 
     const QFont baseFont = d_horizontal_header->font();
@@ -999,14 +1137,41 @@ void TableView::autoExpandColumnWidthForHeader(int col, bool fitDataCellsToo)
     if (!u.isEmpty())
         neededW = qMax(neededW, fm.horizontalAdvance(QStringLiteral("[") + u + QStringLiteral("]")) + 18);
 
+    if (d_origin_pro_style) {
+        QString cmt = colPtr->comment().trimmed();
+        cmt.replace(QLatin1String("\r\n"), QLatin1String(" "));
+        cmt.replace(QLatin1Char('\r'), QLatin1Char(' '));
+        cmt.replace(QLatin1Char('\n'), QLatin1Char(' '));
+        if (!cmt.isEmpty() && cmt != ln)
+            neededW = qMax(neededW, fm.horizontalAdvance(cmt) + 18);
+
+        QString fx;
+        const QList<Interval<int>> fIntervals = colPtr->formulaIntervals();
+        for (const Interval<int> &iv : fIntervals) {
+            const QString f = colPtr->formula(iv.start()).trimmed();
+            if (!f.isEmpty()) {
+                fx = f;
+                break;
+            }
+        }
+        if (fx.isEmpty())
+            fx = colPtr->formula(0).trimmed();
+        if (!fx.isEmpty())
+            neededW = qMax(neededW, fm.horizontalAdvance(fx) + 38);
+    }
+
     if (fitDataCellsToo && d_view_widget)
         neededW = qMax(neededW, d_view_widget->sizeHintForColumn(col) + 14);
 
-    const int maxAutoW = fitDataCellsToo ? 320 : 220;
+    const int minW = d_origin_pro_style ? qMax(135, future::Table::defaultColumnWidth())
+                                        : future::Table::defaultColumnWidth();
+    const int maxAutoW = fitDataCellsToo ? 320 : (d_origin_pro_style ? 260 : 220);
     const int currentW = d_horizontal_header->sectionSize(col);
-    const int nextW = fitDataCellsToo ? qBound(future::Table::defaultColumnWidth(), neededW, maxAutoW)
-                                      : qMax(currentW, qMin(maxAutoW, neededW));
+    const int nextW = fitDataCellsToo ? qBound(minW, neededW, maxAutoW)
+                                      : qMax(d_origin_pro_style ? qMax(minW, currentW) : currentW,
+                                             qMin(maxAutoW, neededW));
     if (nextW != currentW) {
+        QScopedValueRollback<bool> progGuard(d_programmatic_col_resize, true);
         QSignalBlocker blockHdr(d_horizontal_header);
         d_table->setColumnWidth(col, nextW);
         d_horizontal_header->resizeSection(col, nextW);
@@ -1027,15 +1192,25 @@ void TableView::handleHorizontalSectionResized(int logicalIndex, int, int newSiz
 {
     static bool inside = false;
     if (d_table) {
+        if (!d_programmatic_col_resize && d_origin_pro_style) {
+            if (const Column *colPtr = d_table->column(logicalIndex))
+                d_origin_manual_resized_cols.insert(colPtr);
+        }
         d_table->setColumnWidth(logicalIndex, newSize);
         if (inside)
             return;
         inside = true;
 
         int cols = d_table->columnCount();
-        for (int i = 0; i < cols; i++)
-            if (isColumnSelected(i, true))
+        for (int i = 0; i < cols; i++) {
+            if (isColumnSelected(i, true)) {
+                if (!d_programmatic_col_resize && d_origin_pro_style) {
+                    if (const Column *selCol = d_table->column(i))
+                        d_origin_manual_resized_cols.insert(selCol);
+                }
                 d_horizontal_header->resizeSection(i, newSize);
+            }
+        }
     }
 
     inside = false;
@@ -1152,6 +1327,19 @@ void TableView::retranslateStrings()
     updateCornerLabelsMinWidth();
     if (d_corner_btn)
         d_corner_btn->update();
+    if (d_origin_sheet_prev_btn) {
+        d_origin_sheet_prev_btn->setToolTip(tr("Previous Column"));
+        d_origin_sheet_prev_btn->setAccessibleName(tr("Previous Column"));
+    }
+    if (d_origin_sheet_next_btn) {
+        d_origin_sheet_next_btn->setToolTip(tr("Next Column"));
+        d_origin_sheet_next_btn->setAccessibleName(tr("Next Column"));
+    }
+    if (d_origin_sheet_add_btn) {
+        d_origin_sheet_add_btn->setToolTip(tr("Append a new Y column to this worksheet"));
+        d_origin_sheet_add_btn->setAccessibleName(tr("Add Column"));
+    }
+    syncOriginWorksheetTabBar();
     if (d_quick_bar) {
         if (QToolButton *btnAddCol = d_quick_bar->findChild<QToolButton *>(
                     QStringLiteral("WorksheetQuickAddColumnBtn"))) {
@@ -1330,6 +1518,19 @@ void TableView::showComments(bool on)
     updateCornerLabelsMinWidth();
     if (d_corner_btn)
         d_corner_btn->update();
+    if (d_origin_sheet_prev_btn) {
+        d_origin_sheet_prev_btn->setToolTip(tr("Previous Column"));
+        d_origin_sheet_prev_btn->setAccessibleName(tr("Previous Column"));
+    }
+    if (d_origin_sheet_next_btn) {
+        d_origin_sheet_next_btn->setToolTip(tr("Next Column"));
+        d_origin_sheet_next_btn->setAccessibleName(tr("Next Column"));
+    }
+    if (d_origin_sheet_add_btn) {
+        d_origin_sheet_add_btn->setToolTip(tr("Append a new Y column to this worksheet"));
+        d_origin_sheet_add_btn->setAccessibleName(tr("Add Column"));
+    }
+    syncOriginWorksheetTabBar();
     update();
 }
 
@@ -1426,6 +1627,10 @@ void TableView::setColumnForControlTabs(int col)
 void TableView::handleAspectDescriptionChanged(const AbstractAspect *aspect)
 {
     if (d_table) {
+        if (aspect == static_cast<const AbstractAspect *>(d_table)) {
+            syncOriginWorksheetTabBar();
+            return;
+        }
         const Column *col = qobject_cast<const Column *>(aspect);
         if (!col || col->parentAspect() != static_cast<AbstractAspect *>(d_table))
             return;
@@ -1483,6 +1688,12 @@ void TableView::handleAspectAboutToBeRemoved(const AbstractAspect *parent, int i
 {
     if (parent != d_table)
         return;
+    if (d_table) {
+        if (const Column *col = d_table->column(index)) {
+            d_saved_pre_origin_col_widths.remove(col);
+            d_origin_manual_resized_cols.remove(col);
+        }
+    }
     ui.add_reference_combobox->removeItem(index);
 }
 
@@ -1502,20 +1713,39 @@ void TableView::updateSelectionStats()
             emit selectionStatsChanged(summary);
         }
     };
+    auto emitDetailedIfChanged = [this](int count, double mean, double sum, double sd,
+                                        const QString &coordText) {
+        if (count != d_last_stats_count || coordText != d_last_stats_coord
+            || (count > 0
+                && (mean != d_last_stats_mean || sum != d_last_stats_sum || sd != d_last_stats_sd))) {
+            d_last_stats_count = count;
+            d_last_stats_mean = mean;
+            d_last_stats_sum = sum;
+            d_last_stats_sd = sd;
+            d_last_stats_coord = coordText;
+            emit worksheetSelectionStatsDetailed(count, mean, sum, sd, coordText);
+        }
+    };
 
     if (!d_table || !d_view_widget || !d_view_widget->selectionModel()) {
         emitIfChanged(QString());
+        emitDetailedIfChanged(0, 0.0, 0.0, 0.0, QString());
         return;
     }
     const QItemSelection sel = d_view_widget->selectionModel()->selection();
     if (sel.isEmpty()) {
         emitIfChanged(QString());
+        emitDetailedIfChanged(0, 0.0, 0.0, 0.0, QString());
         return;
     }
 
     const int nCols = d_table->columnCount();
     const int nRows = d_table->rowCount();
     QMap<int, QVector<Interval<int>>> colRanges;
+    int minRow = nRows;
+    int maxRow = -1;
+    int minCol = nCols;
+    int maxCol = -1;
     for (const QItemSelectionRange &rng : sel) {
         if (!rng.isValid())
             continue;
@@ -1525,8 +1755,18 @@ void TableView::updateSelectionStats()
         const int r1 = qMin(nRows - 1, rng.bottom());
         if (c0 > c1 || r0 > r1)
             continue;
+        minCol = qMin(minCol, c0);
+        maxCol = qMax(maxCol, c1);
+        minRow = qMin(minRow, r0);
+        maxRow = qMax(maxRow, r1);
         for (int c = c0; c <= c1; ++c)
             colRanges[c].append(Interval<int>(r0, r1));
+    }
+
+    if (colRanges.isEmpty()) {
+        emitIfChanged(QString());
+        emitDetailedIfChanged(0, 0.0, 0.0, 0.0, QString());
+        return;
     }
 
     int selectedCells = 0;
@@ -1547,13 +1787,37 @@ void TableView::updateSelectionStats()
         for (const Interval<int> &iv : ivs)
             selectedCells += iv.size();
     }
-    if (selectedCells < 2) {
-        emitIfChanged(QString());
-        return;
+
+    QString coordText;
+    if (minRow <= maxRow && minCol <= maxCol) {
+        const QString tblName = d_table->name();
+        const Column *c0Ptr = (minCol >= 0 && minCol < nCols) ? d_table->column(minCol) : nullptr;
+        const Column *c1Ptr = (maxCol >= 0 && maxCol < nCols) ? d_table->column(maxCol) : nullptr;
+        const QString c0Name = c0Ptr ? c0Ptr->name() : QString::number(minCol + 1);
+        const QString c1Name = c1Ptr ? c1Ptr->name() : QString::number(maxCol + 1);
+        if (minRow == maxRow && minCol == maxCol) {
+            coordText = QStringLiteral("[%1]!%2[%3]")
+                                .arg(tblName)
+                                .arg(minRow + 1)
+                                .arg(c0Name);
+        } else if (minCol == maxCol) {
+            coordText = QStringLiteral("[%1]!%2..%3[%4]")
+                                .arg(tblName)
+                                .arg(minRow + 1)
+                                .arg(maxRow + 1)
+                                .arg(c0Name);
+        } else {
+            coordText = QStringLiteral("[%1]!%2..%3[%4..%5]")
+                                .arg(tblName)
+                                .arg(minRow + 1)
+                                .arg(maxRow + 1)
+                                .arg(c0Name, c1Name);
+        }
     }
 
     int count = 0;
     double mean = 0.0;
+    double sum = 0.0;
     double m2 = 0.0;
     for (auto it = colRanges.constBegin(); it != colRanges.constEnd(); ++it) {
         const Column *colPtr = d_table->column(it.key());
@@ -1572,6 +1836,7 @@ void TableView::updateSelectionStats()
                 if (!std::isfinite(v))
                     continue;
                 ++count;
+                sum += v;
                 const double delta = v - mean;
                 mean += delta / count;
                 m2 += delta * (v - mean);
@@ -1579,7 +1844,10 @@ void TableView::updateSelectionStats()
         }
     }
 
-    if (count == 0) {
+    const double sd = (count >= 2) ? std::sqrt(qMax(0.0, m2 / (count - 1))) : 0.0;
+    emitDetailedIfChanged(count, mean, sum, sd, coordText);
+
+    if (selectedCells < 2 || count == 0) {
         emitIfChanged(QString());
         return;
     }
@@ -1588,7 +1856,6 @@ void TableView::updateSelectionStats()
         emitIfChanged(tr("N = 1  |  Mean = %1  |  SD = --").arg(loc.toString(mean, 'g', 5)));
         return;
     }
-    const double sd = std::sqrt(qMax(0.0, m2 / (count - 1)));
     emitIfChanged(tr("N = %1  |  Mean = %2  |  SD = %3")
                           .arg(count)
                           .arg(loc.toString(mean, 'g', 5), loc.toString(sd, 'g', 5)));
@@ -1793,6 +2060,17 @@ void TableView::showControlTypeTab()
 
 void TableView::showControlFormulaTab()
 {
+    if (d_origin_pro_style && d_horizontal_header && d_table && d_table->columnCount() > 0) {
+        int col = -1;
+        if (d_view_widget && d_view_widget->selectionModel())
+            col = d_view_widget->selectionModel()->currentIndex().column();
+        if (col < 0 || col >= d_table->columnCount())
+            col = firstSelectedColumn(false);
+        if (col < 0 || col >= d_table->columnCount())
+            col = 0;
+        d_horizontal_header->beginInlineSubHeaderEdit(col, 3);
+        return;
+    }
     if (d_edit_quick_fx) {
         if (d_quick_bar && d_quick_bar->isHidden())
             d_quick_bar->show();
@@ -2324,17 +2602,26 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
     if (d_corner_btn && watched == d_corner_btn && event && event->type() == QEvent::Paint) {
         QPainter p(d_corner_btn);
         const QRect r = d_corner_btn->rect();
-        p.fillRect(r, QColor(0xF1, 0xF5, 0xF9));
-        p.setPen(QColor(0xCB, 0xD5, 0xE1));
-        p.drawLine(r.topRight(), r.bottomRight());
-        p.drawLine(r.bottomLeft(), r.bottomRight());
+        if (d_origin_pro_style) {
+            p.fillRect(r, QColor(0xE2, 0xE5, 0xEC));
+            p.setPen(QColor(0xB0, 0xB6, 0xC2));
+            p.drawLine(r.topLeft(), r.topRight());
+            p.drawLine(r.topRight(), r.bottomRight());
+            p.drawLine(r.bottomLeft(), r.bottomRight());
+        } else {
+            p.fillRect(r, QColor(0xF1, 0xF5, 0xF9));
+            p.setPen(QColor(0xCB, 0xD5, 0xE1));
+            p.drawLine(r.topRight(), r.bottomRight());
+            p.drawLine(r.bottomLeft(), r.bottomRight());
+        }
         if (d_horizontal_header && d_horizontal_header->areCommentsShown()) {
             const int topH = d_horizontal_header->topHeaderHeight();
             const int lineH = d_horizontal_header->subRowLineHeight();
             const int nRows = d_horizontal_header->subRowCount();
+            p.setPen(d_origin_pro_style ? QColor(0xB0, 0xB6, 0xC2) : QColor(0xCB, 0xD5, 0xE1));
             p.drawLine(r.left(), topH - 1, r.right(), topH - 1);
             const QString labels[4] = {
-                TableCommentsHeaderView::tr("Long Name"),
+                originLongNameHeaderLabel(),
                 TableCommentsHeaderView::tr("Units"),
                 TableCommentsHeaderView::tr("Comments"),
                 QStringLiteral("F(x)=")
@@ -2347,14 +2634,18 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
                     break;
                 const QRect rowRect(r.left(), rowTop, r.width() - 1, lineH);
                 if (row < maxRows - 1 && rowRect.bottom() < r.bottom()) {
-                    p.setPen(QColor(0xE2, 0xE8, 0xF0));
+                    p.setPen(d_origin_pro_style ? QColor(0xB0, 0xB6, 0xC2)
+                                                : QColor(0xE2, 0xE8, 0xF0));
                     p.drawLine(r.left() + 1, rowRect.bottom(), r.right() - 1, rowRect.bottom());
                 }
                 QFont rf = f;
                 if (row == 3)
                     rf.setWeight(QFont::DemiBold);
                 p.setFont(rf);
-                p.setPen(row == 3 ? QColor(0x1D, 0x4E, 0xD8) : QColor(0x47, 0x55, 0x69));
+                if (d_origin_pro_style)
+                    p.setPen(row == 3 ? QColor(0x16, 0x65, 0x34) : QColor(0x1E, 0x29, 0x3B));
+                else
+                    p.setPen(row == 3 ? QColor(0x1D, 0x4E, 0xD8) : QColor(0x47, 0x55, 0x69));
                 const QRect txtRect = rowRect.adjusted(5, 0, -5, 0);
                 if (txtRect.width() > 4) {
                     const QFontMetrics fm(rf);
@@ -2364,6 +2655,20 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
             }
         }
         return true;
+    }
+
+    if (d_origin_pro_style && event && watched) {
+        const QString wName = watched->objectName();
+        if ((wName == QLatin1String("ToriEmptyTableHintLabel")
+             || wName == QLatin1String("ToriEmptyTableActions")
+             || wName == QLatin1String("ToriPlotThisDataBar"))
+            && event->type() == QEvent::Show) {
+            if (QWidget *w = qobject_cast<QWidget *>(watched)) {
+                w->setProperty("_tg_hidden_by_origin_style", true);
+                w->hide();
+                return true;
+            }
+        }
     }
 
     if (d_edit_quick_fx && watched == d_edit_quick_fx && event && event->type() == QEvent::KeyPress) {
@@ -2464,6 +2769,18 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
             if (d_edge_hover_cursor) {
                 d_view_widget->viewport()->unsetCursor();
                 d_edge_hover_cursor = false;
+            }
+        } else if (d_origin_pro_style && event->type() == QEvent::ChildAdded) {
+            QChildEvent *ce = static_cast<QChildEvent *>(event);
+            if (QWidget *childW = qobject_cast<QWidget *>(ce->child())) {
+                const QString cName = childW->objectName();
+                if (cName == QLatin1String("ToriEmptyTableHintLabel")
+                    || cName == QLatin1String("ToriEmptyTableActions")
+                    || cName == QLatin1String("ToriPlotThisDataBar")) {
+                    childW->installEventFilter(this);
+                    childW->setProperty("_tg_hidden_by_origin_style", true);
+                    childW->hide();
+                }
             }
         }
     }
@@ -3062,6 +3379,138 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
     d_quick_bar->installEventFilter(this);
 }
 
+void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
+{
+    d_origin_tab_bar = new QFrame(parentWidget);
+    d_origin_tab_bar->setObjectName(QStringLiteral("OriginWorksheetTabBar"));
+    d_origin_tab_bar->setAccessibleName(tr("Worksheet Tab Bar"));
+    d_origin_tab_bar->setFixedHeight(22);
+    d_origin_tab_bar->setStyleSheet(QStringLiteral(
+            "QFrame#OriginWorksheetTabBar {"
+            "  background-color: #E3E7EE;"
+            "  border-top: 1px solid #BFC6D1;"
+            "}"
+            "QFrame#OriginWorksheetTabBar QToolButton {"
+            "  background-color: transparent;"
+            "  color: #334155;"
+            "  border: 1px solid transparent;"
+            "  border-radius: 0px;"
+            "  padding: 0px 3px;"
+            "  font-size: 9pt;"
+            "  font-weight: 600;"
+            "}"
+            "QFrame#OriginWorksheetTabBar QToolButton:hover {"
+            "  background-color: #D6E6F9;"
+            "  border: 1px solid #7BA4D8;"
+            "  color: #0F172A;"
+            "}"
+            "QFrame#OriginWorksheetTabBar QPushButton#OriginSheetTabBtn {"
+            "  background-color: #FFFFFF;"
+            "  color: #0F172A;"
+            "  border: 1px solid #BFC6D1;"
+            "  border-top: none;"
+            "  border-bottom: 2px solid #0078D7;"
+            "  border-radius: 0px;"
+            "  padding: 0px 12px;"
+            "  font-size: 9pt;"
+            "  font-weight: 600;"
+            "  min-height: 19px;"
+            "  max-height: 20px;"
+            "}"));
+
+    QHBoxLayout *lay = new QHBoxLayout(d_origin_tab_bar);
+    lay->setContentsMargins(2, 0, 4, 1);
+    lay->setSpacing(1);
+
+    d_origin_sheet_prev_btn = new QToolButton(d_origin_tab_bar);
+    d_origin_sheet_prev_btn->setObjectName(QStringLiteral("OriginSheetPrevBtn"));
+    d_origin_sheet_prev_btn->setArrowType(Qt::LeftArrow);
+    d_origin_sheet_prev_btn->setFixedSize(18, 19);
+    d_origin_sheet_prev_btn->setFocusPolicy(Qt::NoFocus);
+    d_origin_sheet_prev_btn->setCursor(Qt::PointingHandCursor);
+    connect(d_origin_sheet_prev_btn, &QToolButton::clicked, this, [this]() {
+        goToPreviousColumn();
+        if (d_view_widget && d_view_widget->currentIndex().isValid())
+            d_view_widget->scrollTo(d_view_widget->currentIndex());
+    });
+    lay->addWidget(d_origin_sheet_prev_btn);
+
+    d_origin_sheet_next_btn = new QToolButton(d_origin_tab_bar);
+    d_origin_sheet_next_btn->setObjectName(QStringLiteral("OriginSheetNextBtn"));
+    d_origin_sheet_next_btn->setArrowType(Qt::RightArrow);
+    d_origin_sheet_next_btn->setFixedSize(18, 19);
+    d_origin_sheet_next_btn->setFocusPolicy(Qt::NoFocus);
+    d_origin_sheet_next_btn->setCursor(Qt::PointingHandCursor);
+    connect(d_origin_sheet_next_btn, &QToolButton::clicked, this, [this]() {
+        goToNextColumn();
+        if (d_view_widget && d_view_widget->currentIndex().isValid())
+            d_view_widget->scrollTo(d_view_widget->currentIndex());
+    });
+    lay->addWidget(d_origin_sheet_next_btn);
+
+    lay->addSpacing(3);
+
+    d_origin_sheet_tab_btn = new QPushButton(QStringLiteral("Sheet1"), d_origin_tab_bar);
+    d_origin_sheet_tab_btn->setObjectName(QStringLiteral("OriginSheetTabBtn"));
+    d_origin_sheet_tab_btn->setCheckable(true);
+    d_origin_sheet_tab_btn->setChecked(true);
+    d_origin_sheet_tab_btn->setFocusPolicy(Qt::NoFocus);
+    d_origin_sheet_tab_btn->setCursor(Qt::PointingHandCursor);
+    connect(d_origin_sheet_tab_btn, &QPushButton::clicked, this, [this]() {
+        if (d_origin_sheet_tab_btn && !d_origin_sheet_tab_btn->isChecked()) {
+            QSignalBlocker sb(d_origin_sheet_tab_btn);
+            d_origin_sheet_tab_btn->setChecked(true);
+        }
+        if (d_view_widget)
+            d_view_widget->setFocus();
+    });
+    lay->addWidget(d_origin_sheet_tab_btn);
+
+    lay->addSpacing(2);
+
+    d_origin_sheet_add_btn = new QToolButton(d_origin_tab_bar);
+    d_origin_sheet_add_btn->setObjectName(QStringLiteral("OriginSheetAddBtn"));
+    d_origin_sheet_add_btn->setText(QStringLiteral("+"));
+    d_origin_sheet_add_btn->setFixedSize(20, 19);
+    d_origin_sheet_add_btn->setFocusPolicy(Qt::NoFocus);
+    d_origin_sheet_add_btn->setCursor(Qt::PointingHandCursor);
+    connect(d_origin_sheet_add_btn, &QToolButton::clicked, this, [this]() {
+        if (d_table) {
+            d_table->addColumn();
+            const int newCol = d_table->columnCount() - 1;
+            if (newCol >= 0) {
+                autoExpandColumnWidthForHeader(newCol, false);
+                goToCell(0, newCol);
+            }
+            if (d_horizontal_header)
+                d_horizontal_header->refresh();
+        }
+    });
+    lay->addWidget(d_origin_sheet_add_btn);
+    lay->addStretch(1);
+
+    d_origin_tab_bar->setVisible(false);
+    syncOriginWorksheetTabBar();
+}
+
+void TableView::syncOriginWorksheetTabBar()
+{
+    if (!d_origin_sheet_tab_btn)
+        return;
+    // Match OriginPro convention, status bar ([Book1]Sheet1!), and Object Manager (Sheet1).
+    const QString sheetName = QStringLiteral("Sheet1");
+    d_origin_sheet_tab_btn->setText(sheetName);
+    d_origin_sheet_tab_btn->setAccessibleName(sheetName);
+}
+
+QString TableView::originLongNameHeaderLabel() const
+{
+    const QString lnTr = TableCommentsHeaderView::tr("Long Name");
+    if (d_origin_pro_style && lnTr == QString::fromUtf8("長い名前"))
+        return QString::fromUtf8("ロングネーム");
+    return lnTr;
+}
+
 void TableView::syncQuickBarState()
 {
     d_quick_bar_sync_pending = false; // a scheduled sync would only repeat this one
@@ -3436,7 +3885,7 @@ void TableView::updateCornerLabelsMinWidth()
         QFont bf = f;
         bf.setWeight(QFont::DemiBold);
         const QFontMetrics bfm(bf);
-        int w = qMax(fm.horizontalAdvance(TableCommentsHeaderView::tr("Long Name")),
+        int w = qMax(fm.horizontalAdvance(originLongNameHeaderLabel()),
                      fm.horizontalAdvance(TableCommentsHeaderView::tr("Units")));
         w = qMax(w, fm.horizontalAdvance(TableCommentsHeaderView::tr("Comments")));
         w = qMax(w, bfm.horizontalAdvance(QStringLiteral("F(x)=")));

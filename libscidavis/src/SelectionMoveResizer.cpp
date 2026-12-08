@@ -184,15 +184,20 @@ void SelectionMoveResizer::detachAndDelete()
                 focusRestoreTarget = ag;
         }
     }
-    blockSignals(true);
-    disconnect();
+    // Disconnect only SelectionMoveResizer's own signals and target destroyed links
+    // (never blockSignals(true) or 0-arg disconnect() before deleteLater(), or Qt 5's
+    // QObject::destroyed() won't evict this widget from QStyleSheetStyleCaches).
+    disconnect(this, &SelectionMoveResizer::targetsChanged, nullptr, nullptr);
+    disconnect(this, &SelectionMoveResizer::targetsContextMenuRequested, nullptr, nullptr);
     if (pw)
         pw->removeEventFilter(this);
     if (d_target_parent && d_target_parent != pw)
         d_target_parent->removeEventFilter(this);
     for (QWidget *w : d_widgets) {
-        if (w)
+        if (w) {
+            disconnect(w, nullptr, this, nullptr);
             w->removeEventFilter(this);
+        }
     }
     d_legend_markers.clear();
     d_line_markers.clear();

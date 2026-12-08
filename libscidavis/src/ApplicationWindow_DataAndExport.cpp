@@ -115,6 +115,7 @@
 #include "MultiPeakFitTool.h"
 #include "LineProfileTool.h"
 #include "OriginGadgets.h"
+#include "OriginStyleUiManager.h"
 #include "CurveMathTools.h"
 #include "AdvancedSignalProc.h"
 #include "GraphStatsAndSurfaceFit.h"
@@ -810,6 +811,8 @@ void ApplicationWindow::initTable(Table *w)
     customTable(w);
 
     w->d_future_table->setPlotMenu(plot2D);
+    if (isOriginProUiStyle())
+        w->setOriginProStyle(true);
 
     emit modified();
 }

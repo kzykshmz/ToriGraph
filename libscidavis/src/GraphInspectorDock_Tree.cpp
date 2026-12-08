@@ -132,7 +132,10 @@ enum TreeItemRoles {
     RolePrimaryId = Qt::UserRole + 2,
     RoleSecondaryId = Qt::UserRole + 3,
     RoleLayerIndex = Qt::UserRole + 4,
-    RoleIsGroupHeader = Qt::UserRole + 5
+    RoleIsGroupHeader = Qt::UserRole + 5,
+    RoleNodeDomain = Qt::UserRole + 6,    // 0 = Graph (default), 1 = Workbook/Table
+    RoleTableNodeType = Qt::UserRole + 7, // 0 = Book, 1 = Sheet, 2 = Column
+    RoleTablePtr = Qt::UserRole + 8       // QVariant::fromValue<QObject *>(Table *)
 };
 
 // Object Manager clipboard state for B1-9 (Copy/Paste Axis Scale Range & Curve Color/Symbol).
@@ -181,6 +184,41 @@ static QString formatColumnLabelWithMeta(Table *t, int c, const QString &roleTag
     else if (!units.isEmpty())
         meta = QStringLiteral(" [(%1)]").arg(units);
     return QStringLiteral("%1%2 %3").arg(colShort, meta, roleTag);
+}
+
+static QString formatOriginProTableColLabel(Table *t, int c)
+{
+    if (!t || c < 0 || c >= t->numCols())
+        return QString();
+    Column *col = t->d_future_table ? t->d_future_table->column(c) : nullptr;
+    const QString colShort = col ? col->name() : stripHtmlToCleanUnicode(t->colLabel(c));
+    QString suffix;
+    switch (t->colPlotDesignation(c)) {
+    case SciDAVis::X:
+        suffix = QStringLiteral("(X)");
+        break;
+    case SciDAVis::Y:
+        suffix = QStringLiteral("(Y)");
+        break;
+    case SciDAVis::Z:
+        suffix = QStringLiteral("(Z)");
+        break;
+    case SciDAVis::xErr:
+        suffix = QStringLiteral("(xEr)");
+        break;
+    case SciDAVis::yErr:
+        suffix = QStringLiteral("(yEr)");
+        break;
+    default:
+        if (col && col->property("_tg_label_role").toBool())
+            suffix = QStringLiteral("(L)");
+        break;
+    }
+    QString label = colShort + suffix;
+    const QString longName = stripHtmlToCleanUnicode(t->colLongName(c)).trimmed();
+    if (!longName.isEmpty() && longName != colShort)
+        label += QStringLiteral("  [%1]").arg(longName);
+    return label;
 }
 
 } // namespace
@@ -454,11 +492,10 @@ void GraphInspectorDock::refreshAll(bool allowTabSwitch)
         d_coalesce_refresh_timer->stop();
 
     const bool hasGraph = !d_target_ml.isNull();
+    const bool hasTable = d_origin_object_mgr_mode && !hasGraph && !d_target_table.isNull();
+    const bool hasContent = hasGraph || hasTable;
     if (d_header_target_lbl) {
-        if (!hasGraph) {
-            d_header_target_lbl->setText(tr("(No Active Graph)"));
-            d_header_target_lbl->setToolTip(QString());
-        } else {
+        if (hasGraph) {
             const QString winLbl = d_target_ml->windowLabel().trimmed();
             const QString winName = d_target_ml->name();
             const bool hasExtraLbl = !winLbl.isEmpty() && winLbl != winName && winLbl.length() <= 48
@@ -466,6 +503,15 @@ void GraphInspectorDock::refreshAll(bool allowTabSwitch)
             d_header_target_lbl->setText(winName);
             d_header_target_lbl->setToolTip(
                     hasExtraLbl ? QStringLiteral("%1 — %2").arg(winName, winLbl) : winName);
+        } else if (hasTable) {
+            WorkbookManager *wm = d_app ? WorkbookManager::existing(d_app) : nullptr;
+            const QString bookName = wm ? wm->bookOf(d_target_table.data()) : QString();
+            const QString displayTarget = !bookName.isEmpty() ? bookName : d_target_table->name();
+            d_header_target_lbl->setText(displayTarget);
+            d_header_target_lbl->setToolTip(d_target_table->name());
+        } else {
+            d_header_target_lbl->setText(tr("(No Active Graph)"));
+            d_header_target_lbl->setToolTip(QString());
         }
     }
     if (d_scope_strip) {
@@ -479,20 +525,31 @@ void GraphInspectorDock::refreshAll(bool allowTabSwitch)
         }
     }
     if (d_content_stack) {
-        d_content_stack->setCurrentIndex(hasGraph ? 1 : 0);
+        d_content_stack->setCurrentIndex(hasContent ? 1 : 0);
         d_content_stack->updateGeometry();
     }
     if (d_prop_stack)
         d_prop_stack->setEnabled(hasGraph);
     if (d_tree_header_strip)
-        d_tree_header_strip->setEnabled(hasGraph);
+        d_tree_header_strip->setEnabled(hasContent);
+    if (d_btn_add_curve)
+        d_btn_add_curve->setVisible(hasGraph);
+    if (d_btn_move_up)
+        d_btn_move_up->setVisible(hasGraph);
+    if (d_btn_move_down)
+        d_btn_move_down->setVisible(hasGraph);
+    if (d_btn_remove_obj)
+        d_btn_remove_obj->setVisible(hasGraph);
+    updateOriginProInspectorVisibility();
 
-    if (!hasGraph)
+    if (!hasContent)
         updateQuickStartPlotButtonState();
 
-    refreshPaletteSchemeCombo();
+    if (hasGraph)
+        refreshPaletteSchemeCombo();
     refreshObjectTree();
-    syncInspectorFromSelection(allowTabSwitch);
+    if (hasGraph)
+        syncInspectorFromSelection(allowTabSwitch);
 }
 
 void GraphInspectorDock::refreshObjectTree()
@@ -506,6 +563,83 @@ void GraphInspectorDock::refreshObjectTree()
     d_syncing_tree = true;
     QSignalBlocker blocker(d_object_tree);
     d_object_tree->clear();
+
+    if (!d_target_ml && d_origin_object_mgr_mode && d_target_table) {
+        if (d_empty_hint_lbl)
+            d_empty_hint_lbl->hide();
+        d_object_tree->show();
+
+        WorkbookManager *wm = d_app ? WorkbookManager::existing(d_app) : nullptr;
+        const QString bookName = wm ? wm->bookOf(d_target_table.data()) : QString();
+        QList<Table *> sheets;
+        QString rootTitle;
+        if (!bookName.isEmpty()) {
+            rootTitle = bookName;
+            sheets = wm->sheets(bookName);
+        } else {
+            rootTitle = d_target_table->name();
+            sheets.append(d_target_table.data());
+        }
+
+        QTreeWidgetItem *bookItem = new QTreeWidgetItem(d_object_tree);
+        bookItem->setText(0, rootTitle);
+        bookItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("new-table"), 14));
+        bookItem->setData(0, RoleNodeDomain, 1);
+        bookItem->setData(0, RoleTableNodeType, 0);
+        bookItem->setData(0, RoleTablePtr,
+                          QVariant::fromValue<QObject *>(d_target_table.data()));
+        bookItem->setExpanded(true);
+
+        QTreeWidgetItem *activeSheetItem = nullptr;
+        for (int si = 0; si < sheets.size(); ++si) {
+            Table *sheet = sheets.at(si);
+            if (!sheet)
+                continue;
+            const bool isActiveSheet = (sheet == d_target_table.data());
+            QString sheetLbl = !bookName.isEmpty() ? wm->sheetDisplayLabel(sheet) : QString();
+            if (sheetLbl.isEmpty())
+                sheetLbl = !bookName.isEmpty() ? sheet->name() : tr("Sheet1");
+
+            QTreeWidgetItem *sheetItem = new QTreeWidgetItem(bookItem);
+            sheetItem->setText(0, sheetLbl);
+            sheetItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("worksheet"), 14));
+            sheetItem->setData(0, RoleNodeDomain, 1);
+            sheetItem->setData(0, RoleTableNodeType, 1);
+            sheetItem->setData(0, RoleTablePtr, QVariant::fromValue<QObject *>(sheet));
+            sheetItem->setExpanded(isActiveSheet);
+            if (isActiveSheet) {
+                QFont bf = sheetItem->font(0);
+                bf.setBold(true);
+                sheetItem->setFont(0, bf);
+                activeSheetItem = sheetItem;
+            }
+
+            const int nCols = sheet->numCols();
+            for (int c = 0; c < nCols; ++c) {
+                QTreeWidgetItem *colItem = new QTreeWidgetItem(sheetItem);
+                colItem->setText(0, formatOriginProTableColLabel(sheet, c));
+                colItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("add-column"), 14));
+                colItem->setData(0, RoleNodeDomain, 1);
+                colItem->setData(0, RoleTableNodeType, 2);
+                colItem->setData(0, RolePrimaryId, c);
+                colItem->setData(0, RoleTablePtr, QVariant::fromValue<QObject *>(sheet));
+                const QString ln = stripHtmlToCleanUnicode(sheet->colLongName(c)).trimmed();
+                const QString un = stripHtmlToCleanUnicode(sheet->colUnits(c)).trimmed();
+                QStringList tipParts;
+                if (!ln.isEmpty())
+                    tipParts << ln;
+                if (!un.isEmpty())
+                    tipParts << QStringLiteral("[%1]").arg(un);
+                if (!tipParts.isEmpty())
+                    colItem->setToolTip(0, tipParts.join(QLatin1Char(' ')));
+            }
+        }
+        if (activeSheetItem)
+            d_object_tree->setCurrentItem(activeSheetItem);
+
+        d_syncing_tree = false;
+        return;
+    }
 
     if (!d_target_ml) {
         d_object_tree->hide();
@@ -571,26 +705,29 @@ void GraphInspectorDock::refreshObjectTree()
             }
         }
 
-        // Plot Title item (always visible so users can click/double-click to add or edit)
+        // Plot Title item (always visible in ToriGraph mode; in OriginPro Object Manager mode
+        // omit the empty placeholder row to keep the 225 px tree compact)
         if (g->plotWidget()) {
             const QString rawPlotTitle = g->plotWidget()->title().text().trimmed();
-            QTreeWidgetItem *ptItem = new QTreeWidgetItem(layerItem);
-            if (!rawPlotTitle.isEmpty()) {
-                QString cleanTitle = stripHtmlToCleanUnicode(rawPlotTitle).simplified();
-                if (cleanTitle.size() > 24)
-                    cleanTitle = cleanTitle.left(22) + QStringLiteral("...");
-                ptItem->setText(0, tr("Plot Title: %1").arg(cleanTitle));
-            } else {
-                ptItem->setText(0, tr("Plot Title (click to add)"));
-                ptItem->setForeground(
-                        0, d_object_tree->palette().brush(QPalette::Disabled, QPalette::Text));
+            if (!rawPlotTitle.isEmpty() || !d_origin_object_mgr_mode) {
+                QTreeWidgetItem *ptItem = new QTreeWidgetItem(layerItem);
+                if (!rawPlotTitle.isEmpty()) {
+                    QString cleanTitle = stripHtmlToCleanUnicode(rawPlotTitle).simplified();
+                    if (cleanTitle.size() > 24)
+                        cleanTitle = cleanTitle.left(22) + QStringLiteral("...");
+                    ptItem->setText(0, tr("Plot Title: %1").arg(cleanTitle));
+                } else {
+                    ptItem->setText(0, tr("Plot Title (click to add)"));
+                    ptItem->setForeground(
+                            0, d_object_tree->palette().brush(QPalette::Disabled, QPalette::Text));
+                }
+                ptItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("text-label"), 14));
+                ptItem->setData(0, RoleSelKind, int(Graph::GraphSelection::PlotTitle));
+                ptItem->setData(0, RolePrimaryId, 0);
+                ptItem->setData(0, RoleLayerIndex, li + 1);
+                if (g == activeG && activeSel.kind == Graph::GraphSelection::PlotTitle)
+                    itemToSelect = ptItem;
             }
-            ptItem->setIcon(0, IconLoader::duotoneIcon(QStringLiteral("text-label"), 14));
-            ptItem->setData(0, RoleSelKind, int(Graph::GraphSelection::PlotTitle));
-            ptItem->setData(0, RolePrimaryId, 0);
-            ptItem->setData(0, RoleLayerIndex, li + 1);
-            if (g == activeG && activeSel.kind == Graph::GraphSelection::PlotTitle)
-                itemToSelect = ptItem;
         }
 
         // Axes Group (Bottom X, Left Y, Top X, Right Y)
@@ -601,7 +738,10 @@ void GraphInspectorDock::refreshObjectTree()
             axesGroup->setData(0, RolePrimaryId, QwtPlot::xBottom);
             axesGroup->setData(0, RoleLayerIndex, li + 1);
             axesGroup->setData(0, RoleIsGroupHeader, true);
-            axesGroup->setExpanded(true);
+            const bool axisSelected = (g == activeG)
+                    && (activeSel.kind == Graph::GraphSelection::Axis
+                        || activeSel.kind == Graph::GraphSelection::AxisTitle);
+            axesGroup->setExpanded(!d_origin_object_mgr_mode || axisSelected);
 
             const struct {
                 int axisId;
@@ -836,7 +976,28 @@ void GraphInspectorDock::refreshObjectTree()
 
 void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
 {
-    if (d_syncing_tree || !item || !d_target_ml)
+    if (d_syncing_tree || !item)
+        return;
+
+    if (item->data(0, RoleNodeDomain).toInt() == 1) {
+        Table *sheet = qobject_cast<Table *>(item->data(0, RoleTablePtr).value<QObject *>());
+        const int nodeType = item->data(0, RoleTableNodeType).toInt();
+        const int colIdx = item->data(0, RolePrimaryId).toInt();
+        if (sheet) {
+            if (sheet != d_target_table.data()) {
+                if (WorkbookManager *wm = d_app ? WorkbookManager::existing(d_app) : nullptr) {
+                    if (!wm->bookOf(sheet).isEmpty())
+                        wm->setCurrentSheet(sheet, true);
+                }
+                setTargetTable(sheet);
+            }
+            if (nodeType == 2 && colIdx >= 0 && colIdx < sheet->numCols())
+                sheet->goToCell(0, colIdx);
+        }
+        return;
+    }
+
+    if (!d_target_ml)
         return;
 
     // Extract all needed fields from `item` BEFORE flushing pending edits, because
@@ -945,10 +1106,26 @@ bool GraphInspectorDock::ensureTargetMultiLayerActive(QPointer<MultiLayer> &safe
 
 void GraphInspectorDock::onTreeItemDoubleClicked(QTreeWidgetItem *item, int column)
 {
-    if (d_syncing_tree || !item || !d_target_ml || !d_app
+    if (d_syncing_tree || !item || !d_app
         || ApplicationWindow::isNonInteractiveContext(d_app)) {
         return;
     }
+
+    if (item->data(0, RoleNodeDomain).toInt() == 1) {
+        QPointer<Table> safeSheet(
+                qobject_cast<Table *>(item->data(0, RoleTablePtr).value<QObject *>()));
+        const int nodeType = item->data(0, RoleTableNodeType).toInt();
+        const int colIdx = item->data(0, RolePrimaryId).toInt();
+        onTreeItemClicked(item, column);
+        if (nodeType == 2 && safeSheet && colIdx >= 0 && colIdx < safeSheet->numCols()) {
+            safeSheet->goToCell(0, colIdx);
+            safeSheet->showColumnPropertiesDialog(colIdx);
+        }
+        return;
+    }
+
+    if (!d_target_ml)
+        return;
 
     // Extract all needed fields from `item` BEFORE onTreeItemClicked(), which may flush
     // pending edits and call refreshObjectTree() -> d_object_tree->clear(), freeing `item`.
@@ -976,7 +1153,10 @@ void GraphInspectorDock::onTreeItemDoubleClicked(QTreeWidgetItem *item, int colu
         d_app->showPageSetupDialog();
         break;
     case Graph::GraphSelection::Layer:
-        d_app->showGeneralPlotDialog();
+        if (d_origin_object_mgr_mode)
+            d_app->showLayerDialog();
+        else
+            d_app->showGeneralPlotDialog();
         break;
     case Graph::GraphSelection::PlotTitle:
         d_app->showTitleDialog();
@@ -1140,13 +1320,31 @@ void GraphInspectorDock::openDetailsDialogForPage()
 
 void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
 {
-    if (!d_object_tree || !d_target_ml || !d_app
-        || ApplicationWindow::isNonInteractiveContext(d_app)) {
+    if (!d_object_tree || !d_app || ApplicationWindow::isNonInteractiveContext(d_app))
         return;
-    }
 
     QTreeWidgetItem *item = d_object_tree->itemAt(pos);
     if (!item)
+        return;
+
+    if (item->data(0, RoleNodeDomain).toInt() == 1) {
+        QPointer<Table> safeSheet(
+                qobject_cast<Table *>(item->data(0, RoleTablePtr).value<QObject *>()));
+        const int nodeType = item->data(0, RoleTableNodeType).toInt();
+        const int colIdx = item->data(0, RolePrimaryId).toInt();
+        if (nodeType == 2 && safeSheet && colIdx >= 0 && colIdx < safeSheet->numCols()) {
+            QMenu tblMenu(d_object_tree);
+            QAction *actProps = tblMenu.addAction(tr("Column Properties..."));
+            if (tblMenu.exec(d_object_tree->viewport()->mapToGlobal(pos)) == actProps
+                && safeSheet && colIdx < safeSheet->numCols()) {
+                safeSheet->goToCell(0, colIdx);
+                safeSheet->showColumnPropertiesDialog(colIdx);
+            }
+        }
+        return;
+    }
+
+    if (!d_target_ml)
         return;
 
     // E5-3: capture ONLY value-based descriptors + QPointer guards BEFORE onTreeItemClicked()
@@ -1580,7 +1778,8 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
 
 void GraphInspectorDock::onTreeItemChanged(QTreeWidgetItem *item, int column)
 {
-    if (d_syncing_tree || column != 0 || !item || !d_target_ml)
+    if (d_syncing_tree || column != 0 || !item || item->data(0, RoleNodeDomain).toInt() == 1
+        || !d_target_ml)
         return;
 
     const int layerOneBased = item->data(0, RoleLayerIndex).toInt();

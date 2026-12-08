@@ -4137,6 +4137,14 @@ class Session:
     def set_workspace_mode(self, mode: str) -> Dict[str, Any]:
         return self.call("app.set_workspace_mode", mode=mode)
 
+    def get_ui_style(self) -> Dict[str, Any]:
+        """Return the active GUI style ('torigraph' or 'origin')."""
+        return self.call("app.get_ui_style")
+
+    def set_ui_style(self, style: str, *, persist: bool = False) -> Dict[str, Any]:
+        """Switch GUI style live between 'torigraph' (Ribbon) and 'origin' (OriginPro Style)."""
+        return self.call("app.set_ui_style", style=style, persist=bool(persist))
+
     def check_updates(
         self,
         feed_url: Optional[str] = None,

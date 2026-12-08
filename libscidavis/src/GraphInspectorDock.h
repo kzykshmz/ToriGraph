@@ -39,6 +39,10 @@
 class ApplicationWindow;
 class Legend;
 class MultiLayer;
+class Table;
+namespace future {
+class Table;
+}
 class QButtonGroup;
 class QCheckBox;
 class QCloseEvent;
@@ -94,6 +98,10 @@ public:
     ~GraphInspectorDock() override;
 
     void setTargetMultiLayer(MultiLayer *ml, bool forceRefresh = false);
+    void setTargetTable(Table *table);
+    Table *targetTable() const { return d_target_table.data(); }
+    void setOriginProObjectManagerMode(bool enabled);
+    bool isOriginProObjectManagerMode() const { return d_origin_object_mgr_mode; }
     //! Re-selects the default curve palette in the series scheme combo unless the user has
     //! picked one there (called after the default palette changes).
     void syncSeriesSchemeToDefaultPalette();
@@ -179,7 +187,10 @@ private:
     void openAxesDialogForQwtAxis(Graph *g, int qwtAxis, bool showAxesTab = true);
 
     void connectMultiLayerSignals(MultiLayer *ml);
+    void connectTableSignals(Table *table);
     void bindLayerSignals(Graph *g);
+    void updateOriginProInspectorVisibility();
+    void updateDockWidthForMode(bool forceResize);
 
     void onTreeItemClicked(QTreeWidgetItem *item, int column);
     void onTreeItemDoubleClicked(QTreeWidgetItem *item, int column);
@@ -283,9 +294,13 @@ private:
 
     QPointer<ApplicationWindow> d_app;
     QPointer<MultiLayer> d_target_ml;
+    QPointer<Table> d_target_table;
+    QPointer<future::Table> d_bound_table_future;
     QVector<QPointer<Graph>> d_bound_layers;
     QTimer *d_coalesce_refresh_timer = nullptr;
 
+    bool d_origin_object_mgr_mode = false;
+    bool d_origin_inspector_expanded = false;
     bool d_collapsed_rail = false;
     //! The 320 px default width has been given once (at the first show docked); a width the
     //! user drags to afterwards is kept.
@@ -352,6 +367,8 @@ private:
     QToolButton *d_btn_remove_obj = nullptr;
     QTreeWidget *d_object_tree = nullptr;
     QLabel *d_empty_hint_lbl = nullptr;
+    QWidget *d_bottom_inspector_pane = nullptr;
+    QPushButton *d_origin_inspector_toggle_btn = nullptr;
 
     // Bottom Pane: Context Tabs + Scrollable Stacked Inspector
     QFrame *d_tab_strip = nullptr;
@@ -751,6 +768,7 @@ private:
     QLabel *d_lbl_ref_color = nullptr;
     QPushButton *d_btn_ref_color = nullptr;
     QPushButton *d_btn_ref_delete = nullptr;
+    bool d_style_refresh_queued = false;
 };
 
 #endif // GRAPH_INSPECTOR_DOCK_H

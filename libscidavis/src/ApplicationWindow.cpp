@@ -133,6 +133,9 @@
 #include "UndoHistoryDock.h"
 #include "ModernUiTheme.h"
 #include "ModernRibbonAndHud.h"
+#include "OriginStyleSideRail.h"
+#include "OriginStyleTheme.h"
+#include "OriginStyleUiManager.h"
 #include "UxNavigation.h"
 #include "AutoUpdater.h"
 #include "PythonAutomationServer.h"
@@ -428,6 +431,8 @@ ApplicationWindow::ApplicationWindow()
 
 {
     applicationWindowsBeingDestroyed().remove(this); // a window destroyed at this address before
+    if (qApp)
+        qApp->setProperty("_tg_origin_pro_ui_style", false);
     gsl_set_error_handler_off();
     setAttribute(Qt::WA_DeleteOnClose);
     QCoreApplication::setAttribute(Qt::AA_DontShowIconsInMenus, false);
@@ -756,7 +761,11 @@ ApplicationWindow::ApplicationWindow()
     QVBoxLayout *centralLayout = new QVBoxLayout(d_central_container);
     centralLayout->setContentsMargins(0, 0, 0, 0);
     centralLayout->setSpacing(0);
-    centralLayout->addWidget(&d_workspace, 1);
+    d_central_workspace_row = new QHBoxLayout();
+    d_central_workspace_row->setContentsMargins(0, 0, 0, 0);
+    d_central_workspace_row->setSpacing(0);
+    d_central_workspace_row->addWidget(&d_workspace, 1);
+    centralLayout->addLayout(d_central_workspace_row, 1);
     setCentralWidget(d_central_container);
     setAcceptDrops(true);
 
@@ -871,6 +880,27 @@ ApplicationWindow::ApplicationWindow()
                     out[QStringLiteral("mode")] = (mode == QStringLiteral("tabs"))
                             ? QStringLiteral("tabs")
                             : d_modern_ribbon->workspaceLayoutModeName();
+                    return out;
+                }
+                if (method == QStringLiteral("app.get_ui_style")) {
+                    if (handled)
+                        *handled = true;
+                    QJsonObject out;
+                    out[QStringLiteral("ok")] = true;
+                    out[QStringLiteral("style")] = uiStyleName();
+                    return out;
+                }
+                if (method == QStringLiteral("app.set_ui_style")) {
+                    const QString styleName =
+                            params.value(QStringLiteral("style")).toString().trimmed().toLower();
+                    const bool persist = params.value(QStringLiteral("persist")).toBool(false);
+                    if (!setUiStyleByName(styleName, persist))
+                        return QJsonObject();
+                    if (handled)
+                        *handled = true;
+                    QJsonObject out;
+                    out[QStringLiteral("ok")] = true;
+                    out[QStringLiteral("style")] = uiStyleName();
                     return out;
                 }
                 if (method == QStringLiteral("app.check_updates") && d_auto_updater) {
@@ -1021,6 +1051,30 @@ ApplicationWindow::ApplicationWindow()
             } else if (vp && watched == vp.data()
                        && (et == QEvent::Resize || et == QEvent::Show)) {
                 updateEmptyGraphPanePlaceholder();
+                if (d_pending_origin_subwindow_arrange && isOriginProUiStyle()
+                    && vp->width() >= 320 && vp->height() >= 240) {
+                    d_pending_origin_subwindow_arrange = false;
+                    QMdiSubWindow *curActive = d_workspace.activeSubWindow();
+                    for (QMdiSubWindow *sw : d_workspace.subWindowList(QMdiArea::CreationOrder)) {
+                        if (!sw || sw->isHidden() || sw->isMinimized())
+                            continue;
+                        if (MyWidget *mw = qobject_cast<MyWidget *>(sw)) {
+                            if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
+                                || outWindows.contains(mw))
+                                continue;
+                            if (current_folder && mw->folder() && mw->folder() != current_folder)
+                                continue;
+                        }
+                        const bool isGraph = (qobject_cast<MultiLayer *>(sw) != nullptr)
+                                || (qobject_cast<Graph3D *>(sw) != nullptr);
+                        arrangeOriginProSubWindow(sw, isGraph);
+                        sw->setProperty("_tg_origin_framed", true);
+                    }
+                    if (curActive && !curActive->isHidden()) {
+                        d_workspace.setActiveSubWindow(curActive);
+                        curActive->raise();
+                    }
+                }
             }
             return false;
         };
@@ -1049,6 +1103,12 @@ ApplicationWindow::ApplicationWindow()
     updateGraphInspectorResponsiveness();
     updateEmptyGraphPanePlaceholder();
     updateUndoRedoActionsForActiveWindow();
+
+    if (!d_pending_startup_ui_style.isEmpty()) {
+        const QString startupStyle = d_pending_startup_ui_style;
+        d_pending_startup_ui_style.clear();
+        setUiStyleByName(startupStyle, false);
+    }
 }
 
 void ApplicationWindow::setExplorerSearchText(const QString &text)
@@ -1538,8 +1598,31 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
         }
     }
 
-    if (d_graph_inspector_dock)
-        d_graph_inspector_dock->setTargetMultiLayer(targetMl);
+    if (d_graph_inspector_dock) {
+        if (isOriginProUiStyle()) {
+            if (targetMl)
+                d_graph_inspector_dock->setTargetMultiLayer(targetMl);
+            else if (Table *actTbl = qobject_cast<Table *>(effW))
+                d_graph_inspector_dock->setTargetTable(actTbl);
+            else
+                d_graph_inspector_dock->setTargetMultiLayer(nullptr);
+        } else {
+            d_graph_inspector_dock->setTargetMultiLayer(targetMl);
+        }
+    }
+
+    if (isOriginProUiStyle()) {
+        if (Table *actTbl = qobject_cast<Table *>(effW)) {
+            if (!actTbl->property("_tg_origin_framed").toBool()) {
+                actTbl->setProperty("_tg_origin_framed", true);
+                QPointer<Table> safeTbl(actTbl);
+                QTimer::singleShot(0, this, [this, safeTbl]() {
+                    if (safeTbl && isOriginProUiStyle())
+                        arrangeOriginProSubWindow(safeTbl.data(), false);
+                });
+            }
+        }
+    }
 
     updateGraphInspectorResponsiveness();
     updateUndoRedoActionsForActiveWindow();
@@ -3466,18 +3549,22 @@ void ApplicationWindow::showTable(const QString &curve)
     if (!w)
         return;
 
-    const bool keepMax = d_workspace.activeSubWindow()
+    const bool keepMax = !isOriginProUiStyle() && d_workspace.activeSubWindow()
             && d_workspace.activeSubWindow()->isMaximized();
     updateWindowLists(w);
     int colIndex = w->colIndex(curve);
     w->deselectAll();
     if (colIndex >= 0 && w->d_future_table && w->d_future_table->rowCount() > 0)
         w->setCellsSelected(0, colIndex, w->d_future_table->rowCount() - 1, colIndex);
-    if (keepMax || w->status() == MyWidget::Maximized)
+    if (!isOriginProUiStyle() && (keepMax || w->status() == MyWidget::Maximized))
         w->showMaximized();
     else {
         if (w->isMinimized() || w->isHidden())
             w->showNormal();
+        if (isOriginProUiStyle() && (w->isMaximized() || !w->property("_tg_origin_framed").toBool())) {
+            arrangeOriginProSubWindow(w, false);
+            w->setProperty("_tg_origin_framed", true);
+        }
         activateSubWindow(w);
         w->raise();
         w->setFocus();
@@ -3824,7 +3911,14 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                                 .arg(locale));
         } else if (str.startsWith("--execute") || str.startsWith("-x"))
             exec = true;
-        else if (str.startsWith("-") || str.startsWith("--")) {
+        else if (str.startsWith("--ui-style=")) {
+            const QString val = str.mid(11).trimmed();
+            if (!val.isEmpty())
+                setUiStyleByName(val, false);
+        } else if (str == "--ui-style") {
+            if (i + 1 < num_args)
+                setUiStyleByName(args[++i].trimmed(), false);
+        } else if (str.startsWith("-") || str.startsWith("--")) {
             if (!isNonInteractiveContext(this)) {
                 QMessageBox::critical(this, tr("Error"),
                                       tr("<b> %1 </b> unknown command line option!").arg(str) + "\n"
@@ -4590,11 +4684,18 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
             active_window->showMinimized(); // d_workspace.setActiveWindow() makes minimized windows
                                             // to be shown normally
         } else if (active_window_state == MyWidget::Maximized) {
-            if (active_window->inherits("Graph3D"))
-                ((Graph3D *)active_window)->setIgnoreFonts(true);
-            active_window->showMaximized();
-            if (active_window->inherits("Graph3D"))
-                ((Graph3D *)active_window)->setIgnoreFonts(false);
+            if (isOriginProUiStyle()) {
+                const bool isGraph = (qobject_cast<MultiLayer *>(active_window) != nullptr)
+                        || (qobject_cast<Graph3D *>(active_window) != nullptr);
+                arrangeOriginProSubWindow(active_window, isGraph);
+                active_window->setProperty("_tg_origin_framed", true);
+            } else {
+                if (active_window->inherits("Graph3D"))
+                    ((Graph3D *)active_window)->setIgnoreFonts(true);
+                active_window->showMaximized();
+                if (active_window->inherits("Graph3D"))
+                    ((Graph3D *)active_window)->setIgnoreFonts(false);
+            }
         }
         current_folder->setActiveWindow(active_window);
         customMenu(active_window);
@@ -5283,6 +5384,11 @@ ApplicationWindow::~ApplicationWindow()
         d_modern_ribbon = nullptr;
     }
 
+    if (d_origin_ui) {
+        delete d_origin_ui;
+        d_origin_ui.clear();
+    }
+
     d_workspace.blockSignals(true);
     disconnect(&d_workspace, nullptr, this, nullptr);
     folders.blockSignals(true);
@@ -5360,13 +5466,16 @@ ApplicationWindow::~ApplicationWindow()
     }
 
     if (d_central_container) {
-        if (QLayout *lay = d_central_container->layout())
+        if (d_central_workspace_row)
+            d_central_workspace_row->removeWidget(&d_workspace);
+        else if (QLayout *lay = d_central_container->layout())
             lay->removeWidget(&d_workspace);
         d_workspace.setParent(nullptr);
         if (centralWidget() == d_central_container)
             takeCentralWidget();
         delete d_central_container;
         d_central_container = nullptr;
+        d_central_workspace_row = nullptr;
     }
 
     if (d_project) {
@@ -5380,6 +5489,12 @@ ApplicationWindow::~ApplicationWindow()
 #ifndef Q_OS_WIN
     QApplication::clipboard()->clear(QClipboard::Clipboard);
 #endif
+
+    // Unblock signals before member destructors run so Qt 5 emits QObject::destroyed()
+    // and removes d_workspace/folders/lv from QStyleSheetStyle global caches.
+    d_workspace.blockSignals(false);
+    folders.blockSignals(false);
+    lv.blockSignals(false);
 }
 
 QString ApplicationWindow::versionString()
@@ -5955,11 +6070,15 @@ void ApplicationWindow::updateGraphInspectorResponsiveness()
             ? (d_central_container->width() + dockCurW)
             : width();
 
-    const int expandedDockEstW = 288;
+    const int expandedDockEstW = isOriginProUiStyle() ? 225 : 288;
     const int estCentralW = totalAvailW - expandedDockEstW;
 
     bool shouldCollapse = false;
-    if (!activeIsGraph && !hasSplitGraphTarget) {
+    const bool activeIsTableInOrigin =
+            isOriginProUiStyle() && (qobject_cast<Table *>(activeSw) != nullptr);
+    if (isOriginProUiStyle() && (activeIsGraph || activeIsTableInOrigin)) {
+        shouldCollapse = (width() < 1000) || (estCentralW < 620);
+    } else if (!activeIsGraph && !hasSplitGraphTarget) {
         // Keep Quick Start expanded down to 920px so 1366x768 @125% laptop users see the
         // onboarding card; collapse only on very narrow windows (< 920px) or when Explorer
         // narrows the central workspace below 700px.
@@ -5981,7 +6100,8 @@ void ApplicationWindow::updateGraphInspectorResponsiveness()
 
 void ApplicationWindow::updateEmptyGraphPanePlaceholder()
 {
-    if (d_headless_mode || d_ole_embedded || isNonInteractiveContext(this)) {
+    if (d_headless_mode || d_ole_embedded || isNonInteractiveContext(this)
+        || isOriginProUiStyle()) {
         if (d_empty_graph_pane)
             d_empty_graph_pane->hide();
         return;
@@ -6177,4 +6297,351 @@ void ApplicationWindow::newGraphOrQuickPlot()
     newGraph();
     showUxHint(tr("Select worksheet columns to plot, or use \"Add/Remove Curve (Ctrl+Shift+D)\" "
                   "to add data to this graph."));
+}
+
+OriginStyleUiManager *ApplicationWindow::originStyleUiManager() const
+{
+    return d_origin_ui.data();
+}
+
+QString ApplicationWindow::uiStyleName() const
+{
+    return isOriginProUiStyle() ? QStringLiteral("origin") : QStringLiteral("torigraph");
+}
+
+bool ApplicationWindow::setUiStyleByName(const QString &name, bool persist)
+{
+    const QString norm = name.trimmed().toLower();
+    if (norm == QLatin1String("origin") || norm == QLatin1String("originpro")
+        || norm == QLatin1String("origin_pro")) {
+        setUiStyle(UiStyle::OriginPro, persist);
+        return true;
+    }
+    if (norm == QLatin1String("torigraph") || norm == QLatin1String("ribbon")
+        || norm == QLatin1String("modern")) {
+        setUiStyle(UiStyle::ToriGraph, persist);
+        return true;
+    }
+    return false;
+}
+
+void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize)
+{
+    if (!sub || !isOriginProUiStyle())
+        return;
+    if (sub->isHidden() || sub->isMinimized())
+        return;
+    if (MyWidget *mw = qobject_cast<MyWidget *>(sub)) {
+        if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
+            || outWindows.contains(mw)) {
+            return;
+        }
+    }
+
+    if (sub->isMaximized()) {
+        sub->setWindowState(sub->windowState() & ~Qt::WindowMaximized);
+        sub->showNormal();
+    }
+
+    QSize vp = d_workspace.viewport() ? d_workspace.viewport()->size() : QSize();
+    if (vp.width() < 320 || vp.height() < 240) {
+        d_pending_origin_subwindow_arrange = true;
+        vp = QSize(qMax(640, width() - 290), qMax(480, height() - 180));
+    }
+
+    const double wRatio = preferGraphSize ? 0.84 : 0.88;
+    const double hRatio = 0.86;
+    const int minW = qMin(420, qMax(240, vp.width() - 28));
+    const int minH = qMin(300, qMax(200, vp.height() - 24));
+    const int maxW = qMax(minW, vp.width() - (preferGraphSize ? 36 : 28));
+    const int maxH = qMax(minH, vp.height() - 24);
+    int targetW = qBound(minW, qRound(vp.width() * wRatio), maxW);
+    int targetH = qBound(minH, qRound(vp.height() * hRatio), maxH);
+
+    int x = 14;
+    int y = 10;
+    for (int step = 0; step < 8; ++step) {
+        bool overlapsCorner = false;
+        for (QMdiSubWindow *other : d_workspace.subWindowList()) {
+            if (!other || other == sub || other->isHidden() || other->isMinimized())
+                continue;
+            if (MyWidget *omw = qobject_cast<MyWidget *>(other)) {
+                if (omw->status() == MyWidget::Hidden || hiddenWindows.contains(omw)
+                    || outWindows.contains(omw)) {
+                    continue;
+                }
+            }
+            if (qAbs(other->x() - x) <= 10 && qAbs(other->y() - y) <= 10) {
+                overlapsCorner = true;
+                break;
+            }
+        }
+        if (!overlapsCorner)
+            break;
+        const int nextX = x + 26;
+        const int nextY = y + 22;
+        if (nextX + targetW > vp.width() - 10 || nextY + targetH > vp.height() - 10) {
+            if (targetW > minW + 30 && targetH > minH + 24) {
+                targetW = qMax(minW, vp.width() - nextX - 14);
+                targetH = qMax(minH, vp.height() - nextY - 12);
+                x = nextX;
+                y = nextY;
+            } else {
+                x = 14;
+                y = 10;
+                break;
+            }
+        } else {
+            x = nextX;
+            y = nextY;
+        }
+    }
+
+    x = qBound(8, x, qMax(8, vp.width() - targetW - 8));
+    y = qBound(8, y, qMax(8, vp.height() - targetH - 8));
+    sub->resize(targetW, targetH);
+    sub->move(x, y);
+    sub->show();
+}
+
+void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
+{
+    if (d_switching_ui_style)
+        return;
+    struct ReentrancyGuard {
+        bool &flag;
+        explicit ReentrancyGuard(bool &f) : flag(f) { flag = true; }
+        ~ReentrancyGuard() { flag = false; }
+    } guard(d_switching_ui_style);
+
+    auto syncStyleActions = [this](UiStyle st) {
+        if (actionUiStyleToriGraph) {
+            QSignalBlocker b(actionUiStyleToriGraph);
+            actionUiStyleToriGraph->setChecked(st == UiStyle::ToriGraph);
+        }
+        if (actionUiStyleOriginPro) {
+            QSignalBlocker b(actionUiStyleOriginPro);
+            actionUiStyleOriginPro->setChecked(st == UiStyle::OriginPro);
+        }
+    };
+
+    if (d_ui_style == style) {
+        syncStyleActions(style);
+        if (persist && persistsUserSettings())
+            getSettings().setValue(QStringLiteral("/General/UiStyle"), uiStyleName());
+        return;
+    }
+
+    if (d_modern_ribbon && d_modern_ribbon->isFocusHudMode())
+        d_modern_ribbon->setFocusHudMode(false);
+
+    // Save outgoing mode dock/toolbar/layout state before switching
+    if (d_ui_style == UiStyle::ToriGraph) {
+        d_saved_torigraph_dock_state = saveState();
+        if (d_modern_ribbon)
+            d_saved_torigraph_layout_mode = static_cast<int>(d_modern_ribbon->workspaceLayoutMode());
+        for (QMdiSubWindow *sw : d_workspace.subWindowList()) {
+            if (!sw)
+                continue;
+            sw->setProperty("_tg_pre_origin_max", sw->isMaximized());
+            if (!sw->isMaximized() && !sw->isMinimized())
+                sw->setProperty("_tg_pre_origin_geo", sw->geometry());
+            else
+                sw->setProperty("_tg_pre_origin_geo", QVariant());
+        }
+    } else {
+        d_saved_origin_dock_state = saveState();
+    }
+
+    d_ui_style = style;
+    if (qApp)
+        qApp->setProperty("_tg_origin_pro_ui_style", style == UiStyle::OriginPro);
+
+    syncStyleActions(style);
+    if (persist && persistsUserSettings())
+        getSettings().setValue(QStringLiteral("/General/UiStyle"), uiStyleName());
+
+    MyWidget *aw = activeWindow();
+    QApplication *qa = qobject_cast<QApplication *>(qApp);
+
+    if (style == UiStyle::OriginPro) {
+        if (!d_origin_ui)
+            d_origin_ui = new OriginStyleUiManager(this, this);
+
+        OriginStyleTheme::applyOriginTheme(qa, this);
+        d_workspace.setBackground(QColor(0xA0, 0xA0, 0xA0));
+
+        if (d_modern_ribbon) {
+            d_modern_ribbon->setWelcomeHubSuppressed(true);
+            d_modern_ribbon->setWorkspaceLayoutMode(ModernRibbonBar::LayoutFreeMdi);
+        }
+        if (d_empty_graph_pane)
+            d_empty_graph_pane->hide();
+
+        d_origin_ui->activate(aw);
+
+        if (!d_saved_origin_dock_state.isEmpty()) {
+            restoreState(d_saved_origin_dock_state);
+        } else {
+            // OriginPro default: left Project Explorer & bottom Results Log auto-hidden
+            // (accessible via left side rail); right Object Manager visible.
+            explorerWindow.hide();
+            logWindow.hide();
+            d_inspector_user_closed = false;
+            if (d_graph_inspector_dock) {
+                addDockWidget(Qt::RightDockWidgetArea, d_graph_inspector_dock);
+                d_graph_inspector_dock->show();
+            }
+        }
+
+        // Enforce toolbar visibility invariants after restoreState()
+        if (d_ribbon_toolbar)
+            d_ribbon_toolbar->hide();
+        for (QToolBar *tb :
+             { file_tools, edit_tools, table_tools, plot_tools, graph_tools, matrix_plot_tools,
+               graph_3D_tools }) {
+            if (tb)
+                tb->hide();
+        }
+        if (d_origin_ui->sideRail()) {
+            d_origin_ui->sideRail()->setVisible(true);
+            d_origin_ui->sideRail()->setRailActive(true);
+            d_origin_ui->sideRail()->syncDockStates();
+        }
+
+        for (MyWidget *w : windowsList()) {
+            if (Table *tbl = qobject_cast<Table *>(w))
+                tbl->setOriginProStyle(true);
+            else if (MultiLayer *ml = qobject_cast<MultiLayer *>(w))
+                ml->setOriginProStyle(true);
+        }
+
+        if (d_graph_inspector_dock) {
+            d_graph_inspector_dock->setOriginProObjectManagerMode(true);
+            if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw))
+                d_graph_inspector_dock->setTargetMultiLayer(ml, true);
+            else if (Table *tbl = qobject_cast<Table *>(aw))
+                d_graph_inspector_dock->setTargetTable(tbl);
+            else
+                d_graph_inspector_dock->setTargetMultiLayer(nullptr, true);
+        }
+
+        d_origin_ui->updateForActiveWindow(aw);
+
+        if (isVisible() && layout())
+            layout()->activate();
+        for (QMdiSubWindow *sw : d_workspace.subWindowList(QMdiArea::CreationOrder)) {
+            if (!sw || sw->isHidden() || sw->isMinimized())
+                continue;
+            if (MyWidget *mw = qobject_cast<MyWidget *>(sw)) {
+                if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
+                    || outWindows.contains(mw))
+                    continue;
+                if (current_folder && mw->folder() && mw->folder() != current_folder)
+                    continue;
+            }
+            const bool isGraph = (qobject_cast<MultiLayer *>(sw) != nullptr)
+                    || (qobject_cast<Graph3D *>(sw) != nullptr);
+            arrangeOriginProSubWindow(sw, isGraph);
+            sw->setProperty("_tg_origin_framed", true);
+        }
+        if (aw && !aw->isHidden() && !hiddenWindows.contains(aw) && !outWindows.contains(aw)) {
+            d_workspace.setActiveSubWindow(aw);
+            aw->raise();
+        }
+    } else {
+        d_pending_origin_subwindow_arrange = false;
+        if (d_origin_ui)
+            d_origin_ui->deactivate();
+
+        if (d_graph_inspector_dock)
+            d_graph_inspector_dock->setOriginProObjectManagerMode(false);
+
+        OriginStyleTheme::restoreModernTheme(qa, this);
+        d_workspace.setBackground(workspaceColor);
+
+        if (d_modern_ribbon) {
+            d_modern_ribbon->setWelcomeHubSuppressed(false);
+            d_modern_ribbon->setWorkspaceLayoutMode(
+                    static_cast<ModernRibbonBar::WorkspaceLayoutMode>(
+                            qBound(0, d_saved_torigraph_layout_mode, 2)));
+        }
+        if (!d_saved_torigraph_dock_state.isEmpty())
+            restoreState(d_saved_torigraph_dock_state);
+
+        // Enforce ToriGraph visibility invariants after restoreState()
+        if (d_origin_ui) {
+            for (QToolBar *tb : d_origin_ui->originToolBars()) {
+                if (tb)
+                    tb->hide();
+            }
+            if (d_origin_ui->sideRail()) {
+                d_origin_ui->sideRail()->setRailActive(false);
+                d_origin_ui->sideRail()->hide();
+            }
+        }
+        if (d_ribbon_toolbar)
+            d_ribbon_toolbar->show();
+
+        for (MyWidget *w : windowsList()) {
+            if (Table *tbl = qobject_cast<Table *>(w))
+                tbl->setOriginProStyle(false);
+            else if (MultiLayer *ml = qobject_cast<MultiLayer *>(w))
+                ml->setOriginProStyle(false);
+        }
+
+        const ModernRibbonBar::WorkspaceLayoutMode restoredMode =
+                static_cast<ModernRibbonBar::WorkspaceLayoutMode>(
+                        qBound(0, d_saved_torigraph_layout_mode, 2));
+        for (QMdiSubWindow *sw : d_workspace.subWindowList()) {
+            if (!sw || sw->isHidden())
+                continue;
+            if (MyWidget *mw = qobject_cast<MyWidget *>(sw)) {
+                if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
+                    || outWindows.contains(mw))
+                    continue;
+                if (current_folder && mw->folder() && mw->folder() != current_folder)
+                    continue;
+            }
+            sw->setProperty("_tg_origin_framed", QVariant());
+            const QVariant savedMax = sw->property("_tg_pre_origin_max");
+            const QVariant savedGeo = sw->property("_tg_pre_origin_geo");
+            if (restoredMode == ModernRibbonBar::LayoutTabbed) {
+                if (!savedMax.isValid() || savedMax.toBool())
+                    sw->showMaximized();
+            } else if (restoredMode == ModernRibbonBar::LayoutFreeMdi) {
+                if (savedMax.isValid() && savedMax.toBool()) {
+                    sw->showMaximized();
+                } else if (savedGeo.isValid()) {
+                    const QRect r = savedGeo.toRect();
+                    if (r.width() >= 100 && r.height() >= 80) {
+                        if (sw->isMaximized())
+                            sw->showNormal();
+                        sw->setGeometry(r);
+                    }
+                }
+            }
+            sw->setProperty("_tg_pre_origin_max", QVariant());
+            sw->setProperty("_tg_pre_origin_geo", QVariant());
+        }
+
+        aw = activeWindow();
+        if (aw && !aw->isHidden() && !hiddenWindows.contains(aw) && !outWindows.contains(aw)) {
+            d_workspace.setActiveSubWindow(aw);
+            if (restoredMode == ModernRibbonBar::LayoutTabbed && !aw->isMaximized())
+                aw->showMaximized();
+            aw->raise();
+        }
+        if (d_graph_inspector_dock)
+            d_graph_inspector_dock->setTargetMultiLayer(qobject_cast<MultiLayer *>(aw), true);
+        customMenu(aw);
+        customToolBars(aw);
+        if (d_modern_ribbon)
+            d_modern_ribbon->updateActiveContext(aw);
+    }
+
+    updateExplorerAdaptiveLayout();
+    updateGraphInspectorResponsiveness();
+    updateEmptyGraphPanePlaceholder();
+    syncGraphPageAndToolbarMenuState();
 }

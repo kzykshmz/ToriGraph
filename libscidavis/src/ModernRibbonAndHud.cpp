@@ -1090,7 +1090,8 @@ void ModernRibbonBar::updateEmptyWelcomeHub()
         d_watched_empty_graph_pane->hide();
 
     const bool suppressedEnv = !vp || !vp->isVisible() || d_app->isHeadlessMode()
-            || d_app->isOleEmbeddedMode() || d_app->batchMode() || d_focus_hud_mode;
+            || d_app->isOleEmbeddedMode() || d_app->batchMode() || d_focus_hud_mode
+            || d_welcome_hub_suppressed;
     const bool showHub =
             !suppressedEnv && (visibleWindows == 0) && vp->width() >= 260 && vp->height() >= 200;
 
@@ -2475,6 +2476,17 @@ void ModernRibbonBar::initStatusBarZoomControls()
     }
 }
 
+void ModernRibbonBar::setWelcomeHubSuppressed(bool suppressed)
+{
+    if (d_welcome_hub_suppressed == suppressed)
+        return;
+    d_welcome_hub_suppressed = suppressed;
+    if (suppressed && d_welcome_hub_card)
+        d_welcome_hub_card->hide();
+    else if (!suppressed)
+        updateEmptyWelcomeHub();
+}
+
 void ModernRibbonBar::updateStatusBarZoomIndicator(MultiLayer *ml)
 {
     if (d_shutting_down)
@@ -2499,7 +2511,7 @@ void ModernRibbonBar::updateStatusBarZoomIndicator(MultiLayer *ml)
         });
     }
 
-    const bool showZoom = (ml != nullptr);
+    const bool showZoom = (ml != nullptr) && !(d_app && d_app->isOriginProUiStyle());
     if (d_status_zoom_btn) {
         if (showZoom) {
             const int pct = qMax(10, qRound(ml->pageZoom() * 100.0));

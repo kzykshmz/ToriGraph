@@ -1866,7 +1866,7 @@ void ApplicationWindow::applyUserSettings(bool resetScriptingLang)
     if (resetScriptingLang)
         setScriptingLang(defaultScriptingLang);
 
-    d_workspace.setBackground(workspaceColor);
+    d_workspace.setBackground(isOriginProUiStyle() ? QColor(0xA0, 0xA0, 0xA0) : workspaceColor);
 
     QPalette cg = qApp->palette();
     if (panelsColor.isValid())
@@ -2255,6 +2255,17 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
                     .toLower();
     d_saved_split_left_ratio =
             qBound(0.15, settings.value("/SplitWorkspaceLeftRatio", 0.40).toDouble(), 0.85);
+    const QString envUiStyle = qEnvironmentVariable("TORIGRAPH_UI_STYLE").trimmed().toLower();
+    const QString cfgUiStyle =
+            settings.value("/UiStyle", QStringLiteral("torigraph")).toString().trimmed().toLower();
+    const QString desiredUiStyle = envUiStyle.isEmpty() ? cfgUiStyle : envUiStyle;
+    if (desiredUiStyle == QLatin1String("origin")
+        || desiredUiStyle == QLatin1String("originpro")
+        || desiredUiStyle == QLatin1String("origin_pro")) {
+        d_pending_startup_ui_style = desiredUiStyle;
+    } else {
+        d_pending_startup_ui_style.clear();
+    }
 
     recentProjects = settings.value("/RecentProjects").toStringList();
     // Follows an ugly hack added by Ion in order to fix Qt4 porting issues
@@ -2335,6 +2346,7 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         }
 
         // restore dock windows and tool bars
+        d_saved_origin_dock_state = settings.value("/OriginStyleDockWindows").toByteArray();
         restoreState(settings.value("/DockWindows").toByteArray());
         for (QDockWidget *dw : findChildren<QDockWidget *>()) {
             if (!dw || dw->isFloating())
@@ -2835,16 +2847,27 @@ void ApplicationWindow::saveSettings()
 #endif
     settings.setValue("/Language", appLanguage);
     settings.setValue("/ShowWindowsPolicy", show_windows_policy);
-    settings.setValue("/TabbedWorkspaceView", isTabbedWorkspaceView());
-    if (d_modern_ribbon) {
-        settings.setValue("/WorkspaceLayoutMode", d_modern_ribbon->workspaceLayoutModeName());
-        settings.setValue("/SplitWorkspaceLeftRatio", d_modern_ribbon->splitLeftRatio());
-    } else {
-        settings.setValue("/WorkspaceLayoutMode",
-                          isTabbedWorkspaceView() ? QStringLiteral("tabbed")
-                                                  : QStringLiteral("mdi"));
+    if (isOriginProUiStyle()) {
+        settings.setValue("/TabbedWorkspaceView", d_saved_torigraph_layout_mode == 0);
+        const char *modeName = (d_saved_torigraph_layout_mode == 0)
+                ? "tabbed"
+                : ((d_saved_torigraph_layout_mode == 1) ? "split" : "mdi");
+        settings.setValue("/WorkspaceLayoutMode", QString::fromLatin1(modeName));
         settings.setValue("/SplitWorkspaceLeftRatio", d_saved_split_left_ratio);
+    } else {
+        settings.setValue("/TabbedWorkspaceView", isTabbedWorkspaceView());
+        if (d_modern_ribbon) {
+            settings.setValue("/WorkspaceLayoutMode", d_modern_ribbon->workspaceLayoutModeName());
+            settings.setValue("/SplitWorkspaceLeftRatio", d_modern_ribbon->splitLeftRatio());
+        } else {
+            settings.setValue("/WorkspaceLayoutMode",
+                              isTabbedWorkspaceView() ? QStringLiteral("tabbed")
+                                                      : QStringLiteral("mdi"));
+            settings.setValue("/SplitWorkspaceLeftRatio", d_saved_split_left_ratio);
+        }
     }
+    if (qEnvironmentVariableIsEmpty("TORIGRAPH_UI_STYLE"))
+        settings.setValue("/UiStyle", uiStyleName());
     settings.setValue("/RecentProjects", recentProjects);
     settings.setValue("/Style", appStyle);
     settings.setValue("/AutoSave", autoSave);
@@ -2859,7 +2882,15 @@ void ApplicationWindow::saveSettings()
 
     if (!d_ole_embedded && !(d_modern_ribbon && d_modern_ribbon->isFocusHudMode())) {
         settings.setValue("/ProjectWindow/Geometry", saveGeometry());
-        settings.setValue("/DockWindows", saveState());
+        if (isOriginProUiStyle()) {
+            settings.setValue("/OriginStyleDockWindows", saveState());
+            if (!d_saved_torigraph_dock_state.isEmpty())
+                settings.setValue("/DockWindows", d_saved_torigraph_dock_state);
+        } else {
+            settings.setValue("/DockWindows", saveState());
+            if (!d_saved_origin_dock_state.isEmpty())
+                settings.setValue("/OriginStyleDockWindows", d_saved_origin_dock_state);
+        }
         settings.setValue("/ExplorerSplitter", explorerSplitter->saveState());
     }
 

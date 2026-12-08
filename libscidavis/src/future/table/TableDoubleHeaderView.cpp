@@ -146,6 +146,42 @@ QString stripOuterUnitBracketsForHeader(const QString &raw)
     }
     return u;
 }
+
+QString formatOriginProColumnHeaderText(const Column *col, const QString &rawDisplayText)
+{
+    QString text = rawDisplayText.trimmed();
+    if (col) {
+        const SciDAVis::PlotDesignation pd = col->plotDesignation();
+        if (pd == SciDAVis::noDesignation) {
+            if (col->property("_tg_label_role").toBool())
+                return col->name() + QStringLiteral("(L)");
+            return col->name();
+        }
+        const QString colName = col->name();
+        if (text.startsWith(colName) && text.size() > colName.size()
+            && text.at(colName.size()) == QLatin1Char('[') && text.endsWith(QLatin1Char(']'))) {
+            const QString inner = text.mid(colName.size() + 1, text.size() - colName.size() - 2);
+            return colName + QLatin1Char('(') + inner + QLatin1Char(')');
+        }
+        switch (pd) {
+        case SciDAVis::X:
+            return colName + QStringLiteral("(X)");
+        case SciDAVis::Y:
+            return colName + QStringLiteral("(Y)");
+        case SciDAVis::Z:
+            return colName + QStringLiteral("(Z)");
+        case SciDAVis::xErr:
+            return colName + QStringLiteral("(xEr)");
+        case SciDAVis::yErr:
+            return colName + QStringLiteral("(yEr)");
+        default:
+            break;
+        }
+    }
+    static const QRegularExpression kBracketSuffix(QStringLiteral("\\[([^\\[\\]]+)\\]$"));
+    text.replace(kBracketSuffix, QStringLiteral("(\\1)"));
+    return text;
+}
 } // namespace
 
 TableCommentsHeaderView::TableCommentsHeaderView(QWidget *parent)
@@ -224,9 +260,13 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
 
     painter->save();
     painter->setClipRect(rect);
-    painter->fillRect(rect, QColor(0xF8, 0xFA, 0xFC));
-    painter->setPen(QColor(0xE2, 0xE8, 0xF0));
-    painter->drawLine(rect.topRight(), rect.bottomRight());
+    if (d_origin_pro_style) {
+        painter->fillRect(rect, QColor(0xFF, 0xFF, 0xCC));
+    } else {
+        painter->fillRect(rect, QColor(0xF8, 0xFA, 0xFC));
+        painter->setPen(QColor(0xE2, 0xE8, 0xF0));
+        painter->drawLine(rect.topRight(), rect.bottomRight());
+    }
 
     const Column *col = d_table_model ? d_table_model->column(logicalIndex) : nullptr;
     const QString ln = col ? col->longName().trimmed() : QString();
@@ -247,9 +287,18 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
         if (rowTop >= rect.bottom())
             break;
         const QRect rowRect(rect.left(), rowTop, rect.width(), lineH);
+        if (d_origin_pro_style && r == 3) {
+            const QRect fxFillRect(rect.left(), rowTop, rect.width(), rect.bottom() - rowTop + 1);
+            painter->fillRect(fxFillRect,
+                              !fxErr.isEmpty() ? QColor(0xFE, 0xF2, 0xF2)
+                                               : QColor(0xEE, 0xF7, 0xE4));
+        }
         if (r < nRows - 1 && rowRect.bottom() < rect.bottom()) {
-            painter->setPen(QColor(0xEE, 0xF2, 0xF6));
-            painter->drawLine(rect.left() + 1, rowRect.bottom(), rect.right() - 1,
+            painter->setPen(d_origin_pro_style ? QColor(0xC8, 0xC8, 0xA4)
+                                               : QColor(0xEE, 0xF2, 0xF6));
+            painter->drawLine(d_origin_pro_style ? rect.left() : rect.left() + 1,
+                              rowRect.bottom(),
+                              d_origin_pro_style ? rect.right() : rect.right() - 1,
                               rowRect.bottom());
         }
 
@@ -276,8 +325,11 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
         } else {
             if (!fx.isEmpty() || !fxErr.isEmpty()) {
                 const bool hasErr = !fxErr.isEmpty();
-                painter->fillRect(rowRect,
-                                  hasErr ? QColor(0xFE, 0xF2, 0xF2) : QColor(0xEF, 0xF6, 0xFF));
+                if (!d_origin_pro_style) {
+                    painter->fillRect(rowRect,
+                                      hasErr ? QColor(0xFE, 0xF2, 0xF2)
+                                             : QColor(0xEF, 0xF6, 0xFF));
+                }
                 if (hasErr) {
                     painter->setPen(QColor(0xFC, 0xA5, 0xA5));
                     painter->drawLine(rowRect.left(), rowRect.bottom(), rowRect.right(),
@@ -291,11 +343,15 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
                                           rowRect.top() + (rowRect.height() - badgeH) / 2, badgeW,
                                           badgeH);
                     painter->save();
-                    painter->setRenderHint(QPainter::Antialiasing, true);
+                    painter->setRenderHint(QPainter::Antialiasing, !d_origin_pro_style);
                     painter->setPen(Qt::NoPen);
                     painter->setBrush(hasErr ? QColor(0xDC, 0x26, 0x26)
-                                             : QColor(0x25, 0x63, 0xEB));
-                    painter->drawRoundedRect(badgeRect, 3.0, 3.0);
+                                             : (d_origin_pro_style ? QColor(0x16, 0x65, 0x34)
+                                                                   : QColor(0x25, 0x63, 0xEB)));
+                    if (d_origin_pro_style)
+                        painter->drawRect(badgeRect);
+                    else
+                        painter->drawRoundedRect(badgeRect, 3.0, 3.0);
                     QFont badgeFont = baseFont;
                     badgeFont.setPointSizeF(qMax(7.0, baseFont.pointSizeF() * 0.78));
                     badgeFont.setWeight(QFont::Bold);
@@ -306,7 +362,9 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
                     textLeftPad = badgeW + 8;
                 }
                 const QString exprTxt = !fx.isEmpty() ? fx : fxErr;
-                lineCol = hasErr ? QColor(0xDC, 0x26, 0x26) : QColor(0x1E, 0x40, 0xAF);
+                lineCol = hasErr ? QColor(0xDC, 0x26, 0x26)
+                                 : (d_origin_pro_style ? QColor(0x16, 0x65, 0x34)
+                                                       : QColor(0x1E, 0x40, 0xAF));
                 const QFontMetrics lfm(lineFont);
                 const QRect exprRect = rowRect.adjusted(textLeftPad, 0, -5, 0);
                 if (exprRect.width() > 4) {
@@ -364,8 +422,15 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
         }
     }
 
-    painter->setPen(QColor(0xCB, 0xD5, 0xE1));
-    painter->drawLine(rect.bottomLeft(), rect.bottomRight());
+    if (d_origin_pro_style) {
+        painter->setPen(QColor(0xB8, 0xB8, 0xA0));
+        painter->drawLine(rect.topRight(), rect.bottomRight());
+        painter->setPen(QColor(0xC8, 0xC8, 0xA4));
+        painter->drawLine(rect.bottomLeft(), rect.bottomRight());
+    } else {
+        painter->setPen(QColor(0xCB, 0xD5, 0xE1));
+        painter->drawLine(rect.bottomLeft(), rect.bottomRight());
+    }
     painter->restore();
 }
 
@@ -375,6 +440,9 @@ TableDoubleHeaderView::TableDoubleHeaderView(QWidget *parent) : QHeaderView(Qt::
     d_slave = new TableCommentsHeaderView();
     d_slave->setDefaultAlignment(Qt::AlignLeft | Qt::AlignTop);
     d_show_comments = true;
+    d_origin_pro_style = (qApp && qApp->property("_tg_origin_pro_ui_style").toBool());
+    if (d_origin_pro_style && d_slave)
+        d_slave->setOriginProStyle(true);
 }
 
 TableDoubleHeaderView::~TableDoubleHeaderView()
@@ -432,43 +500,97 @@ void TableDoubleHeaderView::paintSection(QPainter *painter, const QRect &rect,
     QRect master_rect = rect;
     if (d_show_comments && rect.height() > topH)
         master_rect = QRect(rect.left(), rect.top(), rect.width(), topH);
-    QHeaderView::paintSection(painter, master_rect, logicalIndex);
 
-    if (TableModel *tm = qobject_cast<TableModel *>(QHeaderView::model())) {
-        const Column *col = tm->column(logicalIndex);
-        const QString fx = extractColumnFormula(col);
-        const QString fxErr = col ? col->formulaError().trimmed() : QString();
-        const bool hasErr = !fxErr.isEmpty();
-        if (painter && (!fx.isEmpty() || hasErr)) {
-            painter->save();
-            if (hasErr) {
-                painter->setPen(QPen(QColor(0xDC, 0x26, 0x26), 2));
-                painter->drawLine(master_rect.left() + 1, master_rect.bottom(),
-                                  master_rect.right() - 1, master_rect.bottom());
-            }
-            if (master_rect.width() >= 48) {
-                const QRect badgeRect(master_rect.right() - 24,
-                                      master_rect.top() + (master_rect.height() - 15) / 2, 20, 15);
-                painter->setRenderHint(QPainter::Antialiasing, true);
-                painter->setPen(QPen(hasErr ? QColor(0xDC, 0x26, 0x26) : QColor(0x93, 0xC5, 0xFD),
-                                     1));
-                painter->setBrush(hasErr ? QColor(0xFE, 0xE2, 0xE2) : QColor(0xEF, 0xF6, 0xFF));
-                painter->drawRoundedRect(badgeRect, 3.0, 3.0);
-                QFont bf = font();
-                bf.setPointSizeF(qMax(7.0, bf.pointSizeF() * 0.76));
-                bf.setWeight(QFont::Bold);
-                painter->setFont(bf);
-                painter->setPen(hasErr ? QColor(0xB9, 0x1C, 0x1C) : QColor(0x1D, 0x4E, 0xD8));
-                painter->drawText(badgeRect, Qt::AlignCenter, QStringLiteral("fx"));
-            }
-            painter->restore();
+    TableModel *tm = qobject_cast<TableModel *>(QHeaderView::model());
+    const Column *col = tm ? tm->column(logicalIndex) : nullptr;
+    const QString fx = extractColumnFormula(col);
+    const QString fxErr = col ? col->formulaError().trimmed() : QString();
+    const bool hasErr = !fxErr.isEmpty();
+    const bool hasFxBadge = (!fx.isEmpty() || hasErr) && master_rect.width() >= 48;
+
+    if (d_origin_pro_style && painter) {
+        painter->save();
+        painter->setClipRect(master_rect);
+        bool isColSelected = false;
+        if (selectionModel())
+            isColSelected = selectionModel()->columnIntersectsSelection(logicalIndex, rootIndex());
+        painter->fillRect(master_rect,
+                          isColSelected ? QColor(0xC7, 0xDC, 0xF4) : QColor(0xE2, 0xE5, 0xEC));
+        if (isColSelected) {
+            painter->setPen(QColor(0x5B, 0x9B, 0xD5));
+            painter->drawRect(master_rect.adjusted(0, 0, -1, -1));
+        } else {
+            painter->setPen(QColor(0xB0, 0xB6, 0xC2));
+            painter->drawLine(master_rect.topLeft(), master_rect.topRight());
+            painter->drawLine(master_rect.topRight(), master_rect.bottomRight());
+            painter->drawLine(master_rect.bottomLeft(), master_rect.bottomRight());
+            if (visualIndex(logicalIndex) == 0)
+                painter->drawLine(master_rect.topLeft(), master_rect.bottomLeft());
         }
+
+        const QString rawDisp = QHeaderView::model()
+                ? QHeaderView::model()
+                          ->headerData(logicalIndex, Qt::Horizontal, Qt::DisplayRole)
+                          .toString()
+                : QString();
+        const QString dispText = formatOriginProColumnHeaderText(col, rawDisp);
+        QFont hdrFont = font();
+        hdrFont.setBold(true);
+        painter->setFont(hdrFont);
+        painter->setPen(QColor(0x11, 0x18, 0x27));
+        const QRect textRect =
+                master_rect.adjusted(4, 0, hasFxBadge ? -26 : -4, 0);
+        if (textRect.width() > 4) {
+            const QFontMetrics fm(hdrFont);
+            painter->drawText(textRect, Qt::AlignCenter,
+                              fm.elidedText(dispText, Qt::ElideRight, textRect.width()));
+        }
+        painter->restore();
+    } else {
+        QHeaderView::paintSection(painter, master_rect, logicalIndex);
+    }
+
+    if (tm && painter && (!fx.isEmpty() || hasErr)) {
+        painter->save();
+        if (hasErr) {
+            painter->setPen(QPen(QColor(0xDC, 0x26, 0x26), 2));
+            painter->drawLine(master_rect.left() + 1, master_rect.bottom(),
+                              master_rect.right() - 1, master_rect.bottom());
+        }
+        if (hasFxBadge) {
+            const QRect badgeRect(master_rect.right() - 24,
+                                  master_rect.top() + (master_rect.height() - 15) / 2, 20, 15);
+            painter->setRenderHint(QPainter::Antialiasing, !d_origin_pro_style);
+            painter->setPen(QPen(hasErr ? QColor(0xDC, 0x26, 0x26) : QColor(0x93, 0xC5, 0xFD), 1));
+            painter->setBrush(hasErr ? QColor(0xFE, 0xE2, 0xE2) : QColor(0xEF, 0xF6, 0xFF));
+            if (d_origin_pro_style)
+                painter->drawRect(badgeRect);
+            else
+                painter->drawRoundedRect(badgeRect, 3.0, 3.0);
+            QFont bf = font();
+            bf.setPointSizeF(qMax(7.0, bf.pointSizeF() * 0.76));
+            bf.setWeight(QFont::Bold);
+            painter->setFont(bf);
+            painter->setPen(hasErr ? QColor(0xB9, 0x1C, 0x1C) : QColor(0x1D, 0x4E, 0xD8));
+            painter->drawText(badgeRect, Qt::AlignCenter, QStringLiteral("fx"));
+        }
+        painter->restore();
     }
 
     if (d_show_comments && rect.height() > topH) {
         QRect slave_rect(rect.left(), rect.top() + topH, rect.width(), rect.height() - topH);
         d_slave->paintSection(painter, slave_rect, logicalIndex);
     }
+}
+
+void TableDoubleHeaderView::setOriginProStyle(bool enabled)
+{
+    if (d_origin_pro_style == enabled)
+        return;
+    d_origin_pro_style = enabled;
+    if (d_slave)
+        d_slave->setOriginProStyle(enabled);
+    refresh();
 }
 
 bool TableDoubleHeaderView::areCommentsShown() const
@@ -799,7 +921,12 @@ void TableDoubleHeaderView::beginInlineSubHeaderEdit(int logicalCol, int subRow)
     d_inline_had_multiline_comment = false;
     if (subRow == 0) {
         ed->setText(col->longName());
-        ed->setPlaceholderText(tr("Long Name"));
+        const QString lnTr = tr("Long Name");
+        const QString lnPlaceholder =
+                (d_origin_pro_style && lnTr == QString::fromUtf8("長い名前"))
+                ? QString::fromUtf8("ロングネーム")
+                : lnTr;
+        ed->setPlaceholderText(lnPlaceholder);
     } else if (subRow == 1) {
         ed->setText(stripOuterUnitBracketsForHeader(col->units()));
         ed->setPlaceholderText(tr("Units (e.g. MPa, %)"));

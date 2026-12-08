@@ -2575,14 +2575,13 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
     const QString preservedName = this->name();
     const QRect preservedWindowGeo = this->geometry();
 
-    // Detach old LayerButtons safely without synchronous delete
+    // Detach old LayerButtons safely without dropping Qt's QObject::destroyed() connection
     const QWidgetList oldButtons = buttonsList;
     buttonsList.clear();
     for (QWidget *bw : oldButtons) {
         if (!bw)
             continue;
-        bw->blockSignals(true);
-        bw->disconnect();
+        bw->disconnect(this);
         if (layerButtonsBox)
             layerButtonsBox->removeWidget(bw);
         bw->hide();
@@ -2603,8 +2602,10 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
             gr->disableTools();
             gr->deselectMarker();
         }
-        gw->blockSignals(true);
-        gw->disconnect();
+        gw->disconnect(this);
+        gw->removeEventFilter(this);
+        if (app)
+            gw->disconnect(app);
         gw->hide();
         gw->setParent(nullptr);
         gw->deleteLater();

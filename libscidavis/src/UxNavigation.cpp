@@ -1645,6 +1645,10 @@ void ApplicationWindow::offerPlotAfterImport(Table *table)
 {
     if (!table || d_headless_mode || m_batch || !tableCanOfferPlotThisDataBar(table))
         return;
+    if (isOriginProUiStyle()) {
+        ToriUx::dismissPlotThisDataBar(table);
+        return;
+    }
     if (tableAlreadyHasMultiLayer(this, table)) {
         ToriUx::dismissPlotThisDataBar(table);
         return;

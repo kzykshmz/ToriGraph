@@ -62,6 +62,8 @@ public:
     int subRowLineHeight() const;
     int subRowCount() const;
     bool anyColumnHasFormula() const;
+    void setOriginProStyle(bool enabled) { d_origin_pro_style = enabled; update(); }
+    bool isOriginProStyle() const { return d_origin_pro_style; }
 
 protected:
     virtual void paintSection(QPainter *painter, const QRect &rect,
@@ -69,6 +71,7 @@ protected:
 
     // QPointer: TableView deletes its model before ~QWidget, which may still ask for sizeHint().
     QPointer<TableModel> d_table_model;
+    bool d_origin_pro_style = false;
     // anyColumnHasFormula() cache, valid while Column::formulaEpoch() stays the same
     mutable quint64 d_formula_scan_epoch = 0;
     mutable const void *d_formula_scan_model = nullptr;
@@ -112,6 +115,8 @@ public:
     void beginInlineSubHeaderEdit(int logicalCol, int subRow);
     void commitInlineSubHeaderEdit();
     void cancelInlineSubHeaderEdit();
+    void setOriginProStyle(bool enabled);
+    bool isOriginProStyle() const { return d_origin_pro_style; }
 
 public slots:
     // adjust geometry and repaint header
@@ -152,6 +157,7 @@ protected:
     int d_last_subrow_count = 4;
     bool d_refresh_pending = false;
     bool d_subrow_check_pending = false;
+    bool d_origin_pro_style = false;
     QPointer<QAbstractItemModel> d_observed_model;
 };
 

@@ -35,6 +35,7 @@
 #include "IconLoader.h"
 #include <QString>
 #include <QBrush>
+#include <QCoreApplication>
 #include <QIcon>
 #include <QLocale>
 #include <QPixmap>
@@ -83,6 +84,17 @@ bool parseLocaleOrCScalar(const QString &trimmed, double *outVal)
     return false;
 }
 
+bool isOriginProStyleActive(const TableModel *model)
+{
+    if (!model)
+        return false;
+    const QVariant prop = model->property("_tg_origin_pro_style");
+    if (prop.isValid())
+        return prop.toBool();
+    const QCoreApplication *app = QCoreApplication::instance();
+    return app && app->property("_tg_origin_pro_ui_style").toBool();
+}
+
 } // namespace
 
 TableModel::TableModel(future::Table *table)
@@ -94,6 +106,10 @@ TableModel::TableModel(future::Table *table)
       d_read_only(false)
 #endif
 {
+    if (QCoreApplication::instance()
+        && QCoreApplication::instance()->property("_tg_origin_pro_ui_style").toBool()) {
+        setProperty("_tg_origin_pro_style", true);
+    }
     if (d_table) {
         connect(d_table, SIGNAL(columnsAboutToBeInserted(int, QList<Column *>)), this,
                 SLOT(handleColumnsAboutToBeInserted(int, QList<Column *>)));
@@ -192,6 +208,27 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
             return QVariant(QBrush(QColor(0xff, 0, 0))); // invalid -> red letters
         else
             return QVariant(QBrush(QColor(0, 0, 0)));
+    }
+    case Qt::BackgroundRole: {
+        if (isOriginProStyleActive(this) && row >= 0 && row < d_table->rowCount()
+            && col >= 0 && col < d_table->columnCount()) {
+            return QVariant(QBrush(QColor(Qt::white)));
+        }
+        break;
+    }
+    case Qt::TextAlignmentRole: {
+        if (isOriginProStyleActive(this) && !d_formula_mode && row >= 0
+            && row < d_table->rowCount() && col >= 0 && col < d_table->columnCount()) {
+            if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric)
+                return QVariant(int(Qt::AlignRight | Qt::AlignVCenter));
+            if (!beyondData && !col_ptr->isInvalid(row)) {
+                const QString txt = col_ptr->asStringColumn()->textAt(row).trimmed();
+                if (parseLocaleOrCScalar(txt, nullptr))
+                    return QVariant(int(Qt::AlignRight | Qt::AlignVCenter));
+            }
+            return QVariant(int(Qt::AlignLeft | Qt::AlignVCenter));
+        }
+        break;
     }
     case MaskingRole:
         return QVariant(col_ptr->isMasked(row));

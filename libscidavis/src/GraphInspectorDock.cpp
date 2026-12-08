@@ -1008,6 +1008,8 @@ GraphInspectorDock::GraphInspectorDock(ApplicationWindow *app, QWidget *parent)
         }
     });
 
+    d_origin_object_mgr_mode = (qApp && qApp->property("_tg_origin_pro_ui_style").toBool());
+
     buildUi();
     applyTheme();
     retranslateUi();
@@ -1075,8 +1077,14 @@ void GraphInspectorDock::changeEvent(QEvent *event)
         retranslateUi();
         refreshAll(false);
     } else if (event->type() == QEvent::PaletteChange || event->type() == QEvent::StyleChange) {
-        applyTheme();
-        refreshObjectTree();
+        if (!d_style_refresh_queued) {
+            d_style_refresh_queued = true;
+            QTimer::singleShot(0, this, [this]() {
+                d_style_refresh_queued = false;
+                applyTheme();
+                refreshObjectTree();
+            });
+        }
     }
 }
 
@@ -1097,18 +1105,18 @@ void GraphInspectorDock::closeEvent(QCloseEvent *event)
 void GraphInspectorDock::showEvent(QShowEvent *event)
 {
     QDockWidget::showEvent(event);
-    // The main window lays a dock out before it is first shown and keeps that width (about
-    // 250 px, the minimum, where typeface names and scope texts are cut off): give it the
-    // 320 px default once it is on screen.
+    // The main window lays a dock out before it is first shown and keeps that width: give it
+    // the mode-appropriate default width once it is on screen (225 px in OriginPro Object
+    // Manager mode, 320 px in ToriGraph Inspector mode).
     if (d_default_width_given || d_collapsed_rail || isFloating() || !d_app)
         return;
     d_default_width_given = true;
     QPointer<GraphInspectorDock> self(this);
     QTimer::singleShot(0, this, [self]() {
         if (!self || self->d_collapsed_rail || self->isFloating() || !self->d_app
-            || !self->isVisible() || self->width() >= 320)
+            || !self->isVisible())
             return;
-        self->d_app->resizeDocks({ self.data() }, { 320 }, Qt::Horizontal);
+        self->updateDockWidthForMode(false);
     });
 }
 
@@ -1122,6 +1130,8 @@ void GraphInspectorDock::resizeEvent(QResizeEvent *event)
 void GraphInspectorDock::adjustDefaultSplitterSizes()
 {
     if (d_user_resized_splitter || !d_splitter || d_collapsed_rail)
+        return;
+    if (d_origin_object_mgr_mode && (!d_origin_inspector_expanded || d_target_ml.isNull()))
         return;
     const int availH = d_splitter->height();
     if (availH < 200)
@@ -1231,9 +1241,40 @@ void GraphInspectorDock::setUserPinned(bool pinned)
 QSize GraphInspectorDock::sizeHint() const
 {
     QSize s = QDockWidget::sizeHint();
-    if (!d_collapsed_rail)
-        s.setWidth(qBound(320, s.width(), 440));
+    if (!d_collapsed_rail) {
+        if (d_origin_object_mgr_mode)
+            s.setWidth(d_origin_inspector_expanded ? qBound(240, s.width(), 320) : 225);
+        else
+            s.setWidth(qBound(320, s.width(), 440));
+    }
     return s;
+}
+
+void GraphInspectorDock::updateDockWidthForMode(bool forceResize)
+{
+    if (d_collapsed_rail || isFloating() || !d_app)
+        return;
+    if (d_origin_object_mgr_mode) {
+        const int targetW = d_origin_inspector_expanded ? 300 : 225;
+        setMinimumWidth(195);
+        setMaximumWidth(440);
+        if (forceResize || width() != targetW) {
+            if (width() < 195 || width() > 440)
+                resize(targetW, height());
+            d_app->resizeDocks({ this }, { targetW }, Qt::Horizontal);
+        }
+    } else {
+        // 320 px: Japanese labels and values (typeface names, scope texts) were cut off at the
+        // former 288 px; the inspector may be widened further by the user.
+        setMinimumWidth(252);
+        setMaximumWidth(440);
+        if (forceResize || width() < 320) {
+            const int targetW = qMax(320, width());
+            if (width() < 252 || width() > 440)
+                resize(320, height());
+            d_app->resizeDocks({ this }, { targetW }, Qt::Horizontal);
+        }
+    }
 }
 
 void GraphInspectorDock::applyCollapsedGeometry()
@@ -1252,14 +1293,7 @@ void GraphInspectorDock::applyCollapsedGeometry()
         if (d_app)
             d_app->resizeDocks({ this }, { targetW }, Qt::Horizontal);
     } else {
-        // 320 px: Japanese labels and values (typeface names, scope texts) were cut off at the
-        // former 288 px; the inspector may be widened further by the user.
-        setMinimumWidth(252);
-        setMaximumWidth(440);
-        if (width() < 252 || width() > 440)
-            resize(320, height());
-        if (d_app)
-            d_app->resizeDocks({ this }, { qMax(320, width()) }, Qt::Horizontal);
+        updateDockWidthForMode(true);
         QTimer::singleShot(0, this, [this]() {
             adjustDefaultSplitterSizes();
             updatePropScrollCue();
@@ -1362,16 +1396,166 @@ bool GraphInspectorDock::isShowingQuickStart() const
             && d_content_stack->currentWidget() == d_empty_quickstart_panel;
 }
 
+void GraphInspectorDock::setOriginProObjectManagerMode(bool enabled)
+{
+    if (d_origin_object_mgr_mode == enabled) {
+        if (!d_collapsed_rail && !isFloating() && d_app)
+            updateDockWidthForMode(true);
+        return;
+    }
+    d_origin_object_mgr_mode = enabled;
+    if (enabled) {
+        d_origin_inspector_expanded = false;
+        if (!d_target_ml && !d_target_table && d_app) {
+            if (Table *activeTbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
+                d_target_table = activeTbl;
+                connectTableSignals(activeTbl);
+            }
+        }
+    } else {
+        d_user_resized_splitter = false;
+    }
+    applyTheme();
+    retranslateUi();
+    refreshAll(false);
+    updateDockWidthForMode(true);
+    if (!d_collapsed_rail && (!enabled || (d_origin_inspector_expanded && !d_target_ml.isNull()))) {
+        QTimer::singleShot(0, this, [this]() {
+            adjustDefaultSplitterSizes();
+            updatePropScrollCue();
+        });
+    }
+}
+
+void GraphInspectorDock::updateOriginProInspectorVisibility()
+{
+    const bool hasGraph = !d_target_ml.isNull();
+    if (d_origin_inspector_toggle_btn) {
+        const bool showToggle = d_origin_object_mgr_mode && hasGraph;
+        d_origin_inspector_toggle_btn->setVisible(showToggle);
+        if (showToggle) {
+            QSignalBlocker sb(d_origin_inspector_toggle_btn);
+            d_origin_inspector_toggle_btn->setChecked(d_origin_inspector_expanded);
+        }
+    }
+    if (d_bottom_inspector_pane) {
+        const bool showBottom = !d_origin_object_mgr_mode
+                || (hasGraph && d_origin_inspector_expanded);
+        d_bottom_inspector_pane->setVisible(showBottom);
+        if (showBottom && d_splitter) {
+            d_user_resized_splitter = false;
+            adjustDefaultSplitterSizes();
+        }
+    }
+}
+
+void GraphInspectorDock::setTargetTable(Table *table)
+{
+    if (d_target_table == table && !d_target_ml) {
+        if (d_origin_object_mgr_mode)
+            refreshAll(false);
+        return;
+    }
+
+    if (d_annot_commit_timer && d_annot_commit_timer->isActive())
+        flushPendingAnnotationEdit();
+    if (d_axis_title_timer && d_axis_title_timer->isActive())
+        flushPendingAxisTitleEdit();
+    flushPendingPlotTitleEdit();
+    flushPendingLegendHeaderEdit();
+
+    if (d_coalesce_refresh_timer && d_coalesce_refresh_timer->isActive())
+        d_coalesce_refresh_timer->stop();
+
+    if (d_target_ml)
+        disconnect(d_target_ml, nullptr, this, nullptr);
+    for (const QPointer<Graph> &gPtr : d_bound_layers) {
+        if (gPtr)
+            disconnect(gPtr.data(), nullptr, this, nullptr);
+    }
+    d_bound_layers.clear();
+    d_target_ml = nullptr;
+
+    if (d_target_table)
+        disconnect(d_target_table, nullptr, this, nullptr);
+    if (d_bound_table_future)
+        disconnect(d_bound_table_future, nullptr, this, nullptr);
+    d_bound_table_future = nullptr;
+
+    d_target_table = table;
+    if (table)
+        connectTableSignals(table);
+
+    refreshAll(false);
+    if (d_collapsed_rail)
+        applyCollapsedGeometry();
+}
+
+void GraphInspectorDock::connectTableSignals(Table *table)
+{
+    if (!table)
+        return;
+    disconnect(table, nullptr, this, nullptr);
+    connect(table, &QObject::objectNameChanged, this, [this](const QString &) {
+        if (d_origin_object_mgr_mode && d_target_table && !d_target_ml && !d_syncing_tree)
+            refreshAll(false);
+    });
+    connect(table, &QObject::destroyed, this, [this](QObject *dead) {
+        if (d_target_table.data() == dead) {
+            d_target_table = nullptr;
+            d_bound_table_future = nullptr;
+            refreshAll(false);
+        }
+    });
+    if (table->d_future_table) {
+        if (d_bound_table_future)
+            disconnect(d_bound_table_future, nullptr, this, nullptr);
+        d_bound_table_future = table->d_future_table.data();
+        auto refreshIfActiveTable = [this]() {
+            if (d_origin_object_mgr_mode && d_target_table && !d_target_ml && !d_syncing_tree)
+                refreshObjectTree();
+        };
+        connect(table->d_future_table.data(), &future::Table::columnsInserted, this,
+                [refreshIfActiveTable](int, int) { refreshIfActiveTable(); });
+        connect(table->d_future_table.data(), &future::Table::columnsRemoved, this,
+                [refreshIfActiveTable](int, int) { refreshIfActiveTable(); });
+        connect(table->d_future_table.data(), &future::Table::headerDataChanged, this,
+                [refreshIfActiveTable](Qt::Orientation o, int, int) {
+                    if (o == Qt::Horizontal)
+                        refreshIfActiveTable();
+                });
+    }
+}
+
 void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
 {
+    if (ml) {
+        if (d_target_table)
+            disconnect(d_target_table, nullptr, this, nullptr);
+        if (d_bound_table_future)
+            disconnect(d_bound_table_future, nullptr, this, nullptr);
+        d_target_table = nullptr;
+        d_bound_table_future = nullptr;
+    } else if (d_origin_object_mgr_mode && !d_target_table && d_app) {
+        if (Table *activeTbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
+            d_target_table = activeTbl;
+            connectTableSignals(activeTbl);
+        }
+    }
+
     if (d_target_ml == ml && !forceRefresh) {
         if (d_header_target_lbl && ml) {
             const QString winName = ml->name();
             if (d_header_target_lbl->text() != winName)
                 d_header_target_lbl->setText(winName);
         }
-        if (!ml)
+        if (!ml) {
+            if (d_origin_object_mgr_mode && d_target_table) {
+                refreshAll(false);
+                return;
+            }
             updateQuickStartPlotButtonState();
+        }
         syncInspectorFromSelection(false);
         return;
     }
@@ -1465,6 +1649,12 @@ void GraphInspectorDock::connectMultiLayerSignals(MultiLayer *ml)
         }
         d_target_ml = nullptr;
         d_bound_layers.clear();
+        if (d_origin_object_mgr_mode && !d_target_table && d_app) {
+            if (Table *activeTbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
+                d_target_table = activeTbl;
+                connectTableSignals(activeTbl);
+            }
+        }
         refreshAll();
         if (d_collapsed_rail)
             applyCollapsedGeometry();
@@ -1522,11 +1712,12 @@ void GraphInspectorDock::buildUi()
     d_header_bar = new QFrame(d_expanded_panel);
     d_header_bar->setObjectName(QStringLiteral("InspectorHeaderBar"));
     QHBoxLayout *hdrLayout = new QHBoxLayout(d_header_bar);
-    hdrLayout->setContentsMargins(8, 5, 6, 5);
+    hdrLayout->setContentsMargins(6, 4, 4, 4);
     hdrLayout->setSpacing(4);
 
     d_header_title_lbl = new QLabel(d_header_bar);
     d_header_title_lbl->setObjectName(QStringLiteral("InspectorHeaderTitle"));
+    d_header_title_lbl->setMinimumWidth(0);
     hdrLayout->addWidget(d_header_title_lbl);
 
     d_header_target_lbl = new QLabel(d_header_bar);
@@ -1610,16 +1801,17 @@ void GraphInspectorDock::buildUi()
     QWidget *topPane = new QWidget(d_splitter);
     topPane->setMinimumHeight(150);
     QVBoxLayout *topLayout = new QVBoxLayout(topPane);
-    topLayout->setContentsMargins(6, 4, 6, 4);
-    topLayout->setSpacing(4);
+    topLayout->setContentsMargins(4, 3, 4, 3);
+    topLayout->setSpacing(3);
 
     d_tree_header_strip = new QFrame(topPane);
     QHBoxLayout *treeHdr = new QHBoxLayout(d_tree_header_strip);
     treeHdr->setContentsMargins(2, 0, 2, 0);
-    treeHdr->setSpacing(3);
+    treeHdr->setSpacing(2);
 
     d_obj_mgr_title_lbl = new QLabel(d_tree_header_strip);
     d_obj_mgr_title_lbl->setObjectName(QStringLiteral("InspectorSubTitle"));
+    d_obj_mgr_title_lbl->setMinimumWidth(0);
     treeHdr->addWidget(d_obj_mgr_title_lbl, 1);
 
     auto makeTreeBtn = [&](const QString &txt, const QString &iconId) -> QToolButton * {
@@ -1642,20 +1834,39 @@ void GraphInspectorDock::buildUi()
     treeHdr->addWidget(d_btn_add_curve);
 
     d_btn_move_up = makeTreeBtn(QString::fromUtf8("\xE2\x96\xB2"), QString()); // ▲
-    d_btn_move_up->setFixedWidth(22);
+    d_btn_move_up->setFixedWidth(20);
     connect(d_btn_move_up, &QToolButton::clicked, this, [this]() { moveSelectedCurve(-1); });
     treeHdr->addWidget(d_btn_move_up);
 
     d_btn_move_down = makeTreeBtn(QString::fromUtf8("\xE2\x96\xBC"), QString()); // ▼
-    d_btn_move_down->setFixedWidth(22);
+    d_btn_move_down->setFixedWidth(20);
     connect(d_btn_move_down, &QToolButton::clicked, this, [this]() { moveSelectedCurve(+1); });
     treeHdr->addWidget(d_btn_move_down);
 
     d_btn_remove_obj = makeTreeBtn(QString::fromUtf8("\xE2\x88\x92"), QString()); // −
-    d_btn_remove_obj->setFixedWidth(22);
+    d_btn_remove_obj->setFixedWidth(20);
     connect(d_btn_remove_obj, &QToolButton::clicked, this,
             &GraphInspectorDock::removeSelectedObject);
     treeHdr->addWidget(d_btn_remove_obj);
+
+    d_origin_inspector_toggle_btn = new QPushButton(d_tree_header_strip);
+    d_origin_inspector_toggle_btn->setObjectName(
+            QStringLiteral("OriginObjectMgrInspectorToggleBtn"));
+    d_origin_inspector_toggle_btn->setCheckable(true);
+    d_origin_inspector_toggle_btn->setChecked(false);
+    d_origin_inspector_toggle_btn->setFixedSize(22, 22);
+    d_origin_inspector_toggle_btn->setIcon(
+            IconLoader::duotoneIcon(QStringLiteral("settings"), 14));
+    d_origin_inspector_toggle_btn->setIconSize(QSize(14, 14));
+    d_origin_inspector_toggle_btn->setCursor(Qt::PointingHandCursor);
+    connect(d_origin_inspector_toggle_btn, &QPushButton::toggled, this, [this](bool checked) {
+        d_origin_inspector_expanded = checked;
+        updateOriginProInspectorVisibility();
+        if (d_origin_object_mgr_mode)
+            updateDockWidthForMode(true);
+    });
+    d_origin_inspector_toggle_btn->hide();
+    treeHdr->addWidget(d_origin_inspector_toggle_btn);
 
     topLayout->addWidget(d_tree_header_strip);
 
@@ -1692,6 +1903,7 @@ void GraphInspectorDock::buildUi()
 
     // --- Bottom Pane: Context Tabs + Scrollable Property Stack ---
     QWidget *bottomPane = new QWidget(d_splitter);
+    d_bottom_inspector_pane = bottomPane;
     bottomPane->setMinimumHeight(140);
     QVBoxLayout *botLayout = new QVBoxLayout(bottomPane);
     botLayout->setContentsMargins(0, 0, 0, 0);
@@ -1808,6 +2020,7 @@ void GraphInspectorDock::buildUi()
             [this](int, int) { d_user_resized_splitter = true; });
 
     activeLayout->addWidget(d_splitter, 1);
+
     d_content_stack->addWidget(d_inspector_active_panel);
     d_content_stack->setCurrentIndex(0);
     expLayout->addWidget(d_content_stack, 1);
@@ -2285,33 +2498,45 @@ void GraphInspectorDock::applyTheme()
     s_applying = true;
     // ToriGraph always uses its light theme (ModernUiTheme pins a light palette), so the
     // inspector has a single light colour set.
-    const QString bg = QStringLiteral("#F8FAFC");
-    const QString hdrBg = QStringLiteral("#F1F5F9");
+    const QString bg = d_origin_object_mgr_mode ? QStringLiteral("#F0F0F0") : QStringLiteral("#F8FAFC");
+    const QString hdrBg = d_origin_object_mgr_mode ? QStringLiteral("#E6E6E6") : QStringLiteral("#F1F5F9");
     const QString cardBg = QStringLiteral("#FFFFFF");
-    const QString border = QStringLiteral("#E2E8F0");
-    const QString fg = QStringLiteral("#0F172A");
-    const QString subFg = QStringLiteral("#475569");
-    const QString accent = QStringLiteral("#2563EB");
-    const QString accentSoft = QStringLiteral("#EFF6FF");
+    const QString border = d_origin_object_mgr_mode ? QStringLiteral("#C0C0C0") : QStringLiteral("#E2E8F0");
+    const QString fg = d_origin_object_mgr_mode ? QStringLiteral("#111827") : QStringLiteral("#0F172A");
+    const QString subFg = d_origin_object_mgr_mode ? QStringLiteral("#374151") : QStringLiteral("#475569");
+    const QString accent = d_origin_object_mgr_mode ? QStringLiteral("#0078D7") : QStringLiteral("#2563EB");
+    const QString accentSoft = d_origin_object_mgr_mode ? QStringLiteral("#E5F1FB") : QStringLiteral("#EFF6FF");
     const QString railFg = QStringLiteral("#334155");
-    const QString trackBg = QStringLiteral("#F1F5F9");
+    const QString trackBg = d_origin_object_mgr_mode ? QStringLiteral("#E6E6E6") : QStringLiteral("#F1F5F9");
     const QString segActiveBg = QStringLiteral("#FFFFFF");
-    const QString segActiveBorder = QStringLiteral("#CBD5E1");
-    const QString chipBg = QStringLiteral("#F8FAFC");
-    const QString chipHoverBg = QStringLiteral("#EFF6FF");
-    const QString chipHoverBorder = QStringLiteral("#93C5FD");
+    const QString segActiveBorder = d_origin_object_mgr_mode ? QStringLiteral("#9CA3AF") : QStringLiteral("#CBD5E1");
+    const QString chipBg = d_origin_object_mgr_mode ? QStringLiteral("#F5F5F5") : QStringLiteral("#F8FAFC");
+    const QString chipHoverBg = d_origin_object_mgr_mode ? QStringLiteral("#E5F1FB") : QStringLiteral("#EFF6FF");
+    const QString chipHoverBorder = d_origin_object_mgr_mode ? QStringLiteral("#0078D7") : QStringLiteral("#93C5FD");
+    const QString radiusPx = d_origin_object_mgr_mode ? QStringLiteral("0px") : QStringLiteral("4px");
+    const QString treeRadiusPx = d_origin_object_mgr_mode ? QStringLiteral("0px") : QStringLiteral("6px");
+    const QString treeSelBg = d_origin_object_mgr_mode ? QStringLiteral("#0078D7") : accentSoft;
+    const QString treeSelFg = d_origin_object_mgr_mode ? QStringLiteral("#FFFFFF") : accent;
+    const QString treeHoverBg = d_origin_object_mgr_mode ? QStringLiteral("#E5F1FB") : trackBg;
+
+    const QString hdrTitlePt =
+            d_origin_object_mgr_mode ? QStringLiteral("9.5pt") : QStringLiteral("11pt");
+    const QString hdrSubPt =
+            d_origin_object_mgr_mode ? QStringLiteral("9pt") : QStringLiteral("10pt");
+    const QString subTitlePt =
+            d_origin_object_mgr_mode ? QStringLiteral("9.5pt") : QStringLiteral("10pt");
 
     QString qss = QStringLiteral(
                           "#InspectorRootContainer { background: %1; color: %5; border-left: 1px solid %4; }"
                           "#InspectorHeaderBar, #InspectorRailPanel, #InspectorScopeStrip { background: %2; border-bottom: 1px solid %4; }"
-                          "#InspectorHeaderTitle { font-weight: 600; font-size: 11pt; color: %5; }"
-                          "#InspectorHeaderTarget { font-size: 10pt; color: %6; }"
-                          "#InspectorSubTitle { font-weight: 600; font-size: 10pt; color: %5; }"
+                          "#InspectorHeaderTitle { font-weight: 600; font-size: @HDR_TITLE_PT@; color: %5; }"
+                          "#InspectorHeaderTarget { font-size: @HDR_SUB_PT@; color: %6; }"
+                          "#InspectorSubTitle { font-weight: 600; font-size: @SUB_TITLE_PT@; color: %5; }"
                           "#InspectorSectionHeader { font-weight: 600; font-size: 9pt; color: %6; padding-top: 6px; padding-bottom: 2px; border-bottom: 1px solid %4; }"
                           "#InspectorTabStrip { background: %1; border-top: 1px solid %4; border-bottom: 1px solid %4; }"
-                          "QFrame#InspectorSegmentedTrack { background: @TRACK_BG@; border: 1px solid %4; border-radius: 7px; }"
+                          "QFrame#InspectorSegmentedTrack { background: @TRACK_BG@; border: 1px solid %4; border-radius: @RAD@; }"
                           "QToolButton#InspectorContextTabBtn, QToolButton#InspectorAxisPillBtn {"
-                          "  background: transparent; color: %6; border: 1px solid transparent; border-radius: 5px; font-size: 10pt; font-weight: 500; padding: 1px 4px;"
+                          "  background: transparent; color: %6; border: 1px solid transparent; border-radius: @RAD@; font-size: 10pt; font-weight: 500; padding: 1px 4px;"
                           "}"
                           "QToolButton#InspectorContextTabBtn:hover, QToolButton#InspectorAxisPillBtn:hover {"
                           "  background: %8; color: %5;"
@@ -2320,16 +2545,16 @@ void GraphInspectorDock::applyTheme()
                           "  background: @SEG_ACT_BG@; color: %7; border: 1px solid @SEG_ACT_BD@; font-weight: 600;"
                           "}"
                           "QToolButton#InspectorScopePillBtn {"
-                          "  background: %3; color: %6; border: 1px solid %4; border-radius: 5px; font-size: 10pt; padding: 2px 5px;"
+                          "  background: %3; color: %6; border: 1px solid %4; border-radius: @RAD@; font-size: 10pt; padding: 2px 5px;"
                           "}"
                           "QToolButton#InspectorScopePillBtn:checked {"
                           "  background: %8; color: %7; border: 1px solid %7; font-weight: 600;"
                           "}"
                           "QToolButton#InspectorSymbolChipBtn {"
-                          "  background: @CHIP_BG@; color: %5; border: 1px solid %4; border-radius: 4px; font-size: 9pt; padding: 1px 1px; min-height: 22px; min-width: 18px;"
+                          "  background: @CHIP_BG@; color: %5; border: 1px solid %4; border-radius: @RAD@; font-size: 9pt; padding: 1px 1px; min-height: 22px; min-width: 18px;"
                           "}"
                           "QToolButton#InspectorMenuChipBtn {"
-                          "  background: @CHIP_BG@; color: %5; border: 1px solid %4; border-radius: 4px; font-size: 8.5pt; padding: 1px 12px 1px 4px; min-height: 22px; min-width: 36px;"
+                          "  background: @CHIP_BG@; color: %5; border: 1px solid %4; border-radius: @RAD@; font-size: 8.5pt; padding: 1px 12px 1px 4px; min-height: 22px; min-width: 36px;"
                           "}"
                           "QToolButton#InspectorMenuChipBtn::menu-indicator {"
                           "  subcontrol-origin: padding; subcontrol-position: right center; right: 3px; width: 7px;"
@@ -2341,25 +2566,35 @@ void GraphInspectorDock::applyTheme()
                           "  background: %8; color: %7; border: 1px solid %7;"
                           "}"
                           "QFrame#InspectorDetailsRow {"
-                          "  background-color: #F8FAFC; border-top: 1px solid #CBD5E1;"
+                          "  background-color: %2; border-top: 1px solid %4;"
                           "}"
                           "QFrame#InspectorScrollMoreCue {"
-                          "  background: #E2E8F0; border: 1px solid #CBD5E1; border-radius: 4px;"
+                          "  background: #E2E8F0; border: 1px solid %4; border-radius: @RAD@;"
                           "}"
                           "QToolButton#InspectorRailTabBtn {"
-                          "  color: %9; font-size: 9pt; border-radius: 4px; padding: 1px 0px;"
+                          "  color: %9; font-size: 9pt; border-radius: @RAD@; padding: 1px 0px;"
                           "}"
                           "QTreeWidget#GraphObjectManagerTree {"
-                          "  background: %3; color: %5; border: 1px solid %4; border-radius: 6px; font-size: 10pt; padding: 2px; outline: 0;"
+                          "  background: %3; color: %5; border: 1px solid %4; border-radius: @TREE_RAD@; font-size: 10pt; padding: 2px; outline: 0;"
                           "}"
                           "QTreeWidget#GraphObjectManagerTree::item {"
-                          "  height: 26px; padding: 2px 4px; border-radius: 4px;"
+                          "  height: 24px; padding: 2px 4px; border-radius: @RAD@;"
                           "}"
                           "QTreeWidget#GraphObjectManagerTree::item:hover {"
-                          "  background: @TRACK_BG@;"
+                          "  background: @TREE_HOV_BG@; color: %5;"
                           "}"
                           "QTreeWidget#GraphObjectManagerTree::item:selected {"
-                          "  background: %8; color: %7;"
+                          "  background: @TREE_SEL_BG@; color: @TREE_SEL_FG@;"
+                          "}"
+                          "QPushButton#OriginObjectMgrInspectorToggleBtn {"
+                          "  background: transparent; color: %5; border: 1px solid transparent;"
+                          "  border-radius: @RAD@; padding: 0px; min-height: 20px; min-width: 20px;"
+                          "}"
+                          "QPushButton#OriginObjectMgrInspectorToggleBtn:hover {"
+                          "  background: @TREE_HOV_BG@; border: 1px solid %4;"
+                          "}"
+                          "QPushButton#OriginObjectMgrInspectorToggleBtn:checked {"
+                          "  background: @TREE_SEL_BG@; color: @TREE_SEL_FG@; border: 1px solid %7;"
                           "}"
                           "#InspectorQuickStartPanel { background: %1; }"
                           "#QuickStartHeroCard { background: %8; border: 1px solid %4; border-radius: 8px; }"
@@ -2388,12 +2623,20 @@ void GraphInspectorDock::applyTheme()
                           "}"
                           "QLabel, QCheckBox, QComboBox, QSpinBox, QDoubleSpinBox, QLineEdit { font-size: 10pt; }")
                           .arg(bg, hdrBg, cardBg, border, fg, subFg, accent, accentSoft, railFg);
+    qss.replace(QStringLiteral("@HDR_TITLE_PT@"), hdrTitlePt);
+    qss.replace(QStringLiteral("@HDR_SUB_PT@"), hdrSubPt);
+    qss.replace(QStringLiteral("@SUB_TITLE_PT@"), subTitlePt);
     qss.replace(QStringLiteral("@TRACK_BG@"), trackBg);
     qss.replace(QStringLiteral("@SEG_ACT_BG@"), segActiveBg);
     qss.replace(QStringLiteral("@SEG_ACT_BD@"), segActiveBorder);
     qss.replace(QStringLiteral("@CHIP_BG@"), chipBg);
     qss.replace(QStringLiteral("@CHIP_HOV_BG@"), chipHoverBg);
     qss.replace(QStringLiteral("@CHIP_HOV_BD@"), chipHoverBorder);
+    qss.replace(QStringLiteral("@RAD@"), radiusPx);
+    qss.replace(QStringLiteral("@TREE_RAD@"), treeRadiusPx);
+    qss.replace(QStringLiteral("@TREE_SEL_BG@"), treeSelBg);
+    qss.replace(QStringLiteral("@TREE_SEL_FG@"), treeSelFg);
+    qss.replace(QStringLiteral("@TREE_HOV_BG@"), treeHoverBg);
 
     if (d_root_container && d_root_container->styleSheet() != qss)
         d_root_container->setStyleSheet(qss);
@@ -2402,10 +2645,18 @@ void GraphInspectorDock::applyTheme()
 
 void GraphInspectorDock::retranslateUi()
 {
-    setWindowTitle(tr("Graph Inspector"));
+    const QString dockTitle =
+            d_origin_object_mgr_mode ? tr("Object Manager") : tr("Graph Inspector");
+    setWindowTitle(dockTitle);
 
     if (d_header_title_lbl)
-        d_header_title_lbl->setText(tr("Graph Inspector"));
+        d_header_title_lbl->setText(dockTitle);
+    if (d_origin_inspector_toggle_btn) {
+        d_origin_inspector_toggle_btn->setText(QString());
+        d_origin_inspector_toggle_btn->setToolTip(
+                tr("Show or hide the live Property Inspector"));
+        d_origin_inspector_toggle_btn->setAccessibleName(tr("Toggle Properties Inspector"));
+    }
     if (d_btn_pin)
         d_btn_pin->setToolTip(tr("Pin Inspector Open (Prevent Auto-Collapse)"));
     if (d_btn_collapse)
@@ -2444,7 +2695,16 @@ void GraphInspectorDock::retranslateUi()
     if (d_obj_mgr_title_lbl)
         d_obj_mgr_title_lbl->setText(tr("Objects"));
     if (d_btn_add_curve) {
-        d_btn_add_curve->setText(tr("+ Add"));
+        if (d_origin_object_mgr_mode) {
+            d_btn_add_curve->setText(QString());
+            d_btn_add_curve->setToolButtonStyle(Qt::ToolButtonIconOnly);
+            d_btn_add_curve->setFixedWidth(22);
+        } else {
+            d_btn_add_curve->setMinimumWidth(0);
+            d_btn_add_curve->setMaximumWidth(QWIDGETSIZE_MAX);
+            d_btn_add_curve->setText(tr("+ Add"));
+            d_btn_add_curve->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+        }
         d_btn_add_curve->setToolTip(tr("Add Curve(s) from Worksheet"));
     }
     if (d_btn_move_up)

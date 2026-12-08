@@ -2097,10 +2097,20 @@ void GraphMiniToolbar::retranslateUi()
 
 void GraphMiniToolbar::changeEvent(QEvent *event)
 {
-    if (event && event->type() == QEvent::LanguageChange)
+    if (event && event->type() == QEvent::LanguageChange) {
         retranslateUi();
-    else if (event && event->type() == QEvent::PaletteChange)
-        applyThemeStyle();
+    } else if (event && event->type() == QEvent::PaletteChange) {
+        if (!property("_tg_theme_refresh_queued").toBool()) {
+            setProperty("_tg_theme_refresh_queued", true);
+            QPointer<GraphMiniToolbar> self(this);
+            QTimer::singleShot(0, this, [self]() {
+                if (!self)
+                    return;
+                self->setProperty("_tg_theme_refresh_queued", false);
+                self->applyThemeStyle();
+            });
+        }
+    }
     QFrame::changeEvent(event);
 }
 

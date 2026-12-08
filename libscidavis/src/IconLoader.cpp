@@ -75,13 +75,13 @@ static QString accentHexColor(AccentDomain domain, bool darkSurface, bool disabl
     QColor c;
     switch (domain) {
     case AccentDomain::IndigoWorkspace:
-        c = QColor(darkSurface ? QStringLiteral("#60A5FA") : QStringLiteral("#2563EB"));
+        c = QColor(darkSurface ? QStringLiteral("#60A5FA") : QStringLiteral("#1D4ED8"));
         break;
     case AccentDomain::BluePlot:
-        c = QColor(darkSurface ? QStringLiteral("#60A5FA") : QStringLiteral("#2563EB"));
+        c = QColor(darkSurface ? QStringLiteral("#60A5FA") : QStringLiteral("#1D4ED8"));
         break;
     case AccentDomain::CrimsonPeakFit:
-        c = QColor(darkSurface ? QStringLiteral("#FB7185") : QStringLiteral("#E11D48"));
+        c = QColor(darkSurface ? QStringLiteral("#FB7185") : QStringLiteral("#B91C1C"));
         break;
     case AccentDomain::AmberGadget:
         c = QColor(darkSurface ? QStringLiteral("#FBBF24") : QStringLiteral("#D97706"));
@@ -93,7 +93,7 @@ static QString accentHexColor(AccentDomain domain, bool darkSurface, bool disabl
         c = QColor(darkSurface ? QStringLiteral("#FB923C") : QStringLiteral("#EA580C"));
         break;
     case AccentDomain::TealPython:
-        c = QColor(darkSurface ? QStringLiteral("#38BDF8") : QStringLiteral("#0284C7"));
+        c = QColor(darkSurface ? QStringLiteral("#2DD4BF") : QStringLiteral("#0F766E"));
         break;
     }
 
@@ -356,30 +356,30 @@ static const DuotoneSvgSpec kIconSpecs[] = {
     { "plot-line", AccentDomain::BluePlot,
       "<polygon points='4.5,19 8.5,13 13,15.5 19.5,7 19.5,19'/>",
       "<path d='M4.5 4.5v14.5h15.5'/>",
-      "<path d='M6 16.5l3.5-4.8 3.8 2.5 6-7.5'/>" },
+      "<path d='M6 16.5l3.5-4.8 3.8 2.5 6-7.5' stroke-width='2.1'/>" },
 
     { "plot-scatter", AccentDomain::BluePlot,
       "<circle cx='12.5' cy='11.5' r='6.5'/>",
       "<path d='M4.5 4.5v14.5h15.5'/>",
-      "<circle cx='8' cy='15' r='1.6' fill='{{A}}' stroke='none'/><circle cx='11' cy='10.5' r='1.6' fill='{{A}}' stroke='none'/><circle cx='14.5' cy='13.2' r='1.6' fill='{{A}}' stroke='none'/><circle cx='17.8' cy='7.8' r='1.6' fill='{{A}}' stroke='none'/>" },
+      "<circle cx='8' cy='15' r='1.85' fill='{{A}}' stroke='none'/><circle cx='11' cy='10.2' r='1.85' fill='{{A}}' stroke='none'/><circle cx='14.5' cy='13.2' r='1.85' fill='{{A}}' stroke='none'/><circle cx='17.8' cy='7.5' r='1.85' fill='{{A}}' stroke='none'/>" },
 
     { "plot-line-symbol", AccentDomain::BluePlot,
       "<polygon points='5,19 9,12.5 14,14.5 19,8 19,19'/>",
       "<path d='M4.5 4.5v14.5h15.5'/><path d='M6.5 16l3.8-4.5 4.2 2 4.5-6'/>",
-      "<circle cx='6.5' cy='16' r='1.7' fill='{{A}}' stroke='none'/><circle cx='10.3' cy='11.5' r='1.7' fill='{{A}}' stroke='none'/><circle cx='14.5' cy='13.5' r='1.7' fill='{{A}}' stroke='none'/><circle cx='19' cy='7.5' r='1.7' fill='{{A}}' stroke='none'/>" },
+      "<circle cx='6.5' cy='16' r='1.9' fill='{{A}}' stroke='none'/><circle cx='10.3' cy='11.5' r='1.9' fill='{{A}}' stroke='none'/><circle cx='14.5' cy='13.5' r='1.9' fill='{{A}}' stroke='none'/><circle cx='19' cy='7.5' r='1.9' fill='{{A}}' stroke='none'/>" },
 
     { "plot-spline", AccentDomain::BluePlot,
       "<path d='M5 18C7 8 11 8 13 13s4 4 6.5-6V19H5z'/>",
       "<path d='M4.5 4.5v14.5h15.5'/>",
-      "<path d='M6 16.5C8 7.5 11.5 8 13 12.8S17 16.5 19.5 7'/>" },
+      "<path d='M6 16.5C8 7.5 11.5 8 13 12.8S17 16.5 19.5 7' stroke-width='2'/>" },
 
     { "plot-bars", AccentDomain::BluePlot,
-      "<rect x='6.5' y='11' width='3' height='8'/><rect x='15.5' y='9' width='3' height='10'/>",
+      "<rect x='6.5' y='11.5' width='3' height='7.5'/><rect x='11' y='7' width='3' height='12'/><rect x='15.5' y='9.5' width='3' height='9.5'/>",
       "<path d='M4 4.5v14.5h16'/><rect x='6.5' y='11.5' width='3' height='7.5'/>",
       "<rect x='11' y='7' width='3' height='12'/><rect x='15.5' y='9.5' width='3' height='9.5'/>" },
 
     { "plot-hbar", AccentDomain::BluePlot,
-      "<rect x='4.5' y='6' width='11' height='3'/><rect x='4.5' y='15' width='9' height='3'/>",
+      "<rect x='4.5' y='6' width='11' height='2.8'/><rect x='4.5' y='10.5' width='14.5' height='2.8'/><rect x='4.5' y='15' width='8.5' height='2.8'/>",
       "<path d='M4.5 4v15.5h15.5'/><rect x='4.5' y='15' width='8.5' height='2.8'/>",
       "<rect x='4.5' y='6' width='11' height='2.8'/><rect x='4.5' y='10.5' width='14.5' height='2.8'/>" },
 
@@ -424,9 +424,9 @@ static const DuotoneSvgSpec kIconSpecs[] = {
       "<path d='M19.5 4.5v14.5'/><path d='M6 11l4.2 3 4.3-5.5 4 2'/>" },
 
     { "plot-waterfall", AccentDomain::BluePlot,
-      "<polygon points='5,18 9,13 13,15 18,10 18,18'/>",
+      "<polygon points='4.5,17.5 8.3,13.7 11.8,15.5 16,11 19.5,12.5 19.5,19 4.5,19'/>",
       "<path d='M4.5 17.5l3.8-3.8 3.5 1.8 4.2-4.5 3.5 1.5'/><path d='M5.5 13l3.8-3.8 3.5 1.8 4.2-4.5 3 1.2'/>",
-      "<path d='M6.5 8.5L10.3 4.8l3.5 1.8L18 3.5l2.5 1.2'/>" },
+      "<path d='M6.5 8.5L10.3 4.8l3.5 1.8L18 3.5l2.5 1.2' stroke-width='2'/>" },
 
     { "plot-vectors", AccentDomain::BluePlot,
       "<rect x='5' y='5' width='14' height='14' rx='2'/>",
@@ -571,9 +571,9 @@ static const DuotoneSvgSpec kIconSpecs[] = {
 
     // --- 5. Gadgets, Masks & Tools (25 IDs) ---
     { "pointer", AccentDomain::AmberGadget,
-      "<polygon points='6,4 17.5,13 11.5,14 14.5,20 11.8,21 9,15 6,18'/>",
-      "<polygon points='6,4 17.5,13 11.8,14 14.5,19.8 12,20.8 9.2,15 6,18.2'/>",
-      "<circle cx='16.5' cy='6.5' r='1.8'/>" },
+      "<polygon points='6.5,4 17.5,12.8 11.8,14 14.5,19.8 12,20.8 9.2,15 6.5,18'/>",
+      "<polygon points='6.5,4 17.5,12.8 11.8,14 14.5,19.8 12,20.8 9.2,15 6.5,18'/>",
+      "<path d='M9 8.5l4.8 3.8-3.3.7' stroke-width='1.5'/>" },
 
     { "zoom-in", AccentDomain::AmberGadget,
       "<circle cx='10.5' cy='10.5' r='6.5'/>",
@@ -1243,7 +1243,173 @@ static const DuotoneSvgSpec kIconSpecs[] = {
     { "inspector-panel", AccentDomain::IndigoWorkspace,
       "<rect x='14' y='4.5' width='6' height='15' rx='1'/>",
       "<rect x='3.5' y='4.5' width='17' height='15' rx='2'/><path d='M14 4.5v15'/>",
-      "<path d='M16 8.5h2.5M16 12h2.5M16 15.5h2.5'/>" }
+      "<path d='M16 8.5h2.5M16 12h2.5M16 15.5h2.5'/>" },
+
+    // --- 10. OriginPro-Compatible Mode Toolbars & Format/Column Icons (33 IDs) ---
+    { "col-role-x", AccentDomain::IndigoWorkspace,
+      "<rect x='3.5' y='3.5' width='17' height='5' rx='1'/>",
+      "<rect x='3.5' y='3.5' width='17' height='17' rx='1.5'/><path d='M3.5 8.5h17'/>",
+      "<path d='M8.5 11.5l7 6.5M15.5 11.5l-7 6.5' stroke-width='2'/>" },
+
+    { "col-role-y", AccentDomain::BluePlot,
+      "<rect x='3.5' y='3.5' width='17' height='5' rx='1'/>",
+      "<rect x='3.5' y='3.5' width='17' height='17' rx='1.5'/><path d='M3.5 8.5h17'/>",
+      "<path d='M8.5 11.5l3.5 3.8 3.5-3.8M12 15.3V18.5' stroke-width='2'/>" },
+
+    { "col-role-z", AccentDomain::TealPython,
+      "<rect x='3.5' y='3.5' width='17' height='5' rx='1'/>",
+      "<rect x='3.5' y='3.5' width='17' height='17' rx='1.5'/><path d='M3.5 8.5h17'/>",
+      "<path d='M8.5 11.5h7l-7 6.5h7' stroke-width='2'/>" },
+
+    { "col-role-yerr", AccentDomain::CrimsonPeakFit,
+      "<rect x='3.5' y='3.5' width='17' height='5' rx='1'/>",
+      "<rect x='3.5' y='3.5' width='17' height='17' rx='1.5'/><path d='M3.5 8.5h17'/>",
+      "<path d='M12 10.5v8M9.5 10.5h5M9.5 18.5h5'/><circle cx='12' cy='14.5' r='1.5' fill='{{A}}' stroke='none'/>" },
+
+    { "col-role-xerr", AccentDomain::CrimsonPeakFit,
+      "<rect x='3.5' y='3.5' width='17' height='5' rx='1'/>",
+      "<rect x='3.5' y='3.5' width='17' height='17' rx='1.5'/><path d='M3.5 8.5h17'/>",
+      "<path d='M7 14.5h10M7 12v5M17 12v5'/><circle cx='12' cy='14.5' r='1.5' fill='{{A}}' stroke='none'/>" },
+
+    { "col-role-label", AccentDomain::AmberGadget,
+      "<rect x='3.5' y='3.5' width='17' height='5' rx='1'/>",
+      "<rect x='3.5' y='3.5' width='17' height='17' rx='1.5'/><path d='M3.5 8.5h17'/>",
+      "<path d='M9 11.2v6.8h6'/>" },
+
+    { "col-role-none", AccentDomain::IndigoWorkspace,
+      "<rect x='3.5' y='3.5' width='17' height='5' rx='1'/>",
+      "<rect x='3.5' y='3.5' width='17' height='17' rx='1.5'/><path d='M3.5 8.5h17'/>",
+      "<circle cx='12' cy='14.5' r='3.5'/><path d='M9.5 17l5-5'/>" },
+
+    { "col-add", AccentDomain::IndigoWorkspace,
+      "<rect x='11' y='4.5' width='5' height='15' rx='0.8'/>",
+      "<rect x='3.5' y='4.5' width='12.5' height='15' rx='1.5'/><path d='M9.8 4.5v15M3.5 9.5h12.5M3.5 14.5h12.5'/>",
+      "<path d='M19 8.5v7M15.5 12h7'/>" },
+
+    { "col-formula", AccentDomain::EmeraldSignalStats,
+      "<rect x='3.5' y='4' width='17' height='16' rx='2'/>",
+      "<rect x='3.5' y='4' width='17' height='16' rx='2'/><path d='M10.5 7.5c-1.2 0-1.8.6-2 2l-1 6.5c-.2 1-.7 1.4-1.5 1.4M6.5 11.5h3.5'/>",
+      "<path d='M13 10.5l4.2 5M17.2 10.5l-4.2 5M14 7.5h4'/>" },
+
+    { "sort-asc", AccentDomain::IndigoWorkspace,
+      "<rect x='4' y='5.5' width='7.5' height='13' rx='1'/>",
+      "<path d='M4 7h4M4 12h6.5M4 17h9'/>",
+      "<path d='M17.5 18.5V5.5m0 0l-3 3m3-3l3 3'/>" },
+
+    { "sort-desc", AccentDomain::IndigoWorkspace,
+      "<rect x='4' y='5.5' width='7.5' height='13' rx='1'/>",
+      "<path d='M4 7h9M4 12h6.5M4 17h4'/>",
+      "<path d='M17.5 5.5v13m0 0l-3-3m3 3l3-3'/>" },
+
+    { "fmt-bold", AccentDomain::BluePlot,
+      "<path d='M6.5 4.5h6.5a3.4 3.4 0 0 1 0 6.8H6.5zm0 6.8h7.2a3.7 3.7 0 0 1 0 7.7H6.5z'/>",
+      "<path d='M6.5 4.5v14.5M6.5 4.5h6.5a3.4 3.4 0 0 1 0 6.8H6.5m6.5 0h.7a3.7 3.7 0 0 1 0 7.7H6.5'/>",
+      "<path d='M9.2 4.5v14.5'/>" },
+
+    { "fmt-italic", AccentDomain::BluePlot,
+      "<polygon points='10,4.5 17,4.5 14,19.5 7,19.5'/>",
+      "<path d='M9.5 4.5h7.5M7 19.5h7.5'/>",
+      "<path d='M13.5 4.5l-3 15'/>" },
+
+    { "fmt-underline", AccentDomain::BluePlot,
+      "<path d='M7 4.5v7a5 5 0 0 0 10 0v-7z'/>",
+      "<path d='M7 4.5v7a5 5 0 0 0 10 0v-7'/>",
+      "<path d='M5 19.5h14'/>" },
+
+    { "fmt-sub", AccentDomain::BluePlot,
+      "<rect x='3.5' y='4.5' width='11' height='12' rx='1.5'/>",
+      "<path d='M4.5 6.5l8 10M12.5 6.5l-8 10'/>",
+      "<path d='M15.2 14.5c0-1.2 1-2 2.2-2 1.2 0 2 .7 2 1.6 0 .8-.5 1.4-1.4 2.1L15.2 19.2h4.5'/>" },
+
+    { "fmt-sup", AccentDomain::BluePlot,
+      "<rect x='3.5' y='7' width='11' height='12' rx='1.5'/>",
+      "<path d='M4.5 8.5l8 10M12.5 8.5l-8 10'/>",
+      "<path d='M15.2 6.2c0-1.2 1-2 2.2-2 1.2 0 2 .7 2 1.6 0 .8-.5 1.4-1.4 2.1L15.2 11h4.5'/>" },
+
+    { "fmt-greek", AccentDomain::BluePlot,
+      "<circle cx='12' cy='11' r='6'/>",
+      "<path d='M5 18.5h4.2l-.6-1.5a6.2 6.2 0 1 1 6.8 0l-.6 1.5H19'/>",
+      "<path d='M5 18.5h4.2M14.8 18.5H19'/>" },
+
+    { "fmt-line-color", AccentDomain::OrangeStyleExport,
+      "<rect x='3.5' y='16.5' width='17' height='3.8' rx='1'/>",
+      "<path d='M6.5 14l7.8-8.2 3.4 3.4L9.9 17.4 6 18z'/><path d='M12.6 7.5l3.4 3.4'/>",
+      "<rect x='3.5' y='17' width='17' height='3' rx='0.8' fill='{{A}}'/>" },
+
+    { "fmt-fill-color", AccentDomain::OrangeStyleExport,
+      "<polygon points='6,11.5 12,5.5 17.5,11 11.5,17'/><rect x='3.5' y='17' width='17' height='3' rx='0.8'/>",
+      "<path d='M5.5 11.5l6-6 6 6-6 6z'/><path d='M8.5 8.5l-2-2'/>",
+      "<path d='M18.5 12.5c1 1.3 1.5 2.1 1.5 2.8a1.5 1.5 0 0 1-3 0c0-.7.5-1.5 1.5-2.8z' fill='{{A}}'/><rect x='3.5' y='17.2' width='17' height='2.8' rx='0.8' fill='{{A}}'/>" },
+
+    { "fmt-symbol", AccentDomain::BluePlot,
+      "<circle cx='9' cy='10' r='4.5'/><polygon points='16,10 19.5,14.5 16,19 12.5,14.5'/>",
+      "<circle cx='8.5' cy='9.5' r='4'/><rect x='4.5' y='14.5' width='5' height='5' rx='0.8'/>",
+      "<polygon points='16,9.5 20,14 16,18.5 12,14'/>" },
+
+    { "plot-panel-2v", AccentDomain::BluePlot,
+      "<rect x='4.5' y='3.5' width='15' height='7' rx='1'/><rect x='4.5' y='13.5' width='15' height='7' rx='1'/>",
+      "<rect x='4.5' y='3.5' width='15' height='7' rx='1'/><rect x='4.5' y='13.5' width='15' height='7' rx='1'/>",
+      "<path d='M6.5 8.5l3-2.5 3 1.5 4.5-2.5M6.5 18.5l3.5-2 2.5 1 4.5-2.5'/>" },
+
+    { "plot-panel-2h", AccentDomain::BluePlot,
+      "<rect x='3.5' y='4.5' width='7' height='15' rx='1'/><rect x='13.5' y='4.5' width='7' height='15' rx='1'/>",
+      "<rect x='3.5' y='4.5' width='7' height='15' rx='1'/><rect x='13.5' y='4.5' width='7' height='15' rx='1'/>",
+      "<path d='M5 15l1.8-4 1.5 1.8 1-3.3M15 15l1.8-3.5 1.5 1.5 1-3.5'/>" },
+
+    { "plot-panel-4", AccentDomain::BluePlot,
+      "<rect x='4' y='4' width='6.8' height='6.8' rx='1'/><rect x='13.2' y='13.2' width='6.8' height='6.8' rx='1'/>",
+      "<rect x='4' y='4' width='6.8' height='6.8' rx='1'/><rect x='13.2' y='4' width='6.8' height='6.8' rx='1'/><rect x='4' y='13.2' width='6.8' height='6.8' rx='1'/><rect x='13.2' y='13.2' width='6.8' height='6.8' rx='1'/>",
+      "<path d='M5.5 9l3.8-3.2M14.7 9l3.8-3.2M5.5 18.2l3.8-3.2M14.7 18.2l3.8-3.2'/>" },
+
+    { "rescale-all", AccentDomain::AmberGadget,
+      "<rect x='5.5' y='5.5' width='13' height='13' rx='1.5'/>",
+      "<path d='M4.5 4.5v15h15'/><path d='M7 16c2.5-5 5-6 10-7.5'/>",
+      "<path d='M16 4h4v4M20 4l-4 4M8 20H4v-4M4 20l4-4'/>" },
+
+    { "object-manager", AccentDomain::IndigoWorkspace,
+      "<rect x='4' y='4' width='16' height='5' rx='1.2'/>",
+      "<rect x='4' y='4' width='16' height='16' rx='2'/><path d='M4 9h16M8.5 9v7.5M8.5 13h3M8.5 16.5h3'/>",
+      "<circle cx='14.5' cy='13' r='1.5' fill='{{A}}' stroke='none'/><path d='M16.8 13h1.5M14.5 16.5h3.8'/>" },
+
+    { "origin-ui-style", AccentDomain::OrangeStyleExport,
+      "<rect x='3.5' y='4' width='17' height='4.5' rx='1'/><rect x='3.5' y='8.5' width='3.8' height='11.5'/>",
+      "<rect x='3.5' y='4' width='17' height='16' rx='1.8'/><path d='M3.5 8.5h17M7.3 8.5V20'/>",
+      "<path d='M10.5 16.5l2.5-3.5 2 1.8 3-3.8'/><circle cx='5.4' cy='12' r='0.9' fill='{{A}}' stroke='none'/><circle cx='5.4' cy='15.5' r='0.9' fill='{{A}}' stroke='none'/>" },
+
+    { "torigraph-ui-style", AccentDomain::BluePlot,
+      "<rect x='3.5' y='4' width='17' height='5.5' rx='1'/>",
+      "<rect x='3.5' y='4' width='17' height='16' rx='2'/><path d='M3.5 9.5h17'/>",
+      "<path d='M6 6.8h3M11 6.8h3M16 6.8h2'/><path d='M7 16.5l3-4 2.5 2 4.5-4'/>" },
+
+    { "fit-page-layers", AccentDomain::OrangeStyleExport,
+      "<rect x='7' y='7' width='10' height='10' rx='1'/>",
+      "<rect x='7' y='7' width='10' height='10' rx='1'/><path d='M3.5 7V3.5H7M20.5 7V3.5H17M3.5 17v3.5H7M20.5 17v3.5H17' stroke-dasharray='2 2'/>",
+      "<path d='M4 4l3 3M20 4l-3 3M4 20l3-3M20 20l-3-3'/>" },
+
+    { "fit-layers-page", AccentDomain::OrangeStyleExport,
+      "<rect x='4' y='4' width='16' height='16' rx='1.5'/>",
+      "<rect x='3.5' y='3.5' width='17' height='17' rx='1.8'/>",
+      "<path d='M10 10L6 6m0 0h3M6 6v3M14 10l4-4m0 0h-3m3 0v3M10 14l-4 4m0 0h3M6 18v-3M14 14l4 4m0 0h-3m3 0v-3'/>" },
+
+    { "arrow-draw", AccentDomain::AmberGadget,
+      "<polygon points='13,5 19.5,4.5 19,11'/>",
+      "<circle cx='5.5' cy='18.5' r='1.8'/>",
+      "<path d='M7 17L19 5'/><polygon points='19.2,4.8 13.5,5.6 18.4,10.5' fill='{{A}}'/>" },
+
+    { "line-draw", AccentDomain::AmberGadget,
+      "<circle cx='6' cy='18' r='2.5'/><circle cx='18' cy='6' r='2.5'/>",
+      "<rect x='4' y='16' width='4' height='4' rx='0.6'/><rect x='16' y='4' width='4' height='4' rx='0.6'/>",
+      "<path d='M7.8 16.2L16.2 7.8'/>" },
+
+    { "mask-roi", AccentDomain::AmberGadget,
+      "<rect x='5.5' y='5.5' width='13' height='13' rx='1.5'/>",
+      "<rect x='4.5' y='4.5' width='15' height='15' rx='1.5' stroke-dasharray='3 2'/>",
+      "<circle cx='9.5' cy='10' r='1.5' fill='{{A}}' stroke='none'/><circle cx='14' cy='14' r='1.5' fill='{{A}}' stroke='none'/><path d='M6.5 17.5l11-11'/>" },
+
+    { "unmask-roi", AccentDomain::AmberGadget,
+      "<rect x='5.5' y='5.5' width='13' height='13' rx='1.5'/>",
+      "<rect x='4.5' y='4.5' width='15' height='15' rx='1.5' stroke-dasharray='3 2'/>",
+      "<circle cx='9' cy='13.5' r='1.6' fill='{{A}}' stroke='none'/><circle cx='13' cy='9.5' r='1.6' fill='{{A}}' stroke='none'/><path d='M13.5 15l2 2 3.5-3.5'/>" }
 };
 
 struct AliasPair {
@@ -1434,8 +1600,6 @@ static const AliasPair kAliasTable[] = {
     { "differentiate", "gadget-diff" },
     { "intersect", "gadget-intersect" },
     { "rise-time", "gadget-risetime" },
-    { "mask-roi", "mask-points" },
-    { "unmask-roi", "unmask-points" },
     { "savgol", "signal-savgol" },
     { "savitzky-golay", "signal-savgol" },
     { "lowess", "signal-lowess" },
@@ -1813,8 +1977,8 @@ static QByteArray buildSvgDocument(const DuotoneSvgSpec &spec, bool darkSurface,
     const QString prim = primaryHexColor(darkSurface, disabled);
     const QString acc = accentHexColor(spec.domain, darkSurface, disabled);
     const QString fillOp = disabled ? QStringLiteral("0.09")
-                                    : (darkSurface ? QStringLiteral("0.22")
-                                                   : QStringLiteral("0.16"));
+                                    : (darkSurface ? QStringLiteral("0.26")
+                                                   : QStringLiteral("0.22"));
     const QString strokeOp = disabled ? QStringLiteral("0.62") : QStringLiteral("1.0");
 
     QString fillLayer = QString::fromUtf8(spec.duotoneFill);

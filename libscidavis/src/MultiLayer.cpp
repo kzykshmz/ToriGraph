@@ -177,6 +177,14 @@ QString escapeXmlAttr(QString val)
     val.replace(QLatin1String("\n"), QLatin1String("&#10;"));
     return val;
 }
+
+QRect originProCanvasRectForPageHost(const QRect &hostRect)
+{
+    if (!hostRect.isValid() || hostRect.isEmpty())
+        return hostRect;
+    const int pad = (hostRect.width() >= 140 && hostRect.height() >= 140) ? 12 : 0;
+    return hostRect.adjusted(pad, pad, -pad, -pad);
+}
 } // namespace
 
 LayerButton::LayerButton(const QString &text, QWidget *parent) : QPushButton(text, parent)
@@ -280,6 +288,7 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     d_page_height_val = graph_height;
     d_base_page_px = QSize(graph_width, graph_height);
     d_page_bg_color = QColor(Qt::white);
+    d_origin_pro_style = (qApp && qApp->property("_tg_origin_pro_ui_style").toBool());
 
     d_undo_stack = new QUndoStack(this);
     d_undo_stack->setUndoLimit(50);
@@ -447,14 +456,25 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     pageHost->setObjectName(QStringLiteral("MultiLayerPageHost"));
     pageHost->setAutoFillBackground(true);
     pageHost->resize(graph_width, graph_height);
-    pageHost->onPaint = [this](QPainter &p) {
+    pageHost->onPaint = [this, pageHost](QPainter &p) {
         const bool freePixelMode =
                 (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-        if (!freePixelMode && canvas && canvas->isVisible()) {
-            p.setRenderHint(QPainter::Antialiasing, false);
-            p.setPen(QPen(QColor(QStringLiteral("#CBD5E1")), 1, Qt::SolidLine));
-            p.setBrush(Qt::NoBrush);
-            p.drawRect(canvas->geometry().adjusted(-1, -1, 0, 0));
+        if ((d_origin_pro_style || !freePixelMode) && canvas && canvas->isVisible()) {
+            const QRect cg = canvas->geometry();
+            if (cg.width() > 0 && cg.height() > 0 && cg != pageHost->rect()) {
+                p.setRenderHint(QPainter::Antialiasing, false);
+                if (d_origin_pro_style) {
+                    p.fillRect(QRect(cg.left() + 3, cg.bottom() + 2, cg.width(), 2),
+                               QColor(0x8E, 0x8E, 0x8E));
+                    p.fillRect(QRect(cg.right() + 2, cg.top() + 3, 2, cg.height()),
+                               QColor(0x8E, 0x8E, 0x8E));
+                    p.setPen(QPen(QColor(QStringLiteral("#505050")), 1, Qt::SolidLine));
+                } else {
+                    p.setPen(QPen(QColor(QStringLiteral("#CBD5E1")), 1, Qt::SolidLine));
+                }
+                p.setBrush(Qt::NoBrush);
+                p.drawRect(cg.adjusted(-1, -1, 0, 0));
+            }
         }
     };
 
@@ -717,6 +737,7 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     populateStatusMenu();
     connect(statusMenu, &QMenu::aboutToShow, this, populateStatusMenu);
     d_canvas_status_pill->setMenu(statusMenu);
+    d_canvas_status_pill->installEventFilter(this);
 
     connect(this, &MultiLayer::modifiedPlot, this, &MultiLayer::updateCanvasStatusPill);
     connect(this, &MultiLayer::modifiedPlot, this, &MultiLayer::notifyOleDirtyIfEmbedded);
@@ -725,6 +746,8 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     setGeometry(QRect(0, 0, graph_width, graph_height));
     setFocusPolicy(Qt::StrongFocus);
     updateCanvasStatusPill();
+    if (d_origin_pro_style)
+        setOriginProStyle(true);
     // 文字のはみ出し・重なりの検査（変更のあと間を置いて走り、ステータス表示の近くで知らせる）
     LayoutLintMonitor::attach(this);
 
@@ -773,7 +796,145 @@ LayerButton *MultiLayer::addLayerButton()
 
     buttonsList.append(button);
     layerButtonsBox->addWidget(button);
+    applyLayerButtonStyle(button);
     return button;
+}
+
+void MultiLayer::applyLayerButtonStyle(LayerButton *btn)
+{
+    if (!btn)
+        return;
+    if (d_origin_pro_style) {
+        btn->setMinimumSize(20, 20);
+        btn->setFixedSize(20, 20);
+        btn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+        btn->setFont(QFont(QStringLiteral("Arial"), 9, QFont::Bold, false));
+        btn->setStyleSheet(QStringLiteral(
+                "QPushButton { background-color: #D4D8E0; color: #111827; font-size: 9pt; "
+                "font-weight: bold; border: 1px solid #8B929E; border-radius: 0px; "
+                "padding: 0px; margin: 0px; }"
+                "QPushButton:hover { background-color: #C7CFD9; border: 1px solid #6B7280; }"
+                "QPushButton:checked { background-color: #B8C2D1; color: #111827; "
+                "border: 1px solid #4B5563; }"));
+    } else {
+        const int btn_size = LayerButton::btnSize();
+        btn->setMinimumSize(btn_size, btn_size);
+        btn->setMaximumSize(QWIDGETSIZE_MAX, btn_size);
+        btn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+        btn->setFont(QFont(QStringLiteral("Arial"), 10, QFont::Bold, false));
+        btn->setStyleSheet(QStringLiteral(
+                "QPushButton { background-color: transparent; color: #334155; font-size: 10.8pt; "
+                "border: 1px solid transparent; border-radius: 5px; padding: 0px 6px; margin: 0px; }"
+                "QPushButton:hover { background-color: #EFF6FF; color: #1D4ED8; "
+                "border: 1px solid #BFDBFE; }"
+                "QPushButton:checked { background-color: #2563EB; color: #FFFFFF; "
+                "border: 1px solid #1D4ED8; }"));
+    }
+}
+
+void MultiLayer::applyOriginProPageBackdrop()
+{
+    if (!d_origin_pro_style || !widget() || d_applying_origin_backdrop)
+        return;
+    d_applying_origin_backdrop = true;
+    const bool freePixelMode =
+            (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
+    QScrollArea *canvasScroll =
+            widget()->findChild<QScrollArea *>(QStringLiteral("MultiLayerCanvasScroll"));
+    QWidget *pageHost = widget()->findChild<QWidget *>(QStringLiteral("MultiLayerPageHost"));
+    const QColor backdropColor(0xB8, 0xB8, 0xB8);
+    if (canvasScroll) {
+        canvasScroll->setStyleSheet(QStringLiteral(
+                "QScrollArea#MultiLayerCanvasScroll { background-color: #B8B8B8; border: none; }"));
+    }
+    if (pageHost) {
+        QPalette hpal = pageHost->palette();
+        hpal.setColor(QPalette::Window, backdropColor);
+        pageHost->setPalette(hpal);
+        pageHost->setAutoFillBackground(true);
+        if (freePixelMode && canvas && !pageHost->rect().isEmpty()) {
+            const QRect target = originProCanvasRectForPageHost(pageHost->rect());
+            if (canvas->geometry() != target)
+                canvas->setGeometry(target);
+            if (QWidget *ov = pageHost->findChild<QWidget *>(
+                        QStringLiteral("MultiLayerPanelLabelOverlay"))) {
+                ov->setGeometry(canvas->geometry());
+            }
+            if (QWidget *dz = pageHost->findChild<QWidget *>(
+                        QStringLiteral("MultiLayerDropZoneOverlay"))) {
+                dz->setGeometry(canvas->geometry());
+            }
+        }
+        pageHost->update();
+    }
+    if (canvasScroll && canvasScroll->viewport()) {
+        QWidget *vp = canvasScroll->viewport();
+        QPalette vpal = vp->palette();
+        vpal.setColor(QPalette::Window, backdropColor);
+        vp->setPalette(vpal);
+        vp->setAutoFillBackground(true);
+    }
+    {
+        QPalette wpal = widget()->palette();
+        wpal.setColor(QPalette::Window, backdropColor);
+        widget()->setPalette(wpal);
+    }
+    if (canvas) {
+        const QColor pageFill = d_page_bg_color.isValid() ? d_page_bg_color : QColor(Qt::white);
+        QPalette cpal = canvas->palette();
+        cpal.setColor(QPalette::Window, pageFill);
+        canvas->setPalette(cpal);
+        canvas->setAutoFillBackground(true);
+    }
+    d_applying_origin_backdrop = false;
+}
+
+void MultiLayer::setOriginProStyle(bool enabled)
+{
+    d_origin_pro_style = enabled;
+
+    if (d_add_layer_btn)
+        d_add_layer_btn->setVisible(!enabled);
+    if (d_quick_columns_btn)
+        d_quick_columns_btn->setVisible(!enabled);
+
+    if (d_layer_pill_frame) {
+        if (enabled) {
+            d_layer_pill_frame->setStyleSheet(QStringLiteral(
+                    "QFrame#MultiLayerPillContainer {"
+                    "  background-color: transparent;"
+                    "  border: none;"
+                    "}"));
+        } else {
+            d_layer_pill_frame->setStyleSheet(QStringLiteral(
+                    "QFrame#MultiLayerPillContainer {"
+                    "  background-color: #F8FAFC;"
+                    "  border: 1px solid #CBD5E1;"
+                    "  border-radius: 7px;"
+                    "}"));
+        }
+    }
+
+    for (QWidget *w : buttonsList)
+        applyLayerButtonStyle(qobject_cast<LayerButton *>(w));
+    refreshLayerButtonBadges();
+
+    if (enabled) {
+        if (d_canvas_status_pill)
+            d_canvas_status_pill->hide();
+        applyOriginProPageBackdrop();
+    } else {
+        if (widget()) {
+            if (QScrollArea *canvasScroll = widget()->findChild<QScrollArea *>(
+                        QStringLiteral("MultiLayerCanvasScroll"))) {
+                canvasScroll->setStyleSheet(QString());
+            }
+            syncMultiLayerPageHost(this, widget(), canvas, d_page_unit, d_page_view_mode,
+                                   d_base_page_px, d_page_zoom, d_page_bg_color);
+        }
+        updateCanvasStatusPill();
+        repositionCanvasStatusPill();
+    }
 }
 
 Graph *MultiLayer::addLayer(int x, int y, int width, int height)
@@ -943,13 +1104,15 @@ void MultiLayer::refreshLayerButtonBadges()
         if (gr && d_inset_specs.contains(gr)) {
             Graph *src = d_inset_specs[gr].sourceLayer.data();
             const int srcNum = src ? (graphsList.indexOf(src) + 1) : 1;
-            btn->setText(QStringLiteral("%1\U0001F50D").arg(num));
+            btn->setText(d_origin_pro_style ? QString::number(num)
+                                            : QStringLiteral("%1\U0001F50D").arg(num));
             btn->setToolTip(tr("Layer %1 — Zoom Inset of Layer %2 (drag to reposition)")
                                     .arg(num)
                                     .arg(qMax(1, srcNum)));
         } else if (gr && gr->linkedParentLayer()) {
             const int pNum = graphsList.indexOf(gr->linkedParentLayer()) + 1;
-            btn->setText(QStringLiteral("%1\U0001F517").arg(num));
+            btn->setText(d_origin_pro_style ? QString::number(num)
+                                            : QStringLiteral("%1\U0001F517").arg(num));
             btn->setToolTip(tr("Layer %1 — Linked Overlay of Layer %2 (Twin-Axis)")
                                     .arg(num)
                                     .arg(qMax(1, pNum)));
@@ -997,8 +1160,8 @@ void MultiLayer::clearLayerSelector()
     SelectionMoveResizer *old = d_layers_selector.data();
     d_layers_selector = nullptr;
     const bool hadFocus = old->hasFocus();
-    old->blockSignals(true);
-    old->disconnect();
+    old->disconnect(this);
+    old->disconnect(SIGNAL(targetsChanged()));
     if (QWidget *pw = old->parentWidget())
         pw->removeEventFilter(old);
     old->hide();
@@ -1255,7 +1418,6 @@ static void detachClosingLayer(MultiLayer *ml, Graph *g)
 {
     if (!ml || !g)
         return;
-    g->blockSignals(true);
     g->disconnect(ml);
     g->removeEventFilter(ml);
     if (Plot *cp = g->plotWidget()) {
@@ -1285,8 +1447,7 @@ void MultiLayer::removeLayer()
             buttonsList.removeAll(btn);
             if (layerButtonsBox)
                 layerButtonsBox->removeWidget(btn);
-            btn->blockSignals(true);
-            btn->disconnect();
+            btn->disconnect(this);
             btn->hide();
             btn->setParent(nullptr);
             btn->deleteLater();
@@ -1939,6 +2100,17 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
         }
     }
 
+    if (d_origin_pro_style && d_canvas_status_pill
+        && object == (QObject *)d_canvas_status_pill && e->type() == QEvent::Show) {
+        d_canvas_status_pill->hide();
+        return true;
+    }
+
+    if (d_origin_pro_style && !d_applying_origin_backdrop && e->type() == QEvent::PaletteChange
+        && object && object->objectName() == QLatin1String("MultiLayerPageHost")) {
+        applyOriginProPageBackdrop();
+    }
+
     if (e->type() == QEvent::MouseButtonPress && object == (QObject *)canvas) {
         const QMouseEvent *me = (const QMouseEvent *)e;
         if (me->button() == Qt::LeftButton && addTextOn)
@@ -1960,8 +2132,22 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
         auto *ph = static_cast<QWidget *>(object);
         const bool freePixelMode =
                 (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-        if (freePixelMode && canvas && !ph->rect().isEmpty())
-            canvas->setGeometry(ph->rect());
+        if (freePixelMode && canvas && !ph->rect().isEmpty()) {
+            const QRect target =
+                    d_origin_pro_style ? originProCanvasRectForPageHost(ph->rect()) : ph->rect();
+            if (canvas->geometry() != target)
+                canvas->setGeometry(target);
+            if (d_origin_pro_style) {
+                if (QWidget *ov = ph->findChild<QWidget *>(
+                            QStringLiteral("MultiLayerPanelLabelOverlay"))) {
+                    ov->setGeometry(canvas->geometry());
+                }
+                if (QWidget *dz = ph->findChild<QWidget *>(
+                            QStringLiteral("MultiLayerDropZoneOverlay"))) {
+                    dz->setGeometry(canvas->geometry());
+                }
+            }
+        }
         repositionCanvasStatusPill();
     } else if ((e->type() == QEvent::Resize || e->type() == QEvent::Show)
                && (object == (QObject *)widget()
@@ -2383,8 +2569,7 @@ void MultiLayer::setLayersNumber(int n)
                 buttonsList.removeLast();
                 if (layerButtonsBox)
                     layerButtonsBox->removeWidget(btn);
-                btn->blockSignals(true);
-                btn->disconnect();
+                btn->disconnect(this);
                 btn->hide();
                 btn->setParent(nullptr);
                 btn->deleteLater();

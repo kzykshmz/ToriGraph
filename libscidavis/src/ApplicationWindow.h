@@ -85,6 +85,7 @@ class QStatusBar;
 class QSignalMapper;
 class QLockFile;
 class QFileSystemWatcher;
+class QHBoxLayout;
 class IconLoader;
 
 class Matrix;
@@ -104,6 +105,8 @@ class AbstractAspect;
 class AxesDialog;
 class ModernRibbonBar;
 class GraphInspectorDock;
+class OriginStyleSideRail;
+class OriginStyleUiManager;
 class UndoHistoryDock;
 class QUndoStack;
 class AutoUpdater;
@@ -150,7 +153,15 @@ class QMimeData;
 class ApplicationWindow : public SciDAVisObject<QMainWindow>, public scripted
 {
     Q_OBJECT
+    friend class OriginStyleUiManager;
+    friend class OriginStyleSideRail;
 public:
+    enum class UiStyle {
+        ToriGraph = 0,
+        OriginPro = 1
+    };
+    Q_ENUM(UiStyle)
+
     ApplicationWindow();
     ApplicationWindow(const QStringList &l);
     ~ApplicationWindow();
@@ -193,6 +204,14 @@ public:
 
     ModernRibbonBar *modernRibbonBar() const { return d_modern_ribbon; }
     QToolBar *modernRibbonToolBar() const { return d_ribbon_toolbar; }
+    QHBoxLayout *centralWorkspaceRowLayout() const { return d_central_workspace_row; }
+    OriginStyleUiManager *originStyleUiManager() const;
+    UiStyle uiStyle() const { return d_ui_style; }
+    bool isOriginProUiStyle() const { return d_ui_style == UiStyle::OriginPro; }
+    void setUiStyle(UiStyle style, bool persist = true);
+    bool setUiStyleByName(const QString &name, bool persist = true);
+    QString uiStyleName() const;
+    void arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize = false);
     QMenu *createPopupMenu() override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     void updateExplorerAdaptiveLayout(bool allowAutoCollapse = true);
@@ -1479,7 +1498,10 @@ private:
     QSplitter *explorerSplitter;
 
     QMenu *windowsMenu, *view, *graph, *file, *format, *calcul, *edit, *dataMenu, *recent,
-            *exportPlot, *toolbarsMenu;
+            *exportPlot, *toolbarsMenu, *uiStyleMenu = nullptr;
+    QActionGroup *uiStyleGroup = nullptr;
+    QAction *actionUiStyleToriGraph = nullptr;
+    QAction *actionUiStyleOriginPro = nullptr;
     QMenu *d_quick_fit_menu;
     QMenu *help, *type, *plot2D, *plot3D, *specialPlot, *panels, *stat, *decay, *filter;
     QMenu *matrixMenu, *plot3DMenu, *plotDataMenu, *tableMenu;
@@ -1532,7 +1554,8 @@ private:
     QAction *actionChooseHelpFolder;
 #endif
     QAction *actionRename, *actionCloseWindow, *actionConvertTable;
-    QAction *actionAddColToTable, *actionDeleteLayer, *actionInterpolate;
+    QAction *actionAddColToTable = nullptr;
+    QAction *actionDeleteLayer = nullptr, *actionInterpolate = nullptr;
     QAction *actionResizeActiveWindow, *actionHideActiveWindow;
     QAction *actionShowMoreWindows, *actionPixelLineProfile, *actionIntensityTable;
     QAction *actionShowLineDialog, *actionShowImageDialog, *actionShowTextDialog;
@@ -1710,6 +1733,7 @@ private:
 
     Project *d_project;
     QWidget *d_central_container = nullptr;
+    QHBoxLayout *d_central_workspace_row = nullptr;
     QToolBar *d_ribbon_toolbar = nullptr;
     ModernRibbonBar *d_modern_ribbon = nullptr;
     GraphInspectorDock *d_graph_inspector_dock = nullptr;
@@ -1772,6 +1796,14 @@ private:
 
     QString d_saved_workspace_layout_mode;
     double d_saved_split_left_ratio = 0.40;
+    UiStyle d_ui_style = UiStyle::ToriGraph;
+    bool d_switching_ui_style = false;
+    bool d_pending_origin_subwindow_arrange = false;
+    QPointer<OriginStyleUiManager> d_origin_ui;
+    QByteArray d_saved_torigraph_dock_state;
+    QByteArray d_saved_origin_dock_state;
+    int d_saved_torigraph_layout_mode = 0;
+    QString d_pending_startup_ui_style;
     bool d_restoring_window_geometry = false;
     bool d_has_last_graph_geometry = false;
     QRect d_last_graph_geometry;

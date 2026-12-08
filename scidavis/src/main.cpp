@@ -322,6 +322,14 @@ int main(int argc, char **argv)
             } else if (cmdLineError.isEmpty()) {
                 cmdLineError = QStringLiteral("--run-python requires a script path");
             }
+        } else if (!afterRunPython && arg == QStringLiteral("--ui-style")) {
+            if (i + 1 < args.count() && !args[i + 1].trimmed().isEmpty()) {
+                filteredArgs.append(QStringLiteral("--ui-style=") + args[++i].trimmed());
+            } else if (cmdLineError.isEmpty()) {
+                cmdLineError = QStringLiteral("--ui-style requires 'origin' or 'torigraph'");
+            }
+        } else if (!afterRunPython && arg.startsWith(QStringLiteral("--ui-style="))) {
+            filteredArgs.append(arg);
         } else if (afterRunPython) {
             // Everything after the script path belongs to the script (including -h/--help,
             // -a, -l=..., -m, -x ...); only --headless/--rpc-* above are taken by ToriGraph.
@@ -390,6 +398,9 @@ int main(int argc, char **argv)
         s += QStringLiteral("--run-python <script.py> [args...]: ")
                 + QObject::tr("execute Python automation script against this ToriGraph instance "
                               "(all following arguments are passed to the script)")
+                + QStringLiteral("\n");
+        s += QStringLiteral("--ui-style=<origin|torigraph>: ")
+                + QObject::tr("launch with OriginPro-compatible GUI or ToriGraph Ribbon UI")
                 + QStringLiteral("\n\n");
         s += QStringLiteral("'") + QObject::tr("file") + QStringLiteral("_")
                 + QObject::tr("name") + QStringLiteral("' ")

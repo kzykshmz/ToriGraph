@@ -49,7 +49,9 @@
 #include <QScrollArea>
 #include "ui_controltabs.h"
 #include <QtDebug>
+#include <QHash>
 #include <QPointer>
+#include <QSet>
 #include "globals.h"
 #include "MyWidget.h"
 #include "lib/IntervalAttribute.h"
@@ -214,6 +216,8 @@ public:
     int columnWidth(int col) const;
     void autoExpandColumnWidthForHeader(int col, bool fitDataCellsToo = false);
     bool formulaModeActive() const;
+    void setOriginProStyle(bool enabled);
+    bool isOriginProStyle() const { return d_origin_pro_style; }
     //! Merge the view relayouts of a run of single-column inserts/removals into one (nestable)
     void beginBulkColumnChange();
     void endBulkColumnChange();
@@ -236,6 +240,8 @@ public slots:
 signals:
     //! Emitted for multi-cell numeric selections with N / Mean / SD (empty otherwise).
     void selectionStatsChanged(const QString &summary);
+    void worksheetSelectionStatsDetailed(int count, double mean, double sum, double sd,
+                                         const QString &coordText);
 
 protected slots:
     //! Advance current cell after [Return] or [Enter] was pressed
@@ -264,6 +270,9 @@ protected:
     void retranslateStrings();
     void setColumnForControlTabs(int col);
     void initWorksheetQuickBar(QWidget *parentWidget);
+    void initOriginWorksheetTabBar(QWidget *parentWidget);
+    void syncOriginWorksheetTabBar();
+    QString originLongNameHeaderLabel() const;
     void syncQuickBarState();
     //! syncQuickBarState() once the event loop runs again (merges per-column requests)
     void scheduleQuickBarSync();
@@ -309,6 +318,11 @@ protected:
     QToolButton *d_btn_quick_add_graph = nullptr;
     QMenu *d_menu_quick_add_graph = nullptr;
     QToolButton *d_btn_quick_col_props = nullptr;
+    QFrame *d_origin_tab_bar = nullptr;
+    QToolButton *d_origin_sheet_prev_btn = nullptr;
+    QToolButton *d_origin_sheet_next_btn = nullptr;
+    QPushButton *d_origin_sheet_tab_btn = nullptr;
+    QToolButton *d_origin_sheet_add_btn = nullptr;
     QPointer<QAbstractButton> d_corner_btn;
     TableDoubleHeaderView *d_horizontal_header;
     QPointer<future::Table> d_table;
@@ -331,6 +345,15 @@ protected:
     QPoint d_cell_drag_start_pos;
     int d_cell_drag_col = -1;
     QString d_last_selection_stats;
+    bool d_origin_pro_style = false;
+    bool d_programmatic_col_resize = false;
+    QHash<const Column *, int> d_saved_pre_origin_col_widths;
+    QSet<const Column *> d_origin_manual_resized_cols;
+    int d_last_stats_count = -1;
+    double d_last_stats_mean = 0.0;
+    double d_last_stats_sum = 0.0;
+    double d_last_stats_sd = 0.0;
+    QString d_last_stats_coord;
 
     bool isPointOnSelectionEdge(const QPoint &viewportPos);
 
