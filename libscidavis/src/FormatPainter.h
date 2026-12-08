@@ -92,8 +92,9 @@ private:
         QStringList tickColors;
         QList<int> majorTicksType;
         QList<int> minorTicksType;
-        int majorTickLength = 9;
-        int minorTickLength = 5;
+        int majorTickLength = 6;
+        int minorTickLength = 3;
+        int ticksLineWidth = 0; // 0 = 枠線と同じ
         bool framed = false;
         int frameWidth = 1;
         QColor frameColor;

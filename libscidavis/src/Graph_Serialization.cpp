@@ -817,6 +817,9 @@ QString Graph::saveToString(bool saveAsTemplate)
             + QString::number(majorTickLength()) + "\n";
     s += "DrawAxesBackbone\t" + QString::number(drawAxesBackbone) + "\n";
     s += "AxesLineWidth\t" + QString::number(d_plot->axesLinewidth()) + "\n";
+    // 目盛線の太さは枠線と違うときだけ書く (無ければ読み込み時に枠線の太さに従う)。
+    if (d_plot->hasOwnTicksLinewidth())
+        s += "TicksLineWidth\t" + QString::number(d_plot->ticksLinewidth()) + "\n";
     s += saveLabelsRotation();
     s += saveMarkers();
 
@@ -1474,6 +1477,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     setRightAxisTitleAlignment(g->axisTitleAlignment(1));
 
     setAxesLinewidth(plot->axesLinewidth());
+    setTicksLinewidth(plot->hasOwnTicksLinewidth() ? plot->ticksLinewidth() : 0);
     removeLegend();
 
     QVector<int> srcToDstIdx(g->curves(), -1);

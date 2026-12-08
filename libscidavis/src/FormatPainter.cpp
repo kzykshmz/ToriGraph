@@ -574,6 +574,7 @@ void FormatPainter::takeLayer(Graph *g, LayerFormat &out)
     out.frameWidth = g->canvasFrameWidth();
     out.frameColor = g->canvasFrameColor();
     out.axesLineWidth = p->axesLinewidth();
+    out.ticksLineWidth = p->hasOwnTicksLinewidth() ? p->ticksLinewidth() : 0;
     out.axesColors = g->axesColors();
     out.canvasBackground = p->canvasBackground();
     out.background = p->paletteBackgroundColor();
@@ -615,6 +616,7 @@ void FormatPainter::putLayer(Graph *g, const LayerFormat &f)
         g->setMinorTicksType(f.minorTicksType);
     g->setTicksLength(f.minorTickLength, f.majorTickLength);
     g->setAxesLinewidth(f.axesLineWidth);
+    g->setTicksLinewidth(f.ticksLineWidth);
     if (f.axesColors.size() == QwtPlot::axisCnt)
         g->setAxesColors(f.axesColors);
     if (!linkedOverlay) {

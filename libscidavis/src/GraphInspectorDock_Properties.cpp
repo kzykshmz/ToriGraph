@@ -570,6 +570,7 @@ void GraphInspectorDock::syncAxisControls()
             d_spin_tick_minor_len->setValue(pw->minorTickLength());
             updateTickLengthLimits();
         }
+        syncLineWidthControls(g);
 
         if (d_combo_tick_format) {
             const int fmt = pw->axisLabelFormat(ax);
@@ -2056,6 +2057,61 @@ void GraphInspectorDock::applyTickLengthFromUi()
             lg->changeTicksLength(mnr, maj); // 4 軸共通。replot と modifiedGraph まで行う
     }
     d_target_ml->pushUndoSnapshot(tr("Change Tick Length"), before, kMergeTickLength);
+}
+
+void GraphInspectorDock::syncLineWidthControls(Graph *g)
+{
+    // 目盛り線の太さは層が自前の値を持つときだけ数値で出し、持たないときは 0 (= 枠線と同じ) とし、
+    // 実際に使われる太さを特殊値の文言に添える。枠線を変えると目盛り線も追従するので、
+    // 枠線の適用後にもここを呼んで文言を更新する。
+    if (!g || !g->plotWidget())
+        return;
+    const int frameW = g->plotWidget()->axesLinewidth();
+    if (d_spin_frame_line_width) {
+        QSignalBlocker bFrame(d_spin_frame_line_width);
+        // 共通上限 (20 px) を超える既存値 (旧ファイル由来) を黙って切り詰めないよう、上限だけ広げる
+        d_spin_frame_line_width->setMaximum(
+                qMax(int(PlotStyleLimits::kAxisLineWidthMax), frameW));
+        d_spin_frame_line_width->setValue(frameW);
+    }
+    if (d_spin_tick_line_width) {
+        QSignalBlocker bTick(d_spin_tick_line_width);
+        const bool own = g->hasOwnTicksLinewidth();
+        const int tickW = own ? g->ticksLinewidth() : 0;
+        d_spin_tick_line_width->setSpecialValueText(tr("Same as frame (%1 px)").arg(frameW));
+        d_spin_tick_line_width->setMaximum(qMax(int(PlotStyleLimits::kAxisLineWidthMax), tickW));
+        d_spin_tick_line_width->setValue(tickW);
+    }
+}
+
+void GraphInspectorDock::applyTickLineWidthFromUi()
+{
+    const QVector<Graph *> targets = targetLayersForScope();
+    if (d_syncing_props || !d_target_ml || targets.isEmpty() || !d_spin_tick_line_width)
+        return;
+    const int w = d_spin_tick_line_width->value(); // 0 = 枠線と同じ (自前の値を外す)
+    const QString before = d_target_ml->captureUndoSnapshot();
+    for (Graph *lg : targets) {
+        if (lg)
+            lg->setTicksLinewidth(w); // replot と modifiedGraph まで行う
+    }
+    d_target_ml->pushUndoSnapshot(tr("Change Tick Line Width"), before, kMergeTickLineWidth);
+}
+
+void GraphInspectorDock::applyFrameLineWidthFromUi()
+{
+    const QVector<Graph *> targets = targetLayersForScope();
+    if (d_syncing_props || !d_target_ml || targets.isEmpty() || !d_spin_frame_line_width)
+        return;
+    const int w = d_spin_frame_line_width->value();
+    const QString before = d_target_ml->captureUndoSnapshot();
+    for (Graph *lg : targets) {
+        if (lg)
+            lg->setAxesLinewidth(w); // replot と modifiedGraph まで行う
+    }
+    d_target_ml->pushUndoSnapshot(tr("Change Frame Line Width"), before, kMergeFrameLineWidth);
+    // 自前の目盛り線幅を持たない層では目盛り線も枠線に追従するので、表示を合わせ直す
+    syncLineWidthControls(activeLayer());
 }
 
 void GraphInspectorDock::applyTickDivideFromUi(bool fromLineEdit)

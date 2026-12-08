@@ -448,6 +448,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             }
         }
 
+        gr->setTicksLinewidth(0); // プリセットでは目盛線を枠線と同じ太さにする
         if (isInset) {
             gr->setAxesLinewidth(isSlidePreset ? 2 : 1);
             gr->setTicksLength(isSlidePreset ? 3 : 2,

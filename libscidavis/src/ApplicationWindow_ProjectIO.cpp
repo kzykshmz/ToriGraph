@@ -4263,6 +4263,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             QStringList fList = s.split("\t");
             if (fList.size() >= 2)
                 ag->loadAxesLinewidth(fList[1].toInt());
+        } else if (s.startsWith(QLatin1String("TicksLineWidth\t"))) {
+            QStringList fList = s.split("\t");
+            if (fList.size() >= 2)
+                ag->loadTicksLinewidth(fList[1].toInt());
         } else if (s.startsWith(QLatin1String("CanvasFrame\t"))) {
             QStringList list = s.split("\t");
             ag->drawCanvasFrame(list);

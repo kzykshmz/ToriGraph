@@ -118,6 +118,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 145, "runSuite145ReviewWidths", &runSuite145ReviewWidths },
     { 146, "runSuite146InspectorEditsReachEveryTarget", &runSuite146InspectorEditsReachEveryTarget },
     { 147, "runSuite147AxisTitleDetails", &runSuite147AxisTitleDetails },
+    { 148, "runSuite148TickAndFrameLineWidth", &runSuite148TickAndFrameLineWidth },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

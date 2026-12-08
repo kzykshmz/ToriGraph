@@ -739,6 +739,14 @@ public slots:
     void setAxesLinewidth(int width);
     //! used when opening a project file
     void loadAxesLinewidth(int width);
+    //! 目盛線の太さ (px)。独自の値が無ければ枠線 (軸線) の太さを返す。
+    int ticksLinewidth() const;
+    //! 独自の目盛線の太さを持つか (false なら枠線の太さに従う)。
+    bool hasOwnTicksLinewidth() const;
+    //! width <= 0 で「枠線と同じ」に戻す。replot と modifiedGraph まで行う。
+    void setTicksLinewidth(int width);
+    //! used when opening a project file
+    void loadTicksLinewidth(int width);
 
     void drawAxesBackbones(bool yes);
     bool axesBackbones() { return drawAxesBackbone; };

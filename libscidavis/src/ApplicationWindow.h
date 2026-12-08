@@ -1383,6 +1383,8 @@ public:
     bool defaultArrowHeadFill;
     Qt::PenStyle defaultArrowLineStyle;
     int majTicksLength, minTicksLength, defaultPlotMargin;
+    //! 新しいグラフの目盛線の太さ (px)。0 = 枠線 (axesLineWidth) と同じ。設定キー "/2DPlots/Ticks/LineWidth"。
+    int ticksLineWidth = 0;
     int defaultCurveStyle, defaultCurveLineWidth, defaultSymbolSize;
     int undoLimit = 50;
     QFont appFont, plot3DTitleFont, plot3DNumbersFont, plot3DAxesFont;
@@ -1755,8 +1757,9 @@ private:
         int axesLineWidth = 2;
         int majTicksStyle = 1;
         int minTicksStyle = 1;
-        int majTicksLength = 9;
-        int minTicksLength = 5;
+        int majTicksLength = 6;
+        int minTicksLength = 3;
+        int ticksLineWidth = 0; // 0 = 枠線と同じ
     };
 
     void captureLastGraphGeometry(MultiLayer *ml, bool allowHiddenGeometry = false);

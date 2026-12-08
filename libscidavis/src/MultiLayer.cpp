@@ -805,6 +805,7 @@ Graph *MultiLayer::addLayer(int x, int y, int width, int height)
         Plot *p0 = styleTemplate->plotWidget();
         Plot *pg = g->plotWidget();
         g->setAxesLinewidth(p0->axesLinewidth());
+        g->setTicksLinewidth(p0->hasOwnTicksLinewidth() ? p0->ticksLinewidth() : 0);
         g->changeTicksLength(styleTemplate->minorTickLength(), styleTemplate->majorTickLength());
         g->drawAxesBackbones(styleTemplate->axesBackbones());
         const QVector<bool> en = styleTemplate->enabledAxes();

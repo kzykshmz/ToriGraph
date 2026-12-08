@@ -338,6 +338,7 @@ void ConfigDialog::initPlotsPage()
     lblAxesLineWidth = new QLabel();
     optionsLayout->addWidget(lblAxesLineWidth, 5, 0);
     boxLineWidth = new QSpinBox();
+    boxLineWidth->setObjectName(QStringLiteral("ConfigDefaultFrameLineWidth"));
     boxLineWidth->setRange(0, 100);
     boxLineWidth->setValue(app->axesLineWidth);
     optionsLayout->addWidget(boxLineWidth, 5, 1);
@@ -395,6 +396,16 @@ void ConfigDialog::initPlotsPage()
     boxMinTicksLength->setRange(0, 100);
     boxMinTicksLength->setValue(app->minTicksLength);
     ticksLayout->addWidget(boxMinTicksLength, 1, 3);
+
+    // 目盛り線の太さ (主・副共通)。0 は「枠線と同じ」で、Options タブの軸線 (枠線) の太さに追従する
+    lblTicksLineWidth = new QLabel();
+    ticksLayout->addWidget(lblTicksLineWidth, 2, 0);
+    boxTicksLineWidth = new QSpinBox();
+    boxTicksLineWidth->setObjectName(QStringLiteral("ConfigDefaultTickLineWidth"));
+    boxTicksLineWidth->setRange(0, 100);
+    boxTicksLineWidth->setValue(app->ticksLineWidth);
+    lblTicksLineWidth->setBuddy(boxTicksLineWidth);
+    ticksLayout->addWidget(boxTicksLineWidth, 2, 1);
 
     ticksLayout->setRowStretch(4, 1);
 
@@ -929,6 +940,12 @@ void ConfigDialog::languageChange()
     lblMajTicksLength->setText(tr("Length"));
     lblMajTicks->setText(tr("Major Ticks"));
     lblMinTicks->setText(tr("Minor Ticks"));
+    lblTicksLineWidth->setText(tr("Tick line width"));
+    boxTicksLineWidth->setAccessibleName(tr("Tick line width"));
+    boxTicksLineWidth->setSpecialValueText(tr("Same as frame line"));
+    boxTicksLineWidth->setToolTip(tr("Line width of the major and minor ticks of new layers. "
+                                     "0 draws them as thick as the axes (frame) line"));
+    boxLineWidth->setAccessibleName(tr("Axes linewidth"));
 
     lblMargin->setText(tr("Margin"));
     labelFrameWidth->setText(tr("Frame width"));
@@ -1224,6 +1241,7 @@ bool ConfigDialog::applySettings()
     // 2D plots page: ticks tab
     app->majTicksLength = boxMajTicksLength->value();
     app->minTicksLength = boxMinTicksLength->value();
+    app->ticksLineWidth = boxTicksLineWidth->value(); // 0 = 枠線と同じ
     app->majTicksStyle = boxMajTicks->currentIndex();
     app->minTicksStyle = boxMinTicks->currentIndex();
     // 2D plots page: fonts tab

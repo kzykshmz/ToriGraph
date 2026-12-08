@@ -2524,6 +2524,8 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     const bool migratePhase8DockAndWorksheet = toriStyleVersion < 4;
     const bool migratePhase8CrispExplorer = toriStyleVersion < 5;
     const bool migrateNonBoldGraphFonts = toriStyleVersion < 6;
+    // v7: 目盛りの既定長さを 主 9 / 副 5 px から 主 6 / 副 3 px に変更した。
+    const bool migrateTickLengthDefaults = toriStyleVersion < 7;
     if (migratePhase8DockAndWorksheet) {
         d_show_table_comments = true;
         if (restoreWindowLayout) {
@@ -2620,8 +2622,13 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
                                           : settings.value("/MajTicksStyle", ScaleDraw::In).toInt();
     minTicksStyle = migrateToriGraphStyle ? int(ScaleDraw::In)
                                           : settings.value("/MinTicksStyle", ScaleDraw::In).toInt();
-    minTicksLength = migrateToriGraphStyle ? 5 : settings.value("/MinTicksLength", 5).toInt();
-    majTicksLength = migrateToriGraphStyle ? 9 : settings.value("/MajTicksLength", 9).toInt();
+    minTicksLength = (migrateToriGraphStyle || migrateTickLengthDefaults)
+            ? 3
+            : settings.value("/MinTicksLength", 3).toInt();
+    majTicksLength = (migrateToriGraphStyle || migrateTickLengthDefaults)
+            ? 6
+            : settings.value("/MajTicksLength", 6).toInt();
+    ticksLineWidth = qMax(0, settings.value("/LineWidth", 0).toInt());
     settings.endGroup(); // Ticks
 
     settings.beginGroup("/Legend");
@@ -2965,6 +2972,7 @@ void ApplicationWindow::saveSettings()
             useExitVisual ? d_exit_graph_settings.majTicksLength : majTicksLength;
     const int saveMinTicksLen =
             useExitVisual ? d_exit_graph_settings.minTicksLength : minTicksLength;
+    const int saveTicksLw = useExitVisual ? d_exit_graph_settings.ticksLineWidth : ticksLineWidth;
     const int saveLegFrame =
             useExitVisual ? d_exit_graph_settings.legendFrameStyle : legendFrameStyle;
     const QColor &saveLegTextCol =
@@ -3020,6 +3028,7 @@ void ApplicationWindow::saveSettings()
     settings.setValue("/MinTicksStyle", saveMinTicksStyle);
     settings.setValue("/MinTicksLength", saveMinTicksLen);
     settings.setValue("/MajTicksLength", saveMajTicksLen);
+    settings.setValue("/LineWidth", saveTicksLw);
     settings.endGroup(); // Ticks
 
     settings.beginGroup("/Legend");
@@ -3074,7 +3083,7 @@ void ApplicationWindow::saveSettings()
     }
     settings.endGroup(); // LastGraphSettings
 
-    settings.setValue("/ToriGraphStyleVersion", 6);
+    settings.setValue("/ToriGraphStyleVersion", 7);
     settings.endGroup();
     /* ----------------- end group 2D Plots -------- */
 
@@ -3452,6 +3461,7 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
     s.minTicksStyle = minTicksStyle;
     s.majTicksLength = majTicksLength;
     s.minTicksLength = minTicksLength;
+    s.ticksLineWidth = ticksLineWidth;
 
     auto adoptFontIfValid = [](QFont &dst, const QFont &src) {
         if ((src.pointSizeF() > 0.0 || src.pointSize() > 0) && !src.family().trimmed().isEmpty())
@@ -3473,6 +3483,7 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
         }
         s.majTicksLength = qMax(1, g->majorTickLength());
         s.minTicksLength = qMax(1, g->minorTickLength());
+        s.ticksLineWidth = pl->hasOwnTicksLinewidth() ? pl->ticksLinewidth() : 0;
     }
     if (g->property("_toriBracketUnitFmt").toBool())
         s.unitFormat = 2;
@@ -3956,10 +3967,11 @@ struct CopiedLayerFormatSpec
     QList<int> axesBaselines;
 
     int axesLinewidth = 1;
+    int ticksLinewidth = 0; // 0 = 枠線と同じ
     QList<int> majorTicksType;
     QList<int> minorTicksType;
-    int minorTickLength = 5;
-    int majorTickLength = 9;
+    int minorTickLength = 3;
+    int majorTickLength = 6;
 
     double tickDivideFactors[4] = { 1.0, 1.0, 1.0, 1.0 };
     QString tickPrefixes[4];
@@ -4098,6 +4110,8 @@ static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
     spec.axesBaselines = g->axesBaseline();
 
     spec.axesLinewidth = g->plotWidget()->axesLinewidth();
+    spec.ticksLinewidth =
+            g->plotWidget()->hasOwnTicksLinewidth() ? g->plotWidget()->ticksLinewidth() : 0;
     spec.majorTicksType = g->plotWidget()->getMajorTicksType();
     spec.minorTicksType = g->plotWidget()->getMinorTicksType();
     spec.minorTickLength = g->minorTickLength();
@@ -4214,6 +4228,7 @@ static void applyLayerFormatNonDestructive(
                 dstG->setAxesBaseline(spec.axesBaselines);
         }
         dstG->setAxesLinewidth(spec.axesLinewidth);
+        dstG->setTicksLinewidth(spec.ticksLinewidth);
         if (spec.majorTicksType.size() == 4)
             dstG->setMajorTicksType(spec.majorTicksType);
         if (spec.minorTicksType.size() == 4)

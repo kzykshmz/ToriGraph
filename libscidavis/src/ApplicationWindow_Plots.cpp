@@ -2235,6 +2235,7 @@ void ApplicationWindow::setPreferences(Graph *g)
 
         g->setTicksLength(minTicksLength, majTicksLength);
         g->setAxesLinewidth(axesLineWidth);
+        g->setTicksLinewidth(ticksLineWidth);
         g->drawAxesBackbones(drawBackbones);
     }
 

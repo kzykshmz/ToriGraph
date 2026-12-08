@@ -207,6 +207,9 @@ private:
     void applyTickDivideFromUi(bool fromLineEdit = false);
     void applyTickLengthFromUi();
     void updateTickLengthLimits();
+    void syncLineWidthControls(Graph *g);
+    void applyTickLineWidthFromUi();
+    void applyFrameLineWidthFromUi();
     void refreshCategoryColumnCombo();
     void applyCategoryColumnFromUi();
     void resolveRichTarget(RichTargetMode mode, QLineEdit *&outLine, QPlainTextEdit *&outPlain) const;
@@ -475,6 +478,11 @@ private:
     QSpinBox *d_spin_tick_major_len = nullptr;
     QLabel *d_lbl_tick_minor_len = nullptr;
     QSpinBox *d_spin_tick_minor_len = nullptr;
+    // 目盛り線と枠線 (4 辺の軸線) の太さ (px)。目盛り線の 0 は「枠線と同じ」
+    QLabel *d_lbl_tick_line_width = nullptr;
+    QSpinBox *d_spin_tick_line_width = nullptr;
+    QLabel *d_lbl_frame_line_width = nullptr;
+    QSpinBox *d_spin_frame_line_width = nullptr;
     QLabel *d_lbl_tick_format = nullptr;
     QComboBox *d_combo_tick_format = nullptr;
     QLabel *d_lbl_tick_prec = nullptr;

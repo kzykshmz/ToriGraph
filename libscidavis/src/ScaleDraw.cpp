@@ -363,6 +363,7 @@ ScaleDraw::ScaleDraw(const ScaleDraw &other, const QString &s)
       d_colorbar_border(other.d_colorbar_border),
       d_colorbar_width(other.d_colorbar_width),
       d_colorbar_pen_width(other.d_colorbar_pen_width),
+      d_tick_pen_scale(other.d_tick_pen_scale),
       d_colorbar_stops(other.d_colorbar_stops),
       d_axis_font(other.d_axis_font),
       d_has_axis_font(other.d_has_axis_font)
@@ -664,6 +665,15 @@ void ScaleDraw::drawTick(QPainter *p, double value, int len) const
     // connecting seamlessly to the unified frame drawn inside Plot::drawItems.
     const int tval = map().transform(value);
     const QPoint p0 = pos();
+    // 目盛線の太さが枠線と違うときだけペンを差し替える (倍率 1 なら従来どおり)。
+    const bool ownTickPen = std::abs(d_tick_pen_scale - 1.0) > 1e-9;
+    if (ownTickPen) {
+        p->save();
+        QPen tickPen = p->pen();
+        const double basePw = tickPen.widthF() > 0.0 ? tickPen.widthF() : 1.0;
+        tickPen.setWidthF(qMax(1.0, basePw * d_tick_pen_scale));
+        p->setPen(tickPen);
+    }
     switch (alignment()) {
     case LeftScale:
         QwtPainter::drawLine(p, p0.x() + 1, tval, p0.x() - len, tval);
@@ -678,6 +688,8 @@ void ScaleDraw::drawTick(QPainter *p, double value, int len) const
         QwtPainter::drawLine(p, tval, p0.y() + 1, tval, p0.y() - len);
         break;
     }
+    if (ownTickPen)
+        p->restore();
 }
 
 void ScaleDraw::setAxisFontHint(const QFont &font)

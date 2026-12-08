@@ -346,8 +346,8 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
     d_wheel_undo_timer->setInterval(300);
     connect(d_wheel_undo_timer, &QTimer::timeout, this, [this]() { flushPendingWheelUndo(); });
 
-    minTickLength = 5;
-    majTickLength = 9;
+    minTickLength = 3;
+    majTickLength = 6;
 
     QFont defaultTickFont("Arial", 12, QFont::Normal, false);
     defaultTickFont.setHintingPreference(QFont::PreferNoHinting);
@@ -951,7 +951,7 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                                       .color(QPalette::Active, QPalette::WindowText)
                             : Qt::black;
                     const double tickScale = axisDecorationScale(painter);
-                    const double tickPw = qMax(1.0, double(axesLinewidth()) * tickScale);
+                    const double tickPw = qMax(1.0, double(ticksLinewidth()) * tickScale);
                     const int effMinLen = qMax(1, qRound(double(minTickLength) * tickScale));
                     const int effMajLen = qMax(1, qRound(double(majTickLength) * tickScale));
                     painter->save();
@@ -1002,7 +1002,7 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                                       .color(QPalette::Active, QPalette::WindowText)
                             : Qt::black;
                     const double tickScale = axisDecorationScale(painter);
-                    const double tickPw = qMax(1.0, double(axesLinewidth()) * tickScale);
+                    const double tickPw = qMax(1.0, double(ticksLinewidth()) * tickScale);
                     const int effMinLen = qMax(1, qRound(double(minTickLength) * tickScale));
                     const int effMajLen = qMax(1, qRound(double(majTickLength) * tickScale));
                     painter->save();
@@ -1487,7 +1487,7 @@ void Plot::drawInwardTicks(QPainter *painter, const QRect &rect, const QwtScaleM
     QColor color = pal.color(QPalette::Active, QPalette::WindowText);
 
     const double tickScale = axisDecorationScale(painter);
-    const double tickPw = qMax(1.0, double(axesLinewidth()) * tickScale);
+    const double tickPw = qMax(1.0, double(ticksLinewidth()) * tickScale);
     const int effMinTick = qMax(1, qRound(double(minTickLength) * tickScale));
     const int effMajTick = qMax(1, qRound(double(majTickLength) * tickScale));
 
@@ -1674,6 +1674,7 @@ void Plot::setAxesLinewidth(int width)
             scale->repaint();
         }
     }
+    syncTickPenWidths();
 }
 
 int Plot::axesLinewidth() const
@@ -1684,6 +1685,35 @@ int Plot::axesLinewidth() const
             return scale->penWidth();
     }
     return 0;
+}
+
+int Plot::ticksLinewidth() const
+{
+    return d_ticks_linewidth > 0 ? d_ticks_linewidth : qMax(1, axesLinewidth());
+}
+
+void Plot::setTicksLinewidth(int width)
+{
+    d_ticks_linewidth = qMax(0, width);
+    syncTickPenWidths();
+    for (int i = 0; i < QwtPlot::axisCnt; i++) {
+        if (QwtScaleWidget *scale = axisWidget(i))
+            scale->update();
+    }
+}
+
+void Plot::syncTickPenWidths() const
+{
+    // 外向き目盛りは軸ウィジェットのペン (= 枠線の太さ) で描かれるので、ScaleDraw には
+    // 「目盛線 / 枠線」の倍率を渡す。ScaleDraw は書式変更などで作り直されるため、描画の
+    // 直前 (eventFilter の Paint と printScale) にも毎回合わせ直す。
+    const int axisW = qMax(1, axesLinewidth());
+    const double scale = double(ticksLinewidth()) / double(axisW);
+    for (int i = 0; i < QwtPlot::axisCnt; i++) {
+        if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(
+                    const_cast<QwtScaleDraw *>(axisScaleDraw(i))))
+            sd->setTickPenScale(scale);
+    }
 }
 
 int Plot::minorTickLength() const
@@ -1905,6 +1935,7 @@ void Plot::printScale(QPainter *painter, int axisId, int startDist, int endDist,
 {
     if (!axisEnabled(axisId))
         return;
+    syncTickPenWidths();
 
     QRect adjRect = rect;
     const QwtScaleWidget *sw = axisWidget(axisId);
@@ -3100,6 +3131,7 @@ bool Plot::eventFilter(QObject *object, QEvent *e)
     Graph *g = qobject_cast<Graph *>(parent());
 
     if (e->type() == QEvent::Paint) {
+        syncTickPenWidths();
         for (int a = 0; a < QwtPlot::axisCnt; ++a) {
             QwtScaleWidget *sw = axisWidget(a);
             if (sw && object == sw) {

@@ -108,6 +108,14 @@ public:
     int axesLinewidth() const;
     void setAxesLinewidth(int width);
 
+    //! 目盛線の太さ (px)。独自の値が無いときは枠線 (axesLinewidth) と同じ。
+    int ticksLinewidth() const;
+    //! 独自の目盛線の太さが設定されているか (0 = 枠線に従う)。
+    bool hasOwnTicksLinewidth() const { return d_ticks_linewidth > 0; }
+    //! width <= 0 で「枠線と同じ」に戻す。
+    void setTicksLinewidth(int width);
+    void syncTickPenWidths() const;
+
     void setAxisLabelFormat(int axis, char f, int prec);
     void axisLabelFormat(int axis, char &f, int &prec) const;
 
@@ -205,6 +213,7 @@ protected:
     QMap<int, QwtPlotMarker *> d_markers;
 
     int minTickLength, majTickLength;
+    int d_ticks_linewidth = 0; // 0 = 枠線 (axesLinewidth) と同じ
     int marker_key;
     int curve_key;
     bool d_is_panning;

@@ -15,7 +15,7 @@ ToriGraph（`d:\agy\ToriGraph`）では、不具合の種類に応じて重い�
 | **L2: 起動・終了スモーク** | `main.cpp` の初期化、リボン構築、終了処理、RPC 起動時の落下 | `scripts/dev.ps1 smoke` | 約 12 秒 |
 | **L3: ライブ GUI 検査** | レイアウト見切れ、QSS 崩れ、フォーカス遷移、実画面クリック反応 | `torigraph-dev` MCP（補完で `windows-uia` MCP） | 1 操作 50〜150 ms |
 | **L4: メモリ・クラッシュ解析** | Use-After-Free、ヒープ境界外、実機クラッシュのソース行特定 | `dev.ps1 asan -Suite <N>` / `torigraph_crash_triage` (`cdb.exe`) | 数秒（増分ビルド後） |
-| **L5: 統合並列ゲート** | 全 145 C++ スイート＋Python SDK 136 件＋ASan の一括回帰 | `dev.ps1 test -Parallel -NoBuild` / `dev.ps1 gate-parallel` | C++ 全件 約 150 秒 / Py 約 100 秒 |
+| **L5: 統合並列ゲート** | 全 146 C++ スイート＋Python SDK 136 件＋ASan の一括回帰 | `dev.ps1 test -Parallel -NoBuild` / `dev.ps1 gate-parallel` | C++ 全件 約 150 秒 / Py 約 100 秒 |
 
 ---
 
@@ -65,7 +65,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -NoBuild -Suite 13
 ### 3.1 スイートの絞り込み実行
 
 ```powershell
-# 登録済みモジュラースイート一覧を確認（現在 36..139, 141..147 の 110 モジュラー + 1..35 インライン = 計 145 スイート）
+# 登録済みモジュラースイート一覧を確認（現在 36..139, 141..148 の 111 モジュラー + 1..35 インライン = 計 146 スイート）
 .\build\scidavis\scidavis_ole_test.exe --list-suites
 
 # 特定スイートのみ実行
@@ -84,7 +84,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -NoBuild -Suite 12
 
 ### 3.3 クリップボード排他つき 8 バケット並列実行
 
-`scripts/dev.ps1 test -Parallel`（既定 `-Jobs 8`）は、Win32 クリップボードを共有するスイート群（インライン `1..35` およびモジュラー `47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 117, 120, 137`）を `bucket-0` にまとめて直列実行しつつ、残りの独立スイートを `bucket-1`〜`bucket-7` に分散して並列プロセス実行する。これにより全 145 スイートを約 150 秒で完了でき、失敗時は該当バケットの標準出力・標準エラーのみが表示される。
+`scripts/dev.ps1 test -Parallel`（既定 `-Jobs 8`）は、Win32 クリップボードを共有するスイート群（インライン `1..35` およびモジュラー `47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 117, 120, 137`）を `bucket-0` にまとめて直列実行しつつ、残りの独立スイートを `bucket-1`〜`bucket-7` に分散して並列プロセス実行する。これにより全 146 スイートを約 150 秒で完了でき、失敗時は該当バケットの標準出力・標準エラーのみが表示される。
 
 バケット分けは 1 回の `-Parallel` 実行の中だけの排他である。別の作業ツリーや別の `test -Suite` と同時に走らせた場合に備え、`scidavis_ole_test.exe` 自身もクリップボードを使うスイートの実行中だけ PC 全体の名前付きミューテックス（`ClipboardSuiteLock`）を取る。対象一覧は [ole_test.cpp](../scidavis/src/ole_test.cpp) の `kClipboardSuites[]` で、`dev.ps1` の `$serialClipboardSet` と同じに保つ（片方だけ変えない）。待ち時間の上限は `TORIGRAPH_TEST_CLIPBOARD_LOCK_TIMEOUT_S`（既定 900 秒）、`TORIGRAPH_TEST_NO_CLIPBOARD_LOCK=1` で排他を外せる。
 

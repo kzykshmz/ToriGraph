@@ -109,6 +109,12 @@ public:
     int minorTicksStyle() const { return d_minTicks; };
     void setMinorTicksStyle(TicksStyle type) { d_minTicks = type; };
 
+    //! 外向き目盛り線のペン幅を、軸ウィジェットのペン幅 (= 枠線の太さ) に掛ける倍率。
+    //! Plot::syncTickPenWidths() が「目盛線の太さ / 枠線の太さ」を入れる。印刷時に
+    //! 軸ペンが拡大されても比が保たれるよう、絶対値ではなく倍率で持つ。
+    void setTickPenScale(double scale) { d_tick_pen_scale = scale > 0.0 ? scale : 1.0; }
+    double tickPenScale() const { return d_tick_pen_scale; }
+
 protected:
     void drawTick(QPainter *p, double value, int len) const;
     void drawBackbone(QPainter *p) const override;
@@ -130,6 +136,7 @@ private:
     bool d_colorbar_border = false;
     int d_colorbar_width = 0;
     int d_colorbar_pen_width = 1;
+    double d_tick_pen_scale = 1.0;
     QGradientStops d_colorbar_stops;
     mutable QFont d_axis_font;
     mutable bool d_has_axis_font = false;

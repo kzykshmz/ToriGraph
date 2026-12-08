@@ -3564,6 +3564,31 @@ void Graph::loadAxesLinewidth(int width)
     d_plot->setAxesLinewidth(width);
 }
 
+int Graph::ticksLinewidth() const
+{
+    return d_plot->ticksLinewidth();
+}
+
+bool Graph::hasOwnTicksLinewidth() const
+{
+    return d_plot->hasOwnTicksLinewidth();
+}
+
+void Graph::setTicksLinewidth(int width)
+{
+    const int w = qMax(0, width);
+    if (d_plot->hasOwnTicksLinewidth() == (w > 0) && (w == 0 || d_plot->ticksLinewidth() == w))
+        return;
+    d_plot->setTicksLinewidth(w);
+    d_plot->replot();
+    emit modifiedGraph();
+}
+
+void Graph::loadTicksLinewidth(int width)
+{
+    d_plot->setTicksLinewidth(width);
+}
+
 void Graph::setXAxisTitleColor(const QColor &c)
 {
     QwtScaleWidget *scale = (QwtScaleWidget *)d_plot->axisWidget(QwtPlot::xBottom);

@@ -2766,6 +2766,24 @@ void GraphInspectorDock::retranslateUi()
     if (d_spin_tick_minor_len)
         d_spin_tick_minor_len->setToolTip(tr("Length of the minor ticks, shared by all four axes "
                                              "of the layer (not longer than the major ticks)"));
+    if (d_lbl_tick_line_width)
+        d_lbl_tick_line_width->setText(tr("Tick Line Width:"));
+    if (d_spin_tick_line_width) {
+        d_spin_tick_line_width->setAccessibleName(tr("Tick line width"));
+        d_spin_tick_line_width->setSpecialValueText(tr("Same as frame line"));
+        d_spin_tick_line_width->setToolTip(
+                tr("Line width of the major and minor ticks, shared by all four axes of the "
+                   "layer. 0 draws them as thick as the frame line"));
+    }
+    if (d_lbl_frame_line_width)
+        d_lbl_frame_line_width->setText(tr("Frame Line Width:"));
+    if (d_spin_frame_line_width) {
+        d_spin_frame_line_width->setAccessibleName(tr("Frame line width"));
+        d_spin_frame_line_width->setToolTip(
+                tr("Line width of the frame drawn by the axis lines (backbones) of the layer"));
+    }
+    if (activeLayer())
+        syncLineWidthControls(activeLayer()); // 特殊値の文言 ("枠線と同じ") を訳し直す
     if (d_lbl_tick_format)
         d_lbl_tick_format->setText(tr("Format:"));
     if (d_combo_tick_format && d_combo_tick_format->count() >= 5) {

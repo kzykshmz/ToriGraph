@@ -162,6 +162,9 @@ private:
     QSpinBox *boxCurveLineWidth, *boxSymbolSize, *boxMinTicksLength, *boxMajTicksLength,
             *generatePointsBox;
     QSpinBox *boxUndoLimit;
+    //! 新しい層の目盛り線の太さ (px)。0 は「枠線と同じ」
+    QLabel *lblTicksLineWidth = nullptr;
+    QSpinBox *boxTicksLineWidth = nullptr;
     QListWidget *itemsList;
     QLabel *labelFrameWidth, *lblLanguage, *lblPageHeader;
     QLabel *lblDecimalSeparator, *lblAppPrecision;

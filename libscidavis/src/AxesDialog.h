@@ -133,6 +133,8 @@ protected:
 
     QTextEdit *boxFormula, *boxTitle;
     QSpinBox *boxFrameWidth, *boxPrecision, *boxAngle, *boxBaseline, *boxAxesLinewidth;
+    //! 目盛り線の太さ (px)。0 は「枠線と同じ」(層が自前の値を持たない)
+    QSpinBox *boxTicksLinewidth = nullptr;
     QPushButton *btnAxesFont;
     QCheckBox *boxBackbones, *boxShowFormula;
     ColorButton *boxAxisColor;

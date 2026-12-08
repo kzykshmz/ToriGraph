@@ -1355,7 +1355,9 @@ void AxesDialog::initFramePage()
     boxBackbones->setText(tr("Draw backbones"));
     boxAxesLayout->addWidget(boxBackbones, 0, 0);
 
-    boxAxesLayout->addWidget(new QLabel(tr("Line Width")), 1, 0);
+    // 4 辺の枠は軸線で描くので、軸線の太さ = 枠線の太さ (日本語では「枠線 (軸線) の太さ」と訳す)
+    QLabel *lblAxesLinewidth = new QLabel(tr("Line Width"));
+    boxAxesLayout->addWidget(lblAxesLinewidth, 1, 0);
     // 軸線幅: PlotStyleLimits::kAxisLineWidth* に上限を合わせる。ただし Plot::axesLinewidth() /
     // Graph::setAxesLinewidth() / QwtScaleWidget::penWidth() / .sciprj の "AxesLineWidth" が
     // いずれも整数のため、このダイアログだけ 0.5 px 刻み(QDoubleSpinBox)にすると丸められて
@@ -1364,6 +1366,9 @@ void AxesDialog::initFramePage()
     boxAxesLinewidth->setRange(int(std::ceil(PlotStyleLimits::kAxisLineWidthMin)),
                                int(PlotStyleLimits::kAxisLineWidthMax));
     boxAxesLinewidth->setSuffix(QStringLiteral(" px"));
+    boxAxesLinewidth->setObjectName(QStringLiteral("AxesDialogFrameLineWidth"));
+    boxAxesLinewidth->setAccessibleName(tr("Frame line width"));
+    lblAxesLinewidth->setBuddy(boxAxesLinewidth);
     boxAxesLayout->addWidget(boxAxesLinewidth, 1, 1);
 
     boxAxesLayout->addWidget(new QLabel(tr("Major ticks length")), 2, 0);
@@ -1378,7 +1383,22 @@ void AxesDialog::initFramePage()
     boxMinorTicksLength->setSuffix(QStringLiteral(" px"));
     boxAxesLayout->addWidget(boxMinorTicksLength, 3, 1);
 
-    boxAxesLayout->setRowStretch(4, 1);
+    // 目盛り線の太さ: 0 は「枠線と同じ」(層が自前の値を持たず、上の枠線の太さに追従する)
+    QLabel *lblTicksLinewidth = new QLabel(tr("Tick line width"));
+    boxAxesLayout->addWidget(lblTicksLinewidth, 4, 0);
+    boxTicksLinewidth = new QSpinBox();
+    boxTicksLinewidth->setObjectName(QStringLiteral("AxesDialogTickLineWidth"));
+    boxTicksLinewidth->setAccessibleName(tr("Tick line width"));
+    boxTicksLinewidth->setRange(0, int(PlotStyleLimits::kAxisLineWidthMax));
+    boxTicksLinewidth->setSuffix(QStringLiteral(" px"));
+    boxTicksLinewidth->setSpecialValueText(tr("Same as frame line"));
+    boxTicksLinewidth->setToolTip(
+            tr("Line width of the major and minor ticks, shared by all four axes of the "
+               "layer. 0 draws them as thick as the frame line"));
+    lblTicksLinewidth->setBuddy(boxTicksLinewidth);
+    boxAxesLayout->addWidget(boxTicksLinewidth, 4, 1);
+
+    boxAxesLayout->setRowStretch(5, 1);
 
     QGroupBox *boxPresets = new QGroupBox(tr("Frame Presets"));
     QVBoxLayout *presetsLayout = new QVBoxLayout(boxPresets);
@@ -1405,6 +1425,8 @@ void AxesDialog::initFramePage()
     connect(boxFramed, SIGNAL(toggled(bool)), this, SLOT(drawFrame(bool)));
     connect(boxFrameWidth, SIGNAL(valueChanged(int)), this, SLOT(updateFrame(int)));
     connect(boxAxesLinewidth, SIGNAL(valueChanged(int)), this, SLOT(changeAxesLinewidth(int)));
+    connect(boxTicksLinewidth, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int) { markFrameDirty(); });
     connect(boxMajorTicksLength, SIGNAL(valueChanged(int)), this,
             SLOT(changeMajorTicksLength(int)));
     connect(boxMinorTicksLength, SIGNAL(valueChanged(int)), this,
@@ -2806,6 +2828,7 @@ void AxesDialog::refreshGraphState()
         QSignalBlocker b5(boxFrameWidth);
         QSignalBlocker b6(boxMinorTicksLength);
         QSignalBlocker b7(boxMajorTicksLength);
+        QSignalBlocker b8(boxTicksLinewidth);
 
         // 共通上限(20 px)を超える既存値(旧ファイル由来)を黙って切り詰めないよう、上限だけ広げる。
         boxAxesLinewidth->setMaximum(qMax(int(PlotStyleLimits::kAxisLineWidthMax), p->axesLinewidth()));
@@ -2818,6 +2841,11 @@ void AxesDialog::refreshGraphState()
 
         boxMinorTicksLength->setValue(p->minorTickLength());
         boxMajorTicksLength->setValue(p->majorTickLength());
+
+        // 自前の目盛り線幅を持たない層は 0 (= 枠線と同じ) と表示する
+        const int ownTickW = p->hasOwnTicksLinewidth() ? p->ticksLinewidth() : 0;
+        boxTicksLinewidth->setMaximum(qMax(int(PlotStyleLimits::kAxisLineWidthMax), ownTickW));
+        boxTicksLinewidth->setValue(ownTickW);
     }
 
     if (axesTitlesList) {
@@ -4825,6 +4853,13 @@ void AxesDialog::commitFrameState()
         return;
     d_graph->setAxesLinewidth(boxAxesLinewidth->value());
     d_graph->changeTicksLength(boxMinorTicksLength->value(), boxMajorTicksLength->value());
+    {
+        // 0 = 枠線と同じ。変わったときだけ書き込む (余計な replot と変更扱いを避ける)
+        const int tickW = boxTicksLinewidth->value();
+        const int curTickW = d_graph->hasOwnTicksLinewidth() ? d_graph->ticksLinewidth() : 0;
+        if (tickW != curTickW)
+            d_graph->setTicksLinewidth(tickW);
+    }
     d_graph->drawCanvasFrame(boxFramed->isChecked(), boxFrameWidth->value(),
                              boxFrameColor->color());
     if (boxBackbones->isChecked() != d_graph->axesBackbones())

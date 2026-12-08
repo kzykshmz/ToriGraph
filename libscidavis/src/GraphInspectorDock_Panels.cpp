@@ -1809,6 +1809,35 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     advTickGrid->addWidget(d_lbl_tick_minor_len, 1, 0);
     advTickGrid->addWidget(d_spin_tick_minor_len, 1, 1);
 
+    // 目盛り線の太さ (0 = 枠線と同じ) と枠線 (4 辺の軸線) の太さ。どちらも層ごとに 1 つの値
+    d_lbl_tick_line_width = new QLabel(page);
+    d_spin_tick_line_width = new QSpinBox(page);
+    d_spin_tick_line_width->setObjectName(QStringLiteral("InspectorTickLineWidthSpin"));
+    d_spin_tick_line_width->setRange(0, int(PlotStyleLimits::kAxisLineWidthMax));
+    d_spin_tick_line_width->setSuffix(QStringLiteral(" px"));
+    d_spin_tick_line_width->setKeyboardTracking(false);
+    d_lbl_tick_line_width->setBuddy(d_spin_tick_line_width);
+    d_lbl_frame_line_width = new QLabel(page);
+    d_spin_frame_line_width = new QSpinBox(page);
+    d_spin_frame_line_width->setObjectName(QStringLiteral("InspectorFrameLineWidthSpin"));
+    d_spin_frame_line_width->setRange(int(std::ceil(PlotStyleLimits::kAxisLineWidthMin)),
+                                      int(PlotStyleLimits::kAxisLineWidthMax));
+    d_spin_frame_line_width->setSuffix(QStringLiteral(" px"));
+    d_spin_frame_line_width->setKeyboardTracking(false);
+    d_lbl_frame_line_width->setBuddy(d_spin_frame_line_width);
+    connect(d_spin_tick_line_width, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        if (!d_syncing_props)
+            applyTickLineWidthFromUi();
+    });
+    connect(d_spin_frame_line_width, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int) {
+        if (!d_syncing_props)
+            applyFrameLineWidthFromUi();
+    });
+    advTickGrid->addWidget(d_lbl_tick_line_width, 2, 0);
+    advTickGrid->addWidget(d_spin_tick_line_width, 2, 1);
+    advTickGrid->addWidget(d_lbl_frame_line_width, 3, 0);
+    advTickGrid->addWidget(d_spin_frame_line_width, 3, 1);
+
     d_lbl_tick_divide = new QLabel(page);
     d_combo_tick_divide = new QComboBox(page);
     d_combo_tick_divide->setEditable(true);
@@ -1826,8 +1855,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                 applyTickDivideFromUi(true);
         });
     }
-    advTickGrid->addWidget(d_lbl_tick_divide, 2, 0);
-    advTickGrid->addWidget(d_combo_tick_divide, 2, 1);
+    advTickGrid->addWidget(d_lbl_tick_divide, 4, 0);
+    advTickGrid->addWidget(d_combo_tick_divide, 4, 1);
 
     d_lbl_category_col = new QLabel(page);
     d_combo_category_col = new QComboBox(page);
@@ -1835,8 +1864,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
         if (!d_syncing_props)
             applyCategoryColumnFromUi();
     });
-    advTickGrid->addWidget(d_lbl_category_col, 3, 0);
-    advTickGrid->addWidget(d_combo_category_col, 3, 1);
+    advTickGrid->addWidget(d_lbl_category_col, 5, 0);
+    advTickGrid->addWidget(d_combo_category_col, 5, 1);
 
     d_chk_major_grid = new QCheckBox(page);
     d_chk_minor_grid = new QCheckBox(page);
@@ -1867,8 +1896,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     connect(d_chk_minor_grid, &QCheckBox::toggled, this,
             [applyGridToggle](bool) { applyGridToggle(); });
 
-    advTickGrid->addWidget(d_chk_major_grid, 4, 0);
-    advTickGrid->addWidget(d_chk_minor_grid, 4, 1);
+    advTickGrid->addWidget(d_chk_major_grid, 6, 0);
+    advTickGrid->addWidget(d_chk_minor_grid, 6, 1);
     lay->addLayout(advTickGrid);
     foldInspectorSection(lay, lay->indexOf(d_chk_axis_break), lay->count() - 1,
                          "Axis break, tick length & grid",
