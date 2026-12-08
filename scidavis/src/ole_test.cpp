@@ -110,6 +110,14 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 137, "runSuite137GuiUxRankA", &runSuite137GuiUxRankA },
     { 138, "runSuite138GuiUxRankBC", &runSuite138GuiUxRankBC },
     { 139, "runSuite139GuiIntrospectionRpc", &runSuite139GuiIntrospectionRpc },
+    { 141, "runSuite141PlotDialogCancelKeepsOutsideEdits",
+      &runSuite141PlotDialogCancelKeepsOutsideEdits },
+    { 142, "runSuite142CurveContextAndInspector", &runSuite142CurveContextAndInspector },
+    { 143, "runSuite143PageAndFrameSizes", &runSuite143PageAndFrameSizes },
+    { 144, "runSuite144TextAndFonts", &runSuite144TextAndFonts },
+    { 145, "runSuite145ReviewWidths", &runSuite145ReviewWidths },
+    { 146, "runSuite146InspectorEditsReachEveryTarget", &runSuite146InspectorEditsReachEveryTarget },
+    { 147, "runSuite147AxisTitleDetails", &runSuite147AxisTitleDetails },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)
@@ -3803,7 +3811,7 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
                     continue;
                 }
                 QString tStr = a->text().trimmed();
-                if (tStr.isEmpty())
+                if (tStr.isEmpty() || a->objectName() == QLatin1String("curveContextHeader"))
                     continue;
                 QString stripped = stripMnem25(tStr);
                 int sp = stripped.indexOf(' ');

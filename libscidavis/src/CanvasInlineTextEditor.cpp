@@ -151,6 +151,106 @@ QString CanvasInlineTextEditor::normalizeOriginRichText(const QString &input)
     return out;
 }
 
+QString CanvasInlineTextEditor::normalizeTypedRichText(const QString &input)
+{
+    return Graph::convertTypedScriptShorthand(normalizeOriginRichText(input));
+}
+
+namespace {
+//! One replacement in a text field: [from, from + len) becomes repl, then [selFrom, selFrom +
+//! selLen) is selected.
+struct TagToggleEdit {
+    int from = 0;
+    int len = 0;
+    QString repl;
+    int selFrom = 0;
+    int selLen = 0;
+};
+
+TagToggleEdit planTagToggle(const QString &text, int selStart, int selLen, const QString &openTag,
+                            const QString &closeTag)
+{
+    const int ol = openTag.length();
+    const int cl = closeTag.length();
+    const QString sel = text.mid(selStart, selLen);
+    auto isTagAt = [&text](int pos, const QString &tag) {
+        return pos >= 0 && text.mid(pos, tag.length()).compare(tag, Qt::CaseInsensitive) == 0;
+    };
+    auto plainInside = [&](const QString &s) {
+        return !s.contains(openTag, Qt::CaseInsensitive) && !s.contains(closeTag, Qt::CaseInsensitive);
+    };
+    TagToggleEdit e;
+    if (selLen > 0) {
+        // The selection is "<b>abc</b>": take the tags away.
+        if (selLen >= ol + cl && sel.startsWith(openTag, Qt::CaseInsensitive)
+            && sel.endsWith(closeTag, Qt::CaseInsensitive)) {
+            const QString inner = sel.mid(ol, selLen - ol - cl);
+            if (plainInside(inner)) {
+                e = { selStart, selLen, inner, selStart, int(inner.length()) };
+                return e;
+            }
+        }
+        // The selection is "abc" inside "<b>abc</b>": take the tags around it away.
+        if (isTagAt(selStart - ol, openTag) && isTagAt(selStart + selLen, closeTag)
+            && plainInside(sel)) {
+            e = { selStart - ol, selLen + ol + cl, sel, selStart - ol, selLen };
+            return e;
+        }
+        e = { selStart, selLen, openTag + sel + closeTag, selStart + ol, selLen };
+        return e;
+    }
+    // No selection, cursor in an empty "<b>|</b>": the second press takes the pair away.
+    if (isTagAt(selStart - ol, openTag) && isTagAt(selStart, closeTag)) {
+        e = { selStart - ol, ol + cl, QString(), selStart - ol, 0 };
+        return e;
+    }
+    e = { selStart, 0, openTag + closeTag, selStart + ol, 0 };
+    return e;
+}
+} // namespace
+
+void CanvasInlineTextEditor::toggleTagInField(QLineEdit *le, const QString &openTag,
+                                              const QString &closeTag)
+{
+    if (!le)
+        return;
+    const bool hasSel = le->hasSelectedText();
+    const int start = hasSel ? le->selectionStart() : le->cursorPosition();
+    const int len = hasSel ? le->selectedText().length() : 0;
+    const TagToggleEdit e = planTagToggle(le->text(), start, len, openTag, closeTag);
+    // insert() (not setText()) keeps the field's undo history: Ctrl+Z takes the change back.
+    if (e.len > 0)
+        le->setSelection(e.from, e.len);
+    else
+        le->setCursorPosition(e.from);
+    le->insert(e.repl);
+    if (e.selLen > 0)
+        le->setSelection(e.selFrom, e.selLen);
+    else
+        le->setCursorPosition(e.selFrom);
+}
+
+void CanvasInlineTextEditor::toggleTagInField(QPlainTextEdit *te, const QString &openTag,
+                                              const QString &closeTag)
+{
+    if (!te)
+        return;
+    QTextCursor cur = te->textCursor();
+    const int start = cur.selectionStart();
+    const int len = cur.selectionEnd() - start;
+    // Cursor positions count one character per paragraph break, as toPlainText() does.
+    const TagToggleEdit e = planTagToggle(te->toPlainText(), start, len, openTag, closeTag);
+    cur.beginEditBlock();
+    cur.setPosition(e.from);
+    cur.setPosition(e.from + e.len, QTextCursor::KeepAnchor);
+    cur.insertText(e.repl);
+    cur.endEditBlock();
+    cur.setPosition(e.selFrom);
+    if (e.selLen > 0)
+        cur.setPosition(e.selFrom + e.selLen, QTextCursor::KeepAnchor);
+    te->setTextCursor(cur);
+}
+
 static Qt::WindowFlags inlineEditorWindowFlags()
 {
     if (qApp && qApp->property("torigraph_automated_test").toBool())
@@ -338,6 +438,41 @@ void CanvasInlineTextEditor::buildUi(bool multiLine, const QString &initialText)
         strip->addWidget(gb);
     }
 
+    // Audit item 23: the rest of the symbols the inspector offers (α λ ρ Å × ...) in a menu.
+    QToolButton *btnGreek =
+            makeBtn(QStringLiteral("αβ ▾"), tr("Insert Greek Symbol"));
+    btnGreek->setObjectName(QStringLiteral("InlineGreekButton"));
+    btnGreek->setPopupMode(QToolButton::InstantPopup);
+    QMenu *greekMenu = new QMenu(btnGreek);
+    greekMenu->setObjectName(QStringLiteral("InlineGreekMenu"));
+    greekMenu->setFont(QFont(QStringLiteral("Arial"), 9));
+    const QList<QPair<QString, QString>> greekItems = {
+        { tr("\xCE\xB1 (alpha)"), QStringLiteral("α") },
+        { tr("\xCE\xB2 (beta)"), QStringLiteral("β") },
+        { tr("\xCE\xB3 (gamma)"), QStringLiteral("γ") },
+        { tr("\xCE\xB4 (delta)"), QStringLiteral("δ") },
+        { tr("\xCE\x94 (Delta)"), QStringLiteral("Δ") },
+        { tr("\xCE\xB5 (epsilon)"), QStringLiteral("ε") },
+        { tr("\xCE\xB8 (theta)"), QStringLiteral("θ") },
+        { tr("\xCE\xBB (lambda)"), QStringLiteral("λ") },
+        { tr("\xCE\xBC (mu)"), QStringLiteral("μ") },
+        { tr("\xCF\x81 (rho)"), QStringLiteral("ρ") },
+        { tr("\xCF\x83 (sigma)"), QStringLiteral("σ") },
+        { tr("\xCF\x84 (tau)"), QStringLiteral("τ") },
+        { tr("\xCF\x86 (phi)"), QStringLiteral("φ") },
+        { tr("\xCE\xA9 (Omega)"), QStringLiteral("Ω") },
+        { tr("\xC3\x85 (Angstrom)"), QStringLiteral("Å") },
+        { tr("\xC3\x97 (times)"), QStringLiteral("×") },
+    };
+    for (const auto &pair : greekItems) {
+        QAction *act = greekMenu->addAction(pair.first);
+        act->setData(pair.second);
+        const QString snippet = pair.second;
+        connect(act, &QAction::triggered, this, [this, snippet]() { insertSnippet(snippet); });
+    }
+    btnGreek->setMenu(greekMenu);
+    strip->addWidget(btnGreek);
+
     strip->addSpacing(3);
 
     QToolButton *btnUnits =
@@ -421,6 +556,13 @@ void CanvasInlineTextEditor::buildUi(bool multiLine, const QString &initialText)
             "QLabel { font-size: 8.5pt; color: #64748B; background: transparent; padding: 0 2px; }"));
     d_key_hint->setText(keyHintText());
     root->addWidget(d_key_hint);
+    // Audit item 25: the shorthand works in every text, not only in axis titles.
+    d_markup_hint = new QLabel(this);
+    d_markup_hint->setObjectName(QStringLiteral("InlineEditorMarkupHint"));
+    d_markup_hint->setTextFormat(Qt::PlainText);
+    d_markup_hint->setStyleSheet(d_key_hint->styleSheet());
+    d_markup_hint->setText(tr("m^2: superscript / T_m: subscript"));
+    root->addWidget(d_markup_hint);
     updateRichPreview();
 }
 
@@ -516,7 +658,8 @@ static bool hasRichTextMarkupInline(const QString &raw)
             QStringLiteral("</?(?:i|b|u|sub|sup)>"),
             QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression rxOrigin(QStringLiteral("\\\\[ib\\-\\+]\\("));
-    return raw.contains(rxHtml) || raw.contains(rxOrigin);
+    return raw.contains(rxHtml) || raw.contains(rxOrigin)
+            || CanvasInlineTextEditor::normalizeTypedRichText(raw) != raw;
 }
 
 void CanvasInlineTextEditor::updateRichPreview()
@@ -531,7 +674,7 @@ void CanvasInlineTextEditor::updateRichPreview()
         }
         return;
     }
-    QString esc = normalizeOriginRichText(raw).toHtmlEscaped();
+    QString esc = normalizeTypedRichText(raw).toHtmlEscaped();
     static const QRegularExpression rxAllowed(
             QStringLiteral("&lt;(/?(?:i|b|u|sub|sup))&gt;"),
             QRegularExpression::CaseInsensitiveOption);
@@ -555,35 +698,12 @@ QString CanvasInlineTextEditor::currentEditorText() const
 
 void CanvasInlineTextEditor::wrapSelection(const QString &openTag, const QString &closeTag)
 {
+    // A second press on the same characters takes the format away again (audit item 22).
     if (d_line_edit) {
-        const QString text = d_line_edit->text();
-        if (d_line_edit->hasSelectedText()) {
-            const int start = d_line_edit->selectionStart();
-            const QString sel = d_line_edit->selectedText();
-            const QString repl = openTag + sel + closeTag;
-            d_line_edit->setText(text.left(start) + repl + text.mid(start + sel.length()));
-            d_line_edit->setSelection(start + openTag.length(), sel.length());
-        } else {
-            const int pos = d_line_edit->cursorPosition();
-            d_line_edit->setText(text.left(pos) + openTag + closeTag + text.mid(pos));
-            d_line_edit->setCursorPosition(pos + openTag.length());
-        }
+        toggleTagInField(d_line_edit, openTag, closeTag);
         d_line_edit->setFocus();
     } else if (d_text_edit) {
-        QTextCursor cur = d_text_edit->textCursor();
-        if (cur.hasSelection()) {
-            const QString sel = cur.selectedText().replace(QChar(0x2029), QLatin1Char('\n'));
-            const int start = cur.selectionStart();
-            cur.insertText(openTag + sel + closeTag);
-            cur.setPosition(start + openTag.length());
-            cur.setPosition(start + openTag.length() + sel.length(), QTextCursor::KeepAnchor);
-            d_text_edit->setTextCursor(cur);
-        } else {
-            const int pos = cur.position();
-            cur.insertText(openTag + closeTag);
-            cur.setPosition(pos + openTag.length());
-            d_text_edit->setTextCursor(cur);
-        }
+        toggleTagInField(d_text_edit, openTag, closeTag);
         d_text_edit->setFocus();
     }
 }
@@ -678,8 +798,12 @@ void CanvasInlineTextEditor::commitIfNeeded()
         return;
 
     const QString rawEdited = currentEditorText();
-    const QString normalized = normalizeOriginRichText(rawEdited);
-    const bool unchanged = normalized == d_initial_clean_text && rawEdited == d_initial_clean_text;
+    // "Unchanged" is judged on what was typed, so a text that already holds a literal ^ or _
+    // is left alone when it is only opened and closed; a confirmed edit gets the same
+    // m^2 / T_m conversion as axis titles (audit item 25).
+    const bool unchanged = normalizeOriginRichText(rawEdited) == d_initial_clean_text
+            && rawEdited == d_initial_clean_text;
+    const QString normalized = normalizeTypedRichText(rawEdited);
     if (d_new_text && unchanged) {
         if (d_keep_new_text) {
             // Details... on a text placed just now: keep it as one "add" step.

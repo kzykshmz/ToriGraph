@@ -886,6 +886,7 @@ void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
         sel.kind = kind;
         sel.primaryId = primaryId;
         g->setCurrentSelection(sel, false);
+        releaseCurveApplyAllIfMoved(d_target_ml, g, sel);
     }
 
     if (flushedAnnot && !isGroupHeader)
@@ -1693,6 +1694,7 @@ void GraphInspectorDock::onGraphSelectionChanged(MultiLayer *page, Graph *layer,
             d_multi_curve_layer = nullptr;
         }
     }
+    releaseCurveApplyAllIfMoved(page, layer, sel);
 
     if (layer && d_target_ml && d_target_ml->activeGraph() != layer)
         d_target_ml->setActiveGraph(layer);

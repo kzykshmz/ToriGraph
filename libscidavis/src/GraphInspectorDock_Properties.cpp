@@ -44,6 +44,7 @@
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "CanvasInlineTextEditor.h"
+#include "CurveStyleOps.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "ScaleDraw.h"
@@ -133,12 +134,13 @@ static bool hasRichTextMarkup(const QString &raw)
             QStringLiteral("</?(?:i|b|u|sub|sup)>"),
             QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression rxOrigin(QStringLiteral("\\\\[ib\\-\\+]\\("));
-    return raw.contains(rxHtml) || raw.contains(rxOrigin);
+    return raw.contains(rxHtml) || raw.contains(rxOrigin)
+            || CanvasInlineTextEditor::normalizeTypedRichText(raw) != raw;
 }
 
 QString renderSafeScientificPreviewHtml(const QString &raw)
 {
-    QString esc = CanvasInlineTextEditor::normalizeOriginRichText(raw).toHtmlEscaped();
+    QString esc = CanvasInlineTextEditor::normalizeTypedRichText(raw).toHtmlEscaped();
     static const QRegularExpression rxAllowed(
             QStringLiteral("&lt;(/?(?:i|b|u|sub|sup))&gt;"),
             QRegularExpression::CaseInsensitiveOption);
@@ -277,7 +279,11 @@ void GraphInspectorDock::syncPageLayerControls()
             d_chk_keep_aspect->setChecked(d_target_ml->keepAspectRatio());
 
         // B1-7: preserve UnitPx directly instead of silently converting to mm
-        const MultiLayer::PageUnit shownUnit = d_target_ml->pageUnit();
+        MultiLayer::PageUnit shownUnit = d_target_ml->pageUnit();
+        // 監査 8: px picked to view a page in mm / cm / in stays the shown unit.
+        if (shownUnit != MultiLayer::UnitPx && d_combo_page_unit
+            && d_combo_page_unit->property("_viewOnlyPx").toBool())
+            shownUnit = MultiLayer::UnitPx;
         if (d_combo_page_unit) {
             QSignalBlocker bu(d_combo_page_unit);
             const int uIdx = d_combo_page_unit->findData(int(shownUnit));
@@ -295,7 +301,7 @@ void GraphInspectorDock::syncPageLayerControls()
 
     d_syncing_props = false;
     if (d_combo_overall_font)
-        populateFontFamilyCombo(d_combo_overall_font, currentLayerFontFamily(activeLayer()));
+        fillFontFamilyCombo(d_combo_overall_font, currentLayerFontFamily(activeLayer()));
     if (d_btn_auto_adjust_margins)
         d_btn_auto_adjust_margins->setEnabled(d_target_ml && d_target_ml->layers() > 0);
     syncInsetControls();
@@ -607,7 +613,7 @@ void GraphInspectorDock::syncAxisControls()
         if (!editingSameAxisTitle) {
             const QString axisTitle = g->axisTitle(ax);
             const bool keepFocusedRaw = d_edit_axis_title->hasFocus()
-                    && CanvasInlineTextEditor::normalizeOriginRichText(d_edit_axis_title->text())
+                    && CanvasInlineTextEditor::normalizeTypedRichText(d_edit_axis_title->text())
                             == axisTitle;
             if (!keepFocusedRaw && d_edit_axis_title->text() != axisTitle)
                 d_edit_axis_title->setText(axisTitle);
@@ -736,6 +742,8 @@ void GraphInspectorDock::syncCurveControls()
     d_spin_sym_size->setEnabled(hasTargets);
     if (d_spin_sym_skip)
         d_spin_sym_skip->setEnabled(hasTargets);
+    // Item 28: hollow symbols, symbol edge / fill colours and error bars follow every curve
+    // edited together, like the line width and colour; the fields show the first curve's value.
     d_chk_sym_hollow->setEnabled(hasTargets);
     if (d_btn_sym_edge_color)
         d_btn_sym_edge_color->setEnabled(hasTargets);
@@ -892,18 +900,51 @@ void GraphInspectorDock::syncCurveControls()
 
         const double lw = lp.widthF() > 0.0 ? lp.widthF() : double(qMax(1, lp.width()));
         d_spin_line_width->setValue(qBound(0.5, lw, double(PlotStyleLimits::kLineWidthMax)));
-        const int penIdx = d_combo_line_pen->findData(int(lp.style()));
-        if (penIdx >= 0)
-            d_combo_line_pen->setCurrentIndex(penIdx);
+        // Item 18: a value the list does not have (set elsewhere, e.g. a custom dash pattern) is
+        // shown as "Other (...)" so the field never keeps the previous curve's value.
+        while (d_combo_line_pen->count() > 6)
+            d_combo_line_pen->removeItem(6);
+        int penIdx = d_combo_line_pen->findData(int(lp.style()));
+        if (penIdx < 0) {
+            const QString what = (lp.style() == Qt::CustomDashLine) ? tr("Custom Dash")
+                                                                    : QString::number(int(lp.style()));
+            d_combo_line_pen->addItem(tr("Other (%1)").arg(what), int(lp.style()));
+            penIdx = d_combo_line_pen->count() - 1;
+        }
+        d_combo_line_pen->setCurrentIndex(penIdx);
 
         if (d_spin_curve_opacity) {
             const int alpha = col.isValid() ? col.alpha() : 255;
             d_spin_curve_opacity->setValue(qBound(0, qRound(alpha * 100.0 / 255.0), 100));
         }
 
-        const int symIdx = d_combo_sym_shape->findData(int(sym.style()));
-        if (symIdx >= 0)
-            d_combo_sym_shape->setCurrentIndex(symIdx);
+        // Item 18: Qwt's plain Triangle draws the same as the up triangle of the list; other
+        // shapes the list does not have show as "Other (...)" instead of the previous curve's.
+        while (d_combo_sym_shape->count() > 12)
+            d_combo_sym_shape->removeItem(12);
+        const int symStyle = (sym.style() == QwtSymbol::Triangle) ? int(QwtSymbol::UTriangle)
+                                                                  : int(sym.style());
+        int symIdx = d_combo_sym_shape->findData(symStyle);
+        if (symIdx < 0) {
+            QString what;
+            switch (sym.style()) {
+            case QwtSymbol::Star2:
+                what = tr("Star 2");
+                break;
+            case QwtSymbol::HLine:
+                what = tr("Horizontal Line");
+                break;
+            case QwtSymbol::VLine:
+                what = tr("Vertical Line");
+                break;
+            default:
+                what = QString::number(int(sym.style()));
+                break;
+            }
+            d_combo_sym_shape->addItem(tr("Other (%1)").arg(what), int(sym.style()));
+            symIdx = d_combo_sym_shape->count() - 1;
+        }
+        d_combo_sym_shape->setCurrentIndex(symIdx);
         d_spin_sym_size->setValue(sym.size().width() > 0 ? sym.size().width() : 8);
         if (d_spin_sym_skip) {
             QSignalBlocker bSkip(d_spin_sym_skip);
@@ -999,7 +1040,7 @@ void GraphInspectorDock::syncCurveControls()
     }
 
     // 2) Sync attached or selected ErrorBar controls
-    const QVector<QwtErrorPlotCurve *> errs = effectiveSelectedErrorBars(g);
+    const QVector<QwtErrorPlotCurve *> errs = errorBarEditTargets(g);
     if (d_err_style_wrap) {
         d_err_style_wrap->setVisible(!errs.isEmpty());
         if (!errs.isEmpty()) {
@@ -1055,7 +1096,7 @@ void GraphInspectorDock::flushPendingAnnotationEdit()
     if (!leg)
         return;
     const QString nextTxt =
-            CanvasInlineTextEditor::normalizeOriginRichText(d_edit_annot_text->toPlainText());
+            CanvasInlineTextEditor::normalizeTypedRichText(d_edit_annot_text->toPlainText());
     if (leg->text() == nextTxt)
         return;
     const QString before = ml ? ml->captureUndoSnapshot() : QString();
@@ -1217,7 +1258,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
             while (!lines.isEmpty() && lines.last().trimmed().isEmpty())
                 lines.removeLast();
 
-            const QString normLbl = CanvasInlineTextEditor::normalizeOriginRichText(newLbl);
+            const QString normLbl = CanvasInlineTextEditor::normalizeTypedRichText(newLbl);
             const QString newLine = QStringLiteral("\\c{%1}%2").arg(curveNum).arg(normLbl);
             bool replaced = false;
             for (int li = 0; li < lines.size(); ++li) {
@@ -1264,7 +1305,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
         connect(edit, &QLineEdit::editingFinished, this, [edit, commitCurveLabel]() {
             const QString rawTrimmed = edit->text().trimmed();
             const QString normTrimmed =
-                    CanvasInlineTextEditor::normalizeOriginRichText(rawTrimmed).trimmed();
+                    CanvasInlineTextEditor::normalizeTypedRichText(rawTrimmed).trimmed();
             const QString synced = edit->property("_syncedText").toString();
             const bool isDiff = (normTrimmed != synced);
             if (!edit->isModified() && !isDiff) {
@@ -1384,7 +1425,7 @@ void GraphInspectorDock::applyPlotTitleFromUi(const QString &undoLabel, int merg
 
     const QwtText curTitle = g->plotWidget()->title();
     const QString nextTxt = d_edit_plot_title
-            ? CanvasInlineTextEditor::normalizeOriginRichText(d_edit_plot_title->text())
+            ? CanvasInlineTextEditor::normalizeTypedRichText(d_edit_plot_title->text())
             : curTitle.text();
     QFont nextFont = curTitle.font();
     if (nextFont.family().trimmed().isEmpty())
@@ -1461,7 +1502,7 @@ void GraphInspectorDock::syncLegendControls()
     // While the user types, keep the raw text (e.g. "x^2") when it means what is stored.
     auto syncTypedLineEdit = [](QLineEdit *ed, const QString &stored) {
         if (ed && ed->hasFocus()
-            && CanvasInlineTextEditor::normalizeOriginRichText(ed->text()).trimmed()
+            && CanvasInlineTextEditor::normalizeTypedRichText(ed->text()).trimmed()
                     == stored.trimmed()) {
             ed->setProperty("_syncedText", stored.trimmed());
             ed->setModified(false);
@@ -1701,6 +1742,8 @@ void GraphInspectorDock::syncLegendControls()
         d_leg_sym_bar->setEnabled(canEditMarker);
     if (d_spin_leg_font_pt)
         d_spin_leg_font_pt->setEnabled(canEditMarker);
+    if (d_combo_leg_font_family)
+        d_combo_leg_font_family->setEnabled(canEditMarker);
 
     if (leg) {
         QSignalBlocker b1(d_combo_leg_frame);
@@ -1722,7 +1765,7 @@ void GraphInspectorDock::syncLegendControls()
             // Refill only when the text differs, so the cursor stays put while typing.
             if (d_edit_annot_text && d_edit_annot_text->toPlainText() != leg->text()) {
                 const bool keepFocusedRaw = d_edit_annot_text->hasFocus()
-                        && CanvasInlineTextEditor::normalizeOriginRichText(
+                        && CanvasInlineTextEditor::normalizeTypedRichText(
                                    d_edit_annot_text->toPlainText())
                                 == leg->text();
                 if (!keepFocusedRaw) {
@@ -1745,6 +1788,9 @@ void GraphInspectorDock::syncLegendControls()
         const double legPt = lf.pointSizeF() > 0.0 ? lf.pointSizeF() : 12.0;
         d_spin_leg_font_pt->setValue(legPt);
         updateSlidePtHintLabel(d_lbl_leg_slide_pt, legPt);
+        fillFontFamilyCombo(d_combo_leg_font_family, lf.family().trimmed().isEmpty()
+                                                             ? QStringLiteral("Arial")
+                                                             : lf.family());
         if (d_sec_legend_style_lbl)
             d_sec_legend_style_lbl->setText(
                     tr("Legend Frame & Typography (%1)")
@@ -2253,34 +2299,19 @@ void GraphInspectorDock::flushPendingAxisTitleEdit()
         return;
 
     MultiLayer *ml = g->multiLayerParent();
-    QVector<Graph *> targets;
-    if (ml && ml == d_target_ml.data() && d_scope_all_panels)
-        targets = targetLayersForScope();
-    if (targets.isEmpty())
-        targets.append(g);
-
+    // The words stay with this panel even under "All Panels": (a) σ and (b) ε keep their own
+    // titles. The scope carries the formatting (typeface, size, colour) only (audit item 10).
     const QString newTitle =
             CanvasInlineTextEditor::normalizeOriginRichText(d_edit_axis_title->text());
-    bool anyDiff = false;
-    for (Graph *lg : targets) {
-        if (lg && lg->axisTitle(ax) != newTitle) {
-            anyDiff = true;
-            break;
-        }
-    }
     d_edit_axis_title->setProperty("_syncedText", newTitle);
     d_edit_axis_title->setModified(false);
-    if (!anyDiff)
+    if (g->axisTitle(ax) == newTitle)
         return;
 
     const QString before = ml ? ml->captureUndoSnapshot() : QString();
-    for (Graph *lg : targets) {
-        if (!lg)
-            continue;
-        lg->setAxisTitle(ax, newTitle);
-        lg->replot();
-        emit lg->modifiedGraph();
-    }
+    g->setAxisTitle(ax, newTitle);
+    g->replot();
+    emit g->modifiedGraph();
     if (ml && !before.isEmpty())
         ml->pushUndoSnapshot(tr("Edit Axis Title"), before, kMergeAxisTitle);
 }
@@ -2322,32 +2353,16 @@ void GraphInspectorDock::applyRichMarkupToTarget(RichTargetMode mode, const QStr
     QLineEdit *le = nullptr;
     QPlainTextEdit *pe = nullptr;
     resolveRichTarget(mode, le, pe);
+    // Same as the canvas editor: a second press takes the tags away, and Ctrl+Z in the field
+    // undoes the press (audit item 22).
     if (pe && pe->isEnabled()) {
-        QTextCursor c = pe->textCursor();
-        // QTextCursor uses U+2029 between paragraphs inside a selection.
-        const QString sel = c.selectedText().replace(QChar(0x2029), QLatin1Char('\n'));
-        c.insertText(openTag + sel + closeTag);
-        if (sel.isEmpty())
-            c.movePosition(QTextCursor::Left, QTextCursor::MoveAnchor, closeTag.length());
-        pe->setTextCursor(c);
+        CanvasInlineTextEditor::toggleTagInField(pe, openTag, closeTag);
         pe->setFocus();
         return;
     }
     if (!le || !le->isEnabled())
         return;
-    QString txt = le->text();
-    if (le->hasSelectedText()) {
-        const int start = le->selectionStart();
-        const QString sel = le->selectedText();
-        txt.replace(start, sel.length(), openTag + sel + closeTag);
-        le->setText(txt);
-        le->setSelection(start + openTag.length(), sel.length());
-    } else {
-        const int pos = le->cursorPosition();
-        txt.insert(pos, openTag + closeTag);
-        le->setText(txt);
-        le->setCursorPosition(pos + openTag.length());
-    }
+    CanvasInlineTextEditor::toggleTagInField(le, openTag, closeTag);
     le->setModified(true);
     if (le == d_edit_axis_title)
         updateAxisTitlePreview(le->text());
@@ -2492,7 +2507,8 @@ QWidget *GraphInspectorDock::buildRichTextBar(QWidget *parent, RichTargetMode mo
         applyRichMarkupToTarget(mode, QStringLiteral("<sup>"), QStringLiteral("</sup>"));
     });
 
-    entry.btnGreek = makeFmtBtn(tr("Greek"), false, 3);
+    // "αβ" fits the narrow chip; "ギリシャ" was cut to "ギリシ".
+    entry.btnGreek = makeFmtBtn(QString::fromUtf8("\xCE\xB1\xCE\xB2"), false);
     entry.btnGreek->setProperty("_tg_tip_fmt", QStringLiteral("Insert Greek Symbol"));
     entry.btnGreek->setPopupMode(QToolButton::InstantPopup);
     entry.menuGreek = new QMenu(d_app ? static_cast<QWidget *>(d_app.data()) : nullptr);
@@ -2554,7 +2570,7 @@ void GraphInspectorDock::rebuildRichTextBarMenus()
 {
     for (const RichTextBarEntry &entry : d_rich_bars) {
         if (entry.btnGreek)
-            entry.btnGreek->setText(tr("Greek"));
+            entry.btnGreek->setText(QString::fromUtf8("\xCE\xB1\xCE\xB2"));
         if (entry.btnUnit)
             entry.btnUnit->setText(tr("Units"));
         rebuildGreekSymbolMenu(entry.menuGreek, entry.targetMode);
@@ -3019,44 +3035,67 @@ bool GraphInspectorDock::curveEditTargetsMany(Graph *g) const
     return curveEditTargets(g).size() > 1;
 }
 
+QVector<QwtErrorPlotCurve *> GraphInspectorDock::errorBarEditTargets(Graph *g) const
+{
+    const QVector<int> targets = curveEditTargets(g);
+    if (targets.size() <= 1)
+        return effectiveSelectedErrorBars(g);
+    // Item 28: with several curves edited together, every error bar of those curves follows.
+    QVector<QwtErrorPlotCurve *> out;
+    for (int ci : targets) {
+        auto *dc = dynamic_cast<DataCurve *>(g->curve(ci));
+        if (!dc)
+            continue;
+        for (DataCurve *eb : dc->errorBarsList()) {
+            auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb);
+            if (er && !out.contains(er))
+                out.append(er);
+        }
+    }
+    return out;
+}
+
 void GraphInspectorDock::applySeriesColorToCurve(QwtPlotCurve *cv, const QColor &chosen,
                                                  bool linkSym)
 {
-    if (!cv || !chosen.isValid())
+    // Shared with the curve context menu (item 7: error bars are part of the series colour).
+    CurveStyleOps::applySeriesColor(cv, chosen, linkSym);
+}
+
+long GraphInspectorDock::selectedCurveKey(Graph *layer, const Graph::GraphSelection &sel) const
+{
+    if (!layer
+        || (sel.kind != Graph::GraphSelection::Curve
+            && sel.kind != Graph::GraphSelection::ErrorBars))
+        return -1;
+    const int master = resolveMasterCurveIndex(layer, sel.primaryId);
+    return (master >= 0 && master < layer->curves()) ? layer->curveKey(master) : -1;
+}
+
+void GraphInspectorDock::releaseCurveApplyAllIfMoved(MultiLayer *page, Graph *layer,
+                                                     const Graph::GraphSelection &sel)
+{
+    if (!d_chk_curve_apply_all || !d_chk_curve_apply_all->isChecked())
         return;
-    QPen lp = cv->pen();
-    lp.setColor(chosen);
-    cv->setPen(lp);
-
-    if (linkSym) {
-        QwtSymbol sym = cv->symbol();
-        const bool wasHollow = Graph::isSymbolWhiteHollow(sym);
-        QPen sp = sym.pen();
-        sp.setColor(chosen);
-        sym.setPen(sp);
-        if (wasHollow)
-            sym.setBrush(QBrush(QColor(Qt::white)));
-        else if (sym.brush().style() != Qt::NoBrush)
-            sym.setBrush(QBrush(chosen));
-        cv->setSymbol(sym);
-        // Error bars are part of the series colour too (item 7).
-        if (auto *dc = dynamic_cast<DataCurve *>(cv)) {
-            for (DataCurve *eb : dc->errorBarsList()) {
-                if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb)) {
-                    QColor ec = chosen;
-                    ec.setAlpha(255);
-                    er->setColor(ec);
-                }
-            }
-        }
-    }
-
-    if (cv->brush().style() != Qt::NoBrush) {
-        QColor areaCol = chosen;
-        const int curAlpha = cv->brush().color().alpha();
-        areaCol.setAlpha(curAlpha > 0 && curAlpha < 255 ? curAlpha : 65);
-        cv->setBrush(QBrush(areaCol));
-    }
+    // Undo / Redo rebuild the layers and their selection: that is not the user picking anything.
+    if (page && (page->isRestoringSnapshot() || (layer && !page->layersList().contains(layer))))
+        return;
+    bool moved = !page || page != d_apply_all_page.data();
+    if (!moved && layer)
+        moved = page->layersList().indexOf(layer) != d_apply_all_layer;
+    // Picking a curve (another one, or one at all after ticking with none picked) means the
+    // next edit is meant for that curve. Clicking empty canvas or an axis keeps the box.
+    if (!moved && layer
+        && (sel.kind == Graph::GraphSelection::Curve
+            || sel.kind == Graph::GraphSelection::ErrorBars))
+        moved = selectedCurveKey(layer, sel) != d_apply_all_curve_key;
+    if (!moved)
+        return;
+    QSignalBlocker block(d_chk_curve_apply_all);
+    d_chk_curve_apply_all->setChecked(false);
+    d_apply_all_page = nullptr;
+    d_apply_all_layer = -1;
+    d_apply_all_curve_key = -1;
 }
 
 void GraphInspectorDock::relabelJournalTemplates(QMenu *menu, RichTargetMode mode)
@@ -3101,7 +3140,7 @@ QString GraphInspectorDock::currentLayerFontFamily(Graph *g) const
     return QStringLiteral("Arial");
 }
 
-void GraphInspectorDock::populateFontFamilyCombo(QComboBox *combo, const QString &current)
+void GraphInspectorDock::fillFontFamilyCombo(QComboBox *combo, const QString &current)
 {
     if (!combo)
         return;
@@ -3128,15 +3167,17 @@ void GraphInspectorDock::populateFontFamilyCombo(QComboBox *combo, const QString
     combo->insertSeparator(combo->count());
     combo->addItem(tr("Other Typeface..."), QStringLiteral("__other__"));
     combo->setCurrentIndex(qMax(0, currentIdx));
-    combo->setToolTip(
-            tr("Typeface of the graph text. The box below says whether it changes every text in "
-               "the graph or only the axis titles and tick numbers. The plot frame keeps its size."));
 }
 
 void GraphInspectorDock::refreshFontFamilyCombo(const QString &current)
 {
-    populateFontFamilyCombo(d_combo_font_family, current);
-    populateFontFamilyCombo(d_combo_overall_font, current);
+    fillFontFamilyCombo(d_combo_font_family, current);
+    if (d_combo_font_family) {
+        d_combo_font_family->setToolTip(
+                tr("Typeface of the graph text. The box below says whether it changes every text in "
+                   "the graph or only the axis titles and tick numbers. The plot frame keeps its size."));
+    }
+    fillFontFamilyCombo(d_combo_overall_font, current);
 }
 
 void GraphInspectorDock::updateSlidePtHintLabel(QLabel *lbl, double pt) const
@@ -3300,6 +3341,58 @@ void GraphInspectorDock::applyFontFamilyFromUi(const QString &family)
         emit lg->modifiedGraph();
     d_target_ml->pushUndoSnapshot(tr("Change Typeface"), before);
     syncAxisControls();
+}
+
+Legend *GraphInspectorDock::legendFontTarget(Graph *g) const
+{
+    if (!g)
+        return nullptr;
+    const Graph::GraphSelection sel = g->currentSelection();
+    if (sel.kind == Graph::GraphSelection::TextAnnotation)
+        return g->textMarker(sel.primaryId);
+    if (sel.kind == Graph::GraphSelection::ArrowAnnotation
+        || sel.kind == Graph::GraphSelection::ImageAnnotation
+        || sel.kind == Graph::GraphSelection::PlotTitle)
+        return nullptr;
+    return g->legend();
+}
+
+void GraphInspectorDock::applyLegendFontFamilyFromUi(const QString &family)
+{
+    // Item 26: typeface of the picked legend or text label (the layer's legend when nothing is
+    // picked). Only the family changes; size, bold and italic stay, and so does the frame.
+    Graph *g = activeLayer();
+    if (d_syncing_props || !d_target_ml || !g || family.trimmed().isEmpty())
+        return;
+    Legend *target = legendFontTarget(g);
+    if (!target)
+        return;
+    QVector<QPair<Graph *, Legend *>> legends;
+    legends.append(qMakePair(g, target));
+    if (target == g->legend() && d_scope_all_panels) {
+        for (Graph *lg : targetLayersForScope()) {
+            if (lg && lg != g && lg->legend())
+                legends.append(qMakePair(lg, lg->legend()));
+        }
+    }
+    QVector<Graph *> layers;
+    for (const auto &pr : legends) {
+        if (!layers.contains(pr.first))
+            layers.append(pr.first);
+    }
+    const QString before = d_target_ml->captureUndoSnapshot();
+    const LayerFrameKeeper keepFrames(layers);
+    for (const auto &pr : legends) {
+        QFont f = pr.second->font();
+        f.setFamily(family);
+        pr.second->setFont(f);
+        pr.first->replot();
+    }
+    keepFrames.restore();
+    for (Graph *lg : layers)
+        emit lg->modifiedGraph();
+    d_target_ml->pushUndoSnapshot(tr("Change Legend Typeface"), before, kMergeLegendFontFamily);
+    syncLegendControls();
 }
 
 void GraphInspectorDock::syncAxisTitleAutoState(Graph *g, int axis)

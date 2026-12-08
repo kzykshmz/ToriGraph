@@ -45,6 +45,7 @@
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "CanvasInlineTextEditor.h"
+#include "CurveStyleOps.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "ScaleDraw.h"
@@ -383,7 +384,7 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                                 family = picked.family();
                         }
                         if (family.isEmpty()) {
-                            populateFontFamilyCombo(d_combo_overall_font, cur);
+                            fillFontFamilyCombo(d_combo_overall_font, cur);
                             return;
                         }
                     }
@@ -556,6 +557,7 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
 
     d_lbl_page_w = new QLabel(page);
     d_spin_page_w_mm = new QDoubleSpinBox(page);
+    d_spin_page_w_mm->setObjectName(QStringLiteral("InspectorPageWidth"));
     d_spin_page_w_mm->setRange(20.0, 1000.0);
     d_spin_page_w_mm->setDecimals(1);
     d_spin_page_w_mm->setSingleStep(5.0);
@@ -565,6 +567,7 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
 
     d_lbl_page_h = new QLabel(page);
     d_spin_page_h_mm = new QDoubleSpinBox(page);
+    d_spin_page_h_mm->setObjectName(QStringLiteral("InspectorPageHeight"));
     d_spin_page_h_mm->setRange(20.0, 1000.0);
     d_spin_page_h_mm->setDecimals(1);
     d_spin_page_h_mm->setSingleStep(5.0);
@@ -603,12 +606,33 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
             return;
         const double unitF =
                 pageUnitToMmFactor(static_cast<MultiLayer::PageUnit>(inspectorPageUnit()));
-        d_spin_page_w_mm->setProperty("_mmValue", d_spin_page_w_mm->value() * unitF);
-        d_spin_page_h_mm->setProperty("_mmValue", d_spin_page_h_mm->value() * unitF);
+        // A box the user did not change keeps the exact size behind it: the shown value is
+        // rounded (whole px), and reading it back would move the other side of the page a
+        // little whenever one side or the DPI is changed.
+        auto exactMm = [unitF](QDoubleSpinBox *spin) {
+            const double prevMm = spin->property("_mmValue").toDouble();
+            const double halfStep = 0.5 * std::pow(10.0, -spin->decimals()) + 1e-9;
+            if (prevMm > 0.0 && std::fabs(spin->value() - prevMm / unitF) <= halfStep)
+                return prevMm;
+            return spin->value() * unitF;
+        };
+        const double wMm = exactMm(d_spin_page_w_mm);
+        const double hMm = exactMm(d_spin_page_h_mm);
+        d_spin_page_w_mm->setProperty("_mmValue", wMm);
+        d_spin_page_h_mm->setProperty("_mmValue", hMm);
+        MultiLayer::PageUnit unit = static_cast<MultiLayer::PageUnit>(inspectorPageUnit());
+        double w = wMm / unitF;
+        double h = hMm / unitF;
+        // 監査 8: px shown for a page in mm / cm / in is only a view of it; the size typed in px
+        // is set in the page's own unit, so the page stays a physical one.
+        const MultiLayer::PageUnit pageUnit = d_target_ml->pageUnit();
+        if (unit == MultiLayer::UnitPx && pageUnit != MultiLayer::UnitPx) {
+            w = wMm / pageUnitToMmFactor(pageUnit);
+            h = hMm / pageUnitToMmFactor(pageUnit);
+            unit = pageUnit;
+        }
         const QString before = d_target_ml->captureUndoSnapshot();
-        d_target_ml->setPageSizePhysical(d_spin_page_w_mm->value(), d_spin_page_h_mm->value(),
-                                         static_cast<MultiLayer::PageUnit>(inspectorPageUnit()),
-                                         d_spin_page_dpi->value());
+        d_target_ml->setPageSizePhysical(w, h, unit, d_spin_page_dpi->value());
         d_target_ml->pushUndoSnapshot(tr("Resize Page"), before, kMergePageDims);
     };
     connect(d_combo_page_unit, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
@@ -620,6 +644,13 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                 const double wMm = d_spin_page_w_mm->property("_mmValue").toDouble();
                 const double hMm = d_spin_page_h_mm->property("_mmValue").toDouble();
                 configurePageSizeSpins(newUnit, wMm, hMm);
+                // 監査 8: on a page in mm / cm / in, px only changes how the size is shown; the
+                // page keeps its unit (a px page is not tied to mm and would change the figure).
+                const bool viewOnlyPx = newUnit == int(MultiLayer::UnitPx) && d_target_ml
+                        && d_target_ml->pageUnit() != MultiLayer::UnitPx;
+                d_combo_page_unit->setProperty("_viewOnlyPx", viewOnlyPx);
+                if (viewOnlyPx)
+                    return;
                 applyPageSize();
             });
     connect(d_spin_page_w_mm, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
@@ -748,10 +779,13 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                 frameW->setValue(mm.width());
             if (!frameH->hasFocus())
                 frameH->setValue(mm.height());
-            if (ml->hasFixedFrameSize() && ml->frameSizeClampedByPage())
-                frameNote->setText(tr("The page is too small for this frame; it is drawn "
-                                      "smaller until the page is enlarged."));
-            else
+            if (ml->hasFixedFrameSize() && ml->frameSizeClampedByPage()) {
+                // 監査 19: the boxes keep the size set; the note gives the size drawn now.
+                const QString clamp = ml->frameSizeClampText();
+                frameNote->setText((clamp.isEmpty() ? QString() : clamp + QLatin1Char('\n'))
+                                   + tr("The page is too small for this frame; it is drawn "
+                                        "smaller until the page is enlarged."));
+            } else
                 frameNote->clear();
             frameNote->setVisible(!frameNote->text().isEmpty());
         };
@@ -777,10 +811,32 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
             if (self->d_app && self->d_app->modernRibbonBar())
                 self->d_app->modernRibbonBar()->syncCheckableStates();
         };
+        // 監査 7: with "Keep aspect ratio" on, the other side follows the one typed (as in the
+        // Plot Details dialog), so typing a width does not change the locked shape.
+        auto followLocked = [self](QDoubleSpinBox *other, double value, bool typedWidth) {
+            MultiLayer *ml = self ? self->d_target_ml.data() : nullptr;
+            if (!ml || !ml->keepAspectRatio() || self->d_syncing_props)
+                return;
+            // The kept ratio itself, not the one of the frame rounded to 0.1 mm (which drifts).
+            const QSizeF now = ml->frameSizeMm();
+            double ratio = ml->targetAspectRatio();
+            if (!(ratio > 0.05) && now.isValid() && now.height() > 0.0)
+                ratio = now.width() / now.height();
+            if (!(ratio > 0.05))
+                return;
+            QSignalBlocker block(other);
+            other->setValue(typedWidth ? value / ratio : value * ratio);
+        };
         connect(frameW, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-                [applyFrame](double) { applyFrame(); });
+                [applyFrame, followLocked, frameH](double v) {
+                    followLocked(frameH, v, true);
+                    applyFrame();
+                });
         connect(frameH, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
-                [applyFrame](double) { applyFrame(); });
+                [applyFrame, followLocked, frameW](double v) {
+                    followLocked(frameW, v, false);
+                    applyFrame();
+                });
         lay->addWidget(frameRow);
     }
 
@@ -1333,74 +1389,6 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                         return;
                     const int mode = d_combo_unit_format->itemData(idx).toInt();
                     const QString before = d_target_ml->captureUndoSnapshot();
-                    static const QRegularExpression rxParen(
-                            QStringLiteral("^(.*\\S)\\s+\\(([^()\\[\\]]+)\\)\\s*$"));
-                    static const QRegularExpression rxBracket(
-                            QStringLiteral("^(.*\\S)\\s+\\[([^\\[\\]]+)\\]\\s*$"));
-                    auto matchSlashOutsideTags = [](const QString &raw, QString &base,
-                                                    QString &unit) -> bool {
-                        int parenDepth = 0;
-                        int bracketDepth = 0;
-                        int bestSlash = -1;
-                        for (int i = 0; i < raw.size(); ++i) {
-                            const QChar c = raw.at(i);
-                            if (c == QLatin1Char('<')) {
-                                const int closeIdx = raw.indexOf(QLatin1Char('>'), i + 1);
-                                if (closeIdx > i + 1) {
-                                    const QChar nextCh = raw.at(i + 1);
-                                    if (nextCh == QLatin1Char('/') || nextCh.isLetter()) {
-                                        i = closeIdx;
-                                        continue;
-                                    }
-                                }
-                            }
-                            if (c == QLatin1Char('('))
-                                ++parenDepth;
-                            else if (c == QLatin1Char(')') && parenDepth > 0)
-                                --parenDepth;
-                            else if (c == QLatin1Char('['))
-                                ++bracketDepth;
-                            else if (c == QLatin1Char(']') && bracketDepth > 0)
-                                --bracketDepth;
-                            else if (c == QLatin1Char('/') && parenDepth == 0 && bracketDepth == 0
-                                     && i > 0 && raw.at(i - 1).isSpace()
-                                     && i + 1 < raw.size() && raw.at(i + 1).isSpace()) {
-                                bestSlash = i;
-                            }
-                        }
-                        if (bestSlash <= 0)
-                            return false;
-                        base = raw.left(bestSlash).trimmed();
-                        unit = raw.mid(bestSlash + 1).trimmed();
-                        return !base.isEmpty() && !unit.isEmpty();
-                    };
-                    auto rewriteManualTitle = [&](const QString &raw, int dstMode) -> QString {
-                        QString base, unit;
-                        QRegularExpressionMatch m = rxParen.match(raw);
-                        if (m.hasMatch()) {
-                            base = m.captured(1);
-                            unit = m.captured(2);
-                        } else if ((m = rxBracket.match(raw)).hasMatch()) {
-                            base = m.captured(1);
-                            unit = m.captured(2);
-                        } else if (!matchSlashOutsideTags(raw, base, unit)) {
-                            return raw;
-                        }
-                        const QString uTrim = unit.trimmed();
-                        if (dstMode == 1) {
-                            if (uTrim == QLatin1String("-")
-                                || uTrim == QString::fromUtf8("\xE2\x80\x94")
-                                || uTrim.compare(QLatin1String("a.u."), Qt::CaseInsensitive) == 0
-                                || uTrim.compare(QLatin1String("arb. units"), Qt::CaseInsensitive)
-                                        == 0) {
-                                return base + QStringLiteral(" (") + uTrim + QStringLiteral(")");
-                            }
-                            return base + QStringLiteral(" / ") + uTrim;
-                        }
-                        if (dstMode == 2)
-                            return base + QStringLiteral(" [") + uTrim + QStringLiteral("]");
-                        return base + QStringLiteral(" (") + uTrim + QStringLiteral(")");
-                    };
                     const Column::UnitFormat targetFmt = (mode == 1)
                             ? Column::UnitFormat::ISIJSlash
                             : (mode == 2 ? Column::UnitFormat::Bracket
@@ -1413,7 +1401,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                         for (int a = 0; a < 4; ++a) {
                             if (!lg->isAxisTitleAuto(a)) {
                                 const QString cur = lg->axisTitle(a);
-                                const QString rew = rewriteManualTitle(cur, mode);
+                                const QString rew = Graph::rewriteTitleUnitFormat(cur, targetFmt);
                                 if (rew != cur)
                                     lg->setAxisTitle(a, rew);
                             }
@@ -1563,7 +1551,10 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_combo_font_family->setObjectName(QStringLiteral("InspectorFontFamily"));
     d_combo_font_family->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     d_combo_font_family->setMinimumContentsLength(10);
-    connect(d_combo_font_family, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+    // activated, not currentIndexChanged: choosing the typeface already shown applies it again,
+    // so a legend or title in another typeface can be brought in line with the axes. Changing
+    // the scope box below does not rewrite anything by itself; choose the typeface after it.
+    connect(d_combo_font_family, QOverload<int>::of(&QComboBox::activated), this,
             [this](int idx) {
                 if (d_syncing_props || idx < 0)
                     return;
@@ -1609,7 +1600,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     fntGrid->addLayout(tickPtRow, 1, 1);
     fntGrid->addWidget(d_lbl_font_family, 2, 0);
     fntGrid->addWidget(d_combo_font_family, 2, 1);
-    fntGrid->addWidget(d_combo_font_scope, 3, 1);
+    // Full width: the scope texts are long in Japanese and were cut off in the value column.
+    fntGrid->addWidget(d_combo_font_scope, 3, 0, 1, 2);
     lay->addLayout(fntGrid);
     lay->addWidget(d_chk_lock_all_axes_font);
 
@@ -1878,7 +1870,6 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     advTickGrid->addWidget(d_chk_major_grid, 4, 0);
     advTickGrid->addWidget(d_chk_minor_grid, 4, 1);
     lay->addLayout(advTickGrid);
-
     foldInspectorSection(lay, lay->indexOf(d_chk_axis_break), lay->count() - 1,
                          "Axis break, tick length & grid",
                          QStringLiteral("InspectorAxisAdvanced"));
@@ -1994,7 +1985,12 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     // Item 8: color, line width, line style and symbol shape / size can go to every curve.
     d_chk_curve_apply_all = new QCheckBox(page);
     d_chk_curve_apply_all->setObjectName(QStringLiteral("InspectorCurveApplyAll"));
-    connect(d_chk_curve_apply_all, &QCheckBox::toggled, this, [this](bool) {
+    connect(d_chk_curve_apply_all, &QCheckBox::toggled, this, [this](bool on) {
+        // Item 5: remember where it was ticked; another curve or graph turns it off again.
+        Graph *g = activeLayer();
+        d_apply_all_page = on ? d_target_ml : nullptr;
+        d_apply_all_layer = (on && d_target_ml && g) ? d_target_ml->layersList().indexOf(g) : -1;
+        d_apply_all_curve_key = (on && g) ? selectedCurveKey(g, g->currentSelection()) : -1;
         if (!d_syncing_props)
             syncCurveControls();
     });
@@ -2044,82 +2040,15 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     return;
                 }
                 const QString before = d_target_ml->captureUndoSnapshot();
-                const QPen savedPen = cv->pen();
-                const QwtSymbol savedSym = cv->symbol();
-                const int savedYAxis = cv->yAxis();
-
-                int resolvedCi = ci;
                 if (d_app)
                     d_app->invalidateModelessGraphDialogs(d_target_ml);
-                int ebBefore = 0;
-                if (DataCurve *dc = dynamic_cast<DataCurve *>(cv)) {
-                    const int oldType = g->curveType(ci);
-                    const bool barTransition =
-                            ((targetType == Graph::VerticalBars
-                              || targetType == Graph::HorizontalBars)
-                             != (oldType == Graph::VerticalBars
-                                 || oldType == Graph::HorizontalBars));
-                    if (barTransition) {
-                        for (DataCurve *eb : dc->errorBarsList()) {
-                            const int ebi = g->curveIndex(eb);
-                            if (ebi >= 0 && ebi < ci)
-                                ++ebBefore;
-                        }
-                    }
-                }
-                g->setCurveType(ci, targetType, true);
-                resolvedCi = qBound(0, ci - ebBefore, qMax(0, g->curves() - 1));
+                // Shared with the curve context menu: the colour, width and symbol stay.
+                const int resolvedCi = CurveStyleOps::convertCurveTypeKeepingStyle(
+                        g, ci, targetType, d_chk_sym_hollow->isChecked());
                 Graph::GraphSelection sel;
                 sel.kind = Graph::GraphSelection::Curve;
-                sel.primaryId = resolvedCi;
+                sel.primaryId = resolvedCi >= 0 ? resolvedCi : ci;
                 g->setCurrentSelection(sel, false);
-                cv = g->curve(resolvedCi);
-                if (cv) {
-                    cv->setYAxis(savedYAxis);
-                    const bool usesLine =
-                            (targetType == Graph::Line || targetType == Graph::LineSymbols
-                             || targetType == Graph::Spline || targetType == Graph::HorizontalSteps
-                             || targetType == Graph::VerticalSteps
-                             || targetType == Graph::VerticalDropLines
-                             || targetType == Graph::Area);
-                    if (usesLine) {
-                        QPen p = savedPen;
-                        if (p.style() == Qt::NoPen)
-                            p.setStyle(Qt::SolidLine);
-                        if (p.width() <= 0)
-                            p.setWidth(2);
-                        cv->setPen(p);
-                    }
-                    if (targetType == Graph::Scatter || targetType == Graph::LineSymbols
-                        || targetType == Graph::Spline) {
-                        if (targetType == Graph::Scatter || targetType == Graph::LineSymbols) {
-                            QwtSymbol s = savedSym;
-                            if (s.style() == QwtSymbol::NoSymbol) {
-                                const QColor col = savedPen.color().isValid() ? savedPen.color()
-                                                                              : QColor(Qt::black);
-                                s.setStyle(QwtSymbol::Ellipse);
-                                s.setSize(QSize(8, 8));
-                                s.setPen(QPen(col, qMax(1, savedPen.width())));
-                                s.setBrush(d_chk_sym_hollow->isChecked() ? QBrush(QColor(Qt::white))
-                                                                         : QBrush(col));
-                            }
-                            cv->setSymbol(s);
-                        } else if (savedSym.style() != QwtSymbol::NoSymbol) {
-                            cv->setSymbol(savedSym);
-                        }
-                    } else if (targetType == Graph::Line || targetType == Graph::HorizontalSteps
-                               || targetType == Graph::VerticalSteps
-                               || targetType == Graph::VerticalDropLines) {
-                        QwtSymbol s = cv->symbol();
-                        s.setStyle(QwtSymbol::NoSymbol);
-                        cv->setSymbol(s);
-                    }
-                    if (targetType == Graph::Area) {
-                        QColor fillCol = cv->pen().color();
-                        fillCol.setAlpha(65);
-                        cv->setBrush(QBrush(fillCol));
-                    }
-                }
                 g->reconstructLegend();
                 g->updatePlot();
                 d_target_ml->pushUndoSnapshot(tr("Change Curve Plot Style"), before);
@@ -2246,6 +2175,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     return;
                 const auto ps = static_cast<Qt::PenStyle>(d_combo_line_pen->itemData(idx).toInt());
                 const QString before = d_target_ml->captureUndoSnapshot();
+                bool shownOther = false;
                 for (int ci : targets) {
                     QwtPlotCurve *cv = g->curve(ci);
                     if (!cv)
@@ -2269,11 +2199,16 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                                 cv->setStyle(QwtPlotCurve::Lines);
                         }
                     }
+                    // Item 4: a line-only curve keeps symbols so it does not vanish.
+                    if (ps == Qt::NoPen && CurveStyleOps::ensureCurveVisible(g, ci, false))
+                        shownOther = true;
                 }
                 g->updatePlot();
                 emit g->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Line Pen Style"), before);
                 refreshObjectTree();
+                if (shownOther)
+                    syncCurveControls();
             });
 
     d_lbl_curve_opacity = new QLabel(d_curve_regular_wrap);
@@ -2351,6 +2286,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_sym_shape = new QLabel(d_curve_regular_wrap);
     d_combo_sym_shape = new QComboBox(d_curve_regular_wrap);
+    d_combo_sym_shape->setObjectName(QStringLiteral("InspectorCurveSymbolShape"));
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Ellipse));
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Rect));
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Diamond));
@@ -2375,6 +2311,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                         static_cast<QwtSymbol::Style>(d_combo_sym_shape->itemData(idx).toInt());
                 const QString before = d_target_ml->captureUndoSnapshot();
                 const bool many = targets.size() > 1;
+                bool shownOther = false;
                 for (int ci : targets) {
                     QwtPlotCurve *cv = g->curve(ci);
                     if (!cv)
@@ -2406,11 +2343,16 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                         }
                     }
                     cv->setSymbol(sym);
+                    // Item 4: a scatter curve whose symbols are taken away draws its line.
+                    if (st == QwtSymbol::NoSymbol && CurveStyleOps::ensureCurveVisible(g, ci, true))
+                        shownOther = true;
                 }
                 g->updatePlot();
                 emit g->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Symbol Shape"), before);
                 refreshObjectTree();
+                if (shownOther)
+                    syncCurveControls();
             });
 
     d_lbl_sym_size = new QLabel(d_curve_regular_wrap);
@@ -2480,14 +2422,24 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     regLay->addLayout(symGrid);
 
     d_chk_sym_hollow = new QCheckBox(d_curve_regular_wrap);
+    d_chk_sym_hollow->setObjectName(QStringLiteral("InspectorCurveSymbolHollow"));
     connect(d_chk_sym_hollow, &QCheckBox::toggled, this, [this](bool hollow) {
         Graph *g = activeLayer();
+        if (d_syncing_props || !d_target_ml || !g)
+            return;
+        // Item 28: every curve edited together; one Undo step for all of them.
         const QVector<int> targets = curveEditTargets(g);
-        if (d_syncing_props || !d_target_ml || !g || targets.isEmpty())
+        if (targets.isEmpty())
             return;
         const QString before = d_target_ml->captureUndoSnapshot();
-        for (int tci : targets)
-            g->setCurveSymbolHollow(tci, hollow);
+        for (int ci : targets) {
+            const auto *dc = (ci >= 0 && ci < g->curves())
+                    ? dynamic_cast<const DataCurve *>(g->curve(ci))
+                    : nullptr;
+            if (targets.size() > 1 && dc && dc->hasPointColorMap())
+                continue; // colour-mapped symbols take their fill from the map
+            g->setCurveSymbolHollow(ci, hollow);
+        }
         d_target_ml->pushUndoSnapshot(tr("Toggle Hollow Symbol"), before);
         refreshObjectTree();
         syncCurveControls();
@@ -2507,6 +2459,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_sym_edge_color = new QLabel(d_sym_custom_colors_wrap);
     d_btn_sym_edge_color = new QPushButton(d_sym_custom_colors_wrap);
+    d_btn_sym_edge_color->setProperty("tgInspectorRole", QStringLiteral("SymbolEdgeColor"));
     updateColorSwatchButton(d_btn_sym_edge_color, QColor(Qt::black));
     connect(d_btn_sym_edge_color, &QPushButton::clicked, this, [this]() {
         QPointer<GraphInspectorDock> self(this);
@@ -2514,6 +2467,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         QPointer<Graph> gGuard(activeLayer());
         if (!mlGuard || !gGuard)
             return;
+        // Item 28: every curve edited together; the picker opens on the first one's colour.
         const QVector<int> targets = curveEditTargets(gGuard);
         const int ci = targets.isEmpty() ? -1 : targets.first();
         const QwtPlotCurve *preCv =
@@ -2521,9 +2475,9 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         if (!preCv)
             return;
         QVector<long> curveKeys;
-        for (int tci : targets) {
-            if (tci >= 0 && tci < gGuard->curves())
-                curveKeys.append(gGuard->curveKey(tci));
+        for (int idx : targets) {
+            if (idx >= 0 && idx < gGuard->curves())
+                curveKeys.append(gGuard->curveKey(idx));
         }
         const QwtSymbol preSym = preCv->symbol();
         const QColor cur =
@@ -2534,6 +2488,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         if (!chosen.isValid() || (chosen == cur && curveKeys.size() == 1))
             return;
         const QString before = mlGuard->captureUndoSnapshot();
+        bool changed = false;
         for (long key : curveKeys) {
             const int liveIdx = gGuard->curveIndex(key);
             QwtPlotCurve *cv = (liveIdx >= 0 && liveIdx < gGuard->curves())
@@ -2546,7 +2501,10 @@ QWidget *GraphInspectorDock::buildCurveInspector()
             sp.setColor(chosen);
             sym.setPen(sp);
             cv->setSymbol(sym);
+            changed = true;
         }
+        if (!changed)
+            return;
         gGuard->updatePlot();
         emit gGuard->modifiedGraph();
         mlGuard->pushUndoSnapshot(tr("Change Symbol Edge Color"), before);
@@ -2556,6 +2514,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_sym_fill_color = new QLabel(d_sym_custom_colors_wrap);
     d_btn_sym_fill_color = new QPushButton(d_sym_custom_colors_wrap);
+    d_btn_sym_fill_color->setProperty("tgInspectorRole", QStringLiteral("SymbolFillColor"));
     updateColorSwatchButton(d_btn_sym_fill_color, QColor(Qt::white));
     connect(d_btn_sym_fill_color, &QPushButton::clicked, this, [this]() {
         QPointer<GraphInspectorDock> self(this);
@@ -2563,6 +2522,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         QPointer<Graph> gGuard(activeLayer());
         if (!mlGuard || !gGuard)
             return;
+        // Item 28: every curve edited together; the picker opens on the first one's colour.
         const QVector<int> targets = curveEditTargets(gGuard);
         const int ci = targets.isEmpty() ? -1 : targets.first();
         const QwtPlotCurve *preCv =
@@ -2570,9 +2530,9 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         if (!preCv)
             return;
         QVector<long> curveKeys;
-        for (int tci : targets) {
-            if (tci >= 0 && tci < gGuard->curves())
-                curveKeys.append(gGuard->curveKey(tci));
+        for (int idx : targets) {
+            if (idx >= 0 && idx < gGuard->curves())
+                curveKeys.append(gGuard->curveKey(idx));
         }
         const QwtSymbol preSym = preCv->symbol();
         const QColor cur =
@@ -2585,6 +2545,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         if (!chosen.isValid() || (chosen == cur && curveKeys.size() == 1))
             return;
         const QString before = mlGuard->captureUndoSnapshot();
+        bool changed = false;
         for (long key : curveKeys) {
             const int liveIdx = gGuard->curveIndex(key);
             QwtPlotCurve *cv = (liveIdx >= 0 && liveIdx < gGuard->curves())
@@ -2592,10 +2553,20 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                     : nullptr;
             if (!cv)
                 continue;
+            // As with the hollow toggle: with several curves, colour-mapped symbols keep their
+            // fill from the map (a white fill would otherwise read as hollow).
+            if (curveKeys.size() > 1) {
+                const auto *dc = dynamic_cast<const DataCurve *>(cv);
+                if (dc && dc->hasPointColorMap())
+                    continue;
+            }
             QwtSymbol sym = cv->symbol();
             sym.setBrush(QBrush(chosen));
             cv->setSymbol(sym);
+            changed = true;
         }
+        if (!changed)
+            return;
         gGuard->updatePlot();
         emit gGuard->modifiedGraph();
         mlGuard->pushUndoSnapshot(tr("Change Symbol Fill Color"), before);
@@ -2614,12 +2585,14 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     connect(d_spin_sym_edge_width, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [this](double w) {
                 Graph *g = activeLayer();
+                if (d_syncing_props || !d_target_ml || !g)
+                    return;
                 const QVector<int> targets = curveEditTargets(g);
-                if (d_syncing_props || !d_target_ml || !g || targets.isEmpty())
+                if (targets.isEmpty())
                     return;
                 const QString before = d_target_ml->captureUndoSnapshot();
-                for (int tci : targets) {
-                    QwtPlotCurve *cv = (tci >= 0 && tci < g->curves()) ? g->curve(tci) : nullptr;
+                for (int ci : targets) {
+                    QwtPlotCurve *cv = (ci >= 0 && ci < g->curves()) ? g->curve(ci) : nullptr;
                     if (!cv)
                         continue;
                     QwtSymbol sym = cv->symbol();
@@ -2650,23 +2623,30 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         if (d_syncing_props || !linked)
             return;
         Graph *g = activeLayer();
-        const QVector<int> targets = curveEditTargets(g);
-        if (!d_target_ml || !g || targets.isEmpty())
+        if (!d_target_ml || !g)
             return;
+        const QVector<int> targets = curveEditTargets(g);
+        if (targets.isEmpty())
+            return;
+        const bool many = targets.size() > 1;
         const QString before = d_target_ml->captureUndoSnapshot();
-        for (int tci : targets) {
-            QwtPlotCurve *cv = (tci >= 0 && tci < g->curves()) ? g->curve(tci) : nullptr;
+        bool changed = false;
+        for (int ci : targets) {
+            QwtPlotCurve *cv = (ci >= 0 && ci < g->curves()) ? g->curve(ci) : nullptr;
             if (!cv || !cv->pen().color().isValid())
                 continue;
             QwtSymbol sym = cv->symbol();
             const bool wasHollow = Graph::isSymbolWhiteHollow(sym)
-                    || (d_chk_sym_hollow && d_chk_sym_hollow->isChecked());
+                    || (!many && d_chk_sym_hollow && d_chk_sym_hollow->isChecked());
             QPen sp = sym.pen();
             sp.setColor(cv->pen().color());
             sym.setPen(sp);
             sym.setBrush(wasHollow ? QBrush(QColor(Qt::white)) : QBrush(cv->pen().color()));
             cv->setSymbol(sym);
+            changed = true;
         }
+        if (!changed)
+            return;
         g->updatePlot();
         emit g->modifiedGraph();
         d_target_ml->pushUndoSnapshot(tr("Link Symbol Color"), before);
@@ -2792,6 +2772,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     // C2-5 + claude_review_1 #3: QDoubleSpinBox with PlotStyleLimits::kErrorBarWidthMin/Max/Step and pt suffix
     d_lbl_err_width = new QLabel(d_err_style_wrap);
     d_spin_err_width = new QDoubleSpinBox(d_err_style_wrap);
+    d_spin_err_width->setObjectName(QStringLiteral("InspectorErrorBarWidth"));
     d_spin_err_width->setRange(PlotStyleLimits::kErrorBarWidthMin,
                                PlotStyleLimits::kErrorBarWidthMax);
     d_spin_err_width->setDecimals(1);
@@ -2803,7 +2784,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                 Graph *g = activeLayer();
                 if (d_syncing_props || !d_target_ml || !g)
                     return;
-                const QVector<QwtErrorPlotCurve *> errs = effectiveSelectedErrorBars(g);
+                const QVector<QwtErrorPlotCurve *> errs = errorBarEditTargets(g);
                 if (errs.isEmpty())
                     return;
                 const QString before = d_target_ml->captureUndoSnapshot();
@@ -2816,6 +2797,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
 
     d_lbl_err_cap = new QLabel(d_err_style_wrap);
     d_spin_err_cap = new QSpinBox(d_err_style_wrap);
+    d_spin_err_cap->setObjectName(QStringLiteral("InspectorErrorBarCap"));
     d_spin_err_cap->setRange(0, 32);
     d_spin_err_cap->setSingleStep(2);
     d_spin_err_cap->setSuffix(QStringLiteral(" pt"));
@@ -2823,7 +2805,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         Graph *g = activeLayer();
         if (d_syncing_props || !d_target_ml || !g)
             return;
-        const QVector<QwtErrorPlotCurve *> errs = effectiveSelectedErrorBars(g);
+        const QVector<QwtErrorPlotCurve *> errs = errorBarEditTargets(g);
         if (errs.isEmpty())
             return;
         const QString before = d_target_ml->captureUndoSnapshot();
@@ -2844,7 +2826,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                 Graph *g = activeLayer();
                 if (d_syncing_props || !d_target_ml || !g || idx < 0)
                     return;
-                const QVector<QwtErrorPlotCurve *> errs = effectiveSelectedErrorBars(g);
+                const QVector<QwtErrorPlotCurve *> errs = errorBarEditTargets(g);
                 if (errs.isEmpty())
                     return;
                 const int mode = d_combo_err_dir->itemData(idx).toInt();
@@ -2870,7 +2852,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         QPointer<Graph> gGuard(activeLayer());
         if (!mlGuard || !gGuard)
             return;
-        const QVector<QwtErrorPlotCurve *> preErrs = effectiveSelectedErrorBars(gGuard);
+        const QVector<QwtErrorPlotCurve *> preErrs = errorBarEditTargets(gGuard);
         if (preErrs.isEmpty())
             return;
         QVector<long> errKeys;
@@ -2886,7 +2868,8 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         const QColor chosen = pickColorInteractive(this, cur, tr("Select Error Bar Color"));
         if (!self || !mlGuard || !gGuard || !gGuard->plotWidget())
             return;
-        if (!chosen.isValid() || chosen == cur)
+        // With several curves, the first one's colour still goes to the others (item 28).
+        if (!chosen.isValid() || (chosen == cur && !self->curveEditTargetsMany(gGuard)))
             return;
         QVector<QwtErrorPlotCurve *> liveErrs;
         liveErrs.reserve(errKeys.size());
@@ -2912,7 +2895,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         Graph *g = activeLayer();
         if (!d_target_ml || !g)
             return;
-        const QVector<QwtErrorPlotCurve *> errs = effectiveSelectedErrorBars(g);
+        const QVector<QwtErrorPlotCurve *> errs = errorBarEditTargets(g);
         if (errs.isEmpty())
             return;
         const QString before = d_target_ml->captureUndoSnapshot();
@@ -2940,7 +2923,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         Graph *g = activeLayer();
         if (d_syncing_props || !d_target_ml || !g)
             return;
-        const QVector<QwtErrorPlotCurve *> errs = effectiveSelectedErrorBars(g);
+        const QVector<QwtErrorPlotCurve *> errs = errorBarEditTargets(g);
         if (errs.isEmpty())
             return;
         const QString before = d_target_ml->captureUndoSnapshot();
@@ -2963,7 +2946,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
                 Graph *g = activeLayer();
                 if (d_syncing_props || !d_target_ml || !g)
                     return;
-                const QVector<QwtErrorPlotCurve *> errs = effectiveSelectedErrorBars(g);
+                const QVector<QwtErrorPlotCurve *> errs = errorBarEditTargets(g);
                 if (errs.isEmpty())
                     return;
                 const QString before = d_target_ml->captureUndoSnapshot();
@@ -3707,6 +3690,7 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     d_spin_leg_font_pt->setSuffix(QStringLiteral(" pt"));
     connect(d_spin_leg_font_pt, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [this](double pt) {
+                updateSlidePtHintLabel(d_lbl_leg_slide_pt, pt);
                 Graph *g = activeLayer();
                 if (d_syncing_props || !d_target_ml || !g)
                     return;
@@ -3747,6 +3731,39 @@ QWidget *GraphInspectorDock::buildLegendInspector()
                     emit lg->modifiedGraph();
                 d_target_ml->pushUndoSnapshot(tr("Change Legend Font Size"), before,
                                               kMergeLegendFontPt);
+            });
+
+    // Item 26: typeface of the legend or the picked text label alone, with the same choices
+    // as the axis typeface box. activated, so choosing the shown typeface applies it again.
+    d_lbl_leg_font_family = new QLabel(d_leg_text_wrap);
+    d_combo_leg_font_family = new QComboBox(d_leg_text_wrap);
+    d_combo_leg_font_family->setObjectName(QStringLiteral("InspectorLegendFontFamily"));
+    d_combo_leg_font_family->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    d_combo_leg_font_family->setMinimumContentsLength(10);
+    fillFontFamilyCombo(d_combo_leg_font_family, QStringLiteral("Arial"));
+    connect(d_combo_leg_font_family, QOverload<int>::of(&QComboBox::activated), this,
+            [this](int idx) {
+                if (d_syncing_props || idx < 0)
+                    return;
+                QString family = d_combo_leg_font_family->itemData(idx).toString();
+                if (family == QLatin1String("__other__")) {
+                    Legend *target = legendFontTarget(activeLayer());
+                    const QString cur = target ? target->font().family() : QString();
+                    family.clear();
+                    if (!ApplicationWindow::isNonInteractiveContext(d_app)) {
+                        bool ok = false;
+                        const QFont picked = QFontDialog::getFont(
+                                &ok, target ? target->font() : QFont(cur), this,
+                                tr("Typeface for the Legend / Note"));
+                        if (ok)
+                            family = picked.family();
+                    }
+                    if (family.isEmpty()) {
+                        fillFontFamilyCombo(d_combo_leg_font_family, cur);
+                        return;
+                    }
+                }
+                applyLegendFontFamilyFromUi(family);
             });
 
     // C16 + E5-2: multi-line text annotation editor (flushes on 450ms timer, FocusOut,
@@ -3849,25 +3866,29 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     legPtRow->addWidget(d_spin_leg_font_pt);
     legPtRow->addWidget(d_lbl_leg_slide_pt);
 
-    legGrid->addWidget(d_chk_leg_visible, 0, 0, 1, 2);
-    legGrid->addWidget(d_btn_leg_auto_avoid, 1, 0, 1, 2);
-    legGrid->addWidget(d_lbl_leg_frame, 2, 0);
-    legGrid->addWidget(d_combo_leg_frame, 2, 1);
-    legGrid->addWidget(d_lbl_leg_cols, 3, 0);
-    legGrid->addWidget(d_spin_leg_cols, 3, 1);
-    legGrid->addWidget(d_lbl_leg_font_pt, 4, 0);
-    legGrid->addLayout(legPtRow, 4, 1);
-    legGrid->addWidget(d_lbl_leg_text_color, 5, 0);
-    legGrid->addWidget(d_btn_leg_text_color, 5, 1);
-    legGrid->addWidget(d_lbl_leg_header, 6, 0);
-    legGrid->addWidget(d_edit_leg_header, 6, 1);
-    legGrid->addWidget(d_edit_annot_text, 6, 1);
-    legGrid->addWidget(d_lbl_leg_preview, 7, 0, 1, 2);
-    legGrid->addWidget(d_lbl_leg_edit_hint, 8, 0, 1, 2);
-    legGrid->addWidget(d_leg_sym_bar, 9, 0, 1, 2);
-
     legWrapLay->removeWidget(d_sec_legend_style_lbl);
     legWrapLay->removeWidget(d_btn_leg_auto_avoid);
+
+    legGrid->addWidget(d_chk_leg_visible, 0, 0, 1, 2);
+    legGrid->addWidget(d_btn_leg_auto_avoid, 1, 0, 1, 2);
+    legGrid->addWidget(d_lbl_leg_font_pt, 2, 0);
+    legGrid->addLayout(legPtRow, 2, 1);
+    legGrid->addWidget(d_lbl_leg_font_family, 3, 0);
+    legGrid->addWidget(d_combo_leg_font_family, 3, 1);
+    legGrid->addWidget(d_lbl_leg_text_color, 4, 0);
+    legGrid->addWidget(d_btn_leg_text_color, 4, 1);
+    legGrid->addWidget(d_lbl_leg_header, 5, 0);
+    legGrid->addWidget(d_edit_leg_header, 5, 1);
+    legGrid->addWidget(d_edit_annot_text, 5, 1);
+    legGrid->addWidget(d_lbl_leg_preview, 6, 0, 1, 2);
+    legGrid->addWidget(d_lbl_leg_edit_hint, 7, 0, 1, 2);
+    legGrid->addWidget(d_leg_sym_bar, 8, 0, 1, 2);
+    legGrid->addWidget(d_lbl_leg_cols, 9, 0);
+    legGrid->addWidget(d_spin_leg_cols, 9, 1);
+    legGrid->addWidget(d_lbl_leg_frame, 10, 0);
+    legGrid->addWidget(d_combo_leg_frame, 10, 1);
+
+    // Put text editing before the six positioning presets and overlap controls.
     legWrapLay->insertWidget(0, d_sec_legend_style_lbl);
     legWrapLay->insertLayout(1, legGrid);
     d_spin_leg_font_pt->setObjectName(QStringLiteral("InspectorLegendFontSize"));
@@ -4381,7 +4402,7 @@ void GraphInspectorDock::applyLegendHeaderFromUi(Graph *g, const Graph::GraphSel
         if (!leg)
             return;
         const QString nextHdr =
-                CanvasInlineTextEditor::normalizeOriginRichText(d_edit_leg_header->text());
+                CanvasInlineTextEditor::normalizeTypedRichText(d_edit_leg_header->text());
         QStringList lines = leg->text().split('\n');
         if (lines.isEmpty())
             lines.append(nextHdr);
@@ -4415,7 +4436,7 @@ void GraphInspectorDock::applyLegendHeaderFromUi(Graph *g, const Graph::GraphSel
         lines.removeLast();
 
     const QString hdr =
-            CanvasInlineTextEditor::normalizeOriginRichText(d_edit_leg_header->text().trimmed());
+            CanvasInlineTextEditor::normalizeTypedRichText(d_edit_leg_header->text().trimmed());
     if (!lines.isEmpty() && !isLegendEntryLine(lines.first())) {
         if (hdr.isEmpty())
             lines.removeFirst();

@@ -796,6 +796,25 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 }
             }
         }
+        // A right click keeps the curve picked there (one of several drawn on top of each
+        // other), so the context menu is for that curve and not the nearest one.
+        if (curveKey >= 0 && dist < curveTolPx && me->button() == Qt::RightButton) {
+            const Graph::GraphSelection cur = g->currentSelection();
+            const int curKey = (cur.kind == Graph::GraphSelection::Curve && cur.primaryId >= 0
+                                && cur.primaryId < g->curves())
+                    ? g->curveKey(cur.primaryId)
+                    : -1;
+            if (curKey >= 0 && curKey != curveKey) {
+                for (const QPair<int, int> &hit :
+                     plotWidget->curvesNearInteractive(me->pos(), curveTolPx)) {
+                    if (hit.first == curKey) {
+                        curveKey = curKey;
+                        point = hit.second;
+                        break;
+                    }
+                }
+            }
+        }
         if (curveKey >= 0 && dist < curveTolPx) {
             d_last_curve_click_pos = me->pos();
             d_last_curve_click_valid = true;

@@ -9,6 +9,7 @@
 #include "AxesDialog.h"
 #include "ColorHistory.h"
 #include "CanvasInlineTextEditor.h"
+#include "CurveStyleOps.h"
 #include "ExtraPlotTypes.h"
 #include "FormatPainter.h"
 #include "Graph.h"
@@ -540,9 +541,14 @@ GraphMiniToolbar::GraphMiniToolbar(QWidget *parent)
     setObjectName(QStringLiteral("GraphMiniToolbar"));
     setToolTip(tr("Alt+F10: move the keyboard focus into this toolbar (Tab: next button, Esc: back to the graph)"));
 
-    d_layout = new QHBoxLayout(this);
-    d_layout->setContentsMargins(5, 4, 5, 4);
+    auto *rows = new QVBoxLayout(this);
+    rows->setContentsMargins(5, 4, 5, 4);
+    rows->setSpacing(3);
+    d_layout = new QHBoxLayout();
+    d_layout->setContentsMargins(0, 0, 0, 0);
     d_layout->setSpacing(3);
+    rows->addLayout(d_layout);
+    d_rows_layout = rows;
 
     d_popup_timer = new QTimer(this);
     d_popup_timer->setSingleShot(true);
@@ -728,14 +734,118 @@ void GraphMiniToolbar::clearButtons()
 {
     if (!d_layout)
         return;
-    QLayoutItem *child = nullptr;
-    while ((child = d_layout->takeAt(0)) != nullptr) {
-        if (QWidget *w = child->widget()) {
-            w->hide();
-            w->deleteLater();
+    QList<QHBoxLayout *> rows{ d_layout };
+    rows += d_extra_rows;
+    for (QHBoxLayout *row : rows) {
+        QLayoutItem *child = nullptr;
+        while ((child = row->takeAt(0)) != nullptr) {
+            if (QWidget *w = child->widget()) {
+                w->hide();
+                w->deleteLater();
+            }
+            delete child;
         }
-        delete child;
     }
+}
+
+int GraphMiniToolbar::wrapWidthLimit() const
+{
+    // The graph window, less a margin; never narrower than a usable bar.
+    int limit = 0;
+    if (d_graph) {
+        if (MultiLayer *ml = d_graph->multiLayerParent())
+            limit = ml->width() - 12;
+    }
+    return std::max(limit, 360);
+}
+
+void GraphMiniToolbar::wrapRowsToFit()
+{
+    if (!d_layout || !d_rows_layout)
+        return;
+    // Start from one row again (the graph window may have been resized since).
+    auto restore = [this](QWidget *w) {
+        if (w->property("_miniWrapHiddenSep").toBool()) {
+            w->setProperty("_miniWrapHiddenSep", false);
+            w->show();
+        }
+        d_layout->addWidget(w);
+    };
+    for (int i = d_layout->count() - 1; i >= 0; --i) {
+        if (!d_layout->itemAt(i)->widget())
+            delete d_layout->takeAt(i); // stretch of a wrapped first row
+    }
+    for (QHBoxLayout *row : d_extra_rows) {
+        while (QLayoutItem *item = row->takeAt(0)) {
+            if (QWidget *w = item->widget())
+                restore(w);
+            delete item;
+        }
+    }
+    const int margins = 10; // left + right of the outer layout
+    const int limit = wrapWidthLimit() - margins;
+    if (d_layout->sizeHint().width() <= limit)
+        return;
+
+    // The bar in groups, each opened by a separator line; the groups fill rows in order.
+    auto isSeparator = [](QWidget *w) {
+        auto *f = qobject_cast<QFrame *>(w);
+        return f && f->frameShape() == QFrame::VLine;
+    };
+    const int spacing = std::max(0, d_layout->spacing());
+    QList<QList<QWidget *>> groups;
+    QList<int> groupWidths;
+    for (int i = 0; i < d_layout->count(); ++i) {
+        QWidget *w = d_layout->itemAt(i)->widget();
+        if (!w)
+            continue;
+        if (groups.isEmpty() || isSeparator(w)) {
+            groups.append(QList<QWidget *>());
+            groupWidths.append(0);
+        }
+        groups.last().append(w);
+        if (!w->isHidden())
+            groupWidths.last() += w->sizeHint().width() + spacing;
+    }
+    QList<QList<QWidget *>> rows;
+    int rowWidth = 0;
+    for (int gi = 0; gi < groups.size(); ++gi) {
+        // A separator that would open a row is hidden, so it does not count there.
+        const int sepW = (isSeparator(groups[gi].first()) && !groups[gi].first()->isHidden())
+                ? groups[gi].first()->sizeHint().width() + spacing
+                : 0;
+        if (rows.isEmpty() || (rowWidth + groupWidths[gi] > limit && !rows.last().isEmpty())) {
+            rows.append(QList<QWidget *>());
+            rowWidth = groupWidths[gi] - (rows.size() > 1 ? sepW : 0);
+        } else {
+            rowWidth += groupWidths[gi];
+        }
+        rows.last() += groups[gi];
+    }
+    if (rows.size() <= 1)
+        return;
+
+    while (d_extra_rows.size() < rows.size() - 1) {
+        auto *row = new QHBoxLayout();
+        row->setContentsMargins(0, 0, 0, 0);
+        row->setSpacing(d_layout->spacing());
+        d_rows_layout->addLayout(row);
+        d_extra_rows.append(row);
+    }
+    for (int r = 1; r < rows.size(); ++r) {
+        QHBoxLayout *row = d_extra_rows.at(r - 1);
+        for (int k = 0; k < rows[r].size(); ++k) {
+            QWidget *w = rows[r][k];
+            d_layout->removeWidget(w);
+            row->addWidget(w);
+            if (k == 0 && isSeparator(w) && !w->isHidden()) {
+                w->setProperty("_miniWrapHiddenSep", true);
+                w->hide();
+            }
+        }
+        row->addStretch(1);
+    }
+    d_layout->addStretch(1);
 }
 
 QToolButton *GraphMiniToolbar::addActionBtn(const QString &text, const QString &tooltip,
@@ -917,6 +1027,26 @@ void GraphMiniToolbar::reclampToAvailableBounds()
         move(pt);
 }
 
+QRect GraphMiniToolbar::targetAvoidRectGlobal() const
+{
+    if (!d_graph || !d_graph->plotWidget())
+        return QRect();
+    Plot *p = d_graph->plotWidget();
+    QWidget *w = nullptr;
+    if (d_target == TargetAxisTitle && d_axis_id >= 0 && d_axis_id < QwtPlot::axisCnt)
+        w = p->axisWidget(d_axis_id);
+    else if (d_target == TargetGraphTitle)
+        w = p->titleLabel();
+    if (w && w->isVisible())
+        return QRect(w->mapToGlobal(QPoint(0, 0)), w->size());
+    if (d_target == TargetLegend && d_legend && p->canvas()) {
+        const QRect r = d_legend->rect();
+        if (r.isValid())
+            return QRect(p->canvas()->mapToGlobal(r.topLeft()), r.size());
+    }
+    return QRect();
+}
+
 void GraphMiniToolbar::showNearGlobalPos(const QPoint &globalPos)
 {
     d_last_anchor_global = globalPos;
@@ -924,6 +1054,7 @@ void GraphMiniToolbar::showNearGlobalPos(const QPoint &globalPos)
     if (!d_keyboard_mode && !(windowFlags() & Qt::WindowDoesNotAcceptFocus))
         setAcceptsFocus(false);
     applyThemeStyle();
+    wrapRowsToFit();
     adjustSize();
     QPoint pt(globalPos.x() + 10, globalPos.y() - height() - 10);
 
@@ -936,6 +1067,22 @@ void GraphMiniToolbar::showNearGlobalPos(const QPoint &globalPos)
 
     pt.setX(std::min(std::max(pt.x(), avail.left()), maxX));
     pt.setY(std::min(std::max(pt.y(), avail.top()), maxY));
+
+    // The bar must not hide the text the user just picked (a vertical axis title is taller
+    // than the gap above the click): move it above that text, or below it if there is no room.
+    const QRect avoid = targetAvoidRectGlobal();
+    if (avoid.isValid() && QRect(pt, size()).intersects(avoid)) {
+        const int above = avoid.top() - height() - 8;
+        const int below = avoid.bottom() + 8;
+        if (above >= avail.top())
+            pt.setY(above);
+        else if (below <= maxY)
+            pt.setY(below);
+        else if (avoid.right() + 8 <= maxX)
+            pt.setX(avoid.right() + 8);
+        pt.setX(std::min(std::max(pt.x(), avail.left()), maxX));
+        pt.setY(std::min(std::max(pt.y(), avail.top()), maxY));
+    }
 
     move(pt);
     reclampToAvailableBounds();
@@ -1175,6 +1322,11 @@ void GraphMiniToolbar::rebuildCurrentButtons()
     clearButtons();
     if (!d_graph)
         return;
+    // However the build below ends, a bar wider than the graph window goes into two rows.
+    struct WrapOnExit {
+        GraphMiniToolbar *bar;
+        ~WrapOnExit() { bar->wrapRowsToFit(); }
+    } wrapOnExit{ this };
 
     const auto pal = miniBarPalette();
 
@@ -2099,20 +2251,6 @@ QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const 
     if (!d_graph || ApplicationWindow::isNonInteractiveContext(d_graph))
         return QColor();
 
-    Graph::registerPaletteTranslations();
-    const QString defName = Graph::defaultCurvePaletteName();
-    const QList<QColor> defColors = Graph::paletteColors(defName);
-    const bool defIsOkabe = (Graph::canonicalPaletteName(defName) == Graph::okabeItoPaletteName());
-    const QString altName =
-            defIsOkabe ? Graph::toriGraphStandardPaletteName() : Graph::okabeItoPaletteName();
-    const QList<QColor> altColors =
-            defIsOkabe ? Graph::toriGraphStandardColors() : Graph::okabeItoColors();
-    const QList<QColor> basicColors = {
-        QColor(0x00, 0x00, 0x00), QColor(0x33, 0x41, 0x55), QColor(0x64, 0x74, 0x8B),
-        QColor(0x94, 0xA3, 0xB8), QColor(0xFF, 0xFF, 0xFF), QColor(0xDC, 0x26, 0x26),
-        QColor(0x1D, 0x4E, 0xD8), QColor(0x15, 0x80, 0x3D)
-    };
-
     QMenu menu;
     QColor chosen;
 
@@ -2157,12 +2295,9 @@ QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const 
         vlay->addLayout(grid);
     };
 
-    const QString defDisplay = QCoreApplication::translate("Graph", defName.toUtf8().constData());
-    const QString altDisplay = QCoreApplication::translate("Graph", altName.toUtf8().constData());
-    addRow(QCoreApplication::translate("ColorHistory", "Recent colors"), ColorHistory::recent(8));
-    addRow(defDisplay, defColors);
-    addRow(altDisplay, altColors);
-    addRow(tr("Grayscale & Basic"), basicColors);
+    // The same rows as the curve context menu's colour submenu (CurveStyleOps).
+    for (const CurveStyleOps::ColorGroup &grp : CurveStyleOps::seriesColorGroups(8))
+        addRow(grp.title, grp.colors);
 
     QWidgetAction *wa = new QWidgetAction(&menu);
     wa->setDefaultWidget(panel);
@@ -4292,19 +4427,10 @@ void GraphMiniToolbar::onOpenDetails()
         emit safeG->viewTitleDialog();
         break;
     case TargetAxisTitle:
-    case TargetAxis: {
-        // C2-1: always select the exact QwtPlot::Axis via setCurrentQwtAxis()
-        auto &ad = safeApp->addChild<AxesDialog>();
-        ad.setAttribute(Qt::WA_DeleteOnClose, true);
-        connect(&ad, &QDialog::finished, &ad, &QObject::deleteLater);
-        if (ml)
-            ad.setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-        ad.setGraph(safeG.data());
-        ad.showAxesPage();
-        ad.setCurrentQwtAxis(qBound(0, axisId, QwtPlot::axisCnt - 1));
-        ad.exec();
+    case TargetAxis:
+        // The same dialog as the inline editor's Details... and the axis title's Properties...
+        safeApp->showAxisTitleDetailsDialog(safeG.data(), axisId);
         break;
-    }
     case TargetCurve: {
         const int resolved = resolveMasterCurveIndex(safeG.data(), curveIdx);
         const int key = (resolved >= 0 && resolved < safeG->curves())

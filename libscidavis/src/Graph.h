@@ -675,6 +675,12 @@ public slots:
     QString columnAxisTitle(int axis) const { return resolvedAutoAxisTitle(axis, d_axis_unit_format); }
     void setAxisUnitFormat(Column::UnitFormat fmt);
     Column::UnitFormat axisUnitFormat() const { return d_axis_unit_format; }
+    //! A typed title "Name (Unit)", "Name / Unit" or "Name [Unit]" written in the unit format
+    //! fmt; any other text comes back unchanged. Shared by the inspector and the axis dialog.
+    static QString rewriteTitleUnitFormat(const QString &title, Column::UnitFormat fmt);
+    //! The shorthand "m^2", "T_m", "x^{-1}" turned into <sup>/<sub> markup, as axis titles do.
+    //! Used where a typed text is confirmed (legend, graph title, text annotation).
+    static QString convertTypedScriptShorthand(const QString &text);
 
     QFont axisTitleFont(int axis);
     void setXAxisTitleFont(const QFont &fnt);

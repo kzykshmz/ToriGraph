@@ -12,6 +12,7 @@
 #include <QCheckBox>
 #include <QEvent>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMdiArea>
 #include <QPushButton>
@@ -181,6 +182,11 @@ FirstRunGuideCard::FirstRunGuideCard(MultiLayer *graph) : QFrame(graph), d_graph
     retranslateUi();
     if (d_graph)
         d_graph->installEventFilter(this);
+    // The card sits on the graph. The first click anywhere on the graph (or Esc there) puts it
+    // away, so it never stays over the plot while the user works; the click itself still
+    // reaches the graph.
+    if (qApp)
+        qApp->installEventFilter(this);
     reposition();
 }
 
@@ -238,6 +244,24 @@ void FirstRunGuideCard::reposition()
 
 bool FirstRunGuideCard::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event && isVisible() && d_graph
+        && (event->type() == QEvent::MouseButtonPress
+            || event->type() == QEvent::MouseButtonDblClick
+            || event->type() == QEvent::Wheel
+            || (event->type() == QEvent::KeyPress
+                && static_cast<QKeyEvent *>(event)->key() == Qt::Key_Escape))) {
+        auto *w = qobject_cast<QWidget *>(watched);
+        const bool onGraph = w && (w == d_graph || d_graph->isAncestorOf(w));
+        const bool onCard = w && (w == this || isAncestorOf(w));
+        if (onGraph && !onCard) {
+            // Deferred: closing (and deleting) the card inside another widget's event delivery
+            // must not disturb that delivery.
+            QTimer::singleShot(0, this, [this]() {
+                if (isVisible())
+                    closeCard();
+            });
+        }
+    }
     if (watched == d_graph && event
         && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
         reposition();

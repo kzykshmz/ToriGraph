@@ -569,7 +569,10 @@ int runSuite128InspectorEditing(ApplicationWindow *)
             CHECK128(scope->count() == 2 && scope->currentData().toInt() == 0,
                      "typeface scope must offer all text / axes only, all text first");
             const QRect frameBefore = MultiLayer::layerFrameRect(g);
+            // A choice in the list is "activated" (the typeface applies even when it is the one
+            // already shown, audit item 9).
             family->setCurrentIndex(tnr);
+            emit family->activated(tnr);
             pump128(250);
             g = page->activeGraph();
             CHECK128(g->axisTitleFont(QwtPlot::xBottom).family() == QLatin1String("Times New Roman")
@@ -589,6 +592,7 @@ int runSuite128InspectorEditing(ApplicationWindow *)
             g = page->activeGraph();
             const QString titleFamily = g->plotWidget()->title().font().family();
             family->setCurrentIndex(family->findData(QStringLiteral("Times New Roman")));
+            emit family->activated(family->currentIndex());
             pump128(250);
             g = page->activeGraph();
             CHECK128(g->axisTitleFont(QwtPlot::xBottom).family() == QLatin1String("Times New Roman")

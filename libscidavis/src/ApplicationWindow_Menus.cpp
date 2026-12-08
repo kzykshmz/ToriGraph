@@ -65,6 +65,8 @@
 #include "AssociationsDialog.h"
 #include "RenameWindowDialog.h"
 #include "QwtErrorPlotCurve.h"
+#include "ColorHistory.h"
+#include "CurveStyleOps.h"
 #include "InterpolationDialog.h"
 #include "ImportASCIIDialog.h"
 #include "XlsxImport.h"
@@ -228,6 +230,8 @@
 #include "PlotCurve.h"
 #include "UserAssist.h"
 #include <QElapsedTimer>
+#include <QColorDialog>
+#include <QWidgetAction>
 #include <QProcess>
 #include <QRegularExpression>
 
@@ -2176,64 +2180,67 @@ void addCurveQuickStyleMenus(QMenu *menu, ApplicationWindow *app, Graph *g, int 
 
     QMenu *colorMenu = menu->addMenu(ApplicationWindow::tr("&Color"));
     colorMenu->setObjectName(QStringLiteral("CurveQuickColorMenu"));
-    static const char *const colorNames[] = {
-        QT_TRANSLATE_NOOP("ColorBox", "black"),        QT_TRANSLATE_NOOP("ColorBox", "red"),
-        QT_TRANSLATE_NOOP("ColorBox", "green"),        QT_TRANSLATE_NOOP("ColorBox", "blue"),
-        QT_TRANSLATE_NOOP("ColorBox", "cyan"),         QT_TRANSLATE_NOOP("ColorBox", "magenta"),
-        QT_TRANSLATE_NOOP("ColorBox", "yellow"),       QT_TRANSLATE_NOOP("ColorBox", "dark yellow"),
-        QT_TRANSLATE_NOOP("ColorBox", "navy"),         QT_TRANSLATE_NOOP("ColorBox", "purple"),
-        QT_TRANSLATE_NOOP("ColorBox", "wine"),         QT_TRANSLATE_NOOP("ColorBox", "olive"),
-        QT_TRANSLATE_NOOP("ColorBox", "dark cyan"),    QT_TRANSLATE_NOOP("ColorBox", "royal"),
-        QT_TRANSLATE_NOOP("ColorBox", "orange"),       QT_TRANSLATE_NOOP("ColorBox", "violet"),
-        QT_TRANSLATE_NOOP("ColorBox", "pink"),         QT_TRANSLATE_NOOP("ColorBox", "white"),
-        QT_TRANSLATE_NOOP("ColorBox", "light gray"),   QT_TRANSLATE_NOOP("ColorBox", "gray"),
-        QT_TRANSLATE_NOOP("ColorBox", "light yellow"), QT_TRANSLATE_NOOP("ColorBox", "light cyan"),
-        QT_TRANSLATE_NOOP("ColorBox", "light magenta"), QT_TRANSLATE_NOOP("ColorBox", "dark gray")
-    };
-    // 白・淡色は線の色に使うことが少ないので、Origin の既定色の前半 17 色と灰色 2 色を並べる。
-    const int colorIndexes[] = { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 19, 23 };
-    for (int ci : colorIndexes) {
-        if (unsigned(ci) >= ColorButton::colors_count)
-            continue;
-        const QColor col = ColorButton::color(unsigned(ci));
-        const QString label = (ci < int(sizeof(colorNames) / sizeof(colorNames[0])))
-                ? QCoreApplication::translate("ColorBox", colorNames[ci])
-                : col.name();
-        QAction *a = colorMenu->addAction(curveQuickColorIcon(col), label);
-        a->setCheckable(true);
-        a->setChecked(curColor.isValid() && curColor.rgb() == col.rgb());
-        a->setData(col);
-        QObject::connect(a, &QAction::triggered, menu, [apply, col]() {
-            apply(ApplicationWindow::tr("Change Curve Color"), [col](Graph *, QwtPlotCurve *c) {
-                QPen pen = c->pen();
-                pen.setColor(col);
-                c->setPen(pen);
-                QwtSymbol sym = c->symbol();
-                const bool hollowWhite = Graph::isSymbolWhiteHollow(sym);
-                QPen spen = sym.pen();
-                spen.setColor(col);
-                if (spen.width() <= 0)
-                    spen.setWidth(1);
-                sym.setPen(spen);
-                if (hollowWhite) {
-                    sym.setBrush(QBrush(Qt::white));
-                } else if (sym.brush().style() != Qt::NoBrush) {
-                    QBrush sbr = sym.brush();
-                    sbr.setColor(col);
-                    sym.setBrush(sbr);
-                }
-                c->setSymbol(sym);
-                if (c->brush().style() != Qt::NoBrush) {
-                    QBrush areaBr = c->brush();
-                    QColor areaCol = col;
-                    areaCol.setAlpha(c->brush().color().alpha() > 0 ? c->brush().color().alpha()
-                                                                    : 70);
-                    areaBr.setColor(areaCol);
-                    c->setBrush(areaBr);
-                }
-            });
+    // 改善候補 16: ミニツールバーと同じ色の並び（最近使った色・曲線の配色・色覚バリアフリー・
+    // グレースケール）を出し、付け方もインスペクターと同じ共通処理にする（誤差棒も同じ色になる）。
+    auto applyColor = [apply](const QColor &col) {
+        if (!col.isValid())
+            return;
+        ColorHistory::add(col);
+        apply(ApplicationWindow::tr("Change Curve Color"), [col](Graph *, QwtPlotCurve *c) {
+            CurveStyleOps::applySeriesColor(c, col, true);
         });
+    };
+    QPointer<QMenu> rootMenu(menu);
+    QWidget *panel = new QWidget(colorMenu);
+    panel->setObjectName(QStringLiteral("CurveQuickColorPanel"));
+    QVBoxLayout *vlay = new QVBoxLayout(panel);
+    vlay->setContentsMargins(8, 6, 8, 8);
+    vlay->setSpacing(5);
+    for (const CurveStyleOps::ColorGroup &grp : CurveStyleOps::seriesColorGroups()) {
+        QLabel *lbl = new QLabel(grp.title, panel);
+        lbl->setStyleSheet(QStringLiteral("QLabel { font-size: 8.5pt; font-weight: 600; "
+                                          "color: #475569; background: transparent; }"));
+        vlay->addWidget(lbl);
+        QGridLayout *grid = new QGridLayout();
+        grid->setContentsMargins(0, 0, 0, 0);
+        grid->setSpacing(4);
+        constexpr int cols = 8;
+        for (int i = 0; i < grp.colors.size(); ++i) {
+            const QColor col = grp.colors.at(i);
+            QToolButton *sw = new QToolButton(panel);
+            sw->setObjectName(QStringLiteral("CurveQuickColorSwatch"));
+            sw->setProperty("swatchColor", col);
+            sw->setFixedSize(22, 22);
+            sw->setAutoRaise(false);
+            sw->setToolTip(col.name().toUpper());
+            const bool isCur = curColor.isValid() && col.rgb() == curColor.rgb();
+            sw->setStyleSheet(
+                    QStringLiteral("QToolButton { background-color: %1; border: %2; "
+                                   "border-radius: 4px; padding: 0; }"
+                                   "QToolButton:hover { border: 2px solid #0F6CBD; }")
+                            .arg(col.name(), isCur ? QStringLiteral("2px solid #0F6CBD")
+                                                   : QStringLiteral("1px solid #94A3B8")));
+            QObject::connect(sw, &QToolButton::clicked, colorMenu, [applyColor, col, rootMenu]() {
+                if (rootMenu)
+                    rootMenu->close();
+                applyColor(col);
+            });
+            grid->addWidget(sw, i / cols, i % cols);
+        }
+        vlay->addLayout(grid);
     }
+    auto *panelAction = new QWidgetAction(colorMenu);
+    panelAction->setDefaultWidget(panel);
+    colorMenu->addAction(panelAction);
+    colorMenu->addSeparator();
+    QAction *moreColors = colorMenu->addAction(ApplicationWindow::tr("More Colors..."));
+    moreColors->setObjectName(QStringLiteral("CurveQuickMoreColors"));
+    QObject::connect(moreColors, &QAction::triggered, menu, [applyColor, appGuard, curColor]() {
+        if (!appGuard || ApplicationWindow::isNonInteractiveContext(appGuard))
+            return;
+        applyColor(QColorDialog::getColor(curColor.isValid() ? curColor : QColor(Qt::black),
+                                          appGuard, ApplicationWindow::tr("Select Curve Color")));
+    });
 
     // 線幅は pt で示し、インスペクタと同じく QPen の幅にそのまま入れる（1 pt = 幅 1）。
     QMenu *widthMenu = menu->addMenu(ApplicationWindow::tr("Line &Width"));
@@ -2286,11 +2293,14 @@ void addCurveQuickStyleMenus(QMenu *menu, ApplicationWindow *app, Graph *g, int 
         a->setCheckable(true);
         a->setChecked(curStyle == ps);
         a->setData(int(ps));
-        QObject::connect(a, &QAction::triggered, menu, [apply, ps]() {
-            apply(ApplicationWindow::tr("Change Line Style"), [ps](Graph *, QwtPlotCurve *c) {
+        QObject::connect(a, &QAction::triggered, menu, [apply, ps, curveIdx]() {
+            apply(ApplicationWindow::tr("Change Line Style"), [ps, curveIdx](Graph *gr, QwtPlotCurve *c) {
                 QPen pen = c->pen();
                 pen.setStyle(ps);
                 c->setPen(pen);
+                // 改善候補 4: 線だけの曲線から線を外すと見えなくなるので、記号を出す。
+                if (ps == Qt::NoPen)
+                    CurveStyleOps::ensureCurveVisible(gr, curveIdx, false);
             });
         });
     }
@@ -2304,7 +2314,8 @@ void addCurveQuickStyleMenus(QMenu *menu, ApplicationWindow *app, Graph *g, int 
         { QwtSymbol::Ellipse, QT_TRANSLATE_NOOP("ApplicationWindow", "Ellipse") },
         { QwtSymbol::Rect, QT_TRANSLATE_NOOP("ApplicationWindow", "Square") },
         { QwtSymbol::Diamond, QT_TRANSLATE_NOOP("ApplicationWindow", "Diamond") },
-        { QwtSymbol::Triangle, QT_TRANSLATE_NOOP("ApplicationWindow", "Triangle") },
+        // インスペクター・ミニツールバーと同じ上向き三角（Qwt の Triangle と描画は同じ）。
+        { QwtSymbol::UTriangle, QT_TRANSLATE_NOOP("ApplicationWindow", "Up Triangle") },
         { QwtSymbol::DTriangle, QT_TRANSLATE_NOOP("ApplicationWindow", "Down Triangle") },
         { QwtSymbol::Cross, QT_TRANSLATE_NOOP("ApplicationWindow", "Plus Sign") },
         { QwtSymbol::XCross, QT_TRANSLATE_NOOP("ApplicationWindow", "Diagonal Cross") },
@@ -2314,7 +2325,9 @@ void addCurveQuickStyleMenus(QMenu *menu, ApplicationWindow *app, Graph *g, int 
     };
     QMenu *symMenu = menu->addMenu(ApplicationWindow::tr("&Marker Symbol"));
     symMenu->setObjectName(QStringLiteral("CurveQuickSymbolMenu"));
-    const QwtSymbol::Style curSym = cur ? cur->symbol().style() : QwtSymbol::NoSymbol;
+    QwtSymbol::Style curSym = cur ? cur->symbol().style() : QwtSymbol::NoSymbol;
+    if (curSym == QwtSymbol::Triangle)
+        curSym = QwtSymbol::UTriangle;
     for (const SymbolItem &s : symbolItems) {
         const QwtSymbol::Style st = s.style;
         QAction *a = symMenu->addAction(ApplicationWindow::tr(s.name));
@@ -2361,6 +2374,9 @@ void addCurveQuickStyleMenus(QMenu *menu, ApplicationWindow *app, Graph *g, int 
                     sym.setPen(spen);
                 }
                 c->setSymbol(sym);
+                // 改善候補 4: 散布図から記号を外したときは線を描く（何も描かれない曲線にしない）。
+                if (st == QwtSymbol::NoSymbol)
+                    CurveStyleOps::ensureCurveVisible(gr, curveIdx, true);
             });
         });
     }
@@ -2499,55 +2515,58 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
     }
 
     actionShowCurvePlotDialog->setData(curveKey);
-    curveMenu->addAction(pc->title().text(), this, SLOT(showCurvePlotDialog()));
+    {
+        // The header names the curve the way the legend and the inspector do; the column it
+        // plots follows in parentheses when that is different.
+        const QString internal = pc->title().text();
+        QString label = g->resolvedAutoCurveLabel(curveIdx);
+        label.remove(QRegularExpression(QStringLiteral("<[^>]+>")));
+        label = label.trimmed();
+        QString header = internal;
+        if (!label.isEmpty() && label != internal)
+            header = internal.isEmpty() ? label
+                                        : QStringLiteral("%1  (%2)").arg(label, internal);
+        header.replace(QLatin1Char('&'), QStringLiteral("&&"));
+        QAction *headerAction = curveMenu->addAction(header, this, SLOT(showCurvePlotDialog()));
+        // The header is the curve's own name (data, not UI text): the localization audit skips it.
+        headerAction->setObjectName(QStringLiteral("curveContextHeader"));
+    }
     curveMenu->addSeparator();
     if (pc->type() != Graph::Pie && pc->type() != Graph::Box && pc->type() != Graph::ErrorBars)
         addCurveQuickStyleMenus(curveMenu, this, g, curveIdx);
 
     if (pc->type() != Graph::ErrorBars && pc->type() != Graph::Pie && pc->type() != Graph::Box) {
         QMenu *plotTypeMenu = curveMenu->addMenu(tr("Change &Plot Type"));
+        plotTypeMenu->setObjectName(QStringLiteral("CurvePlotTypeMenu"));
         QAction *actLine = plotTypeMenu->addAction(tr("&Line"));
         QAction *actScatter = plotTypeMenu->addAction(tr("&Scatter"));
         QAction *actLineSym = plotTypeMenu->addAction(tr("Line + &Symbol"));
-        connect(actLine, &QAction::triggered, this, [this, gGuard, curveIdx]() {
-            if (gGuard && curveIdx >= 0 && curveIdx < gGuard->curves()) {
+        actLine->setData(int(Graph::Line));
+        actScatter->setData(int(Graph::Scatter));
+        actLineSym->setData(int(Graph::LineSymbols));
+        // 改善候補 2: インスペクターと同じ変換（色・線幅・記号を保つ）を使う。
+        for (QAction *act : { actLine, actScatter, actLineSym }) {
+            const auto type = static_cast<Graph::CurveType>(act->data().toInt());
+            const bool current = (g->curveType(curveIdx) == type);
+            act->setCheckable(true);
+            act->setChecked(current);
+            connect(act, &QAction::triggered, this, [this, gGuard, curveIdx, type]() {
+                if (!gGuard || curveIdx < 0 || curveIdx >= gGuard->curves()
+                    || gGuard->curveType(curveIdx) == type)
+                    return;
                 MultiLayer *ml = gGuard->multiLayerParent();
                 const QString before = ml ? ml->captureUndoSnapshot() : QString();
                 if (ml)
                     invalidateModelessGraphDialogs(ml);
-                gGuard->setCurveType(curveIdx, Graph::Line);
+                if (CurveStyleOps::convertCurveTypeKeepingStyle(gGuard, curveIdx, type) < 0)
+                    return;
+                gGuard->reconstructLegend();
                 gGuard->updatePlot();
                 if (ml)
                     ml->pushUndoSnapshot(tr("Change Plot Type"), before);
                 emit modified();
-            }
-        });
-        connect(actScatter, &QAction::triggered, this, [this, gGuard, curveIdx]() {
-            if (gGuard && curveIdx >= 0 && curveIdx < gGuard->curves()) {
-                MultiLayer *ml = gGuard->multiLayerParent();
-                const QString before = ml ? ml->captureUndoSnapshot() : QString();
-                if (ml)
-                    invalidateModelessGraphDialogs(ml);
-                gGuard->setCurveType(curveIdx, Graph::Scatter);
-                gGuard->updatePlot();
-                if (ml)
-                    ml->pushUndoSnapshot(tr("Change Plot Type"), before);
-                emit modified();
-            }
-        });
-        connect(actLineSym, &QAction::triggered, this, [this, gGuard, curveIdx]() {
-            if (gGuard && curveIdx >= 0 && curveIdx < gGuard->curves()) {
-                MultiLayer *ml = gGuard->multiLayerParent();
-                const QString before = ml ? ml->captureUndoSnapshot() : QString();
-                if (ml)
-                    invalidateModelessGraphDialogs(ml);
-                gGuard->setCurveType(curveIdx, Graph::LineSymbols);
-                gGuard->updatePlot();
-                if (ml)
-                    ml->pushUndoSnapshot(tr("Change Plot Type"), before);
-                emit modified();
-            }
-        });
+            });
+        }
         const bool onRightY = (qwtCurve->yAxis() == QwtPlot::yRight);
         QAction *actAxis = curveMenu->addAction(
                 onRightY ? tr("Return to &Left Y Axis") : tr("Assign to Right &Y Axis"));
@@ -2574,6 +2593,26 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
                 d_graph_inspector_dock->refreshAll();
         });
         curveMenu->addSeparator();
+    }
+
+    // 改善候補 17: エラーバーのある曲線は、エラーバーの書式（太さ・色・キャップ）の画面へ 1 手で行ける。
+    if (dc && pc->type() != Graph::ErrorBars) {
+        int errorBarKey = -1;
+        for (DataCurve *eb : dc->errorBarsList()) {
+            const int ebi = eb ? g->curveIndex(eb) : -1;
+            if (ebi >= 0) {
+                errorBarKey = g->curveKey(ebi);
+                break;
+            }
+        }
+        if (errorBarKey >= 0) {
+            QAction *ebAct = curveMenu->addAction(tr("Error Bar &Format..."));
+            ebAct->setObjectName(QStringLiteral("CurveContextErrorBarFormat"));
+            ebAct->setData(errorBarKey);
+            connect(ebAct, &QAction::triggered, this,
+                    [this, errorBarKey]() { showPlotDialog(errorBarKey); });
+            curveMenu->addSeparator();
+        }
     }
 
     curveMenu->addAction(actionHideCurve);

@@ -120,6 +120,68 @@ void registerAxesDialogTranslations()
     reg("Zero lines (use Reference Lines)", "ゼロ基準線 (参照線タブを使用)");
 }
 
+// 軸題の配置コンボ(0 = 中央, 1 = 左, 2 = 右。TextDialog と同じ順)と、軸題の
+// 横方向の揃えフラグ(Qt::AlignHCenter / AlignLeft / AlignRight)の相互変換。
+int axisTitleAlignToIndex(int flags)
+{
+    switch (flags & Qt::AlignHorizontal_Mask) {
+    case Qt::AlignLeft:
+        return 1;
+    case Qt::AlignRight:
+        return 2;
+    default:
+        return 0;
+    }
+}
+
+int axisTitleAlignFromIndex(int index)
+{
+    if (index == 1)
+        return Qt::AlignLeft;
+    if (index == 2)
+        return Qt::AlignRight;
+    return Qt::AlignHCenter;
+}
+
+//! Colour an axis title is drawn in: its own colour, or else the axis widget's text colour.
+QColor shownAxisTitleColor(Graph *g, int qwtAxis)
+{
+    if (!g)
+        return QColor(Qt::black);
+    const QColor c = g->axisTitleColor(qwtAxis);
+    if (c.isValid())
+        return c;
+    if (Plot *p = g->plotWidget()) {
+        if (QwtScaleWidget *sw = p->axisWidget(qwtAxis))
+            return sw->palette().color(QPalette::Text);
+    }
+    return QColor(Qt::black);
+}
+
+//! Sets the horizontal alignment of a QwtPlot axis title, keeping its other render flags.
+void setAxisTitleHAlign(Graph *g, int qwtAxis, int hAlign)
+{
+    if (!g)
+        return;
+    const int flags = (g->axisTitleAlignment(qwtAxis) & ~int(Qt::AlignHorizontal_Mask)) | hAlign;
+    switch (qwtAxis) {
+    case QwtPlot::xBottom:
+        g->setXAxisTitleAlignment(flags);
+        break;
+    case QwtPlot::yLeft:
+        g->setYAxisTitleAlignment(flags);
+        break;
+    case QwtPlot::yRight:
+        g->setRightAxisTitleAlignment(flags);
+        break;
+    case QwtPlot::xTop:
+        g->setTopAxisTitleAlignment(flags);
+        break;
+    default:
+        break;
+    }
+}
+
 // 単位表記のコンボ項目(0 = Name (Unit), 1 = Name / Unit (ISIJ), 2 = Name [Unit])と
 // Column::UnitFormat の相互変換。
 int unitFormatToIndex(Column::UnitFormat fmt)
@@ -951,6 +1013,7 @@ void AxesDialog::initAxesPage()
     boxAxisType->addItem(tr("Column Headings"), (int)Graph::AxisType::ColHeader);
 
     axesTitlesList = new QListWidget();
+    axesTitlesList->setObjectName(QStringLiteral("AxesDialogAxisTitlesList"));
     axesTitlesList->addItem(new QListWidgetItem(axisItemIcon, tr("Bottom")));
     axesTitlesList->addItem(new QListWidgetItem(axisItemIcon, tr("Left")));
     axesTitlesList->addItem(new QListWidgetItem(axisItemIcon, tr("Top")));
@@ -1018,6 +1081,32 @@ void AxesDialog::initAxesPage()
 
     labelBoxLayout->addLayout(hl);
 
+    // 軸題の色と配置(以前は軸題の TextDialog にしかなかった。監査 順位 27)。
+    QHBoxLayout *titleStyleRow = new QHBoxLayout();
+    titleStyleRow->setContentsMargins(0, 0, 0, 0);
+    titleStyleRow->setSpacing(4);
+    titleStyleRow->addWidget(new QLabel(tr("Color")));
+    boxTitleColor = new ColorButton();
+    boxTitleColor->setObjectName(QStringLiteral("AxesDialogAxisTitleColor"));
+    boxTitleColor->setToolTip(tr("Axis Title Color"));
+    titleStyleRow->addWidget(boxTitleColor);
+    titleStyleRow->addSpacing(8);
+    titleStyleRow->addWidget(new QLabel(tr("Alignment")));
+    boxTitleAlignment = new QComboBox();
+    boxTitleAlignment->setObjectName(QStringLiteral("AxesDialogAxisTitleAlignment"));
+    // TextDialog と同じ文字列・同じ訳(このダイアログの "Left" / "Right" は軸の名前なので、
+    // 揃えの訳は TextDialog の文脈から引く)。
+    boxTitleAlignment->addItem(QCoreApplication::translate("TextDialog", "Center"));
+    boxTitleAlignment->addItem(QCoreApplication::translate("TextDialog", "Left"));
+    boxTitleAlignment->addItem(QCoreApplication::translate("TextDialog", "Right"));
+    titleStyleRow->addWidget(boxTitleAlignment);
+    titleStyleRow->addStretch();
+    labelBoxLayout->addLayout(titleStyleRow);
+
+    connect(boxTitleColor, &ColorButton::changed, this, [this](const QColor &) { markAxisDirty(); });
+    connect(boxTitleAlignment, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { markAxisDirty(); });
+
     boxAutoAxisTitle = new QCheckBox(tr("Auto Title from Column"));
     boxAutoAxisTitle->setChecked(true);
     labelBoxLayout->addWidget(boxAutoAxisTitle);
@@ -1073,6 +1162,7 @@ void AxesDialog::initAxesPage()
 
     leftBoxLayout->addWidget(new QLabel(tr("Color")), 2, 0);
     boxAxisColor = new ColorButton();
+    boxAxisColor->setObjectName(QStringLiteral("AxesDialogAxisColor"));
     leftBoxLayout->addWidget(boxAxisColor, 2, 1);
 
     leftBoxLayout->addWidget(new QLabel(tr("Major Ticks")), 3, 0);
@@ -1141,6 +1231,7 @@ void AxesDialog::initAxesPage()
 
     rightBoxLayout->addWidget(new QLabel(tr("Color")), 5, 0);
     boxAxisNumColor = new ColorButton();
+    boxAxisNumColor->setObjectName(QStringLiteral("AxesDialogAxisNumbersColor"));
     rightBoxLayout->addWidget(boxAxisNumColor, 5, 1);
 
     boxShowFormula = new QCheckBox(tr("For&mula"));
@@ -1193,8 +1284,11 @@ void AxesDialog::initAxesPage()
 
     connect(boxShowLabels, SIGNAL(clicked(bool)), this, SLOT(updateTickLabelsList(bool)));
 
-    connect(boxAxisColor, SIGNAL(clicked()), this, SLOT(pickAxisColor()));
-    connect(boxAxisNumColor, SIGNAL(clicked()), this, SLOT(pickAxisNumColor()));
+    // ColorButton opens its own chooser and only emits changed(QColor) (never clicked()), so
+    // the axis and tick-label colours are staged from that signal, as the title colour is.
+    connect(boxAxisColor, &ColorButton::changed, this, [this](const QColor &) { markAxisDirty(); });
+    connect(boxAxisNumColor, &ColorButton::changed, this,
+            [this](const QColor &) { markAxisDirty(); });
     connect(boxShowFormula, SIGNAL(clicked()), this, SLOT(showFormulaBox()));
 
     connect(boxMajorTicksType, SIGNAL(activated(int)), this, SLOT(updateMajTicksType(int)));
@@ -1244,6 +1338,7 @@ void AxesDialog::initFramePage()
     QGridLayout *boxFramedLayout = new QGridLayout(boxFramed);
     boxFramedLayout->addWidget(new QLabel(tr("Color")), 0, 0);
     boxFrameColor = new ColorButton(boxFramed);
+    boxFrameColor->setObjectName(QStringLiteral("AxesDialogCanvasFrameColor"));
     boxFramedLayout->addWidget(boxFrameColor, 0, 1);
 
     boxFramedLayout->addWidget(new QLabel(tr("Width")), 1, 0);
@@ -1304,9 +1399,8 @@ void AxesDialog::initFramePage()
 
     generalDialog.addTab(frame, tr("General"));
 
-    connect(boxFrameColor, SIGNAL(clicked()), this, SLOT(pickCanvasFrameColor()));
-    connect(boxFrameColor, &ColorButton::changed, this,
-            [this](const QColor &) { markFrameDirty(); });
+    // ColorButton only emits changed(QColor): a new frame colour alone must count as an edit.
+    connect(boxFrameColor, &ColorButton::changed, this, [this](const QColor &) { markFrameDirty(); });
     connect(boxBackbones, SIGNAL(toggled(bool)), this, SLOT(drawAxesBackbones(bool)));
     connect(boxFramed, SIGNAL(toggled(bool)), this, SLOT(drawFrame(bool)));
     connect(boxFrameWidth, SIGNAL(valueChanged(int)), this, SLOT(updateFrame(int)));
@@ -1627,18 +1721,6 @@ void AxesDialog::drawFrame(bool)
 
 void AxesDialog::updateFrame(int)
 {
-    markFrameDirty();
-}
-
-void AxesDialog::pickCanvasFrameColor()
-{
-    QPointer<AxesDialog> self(this);
-    QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(boxFrameColor->color(), msgParent.data());
-    if (!self || !c.isValid() || c == boxFrameColor->color())
-        return;
-
-    boxFrameColor->setColor(c);
     markFrameDirty();
 }
 
@@ -2976,6 +3058,20 @@ void AxesDialog::updateTitleBox(int axis)
                 : d_graph->axisTitleFont(axisId);
         boxTitleFontSize->setValue(PlotStyleLimits::effectiveFontPointSizeF(tf, 12.0));
     }
+    const bool staged = axis >= 0 && axis < 4 && d_stagedAxes[axis].dirty;
+    if (boxTitleColor) {
+        QSignalBlocker b5(boxTitleColor);
+        boxTitleColor->setColor((staged && d_stagedAxes[axis].titleColor.isValid())
+                                        ? d_stagedAxes[axis].titleColor
+                                        : shownAxisTitleColor(d_graph.data(), axisId));
+    }
+    if (boxTitleAlignment) {
+        QSignalBlocker b6(boxTitleAlignment);
+        const int align = (staged && d_stagedAxes[axis].titleAlign >= 0)
+                ? d_stagedAxes[axis].titleAlign
+                : d_graph->axisTitleAlignment(axisId);
+        boxTitleAlignment->setCurrentIndex(axisTitleAlignToIndex(align));
+    }
 }
 
 void AxesDialog::onTitleTextEdited()
@@ -3037,6 +3133,14 @@ void AxesDialog::onAxisUnitFormatChanged(int index)
                 QSignalBlocker b(boxTitle);
                 boxTitle->setText(previewTitle);
             }
+        } else {
+            // A typed title is rewritten too, as the inspector does (audit item 24).
+            const QString typed = boxTitle->toPlainText();
+            const QString rewritten = Graph::rewriteTitleUnitFormat(typed, fmt);
+            if (rewritten != typed) {
+                QSignalBlocker b(boxTitle);
+                boxTitle->setPlainText(rewritten);
+            }
         }
         captureAxisRowFromUi(curRow);
         d_stagedAxes[curRow].unitDisplayMode = index;
@@ -3055,32 +3159,17 @@ void AxesDialog::onAxisUnitFormatChanged(int index)
             const QString previewTitle = previewAutoAxisTitle(axisId, fmt);
             if (!previewTitle.isEmpty())
                 d_stagedAxes[r].title = previewTitle;
+        } else {
+            const QString typed = d_stagedAxes[r].dirty ? d_stagedAxes[r].title
+                                                        : d_graph->axisTitle(axisId);
+            const QString rewritten = Graph::rewriteTitleUnitFormat(typed, fmt);
+            if (rewritten != typed) {
+                ensureAxisRowStaged(r);
+                d_stagedAxes[r].unitDisplayMode = index;
+                d_stagedAxes[r].title = rewritten;
+            }
         }
     }
-}
-
-void AxesDialog::pickAxisColor()
-{
-    QPointer<AxesDialog> self(this);
-    QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(boxAxisColor->color(), msgParent.data());
-    if (!self || !c.isValid() || c == boxAxisColor->color())
-        return;
-
-    boxAxisColor->setColor(c);
-    markAxisDirty();
-}
-
-void AxesDialog::pickAxisNumColor()
-{
-    QPointer<AxesDialog> self(this);
-    QPointer<QWidget> msgParent(parentWidget());
-    QColor c = QColorDialog::getColor(boxAxisNumColor->color(), msgParent.data());
-    if (!self || !c.isValid() || c == boxAxisNumColor->color())
-        return;
-
-    boxAxisNumColor->setColor(c);
-    markAxisDirty();
 }
 
 void AxesDialog::setAxisType(int)
@@ -3358,6 +3447,9 @@ void AxesDialog::ensureAxisRowStaged(int row)
     st.showBackbone = d_graph->isAxisBackboneVisible(axis);
     st.title = d_graph->axisTitle(axis);
     st.autoTitle = d_graph->isAxisTitleAuto(axis);
+    st.titleColor = shownAxisTitleColor(d_graph.data(), axis);
+    st.titleAlign =
+            axisTitleAlignFromIndex(axisTitleAlignToIndex(d_graph->axisTitleAlignment(axis)));
     st.unitDisplayMode = d_unitFormatDirty ? d_stagedUnitFormatIdx
                                            : unitFormatToIndex(d_graph->axisUnitFormat());
     st.axisType = axesType.value(axis, Graph::AxisType::Numeric);
@@ -4340,6 +4432,10 @@ void AxesDialog::captureAxisRowFromUi(int row)
     st.showBackbone = boxAxisBackbone->isChecked();
     st.title = boxTitle->toPlainText();
     st.autoTitle = boxAutoAxisTitle->isChecked();
+    if (boxTitleColor)
+        st.titleColor = boxTitleColor->color();
+    if (boxTitleAlignment)
+        st.titleAlign = axisTitleAlignFromIndex(boxTitleAlignment->currentIndex());
     st.unitDisplayMode = boxAxisUnitFormat ? boxAxisUnitFormat->currentIndex() : 0;
     st.axisType = currentSelectedAxisType();
     st.axisColor = boxAxisColor->color();
@@ -4656,11 +4752,23 @@ bool AxesDialog::commitAxisRow(int row)
     else if (axis == QwtPlot::xTop)
         xTopLabelsRotation = st.angle;
 
+    // The title colour is compared with what the graph drew before showAxis() below: that may
+    // change the tick-label colour, which an unset title colour follows.
+    const QColor titleColorShownBefore = shownAxisTitleColor(d_graph.data(), axis);
     QString formula = st.showFormula ? st.formula : QString();
     showAxis(axis, format, formatInfo.value(axis), st.showAxis, st.majTicksType, st.minTicksType,
              st.showLabels, st.axisColor, st.formatIndex, st.precision, st.angle, st.baseline,
              formula, st.axisNumColor);
     d_graph->setAxisBackboneVisible(axis, st.showBackbone);
+
+    // Title colour and alignment: only written when they differ from what the graph draws, so an
+    // untouched title keeps an unset colour (drawn in the axis text colour) and its other flags.
+    if (st.titleColor.isValid() && st.titleColor != titleColorShownBefore)
+        d_graph->setAxisTitleColor(axis, st.titleColor);
+    if (st.titleAlign >= 0
+        && axisTitleAlignToIndex(d_graph->axisTitleAlignment(axis))
+                != axisTitleAlignToIndex(st.titleAlign))
+        setAxisTitleHAlign(d_graph.data(), axis, st.titleAlign);
 
     // The fonts are applied by commitAxisRowFonts() once every row is committed, with the plot
     // frame held where it is.
@@ -4807,6 +4915,8 @@ void AxesDialog::applyTickAndAxisStyleToAllAxes()
         dst.axisFontDirty = true;
         dst.titleFont = srcTitleFont;
         dst.titleFontDirty = true;
+        dst.titleColor = src.titleColor;
+        dst.titleAlign = src.titleAlign;
         dst.dirty = true;
     }
 

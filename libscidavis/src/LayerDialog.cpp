@@ -30,6 +30,7 @@
 #include "ApplicationWindow.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
+#include "PxMmSpinBox.h"
 
 #include <QLayout>
 #include <QSpinBox>
@@ -51,77 +52,6 @@
 #include <cmath>
 
 namespace {
-
-//! E7: integer pixel spin box that can show/enter its value in millimetres. The stored value
-//! (value()/setValue()) stays in screen pixels (1 px = 1/96 in at 100 % zoom), so all callers
-//! keep working; only the display changes.
-class PxMmSpinBox : public QSpinBox
-{
-public:
-    explicit PxMmSpinBox(QWidget *parent = nullptr) : QSpinBox(parent) { }
-    void setMmMode(bool on)
-    {
-        if (d_mm == on)
-            return;
-        d_mm = on;
-        setSuffix(on ? QStringLiteral(" mm") : d_px_suffix);
-        setSingleStep(on ? 4 : d_px_step); // 4 px ~ 1.06 mm
-        lineEdit()->setText(textFromValue(value()));
-    }
-    bool mmMode() const { return d_mm; }
-    void setPixelSuffixAndStep(const QString &suffix, int step)
-    {
-        d_px_suffix = suffix;
-        d_px_step = step;
-        if (!d_mm) {
-            setSuffix(suffix);
-            setSingleStep(step);
-        }
-    }
-    static double pxToMm(int px) { return double(px) * 25.4 / 96.0; }
-    static int mmToPx(double mm) { return int(std::lround(mm * 96.0 / 25.4)); }
-
-protected:
-    QString textFromValue(int v) const override
-    {
-        if (!d_mm)
-            return QSpinBox::textFromValue(v);
-        return QLocale().toString(pxToMm(v), 'f', 1);
-    }
-    int valueFromText(const QString &text) const override
-    {
-        if (!d_mm)
-            return QSpinBox::valueFromText(text);
-        QString t = text;
-        t.remove(suffix());
-        bool ok = false;
-        double mm = QLocale().toDouble(t.trimmed(), &ok);
-        if (!ok)
-            mm = t.trimmed().toDouble(&ok);
-        return ok ? mmToPx(mm) : value();
-    }
-    QValidator::State validate(QString &input, int &pos) const override
-    {
-        if (!d_mm)
-            return QSpinBox::validate(input, pos);
-        Q_UNUSED(pos);
-        QString t = input;
-        t.remove(suffix());
-        t = t.trimmed();
-        if (t.isEmpty())
-            return QValidator::Intermediate;
-        bool ok = false;
-        QLocale().toDouble(t, &ok);
-        if (!ok)
-            t.toDouble(&ok);
-        return ok ? QValidator::Acceptable : QValidator::Intermediate;
-    }
-
-private:
-    bool d_mm = false;
-    QString d_px_suffix;
-    int d_px_step = 5;
-};
 
 void registerLayerDialogTranslations()
 {
@@ -315,7 +245,8 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
                 const bool mm = spacingUnitBox->currentData().toInt() == 1;
                 for (QSpinBox *sb : { boxColsGap, boxRowsGap, boxLeftSpace, boxRightSpace,
                                       boxTopSpace, boxBottomSpace, boxCanvasWidth,
-                                      boxCanvasHeight }) {
+                                      boxCanvasHeight, layerGeoXBox, layerGeoYBox,
+                                      layerGeoWBox, layerGeoHBox }) {
                     if (auto *pm = dynamic_cast<PxMmSpinBox *>(sb))
                         pm->setMmMode(mm);
                 }
@@ -461,25 +392,29 @@ LayerDialog::LayerDialog(QWidget *parent, Qt::WindowFlags fl)
 
     QHBoxLayout *geoRow = new QHBoxLayout();
     geoRow->addWidget(new QLabel(QStringLiteral("X:")));
-    layerGeoXBox = new QSpinBox();
+    layerGeoXBox = new PxMmSpinBox();
+    layerGeoXBox->setObjectName(QStringLiteral("LayerDialogLayerGeoX"));
     layerGeoXBox->setRange(-5000, 10000);
-    layerGeoXBox->setSuffix(QStringLiteral(" px"));
+    static_cast<PxMmSpinBox *>(layerGeoXBox)->setPixelSuffixAndStep(QStringLiteral(" px"), 1);
     geoRow->addWidget(layerGeoXBox);
     geoRow->addWidget(new QLabel(QStringLiteral("Y:")));
-    layerGeoYBox = new QSpinBox();
+    layerGeoYBox = new PxMmSpinBox();
+    layerGeoYBox->setObjectName(QStringLiteral("LayerDialogLayerGeoY"));
     layerGeoYBox->setRange(-5000, 10000);
-    layerGeoYBox->setSuffix(QStringLiteral(" px"));
+    static_cast<PxMmSpinBox *>(layerGeoYBox)->setPixelSuffixAndStep(QStringLiteral(" px"), 1);
     geoRow->addWidget(layerGeoYBox);
     // W/H here are the whole layer (frame + axis labels), not the plot frame.
     geoRow->addWidget(new QLabel(tr("Layer W:")));
-    layerGeoWBox = new QSpinBox();
+    layerGeoWBox = new PxMmSpinBox();
+    layerGeoWBox->setObjectName(QStringLiteral("LayerDialogLayerGeoW"));
     layerGeoWBox->setRange(40, 10000);
-    layerGeoWBox->setSuffix(QStringLiteral(" px"));
+    static_cast<PxMmSpinBox *>(layerGeoWBox)->setPixelSuffixAndStep(QStringLiteral(" px"), 1);
     geoRow->addWidget(layerGeoWBox);
     geoRow->addWidget(new QLabel(tr("Layer H:")));
-    layerGeoHBox = new QSpinBox();
+    layerGeoHBox = new PxMmSpinBox();
+    layerGeoHBox->setObjectName(QStringLiteral("LayerDialogLayerGeoH"));
     layerGeoHBox->setRange(40, 10000);
-    layerGeoHBox->setSuffix(QStringLiteral(" px"));
+    static_cast<PxMmSpinBox *>(layerGeoHBox)->setPixelSuffixAndStep(QStringLiteral(" px"), 1);
     geoRow->addWidget(layerGeoHBox);
     glLink->addLayout(geoRow, 3, 0, 1, 4);
 
@@ -708,6 +643,12 @@ void LayerDialog::onTargetLayerChanged(int index)
 void LayerDialog::loadLayerGeometryFields(const QRect &geo)
 {
     loadingGeo = true;
+    // The layer geometry is measured on the zoomed page; in mm it is shown at 100 %.
+    const double z = multi_layer ? qMax(0.25, multi_layer->pageZoom()) : 1.0;
+    for (QSpinBox *sb : { layerGeoXBox, layerGeoYBox, layerGeoWBox, layerGeoHBox }) {
+        if (auto *pm = dynamic_cast<PxMmSpinBox *>(sb))
+            pm->setZoom(z);
+    }
     layerGeoXBox->setValue(geo.x());
     layerGeoYBox->setValue(geo.y());
     layerGeoWBox->setValue(geo.width());

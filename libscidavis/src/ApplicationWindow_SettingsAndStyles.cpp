@@ -3539,6 +3539,8 @@ void ApplicationWindow::applyLastGraphWindowGeometry(MultiLayer *g)
             target.moveLeft(qBound(0, target.x(), qMax(0, vp.width() - target.width())));
             target.moveTop(qBound(0, target.y(), qMax(0, vp.height() - target.height())));
 
+            // Beside the worksheet it was plotted from, unless the user left a graph window
+            // somewhere last time (that place is theirs, even over a worksheet).
             if (!hasValidSavedGeo && canPlaceBesideTable) {
                 const QRect srcGeo = srcTbl->geometry();
                 const int rightX = srcGeo.right() + 8;
@@ -3546,6 +3548,12 @@ void ApplicationWindow::applyLastGraphWindowGeometry(MultiLayer *g)
                 const int alignedTop =
                         qBound(0, srcGeo.top(), qMax(0, vp.height() - target.height()));
                 if (remRight >= target.width()) {
+                    target.moveTo(rightX, alignedTop);
+                } else if (remRight >= 420) {
+                    // Narrower than its default but still a usable graph window: it goes beside
+                    // the table at the width left (the page zoom follows), rather than over the
+                    // table's right-hand columns.
+                    target.setWidth(remRight);
                     target.moveTo(rightX, alignedTop);
                 } else if (remRight >= 360
                            || (vp.width() - target.width() >= 180 && srcGeo.left() < 120)) {
