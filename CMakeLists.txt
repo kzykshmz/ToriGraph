@@ -71,10 +71,12 @@ option( TORIGRAPH_GENERATE_PDB "Generate detached .pdb symbols in Release builds
 
 if( TORIGRAPH_USE_CCACHE AND NOT CMAKE_CXX_COMPILER_LAUNCHER )
   find_program( TORIGRAPH_CCACHE_PROGRAM
-    NAMES sccache ccache
+    NAMES ccache sccache
     HINTS
+      "${CMAKE_SOURCE_DIR}/.tools/bin"
       "${CMAKE_SOURCE_DIR}/.tools/dev-env/Library/bin"
       "${CMAKE_SOURCE_DIR}/.tools/dev-env/bin"
+      "$ENV{LOCALAPPDATA}/Microsoft/WinGet/Links"
       "${CMAKE_SOURCE_DIR}/.tools/bin"
       "${CMAKE_SOURCE_DIR}/.deps/Library/bin"
       "${CMAKE_SOURCE_DIR}/.deps/bin"

@@ -1266,6 +1266,11 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Run LayoutLint text-clipping/overlap/outside-page checks on a graph page and optionally auto-adjust margins.",
       "graph:str=''; auto_adjust:bool=false",
       "app.gui_layout_lint(auto_adjust=True)" },
+    { "gui.ui_lint", "gui",
+      "Session.gui_ui_lint(window=None, *, check_mnemonics=True)",
+      "Audit visible Qt widgets for toolbar overflow, clipped combo/button text, and duplicate menu mnemonics.",
+      "window:str=''; check_mnemonics:bool=true",
+      "app.gui_ui_lint()" },
 
     // 1b. Workbooks (several worksheets as sheet tabs of one window)
     { "workbook.create", "workbook", "Session.new_workbook(name=None, sheets=1, *, tables=None)",

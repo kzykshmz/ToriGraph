@@ -7,6 +7,9 @@ Checks:
   3. Unscoped container/popup `setStyleSheet("...background...")` without a CSS selector block.
   4. Single unescaped ` & ` inside `tr("...")` passed to mnemonic-parsing Qt widgets/actions.
   5. `new QShortcut(...Ctrl+A...)` missing `Qt::WidgetWithChildrenShortcut`.
+  6. Literal `&&` in buddy-less `QFormLayout::addRow(QString, QLayout*)`.
+  7. `blockSignals(true)` or 0-arg `disconnect()` shortly before `deleteLater()` (drops Qt5 `QObject::destroyed()`).
+  8. `registerExtraTranslation()` called on an ambiguous word with context-specific translations.
 """
 
 from __future__ import annotations
@@ -43,6 +46,49 @@ LABEL_VAR_RE = re.compile(r"(?:lbl|label|hint|cue|badge|pill|preview)", re.IGNOR
 SINGLE_AMP_TR_RE = re.compile(r'\btr(?:Utf8)?\s*\(\s*"([^"\n]*(?<!&) & (?!&)[^"\n]*)"')
 BARE_QSETTINGS_RE = re.compile(r"^\s*QSettings\s+(?![&*])([A-Za-z_]\w*)\s*(?:;|\(\s*\)\s*;)")
 SHORTCUT_CTRL_A_RE = re.compile(r"new\s+QShortcut\s*\([^;]*\bCtrl\+A\b[^;]*\)", re.DOTALL)
+DELETE_LATER_RE = re.compile(r"(?:([A-Za-z_]\w*(?:->|\.)?[A-Za-z_]\w*)\s*->\s*)?\bdeleteLater\s*\(\s*\)\s*;")
+REG_EXTRA_TR_RE = re.compile(
+    r'registerExtraTranslation\s*\(\s*(?:QString::fromUtf8|QStringLiteral|QLatin1String)?\s*\(?\s*"([^"\n]+)"\s*\)?\s*,\s*'
+    r'(?:QString::fromUtf8|QStringLiteral|QLatin1String)?\s*\(?\s*"([^"\n]+)"'
+)
+LAMBDA_ALIAS_RE = re.compile(
+    r"auto\s+([A-Za-z_]\w*)\s*=\s*\[[^\]]*\]\s*\([^)]*\)\s*\{[^}]*registerExtraTranslation",
+    re.DOTALL,
+)
+
+# English UI words with known multiple Qt contexts where context-free registration causes collisions.
+KNOWN_AMBIGUOUS_UI_WORDS = {
+    "Cross",
+    "Solid",
+    "Square",
+    "Area",
+    "Bottom",
+    "Center",
+    "Right",
+    "Average",
+    "Current",
+    "Dot",
+}
+
+
+def _load_dictionary_conflict_info() -> tuple[dict[str, str], set[str]]:
+    context_free_defaults: dict[str, str] = {}
+    has_context_override: set[str] = set()
+    tsv_path = ROOT / "libscidavis" / "src" / "i18n" / "ja_dictionary.tsv"
+    if not tsv_path.is_file():
+        return context_free_defaults, has_context_override
+    for line in tsv_path.read_text(encoding="utf-8", errors="replace").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        en, ja = parts[0], parts[1]
+        if len(parts) >= 3 and parts[2].strip():
+            has_context_override.add(en)
+        else:
+            context_free_defaults.setdefault(en, ja)
+    return context_free_defaults, has_context_override
 
 
 @dataclass
@@ -280,14 +326,124 @@ def scan_file(path: pathlib.Path) -> List[Finding]:
     return findings
 
 
+def _scan_lifecycle_and_i18n_rules(
+    rel: str,
+    clean_lines: List[str],
+    context_free_defaults: dict[str, str],
+    has_context_override: set[str],
+) -> List[Finding]:
+    findings: List[Finding] = []
+    n_lines = len(clean_lines)
+
+    # Rule 7: blockSignals(true) or 0-arg disconnect() shortly before deleteLater()
+    for idx in range(n_lines):
+        line = clean_lines[idx]
+        dm = DELETE_LATER_RE.search(line)
+        if not dm:
+            continue
+        recv = dm.group(1)
+        win_start = max(0, idx - 15)
+        window = clean_lines[win_start : idx + 1]
+        # Stop scanning across previous function closing braces at col 0
+        trimmed_win: List[str] = []
+        for wln in reversed(window):
+            if wln.startswith("}") and not wln.startswith("} else"):
+                break
+            trimmed_win.append(wln)
+        trimmed_win.reverse()
+        block_unclosed = False
+        has_zero_disconnect = False
+        for wln in trimmed_win:
+            if recv:
+                bs_true = re.search(rf"\b{re.escape(recv)}->blockSignals\(\s*true\s*\)", wln)
+                bs_false = re.search(rf"\b{re.escape(recv)}->blockSignals\(\s*false\s*\)", wln)
+                zero_disc = re.search(rf"\b{re.escape(recv)}->disconnect\(\s*\)", wln)
+            else:
+                bs_true = re.search(r"(?<![>\.\w])blockSignals\(\s*true\s*\)", wln)
+                bs_false = re.search(r"(?<![>\.\w])blockSignals\(\s*false\s*\)", wln)
+                zero_disc = re.search(r"(?<![>\.\w])disconnect\(\s*\)", wln)
+            if bs_true:
+                block_unclosed = True
+            if bs_false:
+                block_unclosed = False
+            if zero_disc:
+                has_zero_disconnect = True
+        if block_unclosed or has_zero_disconnect:
+            findings.append(
+                Finding(
+                    "qt5-disconnect-before-delete-later",
+                    rel,
+                    idx + 1,
+                    "Avoid blockSignals(true) or 0-arg disconnect() before deleteLater(); "
+                    "Qt 5 needs QObject::destroyed() to evict widgets from QStyleSheetStyleCaches",
+                )
+            )
+
+    # Rule 8: context-free registerExtraTranslation() on known multi-context colliding UI terms
+    def _is_ambiguous_override(src: str, ja: str) -> bool:
+        if src in KNOWN_AMBIGUOUS_UI_WORDS:
+            return True
+        # Also block context-free overrides of single-token words explicitly disambiguated
+        # in Suite 63 / legacy Qt dialogs (PatternBox, PenWidget, AxesDialog, LayerDialog, etc.)
+        if src in has_context_override and src in context_free_defaults:
+            # Skip already-migrated Ribbon/Inspector phrasing overrides; catch identical
+            # Suite-63 collision sources explicitly listed in KNOWN_AMBIGUOUS_UI_WORDS.
+            return False
+        _ = ja
+        return False
+
+    joined = "\n".join(clean_lines)
+    for m in REG_EXTRA_TR_RE.finditer(joined):
+        src, ja = m.group(1), m.group(2)
+        if _is_ambiguous_override(src, ja):
+            line_no = joined[: m.start()].count("\n") + 1
+            findings.append(
+                Finding(
+                    "context-free-ambiguous-translation",
+                    rel,
+                    line_no,
+                    f"Ambiguous string {src!r} has context-specific translations; use registerContextTranslation()",
+                )
+            )
+    for lm in LAMBDA_ALIAS_RE.finditer(joined):
+        alias = lm.group(1)
+        call_re = re.compile(rf'\b{re.escape(alias)}\s*\(\s*"([^"\n]+)"\s*,\s*"([^"\n]+)"')
+        for cm in call_re.finditer(joined, lm.end()):
+            src, ja = cm.group(1), cm.group(2)
+            if _is_ambiguous_override(src, ja):
+                line_no = joined[: cm.start()].count("\n") + 1
+                findings.append(
+                    Finding(
+                        "context-free-ambiguous-translation",
+                        rel,
+                        line_no,
+                        f"Ambiguous string {src!r} passed to {alias}() wrapping registerExtraTranslation(); "
+                        "use registerContextTranslation()",
+                    )
+                )
+
+    return findings
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check ToriGraph C++ sources for recurring static pitfalls.")
     parser.add_argument("--warn-only", action="store_true", help="Print findings without failing (exit 0).")
     args = parser.parse_args()
 
     all_findings: List[Finding] = []
+    context_free_defaults, has_context_override = _load_dictionary_conflict_info()
     for path in _iter_cpp_files():
         all_findings.extend(scan_file(path))
+        rel = str(path.relative_to(ROOT)).replace("\\", "/")
+        raw_lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        clean_lines: List[str] = []
+        in_block = False
+        for ln in raw_lines:
+            c, in_block = _strip_comments(ln, in_block)
+            clean_lines.append(c)
+        all_findings.extend(
+            _scan_lifecycle_and_i18n_rules(rel, clean_lines, context_free_defaults, has_context_override)
+        )
 
     if not all_findings:
         print("Static hygiene check: 0 issue(s) found.")

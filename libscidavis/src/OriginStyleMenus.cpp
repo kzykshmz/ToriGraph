@@ -62,7 +62,7 @@ void OriginStyleUiManager::buildOriginMenus()
     makeMenu(d_menu_statistics, QStringLiteral("OriginMenu_Statistics"), tr("S&tatistics"));
     makeMenu(d_menu_gadgets, QStringLiteral("OriginMenu_Gadgets"), tr("Ga&dgets"));
     makeMenu(d_menu_tools, QStringLiteral("OriginMenu_Tools"), tr("Too&ls"));
-    makeMenu(d_menu_preferences, QStringLiteral("OriginMenu_Preferences"), tr("&Preferences"));
+    makeMenu(d_menu_preferences, QStringLiteral("OriginMenu_Preferences"), tr("P&references"));
     makeMenu(d_menu_window, QStringLiteral("OriginMenu_Window"), tr("&Window"));
     makeMenu(d_menu_help, QStringLiteral("OriginMenu_Help"), tr("&Help"));
 
@@ -1159,7 +1159,7 @@ void OriginStyleUiManager::retranslateOriginMenus()
     if (d_menu_tools)
         d_menu_tools->setTitle(tr("Too&ls"));
     if (d_menu_preferences)
-        d_menu_preferences->setTitle(tr("&Preferences"));
+        d_menu_preferences->setTitle(tr("P&references"));
     if (d_menu_window)
         d_menu_window->setTitle(tr("&Window"));
     if (d_menu_help)

@@ -42,10 +42,12 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 lint
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 gate
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 gate-parallel
 
-# 8. C++ 静的解析 / フォーマット（変更ファイル対象）
+# 8. C++ 静的解析 / フォーマット / キャッシュ / 安全検索
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 format
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 cppcheck -Files libscidavis/src/Foo.cpp
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 tidy -Files libscidavis/src/Foo.cpp
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 cache-stats
+python scripts/search_code.py "パターン" libscidavis python
 ```
 
 ## 3. 厳守すべき安全条件・並列作業ルール
@@ -61,8 +63,9 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 tidy -Files libscidavis
 4. **テスト追加場所**:
    - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と 75 の翻訳単位（`ole_test.cpp`、グループ化ファイル `ole_test_suites_36_46.cpp` 〜 `ole_test_suites_73_78.cpp`、および個別ファイル `ole_test_suites_79.cpp` 〜 `ole_test_suites_148.cpp`）に分割されており、Suites `1..35`（インライン）＋ Suites `36..139`・`141..148`（`54` と `140` は欠番、111 モジュラースイート、計 146 スイート）で構成されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイル（例: `ole_test_suites_149.cpp`。番号は `scidavis_ole_test.exe --list-suites` で空きを確かめる）に追加して `ole_test_common.h`、`kModularSuites[]`、および `scidavis/CMakeLists.txt`（`OLE_TEST_SRCS` と CTest の `_ole_suite_ids` の一覧）に登録する。
 5. **実ウィンドウ GUI QA・クラッシュ解析ワークフロー（`torigraph-gui-qa` / `torigraph-crash-triage`）**:
-   - 実アプリ画面の目視・レイアウト検証には `torigraph-dev` MCP（`torigraph_launch` → `torigraph_gui_tree` / `torigraph_gui_click` / `torigraph_gui_key` / `torigraph_gui_screenshot` / `torigraph_gui_layout_lint` → `torigraph_close`）と `torigraph-gui-qa` スキルを第一選択とし、OS レベル操作やネイティブダイアログには `pid` / `hwnd` 指定必須で `windows-uia` MCP を補完利用する。
-   - クラッシュ時は `torigraph_crash_triage` または `torigraph-crash-triage` スキルで `.dmp` と対応ビルドの分離 `.pdb` を突き合わせて原因を特定する。
+   - 実アプリ画面の目視・レイアウト・UI クリップ検証には `torigraph-dev` MCP（`torigraph_launch` → `torigraph_gui_tree` / `torigraph_gui_click` / `torigraph_gui_key` / `torigraph_gui_screenshot` / `torigraph_gui_layout_lint` / `torigraph_gui_ui_lint` / `torigraph_gui_visual_diff` → `torigraph_close`）と `torigraph-gui-qa` スキルを第一選択とし、OS レベル操作やネイティブダイアログには `pid` / `hwnd` 指定必須で `windows-uia` MCP を補完利用する。
+   - クラッシュ時は `torigraph_crash_triage`（`.tools/bin/cdb.cmd` 経由の `cdb.exe`）または `torigraph-crash-triage` スキルで `.dmp` と対応ビルドの分離 `.pdb` を突き合わせて原因を特定する。
+   - 静的衛生検査 (`scripts/check_static_hygiene.py`) は `deleteLater()` 前の `blockSignals(true)` / 引数なし `disconnect()` 禁止（Qt5 `QStyleSheetStyleCaches` 保護）および汎用単語へのコンテキストなし `registerExtraTranslation()` 禁止も検査する。
    - 新規または修正した主要ウィジェット（ボタン・タブ・入力欄・ダイアログ）には一意な `setObjectName(...)` と分かりやすい `setAccessibleName(...)` を付与する。
 6. **Git 運用と通知**:
    - 作業前後で `git status` と `origin/main` との競合有無を確認する。

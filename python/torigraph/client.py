@@ -6818,6 +6818,21 @@ class Session:
             **kwargs,
         )
 
+    def gui_ui_lint(
+        self,
+        window: Optional[str] = None,
+        *,
+        check_mnemonics: bool = True,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Audit visible Qt widgets for toolbar overflow, clipped text, and duplicate menu mnemonics."""
+        return self.call(
+            "gui.ui_lint",
+            window=window,
+            check_mnemonics=check_mnemonics,
+            **kwargs,
+        )
+
 
 def _discover_torigraph_executable(
     exe_path: Optional[Union[str, os.PathLike[str]]] = None

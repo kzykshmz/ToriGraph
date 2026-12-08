@@ -400,6 +400,57 @@ int runSuite139GuiIntrospectionRpc(ApplicationWindow * /*mw*/)
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 139h: gui.ui_lint (widget clipping, toolbar overflow & menu mnemonics)
+    // -------------------------------------------------------------------------
+    {
+        const QJsonObject uiLintResp = rpc(QStringLiteral("gui.ui_lint"), QJsonObject {});
+        CHECK139(!uiLintResp.contains(QStringLiteral("error")),
+                 "h: gui.ui_lint failed on main window: "
+                         << uiLintResp.value(QStringLiteral("error"))
+                                    .toObject()
+                                    .value("message")
+                                    .toString()
+                                    .toStdString());
+        const QJsonObject res = uiLintResp.value(QStringLiteral("result")).toObject();
+        CHECK139(res.value(QStringLiteral("ok")).toBool(false)
+                         && res.value(QStringLiteral("scanned_widgets")).toInt() > 10
+                         && res.value(QStringLiteral("problems")).isArray(),
+                 "h: unexpected gui.ui_lint main-window response shape");
+
+        QDialog clipDlg(w);
+        clipDlg.setObjectName(QStringLiteral("UiLintTestDlg139"));
+        QVBoxLayout *dlgLay = new QVBoxLayout(&clipDlg);
+        QComboBox *narrowCb = new QComboBox(&clipDlg);
+        narrowCb->setObjectName(QStringLiteral("UiLintNarrowCombo139"));
+        narrowCb->addItem(QStringLiteral("VeryLongComboBoxLabelThatWillClip"));
+        narrowCb->setFixedWidth(36);
+        dlgLay->addWidget(narrowCb);
+        clipDlg.resize(160, 80);
+        clipDlg.show();
+        QApplication::processEvents();
+
+        const QJsonObject dlgResp = rpc(
+                QStringLiteral("gui.ui_lint"),
+                QJsonObject { { QStringLiteral("window"), QStringLiteral("UiLintTestDlg139") } });
+        const QJsonObject dlgRes = dlgResp.value(QStringLiteral("result")).toObject();
+        bool foundClip = false;
+        for (const QJsonValue &pv : dlgRes.value(QStringLiteral("problems")).toArray()) {
+            const QJsonObject p = pv.toObject();
+            if (p.value(QStringLiteral("kind")).toString()
+                        == QLatin1String("combobox_text_clipped")
+                && p.value(QStringLiteral("object_name")).toString()
+                           == QLatin1String("UiLintNarrowCombo139")) {
+                foundClip = true;
+                break;
+            }
+        }
+        CHECK139(!dlgRes.value(QStringLiteral("clean")).toBool(true) && foundClip,
+                 "h: gui.ui_lint did not detect deliberately clipped QComboBox");
+        clipDlg.close();
+        QApplication::processEvents();
+    }
+
     if (g139Failures == 0)
         std::cout << "[PASS] Suite 139: GUI introspection & live control RPCs\n";
     else

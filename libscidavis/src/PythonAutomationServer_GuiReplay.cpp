@@ -12,6 +12,7 @@
 
 #include <QAbstractButton>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
@@ -23,8 +24,14 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPixmap>
+#include <QPushButton>
+#include <QRadioButton>
+#include <QStyle>
+#include <QStyleOptionButton>
+#include <QStyleOptionComboBox>
 #include <QTabBar>
 #include <QTabWidget>
+#include <QToolBar>
 #include <QToolButton>
 #include <QWidget>
 
@@ -1075,6 +1082,175 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
         outResult[QStringLiteral("log_lines")] = toJsonArray(rep.logLines());
         outResult[QStringLiteral("adjusted")] = adjusted;
         outResult[QStringLiteral("adjust_message")] = adjustMsg;
+        return true;
+    }
+
+    if (method == QLatin1String("gui.ui_lint")) {
+        const QString winParam = params.value(QStringLiteral("window")).toString();
+        const bool checkMnemonics = optionalJsonBool(params, QStringLiteral("check_mnemonics"), true);
+        QString err;
+        const QList<QWidget *> roots = resolveTreeRoots(d_app, winParam, QJsonObject(), &err);
+        if (roots.isEmpty())
+            throwInvalidParams(err.isEmpty() ? QStringLiteral("Target window not found.") : err);
+
+        QJsonArray problems;
+        QSet<const QWidget *> seen;
+        int scannedWidgets = 0;
+
+        auto addProblem = [&](const QString &kind, const QWidget *w, const QString &text,
+                              int textPx, int availPx, const QString &message) {
+            QJsonObject pj;
+            pj[QStringLiteral("kind")] = kind;
+            pj[QStringLiteral("class")] = widgetClassName(w);
+            pj[QStringLiteral("object_name")] = w ? w->objectName() : QString();
+            pj[QStringLiteral("text")] = text;
+            if (textPx >= 0)
+                pj[QStringLiteral("text_px")] = textPx;
+            if (availPx >= 0)
+                pj[QStringLiteral("avail_px")] = availPx;
+            if (w)
+                pj[QStringLiteral("rect")] = rectToJson(w->rect());
+            pj[QStringLiteral("message")] = message;
+            problems.append(pj);
+        };
+
+        auto scanWidget = [&](const auto &self, QWidget *w) -> void {
+            if (!w || seen.contains(w) || !w->isVisible())
+                return;
+            seen.insert(w);
+            ++scannedWidgets;
+
+            if (const auto *tb = qobject_cast<const QToolBar *>(w)) {
+                if (QToolButton *extBtn =
+                            tb->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"))) {
+                    if (extBtn->isVisible()) {
+                        addProblem(QStringLiteral("toolbar_overflow"), tb,
+                                   tb->windowTitle(), extBtn->width(), tb->width(),
+                                   QStringLiteral("Toolbar '%1' has visible overflow chevron.")
+                                           .arg(tb->objectName()));
+                    }
+                }
+            }
+
+            if (const auto *cb = qobject_cast<const QComboBox *>(w)) {
+                const QString text = cb->currentText();
+                if (!text.isEmpty() && cb->width() > 0) {
+                    QStyleOptionComboBox opt;
+                    opt.initFrom(cb);
+                    const QRect editRect = cb->style()->subControlRect(
+                            QStyle::CC_ComboBox, &opt, QStyle::SC_ComboBoxEditField, cb);
+                    int availW = editRect.isValid() ? editRect.width() - 4 : cb->width() - 24;
+                    if (cb->currentIndex() >= 0 && !cb->itemIcon(cb->currentIndex()).isNull())
+                        availW -= cb->iconSize().width() + 4;
+                    const int textW = cb->fontMetrics().horizontalAdvance(text);
+                    if (availW > 0 && textW > availW + 3) {
+                        addProblem(QStringLiteral("combobox_text_clipped"), cb, text, textW, availW,
+                                   QStringLiteral("ComboBox '%1' text '%2' (%3px) exceeds available width (%4px).")
+                                           .arg(cb->objectName(), text)
+                                           .arg(textW)
+                                           .arg(availW));
+                    }
+                }
+            } else if (const auto *btn = qobject_cast<const QAbstractButton *>(w)) {
+                const auto *tbBtn = qobject_cast<const QToolButton *>(btn);
+                const bool isExtBtn =
+                        (btn->objectName() == QLatin1String("qt_toolbar_ext_button"));
+                const bool iconOnlyTool =
+                        (tbBtn && tbBtn->toolButtonStyle() == Qt::ToolButtonIconOnly);
+                const bool inTabBar =
+                        (btn->parentWidget() && qobject_cast<QTabBar *>(btn->parentWidget()) != nullptr);
+                const QString cleanText = stripMnemonic(btn->text());
+                if (!cleanText.isEmpty() && !isExtBtn && !iconOnlyTool && !inTabBar
+                    && btn->width() > 0 && btn->height() > 0) {
+                    const int textW = btn->fontMetrics().horizontalAdvance(cleanText);
+                    const bool rotatedSideRail = (btn->parentWidget()
+                                                  && btn->parentWidget()->objectName()
+                                                             == QLatin1String("OriginLeftSideRail"));
+                    int availW = 0;
+                    if (rotatedSideRail) {
+                        availW = btn->height() - 6;
+                    } else {
+                        availW = btn->contentsRect().width() - 4;
+                        if (!btn->icon().isNull())
+                            availW -= btn->iconSize().width() + 4;
+                        if (qobject_cast<const QCheckBox *>(btn)
+                            || qobject_cast<const QRadioButton *>(btn)) {
+                            availW -= 20;
+                        } else if (tbBtn && tbBtn->popupMode() == QToolButton::MenuButtonPopup) {
+                            availW -= 12;
+                        }
+                    }
+                    if (availW > 0 && textW > availW + 4) {
+                        addProblem(QStringLiteral("button_text_clipped"), btn, cleanText, textW,
+                                   availW,
+                                   QStringLiteral("Button '%1' text '%2' (%3px) exceeds available width (%4px).")
+                                           .arg(btn->objectName(), cleanText)
+                                           .arg(textW)
+                                           .arg(availW));
+                    }
+                }
+            }
+
+            for (QObject *ch : w->children()) {
+                if (QWidget *cw = qobject_cast<QWidget *>(ch)) {
+                    if (!cw->isWindow())
+                        self(self, cw);
+                }
+            }
+        };
+
+        auto extractMnemonic = [](const QString &raw) -> QChar {
+            for (int i = 0; i + 1 < raw.size(); ++i) {
+                if (raw.at(i) == QLatin1Char('&')) {
+                    if (raw.at(i + 1) == QLatin1Char('&')) {
+                        ++i;
+                        continue;
+                    }
+                    const QChar ch = raw.at(i + 1);
+                    if (ch.isLetterOrNumber())
+                        return ch.toUpper();
+                }
+            }
+            return QChar();
+        };
+
+        for (QWidget *root : roots) {
+            scanWidget(scanWidget, root);
+            if (checkMnemonics) {
+                if (const auto *mw = qobject_cast<const QMainWindow *>(root)) {
+                    if (QMenuBar *mb = mw->menuBar()) {
+                        if (mb->isVisible()) {
+                            QHash<QChar, QString> seenMnemonics;
+                            for (QAction *act : mb->actions()) {
+                                if (!act || !act->isVisible() || act->isSeparator())
+                                    continue;
+                                const QChar key = extractMnemonic(act->text());
+                                if (key.isNull())
+                                    continue;
+                                if (seenMnemonics.contains(key)) {
+                                    addProblem(QStringLiteral("duplicate_menu_mnemonic"), mb,
+                                               act->text(), -1, -1,
+                                               QStringLiteral("Duplicate top-level menu mnemonic Alt+%1 on '%2' and '%3'.")
+                                                       .arg(key)
+                                                       .arg(seenMnemonics.value(key), act->text()));
+                                } else {
+                                    seenMnemonics.insert(key, act->text());
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        QWidget *primary = roots.first();
+        outResult[QStringLiteral("ok")] = true;
+        outResult[QStringLiteral("clean")] = problems.isEmpty();
+        outResult[QStringLiteral("window")] =
+                primary->objectName().isEmpty() ? primary->windowTitle() : primary->objectName();
+        outResult[QStringLiteral("scanned_widgets")] = scannedWidgets;
+        outResult[QStringLiteral("problem_count")] = problems.size();
+        outResult[QStringLiteral("problems")] = problems;
         return true;
     }
 

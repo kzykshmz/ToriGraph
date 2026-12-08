@@ -18,7 +18,7 @@
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet("configure", "build", "test", "asan", "py-test", "smoke", "lint", "format", "cppcheck", "tidy", "sccache-stats", "gate", "gate-parallel")]
+    [ValidateSet("configure", "build", "test", "asan", "py-test", "smoke", "lint", "format", "cppcheck", "tidy", "cache-stats", "sccache-stats", "gate", "gate-parallel")]
     [string]$Action = "build",
 
     [string]$BuildDir = "",
@@ -98,10 +98,12 @@ function Initialize-VsBuildEnv {
         (Join-Path $toolsRoot "dev-env\Library\bin"),
         (Join-Path $toolsRoot "dev-env\Scripts"),
         (Join-Path $toolsRoot "bin"),
+        (Join-Path $env:LOCALAPPDATA "Microsoft\WinGet\Links"),
+        "C:\Program Files\Cppcheck",
         (Join-Path $vsRoot "Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin"),
         (Join-Path $vsRoot "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja"),
         (Join-Path $vsRoot "VC\Tools\Llvm\x64\bin")
-    ) | Where-Object { Test-Path $_ }
+    ) | Where-Object { $_ -and (Test-Path $_) }
 
     foreach ($p in $extraPaths) {
         if (($env:PATH -split ";") -notcontains $p) {
@@ -145,9 +147,15 @@ $resolvedBuildDir = if ($BuildDir) {
 }
 
 switch ($Action) {
-    "sccache-stats" {
+    { $_ -in @("cache-stats", "sccache-stats") } {
         Initialize-VsBuildEnv
-        sccache --show-stats
+        if (Get-Command ccache -ErrorAction SilentlyContinue) {
+            ccache --show-stats
+        } elseif (Get-Command sccache -ErrorAction SilentlyContinue) {
+            sccache --show-stats
+        } else {
+            Write-Warning "Neither ccache nor sccache was found on PATH."
+        }
     }
     "configure" {
         Initialize-VsBuildEnv

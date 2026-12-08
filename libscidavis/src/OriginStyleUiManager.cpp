@@ -115,7 +115,7 @@ void registerOriginUiTranslations()
         reg("&Insert", "挿入(&I)");
         reg("S&tatistics", "統計(&T)");
         reg("Ga&dgets", "ガジェット(&S)");
-        reg("&Preferences", "環境設定(&R)");
+        reg("P&references", "環境設定(&R)");
         reg("&Window", "ウィンドウ(&W)");
         reg("&Data", "データ(&D)");
         reg("Keyboard Shortcuts...", "キーボードショートカット...");

@@ -712,9 +712,9 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_line_width_combo->setObjectName(QStringLiteral("OriginTbFmt_LineWidthCombo"));
     d_fmt_line_width_combo->setAccessibleName(tr("Line Width"));
     d_fmt_line_width_combo->setToolTip(tr("Line Width"));
-    d_fmt_line_width_combo->setIconSize(QSize(26, 14));
-    d_fmt_line_width_combo->setMinimumWidth(68);
-    d_fmt_line_width_combo->setMaximumWidth(76);
+    d_fmt_line_width_combo->setIconSize(QSize(16, 14));
+    d_fmt_line_width_combo->setMinimumWidth(78);
+    d_fmt_line_width_combo->setMaximumWidth(86);
     for (double w : { 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0 }) {
         d_fmt_line_width_combo->addItem(makeLineWidthIcon(w),
                                         QStringLiteral("%1").arg(w), w);
