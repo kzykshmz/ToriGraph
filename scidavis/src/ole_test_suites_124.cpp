@@ -18,6 +18,7 @@
 //   124c selecting another layer of the page, or another graph window, updates the display
 //   124d a change made in the Axes dialog (updatePlot -> commitFrameState) shows in the inspector
 //   124e the lengths survive save -> reopen of the project
+//   124f the main window losing activation (another application in front) keeps the target
 // =============================================================================
 
 namespace {
@@ -296,6 +297,42 @@ int runSuite124InspectorTickLength(ApplicationWindow * /*mw*/)
         rd->savedProject();
         rd->setOleEmbeddedMode(true);
         delete rd;
+        QApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    // ---- 124f: the main window losing activation keeps the inspector's graph -----------------
+    // Another application coming to the front makes QMdiArea report "no active sub-window".
+    // The inspector kept its graph only when the graph window was visible, which a graph of an
+    // application window that was never shown is not (as here and in the parallel test runs,
+    // where other test processes took the focus): the target went to null and edits were lost
+    // (124b failed now and then). A window being closed is hidden first and is still dropped.
+    {
+        ApplicationWindow *fw = new ApplicationWindow();
+        fw->applyUserSettings();
+        fw->confirmCloseTable = false;
+        fw->confirmClosePlot2D = false;
+        fw->confirmCloseFolder = false;
+        GraphInspectorDock *fdock = fw->graphInspectorDock();
+        MultiLayer *fml = makeGraph124(fw, QStringLiteral("TickLenF124"));
+        CHECK124(fdock && fml && fml->activeGraph(), "124f: graph or inspector missing");
+        if (fdock && fml && fml->activeGraph()) {
+            fw->activateSubWindow(fml);
+            fml->show();
+            fdock->setTargetMultiLayer(fml, true);
+            pumpEvents124();
+            fw->windowActivated(nullptr); // the application lost the activation
+            CHECK124(fdock->targetMultiLayer() == fml,
+                     "124f: focus loss dropped the inspector's graph (target "
+                             << (void *)fdock->targetMultiLayer() << ")");
+            fml->hide(); // what closing a window does before it is removed
+            fw->windowActivated(nullptr);
+            CHECK124(fdock->targetMultiLayer() == nullptr,
+                     "124f: a hidden (closing) graph window stayed the inspector's target");
+        }
+        fw->savedProject();
+        fw->setOleEmbeddedMode(true);
+        delete fw;
         QApplication::processEvents();
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }

@@ -1503,7 +1503,10 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
         MyWidget *currMw = qobject_cast<MyWidget *>(currSub);
         if (currMw && !hiddenWindows.contains(currMw) && !outWindows.contains(currMw)
             && (!current_folder || !currMw->folder() || currMw->folder() == current_folder)
-            && currMw->isVisible()) {
+            // isHidden(), not isVisible(): a window being closed is hide()-n first and is
+            // dropped, but a shown graph of a main window that is not (yet) shown is not
+            // visible either and lost the inspector on every focus change.
+            && !currMw->isHidden()) {
             effW = currSub;
             transientFocusLoss = true;
         }

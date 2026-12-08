@@ -17,6 +17,12 @@ bool isCrashHandlerInstalled();
 // Returns the directory where crash minidumps (.dmp) are written, or an empty string if disabled.
 QString crashDumpDirectory();
 
+// Debug aid for the crash-dump pipeline: when TORIGRAPH_CRASH_SELFTEST is "seh" (access
+// violation), "cxx" (uncaught C++ exception), "abort" (std::abort, as qFatal does) or "stack"
+// (stack overflow), crashes the process that way on purpose. Does nothing when the variable is
+// unset or has another value.
+void runCrashSelfTestIfRequested();
+
 } // namespace ToriGraphCrash
 
 #endif // TORIGRAPH_CRASH_HANDLER_H

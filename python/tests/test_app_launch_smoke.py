@@ -112,7 +112,12 @@ def _find_deps_root(exe: Path) -> Optional[Path]:
 def build_app_env(exe: Path, workdir: Path) -> Dict[str, str]:
     """Environment for a test launch; mirrors ``Set-QtRuntimeEnv`` in ``scripts/dev.ps1``."""
     env = dict(os.environ)
-    for key in ("TORIGRAPH_DISABLE_CRASH_DUMP", "TORIGRAPH_RPC_ENDPOINT", "TORIGRAPH_RPC_TOKEN"):
+    for key in (
+        "TORIGRAPH_DISABLE_CRASH_DUMP",
+        "TORIGRAPH_CRASH_SELFTEST",  # left set in a shell it would crash every launch
+        "TORIGRAPH_RPC_ENDPOINT",
+        "TORIGRAPH_RPC_TOKEN",
+    ):
         env.pop(key, None)
     path_entries: List[str] = [os.fspath(exe.parent)]
     deps = _find_deps_root(exe)
@@ -401,6 +406,73 @@ def test_visible_window_start_export_and_close(smoke_exe: Path, tmp_path: Path) 
         assert not _list_dumps(app.dump_dir), app.report("A crash dump was written")
     finally:
         app.kill()
+
+
+def minidump_exception_code(dump: Path) -> Optional[int]:
+    """ExceptionCode of a minidump's exception stream (type 6), or None when it has none."""
+    import struct
+
+    data = dump.read_bytes()
+    if data[:4] != b"MDMP":
+        return None
+    n_streams, dir_rva = struct.unpack_from("<II", data, 8)
+    for i in range(n_streams):
+        stream_type, _size, rva = struct.unpack_from("<III", data, dir_rva + 12 * i)
+        if stream_type == 6:  # ExceptionStream: ThreadId, alignment, MINIDUMP_EXCEPTION
+            return struct.unpack_from("<I", data, rva + 8)[0]
+    return None
+
+
+# What each self-test must leave in its dump: the real exception, not the abort() that the CRT
+# raises afterwards for an uncaught C++ exception (CrashHandler.cpp kAbortCode = 0xE0544701).
+_SELFTEST_EXCEPTION_CODES = {
+    "seh": 0xC0000005,  # STATUS_ACCESS_VIOLATION
+    "cxx": 0xE06D7363,  # MSVC C++ exception
+    "abort": 0xE0544701,
+    "stack": 0xC00000FD,  # STATUS_STACK_OVERFLOW: written on the overflowed thread's guarantee
+}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="MiniDump crash handler is Windows-only")
+@pytest.mark.parametrize("mode", sorted(_SELFTEST_EXCEPTION_CODES))
+def test_crash_selftest_writes_one_dump(smoke_exe: Path, tmp_path: Path, mode: str) -> None:
+    """``TORIGRAPH_CRASH_SELFTEST`` crashes ToriGraph on purpose right after the crash handler
+    is installed: an access violation, an uncaught C++ exception and ``abort()`` (the path of
+    ``qFatal``) must each leave exactly one non-empty dump. The C++ exception goes through the
+    unhandled exception filter and then the CRT's terminate() -> abort(); a second dump with
+    the same file name used to overwrite the first one, which holds the real exception."""
+    workdir = tmp_path / "run"
+    workdir.mkdir(parents=True, exist_ok=True)
+    env = build_app_env(smoke_exe, workdir)
+    env["TORIGRAPH_CRASH_SELFTEST"] = mode
+    dump_dir = workdir / "crash-dumps"
+    cmd = [os.fspath(smoke_exe), "--headless"]
+    _suppress_crash_dialogs()
+    t0 = time.monotonic()
+    proc = subprocess.run(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        cwd=os.fspath(smoke_exe.parent),
+        env=env,
+        timeout=STARTUP_TIMEOUT,
+    )
+    report = crash_report(
+        f"crash self-test {mode!r}",
+        rc=proc.returncode,
+        dump_dir=dump_dir,
+        stderr_text=proc.stderr.decode("utf-8", errors="replace"),
+        cmd=cmd,
+        elapsed=time.monotonic() - t0,
+    )
+    assert proc.returncode != 0, report
+    dumps = _list_dumps(dump_dir)
+    assert len(dumps) == 1, report
+    assert dumps[0].stat().st_size > 0, report
+    code = minidump_exception_code(dumps[0])
+    want = _SELFTEST_EXCEPTION_CODES[mode]
+    got = "none" if code is None else f"0x{code:08X}"
+    assert code == want, report + f"\nexception code in dump: {got} (want 0x{want:08X})"
 
 
 def test_sdk_launch_headless(

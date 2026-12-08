@@ -12,10 +12,10 @@ ToriGraph（`d:\agy\ToriGraph`）では、不具合の種類に応じて重い�
 |---|---|---|---|
 | **L0: 静的・辞書検査** | バージョン整合、日本語用語揺れ、静的衛生違反、Python 構文 | `scripts/dev.ps1 lint` / `cppcheck` / `tidy` | 約 3〜5 秒 |
 | **L1: 単一スイート増分検証** | 特定機能（UI・描画・フィッティング・入出力・JSON-RPC）の修正検証 | `dev.ps1 build -TestOnly` → `dev.ps1 test -NoBuild -Suite <N>` | ビルド数秒〜 ＋ 実行 1〜5 秒 |
-| **L2: 起動・終了スモーク** | `main.cpp` の初期化、リボン構築、終了処理、RPC 起動時の落下 | `scripts/dev.ps1 smoke` | 約 8 秒 |
+| **L2: 起動・終了スモーク** | `main.cpp` の初期化、リボン構築、終了処理、RPC 起動時の落下 | `scripts/dev.ps1 smoke` | 約 12 秒 |
 | **L3: ライブ GUI 検査** | レイアウト見切れ、QSS 崩れ、フォーカス遷移、実画面クリック反応 | `torigraph-dev` MCP（補完で `windows-uia` MCP） | 1 操作 50〜150 ms |
 | **L4: メモリ・クラッシュ解析** | Use-After-Free、ヒープ境界外、実機クラッシュのソース行特定 | `dev.ps1 asan -Suite <N>` / `torigraph_crash_triage` (`cdb.exe`) | 数秒（増分ビルド後） |
-| **L5: 統合並列ゲート** | 全 145 C++ スイート＋Python SDK 132 件＋ASan の一括回帰 | `dev.ps1 test -Parallel -NoBuild` / `dev.ps1 gate-parallel` | C++ 全件 約 150 秒 / Py 約 100 秒 |
+| **L5: 統合並列ゲート** | 全 145 C++ スイート＋Python SDK 136 件＋ASan の一括回帰 | `dev.ps1 test -Parallel -NoBuild` / `dev.ps1 gate-parallel` | C++ 全件 約 150 秒 / Py 約 100 秒 |
 
 ---
 
@@ -34,12 +34,16 @@ ToriGraph（`d:\agy\ToriGraph`）では、不具合の種類に応じて重い�
 # テスト実行ファイルのみ増分ビルド（ToriGraph.exe と fitPlugins を再リンクしない）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build -TestOnly
 
+# テスト実行ファイルを増分ビルドしてから対象スイートを実行（既定）
+powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 138,139
+
 # ビルドを省略して対象スイートのみ即実行
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -NoBuild -Suite 138,139
 ```
 
 - `-TestOnly` を指定すると `--target scidavis_ole_test` のみがビルドされる。
-- 既にビルド済みバイナリがある状態でスイート番号を切り替えて連続実行するときは `-NoBuild` を付けると CMake 起動を省ける。
+- `test` は既定で実行前に `build -TestOnly` 相当の増分ビルドを行うので、ソースを直した直後でも古いバイナリを検査しない（変更が無ければ Ninja は数秒で終わる）。
+- 既にビルド済みバイナリがある状態でスイート番号を切り替えて連続実行するときは `-NoBuild` を付けると CMake 起動を省ける（実行ファイルが無いときだけはビルドする）。`gate` / `gate-parallel` は先にビルドを済ませてから `-NoBuild` でテストを呼ぶ。
 
 ### 2.3 日本語 MSVC でのヘッダー依存追跡保護
 
@@ -49,6 +53,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -NoBuild -Suite 13
 ### 2.4 並列ワークツリーと専用 `-BuildDir`
 
 - 複数エージェントで並列作業する際は `-BuildDir build-worker1` のように出力先を分け、共有 `build/` への同時書き込みを避ける。
+- 同じ `build/` を共有したままテストだけを並行で回すときは、必ず `test -NoBuild` を使う。`test` は既定で増分ビルドするので、未ビルドの変更があると片方が実行中の `scidavis_ole_test.exe` を再リンクしようとして LNK1104 で止まる。
 - git worktree 内に `.deps` や `.tools` が無い場合でも、`scripts/dev.ps1` 内の `Resolve-SharedRepoDir` が `git rev-parse --git-common-dir` 経由でメインリポジトリ側の共有依存ディレクトリを自動参照する。
 
 ---
@@ -73,13 +78,15 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -NoBuild -Suite 12
 
 ### 3.2 スイート間の設定隔離とデバッグ用一時ファイル保全
 
-- **設定の自動ロールバック**: 各スイート実行前に一時 INI（`TORIGRAPH_SETTINGS_INI`）が割り当てられ、`SuiteSettingsBaseline` によりスイート間で前回のグラフ設定（`2DPlots/LastGraphSettings` 等）が漏れないようリセットされる。意図的に設定を引き継ぐ挙動を確認したい場合は `TORIGRAPH_TEST_NO_SETTINGS_ISOLATION=1` を設定する。
+- **設定の自動ロールバック**: 一時 INI（`TORIGRAPH_SETTINGS_INI`、`%TEMP%\torigraph_ole_test_settings_<pid>.ini`）は 1 回の実行につき 1 つで、`SuiteSettingsBaseline` がモジュラースイート（36 以降）の前後でその中身を基準の状態に戻す。これによりスイート間で前回のグラフ設定（`2DPlots/LastGraphSettings` 等）が漏れない。インラインスイート 1..35 の間では個別に戻さない。意図的に設定を引き継ぐ挙動を確認したい場合は `TORIGRAPH_TEST_NO_SETTINGS_ISOLATION=1` を設定する。
 - **失敗時の成果物保持**: テストが失敗したとき、または環境変数 `TORIGRAPH_TEST_KEEP_TEMP=1` を設定したときは、一時フォルダ（`%TEMP%\torigraph_ole_test_*`）が削除されずにログへ出力される。生成された `.opju`、`.tgp`、`.pptx`、`.png` をそのまま開いて原因を確認できる。
-- **非対話ガード**: 自動実行中は `torigraph_noninteractive` と `torigraph_automated_test` プロパティにより、確認ダイアログでプロセスが停止するのを防ぐ。
+- **非対話ガード**: 実行全体で働くのは `ModalWatchdog`（[ole_test_common.h](../scidavis/src/ole_test_common.h)）で、20 秒放置されたモーダルダイアログを閉じ、その実行を失敗にする。`torigraph_automated_test` プロパティは実行全体に立ち、初回ガイドを抑止する。`torigraph_noninteractive` は確認ダイアログを出さないための値で、必要なスイートが自分の中だけで一時的に立てる。
 
 ### 3.3 クリップボード排他つき 8 バケット並列実行
 
 `scripts/dev.ps1 test -Parallel`（既定 `-Jobs 8`）は、Win32 クリップボードを共有するスイート群（インライン `1..35` およびモジュラー `47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 117, 120, 137`）を `bucket-0` にまとめて直列実行しつつ、残りの独立スイートを `bucket-1`〜`bucket-7` に分散して並列プロセス実行する。これにより全 145 スイートを約 150 秒で完了でき、失敗時は該当バケットの標準出力・標準エラーのみが表示される。
+
+バケット分けは 1 回の `-Parallel` 実行の中だけの排他である。別の作業ツリーや別の `test -Suite` と同時に走らせた場合に備え、`scidavis_ole_test.exe` 自身もクリップボードを使うスイートの実行中だけ PC 全体の名前付きミューテックス（`ClipboardSuiteLock`）を取る。対象一覧は [ole_test.cpp](../scidavis/src/ole_test.cpp) の `kClipboardSuites[]` で、`dev.ps1` の `$serialClipboardSet` と同じに保つ（片方だけ変えない）。待ち時間の上限は `TORIGRAPH_TEST_CLIPBOARD_LOCK_TIMEOUT_S`（既定 900 秒）、`TORIGRAPH_TEST_NO_CLIPBOARD_LOCK=1` で排他を外せる。
 
 ---
 
@@ -89,9 +96,11 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -NoBuild -Suite 12
 
 ### 4.1 `torigraph-dev` MCP（Qt 内部木ベース・第一選択）
 
+MCP サーバーの本体はリポジトリ外の `D:\agy\mcp-servers\torigraph-dev\server.py`（git 管理外）にある。開発ビルドの探索順は `exe_path` 引数 → 環境変数 `TORIGRAPH_EXE` → カレントの `build\scidavis\ToriGraph.exe` → `D:\agy\ToriGraph\build\scidavis\ToriGraph.exe`。
+
 C++ 側実装は [PythonAutomationServer_GuiReplay.cpp](../libscidavis/src/PythonAutomationServer_GuiReplay.cpp) と `GuiEventRecorder` にあり、1 操作あたり数十〜百ミリ秒程度で結果が返る。
 
-1. **起動と環境分離**: `torigraph_launch(headless=False, width=1280, height=860, language="ja", isolated_ini=True)` で実ウィンドウを起動する。既定で `TORIGRAPH_NO_OLE_REGISTER=1` と一時 INI が注入される。
+1. **起動と環境分離**: `torigraph_launch(headless=False, width=1280, height=860, language="ja", isolated_ini=True)` で実ウィンドウを起動する。既定で `TORIGRAPH_NO_OLE_REGISTER=1`、`QT_OPENGL=software`、一時 INI、および（呼び出し側の環境に無ければ）`QT_FONT_DPI=96` が注入される。窓サイズの指定が効かなかったときは戻り値に `warning` が付く。
 2. **データ投入**: `torigraph_rpc` から `table.create`・`plot.xy`・`app.open_sample` 等を呼び出し、手操作なしで再現状態を即座に作る。
 3. **ウィジェット探索・操作**: `torigraph_gui_tree`（`gui.tree`）で可視ウィジェットの `objectName`・クラス・矩形 `rect`・`target` 記述子を取得し、`torigraph_gui_click`（`gui.click`）や `torigraph_gui_key`（`gui.key`）で操作する。部分座標をクリックする際は `x`, `y` パラメータを個別に渡す。
 4. **レイアウト数値検査と目視確認**: `torigraph_gui_layout_lint`（`gui.layout_lint`）でグラフページの文字重なり・枠外はみ出しを定量検査し、`torigraph_gui_screenshot`（`gui.screenshot`）でメイン窓・アクティブ窓・特定 `objectName` ウィジェットを PNG 保存して目視確認する。
@@ -101,7 +110,7 @@ UI 実装時は主要なボタン・タブ・入力欄・ダイアログに一�
 
 ### 4.2 `windows-uia` MCP（OS 実マウス・ネイティブダイアログ補完）
 
-OS のファイル保存ダイアログ、ウィンドウ枠外のポップアップメニュー位置、実マウスによるホバーやドラッグなど Qt 内部木だけで追跡しづらい現象は、`windows-uia` MCP（`uia_list_windows` → `uia_tree` → `uia_click` / `uia_drag` / `uia_type_keys` → `uia_screenshot`）で補完する。他アプリへの誤爆を防ぐため、入力系ツールはすべて対象 `ToriGraph.exe` の `pid` または `hwnd` 指定を必須としている。ライブ構造の確認には `FlaUInspect.exe` も利用できる。
+OS のファイル保存ダイアログ、ウィンドウ枠外のポップアップメニュー位置、実マウスによるホバーやドラッグなど Qt 内部木だけで追跡しづらい現象は、`windows-uia` MCP（`uia_list_windows` → `uia_tree` → `uia_click` / `uia_drag` / `uia_type_keys` → `uia_screenshot`）で補完する。他アプリへの誤爆を防ぐため、入力系ツールはすべて `pid` または `hwnd` の指定を必須としている。ただしそのプロセスが `ToriGraph.exe` であるかまではサーバー側で確かめないので、`uia_list_windows` で得た ToriGraph の値を渡すこと。ライブ構造の確認には `FlaUInspect.exe` も利用できる。
 
 ---
 
@@ -109,7 +118,7 @@ OS のファイル保存ダイアログ、ウィンドウ枠外のポップア�
 
 ### 5.1 起動・終了スモークテスト（`dev.ps1 smoke`）
 
-`scidavis_ole_test.exe` は [main.cpp](../scidavis/src/main.cpp) を経由しないため、アプリケーション起動時の初期化や終了時クリーンアップでのクラッシュは [test_app_launch_smoke.py](../python/tests/test_app_launch_smoke.py) で早期検出する。ヘッドレス起動・可視ウィンドウ起動・Python SDK `tg.launch` の 3 パターンが約 8 秒で完了し、`dev.ps1 gate` および `gate-parallel` では全件テストの前に実行して早期失敗させる構成になっている。
+`scidavis_ole_test.exe` は [main.cpp](../scidavis/src/main.cpp) を経由しないため、アプリケーション起動時の初期化や終了時クリーンアップでのクラッシュは [test_app_launch_smoke.py](../python/tests/test_app_launch_smoke.py) で早期検出する。ヘッドレス起動・可視ウィンドウ起動・Python SDK `tg.launch` の 3 パターンと、クラッシュダンプの自己診断 4 件（下記 5.3）が約 12 秒で完了し、`dev.ps1 gate` および `gate-parallel` では全件テストの前に実行して早期失敗させる構成になっている。
 
 ### 5.2 MSVC AddressSanitizer 検証（`dev.ps1 asan`）
 
@@ -123,32 +132,38 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 asan -Suite 136,137,138
 
 ### 5.3 MiniDump ＋ 分離 PDB 自動トリアージ
 
-実行中の `ToriGraph.exe` がクラッシュすると、[CrashHandler.cpp](../libscidavis/src/CrashHandler.cpp) が `%LOCALAPPDATA%\ToriGraph\CrashDumps\ToriGraph-*.dmp`（`TORIGRAPH_CRASH_DUMP_DIR` 指定時はそのフォルダ）にミニダンプを保存する。`TORIGRAPH_DISABLE_CRASH_DUMP` が `0` 以外のときは無効化される。
+実行中の `ToriGraph.exe` がクラッシュすると、[CrashHandler.cpp](../libscidavis/src/CrashHandler.cpp) が `%LOCALAPPDATA%\ToriGraph\ToriGraph\CrashDumps\`（`QStandardPaths::AppLocalDataLocation` で、組織名とアプリ名がどちらも ToriGraph のため 2 段になる。`TORIGRAPH_CRASH_DUMP_DIR` 指定時はそのフォルダ）に `ToriGraph-<バージョン>-<UTC 日時>-pid<N>.dmp` という名前でミニダンプを保存する（起動時に古いものを消して 10 個までに減らすので、落ちた直後は 11 個になりうる）。未処理の SEH 例外（スタックオーバーフローを含む。メインスレッドにはダンプを書く分のスタックを 64 KB 確保してある）に加え、`abort()`（`qFatal`・`std::terminate`）、CRT の不正パラメータ、純粋仮想関数呼び出しでもダンプを書く。`TORIGRAPH_DISABLE_CRASH_DUMP` に 0 以外の整数（例 `1`）を設定すると無効化される（`true` のような整数でない値は 0 扱いで無効化されない）。
+
+1 回の落下で書くダンプは 1 つだけで、捕まえていない C++ 例外では CRT がその後に呼ぶ `abort()` のダンプで上書きせず、元の例外（0xE06D7363）を残す。ただし `noexcept` の関数（デストラクタなど）から例外が抜けた場合は MSVC が未処理例外フィルタを通さずに `terminate()` を呼ぶので、残るのは abort のダンプ（0xE0544701）になる。2 つのスレッドがほぼ同時に落ちたときは、後のスレッドが先のダンプの書き終わりを最大 10 秒待つ。
+
+ダンプ経路そのものは、環境変数 `TORIGRAPH_CRASH_SELFTEST` に `seh`（アクセス違反）・`cxx`（捕まえていない C++ 例外）・`abort`・`stack`（スタックオーバーフロー）を設定して `ToriGraph.exe` を起動すると、ハンドラ導入の直後にわざと落として確かめられる（`abort` のダンプの例外コードは 0xE0544701）。`dev.ps1 smoke` が 4 種とも「ダンプが 1 つ・中身あり・例外コードが正しい」ことを検査している。
+
+ハンドラを入れるのは `main.cpp` 経由で起動した `ToriGraph.exe` だけで、`scidavis_ole_test.exe` と ASan ビルド（ASan ランタイム読み込み時）ではダンプを書かない。ASan 版の落下は ASan のレポートで原因を見る。
 
 解析は次のいずれかで行う。
 
-1. **`torigraph-dev` MCP**: `torigraph_crash_triage(pdb_dir="D:/agy/ToriGraph/build/scidavis")` を呼ぶと、最新 `.dmp` を選んで `cdb.exe` で `!analyze -v; .ecxr; kp 30; q` を自動実行する。
+1. **`torigraph-dev` MCP**: `torigraph_crash_triage(pdb_dir="D:/agy/ToriGraph/build/scidavis")` を呼ぶと、`TORIGRAPH_CRASH_DUMP_DIR` と上記の保存先から最新 `.dmp` を選んで `cdb.exe` で `!analyze -v; .ecxr; kp 30; q` を自動実行する。初回はシンボル取得に時間がかかるため上限は既定 600 秒（`timeout` で変更可）。
 2. **CLI から直接 `cdb.exe` / `WinDbgX.exe` を起動**:
 
 ```powershell
 $cdb = (Get-AppxPackage -Name '*WinDbg*' | Select-Object -First 1).InstallLocation + "\amd64\cdb.exe"
-$dmp = (Get-ChildItem "$env:LOCALAPPDATA\ToriGraph\CrashDumps\ToriGraph-*.dmp" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+$dmp = (Get-ChildItem "$env:LOCALAPPDATA\ToriGraph\ToriGraph\CrashDumps\ToriGraph-*.dmp" | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 $pdb = "D:\agy\ToriGraph\build\scidavis"
 & $cdb -z $dmp -y "$pdb;srv*" -c "!analyze -v; .ecxr; kp 30; q"
 ```
 
-PDB はビルドごとに GUID で実行ファイルと結びつくため、必ず**クラッシュしたバイナリに対応するビルドディレクトリ**（Release なら `build\scidavis`、ASan なら `build-asan\scidavis`）をシンボルパスへ指定する。
+PDB はビルドごとに GUID で実行ファイルと結びつくため、必ず**クラッシュしたバイナリに対応するビルドディレクトリ**（Release なら `build\scidavis`、別作業ツリーや `-BuildDir` で作ったビルドならその `scidavis` フォルダ）をシンボルパスへ指定する。
 
 ---
 
 ## 6. デバッグ時の安全・再現性条件
 
-高速デバッグと並列テストを安全に回すため、スクリプトおよび MCP サーバーは以下の環境分離を常時強制している。
+高速デバッグと並列テストを安全に回すため、スクリプトおよび MCP サーバーは以下の環境分離を設定している。
 
 | 環境変数・規約 | 目的 |
 |---|---|
 | `TORIGRAPH_NO_OLE_REGISTER=1` | 開発・テスト実行時にインストール済み `ToriGraph.Graph.1`（`HKCU\Software\Classes\CLSID\{8E6B9541-3C74-4D28-A915-7D84E5A12001}`）を上書きしない。 |
 | `TORIGRAPH_SETTINGS_INI=<temp.ini>` | テストや MCP セッションごとに設定ファイルを分離し、ユーザー設定の汚染とスイート間干渉を防ぐ。 |
 | `QT_OPENGL=software` / `QT_OPENGL_DLL` | バンドル済み `opengl32sw.dll` を明示指定し、ヘッドレスやバックグラウンド実行時でも 3D/OpenGL コンテキスト生成を安定させる。 |
-| `QT_FONT_DPI=96` | ホストのディスプレイ拡大率によるピクセル差を防ぎ、視覚回帰テストとレイアウト検査の再現性を保つ（高 DPI 確認時のみ `144` 等を明示）。 |
+| `QT_FONT_DPI=96` | ホストのディスプレイ拡大率によるピクセル差を防ぎ、視覚回帰テストとレイアウト検査の再現性を保つ（高 DPI 確認時のみ `144` 等を明示）。`dev.ps1` の `test`・`asan`・`smoke` と `torigraph-dev` MCP の launch が未設定時に入れる。`py-test` では視覚回帰テスト（`test_sample_gallery_visual.py`）が自分で設定する。 |
 | PowerPoint / Origin 非干渉 | デバッグや自動テストから既存の `POWERPNT.EXE` や Origin を強制終了せず、OLE `.pptx` 検証には Zero-COM 実装（`PptxExport.cpp` / `torigraph.pptx`）のみを使う。 |

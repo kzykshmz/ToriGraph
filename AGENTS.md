@@ -54,6 +54,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 tidy -Files libscidavis
    - 開発・テスト実行時は必ず `TORIGRAPH_NO_OLE_REGISTER=1` を維持する（`scripts/dev.ps1` と `CMakePresets.json` では自動設定済み）。ユーザー環境にインストール済みの `ToriGraph.Graph.1`（`HKCU\Software\Classes\CLSID\{8E6B9541-3C74-4D28-A915-7D84E5A12001}`）を開発ビルドで勝手に上書きしてはならない。
 2. **並列サブエージェントでのビルドディレクトリ分離**:
    - 複数のサブエージェントやワークツリーで同時にコンパイルする場合、共有の `build/` を奪い合わないよう `-BuildDir build-worker1` のように専用の出力先を指定する（PCH と並列ビルドで、新しいディレクトリでも 2 分前後で終わる）。
+   - `dev.ps1 test` は実行前に `scidavis_ole_test` を増分ビルドする（古いバイナリを検査しないため）。同じ `build/` を共有したままテストだけを並行で回すときは `-NoBuild` を付ける（付けないと実行中の exe の再リンクが LNK1104 で止まる）。
    - 日本語の MSVC では sccache がインクルード行（`/showIncludes`）を壊し、ninja がヘッダーの依存を記録できない（ヘッダーを変えてもオブジェクトが作り直されず、`ToriGraph.exe` が起動時に落ちた）。このためルート `CMakeLists.txt` が構成時に sccache を試し、出力が `cl` と違えば外す。2026-12-07 より前に構成したビルドディレクトリは、`dev.ps1 configure` で構成し直してから全部作り直す。
 3. **PowerPoint / クリップボード安全条件**:
    - 自動テストや SDK から既存の `POWERPNT.EXE` や Origin インスタンスを強制終了しない。OLE `.pptx` 出力は Zero-COM（`torigraph.pptx` / `PptxExport.cpp`）を使う。

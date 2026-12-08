@@ -40,7 +40,7 @@ public:
         d_mm = on;
         setSuffix(on ? QStringLiteral(" mm") : d_px_suffix);
         setSingleStep(on ? mmStep() : d_px_step); // about 1 mm
-        lineEdit()->setText(textFromValue(value()));
+        lineEdit()->setText(prefix() + textFromValue(value()) + suffix());
     }
     bool mmMode() const { return d_mm; }
     void setPixelSuffixAndStep(const QString &suffix, int step)
@@ -59,7 +59,7 @@ public:
         if (d_mm) {
             setSingleStep(mmStep());
             setSuffix(suffix()); // the size hint follows the new texts
-            lineEdit()->setText(textFromValue(value()));
+            lineEdit()->setText(prefix() + textFromValue(value()) + suffix());
         }
     }
     double zoom() const { return d_zoom; }

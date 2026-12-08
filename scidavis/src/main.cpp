@@ -404,6 +404,7 @@ int main(int argc, char **argv)
 
     Application app(argc, argv);
     ToriGraphCrash::installCrashHandler();
+    ToriGraphCrash::runCrashSelfTestIfRequested(); // TORIGRAPH_CRASH_SELFTEST only
 
     // -h/--help and -a/--about are answered before any OLE registration or window creation,
     // and leave through a normal return (no ::exit() that would skip OLE shutdown).

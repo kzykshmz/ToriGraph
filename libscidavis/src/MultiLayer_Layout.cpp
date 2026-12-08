@@ -1204,6 +1204,9 @@ void MultiLayer::setTargetAspectRatio(double ratio)
         if (d_frame_mm.isValid() && d_frame_clamped) {
             d_frame_mm = QSizeF();
             adoptCurrentFrameSize();
+            // The drawn size is now the set size: no "set A, drawn B" note in the status pill.
+            if (d_frame_mm.isValid())
+                d_frame_clamped = false;
         }
         for (int i = 0; i < graphsList.count(); ++i) {
             Graph *gr = qobject_cast<Graph *>(graphsList.at(i));

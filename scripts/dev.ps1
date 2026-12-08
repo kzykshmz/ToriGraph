@@ -193,8 +193,10 @@ switch ($Action) {
             $env:QT_FONT_DPI = "96"
         }
         $testExe = Join-Path $resolvedBuildDir "scidavis\scidavis_ole_test.exe"
-        if (-not (Test-Path $testExe)) {
-            & $PSCommandPath build -Preset $Preset -BuildDir $resolvedBuildDir
+        # Rebuild the test executable first (an incremental no-op when nothing changed) so an
+        # edited suite or library file is never tested with a stale binary. -NoBuild skips it.
+        if (-not $NoBuild -or -not (Test-Path $testExe)) {
+            & $PSCommandPath build -TestOnly -Preset $Preset -BuildDir $resolvedBuildDir
         }
         if ($Suite) {
             Invoke-Checked "Run C++ Suite $Suite ($testExe)" {
@@ -415,9 +417,9 @@ switch ($Action) {
         & $PSCommandPath build -BuildDir $resolvedBuildDir
         & $PSCommandPath smoke -BuildDir $resolvedBuildDir
         if ($Suite) {
-            & $PSCommandPath test -BuildDir $resolvedBuildDir -Suite $Suite
+            & $PSCommandPath test -NoBuild -BuildDir $resolvedBuildDir -Suite $Suite
         } else {
-            & $PSCommandPath test -BuildDir $resolvedBuildDir
+            & $PSCommandPath test -NoBuild -BuildDir $resolvedBuildDir
         }
         & $PSCommandPath py-test -BuildDir $resolvedBuildDir
     }
@@ -437,6 +439,9 @@ switch ($Action) {
         $runId = [System.Diagnostics.Process]::GetCurrentProcess().Id
         $logDir = Join-Path $env:TEMP ("torigraph_gate_par_" + $runId)
         New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+        $pCpp = $null
+        $pPy = $null
+        $pAsanRun = $null
         try {
             Write-Host "==> Parallel Build: Release ($resolvedBuildDir) + ASan ($asanDir)" -ForegroundColor Cyan
             $swBuild = [System.Diagnostics.Stopwatch]::StartNew()
@@ -486,7 +491,7 @@ switch ($Action) {
             $cppErr = Join-Path $logDir "cpp_par.err.log"
             $pyOut = Join-Path $logDir "py_test.out.log"
             $pyErr = Join-Path $logDir "py_test.err.log"
-            $pCpp = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "test", "-Parallel", "-Jobs", "$Jobs", "-BuildDir", $resolvedBuildDir) -NoNewWindow -PassThru -RedirectStandardOutput $cppOut -RedirectStandardError $cppErr
+            $pCpp = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "test", "-Parallel", "-NoBuild", "-Jobs", "$Jobs", "-BuildDir", $resolvedBuildDir) -NoNewWindow -PassThru -RedirectStandardOutput $cppOut -RedirectStandardError $cppErr
             $null = $pCpp.Handle
             $pPy = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $PSCommandPath, "py-test", "-BuildDir", $resolvedBuildDir) -NoNewWindow -PassThru -RedirectStandardOutput $pyOut -RedirectStandardError $pyErr
             $null = $pPy.Handle
@@ -521,6 +526,16 @@ switch ($Action) {
             }
             Write-Host ("[PASS] Parallel Test+ASan+Pytest finished in {0:F1}s" -f $swTests.Elapsed.TotalSeconds) -ForegroundColor Green
         } finally {
+            # A failed wave throws while the others may still run: stop them with their child
+            # processes (pytest-xdist workers, ToriGraph.exe) before removing their logs.
+            foreach ($child in @($pCpp, $pPy, $pAsanRun)) {
+                if ($child -and -not $child.HasExited) {
+                    # Under $ErrorActionPreference Stop, taskkill's stderr (a child that has just
+                    # ended) would throw here and replace the original error: send it to nul.
+                    cmd.exe /c "taskkill /T /F /PID $($child.Id) >nul 2>&1"
+                    $null = $child.WaitForExit(10000)
+                }
+            }
             Remove-Item -Path $logDir -Recurse -Force -ErrorAction SilentlyContinue
         }
         $swGate.Stop()

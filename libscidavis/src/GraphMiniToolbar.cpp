@@ -782,6 +782,17 @@ void GraphMiniToolbar::wrapRowsToFit()
             delete item;
         }
     }
+    // Buttons added while the bar is shown (a rebuild after a click) are only shown later by
+    // QLayout (queued _q_showIfNotHidden), so here they are still hidden and would count as
+    // zero width: the bar did not wrap, then grew into one long row. Show them now; buttons
+    // hidden on purpose (setVisible(false), wrapped separators) keep ExplicitShowHide.
+    if (isVisible()) {
+        for (int i = 0; i < d_layout->count(); ++i) {
+            QWidget *w = d_layout->itemAt(i)->widget();
+            if (w && w->isHidden() && !w->testAttribute(Qt::WA_WState_ExplicitShowHide))
+                w->show();
+        }
+    }
     const int margins = 10; // left + right of the outer layout
     const int limit = wrapWidthLimit() - margins;
     if (d_layout->sizeHint().width() <= limit)
