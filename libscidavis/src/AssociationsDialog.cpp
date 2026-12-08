@@ -239,8 +239,20 @@ void AssociationsDialog::changePlotAssociation(int curve, const QString &text)
                 existingEr->setTitle(erColShort);
                 existingEr->loadData();
             } else {
-                const QString fullErr = c->table()->name() + QLatin1Char('_') + erColShort;
-                graphGuard->addErrorBars(c->title().text(), c->table(), fullErr, dir);
+                const QString prefix = c->table()->name() + QLatin1Char('_');
+                const QString fullErr =
+                        erColShort.startsWith(prefix) ? erColShort : (prefix + erColShort);
+                if (graphGuard->addErrorBars(c->xColumnName(), c->title().text(), c->table(),
+                                             fullErr, dir)
+                    && graphGuard->curves() > 0) {
+                    auto *addedEr = dynamic_cast<QwtErrorPlotCurve *>(
+                            graphGuard->curve(graphGuard->curves() - 1));
+                    if (addedEr && addedEr->masterCurve() != c) {
+                        addedEr->detachFromMasterCurve();
+                        addedEr->setMasterCurve(c);
+                        addedEr->setVisible(c->isVisible());
+                    }
+                }
             }
         }
     } else if (lst.count() == 3) { // curve with error bars
@@ -722,6 +734,15 @@ void AssociationsDialog::updatePlotAssociation(int row, int col)
     if (cols.size() < 2)
         return;
 
+    const QString oldXyPrefix =
+            lst[0] + QStringLiteral(": ") + cols[0] + QLatin1Char(',') + cols[1];
+    DataCurve *curDc = (index < dataCurvesList.size() && graphGuard)
+            ? dynamic_cast<DataCurve *>(graphGuard->curve(dataCurvesList[index]))
+            : nullptr;
+    const bool isPlainDataCurve = (curDc != nullptr
+                                   && !dynamic_cast<QwtErrorPlotCurve *>(curDc)
+                                   && !dynamic_cast<VectorCurve *>(curDc));
+
     if (col == 1) {
         cols[0] = rowItem->text() + "(X)";
         text = lst[0] + ": " + cols.join(",");
@@ -733,9 +754,6 @@ void AssociationsDialog::updatePlotAssociation(int row, int col)
             cols[2] = rowItem->text() + (text.contains("(A)") ? "(A)" : "(X)");
             text = lst[0] + ": " + cols.join(",");
         } else if (text.count("(X)") == 1) {
-            const bool isPlainDataCurve = (index < dataCurvesList.size() && graphGuard
-                                           && !dynamic_cast<QwtErrorPlotCurve *>(
-                                                   graphGuard->curve(dataCurvesList[index])));
             if (isPlainDataCurve) {
                 int xErrSlot = -1;
                 for (int k = 2; k < cols.size(); ++k) {
@@ -760,9 +778,6 @@ void AssociationsDialog::updatePlotAssociation(int row, int col)
             cols[3] = rowItem->text() + "(M)";
             text = lst[0] + ": " + cols.join(",");
         } else if (!text.contains("(M)") && text.count("(X)") == 1) {
-            const bool isPlainDataCurve = (index < dataCurvesList.size() && graphGuard
-                                           && !dynamic_cast<QwtErrorPlotCurve *>(
-                                                   graphGuard->curve(dataCurvesList[index])));
             if (isPlainDataCurve) {
                 int yErrSlot = -1;
                 for (int k = 2; k < cols.size(); ++k) {
@@ -787,22 +802,55 @@ void AssociationsDialog::updatePlotAssociation(int row, int col)
         }
     }
 
-    // change associations for error bars depending on the curve "index"
-    QString old_as = plotAssociationsList[index];
-    for (int i = 0; i < (int)plotAssociationsList.count(); i++) {
-        QString as = plotAssociationsList[i];
-        if (i != index && as.startsWith(old_as + QLatin1Char(','))
-            && (as.contains("(xErr)") || as.contains("(yErr)"))) {
+    // Propagate parent X/Y or error-column changes to dependent error-bar rows
+    if (isPlainDataCurve && cols.size() >= 2 && graphGuard) {
+        if (col == 1 || col == 2) {
+            const QString newXyPrefix =
+                    lst[0] + QStringLiteral(": ") + cols[0] + QLatin1Char(',') + cols[1];
+            for (int i = 0; i < (int)plotAssociationsList.count(); i++) {
+                if (i == index || i >= dataCurvesList.size())
+                    continue;
+                auto *depErr =
+                        dynamic_cast<QwtErrorPlotCurve *>(graphGuard->curve(dataCurvesList[i]));
+                if (!depErr || depErr->masterCurve() != curDc)
+                    continue;
+                QString as = plotAssociationsList[i];
+                if (as.startsWith(oldXyPrefix + QLatin1Char(','))
+                    && (as.contains("(xErr)") || as.contains("(yErr)"))) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-            QStringList ls = as.split(",", Qt::SkipEmptyParts);
+                    QStringList ls = as.split(",", Qt::SkipEmptyParts);
 #else
-            QStringList ls = as.split(",", QString::SkipEmptyParts);
+                    QStringList ls = as.split(",", QString::SkipEmptyParts);
 #endif
-            if (ls.size() >= 3) {
-                as = text + "," + ls[2];
-                plotAssociationsList[i] = as;
-                if (associations->item(i))
-                    associations->item(i)->setText(as);
+                    if (ls.size() >= 3) {
+                        as = newXyPrefix + QLatin1Char(',') + ls[2];
+                        plotAssociationsList[i] = as;
+                        if (associations->item(i))
+                            associations->item(i)->setText(as);
+                    }
+                }
+            }
+        } else if ((col == 3 || col == 4) && text.count("(X)") == 1 && !text.contains("(A)")
+                   && !text.contains("(M)")) {
+            const QString errTag =
+                    (col == 3) ? QStringLiteral("(xErr)") : QStringLiteral("(yErr)");
+            const QString newErrTok = rowItem->text() + errTag;
+            for (int i = 0; i < (int)plotAssociationsList.count(); i++) {
+                if (i == index || i >= dataCurvesList.size())
+                    continue;
+                auto *depErr =
+                        dynamic_cast<QwtErrorPlotCurve *>(graphGuard->curve(dataCurvesList[i]));
+                if (!depErr || depErr->masterCurve() != curDc)
+                    continue;
+                QString as = plotAssociationsList[i];
+                if ((as.startsWith(oldXyPrefix + QLatin1Char(','))
+                     || depErr->table() != curDc->table())
+                    && as.contains(errTag)) {
+                    as = oldXyPrefix + QLatin1Char(',') + newErrTok;
+                    plotAssociationsList[i] = as;
+                    if (associations->item(i))
+                        associations->item(i)->setText(as);
+                }
             }
         }
     }

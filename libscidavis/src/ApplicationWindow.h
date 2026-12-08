@@ -489,7 +489,10 @@ public slots:
     //! name it) or the user cancelled an overwrite prompt.
     bool exportTablesToDirectory(const QString &dir, const QString &sep, bool colNames,
                                  bool expSelection, QString *failedTable = nullptr,
-                                 QString *error = nullptr);
+                                 QString *error = nullptr,
+                                 bool useExplicitOpts = false,
+                                 bool explicitUtf8Bom = true,
+                                 bool explicitLongNameUnits = true);
     void exportASCII(const QString &tableName, const QString &sep, bool colNames,
                      bool expSelection);
 

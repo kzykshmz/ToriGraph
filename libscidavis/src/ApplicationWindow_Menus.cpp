@@ -1766,8 +1766,15 @@ void ApplicationWindow::customMenu(MyWidget *w)
         actionPrint->setEnabled(true);
         actionCutSelection->setEnabled(true);
         actionCopySelection->setEnabled(true);
-        if (actionCopyPageImage)
-            actionCopyPageImage->setEnabled(w->inherits("MultiLayer"));
+        if (actionCopyPageImage) {
+            MultiLayer *sp = (d_modern_ribbon
+                              && d_modern_ribbon->workspaceLayoutMode()
+                                      == ModernRibbonBar::LayoutSplitTableGraph)
+                    ? qobject_cast<MultiLayer *>(d_modern_ribbon->splitPlotTarget())
+                    : nullptr;
+            const bool splitHasGraph = sp && windowsList().contains(sp) && sp->isVisible();
+            actionCopyPageImage->setEnabled(w->inherits("MultiLayer") || splitHasGraph);
+        }
         actionPasteSelection->setEnabled(true);
         actionClearSelection->setEnabled(true);
         actionSaveTemplate->setEnabled(true);

@@ -3035,8 +3035,8 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
         { "sqrt(x)", 5, 1 },
         { "abs(x)", 4, 1 },
         { "pow(x, y)", 4, 1 },
-        { "avg(col(\"...\"))", 9, 3 },
-        { "sum(col(\"...\"))", 9, 3 },
+        { "avg(col(\"1\"), col(\"2\"))", 9, 1 },
+        { "sum(col(\"1\"), col(\"2\"))", 9, 1 },
     };
     for (const FxFuncSpec &spec : kFxFuncs) {
         const QString expr = QString::fromLatin1(spec.expr);

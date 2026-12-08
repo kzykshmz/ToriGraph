@@ -196,7 +196,7 @@ private:
     QStringList d_user_functions, d_user_function_names, d_user_function_params;
     QStringList d_built_in_function_names, d_built_in_functions;
     QStringList d_plugin_function_names, d_plugin_functions, d_plugin_files_list, d_plugin_params;
-    QList<MyWidget *> *d_src_table;
+    QList<QPointer<MyWidget>> d_src_table;
 
     QCheckBox *boxUseBuiltIn;
     QStackedWidget *tw;

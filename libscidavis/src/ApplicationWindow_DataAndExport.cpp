@@ -1184,7 +1184,8 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
         QStringList sorted_files = files;
         sorted_files.sort();
 
-        Table *emptyInitialTable = nullptr;
+        QPointer<ApplicationWindow> self(this);
+        QPointer<Table> emptyInitialTable = nullptr;
         if (projectname == QLatin1String("untitled")) {
             const QList<MyWidget *> allWins = windowsList();
             if (allWins.size() == 1) {
@@ -1221,7 +1222,7 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
         const bool combineIntoSingleWorkbook =
                 property("_tg_import_single_workbook").toBool() && sorted_files.size() > 1;
         setProperty("_tg_import_single_workbook", QVariant());
-        QList<Table *> importedTables;
+        QList<QPointer<Table>> importedTables;
         for (int i = 0; i < sorted_files.size(); i++) {
             Table *w = newTable(sorted_files[i], local_column_separator, local_ignored_lines,
                                 local_rename_columns, local_strip_spaces, local_simplify_spaces,
@@ -1236,11 +1237,13 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                 setProperty("torigraph_last_import_error", msg);
                 if (!isNonInteractiveContext(this))
                     QMessageBox::warning(this, tr("ASCII Import Failed"), msg);
+                if (!self)
+                    return;
                 continue;
             }
             if (!firstNewTable) {
                 firstNewTable = w;
-                if (emptyInitialTable && emptyInitialTable != w) {
+                if (emptyInitialTable && emptyInitialTable.data() != w) {
                     emptyInitialTable->askOnCloseEvent(false);
                     if (emptyInitialTable->d_future_table)
                         emptyInitialTable->d_future_table->remove();
@@ -1270,16 +1273,21 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                 }
             }
         }
-        if (combineIntoSingleWorkbook && importedTables.size() >= 2) {
+        QList<Table *> liveImportedTables;
+        for (const QPointer<Table> &pt : importedTables) {
+            if (pt)
+                liveImportedTables.append(pt.data());
+        }
+        if (combineIntoSingleWorkbook && liveImportedTables.size() >= 2) {
             QString bookName = QFileInfo(sorted_files.first()).dir().dirName();
             if (bookName.isEmpty())
-                bookName = importedTables.first()->name();
+                bookName = liveImportedTables.first()->name();
             QString wbErr;
             WorkbookManager::instance(this)->createBookFromTables(
-                    bookName, importedTables, importedTables.first(), &wbErr);
-            offerPlotAfterImport(importedTables.first());
-        } else if (combineIntoSingleWorkbook && importedTables.size() == 1) {
-            offerPlotAfterImport(importedTables.first());
+                    bookName, liveImportedTables, liveImportedTables.first(), &wbErr);
+            offerPlotAfterImport(liveImportedTables.first());
+        } else if (combineIntoSingleWorkbook && liveImportedTables.size() == 1) {
+            offerPlotAfterImport(liveImportedTables.first());
         }
         modifiedProject();
         return;
@@ -2422,15 +2430,20 @@ void ApplicationWindow::exportAllTables(const QString &sep, bool colNames, bool 
 {
     if (isNonInteractiveContext(this))
         return;
+    QPointer<ExportDialog> edGuard(qobject_cast<ExportDialog *>(sender()));
+    const bool useExplicitOpts = !edGuard.isNull();
+    const bool explicitBom = edGuard ? edGuard->exportUtf8Bom() : true;
+    const bool explicitLongNameUnits = edGuard ? edGuard->exportLongNameUnits() : true;
     QString dir = QFileDialog::getExistingDirectory(
             this, tr("Choose a directory to export the tables to"), workingDir,
             QFileDialog::ShowDirsOnly);
     if (!dir.isEmpty()) {
         workingDir = dir;
         QString failedName, error;
-        if (exportTablesToDirectory(dir, sep, colNames, expSelection, &failedName, &error)) {
-            if (ExportDialog *ed = qobject_cast<ExportDialog *>(sender()))
-                invokeExportSaveSettings(ed, 0);
+        if (exportTablesToDirectory(dir, sep, colNames, expSelection, &failedName, &error,
+                                    useExplicitOpts, explicitBom, explicitLongNameUnits)) {
+            if (edGuard)
+                invokeExportSaveSettings(edGuard.data(), 0);
         } else if (!failedName.isEmpty() && !isNonInteractiveContext(this))
             statusBar()->showMessage(tr("Export stopped at table %1: %2").arg(failedName, error),
                                      15000);
@@ -2439,7 +2452,9 @@ void ApplicationWindow::exportAllTables(const QString &sep, bool colNames, bool 
 
 bool ApplicationWindow::exportTablesToDirectory(const QString &dir, const QString &sep,
                                                 bool colNames, bool expSelection,
-                                                QString *failedTable, QString *error)
+                                                QString *failedTable, QString *error,
+                                                bool useExplicitOpts, bool explicitUtf8Bom,
+                                                bool explicitLongNameUnits)
 {
     if (failedTable)
         failedTable->clear();
@@ -2450,8 +2465,11 @@ bool ApplicationWindow::exportTablesToDirectory(const QString &dir, const QStrin
 
     auto &settings = getSettings();
     Table::AsciiExportOptions opts;
-    opts.utf8Bom = settings.value("/General/ExportASCII/UTF8BOM", true).toBool();
-    opts.longNameAndUnits = settings.value("/General/ExportASCII/LongNameUnits", true).toBool();
+    opts.utf8Bom = useExplicitOpts ? explicitUtf8Bom
+                                   : settings.value("/General/ExportASCII/UTF8BOM", true).toBool();
+    opts.longNameAndUnits = useExplicitOpts
+            ? explicitLongNameUnits
+            : settings.value("/General/ExportASCII/LongNameUnits", true).toBool();
     // comma/semicolon separated files get .csv (Excel opens them directly), others .txt
     const QString trimmedSep = sep.trimmed();
     const QString ext = (trimmedSep == QLatin1String(",") || trimmedSep == QLatin1String(";"))
@@ -2532,6 +2550,10 @@ void ApplicationWindow::exportASCII(const QString &tableName, const QString &sep
 {
     if (isNonInteractiveContext(this))
         return;
+    QPointer<ExportDialog> edGuard(qobject_cast<ExportDialog *>(sender()));
+    const bool useExplicitOpts = !edGuard.isNull();
+    const bool explicitBom = edGuard ? edGuard->exportUtf8Bom() : true;
+    const bool explicitLongNameUnits = edGuard ? edGuard->exportLongNameUnits() : true;
     QPointer<Table> t = table(tableName);
     if (!t)
         return;
@@ -2574,15 +2596,19 @@ void ApplicationWindow::exportASCII(const QString &tableName, const QString &sep
 
         auto &settings = getSettings();
         Table::AsciiExportOptions opts;
-        opts.utf8Bom = settings.value("/General/ExportASCII/UTF8BOM", true).toBool();
-        opts.longNameAndUnits = settings.value("/General/ExportASCII/LongNameUnits", true).toBool();
+        opts.utf8Bom = useExplicitOpts
+                ? explicitBom
+                : settings.value("/General/ExportASCII/UTF8BOM", true).toBool();
+        opts.longNameAndUnits = useExplicitOpts
+                ? explicitLongNameUnits
+                : settings.value("/General/ExportASCII/LongNameUnits", true).toBool();
 
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
         const bool ok = t->exportASCII(fname, sep, colNames, expSelection, opts);
         QApplication::restoreOverrideCursor();
         if (ok) {
-            if (ExportDialog *ed = qobject_cast<ExportDialog *>(sender()))
-                invokeExportSaveSettings(ed, 0);
+            if (edGuard)
+                invokeExportSaveSettings(edGuard.data(), 0);
             statusBar()->showMessage(tr("Exported %1").arg(QDir::toNativeSeparators(fname)), 8000);
         } else {
             QMessageBox::warning(this, tr("Export Error"),
@@ -3293,6 +3319,16 @@ void ApplicationWindow::connectTable(Table *w)
 void ApplicationWindow::copyGraphAsOleObject()
 {
     QWidget *actW = d_workspace.activeSubWindow();
+    if ((!actW || (!actW->inherits("Graph3D") && !actW->inherits("MultiLayer")))
+        && d_modern_ribbon
+        && d_modern_ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph) {
+        if (MyWidget *sp = d_modern_ribbon->splitPlotTarget()) {
+            if (windowsList().contains(sp) && sp->isVisible()
+                && (sp->inherits("Graph3D") || sp->inherits("MultiLayer"))) {
+                actW = sp;
+            }
+        }
+    }
     if (!actW || (!actW->inherits("Graph3D") && !actW->inherits("MultiLayer"))) {
         // A table, matrix or note is active (or nothing): say so instead of doing nothing.
         const QString msg = ToriGraphOleUi::selectGraphFirstMessage();
@@ -3364,6 +3400,13 @@ void ApplicationWindow::copyPageAsHighDpiImage()
         w = d_workspace.currentSubWindow();
     if (!w)
         w = activeWindow();
+    if ((!w || !w->inherits("MultiLayer")) && d_modern_ribbon
+        && d_modern_ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph) {
+        if (MyWidget *sp = d_modern_ribbon->splitPlotTarget()) {
+            if (windowsList().contains(sp) && sp->isVisible() && sp->inherits("MultiLayer"))
+                w = sp;
+        }
+    }
     if (!w || !w->inherits("MultiLayer"))
         return;
 

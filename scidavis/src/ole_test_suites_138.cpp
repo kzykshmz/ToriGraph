@@ -120,10 +120,10 @@ int runSuite138GuiUxRankBC(ApplicationWindow *)
                  "B-5: ImportASCIIDialog missing table preview, encoding, or single-workbook toggle");
 
         TextDialog td(TextDialog::TextMarker, w);
-        if (QSpinBox *op = td.findChild<QSpinBox *>()) {
-            // Confirm opacity control accepts 0..100 range cleanly
-            CHECK138(op != nullptr, "C-1: TextDialog spinbox missing");
-        }
+        QSpinBox *op = td.findChild<QSpinBox *>();
+        CHECK138(op != nullptr && op->minimum() == 0 && op->maximum() == 100
+                         && op->suffix() == QStringLiteral("%"),
+                 "C-1: TextDialog opacity spinbox must accept 0..100%");
 
         ExportDialog xd(w);
         xd.setDeferSettingsSave(true);

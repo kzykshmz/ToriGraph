@@ -352,7 +352,6 @@ FitDialog::FitDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 
     d_fitter = 0;
     d_graph = 0;
-    d_src_table = 0;
 
     tw = new QStackedWidget();
 
@@ -391,8 +390,6 @@ FitDialog::~FitDialog()
             d_fitter = nullptr;
         }
     }
-    delete d_src_table;
-    d_src_table = nullptr;
 }
 
 void FitDialog::initFitPage()
@@ -1258,6 +1255,7 @@ void FitDialog::setGraph(Graph *g)
     d_graph = g;
     d_result_box = nullptr;
     d_result_box_graph = nullptr;
+    d_result_box_key = -1;
     boxCurve->clear();
     boxCurve->addItems(d_graph->analysableCurvesList());
 
@@ -2674,22 +2672,29 @@ void FitDialog::changeDataRange()
 void FitDialog::setSrcTables(QList<MyWidget *> *tables)
 {
     tableNamesBox->clear();
-    if (d_src_table && d_src_table != tables) {
-        delete d_src_table;
-        d_src_table = nullptr;
-    }
+    d_src_table.clear();
     if (!tables || tables->isEmpty()) {
         delete tables;
-        d_src_table = nullptr;
         tableNamesBox->addItem(tr("No data tables"));
         colNamesBox->clear();
         colNamesBox->addItem(tr("No data tables"));
         return;
     }
 
-    d_src_table = tables;
-    foreach (QWidget *i, *d_src_table)
-        tableNamesBox->addItem(i->objectName());
+    for (MyWidget *mw : *tables) {
+        if (mw) {
+            d_src_table.append(mw);
+            tableNamesBox->addItem(mw->objectName());
+        }
+    }
+    delete tables;
+
+    if (d_src_table.isEmpty()) {
+        tableNamesBox->addItem(tr("No data tables"));
+        colNamesBox->clear();
+        colNamesBox->addItem(tr("No data tables"));
+        return;
+    }
 
     const QString curveTitle = boxCurve->currentText();
     int bestIdx = -1;
@@ -2711,10 +2716,11 @@ void FitDialog::selectSrcTable(int tabnr)
 {
     colNamesBox->clear();
 
-    if (d_src_table && tabnr >= 0 && tabnr < d_src_table->count()) {
-        Table *t = qobject_cast<Table *>(d_src_table->at(tabnr));
-        if (t)
-            colNamesBox->addItems(t->colNames());
+    if (tabnr >= 0 && tabnr < d_src_table.count()) {
+        if (MyWidget *mw = d_src_table.at(tabnr).data()) {
+            if (Table *t = qobject_cast<Table *>(mw))
+                colNamesBox->addItems(t->colNames());
+        }
     }
 }
 

@@ -644,9 +644,9 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
 
     // Quick Export / PowerPoint Copy / Auto-adjust Margins right below Size & DPI
     {
-        QHBoxLayout *expRow = new QHBoxLayout();
-        expRow->setContentsMargins(0, 0, 0, 0);
-        expRow->setSpacing(4);
+        QVBoxLayout *expCol = new QVBoxLayout();
+        expCol->setContentsMargins(0, 0, 0, 0);
+        expCol->setSpacing(4);
         d_btn_export_image = new QPushButton(page);
         d_btn_export_image->setIcon(IconLoader::duotoneIcon(QStringLiteral("export-image"), 14));
         d_btn_export_image->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
@@ -665,9 +665,9 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
             d_app->activateSubWindow(d_target_ml);
             d_app->copyGraphAsOleObject();
         });
-        expRow->addWidget(d_btn_export_image, 1);
-        expRow->addWidget(d_btn_copy_pptx, 1);
-        lay->addLayout(expRow);
+        expCol->addWidget(d_btn_export_image);
+        expCol->addWidget(d_btn_copy_pptx);
+        lay->addLayout(expCol);
 
         d_btn_auto_adjust_margins = new QPushButton(page);
         d_btn_auto_adjust_margins->setIcon(
@@ -1591,17 +1591,17 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_combo_font_scope->addItem(QString(), 0);
     d_combo_font_scope->addItem(QString(), 1);
 
-    QHBoxLayout *titlePtRow = new QHBoxLayout();
+    QVBoxLayout *titlePtRow = new QVBoxLayout();
     titlePtRow->setContentsMargins(0, 0, 0, 0);
-    titlePtRow->setSpacing(4);
-    titlePtRow->addWidget(d_spin_axis_title_pt, 1);
-    titlePtRow->addWidget(d_lbl_axis_title_slide_pt, 0);
+    titlePtRow->setSpacing(1);
+    titlePtRow->addWidget(d_spin_axis_title_pt);
+    titlePtRow->addWidget(d_lbl_axis_title_slide_pt);
 
-    QHBoxLayout *tickPtRow = new QHBoxLayout();
+    QVBoxLayout *tickPtRow = new QVBoxLayout();
     tickPtRow->setContentsMargins(0, 0, 0, 0);
-    tickPtRow->setSpacing(4);
-    tickPtRow->addWidget(d_spin_axis_tick_pt, 1);
-    tickPtRow->addWidget(d_lbl_axis_tick_slide_pt, 0);
+    tickPtRow->setSpacing(1);
+    tickPtRow->addWidget(d_spin_axis_tick_pt);
+    tickPtRow->addWidget(d_lbl_axis_tick_slide_pt);
 
     fntGrid->addWidget(d_lbl_title_pt, 0, 0);
     fntGrid->addLayout(titlePtRow, 0, 1);
@@ -1948,12 +1948,10 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         }
     });
     ptBarLay->addWidget(d_lbl_curve_pt_info);
-    QHBoxLayout *ptBtnRow = new QHBoxLayout();
-    ptBtnRow->setContentsMargins(0, 0, 0, 0);
-    ptBtnRow->setSpacing(4);
-    ptBtnRow->addWidget(d_btn_curve_pt_table, 1);
-    ptBtnRow->addWidget(d_btn_curve_pt_mask, 1);
-    ptBarLay->addLayout(ptBtnRow);
+    d_btn_curve_pt_table->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    d_btn_curve_pt_mask->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    ptBarLay->addWidget(d_btn_curve_pt_table);
+    ptBarLay->addWidget(d_btn_curve_pt_mask);
     d_curve_pt_bar->hide();
     lay->addWidget(d_curve_pt_bar);
 
@@ -3845,11 +3843,11 @@ QWidget *GraphInspectorDock::buildLegendInspector()
             QStringLiteral("QLabel { font-size: 8.5pt; color: #64748B; }"));
     d_lbl_leg_slide_pt->hide();
 
-    QHBoxLayout *legPtRow = new QHBoxLayout();
+    QVBoxLayout *legPtRow = new QVBoxLayout();
     legPtRow->setContentsMargins(0, 0, 0, 0);
-    legPtRow->setSpacing(4);
-    legPtRow->addWidget(d_spin_leg_font_pt, 1);
-    legPtRow->addWidget(d_lbl_leg_slide_pt, 0);
+    legPtRow->setSpacing(1);
+    legPtRow->addWidget(d_spin_leg_font_pt);
+    legPtRow->addWidget(d_lbl_leg_slide_pt);
 
     legGrid->addWidget(d_chk_leg_visible, 0, 0, 1, 2);
     legGrid->addWidget(d_btn_leg_auto_avoid, 1, 0, 1, 2);
@@ -4221,11 +4219,11 @@ QWidget *GraphInspectorDock::buildLegendInspector()
         self->syncLegendControls();
     });
 
-    QHBoxLayout *ptSizeRow = new QHBoxLayout();
+    QVBoxLayout *ptSizeRow = new QVBoxLayout();
     ptSizeRow->setContentsMargins(0, 0, 0, 0);
-    ptSizeRow->setSpacing(4);
-    ptSizeRow->addWidget(d_spin_plot_title_pt, 1);
-    ptSizeRow->addWidget(d_lbl_plot_title_slide_pt, 0);
+    ptSizeRow->setSpacing(1);
+    ptSizeRow->addWidget(d_spin_plot_title_pt);
+    ptSizeRow->addWidget(d_lbl_plot_title_slide_pt);
 
     ptGrid->addWidget(d_lbl_plot_title_text, 0, 0);
     ptGrid->addWidget(d_edit_plot_title, 0, 1);

@@ -101,31 +101,43 @@ void MultiPeakFitTool::removePeakMarkers()
 
 bool MultiPeakFitTool::eventFilter(QObject *obj, QEvent *event)
 {
-    if (event->type() == QEvent::MouseButtonRelease) {
+    QWidget *canvas = (d_graph && d_graph->plotWidget()) ? d_graph->plotWidget()->canvas() : nullptr;
+    if (event->type() == QEvent::MouseButtonPress && obj == canvas) {
         QMouseEvent *me = static_cast<QMouseEvent *>(event);
-        if (me->button() == Qt::LeftButton && d_picker_tool && d_picker_tool->selectedCurve()
-            && d_picker_tool->selectedPoint() >= 0) {
-            QwtPlotCurve *selCurve = d_picker_tool->selectedCurve();
-            const int selPt = d_picker_tool->selectedPoint();
-            d_picker_tool->setProperty("_tg_last_click_pt", selPt);
-            d_picker_tool->setProperty("_tg_last_click_curve",
-                                       QVariant::fromValue(static_cast<void *>(selCurve)));
-            QPointer<MultiPeakFitTool> self(this);
-            selectPeak(selCurve, selPt);
-            if (!self)
+        if (me->button() == Qt::LeftButton && d_picker_tool)
+            d_picker_tool->setProperty("_tg_suppress_next_release", false);
+    } else if (event->type() == QEvent::MouseButtonRelease && obj == canvas) {
+        QMouseEvent *me = static_cast<QMouseEvent *>(event);
+        if (me->button() == Qt::LeftButton && d_picker_tool) {
+            if (d_picker_tool->property("_tg_suppress_next_release").toBool()) {
+                d_picker_tool->setProperty("_tg_suppress_next_release", false);
                 return true;
-            return false;
+            }
+            if (d_picker_tool->selectedCurve() && d_picker_tool->selectedPoint() >= 0) {
+                QwtPlotCurve *selCurve = d_picker_tool->selectedCurve();
+                const int selPt = d_picker_tool->selectedPoint();
+                d_picker_tool->setProperty("_tg_last_click_pt", selPt);
+                d_picker_tool->setProperty("_tg_last_click_curve",
+                                           QVariant::fromValue(static_cast<void *>(selCurve)));
+                QPointer<MultiPeakFitTool> self(this);
+                selectPeak(selCurve, selPt);
+                if (!self)
+                    return true;
+                return false;
+            }
         }
-    } else if (event->type() == QEvent::MouseButtonDblClick) {
-        if (d_picker_tool && d_picker_tool->selectedCurve()) {
+    } else if (event->type() == QEvent::MouseButtonDblClick && obj == canvas) {
+        QMouseEvent *me = static_cast<QMouseEvent *>(event);
+        if (me->button() == Qt::LeftButton && d_picker_tool && d_picker_tool->selectedCurve()) {
             const int lastPt = d_picker_tool->property("_tg_last_click_pt").toInt();
             void *lastCurve =
                     d_picker_tool->property("_tg_last_click_curve").value<void *>();
             if (lastCurve == static_cast<void *>(d_picker_tool->selectedCurve())
                 && lastPt == d_picker_tool->selectedPoint()) {
-                return true;
+                d_picker_tool->setProperty("_tg_suppress_next_release", true);
             }
         }
+        return true;
     } else if (event->type() == QEvent::KeyPress) {
         QKeyEvent *ke = static_cast<QKeyEvent *>(event);
         if (ke->key() == Qt::Key_Space) {

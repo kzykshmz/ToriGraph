@@ -405,7 +405,7 @@ ModernRibbonBar::ModernRibbonBar(ApplicationWindow *app, QWidget *parent)
             "  border: 1px solid transparent;"
             "  border-top-left-radius: 7px;"
             "  border-top-right-radius: 7px;"
-            "  padding: 5px 11px;"
+            "  padding: 5px 8px;"
             "  margin-right: 1px;"
             "  margin-top: 3px;"
             "  font-family: 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
@@ -586,6 +586,9 @@ ModernRibbonBar::ModernRibbonBar(ApplicationWindow *app, QWidget *parent)
             "  font-size: 10pt;"
             "  font-weight: 600;"
             "}"
+            "QToolButton.RibbonHeaderPill[compactToggle=\"true\"] {"
+            "  padding: 0px;"
+            "}"
             "QToolButton.RibbonHeaderPill:hover {"
             "  background-color: #EFF6FF;"
             "  color: #1D4ED8;"
@@ -733,6 +736,7 @@ ModernRibbonBar::ModernRibbonBar(ApplicationWindow *app, QWidget *parent)
         QToolButton *b = new QToolButton(topStrip);
         b->setObjectName(objName);
         b->setProperty("class", QStringLiteral("RibbonHeaderPill"));
+        b->setProperty("compactToggle", true);
         b->setToolButtonStyle(Qt::ToolButtonIconOnly);
         if (!iconId.isEmpty())
             b->setIcon(IconLoader::duotoneIcon(iconId, 16, false));
@@ -2209,6 +2213,7 @@ void ModernRibbonBar::importDataUnified()
 {
     if (d_shutting_down || !d_app)
         return;
+    QPointer<ModernRibbonBar> self(this);
     const QString filter = tr(
             "Data & Origin Files (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;"
             "CSV / ASCII Data (*.csv *.tsv *.tab *.txt *.dat *.asc);;"
@@ -2217,7 +2222,7 @@ void ModernRibbonBar::importDataUnified()
             "All Files (*)");
     const QString fn = QFileDialog::getOpenFileName(
             d_app, tr("Import Data or Origin Project"), d_app->workingDir, filter);
-    if (fn.isEmpty())
+    if (!self || d_shutting_down || !d_app || fn.isEmpty())
         return;
     d_app->workingDir = QFileInfo(fn).absolutePath();
     const QString ext = QFileInfo(fn).suffix().toLower();

@@ -2984,16 +2984,23 @@ void MultiLayer::dropEvent(QDropEvent *e)
     if (!app)
         return;
 
+    QPointer<MultiLayer> self(this);
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<Graph> targetGrGuard(targetGr);
+
     if (isColMime) {
-        if (app->handleColumnMimeDrop(e->mimeData(), this, targetGr, targetAxisId, replaceExisting)) {
-            refreshLayerButtonBadges();
-            e->acceptProposedAction();
+        if (appGuard->handleColumnMimeDrop(e->mimeData(), this, targetGrGuard.data(), targetAxisId,
+                                           replaceExisting)) {
+            if (self) {
+                refreshLayerButtonBadges();
+                e->acceptProposedAction();
+            }
         }
         return;
     }
 
     QSet<Table *> beforeTables;
-    for (MyWidget *mw : app->windowsList()) {
+    for (MyWidget *mw : appGuard->windowsList()) {
         if (Table *t = qobject_cast<Table *>(mw))
             beforeTables.insert(t);
     }
@@ -3002,10 +3009,12 @@ void MultiLayer::dropEvent(QDropEvent *e)
     urlMime.setUrls(dataUrls);
     QDropEvent importEvt(QPointF(0.0, 0.0), Qt::CopyAction, &urlMime, e->mouseButtons(),
                          e->keyboardModifiers());
-    QApplication::sendEvent(app, &importEvt);
+    QApplication::sendEvent(appGuard.data(), &importEvt);
+    if (!self || !appGuard)
+        return;
 
-    QList<Table *> newTables;
-    for (MyWidget *mw : app->windowsList()) {
+    QList<QPointer<Table>> newTables;
+    for (MyWidget *mw : appGuard->windowsList()) {
         if (Table *t = qobject_cast<Table *>(mw)) {
             if (!beforeTables.contains(t))
                 newTables.append(t);
@@ -3013,8 +3022,9 @@ void MultiLayer::dropEvent(QDropEvent *e)
     }
 
     bool plottedAny = false;
-    QPointer<MultiLayer> self(this);
-    for (Table *t : newTables) {
+    for (const QPointer<Table> &t : newTables) {
+        if (!self || !appGuard)
+            return;
         if (!t || t->numCols() <= 0 || t->numRows() <= 0)
             continue;
         QJsonArray colArr;
@@ -3036,14 +3046,17 @@ void MultiLayer::dropEvent(QDropEvent *e)
         QMimeData colMime;
         colMime.setData(QLatin1String(MultiLayer::kColumnMimeType),
                         QJsonDocument(payload).toJson(QJsonDocument::Compact));
-        if (app->handleColumnMimeDrop(&colMime, this, targetGr, targetAxisId,
-                                      replaceExisting && !plottedAny)) {
+        Graph *gr = (targetGrGuard && layersList().contains(targetGrGuard.data()))
+                ? targetGrGuard.data()
+                : (activeGraph() ? activeGraph() : layer(1));
+        if (appGuard->handleColumnMimeDrop(&colMime, this, gr, targetAxisId,
+                                           replaceExisting && !plottedAny)) {
             plottedAny = true;
         }
     }
 
-    if (self && plottedAny) {
-        app->activateSubWindow(this);
+    if (self && appGuard && plottedAny) {
+        appGuard->activateSubWindow(this);
         refreshLayerButtonBadges();
         e->acceptProposedAction();
     }

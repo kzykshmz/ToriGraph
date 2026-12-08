@@ -5238,9 +5238,15 @@ MultiLayer *ApplicationWindow::addTableSelectionToActiveOrRecentGraph(Table *src
     table->setProperty("_tg_add_target_ml", QVariant());
     table->setProperty("_tg_add_use_right_y", QVariant());
 
-    MultiLayer *explicitTargetMl = qobject_cast<MultiLayer *>(propTargetObj);
-    if (explicitTargetMl && !windowsList().contains(explicitTargetMl))
-        explicitTargetMl = nullptr;
+    MultiLayer *explicitTargetMl = nullptr;
+    if (propTargetObj) {
+        for (MyWidget *mw : windowsList()) {
+            if (static_cast<QObject *>(mw) == propTargetObj) {
+                explicitTargetMl = qobject_cast<MultiLayer *>(mw);
+                break;
+            }
+        }
+    }
 
     const bool hasExplicitStyle = (style >= 0);
     int plotStyle = hasExplicitStyle ? style : defaultCurveStyle;

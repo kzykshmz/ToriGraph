@@ -1063,14 +1063,7 @@ void GraphInspectorDock::openDetailsDialogForPage()
     const Graph::GraphSelection sel = g ? g->currentSelection() : Graph::GraphSelection();
     switch (page) {
     case PageTabAxis:
-        if (g && sel.kind == Graph::GraphSelection::ReferenceLine && sel.primaryId >= 0
-            && sel.primaryId < g->referenceLines().size()) {
-            QPointer<GraphInspectorDock> self(this);
-            if (g->editReferenceLineDialog(sel.primaryId) && self)
-                self->refreshAll();
-        } else {
-            openAxesDialogForQwtAxis(g, qBound(0, d_active_axis, 3), true);
-        }
+        openAxesDialogForQwtAxis(g, qBound(0, d_active_axis, 3), true);
         break;
     case PageTabCurve: {
         int idx = -1;
@@ -1087,7 +1080,12 @@ void GraphInspectorDock::openDetailsDialogForPage()
         break;
     }
     case PageTabLegend:
-        if (g && sel.kind == Graph::GraphSelection::PlotTitle) {
+        if (g && sel.kind == Graph::GraphSelection::ReferenceLine && sel.primaryId >= 0
+            && sel.primaryId < g->referenceLines().size()) {
+            QPointer<GraphInspectorDock> self(this);
+            if (g->editReferenceLineDialog(sel.primaryId) && self)
+                self->refreshAll();
+        } else if (g && sel.kind == Graph::GraphSelection::PlotTitle) {
             d_app->showTitleDialog();
         } else if (g && sel.kind == Graph::GraphSelection::ArrowAnnotation && sel.primaryId >= 0) {
             g->setSelectedMarker(sel.primaryId);
@@ -1099,11 +1097,23 @@ void GraphInspectorDock::openDetailsDialogForPage()
             g->setSelectedMarker(sel.primaryId);
             d_app->showTextDialog();
         } else if (g && g->legend()) {
-            setCollapsedRail(false);
-            show();
-            raise();
-            switchToInspectorPage(PageTabLegend);
-            syncLegendControls();
+            long legendKey = -1;
+            for (int k : g->textMarkerKeys()) {
+                if (g->textMarker(k) == g->legend()) {
+                    legendKey = k;
+                    break;
+                }
+            }
+            if (legendKey >= 0) {
+                g->setSelectedMarker(legendKey);
+                d_app->showTextDialog();
+            } else {
+                setCollapsedRail(false);
+                show();
+                raise();
+                switchToInspectorPage(PageTabLegend);
+                syncLegendControls();
+            }
         } else if (g) {
             const QString before = safeMl->captureUndoSnapshot();
             g->newLegend();

@@ -1218,8 +1218,8 @@ void GraphInspectorDock::applyCollapsedGeometry()
     }
 
     if (d_collapsed_rail) {
-        // Always keep a visible clickable 48px vertical rail when collapsed.
-        const int targetW = 48;
+        // Always keep a visible clickable vertical rail wide enough for 46px buttons + margins.
+        const int targetW = 52;
         setMinimumWidth(targetW);
         setMaximumWidth(targetW);
         resize(targetW, height());
@@ -1796,7 +1796,7 @@ void GraphInspectorDock::buildUi()
         b->setAutoRaise(true);
         if (!iconId.isEmpty()) {
             b->setObjectName(QStringLiteral("InspectorRailTabBtn"));
-            b->setFixedSize(42, 40);
+            b->setFixedSize(46, 40);
             b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
             b->setIcon(IconLoader::duotoneIcon(iconId, 16));
             b->setIconSize(QSize(16, 16));
@@ -2394,7 +2394,7 @@ void GraphInspectorDock::retranslateUi()
     if (d_rail_expand_btn)
         d_rail_expand_btn->setToolTip(tr("Expand Graph Inspector (Ctrl+Shift+I)"));
     if (d_rail_page_btn) {
-        d_rail_page_btn->setText(tr("Overall"));
+        d_rail_page_btn->setText(tr("Page"));
         d_rail_page_btn->setToolTip(tr("Page & Layer Properties"));
     }
     if (d_rail_axis_btn) {

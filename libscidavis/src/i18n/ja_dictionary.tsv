@@ -8068,3 +8068,42 @@ Unmask This Data Point (Row %1)	このデータ点のマスクを解除 (行 %1)
 View and customize ToriGraph keyboard shortcuts	ToriGraph のキーボードショートカットを表示・変更
 X Axis (Log10)	X 軸 (Log10)
 Y Axis (Log10)	Y 軸 (Log10)
+(Slide: %1 pt)	(スライド: %1 pt)
+Add Error Bars from Worksheet	ワークシートからエラーバーを追加
+Added %1 error bar column(s) from %2 to %3.	%2 から %3 に %1 本のエラーバー列を追加しました。
+Change Arrow Color	矢印の色を変更
+Change Arrow Width	矢印の線幅を変更
+Copy as Image (High-Res PNG)	画像としてコピー (高解像度 PNG)
+Drag column header to a graph to add a curve	列見出しをグラフへドラッグして曲線を追加
+Drop file to add curve(s) on Left Y	ドロップして左 Y 軸に曲線を追加
+Drop file to add curve(s) on Right Y	ドロップして右 Y 軸に曲線を追加
+Edit Reference Value...	基準値を編集...
+End Arrow	終点矢印
+Exponential Fit	指数関数フィット
+H (Y)	水平 (Y)
+Keep the fit curve on the graph (it disappears when the gadget is closed)	フィット曲線をグラフに残す (ガジェットを閉じると消去されます)
+Log10	対数 (Log10)	GraphInspectorDock
+Log10 Scale	対数 (Log10) スケール
+Mask Point	データ点をマスク
+Mask This Point	この点をマスク
+Open Legend settings in Inspector	インスペクタで凡例設定を開く
+Open Reference Line in Inspector	インスペクタで基準線を開く
+Open Table at Row %1	ワークシートの行 %1 を開く
+Optional label...	ラベル (任意)...
+Peak %1/%2 selected (x=%3, y=%4). Click next peak or press 'Space' to auto-detect remaining peaks!	ピーク %1/%2 を選択しました (x=%3, y=%4)。次のピークをクリックするか、Space キーで残りを自動検出します。
+Peak 0/%1: click a peak on the curve to select it, or press 'Space' to auto-detect remaining peaks (Esc to cancel).	ピーク 0/%1: 曲線上のピークをクリックして選択するか、Space キーで残りを自動検出します (Esc で中止)。
+Select Line/Arrow Color	線・矢印の色を選択
+Show Problem Highlights (Red Box)	問題箇所の赤枠ハイライトを表示
+Start Arrow	始点矢印
+The selected columns have different numbers of valid rows!	選択した列の有効行数が一致しません。
+The selected error column could not be found!	選択したエラーバー列が見つかりませんでした。
+This kind of curve is not handled by ToriGraph!	この種類の曲線は ToriGraph でサポートされていません。
+Toggle End Arrowhead	終点矢印の切替
+Toggle Horizontal / Vertical	水平 / 垂直の切替
+Toggle Start Arrowhead	始点矢印の切替
+Transparent page background	ページ背景を透明にする
+Unmask Point	データ点のマスクを解除
+Unmask This Point	この点のマスクを解除
+V (X)	垂直 (X)
+X value:	X 値:
+Y value:	Y 値:

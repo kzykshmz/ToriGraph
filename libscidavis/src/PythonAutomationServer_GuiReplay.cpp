@@ -875,25 +875,33 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
         const int settleMs = optionalIntIn(params, QStringLiteral("settle_ms"), 50, 0, 60000);
         const int timeoutMs = optionalIntIn(params, QStringLiteral("timeout_ms"), 10000, 0, 600000);
 
-        QWidget *w = nullptr;
+        QPointer<ApplicationWindow> appGuard(d_app);
+        QPointer<QWidget> w;
         const QJsonValue targetVal = params.value(QStringLiteral("target"));
         const QString objectName =
                 optionalJsonString(params, QStringLiteral("object_name")).trimmed();
         const QString windowParam = optionalJsonString(params, QStringLiteral("window"));
+        const bool hadExplicitTarget =
+                (!targetVal.isUndefined() && !targetVal.isNull()) || !objectName.isEmpty();
         if (!targetVal.isUndefined() && !targetVal.isNull()) {
             if (!targetVal.isObject())
                 throwInvalidParams(QStringLiteral("Parameter 'target' must be an object."));
             QString err;
-            w = GuiEventRecorder::resolveWidget(d_app, targetVal.toObject(), &err);
+            w = GuiEventRecorder::resolveWidget(appGuard, targetVal.toObject(), &err);
             if (!w)
                 throw RpcDispatchException(-32000, err);
         } else if (!objectName.isEmpty()) {
-            w = findClickWidget(d_app, windowParam, objectName, QString()).widget;
+            w = findClickWidget(appGuard, windowParam, objectName, QString()).widget;
         }
         if (w) {
             w->setFocus(Qt::OtherFocusReason);
             QApplication::processEvents();
-        } else {
+            if (!appGuard)
+                throwRpcRuntime(QStringLiteral("Application window closed during gui.key."));
+            if (!w && hadExplicitTarget)
+                throwRpcRuntime(QStringLiteral("Target widget destroyed while focusing for gui.key."));
+        }
+        if (!w) {
             w = QApplication::focusWidget();
             if (!w)
                 w = QApplication::activePopupWidget();
@@ -902,12 +910,12 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
             if (!w)
                 w = QApplication::activeWindow();
             if (!w)
-                w = d_app;
+                w = appGuard;
         }
-        if (!w)
+        if (!w || !appGuard)
             throwRpcRuntime(QStringLiteral("No target widget available for gui.key."));
 
-        const QJsonObject targetDesc = GuiEventRecorder::describeWidget(w, d_app);
+        const QJsonObject targetDesc = GuiEventRecorder::describeWidget(w.data(), appGuard.data());
         QJsonArray events;
         double tCursor = 0.0;
         auto pushKeyPair = [&](int qtKey, Qt::KeyboardModifiers km, const QString &chText) {
@@ -999,7 +1007,10 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
                         .trimmed();
         const QJsonValue widgetTargetVal = params.value(QStringLiteral("widget_target"));
 
+        QPointer<ApplicationWindow> appGuard(d_app);
         QApplication::processEvents();
+        if (!appGuard)
+            throwRpcRuntime(QStringLiteral("Application window closed before gui.screenshot."));
         QPixmap pix;
         QString err;
         QString targetLabel = target;
@@ -1007,13 +1018,14 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
             if (!widgetTargetVal.isObject())
                 throwInvalidParams(
                         QStringLiteral("Parameter 'widget_target' must be an object."));
-            QWidget *w = GuiEventRecorder::resolveWidget(d_app, widgetTargetVal.toObject(), &err);
+            QPointer<QWidget> w =
+                    GuiEventRecorder::resolveWidget(appGuard, widgetTargetVal.toObject(), &err);
             if (!w)
                 throw RpcDispatchException(-32000, err);
-            pix = w->grab();
             targetLabel = w->objectName().isEmpty() ? widgetClassName(w) : w->objectName();
+            pix = w->grab();
         } else {
-            pix = GuiEventRecorder::grabScreenshot(d_app, target, &err);
+            pix = GuiEventRecorder::grabScreenshot(appGuard, target, &err);
         }
         if (pix.isNull())
             throw RpcDispatchException(-32000, err.isEmpty() ? QStringLiteral("Screenshot failed.") : err);

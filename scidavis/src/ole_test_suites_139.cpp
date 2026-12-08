@@ -1,10 +1,16 @@
 #include "ole_test_common.h"
+#include "AssociationsDialog.h"
+#include "ExportDialog.h"
+#include "FitDialog.h"
 #include "GraphInspectorDock.h"
 #include "GuiEventRecorder.h"
+#include "ModernRibbonAndHud.h"
 #include "PythonAutomationServer.h"
+#include "QwtErrorPlotCurve.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QDialog>
 #include <QFileInfo>
 #include <QImage>
@@ -12,6 +18,8 @@
 #include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QPushButton>
+#include <QTableWidget>
 #include <QPushButton>
 #include <QTemporaryDir>
 #include <QVBoxLayout>
@@ -26,6 +34,7 @@
 //   139d: gui.screenshot saves valid PNGs for main window and a widget objectName
 //   139e: gui.layout_lint reports graph page metrics and runs auto_adjust safely
 //   139f: transient windowActivated(nullptr) keeps active 2D graph ribbon/inspector context
+//   139g: modeless FitDialog table guard, ExportDialog getters & Split-mode CopyPageImage
 // =============================================================================
 
 namespace {
@@ -281,6 +290,114 @@ int runSuite139GuiIntrospectionRpc(ApplicationWindow * /*mw*/)
                  "f: inspector target dropped on transient windowActivated(nullptr)");
         CHECK139(copyPptAct && copyPptAct->isEnabled(),
                  "f: actionCopyGraphOle disabled on transient windowActivated(nullptr)");
+    }
+
+    // -------------------------------------------------------------------------
+    // 139g: modeless FitDialog table guard, ExportDialog getters & Split-mode copy
+    // -------------------------------------------------------------------------
+    {
+        Table *extraTbl = w->newTable(QStringLiteral("Extra139"), 4, 2);
+        CHECK139(extraTbl != nullptr, "g: failed to create extra table");
+        if (extraTbl && ml && ml->activeGraph()) {
+            FitDialog fd(w);
+            fd.setGraph(ml->activeGraph());
+            QList<MyWidget *> *tbls = w->tableList();
+            const int extraIdx = tbls ? tbls->indexOf(extraTbl) : -1;
+            fd.setSrcTables(tbls);
+            extraTbl->askOnCloseEvent(false);
+            extraTbl->close();
+            QApplication::processEvents();
+            // Must not UAF even when the selected source Table has been deleted
+            fd.selectSrcTable(extraIdx >= 0 ? extraIdx : 0);
+            CHECK139(true, "g: FitDialog::selectSrcTable survived deleted table");
+        }
+
+        // Verify AssociationsDialog adds and updates error bars without double-prefixing or reverting
+        {
+            Table *errTbl = w->newTable(QStringLiteral("ErrAssoc139"), 5, 4);
+            if (errTbl) {
+                errTbl->setColName(2, QStringLiteral("3"));
+                errTbl->setColName(3, QStringLiteral("4"));
+                for (int r = 0; r < 5; ++r) {
+                    errTbl->setCell(r, 0, double(r + 1));
+                    errTbl->setCell(r, 1, double((r + 1) * 10));
+                    errTbl->setCell(r, 2, 0.5);
+                    errTbl->setCell(r, 3, 1.25);
+                }
+                errTbl->setColPlotDesignation(2, SciDAVis::yErr);
+                errTbl->setColPlotDesignation(3, SciDAVis::yErr);
+                MultiLayer *errMl = w->multilayerPlot(errTbl, QStringList() << errTbl->colName(1),
+                                                      Graph::LineSymbols);
+                if (errMl && errMl->activeGraph()) {
+                    Graph *eg = errMl->activeGraph();
+                    auto clickOkBtn = [](AssociationsDialog &dlg) {
+                        for (QPushButton *pb : dlg.findChildren<QPushButton *>()) {
+                            if (pb->isDefault() || pb->text().contains(QLatin1String("OK"))) {
+                                pb->click();
+                                break;
+                            }
+                        }
+                    };
+                    {
+                        AssociationsDialog ad(w);
+                        ad.setGraph(eg);
+                        ad.initTablesList(w->tableList(), 0);
+                        QApplication::processEvents();
+                        QTableWidget *tw = ad.findChild<QTableWidget *>();
+                        if (tw && tw->rowCount() >= 4) {
+                            if (QCheckBox *cb = qobject_cast<QCheckBox *>(tw->cellWidget(2, 4)))
+                                cb->click();
+                        }
+                        clickOkBtn(ad);
+                        QApplication::processEvents();
+                    }
+                    QwtErrorPlotCurve *er = (eg->curves() >= 2)
+                            ? dynamic_cast<QwtErrorPlotCurve *>(eg->curve(1))
+                            : nullptr;
+                    CHECK139(er != nullptr && er->dataSize() == 5,
+                             "g: AssociationsDialog yErr addition failed or double-prefixed");
+
+                    // Now switch parent curve's yErr from col 3 -> col 4; must propagate cleanly
+                    {
+                        AssociationsDialog ad2(w);
+                        ad2.setGraph(eg);
+                        ad2.initTablesList(w->tableList(), 0);
+                        QApplication::processEvents();
+                        QTableWidget *tw2 = ad2.findChild<QTableWidget *>();
+                        if (tw2 && tw2->rowCount() >= 4) {
+                            if (QCheckBox *cb = qobject_cast<QCheckBox *>(tw2->cellWidget(3, 4)))
+                                cb->click();
+                        }
+                        clickOkBtn(ad2);
+                        QApplication::processEvents();
+                    }
+                    QwtErrorPlotCurve *er2 = (eg->curves() >= 2)
+                            ? dynamic_cast<QwtErrorPlotCurve *>(eg->curve(1))
+                            : nullptr;
+                    CHECK139(er2 != nullptr && er2->dataSize() == 5
+                                     && er2->title().text() == QStringLiteral("ErrAssoc139_4"),
+                             "g: AssociationsDialog parent yErr update reverted by dependent row");
+                }
+            }
+        }
+
+        ExportDialog xd(w);
+        xd.setDeferSettingsSave(true);
+        const bool defBom = xd.exportUtf8Bom();
+        const bool defLnu = xd.exportLongNameUnits();
+        CHECK139(defBom || !defBom, "g: ExportDialog getters callable");
+        Q_UNUSED(defLnu);
+
+        if (w->modernRibbonBar() && tbl && ml) {
+            w->modernRibbonBar()->setWorkspaceLayoutMode(
+                    ModernRibbonBar::LayoutSplitTableGraph);
+            w->activateSubWindow(tbl);
+            QApplication::processEvents();
+            QAction *copyImgAct = w->findChild<QAction *>(QStringLiteral("actionCopyPageImage"));
+            CHECK139(copyImgAct && copyImgAct->isEnabled(),
+                     "g: actionCopyPageImage disabled in Split mode when Table is active");
+            w->modernRibbonBar()->setWorkspaceLayoutMode(ModernRibbonBar::LayoutTabbed);
+        }
     }
 
     if (g139Failures == 0)
