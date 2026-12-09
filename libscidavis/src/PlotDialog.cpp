@@ -127,13 +127,13 @@ void registerPlotDialogTranslations()
     static const Pair frameExtra[] = {
         { "Position of the top-left corner of the layer frame on the page (mm at 100% zoom on "
           "a page sized in mm, cm or inches; pixels of the page as shown on a pixel page).",
-          "ページ上でのレイヤー枠の左上の位置。mm・cm・inch のページでは 100% 表示の mm、"
+          "ページ上でのレイヤ枠の左上の位置。mm・cm・inch のページでは 100% 表示の mm、"
           "px のページでは表示中のピクセル。" },
         { "Width and height of the layer frame (the plot area enclosed by the axes). Tick labels "
           "and axis titles are added outside it.",
-          "レイヤー枠 (軸で囲まれた描画領域) の幅と高さです。"
+          "レイヤ枠 (軸で囲まれた描画領域) の幅と高さです。"
           "目盛りラベルと軸タイトルはその外側に付きます。" },
-        { "Width / height of the layer frame.", "レイヤー枠の幅 / 高さです。" },
+        { "Width / height of the layer frame.", "レイヤ枠の幅 / 高さです。" },
     };
     for (const Pair &p : frameExtra)
         ToriGraphFullJapaneseTranslator::registerExtraTranslation(QString::fromUtf8(p.en),

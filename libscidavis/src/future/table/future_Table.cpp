@@ -179,6 +179,70 @@ int Table::default_column_width = 120;
 
 // TODO: move all selection related stuff to the primary view ?
 
+QString Table::originColumnLetter(int zeroBasedIndex)
+{
+    if (zeroBasedIndex < 0)
+        zeroBasedIndex = 0;
+    QString out;
+    int idx = zeroBasedIndex;
+    do {
+        out.prepend(QChar('A' + (idx % 26)));
+        idx = idx / 26 - 1;
+    } while (idx >= 0);
+    return out;
+}
+
+QString Table::migrateLegacyLogToLn(const QString &formula)
+{
+    if (formula.isEmpty() || !formula.contains(QLatin1String("log")))
+        return formula;
+
+    QString out;
+    out.reserve(formula.size());
+    const int n = formula.size();
+    int i = 0;
+    while (i < n) {
+        const QChar c = formula.at(i);
+        if (c == QLatin1Char('"')) {
+            const int start = i++;
+            while (i < n) {
+                if (formula.at(i) == QLatin1Char('\\') && i + 1 < n) {
+                    i += 2;
+                    continue;
+                }
+                if (formula.at(i++) == QLatin1Char('"'))
+                    break;
+            }
+            out.append(formula.midRef(start, i - start));
+            continue;
+        }
+        if (c == QLatin1Char('#')) {
+            const int start = i;
+            while (i < n && formula.at(i) != QLatin1Char('\n'))
+                ++i;
+            out.append(formula.midRef(start, i - start));
+            continue;
+        }
+        if (c.isLetter() || c == QLatin1Char('_')) {
+            const int start = i++;
+            while (i < n && (formula.at(i).isLetterOrNumber() || formula.at(i) == QLatin1Char('_')))
+                ++i;
+            const QString ident = formula.mid(start, i - start);
+            int look = i;
+            while (look < n && formula.at(look).isSpace())
+                ++look;
+            if (ident == QLatin1String("log") && look < n && formula.at(look) == QLatin1Char('('))
+                out.append(QLatin1String("ln"));
+            else
+                out.append(ident);
+            continue;
+        }
+        out.append(c);
+        ++i;
+    }
+    return out;
+}
+
 #ifndef LEGACY_CODE_0_2_x
 Table::Table(AbstractScriptingEngine *engine, int rows, int columns, const QString &name)
     : AbstractPart(name), d_plot_menu(0), scripted(engine), d_table_private(*this)
@@ -187,10 +251,13 @@ Table::Table(int rows, int columns, const QString &name)
     : AbstractPart(name), d_plot_menu(0), d_table_private(*this)
 #endif
 {
+    const bool originColNames =
+            qApp && qApp->property("_tg_origin_pro_ui_style").toBool();
     // set initial number of rows and columns
     QList<Column *> cols;
     for (int i = 0; i < columns; i++) {
-        Column *new_col = new Column(QString::number(i + 1), SciDAVis::ColumnMode::Numeric);
+        const QString colName = originColNames ? originColumnLetter(i) : QString::number(i + 1);
+        Column *new_col = new Column(colName, SciDAVis::ColumnMode::Numeric);
         new_col->setPlotDesignation(i == 0 ? SciDAVis::X : SciDAVis::Y);
         cols << new_col;
     }
@@ -578,6 +645,19 @@ QStringList Table::nextSequentialColumnNames(int count) const
         return out;
     QSet<QString> existing;
     int maxNum = columnCount();
+    int alphaCount = 0;
+    int maxAlphaIdx = columnCount() - 1;
+    auto parseAlphaIdx = [](const QString &nm) -> int {
+        if (nm.isEmpty())
+            return -1;
+        int acc = 0;
+        for (const QChar ch : nm) {
+            if (ch < QLatin1Char('A') || ch > QLatin1Char('Z'))
+                return -1;
+            acc = acc * 26 + (ch.unicode() - 'A' + 1);
+        }
+        return acc - 1;
+    };
     for (int i = 0; i < columnCount(); ++i) {
         const Column *c = column(i);
         if (!c)
@@ -588,9 +668,29 @@ QStringList Table::nextSequentialColumnNames(int count) const
         const int v = nm.toInt(&ok);
         if (ok && v > maxNum)
             maxNum = v;
+        const int aIdx = parseAlphaIdx(nm);
+        if (aIdx >= 0) {
+            ++alphaCount;
+            if (aIdx > maxAlphaIdx)
+                maxAlphaIdx = aIdx;
+        }
+    }
+    const bool originStyle = qApp && qApp->property("_tg_origin_pro_ui_style").toBool();
+    const bool useAlpha = originStyle || (columnCount() > 0 && alphaCount == columnCount());
+    out.reserve(count);
+    if (useAlpha) {
+        int cand = qMax(0, maxAlphaIdx + 1);
+        for (int k = 0; k < count; ++k) {
+            while (existing.contains(originColumnLetter(cand)))
+                ++cand;
+            const QString name = originColumnLetter(cand);
+            existing.insert(name);
+            out << name;
+            ++cand;
+        }
+        return out;
     }
     int candidate = maxNum + 1;
-    out.reserve(count);
     for (int k = 0; k < count; ++k) {
         while (existing.contains(QString::number(candidate)))
             ++candidate;
@@ -3336,6 +3436,7 @@ void Table::save(QXmlStreamWriter *writer) const
     writer->writeAttribute("columns", QString::number(cols));
     writer->writeAttribute("rows", QString::number(rows));
     writer->writeAttribute("auto_recalc_formulas", QString::number(d_auto_recalc_formulas ? 1 : 0));
+    writer->writeAttribute("formula_log_base", "10");
     if (!d_import_source_path.isEmpty()) {
         writer->writeAttribute("import_source_path", d_import_source_path);
         if (!d_import_source_sheet.isEmpty())
@@ -3380,6 +3481,8 @@ bool Table::load(XmlStreamReader *reader)
 
         const QString arAttr = reader->attributes().value("auto_recalc_formulas").toString();
         const bool loadedAutoRecalc = arAttr.isEmpty() ? true : (arAttr.toInt() != 0);
+        const bool migrateLegacyLog =
+                (reader->attributes().value("formula_log_base") != QLatin1String("10"));
         d_auto_recalc_formulas = false;
         emit autoRecalcFormulasChanged(false);
 
@@ -3458,6 +3561,20 @@ bool Table::load(XmlStreamReader *reader)
         flushColumns();
         if (cols != columnCount())
             reader->raiseWarning(tr("columns attribute and number of read columns do not match"));
+
+        if (migrateLegacyLog) {
+            for (int c = 0; c < columnCount(); ++c) {
+                Column *colObj = column(c);
+                if (!colObj)
+                    continue;
+                for (const Interval<int> &iv : colObj->formulaIntervals()) {
+                    const QString oldF = colObj->formula(iv.start());
+                    const QString newF = migrateLegacyLogToLn(oldF);
+                    if (newF != oldF)
+                        colObj->setFormula(iv, newF);
+                }
+            }
+        }
 
         d_auto_recalc_formulas = loadedAutoRecalc;
         emit autoRecalcFormulasChanged(loadedAutoRecalc);

@@ -3624,13 +3624,7 @@ void TableView::syncOriginWorksheetTabBar()
     if (d_origin_tab_bar)
         d_origin_tab_bar->setVisible(d_origin_pro_style && !inWorkbook);
 
-    QString sheetName;
-    if (wm && tbl)
-        sheetName = wm->sheetDisplayLabel(tbl);
-    if (sheetName.isEmpty() && tbl)
-        sheetName = tbl->name();
-    if (sheetName.isEmpty())
-        sheetName = QStringLiteral("Sheet1");
+    const QString sheetName = WorkbookManager::effectiveSheetDisplayLabel(app, tbl);
     d_origin_sheet_tab_btn->setText(sheetName);
     d_origin_sheet_tab_btn->setAccessibleName(sheetName);
 }

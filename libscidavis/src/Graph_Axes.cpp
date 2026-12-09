@@ -2032,13 +2032,13 @@ QString extractSharedLongNamePrefix(const QStringList &longNames)
             return QString();
     }
 
-    // Require that the divergence happens at or after a delimiter '(', '-', '_'
+    // Require that the divergence happens at or after a delimiter ' ', '(', '-', '_'
     QString rawPrefix = s0.left(commonLen);
     bool hasDelimBoundary = false;
     for (const QString &ln : longNames) {
         if (ln.size() > commonLen) {
             const QChar nextCh = ln.at(commonLen);
-            if (nextCh == QLatin1Char('(') || nextCh == QLatin1Char('-')
+            if (nextCh.isSpace() || nextCh == QLatin1Char('(') || nextCh == QLatin1Char('-')
                 || nextCh == QLatin1Char('_') || nextCh == QChar(0x2013)
                 || nextCh == QChar(0x2014)) {
                 hasDelimBoundary = true;
@@ -2049,10 +2049,7 @@ QString extractSharedLongNamePrefix(const QStringList &longNames)
         const QChar tail = rawPrefix.at(rawPrefix.size() - 1);
         if (tail.isSpace() || tail == QLatin1Char('(') || tail == QLatin1Char('-')
             || tail == QLatin1Char('_') || tail == QChar(0x2013) || tail == QChar(0x2014)) {
-            if (tail == QLatin1Char('(') || tail == QLatin1Char('-') || tail == QLatin1Char('_')
-                || tail == QChar(0x2013) || tail == QChar(0x2014)) {
-                hasDelimBoundary = true;
-            }
+            hasDelimBoundary = true;
             rawPrefix.chop(1);
         } else {
             break;

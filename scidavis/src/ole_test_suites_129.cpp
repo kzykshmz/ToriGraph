@@ -348,7 +348,7 @@ int runSuite129DialogsAndColors(ApplicationWindow *)
                             "129a: Undo step named " << str129(st->text(st->index() - 1)));
                 CHECK129(ToriGraphFullJapaneseTranslator::lookupJapanese(
                                  QStringLiteral("Plot Properties"))
-                                 == QString::fromUtf8("プロットの詳細の変更"),
+                                 == QString::fromUtf8("作図の詳細の変更"),
                          "129a: \"Plot Properties\" is translated as "
                                  << str129(ToriGraphFullJapaneseTranslator::lookupJapanese(
                                             QStringLiteral("Plot Properties"))));

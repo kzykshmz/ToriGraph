@@ -623,7 +623,7 @@ static QString computeActionDisabledReason(const QAction *act, ApplicationWindow
         || comb.contains(QString::fromUtf8("\xE3\x82\xB0\xE3\x83\xA9\xE3\x83\x95"))
         || comb.contains(QString::fromUtf8("\xE8\xBB\xB8"))
         || comb.contains(QString::fromUtf8("\xE5\x87\xA1\xE4\xBE\x8B"))
-        || comb.contains(QString::fromUtf8("\xE3\x83\xAC\xE3\x82\xA4\xE3\x83\xA4\xE3\x83\xBC"))) {
+        || comb.contains(QString::fromUtf8("\xE3\x83\xAC\xE3\x82\xA4\xE3\x83\xA4"))) {
         if (!activeMl) {
             return CommandPalettePopup::tr(
                     "Requires a graph window (click a graph or plot data first)");
@@ -1100,7 +1100,8 @@ void CommandPalettePopup::refreshCommands()
         addCanvasEntry(
                 QStringLiteral("canvas.rescale_all"), tr("Rescale All Axes"),
                 QString::fromUtf8("autoscale rescale reset axes range "
-                                  "\xE8\xBB\xB8 \xE8\x87\xAA\xE5\x8B\x95\xE3\x82\xB9\xE3\x82\xB1\xE3\x83\xBC\xE3\x83\xAB"),
+                                  "\xE8\xBB\xB8 \xE8\x87\xAA\xE5\x8B\x95\xE3\x82\xB9\xE3\x82\xB1\xE3\x83\xBC\xE3\x83\xAB "
+                                  "\xE5\x86\x8D\xE3\x82\xB9\xE3\x82\xB1\xE3\x83\xBC\xE3\x83\xAB"),
                 QStringLiteral("zoom-auto"),
                 [this](MultiLayer *ml, Graph *g) {
                     const QString before = ml->captureUndoSnapshot();
@@ -1134,7 +1135,7 @@ void CommandPalettePopup::refreshCommands()
         addCanvasEntry(
                 QStringLiteral("canvas.ref_zero_y"), tr("y = 0 Reference Line"),
                 QString::fromUtf8("reference line zero y=0 baseline "
-                                  "\xE5\x9F\xBA\xE6\xBA\x96\xE7\xB7\x9A"),
+                                  "\xE5\x8F\x82\xE7\x85\xA7\xE7\xB7\x9A \xE5\x9F\xBA\xE6\xBA\x96\xE7\xB7\x9A"),
                 QStringLiteral("mean-line"),
                 [this](MultiLayer *, Graph *g) {
                     GraphInspectorDock::toggleZeroReferenceLine(g, 0);
@@ -1147,7 +1148,7 @@ void CommandPalettePopup::refreshCommands()
         addCanvasEntry(
                 QStringLiteral("canvas.ref_zero_x"), tr("x = 0 Reference Line"),
                 QString::fromUtf8("reference line zero x=0 vertical "
-                                  "\xE5\x9F\xBA\xE6\xBA\x96\xE7\xB7\x9A"),
+                                  "\xE5\x8F\x82\xE7\x85\xA7\xE7\xB7\x9A \xE5\x9F\xBA\xE6\xBA\x96\xE7\xB7\x9A"),
                 QStringLiteral("mean-line"),
                 [this](MultiLayer *, Graph *g) {
                     GraphInspectorDock::toggleZeroReferenceLine(g, 1);
@@ -1160,6 +1161,7 @@ void CommandPalettePopup::refreshCommands()
         addCanvasEntry(
                 QStringLiteral("canvas.ref_custom"), tr("Add Reference Line..."),
                 QString::fromUtf8("reference line custom constant mean threshold "
+                                  "\xE5\x8F\x82\xE7\x85\xA7\xE7\xB7\x9A\xE3\x82\x92\xE8\xBF\xBD\xE5\x8A\xA0 "
                                   "\xE5\x9F\xBA\xE6\xBA\x96\xE7\xB7\x9A\xE3\x82\x92\xE8\xBF\xBD\xE5\x8A\xA0"),
                 QStringLiteral("curve-add"),
                 [](MultiLayer *, Graph *g) {

@@ -261,19 +261,32 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                  "c: unresolved icon names: "
                          << IconLoader::unresolvedIconNames().join(", ").toStdString());
 
-        // 149d: All 6 Origin toolbars + OriginLeftSideRail
+        // 149d: 7 Origin toolbars (ToriGraph extras hidden by default) + OriginLeftSideRail
         OriginStyleUiManager *om = w->originStyleUiManager();
         CHECK149(om != nullptr && om->isActive(), "d: OriginStyleUiManager not active");
         if (om) {
             const QList<QToolBar *> tbs = om->originToolBars();
-            CHECK149(tbs.size() == 6, "d: expected 6 Origin toolbars, got " << tbs.size());
+            CHECK149(tbs.size() == 7, "d: expected 7 Origin toolbars, got " << tbs.size());
             QSet<QString> seenNames;
             for (QToolBar *tb : tbs) {
                 CHECK149(tb != nullptr, "d: null toolbar");
                 if (!tb)
                     continue;
-                CHECK149(tb->isVisible(),
-                         "d: toolbar not visible: " << tb->objectName().toStdString());
+                if (tb->objectName() == QLatin1String("OriginToolbar_ToriGraph")) {
+                    CHECK149(!tb->isVisible(),
+                             "d: OriginToolbar_ToriGraph must be hidden by default");
+                    tb->toggleViewAction()->trigger();
+                    pump149();
+                    CHECK149(tb->isVisible(),
+                             "d: OriginToolbar_ToriGraph failed to toggle visible");
+                    tb->toggleViewAction()->trigger();
+                    pump149();
+                    CHECK149(!tb->isVisible(),
+                             "d: OriginToolbar_ToriGraph failed to toggle hidden");
+                } else {
+                    CHECK149(tb->isVisible(),
+                             "d: toolbar not visible: " << tb->objectName().toStdString());
+                }
                 CHECK149(!tb->objectName().isEmpty() && !seenNames.contains(tb->objectName()),
                          "d: duplicate/empty objectName: " << tb->objectName().toStdString());
                 seenNames.insert(tb->objectName());
@@ -391,11 +404,11 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
 
         // 149g: Regression checks for Wave 1 fixes
         {
-            // Tab bar reflects actual table name & supports right-click menu
+            // Tab bar reflects Origin Sheet1 display label & supports right-click menu
             if (QPushButton *tabBtn =
                         tbl ? tbl->findChild<QPushButton *>(QStringLiteral("OriginSheetTabBtn"))
                             : nullptr) {
-                CHECK149(tabBtn->text() == tbl->name(),
+                CHECK149(tabBtn->text() == QLatin1String("Sheet1"),
                          "g: OriginSheetTabBtn text mismatch: " << tabBtn->text().toStdString());
                 CHECK149(tabBtn->contextMenuPolicy() == Qt::CustomContextMenu,
                          "g: OriginSheetTabBtn missing CustomContextMenu");

@@ -16,6 +16,7 @@
 #include "table/future_Table.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QEvent>
 #include <QHBoxLayout>
@@ -239,7 +240,37 @@ QString WorkbookManager::bookOf(const MyWidget *w) const
 QString WorkbookManager::sheetDisplayLabel(const Table *t) const
 {
     const Book *b = bookFor(t);
-    return (b && t) ? sheetLabel(b->prefix, const_cast<Table *>(t)->name()) : QString();
+    if (!b || !t)
+        return QString();
+    const QString tName = const_cast<Table *>(t)->name();
+    QString lbl = sheetLabel(b->prefix, tName);
+    if (lbl == b->name || lbl == b->prefix) {
+        const QString custom = t->property("_tg_sheet_label").toString().trimmed();
+        if (!custom.isEmpty())
+            return custom;
+        if (qApp && qApp->property("_tg_origin_pro_ui_style").toBool())
+            return QStringLiteral("Sheet1");
+    }
+    return lbl;
+}
+
+QString WorkbookManager::effectiveSheetDisplayLabel(const ApplicationWindow *app, const Table *t)
+{
+    if (!t)
+        return QStringLiteral("Sheet1");
+    WorkbookManager *wm =
+            app ? WorkbookManager::existing(const_cast<ApplicationWindow *>(app)) : nullptr;
+    if (wm) {
+        const QString wbLbl = wm->sheetDisplayLabel(t);
+        if (!wbLbl.isEmpty())
+            return wbLbl;
+    }
+    const QString custom = t->property("_tg_sheet_label").toString().trimmed();
+    if (!custom.isEmpty())
+        return custom;
+    if (app && app->isOriginProUiStyle())
+        return QStringLiteral("Sheet1");
+    return const_cast<Table *>(t)->name();
 }
 
 QList<Table *> WorkbookManager::sheets(const QString &book) const
@@ -320,8 +351,12 @@ QString WorkbookManager::nextSheetLabel(const Book &b) const
     }
     QSet<QString> used;
     for (Table *t : b.sheets)
-        if (t)
+        if (t) {
             used.insert(sheetLabel(b.prefix, t->name()).toLower());
+            const QString disp = sheetDisplayLabel(t);
+            if (!disp.isEmpty())
+                used.insert(disp.toLower());
+        }
     for (int n = 1;; ++n) {
         const QString lbl = QStringLiteral("Sheet%1").arg(n);
         if (!used.contains(lbl.toLower())
@@ -1488,6 +1523,7 @@ void WorkbookManager::removeBar(Table *t)
         bar->setParent(nullptr);
         bar->deleteLater();
     }
+    t->syncOriginWorksheetTabBar();
 }
 
 void WorkbookManager::scheduleRefresh(const QString &book)
@@ -1691,6 +1727,7 @@ void WorkbookManager::refreshBar(Table *t, const Book &b)
     }
     bar->setUpdatesEnabled(prevBarUpdates);
     bar->show();
+    t->syncOriginWorksheetTabBar();
 }
 
 // ---------------------------------------------------------------------------

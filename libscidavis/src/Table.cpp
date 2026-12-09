@@ -857,8 +857,16 @@ bool Table::recalculate(int col, bool only_selected_rows)
         }
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    const bool ok = recalculateColumnInternal(col, only_selected_rows, false);
+    QString errMsg;
+    const bool ok = recalculateColumnInternal(col, only_selected_rows, false, &errMsg);
     QApplication::restoreOverrideCursor();
+    if (!ok) {
+        if (!errMsg.isEmpty())
+            setColumnFormulaError(col, tr("Formula error: %1").arg(errMsg));
+        reportFormulaErrorsToUser(col);
+    } else {
+        setColumnFormulaError(col, QString());
+    }
     return ok;
 }
 
@@ -1153,11 +1161,111 @@ static int resolveFormulaColIndex(Table *tbl, const QString &name)
     return c ? tbl->d_future_table->columnIndex(c) : -1;
 }
 
+template<typename Fn>
+static void forEachBareFormulaIdent(const QString &formula, Fn &&fn)
+{
+    const int n = formula.size();
+    int i = 0;
+    while (i < n) {
+        const QChar c = formula.at(i);
+        if (c == QLatin1Char('"')) {
+            ++i;
+            while (i < n) {
+                if (formula.at(i) == QLatin1Char('\\') && i + 1 < n) {
+                    i += 2;
+                    continue;
+                }
+                if (formula.at(i++) == QLatin1Char('"'))
+                    break;
+            }
+            continue;
+        }
+        if (c == QLatin1Char('#')) {
+            while (i < n && formula.at(i) != QLatin1Char('\n'))
+                ++i;
+            continue;
+        }
+        if (c.isDigit() || (c == QLatin1Char('.') && i + 1 < n && formula.at(i + 1).isDigit())) {
+            while (i < n && (formula.at(i).isDigit() || formula.at(i) == QLatin1Char('.')))
+                ++i;
+            if (i < n && (formula.at(i) == QLatin1Char('e') || formula.at(i) == QLatin1Char('E'))) {
+                int j = i + 1;
+                if (j < n && (formula.at(j) == QLatin1Char('+') || formula.at(j) == QLatin1Char('-')))
+                    ++j;
+                if (j < n && formula.at(j).isDigit()) {
+                    i = j;
+                    while (i < n && formula.at(i).isDigit())
+                        ++i;
+                }
+            }
+            continue;
+        }
+        if (c.isLetter() || c == QLatin1Char('_')) {
+            const int start = i++;
+            while (i < n && (formula.at(i).isLetterOrNumber() || formula.at(i) == QLatin1Char('_')))
+                ++i;
+            const QString ident = formula.mid(start, i - start);
+            int nextNonWs = i;
+            while (nextNonWs < n && formula.at(nextNonWs).isSpace())
+                ++nextNonWs;
+            if (nextNonWs < n && formula.at(nextNonWs) == QLatin1Char('(')) {
+                // Skip arguments of col/column/column_/cell/cell_/Cell/wcol/tablecol/column__
+                // since those are already handled by dedicated regex matchers.
+                if (ident == QLatin1String("col") || ident == QLatin1String("column")
+                    || ident == QLatin1String("column_") || ident == QLatin1String("column__")
+                    || ident == QLatin1String("cell") || ident == QLatin1String("cell_")
+                    || ident == QLatin1String("Cell") || ident == QLatin1String("wcol")
+                    || ident == QLatin1String("tablecol")) {
+                    int depth = 1;
+                    i = nextNonWs + 1;
+                    while (i < n && depth > 0) {
+                        const QChar ch = formula.at(i);
+                        if (ch == QLatin1Char('"')) {
+                            ++i;
+                            while (i < n) {
+                                if (formula.at(i) == QLatin1Char('\\') && i + 1 < n) {
+                                    i += 2;
+                                    continue;
+                                }
+                                if (formula.at(i++) == QLatin1Char('"'))
+                                    break;
+                            }
+                            continue;
+                        }
+                        if (ch == QLatin1Char('('))
+                            ++depth;
+                        else if (ch == QLatin1Char(')'))
+                            --depth;
+                        ++i;
+                    }
+                }
+                continue;
+            }
+            // Skip assignment LHS (ident = ... not followed by '==')
+            if (nextNonWs < n && formula.at(nextNonWs) == QLatin1Char('=')
+                && (nextNonWs + 1 >= n || formula.at(nextNonWs + 1) != QLatin1Char('='))) {
+                continue;
+            }
+            if (ident == QLatin1String("i") || ident == QLatin1String("j")
+                || ident == QLatin1String("pi") || ident == QLatin1String("Pi")
+                || ident == QLatin1String("PI") || ident == QLatin1String("e")) {
+                continue;
+            }
+            const bool hasBracket = (nextNonWs < n && formula.at(nextNonWs) == QLatin1Char('['));
+            fn(ident, start, i, hasBracket);
+            continue;
+        }
+        ++i;
+    }
+}
+
 static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
                                  QSet<int> &refs, bool &selfWithoutRow)
 {
     static const QRegularExpression kRef(QStringLiteral(
-            "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_)\\s*\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
+            "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_|wcol)\\s*\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
+    static const QRegularExpression kCapitalCell(QStringLiteral(
+            "(?<![A-Za-z0-9_])Cell\\s*\\(\\s*[^,()]+\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*\\)"));
     bool allResolved = true;
     selfWithoutRow = false;
     QRegularExpressionMatchIterator it = kRef.globalMatch(formula);
@@ -1165,7 +1273,12 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
         const QRegularExpressionMatch m = it.next();
         const QString fn = m.captured(1);
         const bool hasRowArg = (m.captured(4) == QLatin1String(","));
-        const bool rowForm = fn.startsWith(QLatin1String("cell")) || hasRowArg;
+        int afterClose = m.capturedEnd(0);
+        while (afterClose < formula.size() && formula.at(afterClose).isSpace())
+            ++afterClose;
+        const bool hasRowBracket =
+                (afterClose < formula.size() && formula.at(afterClose) == QLatin1Char('['));
+        const bool rowForm = fn.startsWith(QLatin1String("cell")) || hasRowArg || hasRowBracket;
         int idx = -1;
         if (m.capturedStart(3) >= 0) {
             const QString raw = m.captured(3);
@@ -1207,6 +1320,41 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
         }
         refs.insert(idx);
     }
+    QRegularExpressionMatchIterator itCell = kCapitalCell.globalMatch(formula);
+    while (itCell.hasNext()) {
+        const QRegularExpressionMatch m = itCell.next();
+        int idx = -1;
+        if (m.capturedStart(2) >= 0) {
+            QString decoded = m.captured(2);
+            decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
+            idx = resolveFormulaColIndex(tbl, decoded);
+        } else {
+            const QString arg = m.captured(1).trimmed();
+            bool isNum = false;
+            const int n = arg.toInt(&isNum);
+            if (isNum)
+                idx = n - 1;
+            else
+                idx = resolveFormulaColIndex(tbl, arg);
+        }
+        if (idx < 0 || idx >= tbl->numCols()) {
+            allResolved = false;
+            continue;
+        }
+        if (idx != ownCol)
+            refs.insert(idx);
+    }
+    forEachBareFormulaIdent(formula, [&](const QString &ident, int, int, bool hasBracket) {
+        const int idx = resolveFormulaColIndex(tbl, ident);
+        if (idx < 0 || idx >= tbl->numCols())
+            return;
+        if (idx == ownCol) {
+            if (!hasBracket)
+                selfWithoutRow = true;
+            return;
+        }
+        refs.insert(idx);
+    });
     return allResolved;
 }
 static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &formula,
@@ -1215,7 +1363,9 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
                                   bool &allResolved)
 {
     static const QRegularExpression kColRef(QStringLiteral(
-            "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_)\\s*\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
+            "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_|wcol)\\s*\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
+    static const QRegularExpression kCapitalCell(QStringLiteral(
+            "(?<![A-Za-z0-9_])Cell\\s*\\(\\s*[^,()]+\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*\\)"));
     static const QRegularExpression kTableColRef(QStringLiteral(
             "(?<![A-Za-z0-9_])(tablecol|column__)\\s*\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
 
@@ -1225,7 +1375,12 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         const QRegularExpressionMatch m = it.next();
         const QString fn = m.captured(1);
         const bool hasRowArg = (m.captured(4) == QLatin1String(","));
-        const bool rowForm = fn.startsWith(QLatin1String("cell")) || hasRowArg;
+        int afterClose = m.capturedEnd(0);
+        while (afterClose < formula.size() && formula.at(afterClose).isSpace())
+            ++afterClose;
+        const bool hasRowBracket =
+                (afterClose < formula.size() && formula.at(afterClose) == QLatin1Char('['));
+        const bool rowForm = fn.startsWith(QLatin1String("cell")) || hasRowArg || hasRowBracket;
         Table *targetTbl = ownerTbl;
         int idx = -1;
         if (m.capturedStart(3) >= 0) {
@@ -1271,6 +1426,43 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         }
         refs.insert(qMakePair(targetTbl, idx));
     }
+
+    QRegularExpressionMatchIterator itCell = kCapitalCell.globalMatch(formula);
+    while (itCell.hasNext()) {
+        const QRegularExpressionMatch m = itCell.next();
+        int idx = -1;
+        if (m.capturedStart(2) >= 0) {
+            QString decoded = m.captured(2);
+            decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
+            idx = resolveFormulaColIndex(ownerTbl, decoded);
+        } else {
+            const QString arg = m.captured(1).trimmed();
+            bool isNum = false;
+            const int n = arg.toInt(&isNum);
+            if (isNum)
+                idx = n - 1;
+            else
+                idx = resolveFormulaColIndex(ownerTbl, arg);
+        }
+        if (idx < 0 || idx >= ownerTbl->numCols()) {
+            allResolved = false;
+            continue;
+        }
+        if (idx != ownCol)
+            refs.insert(qMakePair(ownerTbl, idx));
+    }
+
+    forEachBareFormulaIdent(formula, [&](const QString &ident, int, int, bool hasBracket) {
+        const int idx = resolveFormulaColIndex(ownerTbl, ident);
+        if (idx < 0 || idx >= ownerTbl->numCols())
+            return;
+        if (idx == ownCol) {
+            if (!hasBracket)
+                selfWithoutRow = true;
+            return;
+        }
+        refs.insert(qMakePair(ownerTbl, idx));
+    });
 
     QRegularExpressionMatchIterator itTbl = kTableColRef.globalMatch(formula);
     while (itTbl.hasNext()) {
@@ -5809,6 +6001,21 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
             if (bareArgumentEdit(m, 3, oldCol, newCol, RefArgStyle::Legacy, e))
                 edits.push_back(e);
         }
+    }
+
+    if (formulaTable == targetTable) {
+        forEachBareFormulaIdent(formula, [&](const QString &ident, int start, int end, bool) {
+            if (ident != oldCol)
+                return;
+            QString rep;
+            if (!bareColumnArgument(newCol, RefArgStyle::Legacy, rep))
+                return;
+            if (!rep.startsWith(QLatin1Char('"'))) {
+                edits.push_back({ start, end - start, rep });
+            } else {
+                edits.push_back({ start, end - start, QStringLiteral("col(") + rep + QStringLiteral(")") });
+            }
+        });
     }
 
     return applyFormulaEdits(formula, edits);

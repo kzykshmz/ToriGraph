@@ -70,7 +70,8 @@ public:
           d_convert_to_numeric(false),
           d_numeric_locale(QLocale::c()),
           d_encoding(dialogDefaultEncoding()),
-          d_units_row(dialogDefaultUnitsRow())
+          d_units_row(dialogDefaultUnitsRow()),
+          d_keep_origin_short_names(defaultKeepOriginShortNames())
     {
     }
     virtual AbstractAspect *importAspect(QIODevice &input);
@@ -103,6 +104,7 @@ public:
     static void setDialogImportDefaults(const QString &encoding, int unitsRow);
     static QString dialogDefaultEncoding();
     static int dialogDefaultUnitsRow();
+    static bool defaultKeepOriginShortNames();
 
     //! Report of the most recent import done by this filter in this process.
     static ImportReport lastImportReport();
@@ -192,6 +194,10 @@ public:
     Q_PROPERTY(bool first_row_names_columns READ first_row_names_columns WRITE
                        set_first_row_names_columns)
 
+    ACCESSOR(bool, keep_origin_short_names);
+    Q_PROPERTY(bool keep_origin_short_names READ keep_origin_short_names WRITE
+                       set_keep_origin_short_names)
+
     ACCESSOR(bool, trim_whitespace);
     Q_PROPERTY(bool trim_whitespace READ trim_whitespace WRITE set_trim_whitespace)
 
@@ -220,6 +226,7 @@ private:
     QString d_encoding;
     int d_units_row;
     QString d_file_path_hint;
+    bool d_keep_origin_short_names;
 };
 
 #endif // ifndef ASCII_TABLE_IMPORT_FILTER_H

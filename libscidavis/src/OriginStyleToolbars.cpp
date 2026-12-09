@@ -40,6 +40,7 @@
 #include <QHBoxLayout>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
 #include <QPlainTextEdit>
@@ -74,7 +75,8 @@ void registerOriginToolbarTranslations()
         };
         reg("Standard", "標準");
         reg("Column", "列");
-        reg("Format", "フォーマット");
+        reg("Format", "書式");
+        reg("ToriGraph", "ToriGraph");
         reg("Tools", "ツール");
         reg("2D Graphs", "2Dグラフ");
         reg("Graph", "グラフ");
@@ -85,8 +87,13 @@ void registerOriginToolbarTranslations()
         reg("Switch UI", "UI 切替");
         reg("UI", "UI");
         reg("Switch to ToriGraph UI (Ribbon)", "ToriGraph UI (リボン) に切替");
+        reg("Switch to ToriGraph Ribbon UI?\n\nYou can return to OriginPro UI anytime from View -> UI Style.",
+            "ToriGraph リボン UI に切り替えますか？\n\n「表示」→「UIスタイル」からいつでも OriginPro UI に戻せます。");
+        reg("Subwindow Workspace (MDI)", "サブウィンドウ表示 (MDI)");
+        reg("ISIJ Style", "ISIJ様式");
+        reg("Slide Style", "スライド様式");
         reg("Add Column", "列を追加");
-        reg("Set Column Values / Formula...", "列値・数式の設定...");
+        reg("Set Column Values / Formula...", "列値の設定...");
         reg("Sort Ascending", "昇順ソート");
         reg("Sort Descending", "降順ソート");
         reg("Descriptive Statistics", "基本統計量");
@@ -128,7 +135,7 @@ void registerOriginToolbarTranslations()
         reg("Diamond", "ひし形");
         reg("Star", "星");
         reg("Cross", "バツ");
-        reg("Rescale All", "全体表示に再スケール");
+        reg("Rescale All", "再スケール");
         reg("Mask Region (ROI)", "領域マスク (ROI)");
         reg("Unmask Region (ROI)", "領域マスク解除 (ROI)");
         reg("Object Manager", "オブジェクトマネージャ");
@@ -573,26 +580,8 @@ void OriginStyleUiManager::buildOriginToolbars()
     addMirroredBtn(d_tb_standard, d_app->actionWorkspaceLayoutTabbed,
                    QStringLiteral("OriginTbStd_TabbedViewBtn"), QString(), tr("Tabbed Workspace"));
     addMirroredBtn(d_tb_standard, d_app->actionWorkspaceLayoutMdi,
-                   QStringLiteral("OriginTbStd_MdiViewBtn"), QString(), tr("Cascade / Subwindows"));
-    d_tb_standard->addSeparator();
-
-    d_std_switch_ui_btn = new QToolButton(d_tb_standard);
-    d_std_switch_ui_btn->setObjectName(QStringLiteral("OriginTbStd_SwitchUiBtn"));
-    d_std_switch_ui_btn->setAccessibleName(tr("Switch to ToriGraph UI (Ribbon)"));
-    d_std_switch_ui_btn->setToolTip(tr("Switch to ToriGraph UI (Ribbon)"));
-    d_std_switch_ui_btn->setAutoRaise(true);
-    d_std_switch_ui_btn->setFocusPolicy(Qt::NoFocus);
-    d_std_switch_ui_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    d_std_switch_ui_btn->setIconSize(QSize(16, 16));
-    d_std_switch_ui_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("torigraph-ui-style"), 16, false));
-    d_std_switch_ui_btn->setText(tr("Ribbon"));
-    connect(d_std_switch_ui_btn, &QToolButton::clicked, this, [this]() {
-        if (!d_app)
-            return;
-        if (d_app->actionUiStyleToriGraph)
-            d_app->actionUiStyleToriGraph->trigger();
-    });
-    d_tb_standard->addWidget(d_std_switch_ui_btn);
+                   QStringLiteral("OriginTbStd_MdiViewBtn"), QString(),
+                   tr("Subwindow Workspace (MDI)"));
 
     // -------------------------------------------------------------------------
     // 2. Column Toolbar (Top Row 1, right of Standard)
@@ -888,14 +877,27 @@ void OriginStyleUiManager::buildOriginToolbars()
 
     d_tb_format->addSeparator();
 
-    d_fmt_preset_isij_btn = new QToolButton(d_tb_format);
+    addMirroredBtn(d_tb_format, d_app->actionFormatPainter,
+                   QStringLiteral("OriginTbFmt_FormatPainterBtn"), QString(), tr("Format Painter"));
+    addMirroredBtn(d_tb_format, d_app->actionCopyGraphFormat,
+                   QStringLiteral("OriginTbFmt_CopyFormatBtn"), QString(), tr("Copy Format"));
+    addMirroredBtn(d_tb_format, d_app->actionPasteGraphFormat,
+                   QStringLiteral("OriginTbFmt_PasteFormatBtn"), QString(), tr("Paste Format"));
+
+    // -------------------------------------------------------------------------
+    // 3b. ToriGraph Toolbar (optional extras: ISIJ / Slide / Ribbon switch; hidden by default in Origin mode)
+    // -------------------------------------------------------------------------
+    d_tb_torigraph =
+            makeToolbar(QStringLiteral("OriginToolbar_ToriGraph"), tr("ToriGraph"), Qt::TopToolBarArea);
+
+    d_fmt_preset_isij_btn = new QToolButton(d_tb_torigraph);
     d_fmt_preset_isij_btn->setObjectName(QStringLiteral("OriginTbFmt_PresetIsijBtn"));
     d_fmt_preset_isij_btn->setAccessibleName(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
     d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
     d_fmt_preset_isij_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     d_fmt_preset_isij_btn->setIconSize(QSize(14, 14));
     d_fmt_preset_isij_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-isij"), 14, false));
-    d_fmt_preset_isij_btn->setText(tr("ISIJ"));
+    d_fmt_preset_isij_btn->setText(tr("ISIJ Style"));
     d_fmt_preset_isij_btn->setAutoRaise(true);
     d_fmt_preset_isij_btn->setFocusPolicy(Qt::NoFocus);
     connect(d_fmt_preset_isij_btn, &QToolButton::clicked, this, [this]() {
@@ -904,16 +906,16 @@ void OriginStyleUiManager::buildOriginToolbars()
         else if (d_app)
             d_app->applyStyleISIJJournal();
     });
-    d_tb_format->addWidget(d_fmt_preset_isij_btn);
+    d_tb_torigraph->addWidget(d_fmt_preset_isij_btn);
 
-    d_fmt_preset_slide_btn = new QToolButton(d_tb_format);
+    d_fmt_preset_slide_btn = new QToolButton(d_tb_torigraph);
     d_fmt_preset_slide_btn->setObjectName(QStringLiteral("OriginTbFmt_PresetSlideBtn"));
     d_fmt_preset_slide_btn->setAccessibleName(tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"));
     d_fmt_preset_slide_btn->setToolTip(tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"));
     d_fmt_preset_slide_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     d_fmt_preset_slide_btn->setIconSize(QSize(14, 14));
     d_fmt_preset_slide_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-slide"), 14, false));
-    d_fmt_preset_slide_btn->setText(tr("Slide"));
+    d_fmt_preset_slide_btn->setText(tr("Slide Style"));
     d_fmt_preset_slide_btn->setAutoRaise(true);
     d_fmt_preset_slide_btn->setFocusPolicy(Qt::NoFocus);
     connect(d_fmt_preset_slide_btn, &QToolButton::clicked, this, [this]() {
@@ -922,14 +924,35 @@ void OriginStyleUiManager::buildOriginToolbars()
         else if (d_app)
             d_app->applyStylePresentationSlide();
     });
-    d_tb_format->addWidget(d_fmt_preset_slide_btn);
+    d_tb_torigraph->addWidget(d_fmt_preset_slide_btn);
 
-    addMirroredBtn(d_tb_format, d_app->actionFormatPainter,
-                   QStringLiteral("OriginTbFmt_FormatPainterBtn"), QString(), tr("Format Painter"));
-    addMirroredBtn(d_tb_format, d_app->actionCopyGraphFormat,
-                   QStringLiteral("OriginTbFmt_CopyFormatBtn"), QString(), tr("Copy Format"));
-    addMirroredBtn(d_tb_format, d_app->actionPasteGraphFormat,
-                   QStringLiteral("OriginTbFmt_PasteFormatBtn"), QString(), tr("Paste Format"));
+    d_tb_torigraph->addSeparator();
+
+    d_std_switch_ui_btn = new QToolButton(d_tb_torigraph);
+    d_std_switch_ui_btn->setObjectName(QStringLiteral("OriginTbStd_SwitchUiBtn"));
+    d_std_switch_ui_btn->setAccessibleName(tr("Switch to ToriGraph UI (Ribbon)"));
+    d_std_switch_ui_btn->setToolTip(tr("Switch to ToriGraph UI (Ribbon)"));
+    d_std_switch_ui_btn->setAutoRaise(true);
+    d_std_switch_ui_btn->setFocusPolicy(Qt::NoFocus);
+    d_std_switch_ui_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    d_std_switch_ui_btn->setIconSize(QSize(16, 16));
+    d_std_switch_ui_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("torigraph-ui-style"), 16, false));
+    d_std_switch_ui_btn->setText(tr("Ribbon"));
+    connect(d_std_switch_ui_btn, &QToolButton::clicked, this, [this]() {
+        if (!d_app)
+            return;
+        if (!ApplicationWindow::isNonInteractiveContext(d_app)) {
+            const QMessageBox::StandardButton ans = QMessageBox::question(
+                    d_app, tr("Switch UI"),
+                    tr("Switch to ToriGraph Ribbon UI?\n\nYou can return to OriginPro UI anytime from View -> UI Style."),
+                    QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+            if (ans != QMessageBox::Yes)
+                return;
+        }
+        if (d_app->actionUiStyleToriGraph)
+            d_app->actionUiStyleToriGraph->trigger();
+    });
+    d_tb_torigraph->addWidget(d_std_switch_ui_btn);
 
     // -------------------------------------------------------------------------
     // 4. Tools Toolbar (Vertical strip next to MDI Canvas inside centralWorkspaceRowLayout)
@@ -1335,6 +1358,8 @@ void OriginStyleUiManager::retranslateOriginToolbars()
         d_tb_2dgraphs->setWindowTitle(tr("2D Graphs"));
     if (d_tb_graph)
         d_tb_graph->setWindowTitle(tr("Graph"));
+    if (d_tb_torigraph)
+        d_tb_torigraph->setWindowTitle(tr("ToriGraph"));
     if (d_std_switch_ui_btn) {
         d_std_switch_ui_btn->setText(tr("Ribbon"));
         d_std_switch_ui_btn->setAccessibleName(tr("Switch to ToriGraph UI (Ribbon)"));
@@ -1424,12 +1449,12 @@ void OriginStyleUiManager::retranslateOriginToolbars()
         d_fmt_sym_size_combo->setAccessibleName(tr("Symbol Size"));
     }
     if (d_fmt_preset_isij_btn) {
-        d_fmt_preset_isij_btn->setText(tr("ISIJ"));
+        d_fmt_preset_isij_btn->setText(tr("ISIJ Style"));
         d_fmt_preset_isij_btn->setAccessibleName(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
         d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
     }
     if (d_fmt_preset_slide_btn) {
-        d_fmt_preset_slide_btn->setText(tr("Slide"));
+        d_fmt_preset_slide_btn->setText(tr("Slide Style"));
         d_fmt_preset_slide_btn->setAccessibleName(tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"));
         d_fmt_preset_slide_btn->setToolTip(tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"));
     }

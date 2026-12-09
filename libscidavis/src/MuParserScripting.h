@@ -99,6 +99,9 @@ private:
         return NAN
     static double ceil(double x) { return ::ceil(x); }
     static double floor(double x) { return ::floor(x); }
+    static double trunc_fn(double x) { return std::trunc(x); }
+    static double round_fn(double x) { return std::round(x); }
+    static double log10_fn(double x) { return std::log10(x); }
     static double mod(double x, double y) { return fmod(x, y); }
     static double mypow(double x, double y) { return pow(x, y); }
     static double bessel_J0(double x) { SPECIAL(bessel_J0, x); }

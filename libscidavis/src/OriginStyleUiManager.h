@@ -137,6 +137,7 @@ private:
     QToolBar *d_tb_tools = nullptr;
     QToolBar *d_tb_2dgraphs = nullptr;
     QToolBar *d_tb_graph = nullptr;
+    QToolBar *d_tb_torigraph = nullptr;
     QHash<QToolBar *, bool> d_toolbar_user_visible;
 
     struct MirroredButtonBinding

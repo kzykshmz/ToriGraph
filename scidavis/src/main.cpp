@@ -523,6 +523,16 @@ int main(int argc, char **argv)
         QPointer<ApplicationWindow> mw = new ApplicationWindow;
         mw->setHeadlessMode(headlessMode);
         mw->applyUserSettings();
+        for (int ai = 0; ai < filteredArgs.size(); ++ai) {
+            const QString &arg = filteredArgs.at(ai);
+            if (arg.startsWith(QLatin1String("--ui-style="))) {
+                const QString val = arg.mid(11).trimmed();
+                if (!val.isEmpty())
+                    mw->setUiStyleByName(val, false);
+            } else if (arg == QLatin1String("--ui-style") && ai + 1 < filteredArgs.size()) {
+                mw->setUiStyleByName(filteredArgs.at(++ai).trimmed(), false);
+            }
+        }
         mw->newTable();
         mw->activateSubWindow();
         mw->savedProject();

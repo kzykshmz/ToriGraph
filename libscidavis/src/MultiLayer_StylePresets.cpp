@@ -1628,7 +1628,7 @@ void registerStylePresetTranslationsOnce()
     reg("More / Legacy Presets", "その他 / 旧プリセット");
     reg("Show Zoom Connectors", "ズーム接続線を表示");
     reg("Toggle Zoom Connectors", "ズーム接続線の表示切替");
-    reg("Move Inset Layer", "インセットレイヤーを移動");
+    reg("Move Inset Layer", "インセットレイヤを移動");
     reg("Failed to render EMF graphics.", "EMF グラフィックスの描画に失敗しました。");
     reg("Could not open file for writing: %1", "書き込み用にファイルを開けませんでした: %1");
     reg("Failed to write complete EMF file.", "EMF ファイルの書き込みに失敗しました。");

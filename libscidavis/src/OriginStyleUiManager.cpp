@@ -117,7 +117,7 @@ void OriginStyleUiManager::ensureUiBuilt()
 
     for (QToolBar *tb : originToolBars()) {
         if (tb) {
-            d_toolbar_user_visible.insert(tb, true);
+            d_toolbar_user_visible.insert(tb, tb != d_tb_torigraph);
             tb->hide();
         }
     }
@@ -289,7 +289,7 @@ void OriginStyleUiManager::activate(MyWidget *activeWindow)
     d_programmatic_tb_vis = true;
     for (QToolBar *tb : originToolBars()) {
         if (tb)
-            tb->setVisible(d_toolbar_user_visible.value(tb, true));
+            tb->setVisible(d_toolbar_user_visible.value(tb, tb != d_tb_torigraph));
     }
     d_programmatic_tb_vis = false;
 
@@ -505,13 +505,9 @@ void OriginStyleUiManager::updateStatusBarTargetText(MyWidget *w)
     if (Table *tbl = qobject_cast<Table *>(w)) {
         WorkbookManager *wb = d_app ? WorkbookManager::existing(d_app) : nullptr;
         const QString book = wb ? wb->bookOf(tbl) : QString();
-        const QString sheet = wb ? wb->sheetDisplayLabel(tbl) : QString();
-        if (!book.isEmpty() && !sheet.isEmpty() && sheet != book) {
-            d_status_target->setText(QStringLiteral("[%1]%2!").arg(book, sheet));
-        } else {
-            const QString bookLabel = !book.isEmpty() ? book : tbl->name();
-            d_status_target->setText(QStringLiteral("[%1]Sheet1!").arg(bookLabel));
-        }
+        const QString bookLabel = !book.isEmpty() ? book : tbl->name();
+        const QString sheet = WorkbookManager::effectiveSheetDisplayLabel(d_app, tbl);
+        d_status_target->setText(QStringLiteral("[%1]%2!").arg(bookLabel, sheet));
     } else if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
         Graph *ag = ml->activeGraph();
         const int idx = ag ? (ml->layersList().indexOf(ag) + 1) : 1;
@@ -703,8 +699,8 @@ void OriginStyleUiManager::retranslateUi()
 QList<QToolBar *> OriginStyleUiManager::originToolBars() const
 {
     QList<QToolBar *> list;
-    for (QToolBar *tb :
-         { d_tb_standard, d_tb_column, d_tb_format, d_tb_tools, d_tb_2dgraphs, d_tb_graph }) {
+    for (QToolBar *tb : { d_tb_standard, d_tb_column, d_tb_format, d_tb_tools, d_tb_2dgraphs,
+                          d_tb_graph, d_tb_torigraph }) {
         if (tb)
             list.append(tb);
     }

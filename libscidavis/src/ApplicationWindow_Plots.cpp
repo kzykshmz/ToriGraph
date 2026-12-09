@@ -1362,7 +1362,7 @@ void ApplicationWindow::newSurfacePlot()
 Graph3D *ApplicationWindow::newPlot3D(const QString &formula, double xl, double xr, double yl,
                                       double yr, double zl, double zr)
 {
-    QString label = generateUniqueName(tr("Graph"));
+    QString label = generateUniqueName(defaultGraphBaseName());
 
     Graph3D *plot = new Graph3D("", &d_workspace, 0);
     plot->setAttribute(Qt::WA_DeleteOnClose);
@@ -1397,7 +1397,7 @@ Graph3D *ApplicationWindow::newPlot3D(const QString &caption, const QString &for
 
     QString label = caption;
     while (alreadyUsedName(label))
-        label = generateUniqueName(tr("Graph"));
+        label = generateUniqueName(defaultGraphBaseName());
 
     plot->setWindowTitle(label);
     plot->setName(label);
@@ -1409,7 +1409,7 @@ Graph3D *ApplicationWindow::dataPlot3D(Table *table, const QString &colName)
 {
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
-    QString label = generateUniqueName(tr("Graph"));
+    QString label = generateUniqueName(defaultGraphBaseName());
     Graph3D *plot = new Graph3D("", &d_workspace, 0);
     plot->setAttribute(Qt::WA_DeleteOnClose);
     plot->addData(table, colName);
@@ -1472,7 +1472,7 @@ Graph3D *ApplicationWindow::dataPlot3D(const QString &caption, const QString &fo
 
     QString label = caption;
     while (alreadyUsedName(label))
-        label = generateUniqueName(tr("Graph"));
+        label = generateUniqueName(defaultGraphBaseName());
 
     plot->setWindowTitle(label);
     plot->setName(label);
@@ -1485,7 +1485,7 @@ Graph3D *ApplicationWindow::newPlot3D()
 {
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
-    QString label = generateUniqueName(tr("Graph"));
+    QString label = generateUniqueName(defaultGraphBaseName());
 
     Graph3D *plot = new Graph3D("", &d_workspace, 0);
     plot->setAttribute(Qt::WA_DeleteOnClose);
@@ -1523,7 +1523,7 @@ Graph3D *ApplicationWindow::dataPlotXYZ(Table *table, int xCol, int yCol, int zC
 
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
-    QString label = generateUniqueName(tr("Graph"));
+    QString label = generateUniqueName(defaultGraphBaseName());
 
     Graph3D *plot = new Graph3D("", &d_workspace, 0);
     plot->setAttribute(Qt::WA_DeleteOnClose);
@@ -1577,7 +1577,7 @@ Graph3D *ApplicationWindow::dataPlotXYZ(const QString &caption, const QString &f
 
     QString label = caption;
     while (alreadyUsedName(label))
-        label = generateUniqueName(tr("Graph"));
+        label = generateUniqueName(defaultGraphBaseName());
 
     plot->setWindowTitle(label);
     plot->setName(label);
@@ -1661,7 +1661,11 @@ MultiLayer *ApplicationWindow::multilayerPlot(const QString &caption)
 
 MultiLayer *ApplicationWindow::newGraph(const QString &caption)
 {
-    MultiLayer *ml = multilayerPlot(generateUniqueName(caption));
+    const QString baseCap =
+            (caption.isEmpty() || (isOriginProUiStyle() && caption == tr("Graph")))
+            ? defaultGraphBaseName()
+            : caption;
+    MultiLayer *ml = multilayerPlot(generateUniqueName(baseCap));
     if (ml) {
         Graph *g = ml->addLayer();
         setPreferences(g);
@@ -1983,7 +1987,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
     MultiLayer *g = new MultiLayer("", &d_workspace, 0);
     g->setAttribute(Qt::WA_DeleteOnClose);
 
-    initMultilayerPlot(g, generateUniqueName(tr("Graph")));
+    initMultilayerPlot(g, generateUniqueName(defaultGraphBaseName()));
 
     Graph *ag = g->addLayer();
     if (!ag)
@@ -2048,7 +2052,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
     MultiLayer *g = new MultiLayer("", &d_workspace, 0);
     g->setAttribute(Qt::WA_DeleteOnClose);
 
-    initMultilayerPlot(g, generateUniqueName(tr("Graph")));
+    initMultilayerPlot(g, generateUniqueName(defaultGraphBaseName()));
 
     int layers = c * r;
     if (curves < layers) {
@@ -2113,7 +2117,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(const QStringList &colList)
     MultiLayer *g = new MultiLayer("", &d_workspace, 0);
     g->setAttribute(Qt::WA_DeleteOnClose);
 
-    initMultilayerPlot(g, generateUniqueName(tr("Graph")));
+    initMultilayerPlot(g, generateUniqueName(defaultGraphBaseName()));
 
     Graph *ag = g->addLayer();
     setPreferences(ag);
@@ -2186,7 +2190,7 @@ void ApplicationWindow::initBareMultilayerPlot(MultiLayer *g, const QString &nam
 { // FIXME: workaround, init without unnecessary g->show()
     QString label = name;
     while (alreadyUsedName(label))
-        label = generateUniqueName(tr("Graph"));
+        label = generateUniqueName(defaultGraphBaseName());
 
     connectMultilayerPlot(g);
 
@@ -4833,7 +4837,7 @@ Graph3D *ApplicationWindow::openMatrixPlot3D(const QString &caption, const QStri
 
     QString label = caption;
     while (alreadyUsedName(label))
-        label = generateUniqueName(tr("Graph"));
+        label = generateUniqueName(defaultGraphBaseName());
 
     Graph3D *plot = new Graph3D("", &d_workspace, 0, Qt::Widget);
     plot->setAttribute(Qt::WA_DeleteOnClose);
@@ -4853,7 +4857,7 @@ void ApplicationWindow::plot3DMatrix(int style)
         return;
 
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    QString label = generateUniqueName(tr("Graph"));
+    QString label = generateUniqueName(defaultGraphBaseName());
 
     Graph3D *plot = new Graph3D("", &d_workspace, 0);
     plot->setAttribute(Qt::WA_DeleteOnClose);
@@ -4919,7 +4923,7 @@ MultiLayer *ApplicationWindow::plotSpectrogram(Matrix *m, Graph::CurveType type)
     if (!nonInteractive)
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
-    MultiLayer *g = multilayerPlot(generateUniqueName(tr("Graph")));
+    MultiLayer *g = multilayerPlot(generateUniqueName(defaultGraphBaseName()));
     Graph *plot = g->addLayer();
     setPreferences(plot);
 
@@ -6330,7 +6334,7 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
     if (!targetMl) {
         targetMl = new MultiLayer("", &d_workspace, nullptr);
         targetMl->setAttribute(Qt::WA_DeleteOnClose);
-        initMultilayerPlot(targetMl, generateUniqueName(tr("Graph")));
+        initMultilayerPlot(targetMl, generateUniqueName(defaultGraphBaseName()));
         targetGraph = targetMl->addLayer();
         if (!targetGraph)
             return false;

@@ -1039,7 +1039,7 @@ int runSuite48Phase8RibbonDockWorksheetAndGraphErgonomicsGate(ApplicationWindow 
                 if (testW == 1380 && ti == 2) {
                     const QString txt = btn->text();
                     const bool isLinked = txt.contains(QStringLiteral("Linked Layer"), Qt::CaseInsensitive)
-                            || txt.contains(QString::fromUtf8("\xE9\x80\xA3\xE5\x8B\x95\xE3\x83\xAC\xE3\x82\xA4\xE3\x83\xA4\xE3\x83\xBC"));
+                            || txt.contains(QString::fromUtf8("\xE9\x80\xA3\xE5\x8B\x95\xE3\x83\xAC\xE3\x82\xA4\xE3\x83\xA4"));
                     const bool isInset = txt.contains(QStringLiteral("Zoom Inset"), Qt::CaseInsensitive)
                             || txt.contains(QString::fromUtf8("\xE6\x8B\xA1\xE5\xA4\xA7\xE3\x82\xA4\xE3\x83\xB3\xE3\x82\xBB\xE3\x83\x83\xE3\x83\x88"));
                     if (isLinked || isInset) {

@@ -103,6 +103,10 @@ public:
 
     //! Return an icon to be used for decorating my views.
     virtual QIcon icon() const;
+    //! Excel / Origin-style alphabetic column name ("A".."Z", "AA"..).
+    static QString originColumnLetter(int zeroBasedIndex);
+    //! Rewrites legacy natural-log `log(` calls to `ln(` when loading pre-Origin-log projects.
+    static QString migrateLegacyLogToLn(const QString &formula);
     //! Return a new context menu.
     /**
      * The caller takes ownership of the menu.

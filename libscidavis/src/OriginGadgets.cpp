@@ -647,7 +647,7 @@ static void registerGadgetFloatingBarStringsOnce()
     reg("Keep Fit", "グラフへ確定");
     reg("To Sheet", "表へ出力");
     reg("Stamp", "注記貼付");
-    reg("Sync Layers", "全レイヤー同期");
+    reg("Sync Layers", "全レイヤ同期");
     reg("Snap Mode", "スナップ方法");
     reg("Mask", "マスク確定");
     reg("Unmask", "マスク解除");

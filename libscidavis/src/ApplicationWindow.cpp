@@ -2036,11 +2036,11 @@ MyWidget *ApplicationWindow::clone(MyWidget *w)
     QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
     if (w->inherits("MultiLayer")) {
-        nw = multilayerPlot(generateUniqueName(tr("Graph")));
+        nw = multilayerPlot(generateUniqueName(defaultGraphBaseName()));
         ((MultiLayer *)nw)->copy(this, (MultiLayer *)w);
     } else if (w->inherits("Table")) {
         Table *t = (Table *)w;
-        QString caption = generateUniqueName(tr("Table"));
+        QString caption = generateUniqueName(defaultTableBaseName());
         nw = newTable(caption, t->numRows(), t->numCols());
         ((Table *)nw)->copy(t);
     } else if (w->inherits("Graph3D")) {
@@ -2054,7 +2054,7 @@ MyWidget *ApplicationWindow::clone(MyWidget *w)
             return 0;
         }
 
-        QString caption = generateUniqueName(tr("Graph"));
+        QString caption = generateUniqueName(defaultGraphBaseName());
         QString s = g->formula();
         if (g->userFunction())
             nw = newPlot3D(caption, s, g->xStart(), g->xStop(), g->yStart(), g->yStop(),
@@ -3088,7 +3088,7 @@ void ApplicationWindow::dropEvent(QDropEvent *e)
 
         const QFileInfo fi(path);
         const QString baseTitle =
-                fi.completeBaseName().isEmpty() ? tr("Table") : fi.completeBaseName();
+                fi.completeBaseName().isEmpty() ? defaultTableBaseName() : fi.completeBaseName();
         AsciiTableImportFilter::ImportReport report;
         std::unique_ptr<future::Table> ft(AsciiTableImportFilter::importDroppedTextData(
                 raw, baseTitle, path, &report));
@@ -3134,10 +3134,14 @@ void ApplicationWindow::dropEvent(QDropEvent *e)
             }
             cols << dst;
         }
-        Table *t = newTable(generateUniqueName(baseTitle), path, cols);
+        Table *t = newTable(generateUniqueName(baseTitle, !isOriginProUiStyle()), path, cols);
         if (!t) {
             qDeleteAll(cols);
             return false;
+        }
+        if (isOriginProUiStyle()) {
+            t->setProperty("_tg_sheet_label", baseTitle);
+            t->syncOriginWorksheetTabBar();
         }
         if (t->d_future_table) {
             t->d_future_table->setImportSource(path, QString(), report.separator, report.encoding,
@@ -4409,12 +4413,23 @@ void ApplicationWindow::folderProperties()
 void ApplicationWindow::addFolder()
 {
     const QStringList lst = current_folder->subfolders();
-    const QString baseName = tr("New Folder");
-    QString name = baseName;
-    // Pick the first free "New Folder (n)": counting the existing matches is not enough once
-    // one of them was deleted or renamed, and a duplicate sibling name is ambiguous on reload.
-    for (int n = 2; lst.contains(name); ++n)
-        name = baseName + " (" + QString::number(n) + ")";
+    QString name;
+    if (isOriginProUiStyle()) {
+        for (int n = 1;; ++n) {
+            const QString cand = QStringLiteral("Folder%1").arg(n);
+            if (!lst.contains(cand)) {
+                name = cand;
+                break;
+            }
+        }
+    } else {
+        const QString baseName = tr("New Folder");
+        name = baseName;
+        // Pick the first free "New Folder (n)": counting the existing matches is not enough once
+        // one of them was deleted or renamed, and a duplicate sibling name is ambiguous on reload.
+        for (int n = 2; lst.contains(name); ++n)
+            name = baseName + " (" + QString::number(n) + ")";
+    }
 
     Folder &f = current_folder->addChild<Folder>(name);
     addFolderListViewItem(&f);
@@ -5327,6 +5342,26 @@ void ApplicationWindow::setWorkspaceLayoutMdi()
         setTabbedWorkspaceView(false);
 }
 
+QString ApplicationWindow::defaultTableBaseName() const
+{
+    return isOriginProUiStyle() ? QStringLiteral("Book") : tr("Table");
+}
+
+QString ApplicationWindow::defaultGraphBaseName() const
+{
+    return isOriginProUiStyle() ? QStringLiteral("Graph") : tr("Graph");
+}
+
+QString ApplicationWindow::defaultMatrixBaseName() const
+{
+    return isOriginProUiStyle() ? QStringLiteral("MBook") : tr("Matrix");
+}
+
+QString ApplicationWindow::defaultNoteBaseName() const
+{
+    return isOriginProUiStyle() ? QStringLiteral("Notes") : tr("Notes");
+}
+
 QString ApplicationWindow::generateUniqueName(const QString &name, bool increment)
 {
     int index = 0;
@@ -5349,6 +5384,8 @@ QString ApplicationWindow::generateUniqueName(const QString &name, bool incremen
     if (increment) // force return of a different name
         newName += QString::number(++index);
     else {
+        if (!lst.contains(name))
+            return name;
         if (index > 0)
             newName += QString::number(index);
     }
@@ -5898,7 +5935,7 @@ void ApplicationWindow::handleAspectAdded(const AbstractAspect *parent, int inde
     ::future::Matrix *matrix = qobject_cast<::future::Matrix *>(aspect);
     if (matrix) {
         if (Matrix *mtxView = static_cast<Matrix *>(matrix->view())) {
-            ensureUniqueReaddedName(mtxView, tr("Matrix"));
+            ensureUniqueReaddedName(mtxView, defaultMatrixBaseName());
             initMatrix(mtxView);
             restoreCurvesOfReaddedTable(nullptr); // its heat maps and contours, if kept
         }
@@ -5907,7 +5944,7 @@ void ApplicationWindow::handleAspectAdded(const AbstractAspect *parent, int inde
     ::future::Table *table = qobject_cast<::future::Table *>(aspect);
     if (table) {
         if (Table *tblView = static_cast<Table *>(table->view())) {
-            ensureUniqueReaddedName(tblView, tr("Table"));
+            ensureUniqueReaddedName(tblView, defaultTableBaseName());
             initTable(tblView);
             restoreCurvesOfReaddedTable(tblView);
             if (WorkbookManager *wm = WorkbookManager::existing(this))

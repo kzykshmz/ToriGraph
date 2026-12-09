@@ -350,7 +350,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Toolbars", "ツールバー");
         add("Special Line/Symb&ol", "特殊折れ線・シンボル(&O)");
         add("Statistical &Graphs", "統計グラフ(&G)");
-        add("Pa&nel", "パネル・マルチレイヤー(&N)");
+        add("Pa&nel", "パネル・マルチレイヤ(&N)");
         add("Mat&erials Analysis", "材料解析(&E)");
         add("Materials Analysis", "材料解析");
         add("Convert to Double-Y Plot", "2軸Yグラフへ変更");
@@ -375,7 +375,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Project &Explorer", "プロジェクトエクスプローラ(&E)");
         add("Results Log", "結果ログ");
         add("&Results Log", "結果ログ(&R)");
-        add("Scripting Console", "スクリプトコンソール");
+        add("Scripting Console", "コマンドウィンドウ");
         add("ToriGraph - untitled", "ToriGraph - 無題");
 
         // Explorer headers & filters
@@ -437,7 +437,7 @@ void registerApplicationWindowJapaneseStrings()
         add("&Delete Selection", "選択範囲を削除(&D)");
         add("Delete &Fit Tables", "フィット結果ワークシートを削除(&F)");
         add("Clear &Log Information", "結果ログを消去(&L)");
-        add("Prefere&nces...", "環境設定(&N)...");
+        add("Prefere&nces...", "オプション(&N)...");
         add("Loc&k Toolbars", "ツールバーを固定(&K)");
         add("Undo/Redo &History", "元に戻す/やり直し履歴(&H)");
         add("Plot &Wizard", "プロットウィザード(&W)");
@@ -451,7 +451,7 @@ void registerApplicationWindowJapaneseStrings()
         add("&Horizontal Steps", "水平ステップ(&H)");
         add("&Vertical Steps", "垂直ステップ(&V)");
         add("Double-&Y Plot", "2軸グラフ (Double-Y)(&Y)");
-        add("Waterfall / &Y-Offset Stack", "Yオフセット積み上げ (Waterfall)(&Y)");
+        add("Waterfall / &Y-Offset Stack", "ウォーターフォール (Yオフセット)(&Y)");
         add("&Ternary Plot", "三角図 (Ternary)(&T)");
         add("&Vertical Bars", "垂直棒グラフ(&V)");
         add("&Horizontal Bars", "水平棒グラフ(&H)");
@@ -468,10 +468,10 @@ void registerApplicationWindowJapaneseStrings()
         add("Normal &Q-Q Plot", "正規Q-Qプロット (Normal Q-Q)(&Q)");
         add("&Histogram", "ヒストグラム(&H)");
         add("&Stacked Histogram", "積み上げヒストグラム(&S)");
-        add("&Vertical 2 Layers", "垂直2レイヤー(&V)");
-        add("&Horizontal 2 Layers", "水平2レイヤー(&H)");
-        add("&4 Layers", "4レイヤー(&4)");
-        add("&Stacked Layers", "スタックレイヤー(&S)");
+        add("&Vertical 2 Layers", "垂直2レイヤ(&V)");
+        add("&Horizontal 2 Layers", "水平2レイヤ(&H)");
+        add("&4 Layers", "4レイヤ(&4)");
+        add("&Stacked Layers", "スタックレイヤ(&S)");
 
         // Analysis & Peak Analyzer
         add("Peak &Analyzer...", "ピークアナライザ(&A)...");
@@ -482,7 +482,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Auto Peak Fit (&Gaussian)", "自動ピークフィット (Gaussian)(&G)");
         add("Auto Peak Fit (&Lorentzian)", "自動ピークフィット (Lorentzian)(&L)");
         add("Auto Peak Fit (Pseudo-&Voigt)", "自動ピークフィット (Pseudo-Voigt)(&V)");
-        add("Fit &Wizard...", "フィットウィザード(&W)...");
+        add("Fit &Wizard...", "非線形曲線フィット(&W)...");
         add("Fit &Linear", "線形フィット(&L)");
         add("Fit &Polynomial ...", "多項式フィット(&P)...");
         add("Fit &Boltzmann (Sigmoidal)", "ボルツマン (シグモイド) フィット(&B)");
@@ -498,8 +498,8 @@ void registerApplicationWindowJapaneseStrings()
         // Format, Color Palette, Aspect Ratio, OLE
         add("Color Palette &Editor...", "カラーパレットエディタ(&E)...");
         add("Copy Graph as &OLE Object", "グラフをOLEオブジェクトとしてコピー(&O)");
-        add("&Rescale to Show All", "全範囲に自動スケール(&R)");
-        add("&Plot ...", "プロット詳細(&P)...");
+        add("&Rescale to Show All", "再スケール(&R)");
+        add("&Plot ...", "作図の詳細(&P)...");
         add("&Scales...", "軸スケール(&S)...");
         add("&Axes...", "軸と目盛り(&A)...");
         add("&Grid ...", "グリッド(&G)...");
@@ -537,8 +537,8 @@ void registerApplicationWindowJapaneseStrings()
         add("&Gadgets", "ガジェット(&G)");
         add("Ga&dgets", "ガジェット(&D)");
         add("Gadgets", "ガジェット");
-        add("&Vertical Cursor (All Layers)", "垂直カーソル (全レイヤー連動)(&V)");
-        add("Vertical Cursor (All Layers)", "垂直カーソル (全レイヤー連動)");
+        add("&Vertical Cursor (All Layers)", "垂直カーソル (全レイヤ連動)(&V)");
+        add("Vertical Cursor (All Layers)", "垂直カーソル (全レイヤ連動)");
         add("&Region Statistics (ROI)...", "領域統計 (ROI)(&R)...");
         add("Region Statistics (ROI)...", "領域統計 (ROI)...");
         add("Quick &Fit (ROI)...", "クイックフィット (ROI)(&F)...");
@@ -689,8 +689,8 @@ void registerApplicationWindowJapaneseStrings()
         add("Repeat Linear Fit for All Curves", "全曲線に対して線形フィットを一括実行");
         add("Repeat &Normalization for All Curves", "全曲線に対して正規化を一括実行(&N)");
         add("Repeat Normalization for All Curves", "全曲線に対して正規化を一括実行");
-        add("Manage Dialog &Themes...", "ダイアログテーマの管理(&T)...");
-        add("Manage Dialog Themes...", "ダイアログテーマの管理...");
+        add("Manage Dialog &Themes...", "テーマオーガナイザ(&T)...");
+        add("Manage Dialog Themes...", "テーマオーガナイザ...");
         add("X Error Column (\xCF\x83x):", "X誤差列 (\xCF\x83x):");
         add("Y Error Column (\xCF\x83y):", "Y誤差列 (\xCF\x83y):");
         add("Plot 95% Confidence Band", "95%信頼帯 (Confidence Band) をプロット");
@@ -718,7 +718,7 @@ void registerApplicationWindowJapaneseStrings()
         add("3D Surface", "3D曲面");
         add("Undo/Redo History", "元に戻す/やり直し履歴");
         add("Search windows / labels...", "ウィンドウ検索...");
-        add("&Console", "スクリプトコンソール(&C)");
+        add("&Console", "コマンドウィンドウ(&C)");
         add("New Folder", "新規フォルダ");
         add("New Table", "新規ワークシート");
         add("New Table (Workbook)", "新規ワークシート (ワークブック)");
@@ -741,18 +741,18 @@ void registerApplicationWindowJapaneseStrings()
         // Complete Classic Menu / Action / Toolbar / Context Coverage
         add("&Open...", "開く(&O)...");
         add("Open Image &File...", "画像ファイルを開く(&F)...");
-        add("Arran&ge Layers", "レイヤー配置(&G)");
-        add("Arran&ge Layers...", "レイヤー配置(&G)...");
+        add("Arran&ge Layers", "レイヤ管理(&G)");
+        add("Arran&ge Layers...", "レイヤ管理(&G)...");
         add("&Current...", "現在のグラフ(&C)...");
         add("&All...", "すべてのグラフ(&A)...");
         add("&Export PDF...", "PDFエクスポート(&E)...");
         add("&Print...", "印刷(&P)...");
         add("Print A&ll Plots...", "全プロットを印刷(&L)...");
         add("E&xport ASCII...", "ASCIIエクスポート(&X)...");
-        add("Add La&yer", "レイヤー追加(&Y)");
+        add("Add La&yer", "レイヤ追加(&Y)");
         add("Automatic Layout", "自動レイアウト");
-        add("&Remove Layer", "レイヤー削除(&R)");
-        add("Add/Remove &Curve...", "曲線の追加/削除(&C)...");
+        add("&Remove Layer", "レイヤの削除(&R)");
+        add("Add/Remove &Curve...", "レイヤの内容(&C)...");
         add("Add &Error Bars...", "エラーバー追加(&E)...");
         add("Add &Function...", "関数曲線の追加(&F)...");
         add("New &Legend", "新規凡例(&L)");
@@ -761,7 +761,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Add &Text", "テキスト追加(&T)");
         add("Draw &Arrow", "矢印を描画(&A)");
         add("Draw &Line", "直線を描画(&L)");
-        add("Manage layers", "レイヤー管理");
+        add("Manage layers", "レイヤ管理");
         add("Add curves / error bars", "曲線・エラーバーの追加");
         add("Enrichments", "注釈・図形要素");
         add("Lines and/or symbols", "折れ線・散布図");
@@ -770,13 +770,13 @@ void registerApplicationWindowJapaneseStrings()
         add("&Zoom In", "拡大(&Z)");
         add("&Zoom Out", "縮小(&Z)");
         add("Zoom &Out", "縮小(&O)");
-        add("S&creen Reader", "スクリーン座標読取(&C)");
-        add("&Data Reader", "データ読取カーソル(&D)");
+        add("S&creen Reader", "スクリーンリーダ(&C)");
+        add("&Data Reader", "データリーダ(&D)");
         add("&Select Data Range", "データ範囲選択(&S)");
         add("&Move Data Points...", "データ点の移動(&M)...");
         add("Remove &Bad Data Points...", "外れ値データ点の除外(&B)...");
         add("&Double-Y Plot", "2軸グラフ (Double-Y)(&D)");
-        add("&Waterfall / Y-Offset Stack", "Yオフセット積み上げ (Waterfall)(&W)");
+        add("&Waterfall / Y-Offset Stack", "ウォーターフォール (Yオフセット)(&W)");
         add("Pa&reto Chart", "パレート図 (Pareto)(&R)");
         add("&Ternary Plot (A-B-C)", "三角図 (A-B-C)(&T)");
         add("Color &Palette Editor...", "カラーパレットエディタ(&P)...");
@@ -853,7 +853,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Visit ToriGraph &Forums", "ToriGraph フォーラムを開く(&F)");
         add("Report a &Bug", "バグを報告(&B)");
         add("Download &Manual", "マニュアルをダウンロード(&M)");
-        add("&Plot details...", "プロット詳細(&P)...");
+        add("&Plot details...", "作図の詳細(&P)...");
         add("&Worksheet", "ワークシートを表示(&W)");
         add("&Reset to Full Range", "全データ範囲にリセット(&R)");
         add("Edit &Range...", "データ範囲を編集(&R)...");
@@ -871,7 +871,7 @@ void registerApplicationWindowJapaneseStrings()
         add("&Intensity Matrix", "強度行列作成(&I)");
         add("&Properties", "プロパティ(&P)");
         add("&Properties...", "プロパティ(&P)...");
-        add("&Layer Geometry", "レイヤー配置・サイズ(&L)");
+        add("&Layer Geometry", "レイヤ配置・サイズ(&L)");
         add("&Surface...", "曲面設定(&S)...");
         add("&Data Set...", "データセット選択(&D)...");
         add("Box", "ボックス枠");
@@ -909,10 +909,10 @@ void registerApplicationWindowJapaneseStrings()
         add("Fit Layers to Page", "描画枠をページいっぱいに広げる");
         add("Toggle Page &View", "ページ印刷ビュー切替(&V)");
         add("Toggle Page View", "ページ印刷ビュー切替");
-        add("Add Linked Top-&X / Right-Y Layer", "上X・右Y連動レイヤーを追加(&X)");
-        add("Add Linked Top-X / Right-Y Layer", "上X・右Y連動レイヤーを追加");
-        add("Add &Zoom Inset Layer", "拡大インセットレイヤーを追加(&Z)");
-        add("Add Zoom Inset Layer", "拡大インセットレイヤーを追加");
+        add("Add Linked Top-&X / Right-Y Layer", "上X・右Y連動レイヤを追加(&X)");
+        add("Add Linked Top-X / Right-Y Layer", "上X・右Y連動レイヤを追加");
+        add("Add &Zoom Inset Layer", "拡大インセットレイヤを追加(&Z)");
+        add("Add Zoom Inset Layer", "拡大インセットレイヤを追加");
         add("&Frame Presets", "軸フレームプリセット(&F)");
         add("Frame Presets", "軸フレームプリセット");
         add("&Box Frame (Inward Ticks)", "ボックス枠・内向き目盛り (ISIJ標準)(&B)");
@@ -1013,7 +1013,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Copy For&mat", "書式をコピー(&M)");
         add("Copy Format", "書式コピー");
         add("Copy graph format (fonts, axes, ticks, page size, curve widths, reference lines)",
-            "グラフ書式をコピー (フォント・軸・目盛り・ページ寸法・線幅・基準線)");
+            "グラフ書式をコピー (フォント・軸・目盛り・ページ寸法・線幅・参照線)");
         add("Paste F&ormat", "書式を貼り付け(&O)");
         add("Paste Format", "書式貼付");
         add("Paste copied graph format onto active graph", "コピーしたグラフ書式をアクティブグラフへ適用");
@@ -1117,7 +1117,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Choose the location of the ToriGraph help folder!",
             "ToriGraphヘルプフォルダの場所を選択してください！");
         add("Do you want ToriGraph to guess the best position for the new layer?\n Warning: this will rearrange existing layers!",
-            "新規レイヤーの最適な配置を自動推定しますか？\n警告: 既存レイヤーが再配置されます！");
+            "新規レイヤの最適な配置を自動推定しますか？\n警告: 既存レイヤが再配置されます！");
         add("ToriGraph will now try to determine whether a new version of ToriGraph is available. Please modify your firewall settings in order to allow ToriGraph to connect to the internet.",
             "ToriGraphの新しいバージョンが利用可能か確認します。インターネット接続を許可してください。");
         add("There is a newer version of ToriGraph (%1) available for download. Would you like to download it now?",
@@ -1162,13 +1162,13 @@ void registerApplicationWindowJapaneseStrings()
         add("Method-comparison regression with errors in both X and Y (Passing-Bablok & Deming)",
             "X・Y両軸に誤差を含む測定法比較回帰 (パッシング・バブロック／デミング回帰)");
         add("Interactive Waterfall / Spectra Stacker",
-            "対話型ウォーターフォール / スペクトルスタック設定");
+            "対話型ウォーターフォール / スペクトル積層ツール");
         add("Y Offset (%):", "Yオフセット (%):");
         add("X Offset (%):", "Xオフセット (%):");
         add("Normalize [0, 1] (Scale Each Curve to Unit Span)",
             "[0, 1] 正規化 (各曲線を単位スパンへスケール)");
         add("Auto-Rescale Axes (Individual Autoscale)",
-            "軸の自動再スケール (個別オートスケール)");
+            "軸の自動再スケール");
         add("Reverse Curve Order (Top-to-Bottom)",
             "曲線の積上げ順序を反転 (上から下へ)");
         add("Live Preview on Canvas", "キャンバス上でライブプレビュー");
@@ -1219,7 +1219,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Image: %1", "画像: %1");
         add("Toggle Curve Visibility", "曲線の表示切替");
         add("Toggle Legend Visibility", "凡例の表示切替");
-        add("Add Curve(s) to Layer", "レイヤーに曲線を追加");
+        add("Add Curve(s) to Layer", "レイヤに曲線を追加");
         add("Plot Style:", "プロット形式:");
         add("Y Columns (multi-select):", "Y列 (複数選択可):");
         add("Assign to Right-Y Axis", "右Y軸に割り当て");
@@ -1237,10 +1237,10 @@ void registerApplicationWindowJapaneseStrings()
         add("Modify Axis Scale", "軸スケールを変更");
         add("Set Axis Break", "軸の途中省略を設定");
         add("Pin Inspector Open (Prevent Auto-Collapse)",
-            "インスペクタをピン留め固定 (自動折りたたみを抑止)");
+            "オブジェクトマネージャをピン留め固定 (自動折りたたみを抑止)");
         add("Collapse to Icon Rail (Ctrl+Shift+I)", "アイコンレールへ折りたたむ (Ctrl+Shift+I)");
-        add("Expand Graph Inspector (Ctrl+Shift+I)", "グラフインスペクタを展開 (Ctrl+Shift+I)");
-        add("Page & Layer Properties", "ページ・レイヤー設定");
+        add("Expand Graph Inspector (Ctrl+Shift+I)", "オブジェクトマネージャを展開 (Ctrl+Shift+I)");
+        add("Page & Layer Properties", "ページ・レイヤ設定");
         add("Axis Scale & Title Properties", "軸スケール・ラベル設定");
         add("Curve & Series Style Properties", "曲線・系列スタイル設定");
         add("Legend & Annotation Properties", "凡例・注釈設定");
@@ -1250,7 +1250,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Move Selected Curve Down", "選択した曲線を下へ移動");
         add("Remove Selected Object", "選択したオブジェクトを削除");
         add("Activate or create a 2D graph to inspect its layers, axes, curves, and legend.",
-            "2Dグラフを作成または選択すると、レイヤー・軸・曲線・凡例をここで直接編集できます。");
+            "2Dグラフを作成または選択すると、レイヤ・軸・曲線・凡例をここで直接編集できます。");
         add("1-Click Publication & Slide Presets", "ワンクリック論文・スライドプリセット");
         add("ISIJ Journal (85mm)", "ISIJ論文 (85mm)");
         add("Presentation Slide (28pt)", "発表スライド (28pt)");
@@ -1310,7 +1310,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Black Box + White Fill", "黒枠＋白背景");
         add("Columns:", "列数:");
         add("Font Size:", "文字サイズ:");
-        add("&Graph Inspector Dock", "グラフインスペクタ(&G)");
+        add("&Graph Inspector Dock", "オブジェクトマネージャ(&G)");
         add("Toggle Tabbed Workspace View", "タブ表示ワークスペースを切替");
         add("Apply Frame Preset", "枠プリセットを適用");
         add("Apply ISIJ Style Preset", "ISIJ論文プリセットを適用");
@@ -1322,8 +1322,8 @@ void registerApplicationWindowJapaneseStrings()
         add("Replace Plotted Columns", "プロット列を置換");
         add("Drop Columns onto Graph", "列をグラフへドロップ追加");
         add("Toggle Graph Inspector Dock (Ctrl+Shift+I)",
-            "グラフインスペクタの表示/折りたたみ切替 (Ctrl+Shift+I)");
-        add("Inspector", "インスペクタ");
+            "オブジェクトマネージャの表示切替 (Ctrl+Shift+I)");
+        add("Inspector", "オブジェクトマネージャ");
         add("Square 70%", "正方形枠");
         add("Apply 70% Square Inner Canvas Frame", "内側キャンバスを70%正方形枠に整える");
         add("Apply 70% Square Canvas Frame", "70%正方形枠を適用");
@@ -1363,7 +1363,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Toggle Error Bars", "エラーバーの切替");
         add("Header:", "ヘッダー:");
         add("Fill Between Curves", "曲線間の塗りつぶし");
-        add("Auto Scale", "自動スケール");
+        add("Auto Scale", "再スケール");
         add("Add Timestamp", "タイムスタンプを追加");
         add("Paste Enrichment", "装飾の貼り付け");
         add("Curve Full Range", "曲線の全範囲表示");
@@ -1456,7 +1456,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Remove Curve", "曲線を削除");
         add("Clear Axis Title", "軸タイトルを消去");
         add("Clear Title", "タイトルを消去");
-        add("Remove Reference Line", "基準線を削除");
+        add("Remove Reference Line", "参照線を削除");
         add("Edit Annotation", "注釈を編集");
         add("Legend &Properties...", "凡例のプロパティ(&P)...");
         add("Legend Properties...", "凡例のプロパティ...");
@@ -1499,11 +1499,11 @@ void registerApplicationWindowJapaneseStrings()
         add("Toggle Column Description & Type Side Panel",
             "列の説明・プロパティパネルの表示切替");
         add("%1: set column plot designation", "%1: 列のプロット役割を変更");
-        add("Long Name:", "長い名前:");
+        add("Long Name:", "ロングネーム:");
         add("Units:", "単位:");
         add("Comments:", "コメント:");
         add("Double-click header to edit Long Name, Units & F(x)=",
-            "ヘッダーをダブルクリックして長い名前・単位・F(x)= を編集");
+            "ヘッダーをダブルクリックしてロングネーム・単位・F(x)= を編集");
         add("Search", "検索");
         add("Focus", "集中");
         add("Tabs", "タブ");
@@ -1520,8 +1520,8 @@ void registerApplicationWindowJapaneseStrings()
         add("[\xC2\xB1yErr]", "[\xC2\xB1y誤差]");
         add("\xC2\xB1xErr", "\xC2\xB1x誤差");
         add("\xC2\xB1yErr", "\xC2\xB1y誤差");
-        add("Paste Layer", "レイヤーを貼り付け");
-        add("Add Layer", "レイヤーの追加");
+        add("Paste Layer", "レイヤを貼り付け");
+        add("Add Layer", "レイヤの追加");
         add("Solid Line", "実線");
         add("Square Symbol", "四角 (\xE2\x96\xA0)");
         add("Box Inward", "四方枠");
@@ -1606,12 +1606,12 @@ void registerApplicationWindowJapaneseStrings()
             "Unicode下付き変換(選択数字を変換、未選択時は \xE2\x82\x82 を挿入)");
         add("Unicode Superscript (select digits or insert \xC2\xB2)",
             "Unicode上付き変換(選択数字を変換、未選択時は \xC2\xB2 を挿入)");
-        add("Long Name", "長い名前");
+        add("Long Name", "ロングネーム");
         add("Units", "単位");
         add("Comments", "コメント");
         add("Units (e.g. MPa, %)", "単位 (例: MPa, %)");
         add("Symbols:", "記号・単位:");
-        add("%1 of the %2 layer(s) to be removed contain %3 plotted item(s).\nAre you sure you want to delete these layers and their curves?", "削除対象の %2 レイヤーのうち %1 レイヤーに %3 個のプロット要素が含まれています。\nこれらのレイヤーと曲線を削除してもよろしいですか？");
+        add("%1 of the %2 layer(s) to be removed contain %3 plotted item(s).\nAre you sure you want to delete these layers and their curves?", "削除対象の %2 レイヤのうち %1 レイヤに %3 個のプロット要素が含まれています。\nこれらのレイヤと曲線を削除してもよろしいですか？");
         add("%1: invert", "%1: 逆行列");
         add("Inversion failed, the matrix is singular or ill-conditioned!", "逆行列の計算に失敗しました(特異行列または悪条件行列です)。");
         add("Matrix size (%1x%1) exceeds dense LU limit (4096).", "行列サイズ (%1x%1) が密行列LU分解の上限 (4096) を超えています。");
@@ -1673,7 +1673,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Worksheet: %1  (%2 rows × %3 cols)  —  Select columns & click Plot or press Ctrl+K",
             "ワークシート: %1  (%2行 × %3列)  —  列を選択してグラフ作成、または Ctrl+K でコマンド検索");
         add("2D Graph: %1  (Layers: %2 · Curves: %3)  —  Click curve/axis to edit in Inspector",
-            "2Dグラフ: %1  (レイヤー: %2 · 曲線: %3)  —  曲線・軸をクリックしてインスペクタで編集");
+            "2Dグラフ: %1  (レイヤ: %2 · 曲線: %3)  —  曲線・軸をクリックしてオブジェクトマネージャで編集");
         add("Matrix: %1  (%2 × %3)", "行列: %1  (%2 × %3)");
         add("Active: %1", "アクティブ: %1");
         add("Categories:", "カテゴリ軸:");
@@ -1683,7 +1683,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Change Category Labels", "カテゴリ軸ラベルを変更");
         add("Set Category Labels", "カテゴリ軸ラベルを設定");
         add("Edit Curve Style...", "曲線スタイルを編集...");
-        add("Layer / Plot Properties...", "レイヤー・プロット設定...");
+        add("Layer / Plot Properties...", "レイヤ・作図の詳細...");
         add("Show Object", "オブジェクトを表示");
         add("Hide Object", "オブジェクトを非表示");
         add("Remove Object", "オブジェクトを削除");
@@ -1809,9 +1809,9 @@ void registerApplicationWindowJapaneseStrings()
         add("Page Size, Aspect Ratio, DPI, Font & Zoom — Click for Quick Presets",
             "ページサイズ・縦横比・DPI・フォント・ズーム — クリックでクイック設定");
         add("Please activate a 2D Graph window first before adding a linked layer.",
-            "リンク軸レイヤーを追加するには、まず 2D グラフウィンドウをアクティブにしてください。");
+            "リンク軸レイヤを追加するには、まず 2D グラフウィンドウをアクティブにしてください。");
         add("Please activate a 2D Graph window first before adding a zoom inset layer.",
-            "拡大インセットレイヤーを追加するには、まず 2D グラフウィンドウをアクティブにしてください。");
+            "拡大インセットレイヤを追加するには、まず 2D グラフウィンドウをアクティブにしてください。");
     }
 }
 

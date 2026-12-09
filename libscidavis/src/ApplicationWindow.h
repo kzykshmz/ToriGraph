@@ -210,6 +210,10 @@ public:
     OriginStyleUiManager *originStyleUiManager() const;
     UiStyle uiStyle() const { return d_ui_style; }
     bool isOriginProUiStyle() const { return d_ui_style == UiStyle::OriginPro; }
+    QString defaultTableBaseName() const;
+    QString defaultGraphBaseName() const;
+    QString defaultMatrixBaseName() const;
+    QString defaultNoteBaseName() const;
     void setUiStyle(UiStyle style, bool persist = true);
     bool setUiStyleByName(const QString &name, bool persist = true);
     QString uiStyleName() const;
@@ -689,7 +693,7 @@ public slots:
     void newProject();
 
     //! Creates a new empty multilayer plot
-    MultiLayer *newGraph(const QString &caption = tr("Graph"));
+    MultiLayer *newGraph(const QString &caption = QString());
     //! Plots the active/split worksheet as Line+Symbol when plottable, or opens an empty graph with hint
     void newGraphOrQuickPlot();
 

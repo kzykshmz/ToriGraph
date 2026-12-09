@@ -566,7 +566,7 @@ void ApplicationWindow::loadImage(const QString &fn)
     if (!nonInteractive)
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
 
-    MultiLayer *plot = multilayerPlot(generateUniqueName(tr("Graph")));
+    MultiLayer *plot = multilayerPlot(generateUniqueName(defaultGraphBaseName()));
     plot->setWindowLabel(fn);
     plot->setCaptionPolicy(MyWidget::Both);
     setListViewLabel(plot->name(), fn);
@@ -652,7 +652,7 @@ Table *ApplicationWindow::newTable(const QString &fname, const QString &sep, int
             delete w;
             return nullptr;
         }
-        w->setName(generateUniqueName(tr("Table")));
+        w->setName(generateUniqueName(defaultTableBaseName()));
         w->setAutoRecalcFormulas(RecalcManager::instance(this)->recalcMode()
                                  == RecalcManager::Auto);
         d_project->addChild(w->d_future_table);
@@ -666,7 +666,7 @@ Table *ApplicationWindow::newTable(const QString &fname, const QString &sep, int
 Table *ApplicationWindow::newTable()
 {
     Table *w = new Table(scriptEnv, 30, 2, "", &d_workspace, 0);
-    w->setName(generateUniqueName(tr("Table")));
+    w->setName(generateUniqueName(defaultTableBaseName()));
     w->setAutoRecalcFormulas(RecalcManager::instance(this)->recalcMode() == RecalcManager::Auto);
     d_project->addChild(w->d_future_table);
     attachEmptyTableHint(w);
@@ -877,7 +877,7 @@ Note *ApplicationWindow::newNote(const QString &caption)
 {
     Note *m = new Note(scriptEnv, "", &d_workspace);
     if (caption.isEmpty())
-        initNote(m, generateUniqueName(tr("Notes")));
+        initNote(m, generateUniqueName(defaultNoteBaseName()));
     else
         initNote(m, caption);
     if (isTabbedWorkspaceView())
@@ -894,7 +894,7 @@ void ApplicationWindow::initNote(Note *m, const QString &caption)
 {
     QString name = caption;
     while (name.isEmpty() || alreadyUsedName(name))
-        name = generateUniqueName(tr("Notes"));
+        name = generateUniqueName(defaultNoteBaseName());
 
     d_workspace.addSubWindow(m);
     m->setWindowTitle(name);
@@ -918,9 +918,9 @@ void ApplicationWindow::initNote(Note *m, const QString &caption)
 Matrix *ApplicationWindow::newMatrix(int rows, int columns)
 {
     Matrix *m = new Matrix(scriptEnv, rows, columns, "", 0, 0);
-    QString caption = generateUniqueName(tr("Matrix"));
+    QString caption = generateUniqueName(defaultMatrixBaseName());
     while (alreadyUsedName(caption)) {
-        caption = generateUniqueName(tr("Matrix"));
+        caption = generateUniqueName(defaultMatrixBaseName());
     }
     m->setName(caption);
     d_project->addChild(m->d_future_matrix);
@@ -985,7 +985,7 @@ Table *ApplicationWindow::convertMatrixToTable()
             w->setCell(i, j, m->cell(i, j));
     }
 
-    w->setName(generateUniqueName(tr("Table")));
+    w->setName(generateUniqueName(defaultTableBaseName()));
     d_project->addChild(w->d_future_table);
     w->setWindowLabel(m->windowLabel());
     w->setCaptionPolicy(m->captionPolicy());
@@ -1067,7 +1067,8 @@ Matrix *ApplicationWindow::convertTableToMatrix()
             w->setText(i, j, m->text(i, j));
     }
 
-    QString caption = generateUniqueName(m->name());
+    QString caption = isOriginProUiStyle() ? generateUniqueName(defaultMatrixBaseName())
+                                           : generateUniqueName(m->name());
     w->setName(caption);
     d_project->addChild(w->d_future_matrix);
 
@@ -1260,12 +1261,16 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
                 }
             }
             const QFileInfo impFi(sorted_files[i]);
-            QString baseTitle =
-                    impFi.completeBaseName().isEmpty() ? tr("Table") : impFi.completeBaseName();
+            QString baseTitle = impFi.completeBaseName().isEmpty() ? defaultTableBaseName()
+                                                                   : impFi.completeBaseName();
             baseTitle.replace(QRegExp(QStringLiteral("\\s+")), QStringLiteral("_"));
-            const QString uniqName = generateUniqueName(baseTitle);
+            const QString uniqName = generateUniqueName(baseTitle, !isOriginProUiStyle());
             const QString prevName = w->objectName();
             w->setName(uniqName);
+            if (isOriginProUiStyle()) {
+                w->setProperty("_tg_sheet_label", baseTitle);
+                w->syncOriginWorksheetTabBar();
+            }
             renameListViewItem(prevName, uniqName);
             w->setWindowLabel(sorted_files[i]);
             w->setCaptionPolicy(MyWidget::Both);
@@ -1487,12 +1492,18 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
         switch (import_mode) {
         case ImportASCIIDialog::NewColumns: {
             importMacro.ensureBegin(table->d_future_table, importMacroLabel);
+            const bool originCols = isOriginProUiStyle();
+            const QStringList seqNames =
+                    originCols ? table->d_future_table->nextSequentialColumnNames(temp->columnCount())
+                               : QStringList();
 
             for (int col = 0; col < temp->columnCount(); ++col) {
                 Column *src = temp->column(col);
                 if (!src)
                     continue;
-                Column *new_col = new Column(src->name(), src->columnMode());
+                const QString colNm = (originCols && col < seqNames.size()) ? seqNames.at(col)
+                                                                            : src->name();
+                Column *new_col = new Column(colNm, src->columnMode());
                 new_col->copy(src);
                 new_col->setPlotDesignation(src->plotDesignation());
                 new_col->setLongName(src->longName());
@@ -3206,7 +3217,7 @@ Matrix *ApplicationWindow::importImage(const QString &fileName)
                                      tr("Import of image '%1' failed").arg(fileName));
         return NULL;
     }
-    QString caption = generateUniqueName(tr("Matrix"));
+    QString caption = generateUniqueName(defaultMatrixBaseName());
     m->setName(caption);
     d_project->addChild(m->d_future_matrix);
     return m;

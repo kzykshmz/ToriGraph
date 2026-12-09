@@ -866,7 +866,7 @@ ApplicationWindow *ApplicationWindow::open(const QString &fn, const QStringList 
 
         const QFileInfo fi(fn);
         const QString baseTitle =
-                fi.completeBaseName().isEmpty() ? tr("Table") : fi.completeBaseName();
+                fi.completeBaseName().isEmpty() ? defaultTableBaseName() : fi.completeBaseName();
         AsciiTableImportFilter::ImportReport report;
         std::unique_ptr<future::Table> ft(
                 AsciiTableImportFilter::importDroppedTextData(raw, baseTitle, fn, &report));
@@ -935,10 +935,14 @@ ApplicationWindow *ApplicationWindow::open(const QString &fn, const QStringList 
             }
             cols << dst;
         }
-        Table *t = newTable(generateUniqueName(baseTitle), fn, cols);
+        Table *t = newTable(generateUniqueName(baseTitle, !isOriginProUiStyle()), fn, cols);
         if (!t) {
             qDeleteAll(cols);
             return nullptr;
+        }
+        if (isOriginProUiStyle()) {
+            t->setProperty("_tg_sheet_label", baseTitle);
+            t->syncOriginWorksheetTabBar();
         }
         if (t->d_future_table) {
             t->d_future_table->setImportSource(fn, QString(), report.separator, report.encoding,
@@ -2057,7 +2061,7 @@ void ApplicationWindow::openTemplate()
                     MultiLayer *ml = new MultiLayer("", &d_workspace, 0);
                     w = ml;
                     ml->setAttribute(Qt::WA_DeleteOnClose);
-                    QString label = generateUniqueName(tr("Graph"));
+                    QString label = generateUniqueName(defaultGraphBaseName());
                     initBareMultilayerPlot(ml, label.replace(QRegExp("_"), "-"));
                     if (ml) {
                         ml->setCols(cols);
@@ -3371,7 +3375,10 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                 fields.pop_front();
                 w->setColWidths(fields);
             } else if (fields[0] == "com") { // legacy code
-                w->setCommands(*line);
+                QStringList parts = line->split(QLatin1Char('\t'));
+                for (int pi = 1; pi < parts.size(); ++pi)
+                    parts[pi] = future::Table::migrateLegacyLogToLn(parts.at(pi));
+                w->setCommands(parts.join(QLatin1Char('\t')));
             } else if (fields[0] == "<com>") {
                 for (line++; line != flist.end() && *line != "</com>"; line++) {
                     int col = (*line).mid(9, (*line).length() - 11).toInt();
@@ -3380,7 +3387,7 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                         formula += *line + "\n";
                     if (!formula.isEmpty())
                         formula.truncate(formula.length() - 1);
-                    w->setCommand(col, formula);
+                    w->setCommand(col, future::Table::migrateLegacyLogToLn(formula));
                     if (line == flist.end())
                         break;
                 }
@@ -4423,9 +4430,9 @@ Graph3D *ApplicationWindow::openSurfacePlot(ApplicationWindow *app, const QStrin
     QStringList fList = lst.value(0).split("\t");
     QString caption = fList.value(0);
     if (caption.isEmpty())
-        caption = app->generateUniqueName(tr("Graph"));
+        caption = app->generateUniqueName(app->defaultGraphBaseName());
     while (app->alreadyUsedName(caption))
-        caption = app->generateUniqueName(tr("Graph"));
+        caption = app->generateUniqueName(app->defaultGraphBaseName());
     QString date = fList.value(1);
     if (date.isEmpty())
         date = QLocale().toString(QDateTime::currentDateTime());
@@ -5862,7 +5869,7 @@ MultiLayer *ApplicationWindow::openMultiLayerFromTemplateFile(const QString &fn,
     t.skipWhiteSpace();
     const QString geometry = t.readLine();
 
-    const QString label = generateUniqueName(tr("Graph"));
+    const QString label = generateUniqueName(defaultGraphBaseName());
     MultiLayer *ml = multilayerPlot(label);
     if (!ml) {
         restoreVer();

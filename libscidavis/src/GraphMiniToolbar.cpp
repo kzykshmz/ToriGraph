@@ -352,7 +352,7 @@ void registerMiniToolbarTranslations()
     regCtx("Symbol %1 pt", "記号 %1 pt");
     regCtx("Size %1 pt", "文字 %1 pt");
     reg("Enter font size", "文字サイズを入力");
-    reg("Axis labels and title (pt)", "目盛ラベルと軸タイトル (pt)");
+    reg("Axis labels and title (pt)", "目盛りラベルと軸タイトル (pt)");
     reg("Text size (pt)", "文字サイズ (pt)");
     reg("Change Line Style", "線種を変更");
     reg("Change Symbol Shape", "シンボル形状を変更");
@@ -397,7 +397,7 @@ void registerMiniToolbarTranslations()
     reg("Add Error Band...", "エラーバンドを追加...");
     reg("No adjacent Y-error column found. Open Add Error Bars... to choose an error column or percentage.",
         "隣接する Y エラー列が見つかりません。「エラーバーの追加...」から列または割合を指定してください。");
-    reg("Rescale This Axis", "この軸を自動スケール");
+    reg("Rescale This Axis", "この軸を再スケール");
     reg("Reverse Axis", "軸を反転");
     reg("Scale: Log10 — click for Linear", "スケール: 対数 (Log10) (クリックで線形)");
     reg("Scale: Linear — click for Log10", "スケール: 線形 (クリックで対数 Log10)");
@@ -407,15 +407,15 @@ void registerMiniToolbarTranslations()
     reg("Ticks: Outward — click for Inward", "目盛り: 外向き (クリックで内向き)");
     reg("Opposite Axis Line: On — click to Hide", "対向軸線: オン (クリックで非表示)");
     reg("Opposite Axis Line: Off — click to Show", "対向軸線: オフ (クリックで表示)");
-    reg("Toggle y = 0 Reference Line", "y = 0 基準線の表示切替");
-    reg("Toggle x = 0 Reference Line", "x = 0 基準線の表示切替");
-    reg("y = 0 Reference Line: On — click to Remove", "y = 0 基準線: オン (クリックで削除)");
-    reg("y = 0 Reference Line: Off — click to Add", "y = 0 基準線: オフ (クリックで追加)");
-    reg("x = 0 Reference Line: On — click to Remove", "x = 0 基準線: オン (クリックで削除)");
-    reg("x = 0 Reference Line: Off — click to Add", "x = 0 基準線: オフ (クリックで追加)");
-    reg("Add Mean Reference Line", "平均値の基準線を追加");
-    reg("Add Reference Line...", "基準線を追加...");
-    reg("Rescale All (Ctrl+R)", "全軸を自動スケール (Ctrl+R)");
+    reg("Toggle y = 0 Reference Line", "y = 0 参照線の表示切替");
+    reg("Toggle x = 0 Reference Line", "x = 0 参照線の表示切替");
+    reg("y = 0 Reference Line: On — click to Remove", "y = 0 参照線: オン (クリックで削除)");
+    reg("y = 0 Reference Line: Off — click to Add", "y = 0 参照線: オフ (クリックで追加)");
+    reg("x = 0 Reference Line: On — click to Remove", "x = 0 参照線: オン (クリックで削除)");
+    reg("x = 0 Reference Line: Off — click to Add", "x = 0 参照線: オフ (クリックで追加)");
+    reg("Add Mean Reference Line", "平均値の参照線を追加");
+    reg("Add Reference Line...", "参照線を追加...");
+    reg("Rescale All (Ctrl+R)", "再スケール (Ctrl+R)");
     reg("Box Inward Frame", "四辺枠 (内向き目盛り)");
     reg("Open-L Frame", "L字枠");
     reg("Select Text Color", "文字色を選択");
@@ -440,7 +440,7 @@ void registerMiniToolbarTranslations()
     reg("Open full Axis settings dialog", "軸の詳細設定ダイアログを開く");
     reg("Open full Curve settings dialog", "曲線の詳細設定ダイアログを開く");
     reg("Open full Legend / Text settings dialog", "凡例・テキストの詳細設定ダイアログを開く");
-    reg("Open full Layer / Page settings dialog", "レイヤー・ページの詳細設定ダイアログを開く");
+    reg("Open full Layer / Page settings dialog", "レイヤ・ページの詳細設定ダイアログを開く");
 }
 
 QString formatCompactPt(double val)

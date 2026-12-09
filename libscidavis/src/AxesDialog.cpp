@@ -119,7 +119,7 @@ void registerAxesDialogTranslations()
     reg("Fill Opacity", "塗りの不透明度");
     reg("Add Y=0 Line", "Y=0 の線を追加");
     reg("Add X=0 Line", "X=0 の線を追加");
-    reg("Zero lines (use Reference Lines)", "ゼロ基準線 (参照線タブを使用)");
+    reg("Zero lines (use Reference Lines)", "ゼロ参照線 (参照線タブを使用)");
 }
 
 // 軸題の配置コンボ(0 = 中央, 1 = 左, 2 = 右。TextDialog と同じ順)と、軸題の

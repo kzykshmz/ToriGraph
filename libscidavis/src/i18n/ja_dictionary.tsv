@@ -114,7 +114,7 @@
 &2D Peak Analysis (Matrix / Image)...	2Dピーク解析 (行列・画像)(&2)...
 &2D Spatial Filter & Plane Leveling...	2D空間フィルタ・平面傾き補正(&2)...
 &3:2 (Classic)	&3:2 (クラシック)
-&4 Layers	4レイヤー(&4)
+&4 Layers	4レイヤ(&4)
 &4:3 (Standard)	&4:3 (標準)
 &Abort	中止(&A)
 &About ToriGraph	ToriGraph について(&A)
@@ -165,7 +165,7 @@
 &Colors	配色(&C)
 &Column Toolbar	列ツールバー(&C)
 &Compare && Rank Fit Models (AIC/BIC)...	フィットモデル比較・AIC/BIC順位付け(&C)...
-&Console	スクリプトコンソール(&C)
+&Console	コマンドウィンドウ(&C)
 &Continue	続行(&C)
 &Convert to Table	ワークシートへ変換(&C)
 &Convolute	畳み込み (Convolution)(&C)
@@ -184,7 +184,7 @@
 &Custom colors	カスタム色(&C)
 &Cut	切り取り(&T)
 &Data Max	データ最大値(&D)
-&Data Reader	データ読取カーソル(&D)
+&Data Reader	データリーダ(&D)
 &Data Set...	データセット選択(&D)...
 &Decimate / Anti-Alias Resample...	間引き・アンチエイリアス再サンプリング(&D)...
 &Deconvolute	逆畳み込み (Deconvolution)(&D)
@@ -194,7 +194,7 @@
 &Delete Curve	曲線を削除(&D)
 &Delete Fit Curves	フィット曲線を削除(&D)
 &Delete Folder	フォルダの削除(&D)
-&Delete Layer	レイヤーの削除(&D)
+&Delete Layer	レイヤの削除(&D)
 &Delete Rows	行の削除(&D)
 &Delete Selection	選択範囲を削除(&D)
 &Delete curve	曲線を削除(&D)
@@ -253,7 +253,7 @@
 &Global Curve Fit (Shared Parameters)...	グローバルフィット (共有パラメータ)(&G)...
 &Go to Cell	指定セルへ移動(&G)
 &Graph	グラフ(&G)
-&Graph Inspector Dock	グラフインスペクタ(&G)
+&Graph Inspector Dock	オブジェクトマネージャ(&G)
 &Graph Toolbar	グラフツールバー(&G)
 &Gray Scale	グレースケール(&G)
 &Gray Scale Map	グレースケールマップ(&G)
@@ -270,7 +270,7 @@
 &Hilbert Transform (Envelope)...	ヒルベルト変換 (包絡線・瞬時位相)(&H)...
 &Histogram	ヒストグラム(&H)
 &Horizontal	水平移動(&H)
-&Horizontal 2 Layers	水平2レイヤー(&H)
+&Horizontal 2 Layers	水平2レイヤ(&H)
 &Horizontal Bars	水平棒グラフ(&H)
 &Horizontal Steps	水平ステップ(&H)
 &IIR Digital Filter (Butterworth/Chebyshev/Bessel)...	IIRデジタルフィルタ (Butterworth/Chebyshev/Bessel)(&I)...
@@ -303,9 +303,9 @@
 &Labels Font	ラベルフォント(&L)
 &Language	言語 / Language(&L)
 &Language (言語)	言語 / Language(&L)
-&Layer	レイヤー(&L)
-&Layer Canvas Size	レイヤーキャンバスサイズ(&L)
-&Layer Geometry	レイヤー配置・サイズ(&L)
+&Layer	レイヤ(&L)
+&Layer Canvas Size	レイヤキャンバスサイズ(&L)
+&Layer Geometry	レイヤ配置・サイズ(&L)
 &Legend	凡例(&L)
 &Line	折れ線(&L)
 &Lorentzian...	ローレンツ関数 (Lorentzian)(&L)...
@@ -351,7 +351,7 @@
 &Passing-Bablok & Deming Regression...	パッシング・バブロック／デミング回帰(&P)...
 &Paste	貼り付け(&P)
 &Paste Image	画像を貼り付け(&P)
-&Paste Layer	レイヤーを貼り付け(&P)
+&Paste Layer	レイヤを貼り付け(&P)
 &Paste Line/Arrow	直線/矢印を貼り付け(&P)
 &Paste Parameters to Plot	プロット上にパラメータ表を貼り付け(&P)
 &Paste Text	テキストを貼り付け(&P)
@@ -361,11 +361,11 @@
 &Pie	円グラフ(&P)
 &Piecewise Linear Fit (Breakpoint)...	折れ線・区分線形フィット (変化点検出)(&P)...
 &Plot	作図(&P)
-&Plot ...	プロット詳細(&P)...
+&Plot ...	作図の詳細(&P)...
 &Plot Associations...	プロット列の関連付け(&P)...
 &Plot Selection	選択項目をプロット(&P)
 &Plot Toolbar	プロットツールバー(&P)
-&Plot details...	プロット詳細(&P)...
+&Plot details...	作図の詳細(&P)...
 &Presentation Slide (28 pt Arial)	発表スライド (28 pt Arial)(&P)
 &Previous	前のウィンドウ(&P)
 &Principal Component Analysis (PCA Biplot)...	主成分分析 (PCAバイプロット)(&P)...
@@ -387,12 +387,12 @@
 &Redo %1	やり直し: %1(&R)
 &Region Statistics (ROI)...	領域統計 (ROI)(&R)...
 &Remove	削除(&R)
-&Remove Layer	レイヤーの削除(&R)
+&Remove Layer	レイヤの削除(&R)
 &Remove white spaces from line ends	行頭・行末の空白を除去(&R)
 &Rename	名前の変更(&R)
 &Rename Window	ウィンドウ名の変更(&R)
-&Rescale to Show All	全範囲に自動スケール(&R)
-&Rescale to show all	全範囲に自動スケール(&A)
+&Rescale to Show All	再スケール(&R)
+&Rescale to show all	再スケール(&A)
 &Reset	リセット(&R)
 &Reset to Full Range	全データ範囲にリセット(&R)
 &Residual Plot	残差プロット(&R)
@@ -409,7 +409,7 @@
 &Savitzky-Golay...	Savitzky-Golay平滑化(&S)...
 &Scale	スケール(&S)
 &Scale Colors	色の段階補間(&S)
-&Scale layers to paper size	用紙サイズに合わせてレイヤーを拡大縮小(&S)
+&Scale layers to paper size	用紙サイズに合わせてレイヤを拡大縮小(&S)
 &Scale...	スケール(&S)...
 &Scales...	軸スケール(&S)...
 &Scatter	散布図(&S)
@@ -433,7 +433,7 @@
 &Spline	スプライン(&S)
 &Split View (Table + Graph)	分割表示 (表 + グラフ)(&S)
 &Stacked Histogram	積み上げヒストグラム(&S)
-&Stacked Layers	スタックレイヤー(&S)
+&Stacked Layers	スタックレイヤ(&S)
 St&yle Presets	スタイルプリセット(&Y)
 &Surface...	曲面設定(&S)...
 &Tabbed Workspace	タブ表示ワークスペース(&T)
@@ -462,9 +462,9 @@ St&yle Presets	スタイルプリセット(&Y)
 &Update curves	曲線を更新(&U)
 &Val:	明度(&V):
 &Vertical	垂直移動(&V)
-&Vertical 2 Layers	垂直2レイヤー(&V)
+&Vertical 2 Layers	垂直2レイヤ(&V)
 &Vertical Bars	垂直棒グラフ(&V)
-&Vertical Cursor (All Layers)	垂直カーソル (全レイヤー連動)(&V)
+&Vertical Cursor (All Layers)	垂直カーソル (全レイヤ連動)(&V)
 &Vertical Steps	垂直ステップ(&V)
 &View	表示(&V)
 &View Pixel Line Profile	ピクセルラインプロファイル(&V)
@@ -472,7 +472,7 @@ St&yle Presets	スタイルプリセット(&Y)
 &View Windows	表示ウィンドウ(&V)
 &Violin Plot	バイオリン図(&V)
 &Waterfall / Stack Offset...	ウォーターフォール / スタックオフセット(&W)...
-&Waterfall / Y-Offset Stack	ウォーターフォール / Yオフセット積層(&W)
+&Waterfall / Y-Offset Stack	ウォーターフォール (Yオフセット)(&W)
 &Wavelet Transform (CWT / DWT Denoise)...	ウェーブレット変換 (CWT / DWTノイズ除去)(&W)...
 &Weibull Probability Plot...	ワイブル確率プロット(&W)...
 &Whittaker Smooth...	Whittakerペナルティ付き平滑化(&W)...
@@ -664,7 +664,7 @@ St&yle Presets	スタイルプリセット(&Y)
 3D Wire Surface	3D ワイヤーサーフェス
 3rd Derivative	3階微分 (d³y/dx³)
 3rd Derivative (d3y/dx3)	3階微分 (d³y/dx³)
-4 Layers	4レイヤー
+4 Layers	4レイヤ
 4-Point Axis Calibration	4点軸キャリブレーション
 4-Side Box Frame	四辺ボックス枠
 4-Sided Box [Inward Ticks]	4辺ボックス枠 [内向き目盛り]
@@ -698,9 +698,9 @@ St&yle Presets	スタイルプリセット(&Y)
 <b>%1</b> is a directory, please specify a file name!	<b>%1</b> はディレクトリです。ファイル名を指定してください。
 <b>index.html</b> file cannot be opened	<b>index.html</b> ファイルを開けません
 <h4>There are no matrices available in this project.</h4><p><h4>Please create a matrix and try again!</h4>	<h4>このプロジェクトには行列がありません。</h4><p><h4>行列を作成してから再試行してください。</h4>
-<h4>There are no plot layers available in this window!</h4>	<h4>このウィンドウにはプロットレイヤーがありません。</h4>
-<h4>There are no plot layers available in this window.</h4>	<h4>このウィンドウにはプロットレイヤーがありません。</h4>
-<h4>There are no plot layers available in this window.</h4><p><h4>Please add a layer and try again!</h4>	<h4>このウィンドウにはプロットレイヤーがありません。</h4><p><h4>レイヤーを追加してから再試行してください。</h4>
+<h4>There are no plot layers available in this window!</h4>	<h4>このウィンドウにはプロットレイヤがありません。</h4>
+<h4>There are no plot layers available in this window.</h4>	<h4>このウィンドウにはプロットレイヤがありません。</h4>
+<h4>There are no plot layers available in this window.</h4><p><h4>Please add a layer and try again!</h4>	<h4>このウィンドウにはプロットレイヤがありません。</h4><p><h4>レイヤを追加してから再試行してください。</h4>
 <h4>There are no tables available in this project.</h4><p><h4>Please create a table and try again!</h4>	<h4>このプロジェクトにはワークシートがありません。</h4><p><h4>ワークシートを作成してから再試行してください。</h4>
 <html>%1<br><br>Data was written to <em>%2</em>, but saving the original file as <em>%3</em>\t\t\t\t\tand moving the new file to <em>%4</em> failed. In case you wonder why the original file hasn't\t\t\t\t\tbeen simply replaced, see here:\t\t\t\t\t<a href="http://bugs.launchpad.net/ubuntu/+source/linux/+bug/317781/comments/54">\t\t\t\t\thttp://bugs.launchpad.net/ubuntu/+source/linux/+bug/317781/comments/54</a>.</html>	<html>%1<br><br>データは一時ファイル <em>%2</em> に書き込まれましたが、元ファイルのバックアップ <em>%3</em> 作成および <em>%4</em> への置換に失敗しました。元ファイルを直接上書きしない安全設計の詳細については <a href="http://bugs.launchpad.net/ubuntu/+source/linux/+bug/317781/comments/54">こちら</a> を参照してください。</html>
 <html>%1<br><br>Data was written to <em>%2</em>, but saving the original file as <em>%3</em>\n\t\t\t\t\tand moving the new file to <em>%4</em> failed. In case you wonder why the original file hasn't\n\t\t\t\t\tbeen simply replaced, see here:\n\t\t\t\t\t<a href="http://bugs.launchpad.net/ubuntu/+source/linux/+bug/317781/comments/54">\n\t\t\t\t\thttp://bugs.launchpad.net/ubuntu/+source/linux/+bug/317781/comments/54</a>.</html>	<html>%1<br><br>データは <em>%2</em> に書き込まれましたが、元ファイルの <em>%3</em> への退避および新規ファイルの <em>%4</em> への移動に失敗しました。詳細は以下を参照してください:<br><a href="http://bugs.launchpad.net/ubuntu/+source/linux/+bug/317781/comments/54">http://bugs.launchpad.net/ubuntu/+source/linux/+bug/317781/comments/54</a></html>
@@ -756,10 +756,10 @@ Absorption Coefficient Column:	吸収係数 (α) 列:
 Accessing SciDAVis functions or objects from Python code won't work.Probably your version of SIP differs from the one SciDAVis was compiled against;try updating SIP or recompiling SciDAVis.	Python から API オブジェクトへアクセスできません。SIP バージョンの不整合の可能性があります。
 Accessing table values is not (yet) supported in this context.	このコンテキストでのテーブル値の参照はサポートされていません。
 Activate Window	ウィンドウをアクティブ化
-Activate or create a 2D graph to inspect its layers, axes, curves, and legend.	2Dグラフを作成または選択すると、レイヤー・軸・曲線・凡例をここで直接編集できます。
+Activate or create a 2D graph to inspect its layers, axes, curves, and legend.	2Dグラフを作成または選択すると、レイヤ・軸・曲線・凡例をここで直接編集できます。
 Activation Energy	活性化エネルギー
 Active Cursor	操作対象カーソル
-Active Layer	アクティブレイヤー
+Active Layer	アクティブレイヤ
 Active loopback JSON-RPC 2.0 endpoint used by torigraph.connect()	torigraph.connect() が接続するアクティブなローカル JSON-RPC 2.0 エンドポイント
 Actual %1	実測値 %1
 Actual vs. Predicted (R² = %1)	実測値 vs. 予測値 (R² = %1)
@@ -769,7 +769,7 @@ Add &Error Bars...	エラーバー追加(&E)...
 Add &Function...	関数曲線の追加(&F)...
 Add &Image	画像の追加(&I)
 Add &Text	テキストの追加(&T)
-Add &Zoom Inset Layer	拡大インセットレイヤーを追加(&Z)
+Add &Zoom Inset Layer	拡大インセットレイヤを追加(&Z)
 Add &expression	数式を追加(&E)
 Add &name	関数名を追加(&N)
 Add (A + B)	加算 (A + B)
@@ -782,12 +782,12 @@ Add Columns	列を追加
 Add Curve	曲線を追加
 Add Curve(s)	曲線を追加
 Add Curve(s) from Worksheet	ワークシートから曲線を追加
-Add Curve(s) to Layer	レイヤーに曲線を追加
+Add Curve(s) to Layer	レイヤに曲線を追加
 Add Curve...	曲線を追加...
 Add Curves	曲線を追加
 Add Curves...	曲線を追加...
 Add DC Offset	DC オフセットを保持
-Add Empty Layer	空のレイヤーを追加
+Add Empty Layer	空のレイヤを追加
 Add Error Bars	エラーバーの追加
 Add Error Bars to	エラーバーの追加対象
 Add Error Bars...	エラーバーの追加...
@@ -796,24 +796,24 @@ Add Function	関数曲線の追加
 Add Function Curve	関数曲線の追加
 Add Function...	関数曲線の追加...
 Add Image	画像の追加
-Add Inset Layer	インセットレイヤーを追加
-Add La&yer	レイヤーの追加(&Y)
-Add Layer	レイヤーの追加
+Add Inset Layer	インセットレイヤを追加
+Add La&yer	レイヤの追加(&Y)
+Add Layer	レイヤの追加
 Add Legend	凡例の追加
-Add Line	基準線を追加
-Add Linked Top-&X / Right-Y Layer	上X・右Y連動レイヤーを追加(&X)
-Add Linked Layer	リンクレイヤーを追加
+Add Line	参照線を追加
+Add Linked Top-&X / Right-Y Layer	上X・右Y連動レイヤを追加(&X)
+Add Linked Layer	リンクレイヤを追加
 Add Linked Right-Y	連動する右Y軸を追加
-Add Linked Right-Y Layer	連動する右Y軸レイヤーを追加
+Add Linked Right-Y Layer	連動する右Y軸レイヤを追加
 Add Linked Top-X	連動する上X軸を追加
-Add Linked Top-X / Right-Y Layer	リンク上X / 右Yレイヤーを追加
+Add Linked Top-X / Right-Y Layer	リンク上X / 右Yレイヤを追加
 Add Linked Top-X Scale...	連動する上X軸スケールを追加...
-Add Linked Top-X/Right-Y Layer	リンク上X/右Yレイヤーを追加
-Add Magnified Zoom Inset Layer	拡大ズームインセットレイヤーを追加
-Add Mean Reference Line	平均値基準線を追加
-Add Reference Line	基準線を追加
-Add Right-Y Layer	右Y軸レイヤーを追加
-Add Right-Y Layer (Double-Y)	右Y軸レイヤーを追加 (2軸プロット)
+Add Linked Top-X/Right-Y Layer	リンク上X/右Yレイヤを追加
+Add Magnified Zoom Inset Layer	拡大ズームインセットレイヤを追加
+Add Mean Reference Line	平均値参照線を追加
+Add Reference Line	参照線を追加
+Add Right-Y Layer	右Y軸レイヤを追加
+Add Right-Y Layer (Double-Y)	右Y軸レイヤを追加 (2軸プロット)
 Add Rows	行を追加
 Add Selected Curve(s)	選択した曲線を追加
 Add Shaded Band	シェード帯を追加
@@ -823,22 +823,22 @@ Add Text	テキストの追加
 Add Text Annotation	テキスト注釈を追加
 Add Time Stamp	タイムスタンプの追加
 Add Timestamp	タイムスタンプを追加
-Add Zoom Inset Layer	拡大インセットレイヤーを追加
+Add Zoom Inset Layer	拡大インセットレイヤを追加
 Add curve to graph	グラフに曲線を追加
 Add curves / error bars	曲線 / エラーバーの追加
 Add expression	数式を追加
 Add function curve	関数曲線の追加
 Add name	関数名を追加
-Add new layer?	新規レイヤーを追加しますか？
+Add new layer?	新規レイヤを追加しますか？
 Add new legend	新規凡例の追加
 Add or reconstruct legend	凡例の追加または再構築
 Add summary box on graph	グラフ上に結果サマリーボックスを追加
 Add to Active Graph	アクティブグラフに追加
 Add to Active Graph (Right Y)	アクティブグラフに追加 (右Y軸)
 Add to Custom Colors	カスタム色に追加
-Add/Remove &Curve...	曲線の追加/削除(&C)...
-Add/Remove Curve	曲線の追加/削除
-Add/Remove curves	曲線の追加/削除
+Add/Remove &Curve...	レイヤの内容(&C)...
+Add/Remove Curve	レイヤの内容
+Add/Remove curves	レイヤの内容
 Additional lines	補助線
 Adj. R^2	自由度調整済 R^2
 AdjR2	調整済R2
@@ -934,7 +934,7 @@ Apply high-visibility presentation slide style (185×185 mm, 28 pt Arial)	発表
 Apply to Active Graph	アクティブグラフに適用
 Apply to All Curves	全曲線に適用
 Apply to Symbols	シンボルにも適用
-Apply to all layers	すべてのレイヤーに適用
+Apply to all layers	すべてのレイヤに適用
 Arbitrary Dataset	任意のデータセット
 Are you sure you want to continue this operation?	この操作を続行してもよろしいですか？
 Area	面積
@@ -942,9 +942,9 @@ Area (%)	面積比 (%)
 AreaPercent	面積比率(%)
 Area_SE	ピーク面積標準誤差
 Arithmetic Operations Between Curves	2曲線間の四則演算・差分解析
-Arran&ge Layers	レイヤー配置(&G)
-Arran&ge Layers...	レイヤー配置(&G)...
-Arrange Layers	レイヤーの整列
+Arran&ge Layers	レイヤ管理(&G)
+Arran&ge Layers...	レイヤ管理(&G)...
+Arrange Layers	レイヤ管理
 Arrhenius Plot	アレニウスプロット
 Arrhenius Plot (Activation Energy)	アレニウスプロット (活性化エネルギー)
 Arrhenius Plot (Activation Energy)...	アレニウスプロット (活性化エネルギー)...
@@ -1009,23 +1009,23 @@ Auto Range Axis	軸を自動範囲に設定
 Auto Range This Axis	この軸を自動範囲に設定
 Auto Recalc	自動再計算
 Auto Recalculate (Green Lock)	自動再計算 (グリーンロック)
-Auto Scale	自動スケール
+Auto Scale	再スケール
 Auto Smart-Switch (Shapiro-Wilk -> Parametric / Nonparametric)	自動スマート切替 (Shapiro-Wilk正規性判定 -> パラメトリック/ノンパラメトリック)
 Auto Title from Column	列メタデータから軸タイトルを自動設定
 Auto Voigt Peaks	自動Voigtピーク
 Auto&exec	自動実行(&E)
-Auto&scaling	自動スケール(&S)
+Auto&scaling	再スケール(&S)
 Auto-Find Peaks	自動ピーク検出
 Auto-Place (Avoid Data)	自動配置 (データ回避)
 Auto-Place Legend	凡例を自動配置
 Auto-Place Legend (Avoid Data)	凡例を自動配置 (データ回避)
-Auto-Rescale Axes (Individual Autoscale)	軸範囲を自動再スケール (オートスケール追従)
+Auto-Rescale Axes (Individual Autoscale)	軸を自動再スケール
 Auto-Seed Anchors from Local Minima	極小値からアンカー点を自動抽出
 Auto-Trace	自動トレース
 Auto-Trace Curve	曲線を自動トレース
 Auto-Trace by Color	色指定による自動トレース
 Auto-recalculate formulas when source cells change	参照セル変更時に列数式を自動再計算する
-Auto-update axis title from column metadata	列メタデータ (長い名前・単位) から軸タイトルを自動更新
+Auto-update axis title from column metadata	列メタデータ (ロングネーム・単位) から軸タイトルを自動更新
 Autocorrelate	自己相関
 Autoexec	自動実行
 Automatic	自動
@@ -1037,9 +1037,9 @@ Automatic Layout	自動レイアウト
 Automatic Pseudo-Voigt Peak Detection & Fit	自動 Pseudo-Voigt ピーク検出・フィット
 Automatic layout	自動レイアウト
 Automatically check for updates on startup	起動時に自動でアップデートを確認する
-Autosca&ling	自動スケール(&L)
-Autoscale Axes	軸範囲の自動調整
-Autoscaling	自動スケール
+Autosca&ling	再スケール(&L)
+Autoscale Axes	軸の再スケール
+Autoscaling	再スケール
 Available data	利用可能なデータ
 Average	平均
 Average ((A + B) / 2)	平均 ((A + B) / 2)
@@ -1347,7 +1347,7 @@ Clear Matrix	行列をクリア
 Clear Output	出力をクリア
 Clear Points	データ点をクリア
 Clear ROI	ROI をクリア
-Clear Reference Lines	基準線をすべてクリア
+Clear Reference Lines	参照線をすべてクリア
 Clear Rows	行をクリア
 Clear Table	ワークシートをクリア
 Clear Title	タイトルの消去
@@ -1391,7 +1391,7 @@ Coef	係数
 Coefficient	回帰係数
 Col	列
 ColStats	列統計量
-Collapse Inspector	インスペクタを折りたたむ
+Collapse Inspector	オブジェクトマネージャを折りたたむ
 Collapse to Icon Rail (Ctrl+Shift+I)	アイコンレールへ折りたたむ (Ctrl+Shift+I)
 Color	色
 Color Palette &Editor...	カラーパレットエディタ(&E)...
@@ -1527,7 +1527,7 @@ Copy Summary to Clipboard	サマリーをクリップボードにコピー
 Copy Visual Style & Axes Format of Active Graph	アクティブグラフの視覚スタイルと軸書式をコピー
 Copy active graph page to clipboard as a 300 DPI PNG image	アクティブなグラフページを 300 DPI PNG 画像としてクリップボードにコピーします
 Copy as OLE Object	OLEオブジェクトとしてコピー
-Copy graph format (fonts, axes, ticks, page size, curve widths, reference lines)	グラフ書式をコピー (フォント・軸・目盛り・ページ寸法・線幅・基準線)
+Copy graph format (fonts, axes, ticks, page size, curve widths, reference lines)	グラフ書式をコピー (フォント・軸・目盛り・ページ寸法・線幅・参照線)
 Copy selection	選択範囲をコピー
 Copy status bar text	ステータスバーのテキストをコピー
 Correlate	相互相関
@@ -1585,7 +1585,7 @@ Create an empty note / script window	新規ノート / スクリプトウィン�
 Create one styled graph per checked Y column:	チェックした各Y列ごとに書式付きグラフを作成:
 Create residual table (with Leverage & Cook's Distance) and residual plot window	残差ワークシート (てこ比 Leverage・Cookの距離を含む) と残差プロットを作成します
 Created	作成日時
-Crop Page Tightly Around Plot Layers	プロットレイヤー周囲の余白を自動トリミング
+Crop Page Tightly Around Plot Layers	プロットレイヤ周囲の余白を自動トリミング
 Cross	格子
 Cross (+)	十字 (+)
 Cross Hair	十字マーカー
@@ -1651,7 +1651,7 @@ Custom Z Range	カスタム Z値範囲を指定
 Custom colors	カスタム色
 Cut	切り取り
 Cut Annotation	注釈の切り取り
-Cut Layer	レイヤーの切り取り
+Cut Layer	レイヤの切り取り
 Cut Selection	切り取り
 Cut selection	選択範囲を切り取り
 Cutoff	カットオフ値
@@ -1681,13 +1681,13 @@ Data Masking	データマスク
 Data Masks	データマスク
 Data Max	データ最大値
 Data Min	データ最小値
-Data Reader	データリーダー
+Data Reader	データリーダ
 Data Set	データセット
 Data Source	データソース
 Data Source:	データソース:
 Data Type:	データ型:
 Data files	データファイル
-Data reader	データリーダー
+Data reader	データリーダ
 Data set	データセット
 Data set generated from curve	曲線から生成されたデータセット
 Data set:\s	データセット:\s
@@ -1753,8 +1753,8 @@ Delete Fit Curve	フィット曲線の削除
 Delete Fit Curves	フィット曲線を削除
 Delete Fit Tables	フィット結果ワークシートを削除
 Delete Folder	フォルダの削除
-Delete Layer	レイヤーの削除
-Delete Layers?	レイヤーを削除しますか？
+Delete Layer	レイヤの削除
+Delete Layers?	レイヤを削除しますか？
 Delete Point	選択点を削除
 Delete Rows	行の削除
 Delete Selected	選択項目を削除
@@ -1847,13 +1847,13 @@ Dixon Q Test	Dixon Q検定
 Dixon's Q Test	Dixon Q検定
 Dixon's Q Test (Small Sample Extreme)	DixonのQ検定 (小標本極値)
 Do Not Reject Shared (Global shared model adequate)	共有モデルを採択 (共通パラメータで説明可能)
-Do not &resize layers when window size changes	ウィンドウサイズ変更時にレイヤーサイズを変更しない(&R)
+Do not &resize layers when window size changes	ウィンドウサイズ変更時にレイヤサイズを変更しない(&R)
 Do not Save	保存しない
-Do not resize layers when window size changes	ウィンドウサイズ変更時にレイヤーサイズを変更しない
-Do you want SciDAVis to guess the best position for the new layer?\n Warning: this will rearrange existing layers!	新規レイヤーの最適配置を自動計算しますか？\n警告: 既存のレイヤーが再配置されます。
-Do you want ToriGraph to guess the best position for the new layer?\n Warning: this will rearrange existing layers!	新規レイヤーの最適な配置を自動推定しますか？\n警告: 既存レイヤーが再配置されます！
-Do you want ToriGraph to rearrange the remaining layers?	残りのレイヤーを自動整列しますか？
-Do you want to add the text on a new layer or on the active layer?	テキストを新規レイヤーとアクティブレイヤーのどちらに追加しますか？
+Do not resize layers when window size changes	ウィンドウサイズ変更時にレイヤサイズを変更しない
+Do you want SciDAVis to guess the best position for the new layer?\n Warning: this will rearrange existing layers!	新規レイヤの最適配置を自動計算しますか？\n警告: 既存のレイヤが再配置されます。
+Do you want ToriGraph to guess the best position for the new layer?\n Warning: this will rearrange existing layers!	新規レイヤの最適な配置を自動推定しますか？\n警告: 既存レイヤが再配置されます！
+Do you want ToriGraph to rearrange the remaining layers?	残りのレイヤを自動整列しますか？
+Do you want to add the text on a new layer or on the active layer?	テキストを新規レイヤとアクティブレイヤのどちらに追加しますか？
 Do you want to hide or delete	非表示にしますか、それとも削除しますか:
 Do you wish to continue?	続行しますか？
 Dom Freq	主周波数
@@ -1872,7 +1872,7 @@ Double precision\nfloating point values\n	倍精度浮動小数点数\n(数値�
 Double-&Y Plot	2軸グラフ (Double-Y)(&Y)
 Double-Y	2軸Yグラフ
 Double-Y Plot	2軸 (Double-Y) プロット
-Double-click header to edit Long Name, Units & F(x)=	ヘッダーをダブルクリックして長い名前・単位・F(x)= を編集
+Double-click header to edit Long Name, Units & F(x)=	ヘッダーをダブルクリックしてロングネーム・単位・F(x)= を編集
 Double-click on plot to select a data point!	プロット上をダブルクリックして基準データ点を選択してください。
 Down Triangle	下向き三角形 (▼)
 Download && Install Update	更新をダウンロードしてインストール
@@ -1900,7 +1900,7 @@ Drop Error Bars	エラーバーをドロップ追加
 Drop to add curve(s) on Left Y	ドロップして左Y軸に曲線を追加
 Drop to add curve(s) on Right Y	ドロップして右Y軸に曲線を追加
 Drop to create new graph	ドロップして新規グラフを作成
-Drop to replace curve(s) in layer	ドロップしてレイヤー内の曲線を置換
+Drop to replace curve(s) in layer	ドロップしてレイヤ内の曲線を置換
 Dual Crosshair	デュアルクロスヘア
 Dual Crosshair / Delta Cursor	デュアルクロスヘア / デルタカーソル
 Dual-Cursor Delta X / Delta Y / Slope Gadget	2点カーソル ΔX・ΔY・傾き計測ガジェット
@@ -1943,8 +1943,8 @@ Edit Color	色を編集
 Edit Color...	色を編集...
 Edit Column &Description	列の説明を編集(&D)
 Edit Column Description	列の説明を編集
-Edit Column Labels & Formula (Long Name / Units / F(x))...	列ラベル・数式の編集 (長い名前 / 単位 / F(x))...
-Edit Column Labels & Formula...	列ラベルと数式の編集...
+Edit Column Labels & Formula (Long Name / Units / F(x))...	列値の設定 (ロングネーム / 単位 / F(x))...
+Edit Column Labels & Formula...	列値の設定...
 Edit Function	関数の編集
 Edit Image	画像の編集
 Edit Legend	凡例の編集
@@ -2029,8 +2029,8 @@ Executive - 191 x 254 mm	エグゼクティブ - 191 × 254 mm
 Existing column	既存の列
 Exit Focus (F11)	フォーカス終了 (F11)
 Exit Focus HUD Mode and Restore Ribbon (F11)	フォーカスHUDモードを終了してリボンを復元 (F11)
-Expand Graph Inspector (Ctrl+Shift+I)	グラフインスペクタを展開 (Ctrl+Shift+I)
-Expand Inspector	インスペクタを展開
+Expand Graph Inspector (Ctrl+Shift+I)	オブジェクトマネージャを展開 (Ctrl+Shift+I)
+Expand Inspector	オブジェクトマネージャを展開
 Explorer	エクスプローラ
 Exponential	指数関数
 Exponential Decay (ExpDec1)	1次指数減衰 (ExpDec1)
@@ -2176,13 +2176,13 @@ First-Order Linear Rational Function	1次有理関数
 Fit	フィット実行
 Fit &Boltzmann (Sigmoidal)	ボルツマン (シグモイド) フィット(&B)
 Fit &Gaussian	ガウスフィット(&G)
-Fit Layers to Page (&D)	レイヤーをページに合わせる(&D)
+Fit Layers to Page (&D)	レイヤをページに合わせる(&D)
 Fit &Linear	線形フィット(&L)
 Fit &Multi-Peak	マルチピークフィット(&M)
 Fit &Multi-peak	マルチピークフィット(&M)
-Fit Page to Layers (&K)	ページをレイヤーに合わせる(&K)
+Fit Page to Layers (&K)	ページをレイヤに合わせる(&K)
 Fit &Polynomial ...	多項式フィット(&P)...
-Fit &Wizard...	フィットウィザード(&W)...
+Fit &Wizard...	非線形曲線フィット(&W)...
 Fit >>	フィット設定 >>
 Fit Boltzmann (Sigmoidal)	ボルツマン (シグモイド) フィット
 Fit Curve	曲線フィット
@@ -2206,8 +2206,8 @@ Fit Piecewise	区分線形フィットを実行
 Fit Polynomial	多項式フィット
 Fit Polynomial ...	多項式フィット...
 Fit Randles + CPE Equivalent Circuit (Rs + Rct || CPE)	Randles + CPE 等価回路モデル (Rs + Rct || CPE) をフィット
-Fit Wizard	非線形フィットウィザード
-Fit Wizard...	フィットウィザード...
+Fit Wizard	非線形曲線フィット
+Fit Wizard...	非線形曲線フィット...
 Fit curve Xmax	フィット曲線の上限 Xmax
 Fit curve Xmin	フィット曲線の下限 Xmin
 Fit failed	フィット失敗
@@ -2317,7 +2317,7 @@ Gaussian Sigma (pixels):	ガウシアン標準偏差 σ (ピクセル):
 Gaussian Smoothing (2D)	2Dガウシアン平滑化フィルタ
 Gaussian-Envelope Cosine Wavepacket	ガウス包絡線余弦波束
 General	全般
-General Plot Options	全般プロット設定
+General Plot Options	軸
 Generalized ESD	一般化ESD検定 (複数外れ値)
 Generalized ESD / Rosner Test (Up to k Outliers)	一般化ESD / Rosner検定 (最大k個)
 Generate Diagnostic Plots	診断プロットを作成
@@ -2346,12 +2346,12 @@ Gompertz Asymmetric Sigmoidal Growth Model	Gompertz 非対称シグモイド成�
 Gradient Generator	グラデーション生成
 Gram-Charlier Edgeworth Series Peak	Gram-Charlier (Edgeworth) 級数ピーク
 Graph	グラフ
-Graph %1 / %2, layer %3 / %4	グラフ %1 / %2, レイヤー %3 / %4
+Graph %1 / %2, layer %3 / %4	グラフ %1 / %2, レイヤ %3 / %4
 Graph Aspect &Ratio	グラフ縦横比(&R)
 Graph Aspect Ratio	描画枠の縦横比
 Graph Digitizer	グラフ画像デジタイザ
 Graph Image Digitizer	グラフ画像デジタイザ
-Graph Inspector	グラフインスペクタ
+Graph Inspector	オブジェクトマネージャ
 Graph Legend	グラフ凡例
 Graph Mini-Toolbar	グラフ・ミニツールバー
 Graph Toolbar	グラフツールバー
@@ -2377,7 +2377,7 @@ Grubbs Test	Grubbs 外れ値検定
 Grubbs' Test	Grubbs 外れ値検定
 Guess	初期推定
 Guess best layout?	最適レイアウトに自動整列しますか？
-Guess best origin for the new layer?	新規レイヤーの最適な配置位置を自動設定しますか？
+Guess best origin for the new layer?	新規レイヤの最適な配置位置を自動設定しますか？
 HTTP %1 error fetching update feed: %2	更新フィード取得中に HTTP %1 エラーが発生しました: %2
 HTTP %1 error while checking updates: %2	更新確認中に HTTP %1 エラーが発生しました: %2
 HTTP get version file	バージョン情報の取得
@@ -2438,7 +2438,7 @@ Home & Data	ホーム・データ
 Hop Size (Samples)	ホップサイズ (サンプル数)
 Horizontal	水平
 Horizontal (Y)	水平線 (Y)
-Horizontal 2 Layers	水平2レイヤー
+Horizontal 2 Layers	水平2レイヤ
 Horizontal Bars	横棒グラフ
 Horizontal Crosshair	水平クロスヘアを表示
 Horizontal Legend	水平配置の凡例
@@ -2538,7 +2538,7 @@ Index	インデックス
 Indirect Allowed ((αhν)^0.5)	間接許容遷移 ((αhν)^0.5)
 Indirect Allowed: (αhν)^(1/2)	間接許容遷移: (αhν)^(1/2)
 Indirect Bandgap	間接遷移バンドギャップ
-Individual Autoscale	個別オートスケール調整
+Individual Autoscale	個別再スケール
 Inferno	Inferno (知覚均等)
 Inflection X	変曲点 X
 Initial Guesses	初期推定値
@@ -2574,7 +2574,7 @@ Insert mm<sup>-3</sup>	mm⁻³ を挿入
 Insert mu;	μ (ミュー) を挿入
 Insert sigma;	σ (シグマ) を挿入
 Inside Top-Left	枠内左上
-Inspector	インスペクタ
+Inspector	オブジェクトマネージャ
 Install Update & Restart	更新をインストールして再起動
 Installed: v%1  →  Latest: v%2	現在: v%1  →  最新: v%2
 Installer Launch Failed	インストーラの起動に失敗
@@ -2711,19 +2711,19 @@ Last column X =	最終列 X =
 Last row Y =	最終行 Y =
 Later	後で通知
 Latest release is marked as draft.	最新リリースはドラフト (下書き) 状態です。
-Layer	レイヤー
-Layer %1	レイヤー %1
-Layer Background	レイヤー背景色
-Layer Border	レイヤー枠線
-Layer Canvas Size	レイヤーキャンバスサイズ
-Layer Columns	レイヤー表示列
-Layer Columns Checklist	レイヤー表示列チェックリスト
-Layer Geometry	レイヤー配置・サイズ
-Layer Management	レイヤー管理
-Layer Management...	レイヤー管理...
-Layer Properties	レイヤープロパティ
-Layer Properties...	レイヤープロパティ...
-Layers	レイヤー
+Layer	レイヤ
+Layer %1	レイヤ %1
+Layer Background	レイヤ背景色
+Layer Border	レイヤ枠線
+Layer Canvas Size	レイヤキャンバスサイズ
+Layer Columns	レイヤ表示列
+Layer Columns Checklist	レイヤ表示列チェックリスト
+Layer Geometry	レイヤ配置・サイズ
+Layer Management	レイヤ管理
+Layer Management...	レイヤ管理...
+Layer Properties	レイヤプロパティ
+Layer Properties...	レイヤプロパティ...
+Layers	レイヤ
 Leading column	基準列
 Ledger 432 x 279 mm	レジャー 432 × 279 mm
 Left	左軸
@@ -2787,8 +2787,8 @@ Linear_Score_z	線形予測スコアz
 Lines	線
 Lines and/or symbols	線およびシンボル
 Link Axes	軸のリンク
-Link Axes & Layer Geometry	軸リンクとレイヤー配置
-Link Axes && Layer Geometry	軸リンクとレイヤー配置
+Link Axes & Layer Geometry	軸リンクとレイヤ配置
+Link Axes && Layer Geometry	軸リンクとレイヤ配置
 Link Axes Scales	軸スケールのリンク
 Link Axes Scales...	軸スケールのリンク...
 Link Mode	リンクモード
@@ -2799,7 +2799,7 @@ Link X Axis	X軸をリンク
 Link Y Axis	Y軸をリンク
 Linkage Criterion:	連結基準 (Linkage):
 Linkage Method:	連結法 (リンケージ):
-Linked Layer	連動レイヤー
+Linked Layer	連動レイヤ
 Linked Worksheet	連動ワークシート
 Live Fit Preview	ライブフィットプレビュー
 Live Initial-Guess Preview	初期値曲線のライブプレビュー
@@ -2840,8 +2840,8 @@ Logistic Regression	ロジスティック回帰
 Logistic Regression Probability Data	ロジスティック回帰・予測確率データ
 Logistic Regression...	ロジスティック回帰...
 Logistic regression could not converge (ensure Y has two distinct binary outcomes and sufficient valid rows).	ロジスティック回帰が収束しませんでした (Y列に2種類の二値結果と十分な有効データ行があるか確認してください)。
-Long Name	長い名前
-Long Name:	長い名前:
+Long Name	ロングネーム
+Long Name:	ロングネーム:
 Look &in:	場所(&I):
 Look in	場所
 Look in:	場所:
@@ -2884,11 +2884,11 @@ Major Ticks Length	主目盛り長
 Major ticks length	主目盛り長
 Make	生成
 Make curve from	対象曲線
-Manage Analysis Dialog Themes	解析ダイアログテーマの管理
-Manage Dialog &Themes...	ダイアログテーマの管理(&T)...
-Manage Dialog Themes	ダイアログテーマの管理
-Manage Dialog Themes...	ダイアログテーマの管理...
-Manage layers	レイヤー管理
+Manage Analysis Dialog Themes	テーマオーガナイザ
+Manage Dialog &Themes...	テーマオーガナイザ(&T)...
+Manage Dialog Themes	テーマオーガナイザ
+Manage Dialog Themes...	テーマオーガナイザ...
+Manage layers	レイヤ管理
 Mann-Whitney / Wilcoxon / Kruskal-Wallis Tests	Mann-Whitney / Wilcoxon / Kruskal-Wallis 検定
 Mann-Whitney U Test	Mann-Whitney U検定
 Mann-Whitney U Test (2 Independent Groups)	Mann-Whitney U検定 (独立2群)
@@ -3057,7 +3057,7 @@ Move Data Point	データ点の移動
 Move Data Points	データ点の移動
 Move Down	下へ移動
 Move Image	画像の移動
-Move Layer	レイヤーの移動
+Move Layer	レイヤの移動
 Move Legend	凡例の移動
 Move Object	オブジェクトの移動
 Move Selected Curve Down	選択した曲線を下へ移動
@@ -3133,7 +3133,7 @@ New Table (Workbook)	新規ワークシート (ワークブック)
 New Window	新規ウィンドウ
 New curve	新規曲線
 New curves style	新規曲線のスタイル
-New layers draw symbols lying on the frame or axis lines on top of them, without cutting them off	新しいレイヤーでは、枠線や軸線の上にあるシンボルを欠けずにそれらより手前に描きます
+New layers draw symbols lying on the frame or axis lines on top of them, without cutting them off	新しいレイヤでは、枠線や軸線の上にあるシンボルを欠けずにそれらより手前に描きます
 New matrix	新規行列
 New table	新規ワークシート
 New theme name	新しいテーマ名
@@ -3173,7 +3173,7 @@ Non-rounded Akima	秋間スプライン (Akima)
 NonLinear	非線形フィット
 None	なし
 None (Disregard)	なし (プロット対象外)
-Nonlinear Curve Fit Wizard	非線形曲線フィットウィザード
+Nonlinear Curve Fit Wizard	非線形曲線フィット
 Nonlinear Fit	非線形フィット
 Nonlinear Fit...	非線形フィット...
 Nonparametric	ノンパラメトリック
@@ -3190,7 +3190,7 @@ Normal (p >= 0.05)	正規分布に従う (p >= 0.05)
 Normal PDF Overlay (%1)	正規確率密度曲線 (%1)
 Normal Q-Q Plot	正規Q-Qプロット (Normal Q-Q)
 Normal Q-Q Plot (%1)	正規 Q-Q プロット (%1)
-Normal Quantile-Quantile probability plot with reference line	基準線付き正規分位点 (Q-Q) 確率プロット
+Normal Quantile-Quantile probability plot with reference line	参照線付き正規分位点 (Q-Q) 確率プロット
 Normality (%1, N = %2)\nMean = %3, SD = %4\nShapiro-Wilk W = %5 (p = %6)\nKS D = %7, AD A*2 = %8	正規性検定 (%1, N = %2)\n平均 = %3, 標準偏差 = %4\nShapiro-Wilk W = %5 (p = %6)\nKS D = %7, AD A*2 = %8
 Normality Test	正規性検定
 Normality Test (Shapiro-Wilk / KS / AD)	正規性検定 (Shapiro-Wilk / KS / AD)
@@ -3218,7 +3218,7 @@ Note	ノート
 Notes	ノート
 Notes / Scripts	ノート
 NumParams	パラメータ数
-Number	レイヤー数
+Number	レイヤ数
 Number of Clusters (k):	クラスタ数 (k):
 Number of Linear Segments:	線形セグメント数 (折れ線区間数):
 Number of Peaks	ピーク数
@@ -3255,10 +3255,10 @@ Offset Allometric Power Scaling Law	オフセット付アロメトリーべき�
 Offset Mode:	オフセット方式:
 Ok	OK
 Okabe-Ito (Colorblind Safe)	岡部・伊藤 (色覚バリアフリー)
-On &Active Layer	アクティブレイヤー上(&A)
-On &New Layer	新規レイヤー上(&N)
-On Active Layer	アクティブレイヤー上
-On New Layer	新規レイヤー上
+On &Active Layer	アクティブレイヤ上(&A)
+On &New Layer	新規レイヤ上(&N)
+On Active Layer	アクティブレイヤ上
+On New Layer	新規レイヤ上
 One-Way ANOVA & Tukey / Dunnett Post-Hoc Comparison	一元配置分散分析・多重比較検定
 Opacity	不透明度
 Opacity (%)	不透明度 (%)
@@ -3267,7 +3267,7 @@ Opacity:	不透明度:
 Open	開く
 Open &Python Console...	Pythonコンソールを開く(&P)...
 Open .py...	.pyを開く...
-Open Application Preferences Dialog	アプリケーション環境設定ダイアログを開く
+Open Application Preferences Dialog	オプションダイアログを開く
 Open As	開く形式
 Open Command Palette (Ctrl+K)	コマンドパレットを開く (Ctrl+K)
 Open Full Properties Dialog	詳細プロパティダイアログを開く
@@ -3363,17 +3363,17 @@ PC2 (%1%)	第2主成分 PC2 (%1%)
 PCA Biplot	PCAバイプロット
 PCA Biplot (PC1 + PC2 = %1%)	主成分分析 (PCA) バイプロット (PC1 + PC2 = %1%)
 PCA Scores & Loadings	PCA スコア・負荷量 (ローディング)
-Pa&nel	パネル・マルチレイヤー(&N)
+Pa&nel	パネル・マルチレイヤ(&N)
 Pa&reto Chart	パレート図(&R)
 Package: %1	パッケージ: %1
 Package: %1 (%2)	パッケージ: %1 (%2)
 Package: GitHub Release Page	パッケージ: GitHub リリースページ
 Page	ページ
-Page & Layer	ページ・レイヤー
-Page & Layer Properties	ページ・レイヤー設定
-Page && Layer	ページ・レイヤー
+Page & Layer	ページ・レイヤ
+Page & Layer Properties	ページ・レイヤ設定
+Page && Layer	ページ・レイヤ
 Page Set&up...	ページ設定(&U)...
-Page / Layer	ページ / レイヤー
+Page / Layer	ページ / レイヤ
 Page Background	ページ背景色
 Page Dimensions	ページ寸法
 Page Height	ページ高さ
@@ -3402,7 +3402,7 @@ Palette Preset:	カラーパレット・プリセット:
 Palette:	パレット:
 Pan Axes	軸範囲のパン移動
 Pan Axis	軸の平行移動
-Panel	パネル・マルチレイヤー
+Panel	パネル・マルチレイヤ
 Panel Labels	パネルラベル
 Panel Labels (a), (b)	パネルラベル (a), (b)
 Panel View	パネル表示
@@ -3417,7 +3417,7 @@ Parameters Output	パラメータ出力設定
 Parameters Table	パラメータ表
 Parameters:	パラメータ:
 Parametric plot	媒介変数 (パラメトリック) プロット
-Parent Layer	親レイヤー
+Parent Layer	親レイヤ
 Parentheses: Name (Unit)	丸括弧形式: 物理量 (単位)
 Pareto Chart	パレート図
 Paris-Erdogan Fatigue Crack Growth Law (da/dN = C * dK^m)	Paris-Erdogan 疲労き裂進展則 (da/dN = C * dK^m)
@@ -3443,7 +3443,7 @@ Paste Format	書式の貼り付け
 Paste Graph Format	グラフ書式の貼り付け
 Paste Image	画像を貼り付け
 Paste Image from Clipboard	クリップボードから画像を貼り付け
-Paste Layer	レイヤーを貼り付け
+Paste Layer	レイヤを貼り付け
 Paste Line/Arrow	直線/矢印を貼り付け
 Paste Parameters to Plot	プロット上にパラメータ表を貼り付け
 Paste Selection	貼り付け
@@ -3536,7 +3536,7 @@ Piecewise Linear Fit (Breakpoint)...	区分線形フィット (ブレークポ�
 Piecewise Linear Fit Report	区分線形フィット結果レポート
 Piecewise Segmented Linear Fit	折れ線・区分線形回帰フィット
 Piecewise fit could not converge on the selected curve.	選択された曲線で区分線形フィットが収束しませんでした。
-Pin Inspector Open (Prevent Auto-Collapse)	インスペクタをピン留め固定 (自動折りたたみを抑止)
+Pin Inspector Open (Prevent Auto-Collapse)	オブジェクトマネージャをピン留め固定 (自動折りたたみを抑止)
 Pixel (%1, %2) -> Data (%3, %4)	ピクセル (%1, %2) -> データ値 (%3, %4)
 Pixel selection warning	ピクセル選択の警告
 Pixels	ピクセル座標
@@ -3626,7 +3626,7 @@ Plot	プロット
 Plot & Series	プロット・系列
 Plot && Series	プロット・系列
 Plot &Wizard	プロットウィザード(&W)
-Plot ...	プロット詳細...
+Plot ...	作図の詳細...
 Plot 2D Vector Field (XYXY)	2D ベクトル場プロット (XYXY) を作成
 Plot 2D/3D	2D/3Dプロット
 Plot 3D Bars	3D 棒グラフをプロット
@@ -3646,8 +3646,8 @@ Plot Coherence Result	コヒーレンス結果をプロット
 Plot Color Map with Peak Overlay	ピーク重畳カラーマップをプロット
 Plot Cubic Spline Curve	3次スプライン曲線グラフを作成
 Plot Designation:	列の役割:
-Plot Details	プロットの詳細
-Plot Details...	プロット詳細...
+Plot Details	作図の詳細
+Plot Details...	作図の詳細...
 Plot Diagnostic Graphs	残差・予測値診断グラフを作成
 Plot Diagnostics	診断プロットを作成
 Plot Dual Left/Right Y-Axis Graph	左右2軸 Y グラフを作成
@@ -3665,7 +3665,7 @@ Plot Matrix Contour Lines	行列等高線プロットを作成
 Plot Mean ± SD Dashed Curves	平均 ± 標準偏差 (SD) の破線曲線をプロット
 Plot PSD Result	PSD 結果をプロット
 Plot Probability Curve	確率曲線をプロット
-Plot Properties	プロットの詳細の変更
+Plot Properties	作図の詳細の変更
 Plot Scatter Graph	散布図を作成
 Plot Selection	選択項目をプロット
 Plot Statistical Box-and-Whisker Chart	統計箱ひげ図を作成
@@ -3675,12 +3675,12 @@ Plot Time-Frequency Spectrogram	時間-周波数スペクトログラムをプ�
 Plot Toolbar	プロットツールバー
 Plot Vertical Bar Chart	縦棒グラフを作成
 Plot Wizard	プロットウィザード
-Plot Y-Offset Stacked Waterfall Graph	Y オフセット積層ウォーターフォール図を作成
+Plot Y-Offset Stacked Waterfall Graph	ウォーターフォール (Yオフセット) グラフを作成
 Plot area	面グラフをプロット
 Plot as line	折れ線グラフをプロット
 Plot as line + symbols	線 + シンボルでプロット
 Plot as symbols	散布図 (シンボル) をプロット
-Plot details	プロットの詳細
+Plot details	作図の詳細
 Plot error	プロットエラー
 Plot on Right Y	右Y軸にプロット
 Plot pie	円グラフをプロット
@@ -3736,9 +3736,9 @@ Prediction Ellipse (for new observation)	予測楕円 (新規観測値に対す�
 Predictor Variables (X)	説明変数 (X)
 Predictor Variables (X1, X2, ...)	説明変数 (X1, X2, ...)
 Predictors (X)	説明変数 (X)
-Prefere&nces...	環境設定(&N)...
-Preferences	環境設定
-Preferences...	環境設定...
+Prefere&nces...	オプション(&N)...
+Preferences	オプション
+Preferences...	オプション...
 Prefix	接頭辞
 Prefix:	接頭辞:
 Presentation 16:9 (254 x 143 mm)	プレゼン 16:9 (254 × 143 mm)
@@ -3792,7 +3792,7 @@ Published: %1	公開日: %1
 Python & Tools	Python・ツール
 Python Automation	Python自動化
 Python Automation Console	Python自動化コンソール
-Python Console	Pythonコンソール
+Python Console	コマンドウィンドウ
 Python Script (import torigraph as tg):	Python スクリプト (import torigraph as tg):
 Python Scripts (*.py);;All Files (*)	Pythonスクリプト (*.py);;すべてのファイル (*)
 Python Source	Python ソースファイル
@@ -3817,7 +3817,7 @@ Quick Fit	クイックフィット
 Quick Fit (ROI)	クイックフィット (ROI)
 Quick Fit (ROI)...	クイックフィット (ROI)...
 Quick Fit Model	クイックフィットモデル
-Quick Layer Columns	レイヤー列のクイック切替
+Quick Layer Columns	レイヤ列のクイック切替
 Quick Peaks	クイックピーク
 Quick Peaks (ROI)	クイックピーク解析 (ROI)
 Quick Peaks (ROI)...	クイックピーク解析 (ROI)...
@@ -3865,7 +3865,7 @@ Ready to download update package.	更新パッケージをダウンロードす�
 Real	実部
 Real Impedance Column (Z'):	実部インピーダンス列 (Z'):
 Recalculate	再計算
-Recalculate Layer Now	このレイヤーを今すぐ再計算
+Recalculate Layer Now	このレイヤを今すぐ再計算
 Recalculate Now	今すぐ再計算
 Recalculate Pending Analysis Links Now	保留中の解析リンクを今すぐ再計算
 Recalculate Pending Links Now	保留中の再計算リンクを今すぐ更新
@@ -3883,9 +3883,9 @@ Red:	赤:
 Redo	やり直し
 Redo changes	変更をやり直す
 Reduced Chi^2	換算カイ二乗 (Reduced χ^2)
-RefDiag	対角基準線
-Reference Line	基準線
-Reference Lines	基準線 (リファレンスライン)
+RefDiag	対角参照線
+Reference Line	参照線
+Reference Lines	参照線 (リファレンスライン)
 Reference Method X Column:	基準測定法 X列:
 Reference X	基準 X 座標
 Reference:	列参照の挿入:
@@ -3916,12 +3916,12 @@ Remove Columns	列を削除
 Remove Curve	曲線を削除
 Remove Curves	曲線を削除
 Remove Error Bars	エラーバーの削除
-Remove Layer	レイヤーの削除
+Remove Layer	レイヤの削除
 Remove Legend	凡例を削除
 Remove Pie Curve	円グラフの削除
 Remove Plot Title	グラフタイトルを削除
 Remove Recalculation Links on Graph	グラフ上の再計算リンクを解除
-Remove Reference Line	基準線を削除
+Remove Reference Line	参照線を削除
 Remove Rows	行を削除
 Remove Selected	選択項目を削除
 Remove Selected Object	選択したオブジェクトを削除
@@ -3944,12 +3944,12 @@ Replace Plotted Columns	プロット列を置換
 Report a &Bug	バグを報告(&B)
 Report a Bug	バグを報告
 Resampling Mode:	リサンプリング手法:
-Rescale	自動スケール
-Rescale Axes	全軸の範囲を自動調整
-Rescale Axis	軸範囲を自動調整
-Rescale This Axis	この軸の範囲を自動調整
-Rescale to Show All	全体表示に自動スケール
-Rescale to show all	全範囲に自動スケール
+Rescale	再スケール
+Rescale Axes	全軸を再スケール
+Rescale Axis	軸を再スケール
+Rescale This Axis	この軸を再スケール
+Rescale to Show All	再スケール
+Rescale to show all	再スケール
 Rese&t	リセット(&T)
 Reset	リセット
 Reset (0%, 0%)	リセット (0%, 0%)
@@ -3971,7 +3971,7 @@ Residuals of %1 (%2)	%1 の残差 (%2)
 Residuals vs. Predicted	残差 vs. 予測値
 Resize Annotation	注釈のサイズ変更
 Resize Image	画像のサイズ変更
-Resize Layer	レイヤーのサイズ変更
+Resize Layer	レイヤのサイズ変更
 Resize Object	オブジェクトのサイズ変更
 Resize Page	ページサイズ変更
 Resize Window	ウィンドウサイズの変更
@@ -4042,7 +4042,7 @@ Run Python Script	スクリプト実行
 Run Python Script...	Pythonスクリプトを実行...
 Run Regression	回帰分析を実行
 R² = %1, AIC = %2	決定係数 R² = %1, AIC = %2
-S&creen Reader	スクリーン座標読取(&C)
+S&creen Reader	スクリーンリーダ(&C)
 S&et Column(s) As	列の役割を設定(&E)
 S&tatistics	グラフ統計解析(&T)
 SE	標準誤差 (SE)
@@ -4116,7 +4116,7 @@ Scale Colors	色の段階補間
 Scale Coordinates	軸スケール座標
 Scale Errors with sqrt(Chi^2/doF)	誤差を sqrt(Chi^2/doF) でスケーリング
 Scale Fonts	フォントの自動スケーリング
-Scale layers to paper size	用紙サイズに合わせてレイヤーを拡大縮小
+Scale layers to paper size	用紙サイズに合わせてレイヤを拡大縮小
 Scale:	スケール:
 Scaled Levenberg-Marquardt	スケーリング付 レーベンバーグ・マルカート法
 Scales	軸スケール
@@ -4136,13 +4136,13 @@ Scientific (e)	科学技術表記 (e)
 Scientific: 10^2	指数表記: 10^2
 Scientific: 1e2	科学技術表記: 1e2
 Screen	自由スクリーン座標
-Screen Reader	スクリーンリーダー (画面座標読み取り)
-Screen reader	スクリーンリーダー (画面座標読み取り)
+Screen Reader	スクリーンリーダ
+Screen reader	スクリーンリーダ
 Script Error	スクリプトエラー
 Script output will appear here.	スクリプトの実行出力がここに表示されます。
 Scripting	スクリプト(&S)
 Scripting &Language	スクリプト言語の選択(&L)
-Scripting Console	スクリプトコンソール
+Scripting Console	コマンドウィンドウ
 Scripting Error	スクリプト実行エラー
 Scripting Language	スクリプト言語
 Scripting language "%1" failed to initialize.	スクリプト言語 "%1" の初期化に失敗しました。
@@ -4267,7 +4267,7 @@ Show Legend	凡例を表示
 Show Page Border	ページ枠線を表示
 Show Projection	投影を表示
 Show Range	範囲を表示
-Show Scripting console	スクリプトコンソールの表示
+Show Scripting console	コマンドウィンドウの表示
 Show Selected Axis	この軸を表示
 Show Summary on Graph	グラフ上にサマリーを表示
 Show Tick Labels	目盛りラベルを表示
@@ -4285,7 +4285,7 @@ Show project explorer	プロジェクトエクスプローラの表示
 Show statistics	統計結果を表示
 Show/Hide Controls	コントロールパネルの表示/非表示
 Show/Hide Curve	曲線の表示/非表示
-Show/Hide Graph Inspector	グラフインスペクタの表示/非表示
+Show/Hide Graph Inspector	オブジェクトマネージャの表示/非表示
 Show/Hide comments	コメントの表示/非表示
 Show/hide control tabs	コントロールタブの表示/非表示
 Side-by-Side Split View (40% Worksheet / 60% Graph)	左右分割表示(ワークシート 40% / グラフ 60%)
@@ -4344,7 +4344,7 @@ Sort Table	ワークシートを並べ替え
 Sort columns	列の並べ替え
 Sorting Options	並べ替えオプション
 Source	要因 (変動因)
-Source Layer	元レイヤー
+Source Layer	元レイヤ
 Source Matrix	入力行列
 Source Matrix:	入力行列:
 Source Table	入力ワークシート
@@ -4371,7 +4371,7 @@ Stack Curves	積上げ適用
 Stack Offsets	スタックオフセット
 Stack multiple curves vertically with automatic Y offset (XRD / Spectroscopy)	複数曲線を自動Yオフセットで縦方向に積層表示 (XRD / 分光スペクトル)
 Stacked Histogram	積み上げヒストグラム
-Stacked Layers	スタックレイヤー
+Stacked Layers	スタックレイヤ
 Stamp Callout on Graph	計測結果をグラフにスタンプ
 Stamp Profile Readout on Graph	断面プロファイル計測値をグラフ上にスタンプ貼付
 Stamp ΔX/ΔY Callout on Graph	ΔX/ΔY 計測結果をグラフにスタンプ
@@ -4481,7 +4481,7 @@ Symbol Size	シンボルサイズ
 Symbol Size:	シンボルサイズ:
 Symbol size	シンボルサイズ
 Symbols lying on the frame or axis lines are drawn on top of them, without being cut off	枠線や軸線の上にあるシンボルを、欠けずにそれらより手前に描きます
-Sync Across All Layers	全レイヤー間で同期
+Sync Across All Layers	全レイヤ間で同期
 T&itle	タイトル(&I)
 T&wo-Way ANOVA && Interaction Plot...	二元配置分散分析・交互作用プロット(&W)...
 TAB	タブ
@@ -4575,9 +4575,9 @@ The integration of a curve consists of the following five steps:\n 1) Choose whi
 The manual can be downloaded from the following internet address	マニュアルは以下の URL からダウンロードできます
 The manual can be downloaded from the following internet address:	マニュアルは以下の URL からダウンロードできます:
 The name you chose is not valid: only letters and digits are allowed!	指定された名前は無効です。英数字のみ使用できます。
-The number of columns you've entered is greater than the number of graphs (%1)!	指定された列数がレイヤー数 (%1) を超えています。
+The number of columns you've entered is greater than the number of graphs (%1)!	指定された列数がレイヤ数 (%1) を超えています。
 The number of points must be positive!	データ点数は正の値である必要があります。
-The number of rows you've entered is greater than the number of graphs (%1)!	指定された行数がレイヤー数 (%1) を超えています。
+The number of rows you've entered is greater than the number of graphs (%1)!	指定された行数がレイヤ数 (%1) を超えています。
 The original (corrupt) file is being left untouched, in case you want to try rescuing data manually. If you want to continue working with the automatically restored backup copy, you have to explicitly overwrite the original file.	元の破損ファイルは手動復旧用にそのまま残されています。自動復元されたバックアップで作業を続ける場合は、明示的に上書き保存してください。
 The plugin does not implement a %1 method necessary for Levenberg-Marquardt fitting.	プラグインにレーベンバーグ・マルカート法に必要なメソッド %1 が実装されていません。
 The plugin does not implement a %1 method necessary for simplex fitting.	プラグインにシンプレックス法に必要なメソッド %1 が実装されていません。
@@ -4607,9 +4607,9 @@ There are no curves available on this plot!	このプロットには利用可能
 There are no curves with more than two points on this plot. Operation aborted!	このプロットには 3 点以上のデータを持つ曲線がありません。操作を中止しました。
 There are no data curves available on the active graph.	アクティブなグラフ上に解析可能なデータ曲線がありません。
 There are no parameters specified for this fit operation. Operation aborted!	フィット用のパラメータが指定されていないため、操作を中止しました。
-There are no plot layers available in this window!	このウィンドウにはプロットレイヤーがありません。
-There are no plot layers available in this window.	このウィンドウにはプロットレイヤーがありません。
-There are no plot layers available in window <b>%1</b>.<br>Graph window not exported!	ウィンドウ <b>%1</b> にプロットレイヤーがないため、エクスポートされませんでした。
+There are no plot layers available in this window!	このウィンドウにはプロットレイヤがありません。
+There are no plot layers available in this window.	このウィンドウにはプロットレイヤがありません。
+There are no plot layers available in window <b>%1</b>.<br>Graph window not exported!	ウィンドウ <b>%1</b> にプロットレイヤがないため、エクスポートされませんでした。
 There are no windows available in this project!	このプロジェクトには利用可能なウィンドウがありません。
 There is a newer version of SciDAVis (%1) available for download. Would you like to download it now?	新しいバージョン (%1) が利用可能です。今すぐダウンロードしますか？
 There is a newer version of ToriGraph (%1) available for download. Would you like to download it now?	新しいバージョンのToriGraph (%1) が利用可能です。今すぐダウンロードしますか？
@@ -4674,8 +4674,8 @@ Toggle Curve Visibility	曲線の表示切替
 Toggle Error Bars	エラーバーの切替
 Toggle Focus HUD Mode (F11)	フォーカスHUDモードの切り替え (F11)
 Toggle Graph Mini-Tool&bar	グラフミニツールバー表示(&B)
-Toggle Graph Inspector	グラフインスペクタの表示切替
-Toggle Graph Inspector Dock (Ctrl+Shift+I)	グラフインスペクタの表示/折りたたみ切替 (Ctrl+Shift+I)
+Toggle Graph Inspector	オブジェクトマネージャの表示切替
+Toggle Graph Inspector Dock (Ctrl+Shift+I)	オブジェクトマネージャの表示切替 (Ctrl+Shift+I)
 Toggle Graph Mini-Toolbar	グラフ・ミニツールバー表示切替
 Toggle Hollow / Filled Symbol	白抜き / 塗りつぶしシンボルの切替
 Toggle Hollow Symbol	白抜きシンボルの切替
@@ -4688,12 +4688,12 @@ Toggle Mask	マスク切替
 Toggle Minor Grid	副グリッド線の表示切替
 Toggle Opposite Axis Line	対向軸線の表示切替
 Toggle Origin-style Tabbed Workspace vs SubWindows	Origin 風タブ表示とサブウィンドウ表示の切り替え
-Toggle OriginPro-Style Graph Inspector Dock (Ctrl+Shift+I)	グラフインスペクタの表示/折りたたみ切替 (Ctrl+Shift+I)
+Toggle OriginPro-Style Graph Inspector Dock (Ctrl+Shift+I)	オブジェクトマネージャの表示切替 (Ctrl+Shift+I)
 Toggle OriginPro-style Tabbed Workspace View	タブ表示ワークスペースの切り替え
 Toggle Page &View	ページ印刷ビュー切替(&V)
 Toggle Page View	ページ表示モードの切り替え
 Toggle Plotted Column	プロット列の表示切替
-Toggle Plotted Columns on Active Layer	アクティブレイヤーのプロット列を切替
+Toggle Plotted Columns on Active Layer	アクティブレイヤのプロット列を切替
 Toggle Slide-Over Linked Worksheet Drawer	スライド式連動ワークシートドロワーの表示切替
 Toggle Tick Direction	目盛り向きの切替
 Tolerance	収束許容誤差
@@ -4855,11 +4855,11 @@ Version	バージョン
 Vertical	垂直
 Vertical &Drop Lines	垂直ドロップライン(&D)
 Vertical (X)	垂直線 (X)
-Vertical 2 Layers	垂直2レイヤー
+Vertical 2 Layers	垂直2レイヤ
 Vertical Bars	縦棒グラフ
 Vertical Crosshair Curve Readout Gadget	垂直クロスヘア曲線値読み取りガジェット
 Vertical Cursor	垂直カーソル
-Vertical Cursor (All Layers)	垂直カーソル (全レイヤー連動)
+Vertical Cursor (All Layers)	垂直カーソル (全レイヤ連動)
 Vertical Cursor Readout	垂直カーソル読み取り結果
 Vertical Drop Lines	垂直ドロップライン
 Vertical Gap:	縦オフセット間隔:
@@ -4895,10 +4895,10 @@ Warning: checking this option leads to column \noverlaping if the columns in the
 Warning: for internal consistency reasons the underscore character is replaced with a minus sign.	警告: 内部整合性のためアンダースコア (_) はハイフン (-) に置換されます。
 Warning: using these two last options leads to column overlaping if the columns in the ASCII file don't have the same number of rows.	警告: これら2つのオプションを使用すると、各列の行数が異なる場合に列データがずれる可能性があります。
 Waterfall	ウォーターフォール
-Waterfall / &Y-Offset Stack	Yオフセット積み上げ (Waterfall)(&Y)
+Waterfall / &Y-Offset Stack	ウォーターフォール (Yオフセット)(&Y)
 Waterfall / Stack Offset	ウォーターフォール / スタックオフセット
 Waterfall / Stack Offset...	ウォーターフォール / スタックオフセット...
-Waterfall / Y-Offset Stack	ウォーターフォール / Yオフセット積層
+Waterfall / Y-Offset Stack	ウォーターフォール (Yオフセット)
 Waveform / Periodic	波形・周期関数
 Wavelength (nm)	波長 (nm)
 Wavelength / Energy Column:	波長・光子エネルギー列:
@@ -5007,7 +5007,7 @@ XYZ Worksheet Columns	XYZ ワークシート列
 X_Center	X中心座標
 Y (Ordinate)	Y (縦軸)
 Y - axis	Y 軸範囲
-Y = 0	Y = 0 (ゼロ基準線)
+Y = 0	Y = 0 (ゼロ参照線)
 Y Axis Link	Y軸リンクモード
 Y Axis Scale:	Y軸スケール:
 Y Axis Title	Y軸タイトル
@@ -5047,7 +5047,7 @@ Yes to &All	すべてはい(&A)
 Yes to All	すべてはい
 York Linear Regression with Both X and Y Errors	X・Y 両軸誤差を考慮した York 線形回帰
 York XY Fit	York両誤差フィット
-You are about to delete %1 existing layers.	既存の %1 個のレイヤーが削除されます。
+You are about to delete %1 existing layers.	既存の %1 個のレイヤが削除されます。
 You are already running the latest version of ToriGraph (v%1).	お使いの ToriGraph (v%1) は最新バージョンです。
 You can only define error bars for numeric columns.	エラーバーは数値列に対してのみ定義できます。
 You can't define functions recursively!	関数を再帰的に定義することはできません。
@@ -5089,7 +5089,7 @@ Zero-Crossed	ゼロ交差軸
 Zero-Crossed Axes	ゼロ交差軸
 Zero-Phase Butterworth / Chebyshev / Bessel IIR Filter	ゼロ位相 Butterworth / Chebyshev / Bessel IIR フィルタ
 Zero-Phase Forward-Backward (filtfilt)	ゼロ位相双方向フィルタ (filtfilt)
-ZeroResidualLine	ゼロ残差基準線
+ZeroResidualLine	ゼロ残差参照線
 Zoom	ズーム
 Zoom &Out	縮小(&O)
 Zoom (%)	全体ズーム (%)
@@ -5415,7 +5415,7 @@ Symbols	記号・ギリシャ文字
 Common Units	よく使う単位
 Match Right-Y Axis Color	右Y軸の色を曲線に合わせる
 Scope:	適用範囲:
-Apply Axis/Frame/Grid edits only to the active layer	軸・枠・グリッド変更を現在のレイヤーのみに適用
+Apply Axis/Frame/Grid edits only to the active layer	軸・枠・グリッド変更を現在のレイヤのみに適用
 All Panels	全パネル
 Apply Axis/Frame/Grid edits to all primary panels at once	軸・枠・グリッド変更を全パネルに一括適用
 Overall	全体
@@ -5462,7 +5462,7 @@ Contour Levels:	等高線数:
 Select Symbol Shape	シンボル形状を選択
 Match Y-Right Axis Color	右Y軸の色を曲線に合わせる
 Clear Masked Points	マスク点をすべて解除
-Rescale All (Ctrl+R)	全軸スケール自動調整 (Ctrl+R)
+Rescale All (Ctrl+R)	再スケール (Ctrl+R)
 Box Inward Frame	四辺枠＋内向き目盛り
 Select Text Color	文字色を選択
 Decrease Text Font Size	文字サイズを縮小
@@ -5482,41 +5482,41 @@ Apply Tick && Axis Style to All 4 Axes	目盛り・軸スタイルを全4軸に�
 Apply Tick & Axis Style to All 4 Axes	目盛り・軸スタイルを全4軸に一括適用
 Horizontal Grid (Left/Right Y)	水平グリッド線 (左/右 Y軸)
 Vertical Grid (Bottom/Top X)	垂直グリッド線 (下/上 X軸)
-Long Name: %1	長い名前: %1
+Long Name: %1	ロングネーム: %1
 Units: %1	単位: %1
 Comments: %1	コメント: %1
 Collapse Inner Gaps (0-gap Stack/Grid)	パネル間隔をゼロにする (密着スタック/グリッド)
-Delete Non-Empty Layers?	曲線を含むレイヤーを削除しますか？
-Enable Right-Y Axis on Active Layer (Double-Y)	現在のレイヤーに右Y軸を有効化 (2軸プロット)
+Delete Non-Empty Layers?	曲線を含むレイヤを削除しますか？
+Enable Right-Y Axis on Active Layer (Double-Y)	現在のレイヤに右Y軸を有効化 (2軸プロット)
 Enable Right-Y Axis	右Y軸を有効化
-Add Linked Overlay Layer (Twin-Axis)	連動オーバーレイレイヤーを追加 (ツイン軸)
-Layer %1 — Zoom Inset of Layer %2 (drag to reposition)	レイヤー %1 — レイヤー %2 の拡大インセット (ドラッグで移動)
-Layer %1 — Linked Overlay of Layer %2 (Twin-Axis)	レイヤー %1 — レイヤー %2 の連動オーバーレイ (ツイン軸)
-Layer %1 — Primary Layer (Double-Y Active)	レイヤー %1 — 主レイヤー (右Y軸有効)
-Layer %1 — Primary Layer	レイヤー %1 — 主レイヤー
+Add Linked Overlay Layer (Twin-Axis)	連動オーバーレイレイヤを追加 (ツイン軸)
+Layer %1 — Zoom Inset of Layer %2 (drag to reposition)	レイヤ %1 — レイヤ %2 の拡大インセット (ドラッグで移動)
+Layer %1 — Linked Overlay of Layer %2 (Twin-Axis)	レイヤ %1 — レイヤ %2 の連動オーバーレイ (ツイン軸)
+Layer %1 — Primary Layer (Double-Y Active)	レイヤ %1 — 主レイヤ (右Y軸有効)
+Layer %1 — Primary Layer	レイヤ %1 — 主レイヤ
 Remove Axis Title	軸タイトルを削除
-Rescale &This Axis	この軸のスケールを自動調整(&T)
-Add &Reference Line Here	この位置に基準線を追加(&R)
-Add Reference Line Here	この位置に基準線を追加
+Rescale &This Axis	この軸を再スケール(&T)
+Add &Reference Line Here	この位置に参照線を追加(&R)
+Add Reference Line Here	この位置に参照線を追加
 &Color Axis to Match Curve	軸の色を曲線に合わせる(&C)
 Color Axis to Match Curve	軸の色を曲線に合わせる
 Hide Axis	軸を非表示
 Toggle Grids	グリッド線の表示切替
-Delete Reference Line	基準線を削除
-Edit Reference Line	基準線を編集
-Edit Reference Line...	基準線を編集...
-&Edit Reference Line...	基準線を編集(&E)...
-&Delete Reference Line	基準線を削除(&D)
+Delete Reference Line	参照線を削除
+Edit Reference Line	参照線を編集
+Edit Reference Line...	参照線を編集...
+&Edit Reference Line...	参照線を編集(&E)...
+&Delete Reference Line	参照線を削除(&D)
 Horizontal (Y = const)	水平線 (Y = 一定)
 Vertical (X = const)	垂直線 (X = 一定)
 Optional label (e.g. Y = 0)	ラベル (任意、例: Y = 0)
-Reference Line Color	基準線の色
+Reference Line Color	参照線の色
 Shade to zero / axis baseline	ゼロ線／軸基準線まで塗りつぶす
 Orientation:	方向:
 Value:	値:
 Label:	ラベル:
 Zoom Marquee	矩形領域ズーム
-Move Reference Line	基準線を移動
+Move Reference Line	参照線を移動
 Mask Data Point	データ点をマスク
 Unmask Data Point	データ点のマスクを解除
 Sync Axis Color to Curve	軸の色を曲線に合わせる
@@ -5641,7 +5641,7 @@ Clear Markers	マーカーをすべて削除
 Remove Marker	マーカーを削除
 Tensile 0.2% Proof Stress	引張・0.2%耐力解析
 Multi-Peak Fit	マルチピークフィット
-%1 of the %2 layer(s) to be removed contain %3 plotted item(s).\nAre you sure you want to delete these layers and their curves?	削除対象の %2 レイヤーのうち %1 レイヤーに %3 個のプロット要素が含まれています。\nこれらのレイヤーと曲線を削除してもよろしいですか？
+%1 of the %2 layer(s) to be removed contain %3 plotted item(s).\nAre you sure you want to delete these layers and their curves?	削除対象の %2 レイヤのうち %1 レイヤに %3 個のプロット要素が含まれています。\nこれらのレイヤと曲線を削除してもよろしいですか？
 Add panel labels (a), (b), (c)...	パネル記号 (a), (b), (c)... を付与
 Apply copied graph format to every 2D graph window in the current folder	現在のフォルダ内のすべての2Dグラフへコピーした書式を一括適用します
 At least two 2D graph windows are required to merge into a multi-panel figure.	複合パネル図に結合するには、少なくとも2つの2Dグラフウィンドウが必要です。
@@ -5713,7 +5713,7 @@ Custom (%1 labels)	カスタム (%1 ラベル)
 Change Category Labels	カテゴリ軸ラベルを変更
 Set Category Labels	カテゴリ軸ラベルを設定
 Edit Curve Style...	曲線スタイルを編集...
-Layer / Plot Properties...	レイヤー・プロット設定...
+Layer / Plot Properties...	レイヤ・作図の詳細...
 Show Object	オブジェクトを表示
 Hide Object	オブジェクトを非表示
 Remove Object	オブジェクトを削除
@@ -5866,16 +5866,16 @@ Specialty	統計・特殊
 Spectral & Wavelet	スペクトル・変換
 VASP, Arrhenius, Tauc, EIS, Curve Math, Fill & Digitizer	VASP・アレニウス・Tauc・EIS・曲線演算・塗りつぶし・デジタイザ
 Vector Field (XYXY)	ベクトル場 (XYXY)
-Waterfall / Y-Stack	ウォーターフォール / Y積上げ
+Waterfall / Y-Stack	ウォーターフォール (Yオフセット)
 Weibull, Kaplan-Meier, ROC, PCA, Correlation & Clustering	ワイブル・Kaplan-Meier・ROC・PCA・相関行列・クラスタリング
 York, Global, Piecewise, Robust, Logistic, 3D Surface & Model Compare	York・グローバル・区分線形・ロバスト・ロジスティック・3D曲面・モデル比較
 Lock Aspect	縦横比を固定
-Show or Hide Inspector & Results Log Panels	インスペクタ・結果ログパネルの表示/非表示
-Show or Hide Explorer, Inspector & Results Log Panels	エクスプローラ・インスペクタ・結果ログパネルの表示/非表示
+Show or Hide Inspector & Results Log Panels	オブジェクトマネージャ・結果ログパネルの表示/非表示
+Show or Hide Explorer, Inspector & Results Log Panels	エクスプローラ・オブジェクトマネージャ・結果ログパネルの表示/非表示
 Vertical Cursor, Quick Peaks, Delta Cursor, 2D Profile, Differentiate & Clear	垂直カーソル・クイックピーク・差分カーソル・2D断面・微分・クリア
 Toggle Lock Aspect Ratio	縦横比の固定を切り替え
-Added linked top/right axis layer to %1.	%1 に連動上X・右Y軸レイヤーを追加しました。
-Added zoom inset layer to %1.	%1 に拡大インセットレイヤーを追加しました。
+Added linked top/right axis layer to %1.	%1 に連動上X・右Y軸レイヤを追加しました。
+Added zoom inset layer to %1.	%1 に拡大インセットレイヤを追加しました。
 Interactive ROI Gadgets	インタラクティブROIガジェット
 Peak &Analyzer...	ピークアナライザ(&A)...
 Peak Analyzer (Baseline, Peak Finding, Deconvolution & Integration)	ピークアナライザ (ベースライン・ピーク検出・波形分離・積分)
@@ -5892,7 +5892,7 @@ Ctrl+K Search Commands	Ctrl+K コマンド検索
 Ready — Select columns to plot or press Ctrl+K to search commands	準備完了 — 列を選択してグラフ作成、または Ctrl+K でコマンド検索
 Ready — Press Ctrl+K to search commands	準備完了 — Ctrl+K でコマンド検索
 Worksheet: %1  (%2 rows × %3 cols)  —  Select columns & click Plot or press Ctrl+K	ワークシート: %1  (%2行 × %3列)  —  列を選択してグラフ作成、または Ctrl+K でコマンド検索
-2D Graph: %1  (Layers: %2 · Curves: %3)  —  Click curve/axis to edit in Inspector	2Dグラフ: %1  (レイヤー: %2 · 曲線: %3)  —  曲線・軸をクリックしてインスペクタで編集
+2D Graph: %1  (Layers: %2 · Curves: %3)  —  Click curve/axis to edit in Inspector	2Dグラフ: %1  (レイヤ: %2 · 曲線: %3)  —  曲線・軸をクリックしてオブジェクトマネージャで編集
 Matrix: %1  (%2 × %3)	行列: %1  (%2 × %3)
 Active: %1	アクティブ: %1
 Recalc	再計算
@@ -5920,11 +5920,11 @@ Materials Analysis	材料解析
 Journal Presets	論文・スライド様式
 Format & Export	書式・出力
 Python Scripts	Pythonスクリプト
-Settings	環境設定
+Settings	オプション
 Settings File	設定ファイル
 Presets...	プリセット...
 Manage Style Presets...	スタイルプリセットの管理...
-Reader	データ読取
+Reader	データリーダ
 Weibull	ワイブル
 Arrhenius	アレニウス
 Curve Math & Tools	曲線演算・ツール
@@ -5943,21 +5943,21 @@ Lab Slide (83.3 mm, 18 pt @ 140%)	研究室スライド (83.3 mm角, 140%貼付�
 83.3 mm square, 12.9 pt Arial. Becomes 18 pt on the slide with 'Send to PowerPoint' (140% paste).	83.3 mm角・12.9 pt。『PowerPoint へ送る』 (140%貼付) でスライド上 18 pt になります。
 85 mm single-column journal preset with Arial fonts and inward ticks	85 mm角・1段組論文プリセット (Arialフォント・内向き目盛り)
 Add Error Bars from Column, SD, or Percentage	列・標準偏差・パーセンテージからエラーバーを追加
-Add text, legend, error bars, reference lines, or multi-panel layout	テキスト・凡例・エラーバー・基準線・複数パネル配置を追加
-y = 0 Reference Line	y = 0 基準線
-x = 0 Reference Line	x = 0 基準線
-Add y = 0 Reference Line	y = 0 基準線を追加
-Add x = 0 Reference Line	x = 0 基準線を追加
-Toggle y = 0 Reference Line	y = 0 基準線の表示切替
-Toggle x = 0 Reference Line	x = 0 基準線の表示切替
-Toggle horizontal dashed y = 0 reference line	水平な破線の y = 0 基準線を表示/非表示
-Toggle vertical dashed x = 0 reference line	垂直な破線の x = 0 基準線を表示/非表示
-Add Reference Line...	基準線を追加...
+Add text, legend, error bars, reference lines, or multi-panel layout	テキスト・凡例・エラーバー・参照線・複数パネル配置を追加
+y = 0 Reference Line	y = 0 参照線
+x = 0 Reference Line	x = 0 参照線
+Add y = 0 Reference Line	y = 0 参照線を追加
+Add x = 0 Reference Line	x = 0 参照線を追加
+Toggle y = 0 Reference Line	y = 0 参照線の表示切替
+Toggle x = 0 Reference Line	x = 0 参照線の表示切替
+Toggle horizontal dashed y = 0 reference line	水平な破線の y = 0 参照線を表示/非表示
+Toggle vertical dashed x = 0 reference line	垂直な破線の x = 0 参照線を表示/非表示
+Add Reference Line...	参照線を追加...
 + Add...	+ 追加...
-Add a custom constant or statistical reference line	任意の定数値または統計量 (平均・標準偏差など) の基準線を追加
-Reference Lines (%1)	基準線 (%1)
+Add a custom constant or statistical reference line	任意の定数値または統計量 (平均・標準偏差など) の参照線を追加
+Reference Lines (%1)	参照線 (%1)
 Position Mode:	位置モード:
-Toggle Reference Line Visibility	基準線の表示切替
+Toggle Reference Line Visibility	参照線の表示切替
 Before Break:	省略前の軸:
 After Break:	省略後の軸:
 Inverse Arrhenius: 1000/T -> T (K)	逆アレニウス軸: 1000/T -> T (K)
@@ -5987,7 +5987,7 @@ Gumbel extreme value plot (e.g. maximum defect size): location, scale and return
 %1: the window is too narrow to show this group, so its commands are listed here	%1: ウィンドウ幅に合わせて折りたたまれたグループのコマンド一覧です
 Double-click a tab to minimize or restore the ribbon (Ctrl+F1)	タブをダブルクリックするとリボンを最小化/復元します (Ctrl+F1)
 Export, import or reset all settings	すべての設定をエクスポート・インポート・初期化
-Pointer: leave zoom, reader and gadget modes (Esc)	標準ポインタ: ズーム・データ読取・ガジェットモードを終了 (Esc)
+Pointer: leave zoom, reader and gadget modes (Esc)	標準ポインタ: ズーム・データリーダ・ガジェットモードを終了 (Esc)
 Zoom into a dragged rectangle (Ctrl++)	ドラッグした矩形範囲を拡大表示 (Ctrl++)
 Read data values by clicking points (Ctrl+D)	データ点をクリックして座標値を読み取り (Ctrl+D)
 Undo the last change in the active window (Ctrl+Z)	アクティブなウィンドウの直前の操作を元に戻す (Ctrl+Z)
@@ -6037,7 +6037,7 @@ Add the standard deviation of all Y values as the same ± error bar on every poi
 Add ± 5% of each Y value as error bars (click again to remove)	各Y値の ±5% をエラーバーとして付与します (再クリックで解除)
 Move the legend to the %1 corner inside the plot frame	プロット枠内の %1 隅へ凡例を移動します
 Move the legend to the top centre inside the plot frame	プロット枠内の上部中央へ凡例を移動します
-Move the legend outside the plot frame, to the right of the layer	プロット枠外のレイヤー右側へ凡例を配置します
+Move the legend outside the plot frame, to the right of the layer	プロット枠外のレイヤ右側へ凡例を配置します
 Move the legend to the corner or edge position that overlaps the data least	データ点と最も重ならない位置へ凡例を自動配置します
 Rebuild the legend text from the current curves (custom text is replaced)	現在の曲線構成から凡例テキストを再生成します (手編集テキストは上書きされます)
 Edit the text. Each line of a multi-line label is one line here.	テキストを編集します。複数行ラベルは1行ずつ改行して入力できます。
@@ -6056,8 +6056,8 @@ Right-click the header of the column to use as X and choose "Set Column(s) As" >
 Paste X and Y data from Excel (Ctrl+V) or add a column (Home > More New > Add Column).	ExcelからX・Yデータを貼り付ける (Ctrl+V) か、列を追加 (ホーム > その他新規 > 列追加) してください。
 Click on the graph where the text should go, then type it (Esc to cancel).	グラフ上のテキストを置きたい位置をクリックして文字を入力してください (Escでキャンセル)。
 Old Excel (.xls) and OpenDocument (.ods) files cannot be read directly.\nSave them as an Excel Workbook (.xlsx) or as CSV and drop that file, or copy the cells in Excel (Ctrl+C) and paste them into a worksheet here (Ctrl+V).	旧形式の Excel (.xls) や OpenDocument (.ods) は直接読み込めません。\nExcel ブック (.xlsx) または CSV 形式で保存してドロップするか、Excel上でセルをコピー (Ctrl+C) してワークシートへ貼り付けてください (Ctrl+V)。
-Please activate a 2D Graph window first before adding a linked layer.	連動レイヤーを追加する前に、2Dグラフウィンドウをアクティブにしてください。
-Please activate a 2D Graph window first before adding a zoom inset layer.	拡大インセットレイヤーを追加する前に、2Dグラフウィンドウをアクティブにしてください。
+Please activate a 2D Graph window first before adding a linked layer.	連動レイヤを追加する前に、2Dグラフウィンドウをアクティブにしてください。
+Please activate a 2D Graph window first before adding a zoom inset layer.	拡大インセットレイヤを追加する前に、2Dグラフウィンドウをアクティブにしてください。
 Undo history of this graph window (each graph has its own).	このグラフウィンドウの操作履歴 (グラフごとに独立して保持されます)。
 Undo history of the worksheets (shared by all tables and matrices).	ワークシート・行列の操作履歴 (全ワークシート・行列で共有されます)。
 Recovery copy saved at %1 (the project file itself was not changed).	自動復元用コピーを %1 に保存しました (元のプロジェクトファイル自体は変更されていません)。
@@ -6151,7 +6151,7 @@ Undid "%1" in %2	「%2」の「%1」を元に戻しました
 Redid "%1" in %2	「%2」の「%1」をやり直しました
 \s(Baseline Subtracted)	\s(ベースライン減算済)
 \s(PID %1)	\s(PID %1)
-%1: set long name	%1: 長い名前を設定
+%1: set long name	%1: ロングネームを設定
 %1: set units	%1: 単位を設定
 &Edit Text Inline	その場で文字を編集(&E)
 (Picked: %1)	(選択数: %1)
@@ -6171,7 +6171,7 @@ Apply Style Preset to Multiple Graphs	複数のグラフにスタイルプリセ
 Area Ratio:	面積比:
 Asterisks (*, **, ***)	アスタリスク (*, **, ***)
 Asterisks + p-value (* (p = ...))	アスタリスク + p 値 (* (p = ...))
-Auto-scale axes to each target dataset	各データセットに合わせて軸の範囲を自動調整
+Auto-scale axes to each target dataset	各データセットに合わせて軸を再スケール
 Axis break is outside the current axis range; it is kept and will appear once the range contains it.	軸の省略記号 (ブレーク) は現在の軸範囲の外にあります。設定は保持され、範囲内に入ると表示されます。
 Axis break is outside the current axis range; it is kept and will reappear when the range contains it again.	軸の省略記号 (ブレーク) は現在の軸範囲の外にあります。設定は保持され、再び範囲内に入ると表示されます。
 Baseline subtracted from "%1".	「%1」からベースラインを差し引きました。
@@ -6239,7 +6239,7 @@ Failed to read CPYUA .opju file '%1'.	CPYUA 形式の .opju ファイル「%1」
 Failed to update the embedded PowerPoint object before closing%1.\n\nKeep ToriGraph open so you can save a backup copy with File -> Save Project As, or close anyway without updating PowerPoint?	閉じる前に PowerPoint の埋め込みオブジェクトを更新できませんでした%1。\n\nToriGraph を開いたままにして「ファイル」→「名前を付けて保存」で控えを保存しますか、それとも PowerPoint を更新せずに閉じますか?
 File Changed on Disk	ディスク上のファイルが変更されました
 Find Peaks	ピークを検出
-Formula-linked axis scale is controlled by the parent layer.	数式で連動している軸のスケールは親レイヤー側で制御されます。
+Formula-linked axis scale is controlled by the parent layer.	数式で連動している軸のスケールは親レイヤ側で制御されます。
 Games-Howell (Unequal Variances)	Games-Howell 検定 (不等分散)
 Global nonlinear curve fit failed.	グローバル非線形フィットに失敗しました。
 Group Comparison (ANOVA / Post-Hoc / Nonparametric)	群間比較・多重比較検定 (ANOVA / Post-Hoc / ノンパラメトリック)
@@ -6317,8 +6317,8 @@ Read-Only Project Lock	読み取り専用ロック
 Recalc failed: %1	再計算に失敗しました: %1
 Recalculation failed: %1	再計算に失敗しました: %1
 Remove Data Point	データ点を削除
-Removed selected curve (press Ctrl+Z to undo). Layer kept.	選択した曲線を削除しました (Ctrl+Z で元に戻せます)。レイヤーはそのまま残っています。
-Removed selected reference line (press Ctrl+Z to undo). Layer kept.	選択した基準線を削除しました (Ctrl+Z で元に戻せます)。レイヤーはそのまま残っています。
+Removed selected curve (press Ctrl+Z to undo). Layer kept.	選択した曲線を削除しました (Ctrl+Z で元に戻せます)。レイヤはそのまま残っています。
+Removed selected reference line (press Ctrl+Z to undo). Layer kept.	選択した参照線を削除しました (Ctrl+Z で元に戻せます)。レイヤはそのまま残っています。
 Reset canvas zoom and pan (mouse wheel zooms, Middle-drag or Ctrl+Left-drag pans)	表示の拡大と移動をリセット (ホイールで拡大・縮小、中ボタンドラッグまたは Ctrl+左ドラッグで移動)
 Right-click a column header -> "Set Column(s) As" -> "Z", select it, and try again.	列見出しを右クリック →「列の役割を設定」→「Z」を選んで列を選択してから、もう一度実行してください。
 Right-click the X column header -> "Set Column(s) As" -> "X".	X 列にする見出しを右クリック →「列の役割を設定」→「X」を選んでください。
@@ -6333,7 +6333,7 @@ Saving back into PowerPoint failed%1.\n\nUse File -> Save Project As (.sciprj) t
 Scherrer constant K = %1 is not usable (must be > 0.05); K = 0.90 was used instead.	Scherrer 定数 K = %1 は使用できない値 (0.05 より大きい必要があります) のため、代わりに K = 0.90 を使用しました。
 Secondary #:	副ピーク番号 #:
 Select graph windows to style:	スタイルを適用するグラフを選択:
-Selected element cannot be cut; press Delete to remove it or click the layer background to cut the layer.	選択中の要素は切り取れません。削除するには Delete キーを押すか、レイヤーの背景をクリックしてからレイヤーを切り取ってください。
+Selected element cannot be cut; press Delete to remove it or click the layer background to cut the layer.	選択中の要素は切り取れません。削除するには Delete キーを押すか、レイヤの背景をクリックしてからレイヤを切り取ってください。
 Selected file is not a 2D graph (.qpt) template.	選択されたファイルは 2D グラフテンプレート (.qpt) ではありません。
 Share FWHM	半値幅 (FWHM) を共有
 Show 'ns' Brackets for Non-Significant Pairs	有意差なしの対にも「ns」ブラケットを表示
@@ -6361,7 +6361,7 @@ Theoretical normal quantiles, z	正規分布の理論分位点, z
 There are no 2D graphs in this project.	このプロジェクトには 2D グラフがありません。
 There are no graphs available to export in this project.	このプロジェクトにはエクスポートできるグラフがありません。
 This file was opened read-only because another ToriGraph process held a lock on <b>%1</b>.\n\nSave under a different name?	このファイルは別の ToriGraph プロセスが <b>%1</b> をロックしていたため、読み取り専用で開かれています。\n\n別の名前を付けて保存しますか?
-This graph layer already uses a linked top/right overlay layer.	このグラフレイヤーには既に上軸・右軸の連動オーバーレイレイヤーがあります。
+This graph layer already uses a linked top/right overlay layer.	このグラフレイヤには既に上軸・右軸の連動オーバーレイレイヤがあります。
 Translate Curve Horizontally	曲線を水平方向に平行移動
 Translate Curve Vertically	曲線を垂直方向に平行移動
 Truncated CPYUA .opju file after global header.	CPYUA 形式の .opju ファイルがグローバルヘッダの直後で途切れています。
@@ -6477,7 +6477,7 @@ Reset Settin&gs...	設定を初期化(&G)...
 <html>The project file could not be replaced:<br>%1<br><br>The file <em>%2</em> has not been changed. It may be in use by another program (for example a file synchronization service). Your current data was written to <em>%3</em>.<br><br>Please try saving again, or use "Save Project As" with a different name.</html>	<html>プロジェクトファイルを置き換えられませんでした:<br>%1<br><br><em>%2</em> は変更されていません。ほかのプログラム(Dropbox などの同期ソフト)が使用中の可能性があります。現在のデータは <em>%3</em> に書き出してあります。<br><br>もう一度保存するか、「名前を付けて保存」で別の名前を指定してください。</html>
 A ZIP entry name is too long.	ZIP の項目名が長すぎます。
 A ZIP entry needs a name.	ZIP の項目に名前がありません。
-A linked Right-Y overlay layer already owns the right Y axis. Add or edit curves on that layer instead.	リンク済みの右Y軸オーバーレイレイヤーが右Y軸を使用しています。そのレイヤー上で曲線を編集してください。
+A linked Right-Y overlay layer already owns the right Y axis. Add or edit curves on that layer instead.	リンク済みの右Y軸オーバーレイレイヤが右Y軸を使用しています。そのレイヤ上で曲線を編集してください。
 A picture of the graph (EMF vector and %1 dpi PNG) was placed on the clipboard instead. It can be pasted, but not edited again from PowerPoint.	代わりにグラフの画像(EMF ベクターと %1 dpi の PNG)をクリップボードに載せました。貼り付けはできますが、PowerPoint から再編集はできません。
 A picture of the graph (bitmap only) was placed on the clipboard instead. It can be pasted, but not edited again from PowerPoint.	代わりにグラフの画像 (ビットマップのみ) をクリップボードに載せました。貼り付けはできますが、PowerPoint から再編集はできません。
 A workbook named %1 already exists.	ワークブック %1 はすでにあります。
@@ -6491,13 +6491,13 @@ Add Error Bars / Error Band...	エラーバー / エラーバンドを追加...
 Add Text (click on the graph)	テキストの追加(グラフ上をクリック)
 Add X=0 Line	X=0 の線を追加
 Add Y=0 Line	Y=0 の線を追加
-Add a New Plot Layer to the Active Graph	アクティブなグラフに新しいプロットレイヤーを追加
+Add a New Plot Layer to the Active Graph	アクティブなグラフに新しいプロットレイヤを追加
 Add a UTF-8 &BOM (Excel then shows Japanese text correctly)	UTF-8 の BOM を付ける(Excel で日本語が化けない)(&B)
 Add a sheet to this workbook	このワークブックにシートを追加
 Add error bars from a column or a percentage	列または割合からエラーバーを付ける
 Add or rebuild the legend	凡例を追加・作り直す
 Add text, legend, error bars or a 2-panel / 4-panel layout	テキスト・凡例・エラーバーの追加、上下 2 段・4 分割の配置
-Add/Remove Curves...	曲線の追加・削除...
+Add/Remove Curves...	レイヤの内容...
 Administrator Rights Needed	管理者権限が必要です
 Advanced MatSci	専門材料解析
 Advanced settings	詳細設定
@@ -6530,9 +6530,9 @@ Apply a saved graph template (.qpt) to the active worksheet	保存済みのグ�
 Apply a style preset to several open graph windows at once	開いている複数のグラフウィンドウへスタイルプリセットを一括適用します
 Apply lab presentation slide style (83.3 mm, 12.9 pt Arial -> 18 pt at 140% in PowerPoint)	研究室発表スライド標準を適用 (83.3 mm, 12.9 pt Arial -> PowerPoint 140%貼付で18 pt)
 Apply to Graph	グラフに適用
-Arrange Layers...	レイヤー配置...
-Arrange multiple layers, merge open graphs, or create multi-panel figures	レイヤーの配置、開いているグラフの結合、複数パネル図の作成
-Arrange the layers automatically (grid and canvas size are chosen for you).	レイヤーを自動配置します (グリッドとキャンバスサイズは自動で決まります)。
+Arrange Layers...	レイヤ管理...
+Arrange multiple layers, merge open graphs, or create multi-panel figures	レイヤの配置、開いているグラフの結合、複数パネル図の作成
+Arrange the layers automatically (grid and canvas size are chosen for you).	レイヤを自動配置します (グリッドとキャンバスサイズは自動で決まります)。
 Arrhenius analysis needs at least 2 distinct temperatures.	アレニウス解析には異なる温度が 2 つ以上必要です。
 Arrhenius analysis needs at least 2 valid (T, k) rows; only %1 remained after exclusion.	アレニウス解析には有効な (T, k) が 2 行以上必要です。除外後に残ったのは %1 行です。
 Arrhenius: %1 of %2 row(s) excluded (%3).	アレニウス: %2 行中 %1 行を除外しました (%3)。
@@ -6547,11 +6547,11 @@ Attach Adjacent Error Column (%1)	隣接するエラー列 (%1) をエラーバ�
 Auto-Place Legend (Avoid Curves)	凡例を空き領域へ自動配置
 Auto-detect	自動判定 (Auto)
 Automatic (from data minimum)	自動 (データ最小値から開始)
-Autoscale Active Axis	選択中の軸を自動スケール
+Autoscale Active Axis	選択中の軸を再スケール
 Axial Ratio c/a (for HCP):	軸比 c/a (HCP用):
 Axis Line Width (px):	軸線の太さ (px):
 Axis Title Size (pt):	軸タイトルサイズ (pt):
-Axis scale link to the parent layer (available only when an overlay parent is selected).	親レイヤーへの軸範囲リンクです (重ねる先を選んだときだけ有効)。
+Axis scale link to the parent layer (available only when an overlay parent is selected).	親レイヤへの軸範囲リンクです (重ねる先を選んだときだけ有効)。
 Axis title "%1" is wider than the axis at %2 pt (size kept; shorten the title or enlarge the page).	軸タイトル「%1」は %2 pt では軸より長くなります (文字サイズは変えていません。タイトルを短くするか、ページを大きくしてください)。
 Basic & Grayscale	基本色・グレースケール
 Berkovich nanoindentation loading (Kick's law P ∝ h^2), peak-load creep hold, and Oliver-Pharr unloading curves comparing soft pure Al and precipitation-hardened AA7075-T6.	純 Al と時効強化 AA7075-T6 のナノインデンテーション荷重-押込み深さ曲線。負荷域 (Kick 則)・最大荷重保持クリープ・Oliver-Pharr 除荷曲線の弾性回復の違いを比較。
@@ -6581,7 +6581,7 @@ Change Plot Title Font	グラフタイトルフォントの変更
 Charpy Impact Toughness Transition Curve (DBTT of Ferritic Steel)	フェライト鋼のシャルピー衝撃吸収エネルギー遷移曲線 (DBTT)
 Charpy V-notch impact absorbed energy vE (J) vs. temperature (-120 to +80 °C) with error bars and ductile-to-brittle transition temperature (DBTT ≈ -25 °C) tanh-sigmoid curve.	フェライト鋼の -120 °C ～ +80 °C におけるシャルピー衝撃吸収エネルギー vE (J) と標準偏差・延性破面率データ。下棚から上棚へ遷移する DBTT ≈ -25 °C のシグモイド遷移曲線を描画。
 Choose a recent model	最近使ったモデルから選ぶ
-Choose the layer on which this layer is overlaid as twin axes. "None" keeps it as an independent layer in its own grid cell.	このレイヤーをツイン軸として重ねる先のレイヤーを選びます。「なし」の場合は独立したグリッドセルのレイヤーのままです。
+Choose the layer on which this layer is overlaid as twin axes. "None" keeps it as an independent layer in its own grid cell.	このレイヤをツイン軸として重ねる先のレイヤを選びます。「なし」の場合は独立したグリッドセルのレイヤのままです。
 Circular reference between worksheets: the values did not settle and may be out of date.	ワークシート間の循環参照: 値が定まらず、古い値の可能性があります。
 Circular reference: the formula depends on its own result. The values were not updated.	循環参照: 数式が自分自身の結果を参照しています。値は更新していません。
 Click 'Line+Sym' on the Worksheet bar, or pick a graph type from the 'Plot' tab	ワークシート上部の「線+シンボル」、または上部の「プロット」タブからグラフ種類を選択
@@ -6603,7 +6603,7 @@ Column formula error in %1: %2	列 %1 の数式エラー: %2
 Columns & Source	列・データ更新
 Compact 11-point two-series X-Y table (Condition A & Condition B) for practicing basic plotting, axis/legend formatting, and PowerPoint / slide copy-paste.	基本的なグラフ作成・軸と凡例の体裁調整・PowerPoint スライド貼付をすぐに試せる 11 点×2 系列(条件 A / 条件 B)のシンプルな X-Y サンプルです。
 Complete research workflow project for Al-Zn-Mg alloys: isothermal age-hardening HV, H-charged tensile embrittlement, 3-rate TDS + Kissinger Ea analysis, XRD pattern, and CT crack-tip strain map.	Al-Zn-Mg 合金の時効組織と水素脆化を統合評価する研究サンプルプロジェクト。時効硬化 HV・水素チャージ引張・3昇温速度 TDS(＋Kissinger 活性化エネルギー解析)・XRD・き裂先端局所ひずみマップを一括生成します。
-Configure Multi-Panel Grid Layout & Layer Spacing	複数パネルの格子レイアウトとレイヤー間隔を設定
+Configure Multi-Panel Grid Layout & Layer Spacing	複数パネルの格子レイアウトとレイヤ間隔を設定
 Contour levels:	等強度線の本数:
 Convergence	収束
 Convert Numeric Column to Text?	数値列をテキスト列へ変換しますか?
@@ -6618,7 +6618,7 @@ Copy a range in Excel and paste it into the worksheet with Ctrl+V, or drop a CSV
 Copy a range in Excel and paste it into the worksheet with Ctrl+V, or drop an Excel (.xlsx) or CSV file onto the window. Then press the plot button again.	Excel で範囲をコピーしてワークシートに Ctrl+V で貼り付けるか、Excel (.xlsx) / CSV ファイルをウィンドウにドロップしてから、もう一度作図ボタンを押してください。
 Copy for PowerPoint	PowerPoint 用にコピー
 Copy of %1	%1 のコピー
-Copy selected cells together with Long Name and Units headers	選択セルを長い名前・単位の見出し行ごとコピーします
+Copy selected cells together with Long Name and Units headers	選択セルをロングネーム・単位の見出し行ごとコピーします
 Copy the graph for PowerPoint / Word as an editable object. After pasting, double-click it on the slide to edit it again in ToriGraph.	グラフを PowerPoint・Word 用に、編集できるオブジェクトとしてコピーします。貼り付け後、スライド上でダブルクリックすると再編集できます。
 Copy the top row of the selection down to the remaining selected cells (Ctrl+D)	選択範囲の先頭行の値を下の選択セルへコピーします (Ctrl+D)
 Copy w/ Headers	見出し付きコピー
@@ -6661,7 +6661,7 @@ Dismiss	閉じる
 Double-Y plot needs at least two curves on the graph. Add another Y column to this graph first, or select two Y columns in a worksheet.	2軸Yグラフにするにはグラフ上に2本以上の曲線が必要です。先に別のY列をこのグラフへ追加するか、ワークシートで2列以上のY列を選択してください。
 Double-Y plot requires at least two Y columns or a graph with two or more curves.	2軸Yグラフには2列以上のY列、または2本以上の曲線があるグラフが必要です。
 Download complete (not verified: no SHA-256 checksum published).	ダウンロード完了 (SHA-256 チェックサムが公開されていないため未検証)
-Draw Arrow, Draw Line, Add Image, Text, Legend, Error Bars & Reference Lines	矢印、直線、画像、テキスト、凡例、エラーバー、基準線をグラフに追加
+Draw Arrow, Draw Line, Add Image, Text, Legend, Error Bars & Reference Lines	矢印、直線、画像、テキスト、凡例、エラーバー、参照線をグラフに追加
 Draw a straight line annotation on the active graph	アクティブなグラフ上に直線注釈を描画
 Draw an arrow annotation on the active graph	アクティブなグラフ上に矢印注釈を描画
 Draw each matrix cell as a flat block, like histogram bins.	各セルをヒストグラムのビンのように平坦なブロックとして描きます。
@@ -6685,7 +6685,7 @@ Edit Legend Label	凡例ラベルの編集
 Edit Plot Title...	グラフタイトルを編集...
 Edit Text / Properties...	テキスト編集・プロパティ...
 Edit X/Y Data Columns...	X/Y データ列を編集...
-Edit column formula, long name, units, and numeric format	列の数式、長い名前、単位、数値書式を編集
+Edit column formula, long name, units, and numeric format	列の数式、ロングネーム、単位、数値書式を編集
 Edit individual legend labels inline (double-click any line for sub/superscripts)	凡例の各行を個別にインライン編集します (上付き・下付きも対応)
 Edit the page size, unit, DPI, background, zoom and fitting in Page Setup.	ページのサイズ・単位・DPI・背景色・ズーム・フィットは「ページ設定」で変更します。
 Elastic fit range	弾性域フィット範囲
@@ -6703,7 +6703,7 @@ Enter plot title...	グラフタイトルを入力...
 Enter values and press Enter to apply (amber highlight = unsaved edit)	値を入力して Enter で反映します (黄色の枠は未確定の編集)
 Equal-angle (Wulff)	等角(Wulff)
 Equal-area (Schmidt)	等面積(Schmidt)
-Erase all ToriGraph settings (recent files, preferences, window layout, style presets chosen as default...) and return to the defaults?\n\nProjects and data files are not touched. This cannot be undone; use Export Settings first if you may want them back.	ToriGraph の設定(最近使ったファイル、環境設定、ウィンドウの配置、既定のスタイルプリセットなど)をすべて消して既定に戻しますか?\n\nプロジェクトやデータのファイルは消えません。元に戻せないので、必要なら先に「設定を書き出す」で控えを取ってください。
+Erase all ToriGraph settings (recent files, preferences, window layout, style presets chosen as default...) and return to the defaults?\n\nProjects and data files are not touched. This cannot be undone; use Export Settings first if you may want them back.	ToriGraph の設定(最近使ったファイル、オプション、ウィンドウの配置、既定のスタイルプリセットなど)をすべて消して既定に戻しますか?\n\nプロジェクトやデータのファイルは消えません。元に戻せないので、必要なら先に「設定を書き出す」で控えを取ってください。
 Erase all ToriGraph settings and return to the defaults (takes effect after restart)	ToriGraph の設定をすべて消して既定に戻します(再起動後に反映)
 Error Band	エラーバンド
 Error Band...	エラーバンド...
@@ -6713,7 +6713,7 @@ Excel workbook (*.xlsx *.xlsm)	Excel ブック (*.xlsx *.xlsm)
 Excel workbooks cannot be read directly.\nIn Excel, select the cells, copy them (Ctrl+C) and paste them into a worksheet here (Ctrl+V), or save the sheet as CSV and drop the CSV file.	Excel のブック(.xlsx など)は直接読み込めません。\nExcel で範囲を選んでコピー(Ctrl+C)し、ここのワークシートに貼り付ける(Ctrl+V)か、CSV で保存してから CSV ファイルをドロップしてください。
 Excluded from W-H fit	W-H フィット除外
 Excluded points: %1 masked, %2 non-numeric (NaN/empty).	除外した点: マスク %1 点、非数値 (NaN・空欄) %2 点。
-Export Active Layer...	アクティブレイヤーをエクスポート...
+Export Active Layer...	アクティブレイヤをエクスポート...
 Export Graph...	画像をエクスポート...
 Export Image...	画像をエクスポート...
 Export JSON...	JSON エクスポート...
@@ -6843,8 +6843,8 @@ Lab Slide (18 pt @ 140%, 83.3 mm)	研究室スライド (18 pt @ 140%, 83.3 mm)
 Lab Slide (18 pt on slide, 83.3 mm, paste at 140%)	研究室スライド (スライド上で 18 pt、83.3 mm 角、PowerPoint で 140% に拡大)
 Lab Slide (18 pt, 83.3 mm)	研究室スライド (18 pt, 83.3 mm)
 Label (e.g. (111)):	ラベル(例: (111)):
-Layer P&roperties...	レイヤーのプロパティ(&R)...
-Layers are placed row by row. The grid may have more cells than layers (for example 2 x 2 for 3 layers); the unused cells stay empty.	レイヤーは行ごとに順に配置されます。レイヤー数よりセルが多くてもかまいません (例: 3 枚を 2 x 2 に配置。空いたセルはそのまま空白になります)。
+Layer P&roperties...	レイヤプロパティ(&R)...
+Layers are placed row by row. The grid may have more cells than layers (for example 2 x 2 for 3 layers); the unused cells stay empty.	レイヤは行ごとに順に配置されます。レイヤ数よりセルが多くてもかまいません (例: 3 枚を 2 x 2 に配置。空いたセルはそのまま空白になります)。
 Legend Frame:	凡例枠:
 Legend Properties...	凡例のプロパティ...
 Legend Size (pt):	凡例フォントサイズ (pt):
@@ -6890,9 +6890,9 @@ Model / Mode	モデル / モード
 Models you fitted recently (up to 8)	最近フィットに使ったモデル (最大 8 件)
 More / &Legacy Presets	その他 / 旧プリセット(&L)
 More / Legacy Presets	その他 / 旧プリセット
-More Layers	レイヤー操作
+More Layers	レイヤ操作
 Move &into Workbook	ワークブックに入れる(&I)
-Move Inset Layer	インセットレイヤーを移動
+Move Inset Layer	インセットレイヤを移動
 Move Sheet &Left	シートを左へ移動(&L)
 Move Sheet Ri&ght	シートを右へ移動(&G)
 Multi-Peak Fit (click the peaks)	複数ピークのフィット(ピークをクリック)
@@ -6945,14 +6945,14 @@ Open Quick Guide (F1)	かんたんガイドを開く (F1)
 Open a CSV, TSV, or Excel (.xlsx) data file	CSV・TSV・Excel (.xlsx) データファイルを開きます
 Open full Axis settings dialog	軸の詳細設定ダイアログを開く
 Open full Curve settings dialog	曲線の詳細設定ダイアログを開く
-Open full Layer / Page settings dialog	レイヤー・ページの詳細設定ダイアログを開く
+Open full Layer / Page settings dialog	レイヤ・ページの詳細設定ダイアログを開く
 Open full Legend / Text settings dialog	凡例・テキストの詳細設定ダイアログを開く
 Open the ToriGraph Quick Guide (F1)	ToriGraph クイックガイドを開きます (F1)
 Opposite Axis Line: Off — click to Show	対向軸線: オフ (クリックで表示)
 Opposite Axis Line: On — click to Hide	対向軸線: オン (クリックで非表示)
 Origin Classic (black, red, blue, ...)	Origin クラシック (黒・赤・青…)
-Overlay (Twin Axes) / Axis Link / Layer Geometry	重ね合わせ (ツイン軸) / 軸リンク / レイヤー位置
-Overlay On (Parent Layer)	重ねる先 (親レイヤー)
+Overlay (Twin Axes) / Axis Link / Layer Geometry	重ね合わせ (ツイン軸) / 軸リンク / レイヤ位置
+Overlay On (Parent Layer)	重ねる先 (親レイヤ)
 PDF: vector, for papers and LaTeX; lines and text stay sharp at any size.	PDF: ベクター。論文・LaTeX 用。拡大しても線と文字がにじみません。
 PNG image (*.png)	PNG 画像 (*.png)
 PNG: slides, Word and web (raster, lossless).	PNG: スライド・Word・Web 用 (画像、劣化なし)。
@@ -6961,7 +6961,7 @@ Page Width (mm):	ページ幅 (mm):
 Page Zoom: %1% (click to change or fit to window)	ページ拡大率: %1% (クリックで倍率変更・画面合わせ)
 Panel Labels:	パネル記号:
 Parametric ANOVA, Nonparametric Tests, Normality & Outlier Tests	一元配置分散分析 (ANOVA)、ノンパラメトリック検定、正規性検定、外れ値検定
-Parent Layer = None: the layer keeps its own cell in the grid above (independent layer with its own axes).\nParent Layer = Layer N: this layer is drawn on top of layer N as a twin-axis overlay and takes no grid cell; the X/Y link modes then tie its axis scales to layer N.	親レイヤー = なし: 上のグリッド内に独立したセルを持ちます (軸も独立)。\n親レイヤー = レイヤー N: レイヤー N の上にツイン軸として重ねて描画し、グリッドのセルは占有しません。X/Y リンクモードで軸の範囲をレイヤー N に連動させます。
+Parent Layer = None: the layer keeps its own cell in the grid above (independent layer with its own axes).\nParent Layer = Layer N: this layer is drawn on top of layer N as a twin-axis overlay and takes no grid cell; the X/Y link modes then tie its axis scales to layer N.	親レイヤ = なし: 上のグリッド内に独立したセルを持ちます (軸も独立)。\n親レイヤ = レイヤ N: レイヤ N の上にツイン軸として重ねて描画し、グリッドのセルは占有しません。X/Y リンクモードで軸の範囲をレイヤ N に連動させます。
 Paste Axis Scale Range	軸スケール範囲を貼り付け
 Paste Axis Scales Only	軸スケールのみ貼り付け
 Paste Colors & Symbols Only	色・シンボルのみ貼り付け
@@ -7039,7 +7039,7 @@ Replace All	すべて置換
 Replace Image	画像の差し替え
 Replace Image...	画像を差し替え...
 Replace with:	置換後の文字列:
-Rescale All Axes	すべての軸を自動スケール
+Rescale All Axes	すべての軸を再スケール
 Reset Default	初期値に戻す
 Reset Settings	設定を初期化
 Reset View	表示リセット
@@ -7136,7 +7136,7 @@ Symbol Size: Off — click to show symbols	シンボルサイズ: なし (クリ
 Symbols are hidden — click + or the size readout to show symbols	シンボルは非表示です。+ またはサイズの数値を押すとシンボルを表示します
 Symmetric (one ± column)	対称(± の 1 列)
 Symmetric strain-controlled (±1.0%) cyclic stress-strain hysteresis loops of austenitic SUS316L stainless steel comparing Cycle 1 and stabilized Cycle 50 (cyclic hardening & Bauschinger effect).	オーステナイト系ステンレス鋼 SUS316L の ±1.0% 対称ひずみ制御 低サイクル疲労ヒステリシスループ。第1サイクルと安定化サイクル (N=50) の繰返し加工硬化とバウシンガー効果を可視化。
-Sync Layers	全レイヤー同期
+Sync Layers	全レイヤ同期
 TIFF image (*.tif *.tiff)	TIFF 画像 (*.tif *.tiff)
 TIFF: raster figures for journal submission (LZW, lossless).	TIFF: 論文投稿用の画像 (LZW 圧縮、劣化なし)。
 Target DPI:	出力解像度 (DPI):
@@ -7174,7 +7174,7 @@ The fit did not converge.	フィットが収束していません。
 The formula could not be evaluated.	数式を計算できませんでした。
 The graph could not be drawn as a picture.	グラフを画像として描画できませんでした。
 The graph could not be drawn as a vector picture (EMF).	グラフをベクター画像(EMF)として描画できませんでした。
-The grid (%1 x %2 = %3 cells) is too small for the %4 layer(s) that occupy a grid cell!	グリッド (%1 x %2 = %3 セル) が、セルを占有する %4 枚のレイヤーに対して小さすぎます。
+The grid (%1 x %2 = %3 cells) is too small for the %4 layer(s) that occupy a grid cell!	グリッド (%1 x %2 = %3 セル) が、セルを占有する %4 枚のレイヤに対して小さすぎます。
 The guide could not be opened automatically. Open this address in a web browser:	ガイドを自動で開けませんでした。次のアドレスをブラウザで開いてください:
 The mean intensity is not positive, so the MRD cannot be computed.	平均強度が正でないため、MRD を計算できません。
 The parameters and the curve shown are the last iterate, not a converged result.	表示中のパラメータと曲線は最後の反復値で、収束した結果ではありません。
@@ -7277,11 +7277,11 @@ Workbook name (letters, digits, _ or -).\nThe sheets keep their names, so graphs
 Worksheet "%1" exceeds the maximum import size (20,000,000 cells).	ワークシート「%1」のセル数が上限(20,000,000セル)を超えているため読み込めません。
 Worksheet &Analysis	表の解析(&A)
 Worksheet Tools (Find/Replace, Fill Down, Re-import)	ワークシートツール (検索/置換・下方向へコピー・元ファイルから再読込)
-Write Long Name and &Units rows (instead of short names)	長い名前と単位の行を書き出す(短い名前の代わりに)(&U)
+Write Long Name and &Units rows (instead of short names)	ロングネームと単位の行を書き出す(ショートネームの代わりに)(&U)
 Writing failed (%1). The disk may be full or the file may be in use.	書き込みに失敗しました(%1)。ディスクの空きが無いか、ファイルが他のアプリで開かれている可能性があります。
 X Axis (Bottom)	X 軸(下)
 X Axis (Top)	X 軸(上)
-X Axis Link to Parent	X軸の親レイヤーとのリンク
+X Axis Link to Parent	X軸の親レイヤとのリンク
 X Max:	X 最大:
 X Min:	X 最小:
 X column:	X列:
@@ -7292,13 +7292,13 @@ X-Ray Wavelength λ:	X線波長 λ:
 XRD Analyzer (Bragg / W-H)...	XRD解析 (Bragg / W-H)...
 Y Axis (Left)	Y 軸(左)
 Y Axis (Right)	Y 軸(右)
-Y Axis Link to Parent	Y軸の親レイヤーとのリンク
+Y Axis Link to Parent	Y軸の親レイヤとのリンク
 Y Max:	Y 最大:
 Y Min:	Y 最小:
 Y column:	Y列:
 Yield stress σy vs. inverse square-root grain size d^(-1/2) with error bars and linear Hall-Petch regression for low-carbon ferritic steel (ky ≈ 0.62 MPa·m^1/2) and Al-Mg alloy.	結晶粒径の逆平方根 d^(-1/2) に対する降伏応力 σy の Hall-Petch プロット(標準偏差エラーバー・線形回帰直線付き)。低炭素フェライト鋼と Al-Mg 合金の結晶粒微細化強化係数を比較。
 Z column:	Z列:
-Zero lines (use Reference Lines)	ゼロ基準線 (基準線タブを使用)
+Zero lines (use Reference Lines)	ゼロ参照線 (参照線タブを使用)
 [Getting Started] Simple 2-Series X-Y Sample (for practice & formatting)	【入門】シンプルな 2 系列 X-Y サンプル(操作・体裁の練習用)
 [Inset]	[インセット]
 [restored]	[復元]
@@ -7324,10 +7324,10 @@ the embedded project could not be read	埋め込まれたプロジェクトを�
 the graph "%1" was not found in the embedded project	埋め込まれたプロジェクトにグラフ「%1」がありません
 unit row: no	単位行: なし
 unit row: yes	単位行: あり
-x = 0 Reference Line: Off — click to Add	x = 0 基準線: オフ (クリックで追加)
-x = 0 Reference Line: On — click to Remove	x = 0 基準線: オン (クリックで削除)
-y = 0 Reference Line: Off — click to Add	y = 0 基準線: オフ (クリックで追加)
-y = 0 Reference Line: On — click to Remove	y = 0 基準線: オン (クリックで削除)
+x = 0 Reference Line: Off — click to Add	x = 0 参照線: オフ (クリックで追加)
+x = 0 Reference Line: On — click to Remove	x = 0 参照線: オン (クリックで削除)
+y = 0 Reference Line: Off — click to Add	y = 0 参照線: オフ (クリックで追加)
+y = 0 Reference Line: On — click to Remove	y = 0 参照線: オン (クリックで削除)
 ± or + error column:	± または + 誤差の列:
 λ = %1 Å is close to (within 0.1 %) but not exactly the %2 %3 line (%4 Å), so Kα2 was stripped assuming a %2 tube. Enter the exact wavelength if this is not a %2 tube.	λ = %1 Å は %2 の %3 線 (%4 Å) と完全には一致しませんが 0.1 % 以内なので、%2 管球とみなして Kα2 を除去しました。%2 管球でない場合は正確な波長を入力してください。
 σs (Stage-III saturation stress) is not available: only %1 point(s) between σ0.2 + 20% and 98% of σu (at least 3 are needed).	σs (Stage III の飽和応力) は求められません: σ0.2 + 20% から σu の 98% までの点が %1 点しかありません (3 点以上必要)。
@@ -7495,7 +7495,7 @@ Requires an open worksheet (click or create a worksheet)	ワークシートが�
 Requires a numeric or selected worksheet column	数値データまたは選択されたワークシート列が必要です
 Requires a graph window (click a graph or plot data first)	グラフウィンドウが必要です(グラフを選択するか先に作図してください)
 Requires a plotted curve on the active graph	アクティブなグラフ上にプロット済み曲線が必要です
-Requires a selected graph object or layer	グラフ上のオブジェクトまたはレイヤーを選択してください
+Requires a selected graph object or layer	グラフ上のオブジェクトまたはレイヤを選択してください
 Paste (Ctrl+V)	貼り付け
 Paste clipboard data or table cells into worksheet (Ctrl+V)	クリップボードやExcelの表データをワークシートに貼り付け (Ctrl+V)
 Clipboard is empty. Copy cells in Excel or TSV/CSV text first, then press Ctrl+V.	クリップボードが空です。ExcelのセルやCSV/TSVテキストをコピーしてからCtrl+Vで貼り付けてください。
@@ -7526,7 +7526,7 @@ embed_data='csv' requires an output directory; CSV file (%1) was not written	emb
 3D graph colors (colormap), axis ranges, zoom, and drawing style (only title, rotation, and projection are reproduced)	3D グラフの色(カラーマップ)・軸範囲・拡大率・描画スタイル(題・回転・正射影だけ再現)
 custom colormap palette (defaults to the standard palette)	カスタムカラーマップの配色(既定パレットになります)
 pole figure stereographic frame (source data not found; reproduced as a matrix heatmap)	極点図のステレオ投影枠(元データが見つからないため行列ヒートマップとして再現)
-base plot of layer 1 could not be reconstructed; emitting an empty graph	第1レイヤーの基底プロットを再構築できないため空のグラフとして出力されます
+base plot of layer 1 could not be reconstructed; emitting an empty graph	第1レイヤの基底プロットを再構築できないため空のグラフとして出力されます
 style preset '%1' (not found on this PC)	スタイルプリセット '%1'(このPCに見つからない)
 fit curve (reproduced as numeric data, but fit conditions and fitted parameters are not reproduced)	フィット(フィット曲線は数値データとして描き直すが、フィットの条件と結果のパラメータは再現しない)
 value-mapped scatter coloring and colorbar	値で色を変える散布図の色付けとカラーバー
@@ -7551,7 +7551,7 @@ open a recent project	最近使ったプロジェクトを開く
 start a new project	新しいプロジェクトを開始する
 open a project	プロジェクトを開く
 append another project	別のプロジェクトを追加読み込みする
-Axes, error bars, and colormaps cannot be cut directly; click the layer background to cut the layer, or use Graph -> Add/Remove Curve.	軸・エラーバー・カラーマップは直接切り取れません。レイヤーを切り取るにはレイヤー背景をクリックするか、「グラフ」→「曲線の追加・削除」を使ってください。
+Axes, error bars, and colormaps cannot be cut directly; click the layer background to cut the layer, or use Graph -> Add/Remove Curve.	軸・エラーバー・カラーマップは直接切り取れません。レイヤを切り取るにはレイヤ背景をクリックするか、「グラフ」→「レイヤの内容」を使ってください。
 Please select or activate a 2D graph window first to apply a style preset.	スタイルプリセットを適用するには、先に 2D グラフウィンドウを選択またはアクティブにしてください。
 Please enter limits that satisfy: Start < End!	開始 < 終了 となる範囲を入力してください!
 Scale input error	スケール入力エラー
@@ -7626,8 +7626,8 @@ The peak positions are those of Kα1, so d-spacings use λ(Kα1) = %1 Å instead
 The panels did not fit the %1 x %2 %3 page, so the page was enlarged to %4 x %5 %3.	パネルが %1 × %2 %3 のページに収まらないため、すべてのパネルが入るようページを %4 × %5 %3 に大きくしました。
 Major Tick Length:	主目盛り長:
 Minor Tick Length:	副目盛り長:
-Length of the major ticks, shared by all four axes of the layer	主目盛りの長さです。レイヤーの 4 軸で共通です。
-Length of the minor ticks, shared by all four axes of the layer (not longer than the major ticks)	副目盛りの長さです。レイヤーの 4 軸で共通で、主目盛りより長くはできません。
+Length of the major ticks, shared by all four axes of the layer	主目盛りの長さです。レイヤの 4 軸で共通です。
+Length of the minor ticks, shared by all four axes of the layer (not longer than the major ticks)	副目盛りの長さです。レイヤの 4 軸で共通で、主目盛りより長くはできません。
 Change Tick Length	目盛りの長さを変更
 # --- 2026-12-07 グラフ操作改善 (A) ---
 \s(all 4 axes)	\s(全4軸)
@@ -7662,8 +7662,8 @@ Tick numbers 1 pt smaller (%1)	目盛り数字を 1 pt 小さく (%1)
 Ticks %1	目盛り %1
 Title %1	題 %1
 Zoom the axis with Alt+wheel (or Shift+wheel). A plain wheel scrolls the page.	軸の拡大縮小は Alt+ホイール (または Shift+ホイール)。ホイールだけならページをスクロールします。
-all 4 axes (Inspector: All 4 axes)	全4軸 (インスペクタの「全4軸にフォントサイズを一括適用」がオン)
-this axis only (Inspector: All 4 axes is off)	この軸だけ (インスペクタの「全4軸にフォントサイズを一括適用」がオフ)
+all 4 axes (Inspector: All 4 axes)	全4軸 (オブジェクトマネージャの「全4軸にフォントサイズを一括適用」がオン)
+this axis only (Inspector: All 4 axes is off)	この軸だけ (オブジェクトマネージャの「全4軸にフォントサイズを一括適用」がオフ)
 # --- 2026-12-07 グラフ操作改善 (B) ---
 No curve is selected. Pick one in the object list or on the graph (Ctrl / Shift picks several), or tick "Edit all curves together".	曲線が選ばれていません。オブジェクト一覧かグラフ上で選んでください (Ctrl / Shift で複数選択)。「全曲線をまとめて編集」に印を付けると全曲線を変えます。	GraphInspectorDock
 Editing %1 curves: %2	%1 本の曲線を編集中: %2	GraphInspectorDock
@@ -7702,7 +7702,7 @@ Typing shows on the graph after a short pause; Enter confirms. In a note, Shift+
 Dash-Dot-Dot	二点鎖線	GraphInspectorDock
 Dot	点線	GraphInspectorDock
 Edit All Curves Together	全曲線をまとめて編集	GraphInspectorDock
-Color, line width, line style and symbol shape / size go to every curve of this layer (one Undo step). Ctrl / Shift in the object list picks several curves instead.	色・線の太さ・線種・シンボルの形と大きさを、このレイヤーのすべての曲線に適用します (元に戻すは 1 回)。一部の曲線だけなら、オブジェクト一覧で Ctrl / Shift を押して複数選択します。	GraphInspectorDock
+Color, line width, line style and symbol shape / size go to every curve of this layer (one Undo step). Ctrl / Shift in the object list picks several curves instead.	色・線の太さ・線種・シンボルの形と大きさを、このレイヤのすべての曲線に適用します (元に戻すは 1 回)。一部の曲線だけなら、オブジェクト一覧で Ctrl / Shift を押して複数選択します。	GraphInspectorDock
 One Series Color for Line, Symbol and Error Bars	線・シンボル・エラーバーを同じ色にする	GraphInspectorDock
 On: the color button colors the line, the symbol and the error bars together. Off: the symbol keeps its own outline and fill colors.	オン: 色ボタンで線・シンボル・エラーバーをまとめて同じ色にします。オフ: シンボルの輪郭の色と塗りの色は個別に保ちます。	GraphInspectorDock
 Cycle Line Styles (for black-and-white print)	線種も順に変える (白黒印刷向け)	GraphInspectorDock
@@ -7734,7 +7734,7 @@ Symbol and error bars take the line color	シンボルとエラーバーも線�
 When the line color changes, the symbol edge and fill and the error bars of this curve change with it. Clear to color them separately.	線の色を変えると、この曲線のシンボルの輪郭・塗りとエラーバーも同じ色になります。別々の色にするときはチェックを外します。
 Line and error bars take the edge color	線とエラーバーも輪郭と同じ色にする
 When the edge color changes, the line and the error bars of this curve change with it. Clear to color them separately.	輪郭の色を変えると、この曲線の線とエラーバーも同じ色になります。別々の色にするときはチェックを外します。
-Cancel Plot Details	プロットの詳細の取り消し
+Cancel Plot Details	作図の詳細の取り消し
 Origin default colors	Origin の既定色
 Recent colors	最近使った色
 More Colors...	その他の色...
@@ -7787,12 +7787,12 @@ Size of the plot frame (the box enclosed by the axes) at 100% zoom. It is kept w
 The page is too small for this frame; it is drawn smaller until the page is enlarged.	ページがこの描画枠より小さいため、ページを広げるまでは小さく描いています。
 Set Plot Frame Size	描画枠の大きさを設定
 Plot &Frame Size (at 100% zoom)	描画枠の大きさ (100 % 表示)(&F)
-Size of the plot frame (the box enclosed by the axes), not of the whole layer with its axis labels.	描画枠 (軸で囲まれた四角) の大きさです。軸の文字を含むレイヤー全体の大きさではありません。
+Size of the plot frame (the box enclosed by the axes), not of the whole layer with its axis labels.	描画枠 (軸で囲まれた四角) の大きさです。軸の文字を含むレイヤ全体の大きさではありません。
 Plot frame width	描画枠の幅
 Plot frame height	描画枠の高さ
 Units (all lengths in this dialog)	単位 (このダイアログの長さすべて)
-Layer W:	レイヤー全体 幅:
-Layer H:	レイヤー全体 高さ:
+Layer W:	レイヤ全体 幅:
+Layer H:	レイヤ全体 高さ:
 100% (Ctrl+0)	100 % (Ctrl+0)
 %1% (auto)	%1% (自動)
 Ctrl+0: 100%   Ctrl+Wheel: zoom in steps	Ctrl+0: 100 %   Ctrl+ホイール: 決まった倍率で拡大・縮小
@@ -7847,7 +7847,7 @@ Panel label	パネルラベル	LayoutLint
 %1 overlap each other	%1どうしが重なっています	LayoutLint
 %1 overlaps %2	%1と%2が重なっています	LayoutLint
 %1 overlaps %2 outside the plot frame	%1が描画枠の外の%2に重なっています	LayoutLint
-Layer %1: %2	レイヤー %1: %2	LayoutLint
+Layer %1: %2	レイヤ %1: %2	LayoutLint
 No layout change was needed.	調整の必要はありませんでした。	LayoutLint
 Moving the plot frames cannot fix this: %1.	描画枠を動かしても直せません: %1。	LayoutLint
 The margins could not be adjusted.	余白を調整できませんでした。	LayoutLint
@@ -8019,7 +8019,7 @@ Curve legend label...	曲線の凡例ラベル...
 Ctrl+Shift+O	Ctrl+Shift+O
 Curve format copied — click a target curve to paste (Esc to cancel).	曲線の書式をコピーしました — 貼り付け先の曲線をクリックしてください (Esc で取り消し)。
 Data & Origin Files (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;CSV / ASCII Data (*.csv *.tsv *.tab *.txt *.dat *.asc);;Excel Workbooks (*.xlsx *.xlsm);;Origin Projects (*.opju *.opj);;All Files (*)	データ・Origin ファイル (*.csv *.tsv *.txt *.dat *.asc *.xlsx *.xlsm *.opju *.opj);;CSV / ASCII データ (*.csv *.tsv *.tab *.txt *.dat *.asc);;Excel ワークブック (*.xlsx *.xlsm);;Origin プロジェクト (*.opju *.opj);;すべてのファイル (*)
-Draw Line, Add Image, Error Bars & Reference Lines	直線・画像・エラーバー・基準線を追加
+Draw Line, Add Image, Error Bars & Reference Lines	直線・画像・エラーバー・参照線を追加
 Fit within a draggable ROI range box on the graph	グラフ上のドラッグ可能な範囲枠内をフィット
 Format Painter stays on (Curve): click each target curve, press Esc to finish.	書式ブラシを続けます (曲線): 写す先の曲線を順にクリックし、Esc で終えます。
 Format Painter stays on (Graph): click each target graph, press Esc to finish.	書式ブラシを続けます (グラフ全体): 写す先のグラフを順にクリックし、Esc で終えます。
@@ -8042,14 +8042,14 @@ Open Project (.tgprj / .opju / .opj) or Data File (.xlsx / .csv / .txt)	プロ�
 Open Worksheet Row %1 (X=%2, Y=%3)	ワークシートの行 %1 を開く (X=%2, Y=%3)
 Plot Title (click to add)	グラフタイトル (クリックして追加)
 Quick Range Fit	クイック範囲フィット
-Requires a graph with multiple layers	複数のレイヤーを持つグラフが必要です
+Requires a graph with multiple layers	複数のレイヤを持つグラフが必要です
 Return Curve to Left Y Axis	曲線を左 Y 軸に戻す
 Return to &Left Y Axis	左 Y 軸に戻す(&L)
 Row %1: (%2, %3)	行 %1: (%2, %3)
 Select Range	範囲選択
 Select a curve data range with the mouse (Ctrl+Alt+S)	マウスで曲線のデータ範囲を選択 (Ctrl+Alt+S)
 Select a data range on the curve before fitting (Ctrl+Alt+S)	フィット前に曲線上のデータ範囲を選択 (Ctrl+Alt+S)
-Select worksheet columns to plot, or use "Add/Remove Curve (Ctrl+Shift+D)" to add data to this graph.	列を選んで作図するか、「曲線の追加/削除 (Ctrl+Shift+D)」でこのグラフにデータを追加してください。
+Select worksheet columns to plot, or use "Add/Remove Curve (Ctrl+Shift+D)" to add data to this graph.	列を選んで作図するか、「レイヤの内容 (Ctrl+Shift+D)」でこのグラフにデータを追加してください。
 Send Selected Graphs to &PowerPoint...	選択グラフを PowerPoint へ送る(&P)...
 Set Z	Z 列に設定
 Set selected column(s) as X error bars (xErr)	選択した列を X エラーバー (xErr) に設定
@@ -8086,8 +8086,8 @@ Log10	対数 (Log10)	GraphInspectorDock
 Log10 Scale	対数 (Log10) スケール
 Mask Point	データ点をマスク
 Mask This Point	この点をマスク
-Open Legend settings in Inspector	インスペクタで凡例設定を開く
-Open Reference Line in Inspector	インスペクタで基準線を開く
+Open Legend settings in Inspector	オブジェクトマネージャで凡例設定を開く
+Open Reference Line in Inspector	オブジェクトマネージャで参照線を開く
 Open Table at Row %1	ワークシートの行 %1 を開く
 Optional label...	ラベル (任意)...
 Peak %1/%2 selected (x=%3, y=%4). Click next peak or press 'Space' to auto-detect remaining peaks!	ピーク %1/%2 を選択しました (x=%3, y=%4)。次のピークをクリックするか、Space キーで残りを自動検出します。
@@ -8126,11 +8126,11 @@ Tick line width	目盛り線の太さ
 Frame line width	枠線の太さ
 Same as frame line	枠線と同じ
 Same as frame (%1 px)	枠線と同じ (%1 px)
-Line width of the major and minor ticks, shared by all four axes of the layer. 0 draws them as thick as the frame line	主目盛りと副目盛りの線の太さです。レイヤーの 4 軸で共通です。0 にすると枠線と同じ太さで描きます。
-Line width of the frame drawn by the axis lines (backbones) of the layer	レイヤーの軸線 (バックボーン) で描く枠線の太さです。
+Line width of the major and minor ticks, shared by all four axes of the layer. 0 draws them as thick as the frame line	主目盛りと副目盛りの線の太さです。レイヤの 4 軸で共通です。0 にすると枠線と同じ太さで描きます。
+Line width of the frame drawn by the axis lines (backbones) of the layer	レイヤの軸線 (バックボーン) で描く枠線の太さです。
 Change Tick Line Width	目盛り線の太さを変更
 Change Frame Line Width	枠線の太さを変更
-Line width of the major and minor ticks of new layers. 0 draws them as thick as the axes (frame) line	新しいレイヤーの主目盛りと副目盛りの線の太さです。0 にすると軸線 (枠線) と同じ太さで描きます。
+Line width of the major and minor ticks of new layers. 0 draws them as thick as the axes (frame) line	新しいレイヤの主目盛りと副目盛りの線の太さです。0 にすると軸線 (枠線) と同じ太さで描きます。
 Line Width	枠線 (軸線) の太さ	AxesDialog
 Axes linewidth	枠線 (軸線) の太さ	ConfigDialog
 UI Style	UIスタイル
@@ -8141,8 +8141,8 @@ Switch to OriginPro-Compatible Menu and 4-Edge Toolbar UI	OriginPro互換メニ�
 Switch to ToriGraph Ribbon UI	ToriGraph リボン UI に切替
 Switch UI	UIを切替
 Standard	標準
-Format & Style	フォーマット・書式
-Format && Style	フォーマット・書式
+Format & Style	書式・スタイル
+Format && Style	書式・スタイル
 2D Graphs	2Dグラフ
 Standard Toolbar	標準ツールバー
 Format Toolbar	書式ツールバー
@@ -8152,7 +8152,7 @@ Side Rail	サイドレール
 Origin Left Side Rail	Origin左サイドレール
 Toggle Project Explorer (Alt+1)	プロジェクトエクスプローラの表示切替 (Alt+1)
 Toggle Results Log (Alt+2)	結果ログの表示切替 (Alt+2)
-Toggle Python Console	Pythonコンソールの表示切替
+Toggle Python Console	コマンドウィンドウの表示切替
 &Column	列(&C)
 Wor&ksheet	ワークシート(&K)	OriginStyleUiManager
 &Data	データ(&D)
@@ -8165,15 +8165,15 @@ Import Excel (.xlsx)...	Excel (.xlsx) をインポート...
 Copy (Including Labels)	ラベルを含めてコピー
 Find && Replace...	検索・置換...
 Sort Worksheet...	ワークシートを並べ替え...
-Column Properties && F(x)=...	列プロパティ・数式 F(x)=...
+Column Properties && F(x)=...	列値の設定...
 Column Properties...	列プロパティ...
 Column Type && Format...	列データ型と書式...
 Show/Hide Comments	コメントの表示/非表示
 Show/Hide Control Tabs	コントロールタブの表示/非表示
 Worksheet Dimensions...	ワークシートのサイズ...
 Set Column Values...	列値の設定...
-Set Column Values / Formula...	列値・数式の設定...
-Set Column Values (F(x)=)	列値の設定 (F(x)=)
+Set Column Values / Formula...	列値の設定...
+Set Column Values (F(x)=)	列値の設定
 Add New Columns	新規列を追加
 Sort Ascending	昇順で並べ替え
 Sort Descending	降順で並べ替え
@@ -8197,7 +8197,7 @@ SD	標準偏差 (SD)
 Mean = %1   Sum = %2   Count = 1	平均 = %1   合計 = %2   点数 = 1
 Mean = %1   Sum = %2   SD = %3   Count = %4	平均 = %1   合計 = %2   SD = %3   点数 = %4
 Zoom: %1%	ズーム: %1%
-%1 (Layer %2)	%1 (レイヤー %2)
+%1 (Layer %2)	%1 (レイヤ %2)
 %1 (%2 × %3)	%1 (%2 × %3)
 Ready	準備完了
 AU: ON	自動: ON
@@ -8218,7 +8218,7 @@ Line / Stroke Color	線・文字の色
 Symbol Shape	シンボル形状
 Apply ISIJ International 85mm Journal Preset	ISIJ International 85mm 論文プリセットを適用
 Apply 28pt Presentation Slide Preset	28pt 発表スライドプリセットを適用
-Rescale All	全体表示に再スケール
+Rescale All	再スケール
 Text Tool	テキストツール
 Arrow Tool	矢印ツール
 Line Tool	直線ツール
@@ -8240,7 +8240,7 @@ Multi-Panel Stack	マルチパネル積み上げ
 Pie Chart	円グラフ
 Polar Plot	極座標プロット
 Contour / Heatmap	等高線 / ヒートマップ
-Add Linked Top-Right Layer	リンクされた右上レイヤーを追加
+Add Linked Top-Right Layer	リンクされた右上レイヤを追加
 Copy Graph for PowerPoint (OLE)	PowerPoint 用にグラフをコピー (OLE)
 Hollow (White)	中抜き (白)
 No Fill	塗りつぶしなし
@@ -8271,10 +8271,10 @@ When checked, OK or Apply also updates the frame and tick line widths of current
 Settings &File	設定ファイル(&F)	OriginStyleUiManager
 &UI Style	UIスタイル(&U)
 &Graph	グラフ(&G)	OriginStyleUiManager
-F&ormat	フォーマット(&O)	OriginStyleUiManager
+F&ormat	書式(&O)	OriginStyleUiManager
 S&tatistics	統計(&T)	OriginStyleUiManager
 Gadget&s	ガジェット(&S)	OriginStyleUiManager
-Format	フォーマット	OriginStyleUiManager
+Format	書式	OriginStyleUiManager
 Previous Column	前の列
 Next Column	次の列
 Worksheet Tab Bar	ワークシートタブバー
@@ -8282,13 +8282,13 @@ Add New Sheet	新規シートを追加
 Show/Hide Header Rows	ヘッダー行の表示/非表示
 &Edit Inline	インライン編集(&E)
 Column Header Metadata Editor	列ヘッダーメタデータエディタ
-&Add/Remove Curves...	曲線の追加/削除(&A)...
-&Layer Properties...	レイヤープロパティ(&L)...
+&Add/Remove Curves...	レイヤの内容(&A)...
+&Layer Properties...	レイヤプロパティ(&L)...
 Link Axes &Scales...	軸スケールのリンク(&S)...
 Enable &Right-Y Axis on Active Layer (Double-Y)	右Y軸を有効化 (2軸Y)(&R)
-Add Linked &Overlay Layer (Twin-Axis)	リンク重ね合わせレイヤーを追加(&O)
-Add Linked &Top-X / Right-Y Layer	リンク上X・右Yレイヤーを追加(&T)
-Re&move Layer	レイヤーを削除(&M)
+Add Linked &Overlay Layer (Twin-Axis)	リンク重ね合わせレイヤを追加(&O)
+Add Linked &Top-X / Right-Y Layer	リンク上X・右Yレイヤを追加(&T)
+Re&move Layer	レイヤの削除(&M)
 Line %1 px	線幅 %1 px	GraphMiniToolbar
 Frame %1 px	枠幅 %1 px	GraphMiniToolbar
 Decrease Frame Line Width	枠線・軸線の太さを細くする	GraphMiniToolbar
@@ -8300,14 +8300,14 @@ Change Frame Line Width	枠線の太さを変更	GraphMiniToolbar
 Open full Axis / Frame settings dialog	軸・枠線の詳細設定ダイアログを開く	GraphMiniToolbar
 Set As	役割を設定	GraphInspectorDock
 Delete Column	列を削除	GraphInspectorDock
-Set Column Values (F(x)=)...	列値の設定 (F(x)=)...
-Toggle Python Console (F9)	Pythonコンソールの表示切替 (F9)
+Set Column Values (F(x)=)...	列値の設定...
+Toggle Python Console (F9)	コマンドウィンドウの表示切替 (F9)
 Previous Sheet	前のシート
 Next Sheet	次のシート
 Area	面グラフ	ConfigDialog
 Differen&tiate Gadget...	微分ガジェット (ROI)(&T)...
 &Recalculation	再計算(&R)	OriginStyleUiManager
-Toggle Python Console (Alt+3)	Pythonコンソールの表示切替 (Alt+3)
+Toggle Python Console (Alt+3)	コマンドウィンドウの表示切替 (Alt+3)
 Ribbon	リボン	OriginStyleUiManager
 ISIJ	ISIJ	OriginStyleUiManager
 ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)	ISIJ 85mm 様式適用 (85mm, 10/9/8pt, 600 DPI)
@@ -8325,7 +8325,7 @@ Canvas Background Color	プロット背景色	OriginStyleUiManager
 Column Type && Format Panel	列の型・書式パネル
 Curve Fitting...	曲線フィット...
 Error Bar Format...	エラーバーの書式...
-Double-click to edit Long Name	ダブルクリックで「長い名前」を編集
+Double-click to edit Long Name	ダブルクリックで「ロングネーム」を編集
 Double-click to edit Units	ダブルクリックで「単位」を編集
 Double-click to edit Comments	ダブルクリックで「コメント」を編集
 Double-click to edit F(x)= Formula	ダブルクリックで数式 F(x)= を編集
@@ -8343,9 +8343,9 @@ Add to "%1" (Right Y)	"%1" に追加 (右Y軸)
 Insert column reference col("...")	列参照 col("...") を挿入
 No X column is assigned in "%1". Set column "%2" as X and plot now?	"%1" に X 列が指定されていません。"%2" を X 列に設定してプロットしますか？
 Multiple comma-separated expressions are not allowed.	カンマ区切りの複数式は指定できません。
-Position of the top-left corner of the layer frame on the page (mm at 100% zoom on a page sized in mm, cm or inches; pixels of the page as shown on a pixel page).	ページ上のレイヤー枠左上の位置です (mm/cm/inch 設定時は 100% ズーム時の mm、px 設定時は表示ピクセル数)。
-Width and height of the layer frame (the plot area enclosed by the axes). Tick labels and axis titles are added outside it.	レイヤー枠 (軸で囲まれたプロット領域) の幅と高さです。目盛り数字と軸タイトルはその外側に配置されます。
-Width / height of the layer frame.	レイヤー枠の幅 / 高さ (縦横比)。
+Position of the top-left corner of the layer frame on the page (mm at 100% zoom on a page sized in mm, cm or inches; pixels of the page as shown on a pixel page).	ページ上のレイヤ枠左上の位置です (mm/cm/inch 設定時は 100% ズーム時の mm、px 設定時は表示ピクセル数)。
+Width and height of the layer frame (the plot area enclosed by the axes). Tick labels and axis titles are added outside it.	レイヤ枠 (軸で囲まれたプロット領域) の幅と高さです。目盛り数字と軸タイトルはその外側に配置されます。
+Width / height of the layer frame.	レイヤ枠の幅 / 高さ (縦横比)。
 Use ToriGraph Modern Ribbon Interface	ToriGraph モダンリボン UI を使用
 Use OriginPro-Compatible Menu and 4-Edge Toolbar Interface	OriginPro 互換メニュー・4辺ツールバー UI を使用
 User Presets	ユーザープリセット	AxesDialog
@@ -8363,9 +8363,26 @@ Saved axis frame preset "%1".	軸フレームプリセット「%1」を保存し
 Orientation	方向	AxesDialog
 Iterations	反復回数	Fit
 success	成功	Fit
- - Layer %1	 - レイヤー %1	ApplicationWindow
+ - Layer %1	\s- レイヤ %1	ApplicationWindow
 Bin	ビン	PlotDialog
 Count	度数	PlotDialog
 Cumulative Count	累積度数	PlotDialog
 Cumulative %	累積%	PlotDialog
 Bin Count	ビン数	PlotDialog
+Add/Remove Curves	レイヤの内容
+ISIJ Style	ISIJ様式	OriginStyleUiManager
+Slide Style	スライド様式	OriginStyleUiManager
+Subwindow Workspace (MDI)	サブウィンドウ表示 (MDI)	OriginStyleUiManager
+Preset applied to new graphs	新しいグラフに適用するプリセット
+Unknown function '%1'.	関数 '%1' は使えません。	MuParserScript
+Unknown column or variable '%1'.	列または変数 '%1' が見つかりません。	MuParserScript
+Missing parenthesis in formula.	数式の括弧が閉じていません。	MuParserScript
+Unexpected parenthesis "%1".	予期しない括弧 "%1" があります。	MuParserScript
+Unexpected end of expression.	数式が途中で終わっています。	MuParserScript
+Too many arguments for function "%1".	関数 "%1" の引数が多すぎます。	MuParserScript
+Too few arguments for function "%1".	関数 "%1" の引数が不足しています。	MuParserScript
+Unexpected operator "%1".	予期しない演算子 "%1" があります。	MuParserScript
+Unknown token or syntax error "%1".	不明な記述または構文エラー "%1" です。	MuParserScript
+Unterminated string literal.	文字列の引用符が閉じていません。	MuParserScript
+Formula is empty.	数式が空です。	MuParserScript
+Unexpected comma in formula.	数式に不要なカンマがあります。	MuParserScript

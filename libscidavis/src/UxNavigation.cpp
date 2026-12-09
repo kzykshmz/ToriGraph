@@ -175,12 +175,12 @@ void registerUxTranslations()
         reg("Draw Arrow", "矢印を描く");
         reg("Draw Line", "線を描く");
         reg("Add Text (click on the graph)", "テキストの追加(グラフ上をクリック)");
-        reg("Data Reader", "データ読取");
+        reg("Data Reader", "データリーダ");
         reg("Move Data Points", "データ点の移動");
         reg("Remove Data Points", "データ点の削除");
         reg("Mask Data Points", "データ点のマスク");
         reg("Unmask Data Points", "データ点のマスク解除");
-        reg("Screen Reader", "画面座標の読取");
+        reg("Screen Reader", "スクリーンリーダ");
         reg("Line Profile", "ラインプロファイル");
         reg("Multi-Peak Fit (click the peaks)", "複数ピークのフィット(ピークをクリック)");
         reg("Select Data Range", "データ範囲の選択");
@@ -197,13 +197,13 @@ void registerUxTranslations()
         reg("Edit Title", "タイトルを編集");
         reg("Title Properties...", "タイトルのプロパティ...");
         reg("Delete Title", "タイトルを削除");
-        reg("Edit Reference Line...", "基準線を編集...");
-        reg("Delete Reference Line", "基準線を削除");
+        reg("Edit Reference Line...", "参照線を編集...");
+        reg("Delete Reference Line", "参照線を削除");
         reg("Edit Axis Title", "軸タイトルを編集");
         reg("Edit Axis...", "軸を編集...");
         reg("Edit Text", "テキストを編集");
-        reg("Rescale This Axis", "この軸を自動スケール");
-        reg("Add Reference Line...", "基準線を追加...");
+        reg("Rescale This Axis", "この軸を再スケール");
+        reg("Add Reference Line...", "参照線を追加...");
         reg("Lab Slide (18pt)", "研究室スライド (18pt)");
         reg("ISIJ 85mm", "ISIJ 85mm");
         reg("Journal 2-Column (175mm)", "論文 2 段幅 (175mm)");
@@ -211,13 +211,13 @@ void registerUxTranslations()
         reg("Add &Text", "テキストの追加(&T)");
         reg("Anal&yze", "解析(&Y)");
         reg("St&yle", "体裁(&Y)");
-        reg("Layer P&roperties...", "レイヤーのプロパティ(&R)...");
+        reg("Layer P&roperties...", "レイヤプロパティ(&R)...");
         reg("E&xport Graph...", "画像をエクスポート(&X)...");
         reg("Export Graph...", "画像をエクスポート...");
         reg("E&xport Image...", "画像をエクスポート(&X)...");
         reg("Export Image...", "画像をエクスポート...");
         reg("Export Image / PDF...", "画像 / PDF エクスポート...");
-        reg("Export Active Layer...", "アクティブレイヤーをエクスポート...");
+        reg("Export Active Layer...", "アクティブレイヤをエクスポート...");
         reg("&Print...", "印刷(&P)...");
         reg("Print...", "印刷...");
         // C6 menus
@@ -244,7 +244,7 @@ void registerUxTranslations()
         reg("Redo", "やり直し");
         reg("Pointer", "ポインタ");
         reg("Zoom", "ズーム");
-        reg("Reader", "データ読取");
+        reg("Reader", "データリーダ");
         reg("Text", "テキスト");
         reg("Legend", "凡例");
         reg("Error Bars", "エラーバー");
@@ -252,7 +252,7 @@ void registerUxTranslations()
         reg("2x2 Panels", "4 分割");
         reg("Undo the last change in the active window (Ctrl+Z)", "選択中のウィンドウで直前の変更を元に戻す (Ctrl+Z)");
         reg("Redo the last undone change (Ctrl+Y)", "元に戻した変更をやり直す (Ctrl+Y)");
-        reg("Pointer: leave zoom, reader and gadget modes (Esc)", "ポインタ: ズーム・データ読取・ガジェットのモードを解除 (Esc)");
+        reg("Pointer: leave zoom, reader and gadget modes (Esc)", "ポインタ: ズーム・データリーダ・ガジェットのモードを解除 (Esc)");
         reg("Zoom into a dragged rectangle (Ctrl++)", "ドラッグした四角の範囲を拡大 (Ctrl++)");
         reg("Read data values by clicking points (Ctrl+D)", "点をクリックしてデータの値を読む (Ctrl+D)");
         reg("Add text: click on the graph where it should go (Ctrl+Shift+T)", "テキストの追加: 入れたい位置でグラフをクリック (Ctrl+Shift+T)");

@@ -13,9 +13,12 @@
     - エスケープ: \\n 改行, \\t タブ, \\r 復帰, \\\\ バックスラッシュ, \\s 空白 (欄の先頭・末尾の空白に使う)
     - '#' で始まる行と空行は読み飛ばす。
 
-用語集 (ToriGraph 改善レビュー H3 / 研究室配布版の統一訳):
-    レイヤー、目盛り、シンボル、エラーバー、ワークシート、行列、フィット、軸タイトル、
-    エクスポート、平滑化、不透明度、インスペクタ、物理量 / 単位 (ISIJ)、長い名前、列の役割
+用語集 (OriginPro 2021 互換用語の統一訳):
+    レイヤ、目盛り、シンボル、エラーバー、ワークシート、行列、フィット、軸タイトル、
+    エクスポート、平滑化、不透明度、オブジェクトマネージャ、物理量 / 単位 (ISIJ)、
+    ロングネーム、列の役割、参照線、作図の詳細、データリーダ、スクリーンリーダ、
+    テーマオーガナイザ、再スケール、レイヤの内容、レイヤ管理、非線形曲線フィット、
+    列値の設定、コマンドウィンドウ、書式、オプション
     括弧とコロンは半角、ボタンの「OK」は「OK」だけ、訳に「&&」を残さない。
 
 C++ 側 (I18nJapanese.cpp の normalizeJapaneseGlossary) は、コードから登録される訳に
@@ -160,7 +163,7 @@ RULES: List[Rule] = [
          "括弧は半角 ( ) にする", runtime_safe=True),
     Rule("colon-full", "：", ":", "コロンは半角にする", runtime_safe=True),
     Rule("ok-kettei", r"OK \(決定\)", "OK", "「OK (決定)」は「OK」", runtime_safe=True),
-    Rule("layer", "レイヤ(?!ー)", "レイヤー", "レイヤ → レイヤー", runtime_safe=True),
+    Rule("layer", "レイヤー", "レイヤ", "レイヤー → レイヤ", runtime_safe=True),
     Rule("tick", "目盛(?!り)", "目盛り", "目盛 → 目盛り", runtime_safe=True),
     Rule("errorbar", "誤差棒|誤差バー", "エラーバー", "誤差棒 → エラーバー", runtime_safe=True),
     Rule("fit", "フィッティング", "フィット", "フィッティング → フィット", runtime_safe=True),
@@ -184,8 +187,20 @@ RULES: List[Rule] = [
          "Presentation Slide → 発表スライド", runtime_safe=True),
     Rule("isij-unit", r"物理量 / 単位 \(ISIJ形式\)", "物理量 / 単位 (ISIJ)",
          "物理量 / 単位 (ISIJ) の表記", runtime_safe=False),
-    Rule("long-name", "ロングネーム", "長い名前",
-         "ロングネーム → 長い名前", runtime_safe=True),
+    Rule("long-name", "長い名前", "ロングネーム",
+         "長い名前 → ロングネーム", runtime_safe=True),
+    Rule("reader", "(データ|スクリーン)リーダー", r"\1リーダ",
+         "データリーダー/スクリーンリーダー → データリーダ/スクリーンリーダ",
+         runtime_safe=True),
+    Rule("manager", "マネージャー", "マネージャ",
+         "マネージャー → マネージャ", runtime_safe=True),
+    Rule("organizer", "オーガナイザー", "オーガナイザ",
+         "オーガナイザー → オーガナイザ", runtime_safe=True),
+    Rule("ref-line", "基準線", "参照線",
+         "Reference Line: 基準線 → 参照線",
+         en_except=r"baseline|yield", runtime_safe=True),
+    Rule("plot-details", "プロットの詳細|プロット詳細", "作図の詳細",
+         "Plot Details → 作図の詳細", runtime_safe=True),
     Rule("column-role", "プロット属性", "列の役割",
          "プロット属性 → 列の役割", runtime_safe=True),
     Rule("band-structure", r"バンド構造\s*\(Band Structure\)", "バンド構造",

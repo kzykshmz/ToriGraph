@@ -57,6 +57,8 @@ public:
     QString bookOf(const MyWidget *w) const;
     //! Tab label of \a t within its workbook, or an empty string if stand-alone.
     QString sheetDisplayLabel(const Table *t) const;
+    //! Unified sheet display label across bottom sheet tab, Object Manager, and status bar.
+    static QString effectiveSheetDisplayLabel(const ApplicationWindow *app, const Table *t);
     QList<Table *> sheets(const QString &book) const;
     Table *currentSheet(const QString &book) const;
     QString uniqueBookName(const QString &base) const;

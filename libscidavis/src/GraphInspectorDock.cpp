@@ -301,10 +301,10 @@ static void registerInspectorExtraTranslations()
         reg("Open the Add Error Bars dialog to select an error column or percentage",
             "エラーバーの追加ダイアログを開き、誤差列や割合を指定します");
         reg("Scope:", "対象:");
-        reg("Active Layer", "現在のレイヤー");
+        reg("Active Layer", "現在のレイヤ");
         reg("All Panels", "全パネル一括");
         reg("Apply Axis/Frame/Grid edits only to the active layer",
-            "軸・枠・グリッドの変更を現在のレイヤーのみに適用します");
+            "軸・枠・グリッドの変更を現在のレイヤのみに適用します");
         reg("Apply Axis/Frame/Grid edits to all primary panels at once",
             "軸・枠・グリッドの変更を全パネルへ一括適用します");
         reg("Reverse Axis", "軸を反転");
@@ -418,7 +418,7 @@ static void registerInspectorExtraTranslations()
         reg("Colorbar Title", "カラーバータイトル");
         reg("Enter colorbar title...", "カラーバータイトルを入力...");
         reg("Edit Colorbar Title", "カラーバータイトルの編集");
-        reg("Ticks, breaks and reference lines", "目盛・軸の省略・基準線");
+        reg("Ticks, breaks and reference lines", "目盛り・軸の省略・参照線");
         reg("Legend placement", "凡例の配置");
         reg("Objects", "対象一覧");
         reg("ISIJ Style", "ISIJ様式");
@@ -477,7 +477,7 @@ static void registerInspectorExtraTranslations()
         // Right-Y cleanup (B1-5)
         reg("Enable Right-Y Axis", "右Y軸を有効化");
         reg("A linked Right-Y overlay layer already owns the right Y axis. Add or edit curves on that layer instead.",
-            "リンク済みの右Y軸オーバーレイレイヤーが右Y軸を使用しています。そのレイヤー上で曲線を編集してください。");
+            "リンク済みの右Y軸オーバーレイレイヤが右Y軸を使用しています。そのレイヤ上で曲線を編集してください。");
         // Spectrogram Log / Cell blocks (B2-7)
         reg("Log Color Scale", "対数カラースケール");
         reg("Cell Blocks (No Smoothing)", "セルブロック表示 (平滑化なし)");
@@ -548,7 +548,7 @@ static void registerInspectorExtraTranslations()
         reg("Edit X/Y Data Columns...", "X/Y データ列を編集...");
         reg("Edit Data Row Range...", "データ行範囲を編集...");
         reg("Edit Axis Properties...", "軸の詳細設定...");
-        reg("Add/Remove Curves...", "曲線の追加・削除...");
+        reg("Add/Remove Curves...", "レイヤの内容...");
         reg("Show/Hide Object", "オブジェクト表示の切替");
         reg("Paste Curve Style", "曲線の色とシンボルを貼り付け");
         reg("Enter values and press Enter to apply (amber highlight = unsaved edit)",
@@ -568,7 +568,7 @@ static void registerInspectorExtraTranslations()
             "凡例を枠内の%1へ移動します");
         reg("Move the legend to the top centre inside the plot frame", "凡例を枠内の上中央へ移動します");
         reg("Move the legend outside the plot frame, to the right of the layer",
-            "凡例を枠の外 (レイヤーの右側) へ移動します");
+            "凡例を枠の外 (レイヤの右側) へ移動します");
         reg("Move the legend to the corner or edge position that overlaps the data least",
             "データとの重なりが最も少ない位置 (四隅か上下の中央) へ凡例を移動します");
         reg("Rebuild the legend text from the current curves (custom text is replaced)",

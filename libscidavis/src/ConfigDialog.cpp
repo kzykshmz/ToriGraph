@@ -29,6 +29,7 @@
 #include "ConfigDialog.h"
 #include "ApplicationWindow.h"
 #include "AutoUpdater.h"
+#include "GraphInspectorDock.h"
 #include "IconLoader.h"
 #include "MultiLayer.h"
 #include "Graph.h"
@@ -362,7 +363,14 @@ void ConfigDialog::initPlotsPage()
     boxMargin->setValue(app->defaultPlotMargin);
     optionsLayout->addWidget(boxMargin, 7, 1);
 
-    optionsLayout->setRowStretch(8, 1);
+    lblNewGraphStylePreset = new QLabel();
+    optionsLayout->addWidget(lblNewGraphStylePreset, 8, 0);
+    boxNewGraphStylePreset = new QComboBox();
+    boxNewGraphStylePreset->setObjectName(QStringLiteral("ConfigNewGraphStylePreset"));
+    lblNewGraphStylePreset->setBuddy(boxNewGraphStylePreset);
+    optionsLayout->addWidget(boxNewGraphStylePreset, 8, 1);
+
+    optionsLayout->setRowStretch(9, 1);
 
     boxResize = new QCheckBox();
     boxResize->setChecked(!app->autoResizeLayers);
@@ -848,7 +856,14 @@ void ConfigDialog::initCurvesPage()
     boxSymbolSize->setValue(app->defaultSymbolSize / 2);
     curvesBoxLayout->addWidget(boxSymbolSize, 2, 1);
 
-    curvesBoxLayout->setRowStretch(3, 1);
+    lblDefaultCurvePalette = new QLabel();
+    curvesBoxLayout->addWidget(lblDefaultCurvePalette, 3, 0);
+    boxDefaultCurvePalette = new QComboBox();
+    boxDefaultCurvePalette->setObjectName(QStringLiteral("ConfigDefaultCurvePalette"));
+    lblDefaultCurvePalette->setBuddy(boxDefaultCurvePalette);
+    curvesBoxLayout->addWidget(boxDefaultCurvePalette, 3, 1);
+
+    curvesBoxLayout->setRowStretch(4, 1);
 
     QHBoxLayout *curvesPageLayout = new QHBoxLayout(curves);
     curvesPageLayout->addWidget(curvesGroupBox);
@@ -979,6 +994,28 @@ void ConfigDialog::languageChange()
     }
 
     lblMargin->setText(tr("Margin"));
+    if (lblNewGraphStylePreset && boxNewGraphStylePreset) {
+        lblNewGraphStylePreset->setText(tr("Preset applied to new graphs"));
+        boxNewGraphStylePreset->setAccessibleName(tr("Preset applied to new graphs"));
+        const QString curPreset = (boxNewGraphStylePreset->count() > 0)
+                ? boxNewGraphStylePreset->currentData().toString()
+                : MultiLayer::newGraphStylePresetId();
+        const QSignalBlocker blockPreset(boxNewGraphStylePreset);
+        boxNewGraphStylePreset->clear();
+        boxNewGraphStylePreset->addItem(QObject::tr("None (keep plain pixel page)"), QString());
+        const QVector<MultiLayer::GraphStylePresetSpec> presets = MultiLayer::listStylePresets();
+        for (const auto &p : presets) {
+            const QString disp =
+                    p.builtIn ? QObject::tr(p.name.toUtf8().constData()) : p.name;
+            boxNewGraphStylePreset->addItem(disp, p.id);
+        }
+        int pIdx = boxNewGraphStylePreset->findData(curPreset);
+        if (pIdx < 0 && !curPreset.isEmpty()) {
+            boxNewGraphStylePreset->addItem(curPreset, curPreset);
+            pIdx = boxNewGraphStylePreset->count() - 1;
+        }
+        boxNewGraphStylePreset->setCurrentIndex(pIdx >= 0 ? pIdx : 0);
+    }
     labelFrameWidth->setText(tr("Frame width"));
     boxBackbones->setText(tr("Axes &backbones"));
     boxFrame->setText(tr("Canvas Fra&me"));
@@ -1133,6 +1170,31 @@ void ConfigDialog::languageChange()
     lblCurveStyle->setText(tr("Default curve style"));
     lblLineWidth->setText(tr("Line width"));
     lblSymbSize->setText(tr("Symbol size"));
+    if (lblDefaultCurvePalette && boxDefaultCurvePalette) {
+        Graph::registerPaletteTranslations();
+        lblDefaultCurvePalette->setText(tr("Colors for new curves:"));
+        boxDefaultCurvePalette->setAccessibleName(tr("Colors for new curves:"));
+        const QString curPal = (boxDefaultCurvePalette->count() > 0)
+                ? boxDefaultCurvePalette->currentData().toString()
+                : Graph::defaultCurvePaletteName();
+        const QSignalBlocker blockPal(boxDefaultCurvePalette);
+        boxDefaultCurvePalette->clear();
+        boxDefaultCurvePalette->addItem(
+                QObject::tr("ToriGraph Standard (black, vermilion, blue, ...)"),
+                Graph::toriGraphStandardPaletteName());
+        boxDefaultCurvePalette->addItem(QObject::tr("Origin Classic (black, red, blue, ...)"),
+                                        Graph::originClassicPaletteName());
+        boxDefaultCurvePalette->addItem(QObject::tr("Okabe-Ito (Colorblind Safe)"),
+                                        Graph::okabeItoPaletteName());
+        boxDefaultCurvePalette->addItem(QObject::tr("Matplotlib (tab10)"),
+                                        Graph::tab10PaletteName());
+        int palIdx = boxDefaultCurvePalette->findData(curPal);
+        if (palIdx < 0 && !curPal.isEmpty()) {
+            boxDefaultCurvePalette->addItem(QObject::tr(curPal.toUtf8().constData()), curPal);
+            palIdx = boxDefaultCurvePalette->count() - 1;
+        }
+        boxDefaultCurvePalette->setCurrentIndex(palIdx >= 0 ? palIdx : 0);
+    }
 
     boxCurveStyle->clear();
     boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-line")), tr("Line"));
@@ -1273,6 +1335,8 @@ bool ConfigDialog::applySettings()
     app->drawBackbones = boxBackbones->isChecked();
     app->axesLineWidth = boxLineWidth->value();
     app->defaultPlotMargin = boxMargin->value();
+    if (boxNewGraphStylePreset)
+        MultiLayer::setNewGraphStylePresetId(boxNewGraphStylePreset->currentData().toString());
     app->dataInFront2DPlots = boxDataInFront->isChecked();
     app->setGraphDefaultSettings(boxAutoscaling->isChecked(), boxScaleFonts->isChecked(),
                                  boxResize->isChecked(), boxAntialiasing->isChecked());
@@ -1280,6 +1344,11 @@ bool ConfigDialog::applySettings()
     app->defaultCurveStyle = curveStyle();
     app->defaultCurveLineWidth = boxCurveLineWidth->value();
     app->defaultSymbolSize = 2 * boxSymbolSize->value() + 1;
+    if (boxDefaultCurvePalette) {
+        Graph::setDefaultCurvePaletteName(boxDefaultCurvePalette->currentData().toString());
+        if (GraphInspectorDock *dock = app->graphInspectorDock())
+            dock->syncSeriesSchemeToDefaultPalette();
+    }
     // 2D plots page: ticks tab
     app->majTicksLength = boxMajTicksLength->value();
     app->minTicksLength = boxMinTicksLength->value();

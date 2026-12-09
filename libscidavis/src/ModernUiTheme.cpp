@@ -1044,11 +1044,12 @@ static QString matchByTextAndToolTipUncached(const QString &text, const QString 
         return QStringLiteral("zoom-in");
     if (has("zoom out") || has("ズームアウト") || has("縮小"))
         return QStringLiteral("zoom-out");
-    if (has("rescale to show all") || tipIs("best fit") || has("全体を表示") || has("自動スケール"))
+    if (has("rescale to show all") || tipIs("best fit") || has("全体を表示") || has("自動スケール")
+        || has("再スケール"))
         return QStringLiteral("zoom-auto");
-    if (has("data reader") || has("データリーダー"))
+    if (has("data reader") || has("データリーダー") || has("データリーダ"))
         return QStringLiteral("data-reader");
-    if (has("screen reader") || has("スクリーンリーダー"))
+    if (has("screen reader") || has("スクリーンリーダー") || has("スクリーンリーダ"))
         return QStringLiteral("screen-reader");
     if (has("select data range") || has("データ範囲選択"))
         return QStringLiteral("range-selector");
@@ -1099,7 +1100,7 @@ static QString matchByTextAndToolTipUncached(const QString &text, const QString 
         return QStringLiteral("fit-linear");
     if (has("fit wizard") || has("boltzmann") || has("exponential growth") || has("first order")
         || has("second order") || has("third order") || has("フィットウィザード")
-        || has("指数減衰") || has("シグモイド"))
+        || has("非線形曲線フィット") || has("指数減衰") || has("シグモイド"))
         return QStringLiteral("fit-nonlinear");
 
     // Signal Processing & Matrix 2D
@@ -1240,7 +1241,8 @@ static QString matchByTextAndToolTipUncached(const QString &text, const QString 
     if (has("vertical steps") || has("horizontal steps") || has("階段プロット") || has("ステップ"))
         return QStringLiteral("plot-steps");
     if (has("line + symbol") || has("lines and/or symbols") || has("add/remove curve")
-        || has("add curves") || has("線 + シンボル") || has("曲線の追加"))
+        || has("add curves") || has("線 + シンボル") || has("曲線の追加")
+        || has("レイヤの内容"))
         return QStringLiteral("plot-line-symbol");
     if (textIs("scatter") || has("plot as symbols") || textIs("散布図"))
         return QStringLiteral("plot-scatter");
@@ -1407,10 +1409,10 @@ static QString matchByTextAndToolTipUncached(const QString &text, const QString 
     if (has("lock toolbars") || has("ツールバーを固定") || has("ツールバーのロック"))
         return QStringLiteral("lock");
     if (textIs("preferences") || has("manage dialog themes") || textIs("properties")
-        || has("設定") || has("環境設定"))
+        || has("設定") || has("環境設定") || has("オプション") || has("テーマオーガナイザ"))
         return QStringLiteral("settings");
     if (textIs("console") || has("scripting console") || has("scripting language")
-        || has("python") || has("コンソール"))
+        || has("python") || has("コンソール") || has("コマンドウィンドウ"))
         return QStringLiteral("python-console");
     if (textIs("execute") || has("execute all") || has("evaluate expression")
         || has("restart scripting") || has("実行") || has("式を評価"))

@@ -82,7 +82,7 @@ void registerSettingsTransferTranslations()
             "style presets chosen as default...) and return to the defaults?\n\n"
             "Projects and data files are not touched. This cannot be undone; use "
             "Export Settings first if you may want them back.",
-            "ToriGraph の設定(最近使ったファイル、環境設定、ウィンドウの配置、既定のスタイルプリセットなど)を"
+            "ToriGraph の設定(最近使ったファイル、オプション、ウィンドウの配置、既定のスタイルプリセットなど)を"
             "すべて消して既定に戻しますか?\n\nプロジェクトやデータのファイルは消えません。元に戻せないので、"
             "必要なら先に「設定を書き出す」で控えを取ってください。");
         reg("The settings were erased. Restart ToriGraph to start with the defaults.",

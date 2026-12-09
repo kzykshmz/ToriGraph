@@ -35,6 +35,7 @@
 #include "core/datatypes/Double2StringFilter.h"
 #include "core/datatypes/String2DoubleFilter.h"
 
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -2072,7 +2073,8 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                                          bool trimSpaces, bool simplifySpaces,
                                          bool convertToNumeric, const QLocale &numericLocale,
                                          bool autoFixTabOnCsv, bool detectPreamble = false,
-                                         bool preambleProbeOnly = false)
+                                         bool preambleProbeOnly = false,
+                                         int keepOriginShortNames = -1)
 {
     g_lastImportReport = AsciiTableImportFilter::ImportReport();
     g_lastDecodedEncoding.clear();
@@ -4391,6 +4393,10 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
     QList<Column *> cols;
     cols.reserve(maxCols);
 
+    const bool keepOriginShortNamesEffective = (keepOriginShortNames >= 0)
+            ? (keepOriginShortNames != 0)
+            : AsciiTableImportFilter::defaultKeepOriginShortNames();
+
     for (int c = 0; c < maxCols; ++c) {
         QString shortName;
         QString longName;
@@ -4399,27 +4405,37 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         if (effectiveFirstRowNames && !headerRow.isEmpty()) {
             const QString rawHdr = (c < headerRow.size()) ? headerRow[c].value : QString();
             AsciiTableImportFilter::splitHeaderNameAndUnits(rawHdr, shortName, longName, units);
-            if (longName.isEmpty() && !shortName.isEmpty()
-                && (!unitsRow.isEmpty() || !commentsRow.isEmpty())) {
+            if (keepOriginShortNamesEffective) {
+                if (longName.isEmpty())
+                    longName = !shortName.isEmpty() ? shortName : rawHdr.trimmed();
+                shortName = future::Table::originColumnLetter(c);
+            } else if (longName.isEmpty() && !shortName.isEmpty()
+                       && (!unitsRow.isEmpty() || !commentsRow.isEmpty())) {
                 longName = shortName;
             }
         } else if (!effectiveFirstRowNames) {
             if (isXrdAsciiExt) {
                 if (c == 0) {
-                    shortName = QStringLiteral("TwoTheta");
+                    shortName = keepOriginShortNamesEffective ? future::Table::originColumnLetter(c)
+                                                              : QStringLiteral("TwoTheta");
                     longName = QStringLiteral("2\u03B8");
                     units = QStringLiteral("deg");
                 } else if (c == 1) {
-                    shortName = QStringLiteral("Intensity");
+                    shortName = keepOriginShortNamesEffective ? future::Table::originColumnLetter(c)
+                                                              : QStringLiteral("Intensity");
                     longName = QStringLiteral("Intensity");
                     units = QStringLiteral("counts");
                 } else if (c == 2) {
-                    shortName = QStringLiteral("Error");
+                    shortName = keepOriginShortNamesEffective ? future::Table::originColumnLetter(c)
+                                                              : QStringLiteral("Error");
                     longName = QStringLiteral("\u03C3_I");
                     units = QStringLiteral("counts");
                 } else {
-                    shortName = QStringLiteral("Y%1").arg(c);
+                    shortName = keepOriginShortNamesEffective ? future::Table::originColumnLetter(c)
+                                                              : QStringLiteral("Y%1").arg(c);
                 }
+            } else if (keepOriginShortNamesEffective) {
+                shortName = future::Table::originColumnLetter(c);
             } else if (maxCols >= 2) {
                 if (c == 0)
                     shortName = QStringLiteral("X");
@@ -5167,5 +5183,13 @@ AbstractAspect *AsciiTableImportFilter::importAspect(QIODevice &input)
                                      d_first_row_names_columns, trimEffective,
                                      d_simplify_whitespace, d_convert_to_numeric, d_numeric_locale,
                                      true /*autoFixTabOnCsv*/,
-                                     d_ignored_lines == 0 /*detectPreamble*/);
+                                     d_ignored_lines == 0 /*detectPreamble*/,
+                                     false /*preambleProbeOnly*/,
+                                     d_keep_origin_short_names ? 1 : 0);
+}
+
+bool AsciiTableImportFilter::defaultKeepOriginShortNames()
+{
+    return QCoreApplication::instance()
+            && QCoreApplication::instance()->property("_tg_origin_pro_ui_style").toBool();
 }

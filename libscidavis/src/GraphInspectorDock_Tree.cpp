@@ -596,9 +596,7 @@ void GraphInspectorDock::refreshObjectTree()
             if (!sheet)
                 continue;
             const bool isActiveSheet = (sheet == d_target_table.data());
-            QString sheetLbl = !bookName.isEmpty() ? wm->sheetDisplayLabel(sheet) : QString();
-            if (sheetLbl.isEmpty())
-                sheetLbl = !bookName.isEmpty() ? sheet->name() : tr("Sheet1");
+            const QString sheetLbl = WorkbookManager::effectiveSheetDisplayLabel(d_app, sheet);
 
             QTreeWidgetItem *sheetItem = new QTreeWidgetItem(bookItem);
             sheetItem->setText(0, sheetLbl);

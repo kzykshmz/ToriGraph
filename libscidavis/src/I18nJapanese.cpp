@@ -146,7 +146,7 @@ static const QVector<GlossaryRule> &glossaryRules()
         add("\xEF\xBC\x89", ")"); // full-width )
         add("\xEF\xBC\x9A", ":"); // full-width :
         add("OK \\(決定\\)", "OK");
-        add("レイヤ(?!ー)", "レイヤー");
+        add("レイヤー", "レイヤ");
         add("目盛(?!り)", "目盛り");
         add("誤差棒|誤差バー", "エラーバー");
         add("フィッティング", "フィット");
@@ -166,7 +166,13 @@ static const QVector<GlossaryRule> &glossaryRules()
         add("(?<!不)透明度", "不透明度", "Opacity");
         add("プレゼン発表スライド|プレゼンスライド", "発表スライド");
         add("物理量 / 単位 \\(ISIJ形式\\)", "物理量 / 単位 (ISIJ)");
-        add("ロングネーム", "長い名前");
+        add("長い名前", "ロングネーム");
+        add("データリーダー", "データリーダ");
+        add("スクリーンリーダー", "スクリーンリーダ");
+        add("マネージャー", "マネージャ");
+        add("オーガナイザー", "オーガナイザ");
+        add("基準線", "参照線", nullptr, "baseline|yield");
+        add("プロットの詳細|プロット詳細", "作図の詳細");
         add("プロット属性", "列の役割");
         add("バンド構造 \\(Band Structure\\)", "バンド構造");
         add("縦横比を固定 \\(Lock Aspect Ratio\\)", "縦横比を固定");

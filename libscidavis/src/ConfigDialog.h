@@ -177,6 +177,10 @@ private:
     QGroupBox *groupBox3DFonts, *groupBox3DCol;
     QLabel *lblMargin, *lblMajTicks, *lblMajTicksLength, *lblLineWidth, *lblMinTicks,
             *lblMinTicksLength, *lblPoints, *lblPeaksColor;
+    QLabel *lblNewGraphStylePreset = nullptr;
+    QComboBox *boxNewGraphStylePreset = nullptr;
+    QLabel *lblDefaultCurvePalette = nullptr;
+    QComboBox *boxDefaultCurvePalette = nullptr;
     QLabel *lblUndoLimit;
     QGroupBox *groupBoxFittingCurve, *groupBoxFitParameters;
     QRadioButton *samePointsBtn, *generatePointsBtn;

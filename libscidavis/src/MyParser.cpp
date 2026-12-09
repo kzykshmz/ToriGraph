@@ -49,6 +49,7 @@ MyParser::MyParser() : Parser()
     DefineFun(_T("gamma"), gamma);
     DefineFun(_T("gammaln"), gammaln);
     DefineFun(_T("hazard"), hazard);
+    DefineFun(_T("log"), [](double x) -> double { return std::log10(x); });
 }
 
 QStringList MyParser::functionsList()

@@ -32,7 +32,9 @@
 
 #include "Script.h"
 #include "QStringStdString.h"
+#include <QtCore/QHash>
 #include <QtCore/QMap>
+#include <QtCore/QVector>
 #include <muParser.h>
 
 class QByteArray;
@@ -76,6 +78,45 @@ private:
     static double tableCellFunction(const mu::string_type::value_type *columnPath, double rowIndex);
     static double tableCell_Function(double columnIndex, double rowIndex);
     static double matrixCellFunction(double rowIndex, double columnIndex);
+    static double tableColAggPathFunction(const mu::string_type::value_type *columnPath, int kind);
+    static double tableColAggIdxFunction(double columnIndex, int kind);
+    static double tableColAggCrossFunction(const mu::string_type::value_type *tableName,
+                                           double columnIndex, int kind);
+    static double tableColMaxPath(const mu::string_type::value_type *p) { return tableColAggPathFunction(p, 0); }
+    static double tableColMinPath(const mu::string_type::value_type *p) { return tableColAggPathFunction(p, 1); }
+    static double tableColMeanPath(const mu::string_type::value_type *p) { return tableColAggPathFunction(p, 2); }
+    static double tableColTotalPath(const mu::string_type::value_type *p) { return tableColAggPathFunction(p, 3); }
+    static double tableColStddevPath(const mu::string_type::value_type *p) { return tableColAggPathFunction(p, 4); }
+    static double tableColCumsumPath(const mu::string_type::value_type *p) { return tableColAggPathFunction(p, 5); }
+    static double tableColDiffPath(const mu::string_type::value_type *p) { return tableColAggPathFunction(p, 6); }
+    static double tableColMaxIdx(double idx) { return tableColAggIdxFunction(idx, 0); }
+    static double tableColMinIdx(double idx) { return tableColAggIdxFunction(idx, 1); }
+    static double tableColMeanIdx(double idx) { return tableColAggIdxFunction(idx, 2); }
+    static double tableColTotalIdx(double idx) { return tableColAggIdxFunction(idx, 3); }
+    static double tableColStddevIdx(double idx) { return tableColAggIdxFunction(idx, 4); }
+    static double tableColCumsumIdx(double idx) { return tableColAggIdxFunction(idx, 5); }
+    static double tableColDiffIdx(double idx) { return tableColAggIdxFunction(idx, 6); }
+    static double tableColMaxCross(const mu::string_type::value_type *t, double idx) { return tableColAggCrossFunction(t, idx, 0); }
+    static double tableColMinCross(const mu::string_type::value_type *t, double idx) { return tableColAggCrossFunction(t, idx, 1); }
+    static double tableColMeanCross(const mu::string_type::value_type *t, double idx) { return tableColAggCrossFunction(t, idx, 2); }
+    static double tableColTotalCross(const mu::string_type::value_type *t, double idx) { return tableColAggCrossFunction(t, idx, 3); }
+    static double tableColStddevCross(const mu::string_type::value_type *t, double idx) { return tableColAggCrossFunction(t, idx, 4); }
+    static double tableColCumsumCross(const mu::string_type::value_type *t, double idx) { return tableColAggCrossFunction(t, idx, 5); }
+    static double tableColDiffCross(const mu::string_type::value_type *t, double idx) { return tableColAggCrossFunction(t, idx, 6); }
+
+    struct CachedColumnStats
+    {
+        double maxVal = 0.0;
+        double minVal = 0.0;
+        double meanVal = 0.0;
+        double totalVal = 0.0;
+        double stddevVal = 0.0;
+        int validCount = 0;
+        QVector<double> prefixSum;
+        QVector<int> prefixValidCount;
+    };
+    const CachedColumnStats &cachedColumnStats(const Column *col);
+    double evalColumnStat(const Column *col, int kind);
 
 protected:
     Column *resolveColumnPath(const QString &path);
@@ -84,6 +125,7 @@ protected:
 private:
     mu::Parser m_parser;
     QMap<QString, double> m_variables;
+    QHash<const Column *, CachedColumnStats> m_columnStatsCache;
 
     static MuParserScript *s_currentInstance;
 };

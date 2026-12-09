@@ -306,7 +306,7 @@ void registerRibbonCollapseTranslations()
         reg("Axes & Text", "軸・文字");
         reg("Legend & Text", "凡例・文字");
         reg("Edit graph line colors, widths and symbols", "線の色・太さ・種類と記号を変更します");
-        reg("Edit axis ranges, tick labels and title fonts", "軸の範囲、目盛ラベル、軸タイトルの文字を変更します");
+        reg("Edit axis ranges, tick labels and title fonts", "軸の範囲、目盛りラベル、軸タイトルの文字を変更します");
         reg("Edit legend, annotation and plot title fonts", "凡例・注釈・グラフタイトルの文字を変更します");
         reg("File", "ファイル");
         reg("Undo / Redo", "元に戻す/やり直し");
@@ -317,7 +317,7 @@ void registerRibbonCollapseTranslations()
         reg("2D Plots", "2D グラフ");
         reg("More Plots", "その他のグラフ");
         reg("Add to Graph", "グラフに追加");
-        reg("Layers", "レイヤー");
+        reg("Layers", "レイヤ");
         reg("Peaks", "ピーク");
         reg("Curve Fitting", "曲線フィット");
         reg("Graph Tools", "グラフツール");
@@ -345,8 +345,8 @@ void registerRibbonCollapseTranslations()
         reg("Page Zoom: %1% (click to change or fit to window)", "ページ拡大率: %1% (クリックで倍率変更・画面合わせ)");
         reg("Graph Canvas", "グラフキャンバス");
         reg("Fit Page Zoom to Window", "ページ拡大率を画面に合わせる");
-        reg("Rescale All Axes", "すべての軸を自動スケール");
-        reg("Autoscale Active Axis", "選択中の軸を自動スケール");
+        reg("Rescale All Axes", "すべての軸を再スケール");
+        reg("Autoscale Active Axis", "選択中の軸を再スケール");
         reg("Auto-Place Legend (Avoid Curves)", "凡例を空き領域へ自動配置");
         reg("Edit Plot Title...", "グラフタイトルを編集...");
         reg("Edit Axis Properties...", "軸の詳細設定を開く...");
@@ -354,13 +354,13 @@ void registerRibbonCollapseTranslations()
         reg("Plot Stacked Vertical Bar Chart", "積み上げ縦棒グラフを作成");
         reg("Data Polar Plot (r, theta)", "極座標プロット (データ列)");
         reg("Plot Polar Graph from Worksheet Columns (Angle, Radius)", "ワークシートの角度・半径列から極座標グラフを作成");
-        reg("More Layers", "レイヤー操作");
-        reg("Arrange Layers...", "レイヤー配置...");
-        reg("Add Layer", "レイヤーを追加");
+        reg("More Layers", "レイヤ操作");
+        reg("Arrange Layers...", "レイヤ管理...");
+        reg("Add Layer", "レイヤを追加");
         reg("2 Vertical Panels", "上下2段パネル");
         reg("4-Panel Grid (2x2)", "4分割パネル (2x2)");
         reg("Arrange multiple layers, merge open graphs, or create multi-panel figures",
-            "レイヤーの配置、開いているグラフの結合、複数パネル図の作成");
+            "レイヤの配置、開いているグラフの結合、複数パネル図の作成");
         reg("Analyze", "解析");
         reg("Peaks, ROI Statistics, Integration, Quick Fit & 2D Profile",
             "ピーク解析、ROI統計、積分、クイックフィット、2Dプロファイル");
@@ -414,7 +414,7 @@ void registerRibbonCollapseTranslations()
         reg("Quick Range Fit", "範囲フィット");
         reg("Fit within a draggable ROI range box on the graph",
             "グラフ上のドラッグ可能な ROI 範囲枠内でフィットを実行します");
-        reg("Add/Remove Curve", "曲線の追加/削除");
+        reg("Add/Remove Curve", "レイヤの内容");
         reg("Add or remove curves on the active graph (Ctrl+Shift+D)",
             "アクティブなグラフの曲線を追加・削除します (Ctrl+Shift+D)");
         reg("Text", "テキスト");
@@ -426,7 +426,7 @@ void registerRibbonCollapseTranslations()
             "アクティブなグラフに凡例を追加または再構成します (Ctrl+L)");
         reg("More Add", "その他追加");
         reg("Draw Line, Add Image, Error Bars & Reference Lines",
-            "直線、画像、エラーバー、基準線をグラフに追加");
+            "直線、画像、エラーバー、参照線をグラフに追加");
         reg("Slide 18pt", "スライド 18pt");
         reg("More Presets", "その他プリセット");
         reg("Auto Margins", "余白を自動調整");
@@ -451,12 +451,12 @@ void registerRibbonCollapseTranslations()
             "キーボードショートカットの一覧表示とカスタマイズ");
         reg("Toggle Explorer Panel (Ctrl+E)", "エクスプローラパネルの表示切替 (Ctrl+E)");
         reg("Toggle Results Log Panel", "結果ログパネルの表示切替");
-        reg("Toggle Graph Inspector Dock (Ctrl+Shift+I)", "グラフインスペクタの表示切替 (Ctrl+Shift+I)");
+        reg("Toggle Graph Inspector Dock (Ctrl+Shift+I)", "オブジェクトマネージャの表示切替 (Ctrl+Shift+I)");
         reg("Minimize or Expand Ribbon (Ctrl+F1)", "リボンの折りたたみ / 展開 (Ctrl+F1)");
         reg("Show or Hide Explorer, Inspector & Results Log Panels",
-            "エクスプローラ・インスペクタ・結果ログパネルの表示/非表示");
+            "エクスプローラ・オブジェクトマネージャ・結果ログパネルの表示/非表示");
         reg("Edit column formula, long name, units, and numeric format",
-            "列の数式、長い名前、単位、数値書式を編集");
+            "列の数式、ロングネーム、単位、数値書式を編集");
         reg("Sort...", "並べ替え...");
         reg("Sort worksheet columns or rows", "ワークシートの列や行を並べ替え");
         ToriGraphFullJapaneseTranslator::registerContextTranslation(
@@ -472,7 +472,7 @@ void registerRibbonCollapseTranslations()
             "元の CSV / Excel ファイルからデータを再読み込みします");
         reg("Copy w/ Headers", "見出し付きコピー");
         reg("Copy selected cells together with Long Name and Units headers",
-            "選択セルを長い名前・単位の見出し行ごとコピーします");
+            "選択セルをロングネーム・単位の見出し行ごとコピーします");
         reg("To Matrix", "行列へ変換");
         reg("Convert the active worksheet into a 2D numeric matrix",
             "アクティブなワークシートを2D数値行列へ変換します");
@@ -502,13 +502,13 @@ void registerRibbonCollapseTranslations()
         reg("York, Global, Piecewise, Robust, 3D Surface & Model Compare",
             "York、グローバル、区分線形、ロバスト、3D曲面フィットとモデル比較");
         reg("Draw Arrow, Draw Line, Add Image, Text, Legend, Error Bars & Reference Lines",
-            "矢印、直線、画像、テキスト、凡例、エラーバー、基準線をグラフに追加");
+            "矢印、直線、画像、テキスト、凡例、エラーバー、参照線をグラフに追加");
         reg("Draw Arrow", "矢印を描く");
         reg("Draw an arrow annotation on the active graph", "アクティブなグラフ上に矢印注釈を描画");
         reg("Draw Line", "直線を描く");
         reg("Draw a straight line annotation on the active graph", "アクティブなグラフ上に直線注釈を描画");
-        reg("Add a New Plot Layer to the Active Graph", "アクティブなグラフに新しいプロットレイヤーを追加");
-        reg("Configure Multi-Panel Grid Layout & Layer Spacing", "複数パネルの格子レイアウトとレイヤー間隔を設定");
+        reg("Add a New Plot Layer to the Active Graph", "アクティブなグラフに新しいプロットレイヤを追加");
+        reg("Configure Multi-Panel Grid Layout & Layer Spacing", "複数パネルの格子レイアウトとレイヤ間隔を設定");
         reg("Create Multi-Sheet Workbook, Matrix, Add Column, or Apply Template",
             "複数シートブック、行列、列の追加、またはテンプレート適用");
         reg("Select a worksheet with X, Y, and Z columns first for 3D plotting.",
@@ -546,7 +546,7 @@ void registerRibbonCollapseTranslations()
         reg("Requires a plotted curve on the active graph",
             "アクティブなグラフ上にプロット済み曲線が必要です");
         reg("Requires a selected graph object or layer",
-            "グラフ上のオブジェクトまたはレイヤーを選択してください");
+            "グラフ上のオブジェクトまたはレイヤを選択してください");
         reg("Requires a matrix window", "行列ウィンドウが必要です");
         reg("Requires a 3D graph window", "3Dグラフウィンドウが必要です");
         reg("Requires an open project window", "開いているウィンドウが必要です");

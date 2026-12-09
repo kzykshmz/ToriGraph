@@ -2422,8 +2422,8 @@ int runSuite63JapaneseUiAccessibilityGate(ApplicationWindow *mw)
     // ---- 63c: glossary normalisation (H3)
     {
         using T = ToriGraphFullJapaneseTranslator;
-        CHECK_COND(T::normalizeGlossary("Active Layer", ja("現在のレイヤ")) == ja("現在のレイヤー"),
-                   "63c: レイヤ -> レイヤー");
+        CHECK_COND(T::normalizeGlossary("Active Layer", ja("現在のレイヤー")) == ja("現在のレイヤ"),
+                   "63c: レイヤー -> レイヤ");
         CHECK_COND(T::normalizeGlossary("x", ja("目盛と目盛り")) == ja("目盛りと目盛り"),
                    "63c: 目盛 -> 目盛り");
         CHECK_COND(T::normalizeGlossary("x", ja("線幅（太さ）：")) == ja("線幅(太さ):"),
@@ -2445,12 +2445,12 @@ int runSuite63JapaneseUiAccessibilityGate(ApplicationWindow *mw)
         CHECK_COND(T::normalizeGlossary("Choose Symbol", ja("特殊記号の挿入")) == ja("特殊記号の挿入"),
                    "63c: special characters must stay 記号");
 
-        T::registerExtraTranslation("Suite63 Probe Layer", ja("試験レイヤ（目盛）"));
-        CHECK_COND(T::lookupJapanese("Suite63 Probe Layer") == ja("試験レイヤー(目盛り)"),
+        T::registerExtraTranslation("Suite63 Probe Layer", ja("試験レイヤー（目盛）"));
+        CHECK_COND(T::lookupJapanese("Suite63 Probe Layer") == ja("試験レイヤ(目盛り)"),
                    "63c: registerExtraTranslation does not apply the glossary");
         // a trailing ':' added by the lookup is half-width
         const QString colon = T::lookupJapanese("Suite63 Probe Layer:");
-        CHECK_COND(colon == ja("試験レイヤー(目盛り):"), "63c: suffix colon must be half-width");
+        CHECK_COND(colon == ja("試験レイヤ(目盛り):"), "63c: suffix colon must be half-width");
         // spot checks on the built-in dictionary
         CHECK_COND(T::lookupJapanese("OK") == "OK", "63c: 'OK' still has (決定)");
         CHECK_COND(!T::lookupJapanese("Legend && Text").contains("&&"), "63c: && in dictionary");

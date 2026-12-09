@@ -64,41 +64,41 @@ void registerLayerDialogTranslations()
                                                                   QString::fromUtf8(ja));
     };
     reg("Collapse Inner Gaps (0-gap Stack/Grid)", "パネル間の隙間をゼロにする (0-gap スタック/グリッド)");
-    reg("Delete Non-Empty Layers?", "曲線を含むレイヤーを削除しますか？");
+    reg("Delete Non-Empty Layers?", "曲線を含むレイヤを削除しますか？");
     reg("%1 of the %2 layer(s) to be removed contain %3 plotted item(s).\n"
         "Are you sure you want to delete these layers and their curves?",
-        "削除対象の %2 レイヤーのうち %1 レイヤーに合計 %3 個のプロットが含まれています。\n"
-        "これらのレイヤーと曲線を削除してもよろしいですか？");
+        "削除対象の %2 レイヤのうち %1 レイヤに合計 %3 個のプロットが含まれています。\n"
+        "これらのレイヤと曲線を削除してもよろしいですか？");
     reg("Units", "単位");
     // B5-2: twin-axis overlay vs. independent grid cell
     reg("Overlay (Twin Axes) / Axis Link / Layer Geometry",
-        "重ね合わせ (ツイン軸) / 軸リンク / レイヤー位置");
-    reg("Overlay On (Parent Layer)", "重ねる先 (親レイヤー)");
+        "重ね合わせ (ツイン軸) / 軸リンク / レイヤ位置");
+    reg("Overlay On (Parent Layer)", "重ねる先 (親レイヤ)");
     reg("None (own grid cell)", "なし (独立したグリッドセル)");
-    reg("X Axis Link to Parent", "X軸の親レイヤーとのリンク");
-    reg("Y Axis Link to Parent", "Y軸の親レイヤーとのリンク");
+    reg("X Axis Link to Parent", "X軸の親レイヤとのリンク");
+    reg("Y Axis Link to Parent", "Y軸の親レイヤとのリンク");
     reg("Parent Layer = None: the layer keeps its own cell in the grid above (independent "
         "layer with its own axes).\n"
         "Parent Layer = Layer N: this layer is drawn on top of layer N as a twin-axis overlay and "
         "takes no grid cell; the X/Y link modes then tie its axis scales to layer N.",
-        "親レイヤー = なし: 上のグリッド内に独立したセルを持ちます (軸も独立)。\n"
-        "親レイヤー = レイヤー N: レイヤー N の上にツイン軸として重ねて描画し、グリッドのセルは"
-        "占有しません。X/Y リンクモードで軸の範囲をレイヤー N に連動させます。");
+        "親レイヤ = なし: 上のグリッド内に独立したセルを持ちます (軸も独立)。\n"
+        "親レイヤ = レイヤ N: レイヤ N の上にツイン軸として重ねて描画し、グリッドのセルは"
+        "占有しません。X/Y リンクモードで軸の範囲をレイヤ N に連動させます。");
     reg("Choose the layer on which this layer is overlaid as twin axes. \"None\" keeps it as an "
         "independent layer in its own grid cell.",
-        "このレイヤーをツイン軸として重ねる先のレイヤーを選びます。「なし」の場合は独立した"
-        "グリッドセルのレイヤーのままです。");
+        "このレイヤをツイン軸として重ねる先のレイヤを選びます。「なし」の場合は独立した"
+        "グリッドセルのレイヤのままです。");
     reg("Axis scale link to the parent layer (available only when an overlay parent is selected).",
-        "親レイヤーへの軸範囲リンクです (重ねる先を選んだときだけ有効)。");
+        "親レイヤへの軸範囲リンクです (重ねる先を選んだときだけ有効)。");
     reg("Layers are placed row by row. The grid may have more cells than layers (for example "
         "2 x 2 for 3 layers); the unused cells stay empty.",
-        "レイヤーは行ごとに順に配置されます。レイヤー数よりセルが多くてもかまいません "
+        "レイヤは行ごとに順に配置されます。レイヤ数よりセルが多くてもかまいません "
         "(例: 3 枚を 2 x 2 に配置。空いたセルはそのまま空白になります)。");
     reg("The grid (%1 x %2 = %3 cells) is too small for the %4 layer(s) that occupy a grid cell!",
-        "グリッド (%1 x %2 = %3 セル) が、セルを占有する %4 枚のレイヤーに対して小さすぎます。");
+        "グリッド (%1 x %2 = %3 セル) が、セルを占有する %4 枚のレイヤに対して小さすぎます。");
     reg("Grid input error", "グリッド入力エラー");
     reg("Arrange the layers automatically (grid and canvas size are chosen for you).",
-        "レイヤーを自動配置します (グリッドとキャンバスサイズは自動で決まります)。");
+        "レイヤを自動配置します (グリッドとキャンバスサイズは自動で決まります)。");
     reg("Multi-Panel Labels && Shared Axes", "パネルラベルと共通軸");
     reg("Add panel labels (a), (b), ...", "パネルラベル (a), (b) を付ける");
     reg("Outside Top-Left", "枠外の左上");

@@ -223,6 +223,7 @@ public:
     //! Merge the view relayouts of a run of single-column inserts/removals into one (nestable)
     void beginBulkColumnChange();
     void endBulkColumnChange();
+    void syncOriginWorksheetTabBar();
 
 public slots:
     void activateFormulaMode(bool on);
@@ -273,7 +274,6 @@ protected:
     void setColumnForControlTabs(int col);
     void initWorksheetQuickBar(QWidget *parentWidget);
     void initOriginWorksheetTabBar(QWidget *parentWidget);
-    void syncOriginWorksheetTabBar();
     QString originLongNameHeaderLabel() const;
     void syncQuickBarState();
     //! syncQuickBarState() once the event loop runs again (merges per-column requests)
