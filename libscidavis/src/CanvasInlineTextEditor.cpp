@@ -563,15 +563,18 @@ CanvasInlineTextEditor *CanvasInlineTextEditor::openForAxisTitle(Graph *graph, i
 {
     if (!graph || qwtAxisId < 0 || qwtAxisId >= QwtPlot::axisCnt)
         return nullptr;
+    QPointer<Graph> graphGuard(graph);
     if (s_active)
         s_active->close();
     if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
         bar->hide();
+    if (!graphGuard || !graphGuard->plotWidget())
+        return nullptr;
 
     CanvasInlineTextEditor *ed =
-            new CanvasInlineTextEditor(graph, TargetKind::AxisTitle, graph->window());
+            new CanvasInlineTextEditor(graphGuard.data(), TargetKind::AxisTitle, graphGuard->window());
     ed->d_qwt_axis = qwtAxisId;
-    ed->d_initial_stored_text = graph->axisTitle(qwtAxisId);
+    ed->d_initial_stored_text = graphGuard->axisTitle(qwtAxisId);
     ed->d_initial_clean_text = htmlToOriginRichText(ed->d_initial_stored_text);
     ed->buildUi(false, ed->d_initial_clean_text);
     s_active = ed;
@@ -584,14 +587,17 @@ CanvasInlineTextEditor *CanvasInlineTextEditor::openForPlotTitle(Graph *graph,
 {
     if (!graph || !graph->plotWidget())
         return nullptr;
+    QPointer<Graph> graphGuard(graph);
     if (s_active)
         s_active->close();
     if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
         bar->hide();
+    if (!graphGuard || !graphGuard->plotWidget())
+        return nullptr;
 
     CanvasInlineTextEditor *ed =
-            new CanvasInlineTextEditor(graph, TargetKind::PlotTitle, graph->window());
-    ed->d_initial_stored_text = graph->plotWidget()->title().text();
+            new CanvasInlineTextEditor(graphGuard.data(), TargetKind::PlotTitle, graphGuard->window());
+    ed->d_initial_stored_text = graphGuard->plotWidget()->title().text();
     ed->d_initial_clean_text = htmlToOriginRichText(ed->d_initial_stored_text);
     ed->buildUi(false, ed->d_initial_clean_text);
     s_active = ed;
@@ -605,17 +611,21 @@ CanvasInlineTextEditor *CanvasInlineTextEditor::openForLegendOrText(Graph *graph
 {
     if (!graph || !graph->plotWidget())
         return nullptr;
-    Legend *leg = dynamic_cast<Legend *>(graph->plotWidget()->marker(markerKey));
-    if (!leg)
-        return nullptr;
+    QPointer<Graph> graphGuard(graph);
     if (s_active)
         s_active->close();
     if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
         bar->hide();
+    if (!graphGuard || !graphGuard->plotWidget())
+        return nullptr;
+    Legend *leg = dynamic_cast<Legend *>(graphGuard->plotWidget()->marker(markerKey));
+    if (!leg)
+        return nullptr;
 
-    const bool isMainLegend = (graph->legend() == leg);
+    const bool isMainLegend = (graphGuard->legend() == leg);
     const TargetKind kind = isMainLegend ? TargetKind::LegendItem : TargetKind::TextAnnotation;
-    CanvasInlineTextEditor *ed = new CanvasInlineTextEditor(graph, kind, graph->window());
+    CanvasInlineTextEditor *ed =
+            new CanvasInlineTextEditor(graphGuard.data(), kind, graphGuard->window());
     ed->d_marker_key = markerKey;
 
     if (isMainLegend) {

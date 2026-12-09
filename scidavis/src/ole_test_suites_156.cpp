@@ -471,6 +471,26 @@ int runSuite156Wave4GraphDialogs(ApplicationWindow *mw)
             }
         }
         adlg.close();
+
+        // Re-entering openForLegendOrText while an uncommitted new text editor is active must not UAF
+        Legend *tmpNote = ag->newLegend(QStringLiteral(" "));
+        long tmpKey = -1;
+        for (int tid : ag->textMarkerKeys()) {
+            if (ag->textMarker(tid) == tmpNote) {
+                tmpKey = tid;
+                break;
+            }
+        }
+        if (tmpKey >= 0) {
+            if (CanvasInlineTextEditor *ed1 = CanvasInlineTextEditor::openForLegendOrText(
+                        ag, tmpKey, -1, QRect(120, 120, 60, 24))) {
+                ed1->setNewTextAnnotation(aml->captureUndoSnapshot());
+                CanvasInlineTextEditor *ed2 = CanvasInlineTextEditor::openForLegendOrText(
+                        ag, tmpKey, -1, QRect(120, 120, 60, 24));
+                CHECK156(ed2 == nullptr,
+                         "d: openForLegendOrText should return nullptr when s_active discards uncommitted text");
+            }
+        }
         aml->askOnCloseEvent(false);
         at->askOnCloseEvent(false);
         aml->close();
