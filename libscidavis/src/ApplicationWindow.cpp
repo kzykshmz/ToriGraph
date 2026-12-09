@@ -1767,11 +1767,23 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
     const bool hide = hidden(w) || w->status() == MyWidget::Hidden;
     const bool tabbed = isTabbedWorkspaceView();
     if (!tabbed && (w->status() == MyWidget::Maximized || w->isMaximized()) && !hide) {
+        const QRect qtNorm = w->normalGeometry();
+        const bool qtNormValid = qtNorm.isValid() && qtNorm.width() >= 120 && qtNorm.height() >= 120;
         QRect nr = w->property("_tg_normal_geo").toRect();
+        if (w->isMaximized() && !qtNormValid && nr.isValid()
+            && nr.size() == w->frameGeometry().size()) {
+            nr = QRect();
+        }
         if (!nr.isValid() || nr.width() < 120 || nr.height() < 120)
-            nr = w->normalGeometry();
+            nr = qtNorm;
         if (!nr.isValid() || nr.width() < 120 || nr.height() < 120) {
-            nr = w->parent() ? QRect(w->pos(), w->frameGeometry().size()) : QRect(0, 0, 500, 400);
+            if (auto *ml = qobject_cast<MultiLayer *>(w)) {
+                Q_UNUSED(ml);
+                nr = w->parent() ? QRect(w->pos(), QSize(640, 640)) : QRect(0, 0, 640, 640);
+            } else {
+                nr = w->parent() ? QRect(w->pos(), w->frameGeometry().size())
+                                 : QRect(0, 0, 500, 400);
+            }
         }
         s += QStringLiteral("%1\t%2\t%3\t%4\tmaximized")
                      .arg(nr.x())
@@ -4738,9 +4750,11 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
                 }
                 w->setStatus(MyWidget::Normal);
                 w->showNormal();
-            } else if (w->status() == MyWidget::Maximized || isRestoredMax) {
+            } else if (!isTabbedWorkspaceView()
+                       && (w->status() == MyWidget::Maximized || isRestoredMax)) {
                 toMaximize.append(w);
-            } else if (w->status() == MyWidget::Normal || w->status() == MyWidget::Hidden) {
+            } else if (w->status() == MyWidget::Normal || w->status() == MyWidget::Maximized
+                       || w->status() == MyWidget::Hidden) {
                 w->showNormal();
             } else if (w->status() == MyWidget::Minimized) {
                 w->showMinimized();
@@ -4776,9 +4790,12 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
                                 }
                                 w->setStatus(MyWidget::Normal);
                                 w->showNormal();
-                            } else if (w->status() == MyWidget::Maximized || isRestoredSubMax) {
+                            } else if (!isTabbedWorkspaceView()
+                                       && (w->status() == MyWidget::Maximized
+                                           || isRestoredSubMax)) {
                                 toMaximize.append(w);
                             } else if (w->status() == MyWidget::Normal
+                                       || w->status() == MyWidget::Maximized
                                        || w->status() == MyWidget::Hidden) {
                                 w->showNormal();
                             } else if (w->status() == MyWidget::Minimized) {
@@ -4845,7 +4862,7 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
         } else if (active_window_state == MyWidget::Minimized) {
             active_window->showMinimized(); // d_workspace.setActiveWindow() makes minimized windows
                                             // to be shown normally
-        } else if (active_window_state == MyWidget::Maximized) {
+        } else if (!isTabbedWorkspaceView() && active_window_state == MyWidget::Maximized) {
             if (active_window->inherits("Graph3D"))
                 ((Graph3D *)active_window)->setIgnoreFonts(true);
             active_window->showMaximized();
@@ -5775,13 +5792,18 @@ bool ApplicationWindow::eventFilter(QObject *watched, QEvent *event)
                 captureLastTableGeometry(tbl, et == QEvent::Close);
             }
             if (MyWidget *mw = qobject_cast<MyWidget *>(watched)) {
+                const bool isSplitViewNow = d_modern_ribbon
+                        && d_modern_ribbon->workspaceLayoutMode()
+                                == ModernRibbonBar::LayoutSplitTableGraph;
                 if ((et == QEvent::Move || et == QEvent::Resize) && !isTabbedWorkspaceView()
-                    && !mw->isMaximized() && !mw->isMinimized() && mw->status() == MyWidget::Normal
+                    && !isSplitViewNow && !d_changing_folder && !mw->isMaximized()
+                    && !mw->isMinimized() && mw->status() == MyWidget::Normal
                     && !(mw->windowState() & (Qt::WindowMaximized | Qt::WindowMinimized))) {
                     const QRect r(mw->pos(), mw->frameGeometry().size());
                     if (r.width() >= 120 && r.height() >= 120)
                         mw->setProperty("_tg_normal_geo", r);
-                } else if (et == QEvent::WindowStateChange && !isTabbedWorkspaceView()) {
+                } else if (et == QEvent::WindowStateChange && !isTabbedWorkspaceView()
+                           && !isSplitViewNow && !d_changing_folder) {
                     if (auto *wsce = static_cast<QWindowStateChangeEvent *>(event)) {
                         if ((wsce->oldState() & Qt::WindowMaximized) && !mw->isMaximized()
                             && !mw->isMinimized()) {
@@ -5789,8 +5811,14 @@ bool ApplicationWindow::eventFilter(QObject *watched, QEvent *event)
                             if (normGeo.isValid() && normGeo.width() >= 120
                                 && normGeo.height() >= 120) {
                                 QPointer<MyWidget> safeMw(mw);
-                                QTimer::singleShot(0, this, [safeMw, normGeo]() {
-                                    if (safeMw && !safeMw->isMaximized() && !safeMw->isMinimized()
+                                QPointer<ApplicationWindow> safeApp(this);
+                                QTimer::singleShot(0, this, [safeApp, safeMw, normGeo]() {
+                                    const bool inSplit = safeApp && safeApp->d_modern_ribbon
+                                            && safeApp->d_modern_ribbon->workspaceLayoutMode()
+                                                    == ModernRibbonBar::LayoutSplitTableGraph;
+                                    if (safeApp && !safeApp->isTabbedWorkspaceView() && !inSplit
+                                        && !safeApp->d_changing_folder && safeMw
+                                        && !safeMw->isMaximized() && !safeMw->isMinimized()
                                         && safeMw->geometry() != normGeo) {
                                         safeMw->setGeometry(normGeo);
                                     }

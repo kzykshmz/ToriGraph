@@ -3741,7 +3741,7 @@ void ApplicationWindow::createActions()
     actionOpen->setShortcut(tr("Ctrl+O"));
     connect(actionOpen, SIGNAL(triggered()), this, SLOT(open()));
 
-    actionLoadImage = new QAction(tr("Open Image as &Graph..."), this);
+    actionLoadImage = new QAction(tr("Open Image as Grap&h..."), this);
     actionLoadImage->setShortcut(tr("Ctrl+I"));
     connect(actionLoadImage, SIGNAL(triggered()), this, SLOT(loadImage()));
 
@@ -5425,7 +5425,7 @@ void ApplicationWindow::translateActionsStrings()
     actionOpen->setShortcut(tr("Ctrl+O"));
     actionOpen->setToolTip(tr("Open project"));
 
-    actionLoadImage->setText(tr("Open Image as &Graph..."));
+    actionLoadImage->setText(tr("Open Image as Grap&h..."));
     actionLoadImage->setShortcut(tr("Ctrl+I"));
 
     actionImportImage->setText(tr("Import Image to &Matrix..."));
