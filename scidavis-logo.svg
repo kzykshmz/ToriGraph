@@ -1,15 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 100" width="260" height="100" role="img" aria-label="ToriGraph">
-  <rect x="2" y="2" width="256" height="96" rx="12" fill="#f8fafc" stroke="#cbd5e1" stroke-width="2"/>
-  <!-- Scientific S-curve + error-bar emblem -->
-  <g transform="translate(18, 16)">
-    <path d="M 4 56 C 22 56, 26 14, 54 14" fill="none" stroke="#0f172a" stroke-width="5" stroke-linecap="round"/>
-    <line x1="29" y1="8" x2="29" y2="62" stroke="#0072B2" stroke-width="4.5" stroke-linecap="round"/>
-    <line x1="20" y1="8" x2="38" y2="8" stroke="#0072B2" stroke-width="4.5" stroke-linecap="round"/>
-    <line x1="20" y1="62" stroke="#0072B2" x2="38" y2="62" stroke-width="4.5" stroke-linecap="round"/>
-    <circle cx="29" cy="35" r="8.5" fill="#d62728" stroke="#ffffff" stroke-width="2"/>
+  <defs>
+    <linearGradient id="b1WingLogo" x1="0%" y1="70%" x2="100%" y2="10%">
+      <stop offset="0%" stop-color="#1D4ED8"/>
+      <stop offset="60%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#38BDF8"/>
+    </linearGradient>
+    <linearGradient id="b1StemLogo" x1="0%" y1="100%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#1E3A8A"/>
+      <stop offset="100%" stop-color="#2563EB"/>
+    </linearGradient>
+    <linearGradient id="b1CurveLogo" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#EA580C"/>
+      <stop offset="100%" stop-color="#FBBF24"/>
+    </linearGradient>
+    <clipPath id="b1StemClipLogo">
+      <path d="M 96 64 L 160 64 L 154 206 C 153 220, 143 228, 128 228 C 113 228, 103 220, 102 206 Z"/>
+    </clipPath>
+  </defs>
+
+  <rect x="2" y="2" width="256" height="96" rx="12" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="2"/>
+
+  <!-- B1 Winged-T emblem -->
+  <g transform="translate(14, 12) scale(0.296)">
+    <path d="M 96 64 L 160 64 L 154 206 C 153 220, 143 228, 128 228 C 113 228, 103 220, 102 206 Z" fill="url(#b1StemLogo)"/>
+    <path d="M 28 74 C 24 56, 36 46, 56 46 L 146 46 C 176 46, 206 34, 226 24 C 232 21, 236 27, 230 35 C 216 56, 192 78, 154 84 L 46 84 C 34 84, 30 80, 28 74 Z" fill="url(#b1WingLogo)"/>
+    <g clip-path="url(#b1StemClipLogo)">
+      <path d="M 52 186 C 96 184, 134 142, 204 110" fill="none" stroke="#0F172A" stroke-width="24" stroke-linecap="round" opacity="0.45"/>
+    </g>
+    <path d="M 52 186 C 96 184, 134 142, 204 110" fill="none" stroke="url(#b1CurveLogo)" stroke-width="16" stroke-linecap="round"/>
+    <circle cx="58" cy="185" r="14" fill="#0F172A"/>
+    <circle cx="58" cy="185" r="8.5" fill="#FBBF24"/>
+    <circle cx="128" cy="148" r="16" fill="#0F172A"/>
+    <circle cx="128" cy="148" r="10" fill="#FFFFFF"/>
+    <circle cx="200" cy="112" r="14" fill="#0F172A"/>
+    <circle cx="200" cy="112" r="8.5" fill="#FBBF24"/>
   </g>
-  <!-- Wordmark -->
-  <text x="86" y="61" font-family="Arial, 'Segoe UI', Helvetica, sans-serif" font-size="34" font-weight="700" letter-spacing="-0.6">
-    <tspan fill="#0f172a">Tori</tspan><tspan fill="#0072B2">Graph</tspan>
+
+  <!-- ToriGraph Wordmark -->
+  <text x="92" y="61" font-family="Arial, 'Segoe UI', Helvetica, sans-serif" font-size="33" font-weight="700" letter-spacing="-0.5">
+    <tspan fill="#0F172A">Tori</tspan><tspan fill="#1D4ED8">Graph</tspan>
   </text>
 </svg>

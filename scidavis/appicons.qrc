@@ -2,9 +2,12 @@
 <qresource>
      <file alias="appicon">icons/hicolor-48/scidavis.png</file>
      <file alias="appicon-16">icons/hicolor-16/scidavis.png</file>
+     <file alias="appicon-22">icons/hicolor-22/scidavis.png</file>
      <file alias="appicon-32">icons/hicolor-32/scidavis.png</file>
      <file alias="appicon-48">icons/hicolor-48/scidavis.png</file>
+     <file alias="appicon-64">icons/hicolor-64/scidavis.png</file>
      <file alias="appicon-128">icons/hicolor-128/scidavis.png</file>
+     <file alias="appicon-svg">icons/scidavis.svg</file>
      <file alias="appsplash">icons/scidavis-splash.png</file>
      <file alias="applogo">../scidavis-logo.png</file>
 </qresource>
