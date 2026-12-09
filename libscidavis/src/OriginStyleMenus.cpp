@@ -43,24 +43,6 @@
 
 namespace {
 
-QString stripShortcutParenFromTip(const QString &tip)
-{
-    QString out = tip.trimmed();
-    const int openIdx = out.lastIndexOf(QLatin1Char('('));
-    if (openIdx > 0 && out.endsWith(QLatin1Char(')'))) {
-        const QString inside = out.mid(openIdx + 1, out.size() - openIdx - 2);
-        if (inside.contains(QLatin1String("Ctrl"), Qt::CaseInsensitive)
-            || inside.contains(QLatin1String("Alt"), Qt::CaseInsensitive)
-            || inside.contains(QLatin1String("Shift"), Qt::CaseInsensitive)
-            || inside.startsWith(QLatin1Char('F'))
-            || inside == QLatin1String("2") || inside == QLatin1String("3")
-            || inside == QLatin1String("4") || inside == QLatin1String("6")) {
-            out = out.left(openIdx).trimmed();
-        }
-    }
-    return out;
-}
-
 Matrix *gridXYZTableColumnsToMatrix(ApplicationWindow *app, Table *tbl, const QString &purpose)
 {
     if (!app || !tbl)
@@ -2041,9 +2023,13 @@ void OriginStyleUiManager::refreshActionTooltipWithShortcut(QAction *act, const 
     const int openParen = tip.lastIndexOf(QLatin1String(" ("));
     if (openParen > 0 && tip.endsWith(QLatin1Char(')'))) {
         const QString inner = tip.mid(openParen + 2, tip.size() - openParen - 3);
+        bool isFnKey = false;
+        if (inner.startsWith(QLatin1Char('F')) && inner.size() >= 2 && inner.size() <= 3) {
+            const int fnNum = inner.mid(1).toInt(&isFnKey);
+            isFnKey = isFnKey && fnNum >= 1 && fnNum <= 12;
+        }
         if (inner.contains(QLatin1String("Ctrl")) || inner.contains(QLatin1String("Alt"))
-            || inner.contains(QLatin1String("Shift")) || inner.startsWith(QLatin1Char('F'))
-            || inner.size() == 1) {
+            || inner.contains(QLatin1String("Shift")) || isFnKey || inner.size() == 1) {
             tip = tip.left(openParen);
         }
     }
@@ -2093,13 +2079,17 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
         d_app->actionShowConfigureDialog->setShortcut(QKeySequence());
     setOriginKey(d_act_options, QKeySequence(Qt::CTRL | Qt::Key_U), tr("Options..."));
 
-    // A-02: Ctrl+T -> Customize Toolbars globally (Table cells intercept Ctrl+T via eventFilter).
+    // A-02: Ctrl+T -> Customize Toolbars globally; Table cells intercept Ctrl+T via eventFilter
+    // for Paste Transposed, so leave d_act_paste_transposed->shortcut() empty to prevent Qt
+    // QShortcutMap ambiguity while still hinting "(Ctrl+T)" in its tooltip.
     setOriginKey(d_app->actionNewTable, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B),
                  tr("New Workbook"));
     setOriginKey(d_act_customize_toolbars, QKeySequence(Qt::CTRL | Qt::Key_T),
                  tr("Customize Toolbars..."));
-    setOriginKey(d_act_paste_transposed, QKeySequence(Qt::CTRL | Qt::Key_T),
-                 tr("Paste Transposed"));
+    if (d_act_paste_transposed) {
+        d_act_paste_transposed->setShortcut(QKeySequence());
+        d_act_paste_transposed->setToolTip(tr("Paste Transposed (Ctrl+T)"));
+    }
 
     // A-02: Ctrl+M / Ctrl+I -> Page Zoom Out / In (displaced New Matrix / Load Image move cleanly).
     setOriginKey(d_app->actionNewMatrix, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_E),
@@ -2132,23 +2122,24 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
                      tr("Export current graph"));
     }
 
-    // A-02: Ctrl+Alt+C / Ctrl+Alt+V -> Copy / Paste Format; Ctrl+J copies page on non-Note.
+    // A-02: Ctrl+Alt+C / Ctrl+Alt+V -> Copy / Paste Format; Ctrl+J copies page (OLE) on non-Note.
     setOriginKey(d_app->actionCopyGraphFormat, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C),
                  tr("Copy Format"));
     setOriginKey(d_app->actionPasteGraphFormat, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V),
                  tr("Paste Format"));
     if (kind == WindowKind::Note) {
         setOriginKey(d_app->actionNoteExecute, QKeySequence(Qt::CTRL | Qt::Key_J), tr("Execute"));
-        setOriginKey(d_app->actionCopyPageImage, QKeySequence(), tr("Copy Page"));
+        setOriginKey(d_app->actionCopyGraphOle, QKeySequence(),
+                     tr("Copy for PowerPoint (Editable)"));
     } else {
         setOriginKey(d_app->actionNoteExecute, QKeySequence(), tr("Execute"));
-        setOriginKey(d_app->actionCopyPageImage, QKeySequence(Qt::CTRL | Qt::Key_J),
-                     tr("Copy Page"));
+        setOriginKey(d_app->actionCopyGraphOle, QKeySequence(Qt::CTRL | Qt::Key_J),
+                     tr("Copy for PowerPoint (Editable)"));
     }
 
-    // A-02: Ctrl+Shift+O -> Color Manager; Copy for PowerPoint (Editable) moves to Ctrl+Alt+O.
-    setOriginKey(d_app->actionCopyGraphOle, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O),
-                 tr("Copy for PowerPoint (Editable)"));
+    // A-02: Ctrl+Shift+O -> Color Manager; Copy Page Image moves cleanly to Ctrl+Alt+O.
+    setOriginKey(d_app->actionCopyPageImage, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O),
+                 tr("Copy as Image (High-DPI PNG)"));
     setOriginKey(d_app->actionColorPaletteEditor, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O),
                  tr("Color Manager..."));
 

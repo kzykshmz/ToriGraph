@@ -209,6 +209,7 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
     QAction *actExportGraph = findAct("actionExportGraph");
     QAction *actCopyFmt = findAct("actionCopyGraphFormat");
     QAction *actPasteFmt = findAct("actionPasteGraphFormat");
+    QAction *actCopyOle = findAct("actionCopyGraphOle");
     QAction *actCopyPageImg = findAct("actionCopyPageImage");
     QAction *actMaskRoi = findAct("actionMaskRegionROI");
     QAction *actUnmaskRoi = findAct("actionUnmaskRegionROI");
@@ -233,6 +234,7 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
     QAction *actGoToCell = findAct("OriginActGoToCell");
     QAction *actAddCol = findAct("OriginActAddColumn");
     QAction *actCustomizeTb = findAct("OriginActCustomizeToolbars");
+    QAction *actPasteTransposed = findAct("OriginActPasteTransposed");
     QAction *actImportWiz = findAct("OriginActImportWizard");
     QAction *actWsProps = findAct("OriginActWorksheetProperties");
     QAction *actReplot = findAct("OriginActReplot");
@@ -265,6 +267,9 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
              "a: Ctrl+U is Options");
     CHECK155(actCustomizeTb && actCustomizeTb->shortcut() == QKeySequence(QStringLiteral("Ctrl+T")),
              "a: Ctrl+T global shortcut is Customize Toolbars");
+    CHECK155(actPasteTransposed && actPasteTransposed->shortcut().isEmpty()
+                     && actPasteTransposed->toolTip().contains(QLatin1String("Ctrl+T")),
+             "a: Paste Transposed leaves QAction shortcut empty (uses eventFilter) with Ctrl+T tooltip");
     CHECK155(actGoToCell && actGoToCell->shortcut() == QKeySequence(QStringLiteral("Ctrl+G")),
              "a: Ctrl+G on Table is Go to Cell");
     CHECK155(actAddCol && actAddCol->shortcut() == QKeySequence(QStringLiteral("Ctrl+D")),
@@ -336,9 +341,11 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
                          && actPasteFmt
                          && actPasteFmt->shortcut() == QKeySequence(QStringLiteral("Ctrl+Alt+V")),
                  "a: Ctrl+Alt+C/V are Copy/Paste Format");
+        CHECK155(actCopyOle && actCopyOle->shortcut() == QKeySequence(QStringLiteral("Ctrl+J")),
+                 "a: Ctrl+J on Graph2D is Copy Page (OLE)");
         CHECK155(actCopyPageImg
-                         && actCopyPageImg->shortcut() == QKeySequence(QStringLiteral("Ctrl+J")),
-                 "a: Ctrl+J on Graph2D is Copy Page");
+                         && actCopyPageImg->shortcut() == QKeySequence(QStringLiteral("Ctrl+Alt+O")),
+                 "a: Ctrl+Alt+O on Graph2D is displaced Copy Page Image");
         CHECK155(actBtnPicker && actBtnPicker->shortcut() == QKeySequence(Qt::Key_2)
                          && actBtnCursor && actBtnCursor->shortcut() == QKeySequence(Qt::Key_3)
                          && actBtnSelect && actBtnSelect->shortcut() == QKeySequence(Qt::Key_4)

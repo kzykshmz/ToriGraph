@@ -778,7 +778,7 @@ void ApplicationWindow::insertTranslatedStrings()
 
     logWindow.setWindowTitle(tr("Results Log"));
 #ifdef SCRIPTING_CONSOLE
-    consoleWindow.setWindowTitle(tr("Scripting Console"));
+    consoleWindow.setWindowTitle(tr("Command Window"));
 #endif
     for (QUndoView *uv : findChildren<QUndoView *>()) {
         if (uv->parentWidget() && uv->parentWidget()->inherits("QDialog"))
