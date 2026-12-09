@@ -642,19 +642,24 @@ int runSuite152OriginFormulaWorkbookFixes(ApplicationWindow *)
         CHECK152(c2 && c2->columnMode() == SciDAVis::ColumnMode::Text,
                  "152g: ambiguous fraction text 1/2 must stay Text");
 
-        // Also test ISO date-only column
-        const QString csvDate = QStringLiteral(
-                "Date,Temp\n"
-                "2026-12-01,25.0\n"
-                "2026-12-02,26.5\n");
+        // Also test ISO T-separated datetime with fractional seconds, while date-only / time-only stay Text (105d4)
+        const QString csvCombined = QStringLiteral(
+                "Stamp,DateOnly,TimeOnly,Temp\n"
+                "2026-12-01T09:00:00.250,2026-01-01,12:00:00,25.0\n"
+                "2026-12-02T09:30:00.500,2026-01-02,12:30:00,26.5\n");
         std::unique_ptr<future::Table> ftd(
-                AsciiTableImportFilter::importDroppedTextData(csvDate.toUtf8(),
-                                                              QStringLiteral("IsoDate"), QString(),
-                                                              nullptr));
+                AsciiTableImportFilter::importDroppedTextData(csvCombined.toUtf8(),
+                                                              QStringLiteral("IsoCombined"),
+                                                              QString(), nullptr));
         CHECK152(ftd && ftd->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime
                          && ftd->column(0)->plotDesignation() == SciDAVis::X
-                         && ftd->column(0)->dateTimeAt(1).date() == QDate(2026, 12, 2),
-                 "152g: ISO date-only column must import as DateTime X");
+                         && ftd->column(0)->dateTimeAt(1).date() == QDate(2026, 12, 2)
+                         && ftd->column(0)->dateTimeAt(1).time().msec() == 500,
+                 "152g: ISO combined T-datetime column must import as DateTime X");
+        CHECK152(ftd->column(1)->columnMode() == SciDAVis::ColumnMode::Text
+                         && ftd->column(2)->columnMode() == SciDAVis::ColumnMode::Text
+                         && ftd->column(3)->columnMode() == SciDAVis::ColumnMode::Numeric,
+                 "152g: date-only and time-only columns must stay Text (Suite 105 parity)");
     }
 
     std::cout << "Suite 152 PASSED" << std::endl;

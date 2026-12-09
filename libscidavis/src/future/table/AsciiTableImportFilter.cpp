@@ -4464,18 +4464,11 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
 
             const QStringList &rawCells = *strVecs[static_cast<size_t>(c)];
             bool tryDateTime = convertToNumeric && !rawCells.isEmpty();
-            bool sawDateOnly = false;
-            bool sawDateTime = false;
-            bool sawTimeOnly = false;
             bool sawFraction = false;
             int nonEmptyCount = 0;
             if (tryDateTime) {
                 static const QRegularExpression kIsoDateTimeRx(QStringLiteral(
                         "^\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}[T ]\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,](\\d+))?)?(?:Z|[+-]\\d{2}:?\\d{2})?$"));
-                static const QRegularExpression kIsoDateRx(
-                        QStringLiteral("^\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}$"));
-                static const QRegularExpression kIsoTimeRx(
-                        QStringLiteral("^\\d{1,2}:\\d{2}:\\d{2}(?:[.,](\\d+))?$"));
                 for (const QString &rawCell : rawCells) {
                     const QString trimmed = rawCell.trimmed();
                     if (trimmed.isEmpty())
@@ -4483,19 +4476,7 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     ++nonEmptyCount;
                     const QRegularExpressionMatch mdt = kIsoDateTimeRx.match(trimmed);
                     if (mdt.hasMatch()) {
-                        sawDateTime = true;
                         if (!mdt.captured(1).isEmpty())
-                            sawFraction = true;
-                        continue;
-                    }
-                    if (kIsoDateRx.match(trimmed).hasMatch()) {
-                        sawDateOnly = true;
-                        continue;
-                    }
-                    const QRegularExpressionMatch mt = kIsoTimeRx.match(trimmed);
-                    if (mt.hasMatch()) {
-                        sawTimeOnly = true;
-                        if (!mt.captured(1).isEmpty())
                             sawFraction = true;
                         continue;
                     }
@@ -4507,16 +4488,8 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             }
 
             if (tryDateTime) {
-                QString dtFmt = QStringLiteral("yyyy-MM-dd hh:mm:ss");
-                if (sawDateTime || (sawDateOnly && sawTimeOnly)) {
-                    dtFmt = sawFraction ? QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz")
-                                        : QStringLiteral("yyyy-MM-dd hh:mm:ss");
-                } else if (sawDateOnly) {
-                    dtFmt = QStringLiteral("yyyy-MM-dd");
-                } else if (sawTimeOnly) {
-                    dtFmt = sawFraction ? QStringLiteral("hh:mm:ss.zzz")
-                                        : QStringLiteral("hh:mm:ss");
-                }
+                const QString dtFmt = sawFraction ? QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz")
+                                                  : QStringLiteral("yyyy-MM-dd hh:mm:ss");
                 String2DateTimeFilter dtParser(dtFmt);
                 auto dtVec = std::unique_ptr<QList<QDateTime>>(new QList<QDateTime>());
                 dtVec->reserve(rawCells.size());
