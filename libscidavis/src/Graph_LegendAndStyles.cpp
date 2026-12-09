@@ -4344,16 +4344,29 @@ void Graph::syncPinnedLegendOnReplot()
     if (!std::isfinite(sx1) || !std::isfinite(sx2) || !std::isfinite(sy1) || !std::isfinite(sy2))
         return;
 
-    if (!d_legend_rel_pos_valid) {
-        captureLegendRelativePos();
+    const bool hasScaleBaseline = std::isfinite(d_legend_scale_x1)
+            && std::isfinite(d_legend_scale_x2)
+            && std::isfinite(d_legend_scale_y1)
+            && std::isfinite(d_legend_scale_y2);
+
+    if (!d_legend_rel_pos_valid || !hasScaleBaseline) {
+        if (!d_legend_rel_pos_valid) {
+            captureLegendRelativePos();
+        } else {
+            // Loaded/restored project: preserve the saved <legend> coordinates and record
+            // the current scale & marker position as baseline without moving the legend.
+            d_legend_scale_x1 = sx1;
+            d_legend_scale_x2 = sx2;
+            d_legend_scale_y1 = sy1;
+            d_legend_scale_y2 = sy2;
+            d_legend_last_x_val = leg->xValue();
+            d_legend_last_y_val = leg->yValue();
+        }
         return;
     }
 
-    const bool scalesSame = std::isfinite(d_legend_scale_x1)
-            && std::isfinite(d_legend_scale_x2)
-            && std::isfinite(d_legend_scale_y1)
-            && std::isfinite(d_legend_scale_y2)
-            && qAbs(sx1 - d_legend_scale_x1) <= 1e-12 * qMax(1.0, qAbs(sx1))
+    const bool scalesSame =
+            qAbs(sx1 - d_legend_scale_x1) <= 1e-12 * qMax(1.0, qAbs(sx1))
             && qAbs(sx2 - d_legend_scale_x2) <= 1e-12 * qMax(1.0, qAbs(sx2))
             && qAbs(sy1 - d_legend_scale_y1) <= 1e-12 * qMax(1.0, qAbs(sy1))
             && qAbs(sy2 - d_legend_scale_y2) <= 1e-12 * qMax(1.0, qAbs(sy2));
