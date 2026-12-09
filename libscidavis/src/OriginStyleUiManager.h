@@ -47,10 +47,14 @@ public:
                                        const QString &coordText);
     void updateAutoRecalcIndicator();
     void retranslateUi();
+    void reapplyOriginShortcuts();
     void syncToolbarUserVisibilityFromWidgets();
 
     QList<QToolBar *> originToolBars() const;
     OriginStyleSideRail *sideRail() const { return d_side_rail; }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override;
 
 public slots:
     void onGraphToolStatusText(const QString &txt);
@@ -89,12 +93,16 @@ private:
     void populateAnalysisMenu(WindowKind kind);
     void populateStatisticsMenu(WindowKind kind = WindowKind::Table);
     void populateGadgetsMenu();
+    void populateConnectivityMenu();
     void populateToolsMenu(WindowKind kind);
     void populatePreferencesMenu();
     void populateHelpMenu();
 
     void syncOriginShortcutsForWindow(WindowKind kind);
     void restoreClassicShortcuts();
+    void showCustomizeToolbarsDialog();
+    void resetOriginToolbarsToDefaults();
+    void refreshActionTooltipWithShortcut(QAction *act, const QString &baseTip);
 
     // OriginStyleToolbars.cpp
     void buildOriginToolbars();
@@ -137,6 +145,7 @@ private:
     QToolBar *d_tb_tools = nullptr;
     QToolBar *d_tb_2dgraphs = nullptr;
     QToolBar *d_tb_graph = nullptr;
+    QToolBar *d_tb_object_edit = nullptr;
     QToolBar *d_tb_torigraph = nullptr;
     QHash<QToolBar *, bool> d_toolbar_user_visible;
 
@@ -151,6 +160,10 @@ private:
     QToolButton *d_std_switch_ui_btn = nullptr;
     QToolButton *d_std_import_btn = nullptr;
     QMenu *d_std_import_menu = nullptr;
+    QToolButton *d_tools_reader_btn = nullptr;
+    QMenu *d_tools_reader_menu = nullptr;
+    QToolButton *d_tools_selector_btn = nullptr;
+    QMenu *d_tools_selector_menu = nullptr;
 
     // Column toolbar buttons
     QToolButton *d_col_btn_x = nullptr;
@@ -211,6 +224,7 @@ private:
     QPointer<QMenu> d_menu_analysis;
     QPointer<QMenu> d_menu_statistics;
     QPointer<QMenu> d_menu_gadgets;
+    QPointer<QMenu> d_menu_connectivity;
     QPointer<QMenu> d_menu_tools;
     QPointer<QMenu> d_menu_preferences;
     QPointer<QMenu> d_menu_window;
@@ -219,6 +233,7 @@ private:
 
     // Persistent helper actions owned by OriginStyleUiManager
     QAction *d_act_import_opj = nullptr;
+    QAction *d_act_import_wizard = nullptr;
     QAction *d_act_copy_with_headers = nullptr;
     QAction *d_act_find_replace = nullptr;
     QAction *d_act_sort_table = nullptr;
@@ -228,8 +243,23 @@ private:
     QAction *d_act_toggle_comments = nullptr;
     QAction *d_act_toggle_tabbar = nullptr;
     QAction *d_act_table_dims = nullptr;
+    QAction *d_act_ws_props = nullptr;
+    QAction *d_act_go_to_cell = nullptr;
+    QAction *d_act_add_column = nullptr;
+    QAction *d_act_paste_transposed = nullptr;
+    QAction *d_act_customize_toolbars = nullptr;
+    QAction *d_act_replot = nullptr;
+    QAction *d_act_whole_page = nullptr;
+    QAction *d_act_page_zoom_in = nullptr;
+    QAction *d_act_page_zoom_out = nullptr;
+    QAction *d_act_learning_center = nullptr;
+    QAction *d_act_plot_xyz_contour = nullptr;
+    QAction *d_act_plot_xyz_heatmap = nullptr;
+    QAction *d_act_plot_xyz_surface = nullptr;
     QAction *d_act_options = nullptr;
     QAction *d_act_shortcuts = nullptr;
+    QHash<QAction *, QString> d_classic_base_tips;
+    bool d_event_filter_installed = false;
 
     QPointer<MyWidget> d_bound_window;
     QList<QMetaObject::Connection> d_active_conns;

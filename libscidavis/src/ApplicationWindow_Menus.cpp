@@ -967,6 +967,8 @@ void ApplicationWindow::insertTranslatedStrings()
     updateExplorerAdaptiveLayout(false);
     ModernUiTheme::upgradeAllWindowIcons(this);
     ToriUserAssist::retranslate(this);
+    if (isOriginProUiStyle() && d_origin_ui)
+        d_origin_ui->reapplyOriginShortcuts();
 }
 
 void ApplicationWindow::initMainMenu()
@@ -1241,9 +1243,26 @@ void ApplicationWindow::initMainMenu()
 
     graph->addSeparator(); // layers section
     graph->addAction(actionAutomaticLayout);
-    graph->addAction(actionAddLayer);
-    graph->addAction(actionAddLinkedLayer);
-    graph->addAction(actionAddInsetLayer);
+    {
+        QMenu *newLayerSub = graph->addMenu(tr("New Layer (A&xes)"));
+        newLayerSub->setObjectName(QStringLiteral("Menu_Graph_NewLayer"));
+        newLayerSub->setFont(appFont);
+        newLayerSub->addAction(actionAddLayer);
+        newLayerSub->addSeparator();
+        newLayerSub->addAction(tr("Linked: &Top X"), this, SLOT(addLinkedTopXLayer()));
+        newLayerSub->addAction(tr("Linked: &Right Y"), this, SLOT(addLinkedRightYLayer()));
+        newLayerSub->addAction(actionAddLinkedLayer);
+        newLayerSub->addSeparator();
+        newLayerSub->addAction(tr("Independent: Ri&ght Y"), this,
+                               SLOT(addIndependentRightYLayer()));
+        newLayerSub->addAction(tr("Independent: T&op X"), this, SLOT(addIndependentTopXLayer()));
+        newLayerSub->addAction(tr("Independent: &Both (Top X + Right Y)"), this,
+                               SLOT(addIndependentTopRightLayer()));
+        newLayerSub->addSeparator();
+        newLayerSub->addAction(actionAddInsetLayer);
+    }
+    graph->addAction(tr("Extract to &Graph"), this, SLOT(extractToGraph()));
+    graph->addAction(tr("Extract to La&yers"), this, SLOT(extractToLayers()));
     if (actionMergeGraphs)
         graph->addAction(actionMergeGraphs);
     graph->addAction(actionDeleteLayer);
@@ -3131,6 +3150,30 @@ QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
     }
 
     markerMenu->addSeparator();
+    {
+        QMenu *alignMenu = markerMenu->addMenu(tr("Align && &Order"));
+        alignMenu->setObjectName(QStringLiteral("ContextMenu_Marker_AlignOrder"));
+        alignMenu->setFont(appFont);
+        alignMenu->addAction(tr("Align &Left"), this, SLOT(alignObjectsLeft()));
+        alignMenu->addAction(tr("Align &Right"), this, SLOT(alignObjectsRight()));
+        alignMenu->addAction(tr("Align &Top"), this, SLOT(alignObjectsTop()));
+        alignMenu->addAction(tr("Align &Bottom"), this, SLOT(alignObjectsBottom()));
+        alignMenu->addAction(tr("Align &Horizontal Center"), this, SLOT(alignObjectsHCenter()));
+        alignMenu->addAction(tr("Align &Vertical Center"), this, SLOT(alignObjectsVCenter()));
+        alignMenu->addSeparator();
+        alignMenu->addAction(tr("Distribute Hori&zontally"), this,
+                             SLOT(distributeObjectsHorizontally()));
+        alignMenu->addAction(tr("Distribute Vert&ically"), this,
+                             SLOT(distributeObjectsVertically()));
+        alignMenu->addSeparator();
+        alignMenu->addAction(tr("Same &Width"), this, SLOT(makeObjectsSameWidth()));
+        alignMenu->addAction(tr("Same H&eight"), this, SLOT(makeObjectsSameHeight()));
+        alignMenu->addAction(tr("Same &Size"), this, SLOT(makeObjectsSameSize()));
+        alignMenu->addSeparator();
+        alignMenu->addAction(tr("Bring to &Front"), this, SLOT(bringSelectedObjectToFront()));
+        alignMenu->addAction(tr("Send to Bac&k"), this, SLOT(sendSelectedObjectToBack()));
+    }
+    markerMenu->addSeparator();
     markerMenu->addAction(IconLoader::load("cut"), tr("&Cut"), this, SLOT(cutSelection()));
     markerMenu->addAction(IconLoader::load("copy"), tr("&Copy"), this, SLOT(copySelection()));
     markerMenu->addAction(IconLoader::load("clear"), tr("&Delete"), this,
@@ -3300,7 +3343,9 @@ void ApplicationWindow::showCurveContextMenu(int curveKey)
         return;
     MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     Graph *g = ml ? ml->activeGraph() : nullptr;
-    m->exec(ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml));
+    const QPoint pos = isOriginProUiStyle() ? QCursor::pos()
+                                            : ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml);
+    m->exec(pos);
     m->deleteLater();
 }
 
@@ -3311,7 +3356,9 @@ void ApplicationWindow::showMarkerPopupMenu()
         return;
     MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     Graph *g = ml ? ml->activeGraph() : nullptr;
-    m->exec(ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml));
+    const QPoint pos = isOriginProUiStyle() ? QCursor::pos()
+                                            : ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml);
+    m->exec(pos);
     m->deleteLater();
 }
 
@@ -3325,7 +3372,10 @@ void ApplicationWindow::showGraphContextMenu()
     QMenu cm(this);
     buildGraphContextMenu(cm, plot, false);
     ModernUiTheme::upgradeMenuIcons(&cm);
-    cm.exec(ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot));
+    const QPoint pos = isOriginProUiStyle()
+            ? QCursor::pos()
+            : ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot);
+    cm.exec(pos);
 }
 
 void ApplicationWindow::showLayerButtonContextMenu()
@@ -3338,7 +3388,10 @@ void ApplicationWindow::showLayerButtonContextMenu()
     QMenu cm(this);
     buildGraphContextMenu(cm, plot, true);
     ModernUiTheme::upgradeMenuIcons(&cm);
-    cm.exec(ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot));
+    const QPoint pos = isOriginProUiStyle()
+            ? QCursor::pos()
+            : ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot);
+    cm.exec(pos);
 }
 
 void ApplicationWindow::showWindowContextMenu()
@@ -3354,7 +3407,8 @@ void ApplicationWindow::showWindowContextMenu()
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
         buildGraphContextMenu(cm, ml, false);
         ModernUiTheme::upgradeMenuIcons(&cm);
-        execPos = ToriUx::menuPosOutsideGraph(&cm, execPos, ml->activeGraph(), ml);
+        if (!isOriginProUiStyle())
+            execPos = ToriUx::menuPosOutsideGraph(&cm, execPos, ml->activeGraph(), ml);
     } else if (w->inherits("Graph3D")) {
         Graph3D *g = (Graph3D *)w;
         if (!g->hasData()) {
@@ -4938,6 +4992,25 @@ void ApplicationWindow::createActions()
     actionClustering = new QAction(tr("Clustering (K-Mean&s / Dendrogram)..."), this);
     connect(actionClustering, SIGNAL(triggered()), this, SLOT(showClusteringDialog()));
 
+    actionOneSampleTTest = new QAction(tr("&One-Sample t-Test..."), this);
+    connect(actionOneSampleTTest, SIGNAL(triggered()), this, SLOT(showOneSampleTTestDialog()));
+
+    actionTwoSampleTTest = new QAction(tr("&Two-Sample t-Test..."), this);
+    connect(actionTwoSampleTTest, SIGNAL(triggered()), this, SLOT(showTwoSampleTTestDialog()));
+
+    actionPairedTTest = new QAction(tr("&Paired-Sample t-Test..."), this);
+    connect(actionPairedTTest, SIGNAL(triggered()), this, SLOT(showPairedTTestDialog()));
+
+    actionShowLinearFitDialog = new QAction(tr("&Linear Fit..."), this);
+    connect(actionShowLinearFitDialog, SIGNAL(triggered()), this, SLOT(showLinearFitDialog()));
+
+    actionRunLastAnalysis = new QAction(tr("Run &Last Used"), this);
+    connect(actionRunLastAnalysis, SIGNAL(triggered()), this, SLOT(runLastAnalysisDialog()));
+
+    actionReopenLastAnalysisDialog = new QAction(tr("&Open Last Dialog..."), this);
+    connect(actionReopenLastAnalysisDialog, SIGNAL(triggered()), this,
+            SLOT(reopenLastAnalysisDialog()));
+
     // Round 2: High-DPI Page Copy, 2D Cross-Section Profile Gadget & Domain Analysis
     actionCopyPageImage =
             new QAction(IconLoader::load("copy-page-image"), tr("Cop&y as Image (High-DPI PNG)"), this);
@@ -5398,6 +5471,12 @@ void ApplicationWindow::createActions()
     ASSIGN_ACT_OBJNAME(actionPairedComparisonPlot);
     ASSIGN_ACT_OBJNAME(actionCorrelationMatrix);
     ASSIGN_ACT_OBJNAME(actionClustering);
+    ASSIGN_ACT_OBJNAME(actionOneSampleTTest);
+    ASSIGN_ACT_OBJNAME(actionTwoSampleTTest);
+    ASSIGN_ACT_OBJNAME(actionPairedTTest);
+    ASSIGN_ACT_OBJNAME(actionShowLinearFitDialog);
+    ASSIGN_ACT_OBJNAME(actionRunLastAnalysis);
+    ASSIGN_ACT_OBJNAME(actionReopenLastAnalysisDialog);
     ASSIGN_ACT_OBJNAME(actionCopyPageImage);
     ASSIGN_ACT_OBJNAME(actionGadgetImageProfile);
     ASSIGN_ACT_OBJNAME(actionMatrixFilter2D);
@@ -6249,6 +6328,18 @@ void ApplicationWindow::translateActionsStrings()
         actionCorrelationMatrix->setText(tr("Correlat&ion Matrix Heatmap..."));
     if (actionClustering)
         actionClustering->setText(tr("Clustering (K-Mean&s / Dendrogram)..."));
+    if (actionOneSampleTTest)
+        actionOneSampleTTest->setText(tr("&One-Sample t-Test..."));
+    if (actionTwoSampleTTest)
+        actionTwoSampleTTest->setText(tr("&Two-Sample t-Test..."));
+    if (actionPairedTTest)
+        actionPairedTTest->setText(tr("&Paired-Sample t-Test..."));
+    if (actionShowLinearFitDialog)
+        actionShowLinearFitDialog->setText(tr("&Linear Fit..."));
+    if (actionRunLastAnalysis)
+        actionRunLastAnalysis->setText(tr("Run &Last Used"));
+    if (actionReopenLastAnalysisDialog)
+        actionReopenLastAnalysisDialog->setText(tr("&Open Last Dialog..."));
     if (actionCopyPageImage) {
         actionCopyPageImage->setText(tr("Cop&y as Image (High-DPI PNG)"));
         actionCopyPageImage->setShortcut(tr("Ctrl+Alt+C"));

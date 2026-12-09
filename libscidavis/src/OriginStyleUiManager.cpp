@@ -23,20 +23,25 @@
 #include "core/column/Column.h"
 #include "future/table/future_Table.h"
 
+#include <QAbstractSpinBox>
 #include <QAction>
 #include <QApplication>
 #include <QHBoxLayout>
 #include <QItemSelection>
 #include <QItemSelectionModel>
+#include <QKeyEvent>
 #include <QLabel>
+#include <QLineEdit>
 #include <QLocale>
 #include <QMap>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPair>
+#include <QPlainTextEdit>
 #include <QSignalBlocker>
 #include <QStatusBar>
 #include <QTableView>
+#include <QTextEdit>
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
@@ -65,14 +70,19 @@ OriginStyleUiManager::OriginStyleUiManager(ApplicationWindow *app, QObject *pare
 
 OriginStyleUiManager::~OriginStyleUiManager()
 {
+    if (d_event_filter_installed && qApp) {
+        qApp->removeEventFilter(this);
+        d_event_filter_installed = false;
+    }
     disconnectActiveWindowSignals();
     // Menus are parented to d_app (QWidget), so clean them up if manager is destroyed first.
     const QList<QPointer<QMenu> *> menus = {
-        &d_menu_file,     &d_menu_edit,     &d_menu_view,      &d_menu_toolbars,
-        &d_menu_data,     &d_menu_plot,     &d_menu_column,    &d_menu_worksheet,
-        &d_menu_graph,    &d_menu_matrix,   &d_menu_format,    &d_menu_insert,
-        &d_menu_analysis, &d_menu_statistics, &d_menu_gadgets, &d_menu_tools,
-        &d_menu_preferences, &d_menu_window, &d_menu_help
+        &d_menu_file,      &d_menu_edit,       &d_menu_view,        &d_menu_toolbars,
+        &d_menu_data,      &d_menu_plot,       &d_menu_column,      &d_menu_worksheet,
+        &d_menu_graph,     &d_menu_matrix,     &d_menu_format,      &d_menu_insert,
+        &d_menu_analysis,  &d_menu_statistics, &d_menu_gadgets,     &d_menu_connectivity,
+        &d_menu_tools,     &d_menu_preferences,&d_menu_window,      &d_menu_help,
+        &d_menu_recalc
     };
     for (QPointer<QMenu> *m : menus) {
         if (m && *m) {
@@ -251,6 +261,10 @@ void OriginStyleUiManager::activate(MyWidget *activeWindow)
         return;
     ensureUiBuilt();
     d_active = true;
+    if (!d_event_filter_installed && qApp) {
+        qApp->installEventFilter(this);
+        d_event_filter_installed = true;
+    }
 
     if (d_app->d_ribbon_toolbar)
         d_app->d_ribbon_toolbar->hide();
@@ -302,6 +316,10 @@ void OriginStyleUiManager::deactivate()
     if (!d_app)
         return;
     d_active = false;
+    if (d_event_filter_installed && qApp) {
+        qApp->removeEventFilter(this);
+        d_event_filter_installed = false;
+    }
     disconnectActiveWindowSignals();
     restoreClassicShortcuts();
 
@@ -696,11 +714,73 @@ void OriginStyleUiManager::retranslateUi()
         updateForActiveWindow(d_app->activeWindow());
 }
 
+void OriginStyleUiManager::reapplyOriginShortcuts()
+{
+    if (!d_active || !d_app)
+        return;
+    MyWidget *aw = d_app->activeWindow();
+    syncOriginShortcutsForWindow(classifyWindow(aw));
+    updateToolbarsForWindow(aw);
+}
+
+bool OriginStyleUiManager::eventFilter(QObject *watched, QEvent *event)
+{
+    if (!d_active || !d_app || !event)
+        return QObject::eventFilter(watched, event);
+
+    const QEvent::Type et = event->type();
+    if (et == QEvent::ShortcutOverride) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        const int key = ke->key();
+        if (ke->modifiers() == Qt::NoModifier
+            && (key == Qt::Key_2 || key == Qt::Key_3 || key == Qt::Key_4 || key == Qt::Key_6)) {
+            QWidget *fw = QApplication::focusWidget();
+            const bool inInput = QApplication::activeModalWidget()
+                    || QApplication::activePopupWidget()
+                    || (fw
+                        && (qobject_cast<QLineEdit *>(fw) != nullptr
+                            || qobject_cast<QTextEdit *>(fw) != nullptr
+                            || qobject_cast<QPlainTextEdit *>(fw) != nullptr
+                            || qobject_cast<QAbstractSpinBox *>(fw) != nullptr));
+            if (inInput) {
+                ke->accept();
+                return true;
+            }
+        }
+    }
+    if ((et == QEvent::ShortcutOverride || et == QEvent::KeyPress)
+        && !QApplication::activeModalWidget() && !QApplication::activePopupWidget()) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        if (ke->modifiers() == Qt::ControlModifier && ke->key() == Qt::Key_T) {
+            if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
+                QWidget *fw = QApplication::focusWidget();
+                QWidget *ww = qobject_cast<QWidget *>(watched);
+                const bool inTable = (fw && (fw == tbl || tbl->isAncestorOf(fw)))
+                        || (ww && (ww == tbl || tbl->isAncestorOf(ww)));
+                const bool inTextEditor = fw
+                        && (qobject_cast<QLineEdit *>(fw) != nullptr
+                            || qobject_cast<QTextEdit *>(fw) != nullptr
+                            || qobject_cast<QPlainTextEdit *>(fw) != nullptr);
+                if (inTable && !inTextEditor && tbl->d_future_table) {
+                    if (et == QEvent::ShortcutOverride) {
+                        ke->accept();
+                        return true;
+                    }
+                    tbl->d_future_table->pasteIntoSelectionTransposed();
+                    ke->accept();
+                    return true;
+                }
+            }
+        }
+    }
+    return QObject::eventFilter(watched, event);
+}
+
 QList<QToolBar *> OriginStyleUiManager::originToolBars() const
 {
     QList<QToolBar *> list;
     for (QToolBar *tb : { d_tb_standard, d_tb_column, d_tb_format, d_tb_tools, d_tb_2dgraphs,
-                          d_tb_graph, d_tb_torigraph }) {
+                          d_tb_graph, d_tb_object_edit, d_tb_torigraph }) {
         if (tb)
             list.append(tb);
     }

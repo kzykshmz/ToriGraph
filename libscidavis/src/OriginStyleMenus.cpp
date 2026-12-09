@@ -23,15 +23,227 @@
 #include "Table.h"
 #include "UserAssist.h"
 #include "Workbook.h"
+#include "core/column/Column.h"
 #include "future/matrix/future_Matrix.h"
 #include "future/table/future_Table.h"
 
 #include <QAction>
+#include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMessageBox>
 #include <QToolBar>
+#include <QVector>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace {
+
+QString stripShortcutParenFromTip(const QString &tip)
+{
+    QString out = tip.trimmed();
+    const int openIdx = out.lastIndexOf(QLatin1Char('('));
+    if (openIdx > 0 && out.endsWith(QLatin1Char(')'))) {
+        const QString inside = out.mid(openIdx + 1, out.size() - openIdx - 2);
+        if (inside.contains(QLatin1String("Ctrl"), Qt::CaseInsensitive)
+            || inside.contains(QLatin1String("Alt"), Qt::CaseInsensitive)
+            || inside.contains(QLatin1String("Shift"), Qt::CaseInsensitive)
+            || inside.startsWith(QLatin1Char('F'))
+            || inside == QLatin1String("2") || inside == QLatin1String("3")
+            || inside == QLatin1String("4") || inside == QLatin1String("6")) {
+            out = out.left(openIdx).trimmed();
+        }
+    }
+    return out;
+}
+
+Matrix *gridXYZTableColumnsToMatrix(ApplicationWindow *app, Table *tbl, const QString &purpose)
+{
+    if (!app || !tbl)
+        return nullptr;
+
+    int xCol = -1;
+    int yCol = -1;
+    int zCol = -1;
+    const QStringList selCols = tbl->selectedColumns();
+    for (const QString &name : selCols) {
+        const int idx = tbl->colIndex(name);
+        if (idx < 0 || idx >= tbl->numCols())
+            continue;
+        const SciDAVis::PlotDesignation pd = tbl->colPlotDesignation(idx);
+        if (pd == SciDAVis::X && xCol < 0)
+            xCol = idx;
+        else if (pd == SciDAVis::Y && yCol < 0)
+            yCol = idx;
+        else if (pd == SciDAVis::Z && zCol < 0)
+            zCol = idx;
+    }
+    if (zCol < 0) {
+        for (int c = 0; c < tbl->numCols(); ++c) {
+            if (tbl->colPlotDesignation(c) == SciDAVis::Z) {
+                zCol = c;
+                break;
+            }
+        }
+    }
+    if (xCol < 0) {
+        xCol = (zCol >= 0) ? tbl->colX(zCol) : -1;
+        if (xCol < 0) {
+            for (int c = 0; c < tbl->numCols(); ++c) {
+                if (tbl->colPlotDesignation(c) == SciDAVis::X) {
+                    xCol = c;
+                    break;
+                }
+            }
+        }
+    }
+    if (yCol < 0) {
+        yCol = (zCol >= 0) ? tbl->colY(zCol) : -1;
+        if (yCol < 0) {
+            for (int c = 0; c < tbl->numCols(); ++c) {
+                if (c != xCol && c != zCol && tbl->colPlotDesignation(c) == SciDAVis::Y) {
+                    yCol = c;
+                    break;
+                }
+            }
+        }
+    }
+    // Fallback to first 3 columns if designations were not explicitly set to Z
+    if ((xCol < 0 || yCol < 0 || zCol < 0) && tbl->numCols() >= 3) {
+        QVector<int> picked;
+        for (const QString &name : selCols) {
+            const int idx = tbl->colIndex(name);
+            if (idx >= 0 && !picked.contains(idx))
+                picked.append(idx);
+        }
+        if (picked.size() >= 3) {
+            xCol = picked[0];
+            yCol = picked[1];
+            zCol = picked[2];
+        } else {
+            if (xCol < 0)
+                xCol = 0;
+            if (yCol < 0)
+                yCol = (xCol == 1) ? 0 : 1;
+            if (zCol < 0) {
+                for (int c = tbl->numCols() - 1; c >= 0; --c) {
+                    if (c != xCol && c != yCol) {
+                        zCol = c;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    if (xCol < 0 || yCol < 0 || zCol < 0 || xCol == yCol || yCol == zCol || xCol == zCol) {
+        if (!ApplicationWindow::isNonInteractiveContext(app)) {
+            QMessageBox::information(
+                    app, purpose,
+                    OriginStyleUiManager::tr(
+                            "Please provide at least three columns (X, Y, and Z) in worksheet %1.")
+                            .arg(tbl->name()));
+        }
+        return nullptr;
+    }
+
+    const Column *cx = tbl->column(xCol);
+    const Column *cy = tbl->column(yCol);
+    const Column *cz = tbl->column(zCol);
+    if (!cx || !cy || !cz)
+        return nullptr;
+
+    const int nRows = qMin(cx->rowCount(), qMin(cy->rowCount(), cz->rowCount()));
+    struct Pt3 {
+        double x, y, z;
+    };
+    QVector<Pt3> pts;
+    pts.reserve(nRows);
+    double xMin = std::numeric_limits<double>::infinity();
+    double xMax = -std::numeric_limits<double>::infinity();
+    double yMin = std::numeric_limits<double>::infinity();
+    double yMax = -std::numeric_limits<double>::infinity();
+
+    for (int r = 0; r < nRows; ++r) {
+        if (cx->isInvalid(r) || cy->isInvalid(r) || cz->isInvalid(r))
+            continue;
+        const double xv = cx->valueAt(r);
+        const double yv = cy->valueAt(r);
+        const double zv = cz->valueAt(r);
+        if (!std::isfinite(xv) || !std::isfinite(yv) || !std::isfinite(zv))
+            continue;
+        pts.append({ xv, yv, zv });
+        xMin = qMin(xMin, xv);
+        xMax = qMax(xMax, xv);
+        yMin = qMin(yMin, yv);
+        yMax = qMax(yMax, yv);
+    }
+
+    if (pts.size() < 3) {
+        if (!ApplicationWindow::isNonInteractiveContext(app)) {
+            QMessageBox::information(
+                    app, purpose,
+                    OriginStyleUiManager::tr(
+                            "Need at least 3 valid numeric (X, Y, Z) rows in worksheet %1.")
+                            .arg(tbl->name()));
+        }
+        return nullptr;
+    }
+
+    if (qAbs(xMax - xMin) < 1e-12) {
+        xMin -= 0.5;
+        xMax += 0.5;
+    }
+    if (qAbs(yMax - yMin) < 1e-12) {
+        yMin -= 0.5;
+        yMax += 0.5;
+    }
+
+    const int gridN = 31;
+    const QString mName = app->generateUniqueName(app->defaultMatrixBaseName());
+    Matrix *mat = app->newMatrix(mName, gridN, gridN);
+    if (!mat)
+        return nullptr;
+    mat->setCoordinates(xMin, xMax, yMin, yMax);
+
+    const double dx = (xMax - xMin) / double(gridN - 1);
+    const double dy = (yMax - yMin) / double(gridN - 1);
+    const double spanSq = (xMax - xMin) * (xMax - xMin) + (yMax - yMin) * (yMax - yMin);
+    const double exactEpsSq = qMax(1e-24, spanSq * 1e-12);
+
+    for (int r = 0; r < gridN; ++r) {
+        const double gy = yMin + double(r) * dy;
+        for (int c = 0; c < gridN; ++c) {
+            const double gx = xMin + double(c) * dx;
+            double wSum = 0.0;
+            double wzSum = 0.0;
+            bool exact = false;
+            double exactZ = 0.0;
+            for (const Pt3 &p : pts) {
+                const double ddx = gx - p.x;
+                const double ddy = gy - p.y;
+                const double d2 = ddx * ddx + ddy * ddy;
+                if (d2 <= exactEpsSq) {
+                    exact = true;
+                    exactZ = p.z;
+                    break;
+                }
+                const double w = 1.0 / d2;
+                wSum += w;
+                wzSum += w * p.z;
+            }
+            mat->setCell(r, c, exact ? exactZ : (wSum > 0.0 ? wzSum / wSum : 0.0));
+        }
+    }
+    mat->notifyChanges();
+    return mat;
+}
+
+} // namespace
 
 void OriginStyleUiManager::buildOriginMenus()
 {
@@ -61,6 +273,7 @@ void OriginStyleUiManager::buildOriginMenus()
     makeMenu(d_menu_analysis, QStringLiteral("OriginMenu_Analysis"), tr("&Analysis"));
     makeMenu(d_menu_statistics, QStringLiteral("OriginMenu_Statistics"), tr("&Statistics"));
     makeMenu(d_menu_gadgets, QStringLiteral("OriginMenu_Gadgets"), tr("Gadgets"));
+    makeMenu(d_menu_connectivity, QStringLiteral("OriginMenu_Connectivity"), tr("Co&nnectivity"));
     makeMenu(d_menu_tools, QStringLiteral("OriginMenu_Tools"), tr("&Tools"));
     makeMenu(d_menu_preferences, QStringLiteral("OriginMenu_Preferences"), tr("P&references"));
     makeMenu(d_menu_window, QStringLiteral("OriginMenu_Window"), tr("&Window"));
@@ -230,6 +443,176 @@ void OriginStyleUiManager::buildOriginMenus()
             ToriUserAssist::showShortcutDialog(d_app);
     });
 
+    auto registerWindowAction = [this](QAction *act, const QString &objName) {
+        if (!act)
+            return;
+        act->setObjectName(objName);
+        if (d_app)
+            d_app->addAction(act);
+    };
+
+    d_act_import_wizard =
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("import-csv"), 16, false),
+                        tr("Import &Wizard..."), this);
+    registerWindowAction(d_act_import_wizard, QStringLiteral("OriginActImportWizard"));
+    connect(d_act_import_wizard, &QAction::triggered, this, [this]() {
+        if (d_app)
+            d_app->importASCII();
+    });
+
+    d_act_go_to_cell = new QAction(IconLoader::duotoneIcon(QStringLiteral("find"), 16, false),
+                                   tr("&Go to Cell..."), this);
+    registerWindowAction(d_act_go_to_cell, QStringLiteral("OriginActGoToCell"));
+    connect(d_act_go_to_cell, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
+            if (tbl->d_future_table)
+                tbl->d_future_table->goToCell();
+        }
+    });
+
+    d_act_add_column = new QAction(IconLoader::duotoneIcon(QStringLiteral("col-add"), 16, false),
+                                   tr("Add Co&lumn"), this);
+    registerWindowAction(d_act_add_column, QStringLiteral("OriginActAddColumn"));
+    connect(d_act_add_column, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow()))
+            tbl->addCol();
+    });
+
+    d_act_paste_transposed = new QAction(IconLoader::duotoneIcon(QStringLiteral("paste"), 16, false),
+                                         tr("Paste Transp&osed"), this);
+    d_act_paste_transposed->setObjectName(QStringLiteral("OriginActPasteTransposed"));
+    connect(d_act_paste_transposed, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
+            if (tbl->d_future_table)
+                tbl->d_future_table->pasteIntoSelectionTransposed();
+        }
+    });
+
+    d_act_customize_toolbars =
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 16, false),
+                        tr("C&ustomize Toolbars..."), this);
+    registerWindowAction(d_act_customize_toolbars, QStringLiteral("OriginActCustomizeToolbars"));
+    connect(d_act_customize_toolbars, &QAction::triggered, this,
+            [this]() { showCustomizeToolbarsDialog(); });
+
+    d_act_ws_props =
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("table-dimensions"), 16, false),
+                        tr("Worksheet &Properties..."), this);
+    registerWindowAction(d_act_ws_props, QStringLiteral("OriginActWorksheetProperties"));
+    connect(d_act_ws_props, &QAction::triggered, this, [this]() {
+        if (!d_app || ApplicationWindow::isNonInteractiveContext(d_app))
+            return;
+        if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
+            if (tbl->d_future_table)
+                tbl->d_future_table->dimensionsDialog();
+        }
+    });
+
+    d_act_replot = new QAction(IconLoader::duotoneIcon(QStringLiteral("recalc-now"), 16, false),
+                               tr("Re&fresh / Replot"), this);
+    registerWindowAction(d_act_replot, QStringLiteral("OriginActReplot"));
+    connect(d_act_replot, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow())) {
+            for (Graph *g : ml->layersList()) {
+                if (g)
+                    g->replot();
+            }
+        } else if (Graph3D *g3 = qobject_cast<Graph3D *>(d_app->activeWindow())) {
+            g3->update();
+        }
+    });
+
+    d_act_whole_page = new QAction(IconLoader::duotoneIcon(QStringLiteral("fit-page"), 16, false),
+                                   tr("&Whole Page"), this);
+    registerWindowAction(d_act_whole_page, QStringLiteral("OriginActWholePage"));
+    connect(d_act_whole_page, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow()))
+            ml->fitPageZoomToViewport();
+    });
+
+    d_act_page_zoom_in = new QAction(IconLoader::duotoneIcon(QStringLiteral("zoom-in"), 16, false),
+                                     tr("Zoom &In (Page)"), this);
+    registerWindowAction(d_act_page_zoom_in, QStringLiteral("OriginActPageZoomIn"));
+    connect(d_act_page_zoom_in, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow()))
+            ml->setPageZoom(MultiLayer::nextPageZoomStep(ml->pageZoom(), true));
+    });
+
+    d_act_page_zoom_out = new QAction(IconLoader::duotoneIcon(QStringLiteral("zoom-out"), 16, false),
+                                      tr("Zoom &Out (Page)"), this);
+    registerWindowAction(d_act_page_zoom_out, QStringLiteral("OriginActPageZoomOut"));
+    connect(d_act_page_zoom_out, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->activeWindow()))
+            ml->setPageZoom(MultiLayer::nextPageZoomStep(ml->pageZoom(), false));
+    });
+
+    d_act_learning_center =
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("sample-gallery"), 16, false),
+                        tr("&Learning Center..."), this);
+    registerWindowAction(d_act_learning_center, QStringLiteral("OriginActLearningCenter"));
+    connect(d_act_learning_center, &QAction::triggered, this, [this]() {
+        if (d_app)
+            d_app->showSampleGalleryDialog();
+    });
+
+    d_act_plot_xyz_contour =
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-contour"), 16, false),
+                        tr("Contour from &XYZ..."), this);
+    d_act_plot_xyz_contour->setObjectName(QStringLiteral("OriginActPlotXyzContour"));
+    connect(d_act_plot_xyz_contour, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        Table *tbl = qobject_cast<Table *>(d_app->activeWindow());
+        if (Matrix *mat = gridXYZTableColumnsToMatrix(d_app, tbl, tr("Contour from XYZ")))
+            d_app->plotContour(mat);
+    });
+
+    d_act_plot_xyz_heatmap =
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-heatmap"), 16, false),
+                        tr("&Heatmap from XYZ..."), this);
+    d_act_plot_xyz_heatmap->setObjectName(QStringLiteral("OriginActPlotXyzHeatmap"));
+    connect(d_act_plot_xyz_heatmap, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        Table *tbl = qobject_cast<Table *>(d_app->activeWindow());
+        if (Matrix *mat = gridXYZTableColumnsToMatrix(d_app, tbl, tr("Heatmap from XYZ")))
+            d_app->plotColorMap(mat);
+    });
+
+    d_act_plot_xyz_surface =
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-3d-surface"), 16, false),
+                        tr("3D Surfac&e from XYZ..."), this);
+    d_act_plot_xyz_surface->setObjectName(QStringLiteral("OriginActPlotXyzSurface"));
+    connect(d_act_plot_xyz_surface, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        Table *tbl = qobject_cast<Table *>(d_app->activeWindow());
+        if (Matrix *mat = gridXYZTableColumnsToMatrix(d_app, tbl, tr("3D Surface from XYZ"))) {
+            d_app->activateSubWindow(mat);
+            d_app->plot3DWireSurface();
+        }
+    });
+
+    // Attach remaining key-bound Origin helper actions to d_app so shortcuts trigger globally.
+    for (QAction *a : { d_act_col_props, d_act_find_replace, d_act_options }) {
+        if (a && d_app)
+            d_app->addAction(a);
+    }
+
     connect(d_menu_window, &QMenu::aboutToShow, this, [this]() {
         if (!d_app || !d_menu_window)
             return;
@@ -263,6 +646,7 @@ void OriginStyleUiManager::buildOriginMenus()
     populateInsertMenu();
     populateStatisticsMenu();
     populateGadgetsMenu();
+    populateConnectivityMenu();
     populatePreferencesMenu();
     populateHelpMenu();
     d_has_built_menus_once = true;
@@ -280,11 +664,12 @@ void OriginStyleUiManager::populateFileMenu()
     newSub->setFont(d_app->appFont);
     if (d_app->actionNewProject)
         newSub->addAction(d_app->actionNewProject);
-    if (d_app->actionNewTable)
-        newSub->addAction(d_app->actionNewTable);
+    // A-13: single Workbook entry in New submenu (avoid duplicating New Table + New Workbook)
     if (WorkbookManager *wb = WorkbookManager::instance(d_app)) {
         if (QAction *wbAct = wb->newWorkbookAction())
             newSub->addAction(wbAct);
+    } else if (d_app->actionNewTable) {
+        newSub->addAction(d_app->actionNewTable);
     }
     if (d_app->actionNewMatrix)
         newSub->addAction(d_app->actionNewMatrix);
@@ -308,6 +693,8 @@ void OriginStyleUiManager::populateFileMenu()
     importSub->setFont(d_app->appFont);
     if (d_app->actionLoad)
         importSub->addAction(d_app->actionLoad);
+    if (d_act_import_wizard)
+        importSub->addAction(d_act_import_wizard);
     if (QAction *actExcel = d_app->findChild<QAction *>(QStringLiteral("actionImportExcel")))
         importSub->addAction(actExcel);
     if (d_act_import_opj)
@@ -376,10 +763,14 @@ void OriginStyleUiManager::populateEditMenu()
         d_menu_edit->addAction(d_app->actionCopySelection);
     if (d_act_copy_with_headers)
         d_menu_edit->addAction(d_act_copy_with_headers);
+    if (d_app->actionCopyGraphOle)
+        d_menu_edit->addAction(d_app->actionCopyGraphOle);
     if (d_app->actionCopyPageImage)
         d_menu_edit->addAction(d_app->actionCopyPageImage);
     if (d_app->actionPasteSelection)
         d_menu_edit->addAction(d_app->actionPasteSelection);
+    if (d_act_paste_transposed)
+        d_menu_edit->addAction(d_act_paste_transposed);
     if (d_app->actionClearSelection)
         d_menu_edit->addAction(d_app->actionClearSelection);
     if (d_act_find_replace) {
@@ -396,8 +787,6 @@ void OriginStyleUiManager::populateEditMenu()
         d_menu_edit->addAction(d_app->actionFormatPainter);
     if (d_app->pasteFormatSpecialMenu)
         d_menu_edit->addMenu(d_app->pasteFormatSpecialMenu);
-    if (d_app->actionCopyGraphOle)
-        d_menu_edit->addAction(d_app->actionCopyGraphOle);
     if (d_app->actionOleEmbedWholeProject)
         d_menu_edit->addAction(d_app->actionOleEmbedWholeProject);
     if (d_app->actionCopyWindow)
@@ -418,11 +807,6 @@ void OriginStyleUiManager::populateViewMenu()
         return;
     d_menu_view->clear();
 
-    if (d_app->uiStyleMenu) {
-        d_menu_view->addMenu(d_app->uiStyleMenu);
-        d_menu_view->addSeparator();
-    }
-
     if (d_menu_toolbars) {
         d_menu_toolbars->clear();
         for (QToolBar *tb : originToolBars()) {
@@ -433,8 +817,11 @@ void OriginStyleUiManager::populateViewMenu()
             d_menu_toolbars->addSeparator();
             d_menu_toolbars->addAction(d_side_rail->toggleViewAction());
         }
-        if (d_app->locktoolbar) {
+        if (d_act_customize_toolbars) {
             d_menu_toolbars->addSeparator();
+            d_menu_toolbars->addAction(d_act_customize_toolbars);
+        }
+        if (d_app->locktoolbar) {
             d_menu_toolbars->addAction(d_app->locktoolbar);
         }
         d_menu_view->addMenu(d_menu_toolbars);
@@ -455,20 +842,20 @@ void OriginStyleUiManager::populateViewMenu()
     if (d_app->actionShowConsole)
         d_menu_view->addAction(d_app->actionShowConsole);
 #endif
-    if (d_app->actionOpenPythonConsole)
-        d_menu_view->addAction(d_app->actionOpenPythonConsole);
 
     d_menu_view->addSeparator();
-    if (d_app->actionCommandPalette)
-        d_menu_view->addAction(d_app->actionCommandPalette);
+    if (d_act_page_zoom_in)
+        d_menu_view->addAction(d_act_page_zoom_in);
+    if (d_act_page_zoom_out)
+        d_menu_view->addAction(d_act_page_zoom_out);
+    if (d_act_whole_page)
+        d_menu_view->addAction(d_act_whole_page);
     if (d_app->actionToggleFocusHudMode)
         d_menu_view->addAction(d_app->actionToggleFocusHudMode);
     if (d_app->actionTogglePageView)
         d_menu_view->addAction(d_app->actionTogglePageView);
     if (d_app->actionToggleMiniToolbar)
         d_menu_view->addAction(d_app->actionToggleMiniToolbar);
-    if (d_app->actionShowPlotWizard)
-        d_menu_view->addAction(d_app->actionShowPlotWizard);
 
     d_menu_view->addSeparator();
     if (d_app->actionWorkspaceLayoutTabbed)
@@ -477,11 +864,6 @@ void OriginStyleUiManager::populateViewMenu()
         d_menu_view->addAction(d_app->actionWorkspaceLayoutSplit);
     if (d_app->actionWorkspaceLayoutMdi)
         d_menu_view->addAction(d_app->actionWorkspaceLayoutMdi);
-
-    if (d_app->languageMenu) {
-        d_menu_view->addSeparator();
-        d_menu_view->addMenu(d_app->languageMenu);
-    }
 }
 
 void OriginStyleUiManager::populateDataMenu(WindowKind kind)
@@ -491,8 +873,6 @@ void OriginStyleUiManager::populateDataMenu(WindowKind kind)
     d_menu_data->clear();
 
     if (kind == WindowKind::Graph2D) {
-        if (d_app->actionShowCurvesDialog)
-            d_menu_data->addAction(d_app->actionShowCurvesDialog);
         if (d_app->actionEditCurveRange)
             d_menu_data->addAction(d_app->actionEditCurveRange);
         if (d_app->actionCurveFullRange)
@@ -513,26 +893,15 @@ void OriginStyleUiManager::populateDataMenu(WindowKind kind)
             d_menu_data->addAction(d_app->actionGraphDigitizer);
         }
     } else {
-        if (d_app->actionLoad)
-            d_menu_data->addAction(d_app->actionLoad);
-        if (QAction *actExcel = d_app->findChild<QAction *>(QStringLiteral("actionImportExcel")))
-            d_menu_data->addAction(actExcel);
-        if (d_app->actionReimportData)
-            d_menu_data->addAction(d_app->actionReimportData);
-        d_menu_data->addSeparator();
-        if (d_act_sort_table)
-            d_menu_data->addAction(d_act_sort_table);
+        // A-13: Avoid duplicating File->Import / Worksheet->Sort / Column->Set Column Values;
+        // keep Data focused on Go to Cell, Normalize, and Recalculation.
+        if (d_act_go_to_cell)
+            d_menu_data->addAction(d_act_go_to_cell);
         if (d_act_normalize_cols)
             d_menu_data->addAction(d_act_normalize_cols);
-        if (d_act_col_props)
-            d_menu_data->addAction(d_act_col_props);
         if (d_menu_recalc) {
             d_menu_data->addSeparator();
             d_menu_data->addMenu(d_menu_recalc);
-        }
-        if (d_app->actionConvertTable) {
-            d_menu_data->addSeparator();
-            d_menu_data->addAction(d_app->actionConvertTable);
         }
     }
 }
@@ -541,20 +910,141 @@ void OriginStyleUiManager::populatePlotMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_plot)
         return;
+    qDeleteAll(d_menu_plot->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     d_menu_plot->clear();
 
+    auto makeSub = [this](const QString &objName, const QString &title) -> QMenu * {
+        QMenu *sub = d_menu_plot->addMenu(title);
+        sub->setObjectName(objName);
+        sub->setFont(d_app->appFont);
+        return sub;
+    };
+
     if (kind == WindowKind::Matrix) {
-        if (d_app->plot3DMenu) {
-            for (QAction *a : d_app->plot3DMenu->actions())
-                d_menu_plot->addAction(a);
-        }
+        QMenu *contourSub = makeSub(QStringLiteral("OriginMenu_Plot_Contour"), tr("&Contour"));
+        if (d_app->actionColorMap)
+            contourSub->addAction(d_app->actionColorMap);
+        if (d_app->actionContourMap)
+            contourSub->addAction(d_app->actionContourMap);
+        if (d_app->actionGrayMap)
+            contourSub->addAction(d_app->actionGrayMap);
+
+        QMenu *plot3DSub = makeSub(QStringLiteral("OriginMenu_Plot_3D"), tr("&3D"));
+        if (d_app->actionPlot3DWireFrame)
+            plot3DSub->addAction(d_app->actionPlot3DWireFrame);
+        if (d_app->actionPlot3DHiddenLine)
+            plot3DSub->addAction(d_app->actionPlot3DHiddenLine);
+        if (d_app->actionPlot3DPolygons)
+            plot3DSub->addAction(d_app->actionPlot3DPolygons);
+        if (d_app->actionPlot3DWireSurface)
+            plot3DSub->addAction(d_app->actionPlot3DWireSurface);
+        plot3DSub->addSeparator();
+        if (d_app->actionPlot3DBars)
+            plot3DSub->addAction(d_app->actionPlot3DBars);
+        if (d_app->actionPlot3DScatter)
+            plot3DSub->addAction(d_app->actionPlot3DScatter);
         return;
     }
 
-    if (d_app->plot2D) {
-        for (QAction *a : d_app->plot2D->actions())
-            d_menu_plot->addAction(a);
+    auto addProxyAction = [](QMenu *targetMenu, QAction *src, const QString &textOverride) {
+        if (!targetMenu || !src)
+            return;
+        QAction *proxy = new QAction(src->icon(), textOverride, targetMenu);
+        proxy->setEnabled(src->isEnabled());
+        proxy->setToolTip(src->toolTip());
+        proxy->setCheckable(src->isCheckable());
+        if (src->isCheckable())
+            proxy->setChecked(src->isChecked());
+        QObject::connect(proxy, &QAction::triggered, src, &QAction::trigger);
+        targetMenu->addAction(proxy);
+    };
+
+    // A-03 & A-42: 8 OriginPro category submenus
+    QMenu *basic2d = makeSub(QStringLiteral("OriginMenu_Plot_Basic2D"), tr("Basic &2D"));
+    for (QAction *a : { d_app->actionPlotL, d_app->actionPlotP, d_app->actionPlotLP,
+                        d_app->actionPlotVerticalDropLines }) {
+        if (a)
+            basic2d->addAction(a);
     }
+    addProxyAction(basic2d, d_app->actionPlotSpline, tr("Spl&ine"));
+    for (QAction *a : { d_app->actionPlotVertSteps, d_app->actionPlotHorSteps,
+                        d_app->actionPlotBubble }) {
+        if (a)
+            basic2d->addAction(a);
+    }
+    addProxyAction(basic2d, ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActColorScatter),
+                   tr("Color-Mapped S&catter (Z)..."));
+
+    QMenu *barPieArea = makeSub(QStringLiteral("OriginMenu_Plot_BarPieArea"), tr("&Bar, Pie, Area"));
+    for (QAction *a : { d_app->actionPlotVerticalBars, d_app->actionPlotStackedBars,
+                        d_app->actionPlotStackedBars100, d_app->actionPlotHorizontalBars,
+                        d_app->actionPlotStackedHorizontalBars,
+                        d_app->actionPlotStackedHorizontalBars100 }) {
+        if (a)
+            barPieArea->addAction(a);
+    }
+    barPieArea->addSeparator();
+    for (QAction *a : { d_app->actionPlotArea, d_app->actionPlotStackedArea, d_app->actionPlotPie }) {
+        if (a)
+            barPieArea->addAction(a);
+    }
+
+    QMenu *multiPanel = makeSub(QStringLiteral("OriginMenu_Plot_MultiPanel"),
+                                tr("Multi-&Panel / Multi-Axis"));
+    for (QAction *a : { d_app->actionPlotDoubleY, d_app->actionPlotYOffsetStack,
+                        d_app->actionPlot2VerticalLayers, d_app->actionPlot2HorizontalLayers,
+                        d_app->actionPlot4Layers, d_app->actionPlotStackedLayers }) {
+        if (a)
+            multiPanel->addAction(a);
+    }
+
+    QMenu *statSub = makeSub(QStringLiteral("OriginMenu_Plot_Statistical"), tr("&Statistical"));
+    for (QAction *a : { d_app->actionPlotHistogram,
+                        ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActHistogramCumulative),
+                        d_app->actionPlotStackedHistograms, d_app->actionBoxPlot,
+                        d_app->actionPlotGroupedBox, d_app->actionPlotViolin,
+                        d_app->actionPlotPareto, d_app->actionPlotQQ,
+                        ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActLognormalProbability),
+                        ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActGumbelProbability),
+                        d_app->actionPlotScatterMatrix }) {
+        if (a)
+            statSub->addAction(a);
+    }
+
+    QMenu *contourSub = makeSub(QStringLiteral("OriginMenu_Plot_Contour"), tr("&Contour"));
+    if (d_act_plot_xyz_contour)
+        contourSub->addAction(d_act_plot_xyz_contour);
+    if (d_act_plot_xyz_heatmap)
+        contourSub->addAction(d_act_plot_xyz_heatmap);
+    if (QAction *dens = ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActDensity2D))
+        contourSub->addAction(dens);
+
+    QMenu *spec2d = makeSub(QStringLiteral("OriginMenu_Plot_Specialized2D"),
+                            tr("Spec&ialized 2D"));
+    for (QAction *a : { d_app->actionPlotPolarData, d_app->actionPlotTernary,
+                        d_app->actionPlotVectXYXY, d_app->actionPlotVectXYAM }) {
+        if (a)
+            spec2d->addAction(a);
+    }
+    addProxyAction(spec2d, ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActPoleFigure),
+                   tr("Pole &Figure (XRD)..."));
+
+    QMenu *plot3DSub = makeSub(QStringLiteral("OriginMenu_Plot_3D"), tr("&3D"));
+    for (QAction *a : { d_act_plot_xyz_surface, d_app->actionPlot3DScatter,
+                        d_app->actionPlot3DTrajectory, d_app->actionPlot3DBars,
+                        d_app->actionPlot3DRibbon }) {
+        if (a)
+            plot3DSub->addAction(a);
+    }
+
+    QMenu *tplLib = makeSub(QStringLiteral("OriginMenu_Plot_TemplateLibrary"),
+                            tr("Template &Library"));
+    if (d_app->actionApplyTableTemplate)
+        tplLib->addAction(d_app->actionApplyTableTemplate);
+    if (d_app->actionOpenTemplate)
+        tplLib->addAction(d_app->actionOpenTemplate);
+    if (d_app->actionSaveTemplate)
+        tplLib->addAction(d_app->actionSaveTemplate);
 }
 
 void OriginStyleUiManager::populateColumnMenu(Table *tbl)
@@ -613,8 +1103,6 @@ void OriginStyleUiManager::populateWorksheetMenu(Table *tbl)
         d_menu_worksheet->setTitle(tr("Wor&ksheet"));
         d_menu_worksheet->addSeparator();
     }
-    if (d_app->actionApplyTableTemplate)
-        d_menu_worksheet->addAction(d_app->actionApplyTableTemplate);
     if (d_app->actionShowExportASCIIDialog)
         d_menu_worksheet->addAction(d_app->actionShowExportASCIIDialog);
     d_menu_worksheet->addSeparator();
@@ -627,9 +1115,12 @@ void OriginStyleUiManager::populateGraphMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_graph)
         return;
+    qDeleteAll(d_menu_graph->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     d_menu_graph->clear();
 
     if (kind == WindowKind::Graph3D) {
+        if (d_act_replot)
+            d_menu_graph->addAction(d_act_replot);
         if (d_app->actionEditSurfacePlot)
             d_menu_graph->addAction(d_app->actionEditSurfacePlot);
         if (d_app->actionAdd3DData)
@@ -660,10 +1151,57 @@ void OriginStyleUiManager::populateGraphMenu(WindowKind kind)
         return;
     }
 
-    if (d_app->graph) {
-        for (QAction *a : d_app->graph->actions())
-            d_menu_graph->addAction(a);
+    if (d_app->actionShowCurvesDialog)
+        d_menu_graph->addAction(d_app->actionShowCurvesDialog);
+
+    // A-25: New Layer (Axes) submenu + Extract to Graph / Layers
+    QMenu *newLayerSub = d_menu_graph->addMenu(tr("New Layer (A&xes)"));
+    newLayerSub->setObjectName(QStringLiteral("OriginMenu_Graph_NewLayer"));
+    newLayerSub->setFont(d_app->appFont);
+    if (d_app->actionAddLayer)
+        newLayerSub->addAction(d_app->actionAddLayer);
+    newLayerSub->addSeparator();
+    newLayerSub->addAction(tr("Linked: &Top X"), d_app.data(), SLOT(addLinkedTopXLayer()));
+    newLayerSub->addAction(tr("Linked: &Right Y"), d_app.data(), SLOT(addLinkedRightYLayer()));
+    if (d_app->actionAddLinkedLayer)
+        newLayerSub->addAction(d_app->actionAddLinkedLayer);
+    newLayerSub->addSeparator();
+    newLayerSub->addAction(tr("Independent: Ri&ght Y"), d_app.data(),
+                           SLOT(addIndependentRightYLayer()));
+    newLayerSub->addAction(tr("Independent: T&op X"), d_app.data(),
+                           SLOT(addIndependentTopXLayer()));
+    newLayerSub->addAction(tr("Independent: &Both (Top X + Right Y)"), d_app.data(),
+                           SLOT(addIndependentTopRightLayer()));
+    if (d_app->actionAddInsetLayer) {
+        newLayerSub->addSeparator();
+        newLayerSub->addAction(d_app->actionAddInsetLayer);
     }
+
+    QAction *actExtGraph =
+            d_menu_graph->addAction(tr("Extract to &Graph"), d_app.data(), SLOT(extractToGraph()));
+    actExtGraph->setObjectName(QStringLiteral("OriginActExtractToGraph"));
+    QAction *actExtLayers = d_menu_graph->addAction(tr("Extract to La&yers"), d_app.data(),
+                                                    SLOT(extractToLayers()));
+    actExtLayers->setObjectName(QStringLiteral("OriginActExtractToLayers"));
+
+    d_menu_graph->addSeparator();
+    if (d_app->actionAutomaticLayout)
+        d_menu_graph->addAction(d_app->actionAutomaticLayout);
+    if (d_app->actionMergeGraphs)
+        d_menu_graph->addAction(d_app->actionMergeGraphs);
+    if (d_app->actionDeleteLayer)
+        d_menu_graph->addAction(d_app->actionDeleteLayer);
+    if (d_app->actionShowLayerDialog)
+        d_menu_graph->addAction(d_app->actionShowLayerDialog);
+
+    d_menu_graph->addSeparator();
+    if (d_app->actionWaterfallStackOffset)
+        d_menu_graph->addAction(d_app->actionWaterfallStackOffset);
+    if (d_app->actionResetStackOffsets)
+        d_menu_graph->addAction(d_app->actionResetStackOffsets);
+    if (d_app->actionBatchPlot)
+        d_menu_graph->addAction(d_app->actionBatchPlot);
+
     d_menu_graph->addSeparator();
     if (d_app->actionFitPageToLayers)
         d_menu_graph->addAction(d_app->actionFitPageToLayers);
@@ -671,6 +1209,8 @@ void OriginStyleUiManager::populateGraphMenu(WindowKind kind)
         d_menu_graph->addAction(d_app->actionFitLayersToPage);
     if (d_app->actionUnzoom)
         d_menu_graph->addAction(d_app->actionUnzoom);
+    if (d_act_replot)
+        d_menu_graph->addAction(d_act_replot);
 }
 
 void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
@@ -735,11 +1275,11 @@ void OriginStyleUiManager::populateFormatMenu(WindowKind kind, MyWidget *w)
 {
     if (!d_app || !d_menu_format)
         return;
+    qDeleteAll(d_menu_format->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     d_menu_format->clear();
 
     if (kind == WindowKind::Table) {
-        if (d_act_col_props)
-            d_menu_format->addAction(d_act_col_props);
+        // A-13: Column Properties lives in Column menu; Format keeps Type & Format and view/size items
         if (d_act_col_type_format)
             d_menu_format->addAction(d_act_col_type_format);
         d_menu_format->addSeparator();
@@ -747,12 +1287,8 @@ void OriginStyleUiManager::populateFormatMenu(WindowKind kind, MyWidget *w)
             d_menu_format->addAction(d_act_toggle_comments);
         if (d_act_toggle_tabbar)
             d_menu_format->addAction(d_act_toggle_tabbar);
-        if (d_act_table_dims)
-            d_menu_format->addAction(d_act_table_dims);
-        if (d_app->actionApplyTableTemplate) {
-            d_menu_format->addSeparator();
-            d_menu_format->addAction(d_app->actionApplyTableTemplate);
-        }
+        if (d_act_ws_props)
+            d_menu_format->addAction(d_act_ws_props);
         return;
     }
 
@@ -794,7 +1330,7 @@ void OriginStyleUiManager::populateFormatMenu(WindowKind kind, MyWidget *w)
         return;
     }
 
-    // Graph2D (default)
+    // Graph2D (default) — Copy/Paste Format live in Edit; Format holds object/axis/page/alignment
     if (d_app->actionShowPlotDialog)
         d_menu_format->addAction(d_app->actionShowPlotDialog);
     d_menu_format->addSeparator();
@@ -820,23 +1356,33 @@ void OriginStyleUiManager::populateFormatMenu(WindowKind kind, MyWidget *w)
     if (d_app->actionApplyStyleToMultipleGraphs)
         d_menu_format->addAction(d_app->actionApplyStyleToMultipleGraphs);
     d_menu_format->addSeparator();
-    if (d_app->actionCopyGraphFormat)
-        d_menu_format->addAction(d_app->actionCopyGraphFormat);
-    if (d_app->actionPasteGraphFormat)
-        d_menu_format->addAction(d_app->actionPasteGraphFormat);
-    if (d_app->actionFormatPainter)
-        d_menu_format->addAction(d_app->actionFormatPainter);
-    if (d_app->pasteFormatSpecialMenu)
-        d_menu_format->addMenu(d_app->pasteFormatSpecialMenu);
-    d_menu_format->addSeparator();
     if (d_app->actionPageSetup)
         d_menu_format->addAction(d_app->actionPageSetup);
     if (d_app->actionShowPlotGeometryDialog)
         d_menu_format->addAction(d_app->actionShowPlotGeometryDialog);
-    if (d_app->actionFitPageToLayers)
-        d_menu_format->addAction(d_app->actionFitPageToLayers);
-    if (d_app->actionFitLayersToPage)
-        d_menu_format->addAction(d_app->actionFitLayersToPage);
+
+    // A-35: Align & Order submenu
+    QMenu *alignMenu = d_menu_format->addMenu(tr("Align && &Order"));
+    alignMenu->setObjectName(QStringLiteral("OriginMenu_Format_AlignOrder"));
+    alignMenu->setFont(d_app->appFont);
+    alignMenu->addAction(tr("Align &Left"), d_app.data(), SLOT(alignObjectsLeft()));
+    alignMenu->addAction(tr("Align &Right"), d_app.data(), SLOT(alignObjectsRight()));
+    alignMenu->addAction(tr("Align &Top"), d_app.data(), SLOT(alignObjectsTop()));
+    alignMenu->addAction(tr("Align &Bottom"), d_app.data(), SLOT(alignObjectsBottom()));
+    alignMenu->addAction(tr("Align &Horizontal Center"), d_app.data(), SLOT(alignObjectsHCenter()));
+    alignMenu->addAction(tr("Align &Vertical Center"), d_app.data(), SLOT(alignObjectsVCenter()));
+    alignMenu->addSeparator();
+    alignMenu->addAction(tr("Distribute Hori&zontally"), d_app.data(),
+                         SLOT(distributeObjectsHorizontally()));
+    alignMenu->addAction(tr("Distribute Vert&ically"), d_app.data(),
+                         SLOT(distributeObjectsVertically()));
+    alignMenu->addSeparator();
+    alignMenu->addAction(tr("Same &Width"), d_app.data(), SLOT(makeObjectsSameWidth()));
+    alignMenu->addAction(tr("Same H&eight"), d_app.data(), SLOT(makeObjectsSameHeight()));
+    alignMenu->addAction(tr("Same &Size"), d_app.data(), SLOT(makeObjectsSameSize()));
+    alignMenu->addSeparator();
+    alignMenu->addAction(tr("Bring to &Front"), d_app.data(), SLOT(bringSelectedObjectToFront()));
+    alignMenu->addAction(tr("Send to Bac&k"), d_app.data(), SLOT(sendSelectedObjectToBack()));
 }
 
 void OriginStyleUiManager::populateInsertMenu()
@@ -858,26 +1404,18 @@ void OriginStyleUiManager::populateInsertMenu()
     if (d_app->actionTimeStamp)
         d_menu_insert->addAction(d_app->actionTimeStamp);
     d_menu_insert->addSeparator();
-    if (d_app->actionShowCurvesDialog)
-        d_menu_insert->addAction(d_app->actionShowCurvesDialog);
     if (d_app->actionAddErrorBars)
         d_menu_insert->addAction(d_app->actionAddErrorBars);
     d_menu_insert->addAction(ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActErrorBand));
     if (d_app->actionAddFunctionCurve)
         d_menu_insert->addAction(d_app->actionAddFunctionCurve);
-    d_menu_insert->addSeparator();
-    if (d_app->actionAddLayer)
-        d_menu_insert->addAction(d_app->actionAddLayer);
-    if (d_app->actionAddLinkedLayer)
-        d_menu_insert->addAction(d_app->actionAddLinkedLayer);
-    if (d_app->actionAddInsetLayer)
-        d_menu_insert->addAction(d_app->actionAddInsetLayer);
 }
 
 void OriginStyleUiManager::populateAnalysisMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_analysis)
         return;
+    qDeleteAll(d_menu_analysis->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     d_menu_analysis->clear();
 
     if (kind == WindowKind::Matrix) {
@@ -903,12 +1441,32 @@ void OriginStyleUiManager::populateAnalysisMenu(WindowKind kind)
         return;
     }
 
+    // A-10: Last Used / Open Last Dialog
+    if (d_app->actionRunLastAnalysis)
+        d_menu_analysis->addAction(d_app->actionRunLastAnalysis);
+    if (d_app->actionReopenLastAnalysisDialog)
+        d_menu_analysis->addAction(d_app->actionReopenLastAnalysisDialog);
+    if (d_app->actionRunLastAnalysis || d_app->actionReopenLastAnalysisDialog)
+        d_menu_analysis->addSeparator();
+
     if (d_app->materialsAnalysisMenu)
         d_menu_analysis->addMenu(d_app->materialsAnalysisMenu);
     if (d_app->curveMathMenu)
         d_menu_analysis->addMenu(d_app->curveMathMenu);
-    if (d_app->advFitMenu)
-        d_menu_analysis->addMenu(d_app->advFitMenu);
+
+    // A-10 / C-92: Fitting submenu placing Linear Fit... (dialog) alongside Quick Linear Fit
+    if (d_app->advFitMenu) {
+        QMenu *fitSub = d_menu_analysis->addMenu(d_app->advFitMenu->title());
+        fitSub->setObjectName(QStringLiteral("OriginMenu_Analysis_Fitting"));
+        fitSub->setFont(d_app->appFont);
+        if (d_app->actionShowLinearFitDialog)
+            fitSub->addAction(d_app->actionShowLinearFitDialog);
+        for (QAction *a : d_app->advFitMenu->actions()) {
+            if (a && a != d_app->actionFitLinear)
+                fitSub->addAction(a);
+        }
+    }
+
     if (d_app->peaksBaselineMenu)
         d_menu_analysis->addMenu(d_app->peaksBaselineMenu);
     if (d_app->advSignalMenu)
@@ -937,19 +1495,61 @@ void OriginStyleUiManager::populateStatisticsMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_statistics)
         return;
+    qDeleteAll(d_menu_statistics->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     d_menu_statistics->clear();
 
+    auto makeSub = [this](const QString &objName, const QString &title) -> QMenu * {
+        QMenu *sub = d_menu_statistics->addMenu(title);
+        sub->setObjectName(objName);
+        sub->setFont(d_app->appFont);
+        return sub;
+    };
+
+    // A-04: Hierarchical Statistics Menu
+    QMenu *descSub =
+            makeSub(QStringLiteral("OriginMenu_Statistics_Descriptive"), tr("&Descriptive Statistics"));
     if (kind == WindowKind::Table) {
         if (d_app->actionShowColStatistics)
-            d_menu_statistics->addAction(d_app->actionShowColStatistics);
+            descSub->addAction(d_app->actionShowColStatistics);
         if (d_app->actionShowRowStatistics)
-            d_menu_statistics->addAction(d_app->actionShowRowStatistics);
+            descSub->addAction(d_app->actionShowRowStatistics);
+        descSub->addSeparator();
     }
-    if (d_app->graphStatsMenu) {
-        if (!d_menu_statistics->actions().isEmpty())
-            d_menu_statistics->addSeparator();
-        for (QAction *a : d_app->graphStatsMenu->actions())
-            d_menu_statistics->addAction(a);
+    for (QAction *a : { d_app->actionNormalityTest, d_app->actionOutlierTest,
+                        d_app->actionCorrelationMatrix, d_app->actionConfidenceEllipse }) {
+        if (a)
+            descSub->addAction(a);
+    }
+
+    QMenu *hypSub =
+            makeSub(QStringLiteral("OriginMenu_Statistics_Hypothesis"), tr("&Hypothesis Tests"));
+    for (QAction *a : { d_app->actionOneSampleTTest, d_app->actionTwoSampleTTest,
+                        d_app->actionPairedTTest }) {
+        if (a)
+            hypSub->addAction(a);
+    }
+
+    QMenu *anovaSub = makeSub(QStringLiteral("OriginMenu_Statistics_ANOVA"), tr("&ANOVA"));
+    if (d_app->actionGroupComparison)
+        anovaSub->addAction(d_app->actionGroupComparison);
+    if (d_app->actionTwoWayANOVA)
+        anovaSub->addAction(d_app->actionTwoWayANOVA);
+
+    QMenu *nonparamSub = makeSub(QStringLiteral("OriginMenu_Statistics_Nonparametric"),
+                                 tr("&Nonparametric Tests"));
+    if (d_app->actionNonparametricTests)
+        nonparamSub->addAction(d_app->actionNonparametricTests);
+
+    QMenu *multiSub = makeSub(QStringLiteral("OriginMenu_Statistics_Multivariate"),
+                              tr("&Multivariate && Survival"));
+    for (QAction *a : { d_app->actionPairedComparisonPlot, d_app->actionClustering,
+                        d_app->actionPCABiplot,
+                        ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActLognormalProbability),
+                        ExtraPlotTypes::action(d_app, ExtraPlotTypes::ActGumbelProbability),
+                        d_app->actionBlandAltman, d_app->actionPassingBablokDeming,
+                        d_app->actionROCCurve, d_app->actionKaplanMeier }) {
+        if (a)
+            multiSub->addAction(a);
     }
 }
 
@@ -961,6 +1561,32 @@ void OriginStyleUiManager::populateGadgetsMenu()
     if (d_app->gadgetsMenu) {
         for (QAction *a : d_app->gadgetsMenu->actions())
             d_menu_gadgets->addAction(a);
+    }
+}
+
+void OriginStyleUiManager::populateConnectivityMenu()
+{
+    if (!d_app || !d_menu_connectivity)
+        return;
+    d_menu_connectivity->clear();
+    if (d_app->actionOpenPythonConsole)
+        d_menu_connectivity->addAction(d_app->actionOpenPythonConsole);
+    if (d_app->actionRunPythonScript)
+        d_menu_connectivity->addAction(d_app->actionRunPythonScript);
+#ifdef SCRIPTING_DIALOG
+    if (d_app->actionScriptingLang)
+        d_menu_connectivity->addAction(d_app->actionScriptingLang);
+#endif
+    if (d_app->actionRestartScripting)
+        d_menu_connectivity->addAction(d_app->actionRestartScripting);
+    if (d_app->actionExportPythonScript) {
+        d_menu_connectivity->addSeparator();
+        QAction *proxy = new QAction(d_app->actionExportPythonScript->icon(),
+                                     tr("Export Reproducible P&ython Script..."),
+                                     d_menu_connectivity);
+        proxy->setToolTip(d_app->actionExportPythonScript->toolTip());
+        connect(proxy, &QAction::triggered, d_app->actionExportPythonScript, &QAction::trigger);
+        d_menu_connectivity->addAction(proxy);
     }
 }
 
@@ -991,19 +1617,10 @@ void OriginStyleUiManager::populateToolsMenu(WindowKind kind)
         d_menu_tools->addSeparator();
     }
 
-    if (d_app->actionOpenPythonConsole)
-        d_menu_tools->addAction(d_app->actionOpenPythonConsole);
-    if (d_app->actionRunPythonScript)
-        d_menu_tools->addAction(d_app->actionRunPythonScript);
-#ifdef SCRIPTING_DIALOG
-    if (d_app->actionScriptingLang)
-        d_menu_tools->addAction(d_app->actionScriptingLang);
-#endif
-    if (d_app->actionRestartScripting)
-        d_menu_tools->addAction(d_app->actionRestartScripting);
-    d_menu_tools->addSeparator();
     if (d_app->actionCommandPalette)
         d_menu_tools->addAction(d_app->actionCommandPalette);
+    if (d_act_customize_toolbars)
+        d_menu_tools->addAction(d_act_customize_toolbars);
 }
 
 void OriginStyleUiManager::populatePreferencesMenu()
@@ -1046,6 +1663,8 @@ void OriginStyleUiManager::populateHelpMenu()
     if (d_app->help) {
         for (QAction *a : d_app->help->actions())
             d_menu_help->addAction(a);
+    } else if (d_act_learning_center) {
+        d_menu_help->addAction(d_act_learning_center);
     }
 }
 
@@ -1118,6 +1737,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
 
     const bool isTbl = (kind == WindowKind::Table);
     const bool isGraph2D = (kind == WindowKind::Graph2D);
+    const bool isGraph3D = (kind == WindowKind::Graph3D);
     if (d_act_copy_with_headers)
         d_act_copy_with_headers->setEnabled(isTbl);
     if (d_act_sort_table)
@@ -1134,6 +1754,28 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         d_act_toggle_tabbar->setEnabled(isTbl);
     if (d_act_table_dims)
         d_act_table_dims->setEnabled(isTbl);
+    if (d_act_ws_props)
+        d_act_ws_props->setEnabled(isTbl);
+    if (d_act_go_to_cell)
+        d_act_go_to_cell->setEnabled(isTbl);
+    if (d_act_add_column)
+        d_act_add_column->setEnabled(isTbl);
+    if (d_act_paste_transposed)
+        d_act_paste_transposed->setEnabled(isTbl);
+    if (d_act_plot_xyz_contour)
+        d_act_plot_xyz_contour->setEnabled(isTbl);
+    if (d_act_plot_xyz_heatmap)
+        d_act_plot_xyz_heatmap->setEnabled(isTbl);
+    if (d_act_plot_xyz_surface)
+        d_act_plot_xyz_surface->setEnabled(isTbl);
+    if (d_act_replot)
+        d_act_replot->setEnabled(isGraph2D || isGraph3D);
+    if (d_act_whole_page)
+        d_act_whole_page->setEnabled(isGraph2D);
+    if (d_act_page_zoom_in)
+        d_act_page_zoom_in->setEnabled(isGraph2D);
+    if (d_act_page_zoom_out)
+        d_act_page_zoom_out->setEnabled(isGraph2D);
     if (d_app->actionReimportData) {
         d_app->actionReimportData->setEnabled(isTbl && w
                                               && static_cast<Table *>(w)->hasImportSource());
@@ -1198,10 +1840,11 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         populateAnalysisMenu(kind);
         populateStatisticsMenu(kind);
         populateToolsMenu(kind);
+        // C-25: Place Format consistently after Tools (matching Matrix) and include Connectivity.
         desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_data << d_menu_plot
-                     << d_menu_column << d_menu_worksheet << d_menu_format << d_menu_analysis
-                     << d_menu_statistics << d_menu_tools << d_menu_preferences << d_menu_window
-                     << d_menu_help;
+                     << d_menu_column << d_menu_worksheet << d_menu_analysis << d_menu_statistics
+                     << d_menu_tools << d_menu_format << d_menu_connectivity << d_menu_preferences
+                     << d_menu_window << d_menu_help;
         break;
     }
     case WindowKind::Graph2D: {
@@ -1211,10 +1854,11 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         populateAnalysisMenu(kind);
         populateStatisticsMenu(kind);
         populateToolsMenu(kind);
-        desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_graph << d_menu_format
-                     << d_menu_insert << d_menu_data << d_menu_analysis << d_menu_statistics
-                     << d_menu_gadgets << d_menu_tools << d_menu_preferences << d_menu_window
-                     << d_menu_help;
+        // A-13: OriginPro Graph2D menu bar order (Insert before Graph).
+        desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_insert << d_menu_graph
+                     << d_menu_format << d_menu_data << d_menu_analysis << d_menu_statistics
+                     << d_menu_gadgets << d_menu_tools << d_menu_connectivity << d_menu_preferences
+                     << d_menu_window << d_menu_help;
         break;
     }
     case WindowKind::Matrix: {
@@ -1225,8 +1869,8 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         populateToolsMenu(kind);
         populateFormatMenu(kind, w);
         desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_plot << d_menu_matrix
-                     << d_menu_analysis << d_menu_tools << d_menu_format << d_menu_preferences
-                     << d_menu_window << d_menu_help;
+                     << d_menu_analysis << d_menu_tools << d_menu_format << d_menu_connectivity
+                     << d_menu_preferences << d_menu_window << d_menu_help;
         break;
     }
     case WindowKind::Graph3D: {
@@ -1235,8 +1879,8 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         populateAnalysisMenu(kind);
         populateToolsMenu(kind);
         desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_graph << d_menu_format
-                     << d_menu_analysis << d_menu_tools << d_menu_preferences << d_menu_window
-                     << d_menu_help;
+                     << d_menu_analysis << d_menu_tools << d_menu_connectivity << d_menu_preferences
+                     << d_menu_window << d_menu_help;
         break;
     }
     case WindowKind::Note:
@@ -1244,7 +1888,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     default: {
         populateToolsMenu(kind);
         desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_tools
-                     << d_menu_preferences << d_menu_window << d_menu_help;
+                     << d_menu_connectivity << d_menu_preferences << d_menu_window << d_menu_help;
         break;
     }
     }
@@ -1302,6 +1946,8 @@ void OriginStyleUiManager::retranslateOriginMenus()
         d_menu_statistics->setTitle(tr("&Statistics"));
     if (d_menu_gadgets)
         d_menu_gadgets->setTitle(tr("Gadgets"));
+    if (d_menu_connectivity)
+        d_menu_connectivity->setTitle(tr("Co&nnectivity"));
     if (d_menu_tools)
         d_menu_tools->setTitle(tr("&Tools"));
     if (d_menu_preferences)
@@ -1315,6 +1961,8 @@ void OriginStyleUiManager::retranslateOriginMenus()
 
     if (d_act_import_opj)
         d_act_import_opj->setText(tr("Import Origin Project (.opj/.opju)..."));
+    if (d_act_import_wizard)
+        d_act_import_wizard->setText(tr("Import &Wizard..."));
     if (d_act_copy_with_headers)
         d_act_copy_with_headers->setText(tr("Copy (Including Labels)"));
     if (d_act_find_replace)
@@ -1333,6 +1981,32 @@ void OriginStyleUiManager::retranslateOriginMenus()
         d_act_toggle_tabbar->setText(tr("Column Type && Format Panel"));
     if (d_act_table_dims)
         d_act_table_dims->setText(tr("Worksheet Dimensions..."));
+    if (d_act_ws_props)
+        d_act_ws_props->setText(tr("Worksheet &Properties..."));
+    if (d_act_go_to_cell)
+        d_act_go_to_cell->setText(tr("&Go to Cell..."));
+    if (d_act_add_column)
+        d_act_add_column->setText(tr("Add Co&lumn"));
+    if (d_act_paste_transposed)
+        d_act_paste_transposed->setText(tr("Paste Transp&osed"));
+    if (d_act_customize_toolbars)
+        d_act_customize_toolbars->setText(tr("C&ustomize Toolbars..."));
+    if (d_act_replot)
+        d_act_replot->setText(tr("Re&fresh / Replot"));
+    if (d_act_whole_page)
+        d_act_whole_page->setText(tr("&Whole Page"));
+    if (d_act_page_zoom_in)
+        d_act_page_zoom_in->setText(tr("Zoom &In (Page)"));
+    if (d_act_page_zoom_out)
+        d_act_page_zoom_out->setText(tr("Zoom &Out (Page)"));
+    if (d_act_learning_center)
+        d_act_learning_center->setText(tr("&Learning Center..."));
+    if (d_act_plot_xyz_contour)
+        d_act_plot_xyz_contour->setText(tr("Contour from &XYZ..."));
+    if (d_act_plot_xyz_heatmap)
+        d_act_plot_xyz_heatmap->setText(tr("&Heatmap from XYZ..."));
+    if (d_act_plot_xyz_surface)
+        d_act_plot_xyz_surface->setText(tr("3D Surfac&e from XYZ..."));
     if (d_act_options)
         d_act_options->setText(tr("&Options..."));
     if (d_act_shortcuts)
@@ -1341,64 +2015,263 @@ void OriginStyleUiManager::retranslateOriginMenus()
     populateFileMenu();
     populateEditMenu();
     populateViewMenu();
+    populateDataMenu(d_last_menu_kind);
+    populatePlotMenu(d_last_menu_kind);
+    populateGraphMenu(d_last_menu_kind);
+    populateFormatMenu(d_last_menu_kind, d_app->activeWindow());
     populateInsertMenu();
+    populateAnalysisMenu(d_last_menu_kind);
     populateStatisticsMenu(d_last_menu_kind);
     populateGadgetsMenu();
+    populateToolsMenu(d_last_menu_kind);
+    populateConnectivityMenu();
     populatePreferencesMenu();
     populateHelpMenu();
     if (d_active)
         syncOriginShortcutsForWindow(d_last_menu_kind);
 }
 
+void OriginStyleUiManager::refreshActionTooltipWithShortcut(QAction *act, const QString &baseTip)
+{
+    if (!act)
+        return;
+    const QString key = act->shortcut().toString(QKeySequence::NativeText);
+    QString tip = baseTip;
+    // Strip any trailing "(...)" shortcut suffix if caller passed an unstripped string.
+    const int openParen = tip.lastIndexOf(QLatin1String(" ("));
+    if (openParen > 0 && tip.endsWith(QLatin1Char(')'))) {
+        const QString inner = tip.mid(openParen + 2, tip.size() - openParen - 3);
+        if (inner.contains(QLatin1String("Ctrl")) || inner.contains(QLatin1String("Alt"))
+            || inner.contains(QLatin1String("Shift")) || inner.startsWith(QLatin1Char('F'))
+            || inner.size() == 1) {
+            tip = tip.left(openParen);
+        }
+    }
+    act->setToolTip(key.isEmpty() ? tip : QStringLiteral("%1 (%2)").arg(tip, key));
+}
+
 void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
 {
     if (!d_app)
         return;
+
+    auto recordClassicBaseTip = [this](QAction *act, const QString &cleanTip) {
+        if (!act || d_classic_base_tips.contains(act))
+            return;
+        d_classic_base_tips.insert(act, act->toolTip().isEmpty() ? cleanTip : act->toolTip());
+    };
+    auto setOriginKey = [this, &recordClassicBaseTip](QAction *act, const QKeySequence &seq,
+                                                      const QString &baseTip) {
+        if (!act)
+            return;
+        recordClassicBaseTip(act, baseTip);
+        act->setShortcut(seq);
+        refreshActionTooltipWithShortcut(act, baseTip);
+    };
+
     // Ctrl+Q opens Set Column Values on a Worksheet in OriginPro instead of quitting the app.
     if (d_app->actionCloseAllWindows)
         d_app->actionCloseAllWindows->setShortcut(QKeySequence());
-    if (d_act_col_props)
-        d_act_col_props->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
+    setOriginKey(d_act_col_props, QKeySequence(Qt::CTRL | Qt::Key_Q),
+                 tr("Column Properties & F(x)=..."));
 
-    // Ctrl+J copies the Graph page in OriginPro (Note still uses Ctrl+J when Note is active).
-    if (kind == WindowKind::Note) {
-        if (d_app->actionNoteExecute)
-            d_app->actionNoteExecute->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_J));
-        if (d_app->actionCopyPageImage)
-            d_app->actionCopyPageImage->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C));
+    // A-02: Ctrl+F4 closes active window; Ctrl+W fits whole graph page.
+    setOriginKey(d_app->actionCloseWindow, QKeySequence(Qt::CTRL | Qt::Key_F4), tr("Close Window"));
+    setOriginKey(d_act_whole_page, QKeySequence(Qt::CTRL | Qt::Key_W), tr("Whole Page"));
+
+    // A-02: Ctrl+K -> Import Single ASCII; Command Palette moves cleanly to Ctrl+Alt+K.
+    setOriginKey(d_app->actionCommandPalette, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K),
+                 tr("Open Command Palette"));
+    setOriginKey(d_app->actionLoad, QKeySequence(Qt::CTRL | Qt::Key_K),
+                 tr("Import Single ASCII..."));
+    setOriginKey(d_act_import_wizard, QKeySequence(Qt::CTRL | Qt::Key_3), tr("Import Wizard..."));
+    setOriginKey(d_app->actionReimportData, QKeySequence(Qt::CTRL | Qt::Key_4),
+                 tr("Re-Import Directly"));
+
+    // A-02: Ctrl+U -> Options; Preferences keeps menu slot without shortcut collision.
+    if (d_app->actionShowConfigureDialog)
+        d_app->actionShowConfigureDialog->setShortcut(QKeySequence());
+    setOriginKey(d_act_options, QKeySequence(Qt::CTRL | Qt::Key_U), tr("Options..."));
+
+    // A-02: Ctrl+T -> Customize Toolbars globally (Table cells intercept Ctrl+T via eventFilter).
+    setOriginKey(d_app->actionNewTable, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B),
+                 tr("New Workbook"));
+    setOriginKey(d_act_customize_toolbars, QKeySequence(Qt::CTRL | Qt::Key_T),
+                 tr("Customize Toolbars..."));
+    setOriginKey(d_act_paste_transposed, QKeySequence(Qt::CTRL | Qt::Key_T),
+                 tr("Paste Transposed"));
+
+    // A-02: Ctrl+M / Ctrl+I -> Page Zoom Out / In (displaced New Matrix / Load Image move cleanly).
+    setOriginKey(d_app->actionNewMatrix, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_E),
+                 tr("New Matrix"));
+    setOriginKey(d_act_page_zoom_out, QKeySequence(Qt::CTRL | Qt::Key_M), tr("Zoom Out (Page)"));
+    setOriginKey(d_app->actionLoadImage, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_J),
+                 tr("Import Image"));
+    setOriginKey(d_act_page_zoom_in, QKeySequence(Qt::CTRL | Qt::Key_I), tr("Zoom In (Page)"));
+
+    // A-02: Ctrl+D on Table -> Add Column (Data Reader uses '3' on Graph2D).
+    setOriginKey(d_act_add_column,
+                 kind == WindowKind::Table ? QKeySequence(Qt::CTRL | Qt::Key_D) : QKeySequence(),
+                 tr("Add Column"));
+
+    // A-02: Ctrl+G -> Go to Cell on Table / Export Graph on Graph2D/3D.
+    setOriginKey(d_app->actionNewGraph, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G),
+                 tr("New Graph"));
+    const bool isGraph = (kind == WindowKind::Graph2D || kind == WindowKind::Graph3D);
+    if (isGraph) {
+        setOriginKey(d_act_go_to_cell, QKeySequence(), tr("Go to Cell..."));
+        setOriginKey(d_app->actionExportGraph, QKeySequence(Qt::CTRL | Qt::Key_G),
+                     tr("Export Graph..."));
     } else {
-        if (d_app->actionNoteExecute)
-            d_app->actionNoteExecute->setShortcut(QKeySequence());
-        if (d_app->actionCopyPageImage) {
-            d_app->actionCopyPageImage->setShortcuts({ QKeySequence(Qt::CTRL | Qt::Key_J),
-                                                       QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C) });
-        }
+        setOriginKey(d_act_go_to_cell,
+                     kind == WindowKind::Table ? QKeySequence(Qt::CTRL | Qt::Key_G)
+                                               : QKeySequence(),
+                     tr("Go to Cell..."));
+        setOriginKey(d_app->actionExportGraph,
+                     QKeySequence(ApplicationWindow::tr("Ctrl+Shift+E")),
+                     tr("Export current graph"));
     }
 
+    // A-02: Ctrl+Alt+C / Ctrl+Alt+V -> Copy / Paste Format; Ctrl+J copies page on non-Note.
+    setOriginKey(d_app->actionCopyGraphFormat, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C),
+                 tr("Copy Format"));
+    setOriginKey(d_app->actionPasteGraphFormat, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V),
+                 tr("Paste Format"));
+    if (kind == WindowKind::Note) {
+        setOriginKey(d_app->actionNoteExecute, QKeySequence(Qt::CTRL | Qt::Key_J), tr("Execute"));
+        setOriginKey(d_app->actionCopyPageImage, QKeySequence(), tr("Copy Page"));
+    } else {
+        setOriginKey(d_app->actionNoteExecute, QKeySequence(), tr("Execute"));
+        setOriginKey(d_app->actionCopyPageImage, QKeySequence(Qt::CTRL | Qt::Key_J),
+                     tr("Copy Page"));
+    }
+
+    // A-02: Ctrl+Shift+O -> Color Manager; Copy for PowerPoint (Editable) moves to Ctrl+Alt+O.
+    setOriginKey(d_app->actionCopyGraphOle, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O),
+                 tr("Copy for PowerPoint (Editable)"));
+    setOriginKey(d_app->actionColorPaletteEditor, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O),
+                 tr("Color Manager..."));
+
+    // A-02: F4 Worksheet Properties, F5 Replot, F7 Theme Organizer, F9 Fit Function, F11 Learning Center, F12 Layer Contents.
+    setOriginKey(d_act_ws_props,
+                 kind == WindowKind::Table ? QKeySequence(Qt::Key_F4) : QKeySequence(),
+                 tr("Worksheet Properties..."));
+    setOriginKey(d_act_replot,
+                 isGraph ? QKeySequence(Qt::Key_F5) : QKeySequence(), tr("Refresh / Replot"));
+    setOriginKey(d_app->actionManageDialogThemes, QKeySequence(Qt::Key_F7),
+                 tr("Theme Organizer..."));
+
+    setOriginKey(d_app->actionOpenPythonConsole, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Y),
+                 tr("Open Python Console..."));
+    if (d_app->actionShowFitDialog) {
+        d_app->actionShowFitDialog->setText(tr("Nonlinear Curve Fit (&W)..."));
+        setOriginKey(d_app->actionShowFitDialog, QKeySequence(Qt::Key_F9),
+                     tr("Nonlinear Curve Fit..."));
+    }
+
+    setOriginKey(d_app->actionToggleFocusHudMode, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H),
+                 tr("Toggle Focus HUD Mode"));
+    if (d_app->actionSampleGallery) {
+        d_app->actionSampleGallery->setText(tr("&Learning Center..."));
+        setOriginKey(d_app->actionSampleGallery, QKeySequence(Qt::Key_F11),
+                     tr("Learning Center..."));
+    }
+    if (d_app->actionShowCurvesDialog) {
+        d_app->actionShowCurvesDialog->setText(tr("Layer &Contents..."));
+        setOriginKey(d_app->actionShowCurvesDialog, QKeySequence(Qt::Key_F12),
+                     tr("Layer Contents..."));
+    }
+
+    // A-02 / A-21: Alt+1/2/3/8 window panes.
     if (d_app->actionShowExplorer) {
+        recordClassicBaseTip(d_app->actionShowExplorer, tr("Project Explorer"));
         d_app->actionShowExplorer->setShortcuts(
                 { QKeySequence(Qt::ALT | Qt::Key_1), QKeySequence(Qt::CTRL | Qt::Key_E) });
+        refreshActionTooltipWithShortcut(d_app->actionShowExplorer, tr("Project Explorer"));
     }
-    if (d_app->actionShowLog)
-        d_app->actionShowLog->setShortcut(QKeySequence(Qt::ALT | Qt::Key_2));
+    setOriginKey(d_app->actionShowLog, QKeySequence(Qt::ALT | Qt::Key_2), tr("Results Log"));
 #ifdef SCRIPTING_CONSOLE
-    if (d_app->actionShowConsole)
-        d_app->actionShowConsole->setShortcut(QKeySequence(Qt::ALT | Qt::Key_3));
+    if (d_app->actionShowConsole) {
+        d_app->actionShowConsole->setText(tr("&Command Window"));
+        setOriginKey(d_app->actionShowConsole, QKeySequence(Qt::ALT | Qt::Key_3),
+                     tr("Command Window"));
+    }
 #endif
-    if (d_act_find_replace)
-        d_act_find_replace->setShortcut(QKeySequence::Find);
+    if (d_app->actionToggleGraphInspector) {
+        recordClassicBaseTip(d_app->actionToggleGraphInspector, tr("Object Manager"));
+        d_app->actionToggleGraphInspector->setShortcuts(
+                { QKeySequence(Qt::ALT | Qt::Key_8),
+                  QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I) });
+        refreshActionTooltipWithShortcut(d_app->actionToggleGraphInspector, tr("Object Manager"));
+    }
+
+    // A-02: Single-key graph tools 2/3/4/6 (only bound when a 2D graph is active).
+    if (kind == WindowKind::Graph2D) {
+        setOriginKey(d_app->btnPicker, QKeySequence(Qt::Key_2), tr("Screen Reader"));
+        setOriginKey(d_app->btnCursor, QKeySequence(Qt::Key_3), tr("Data Reader"));
+        setOriginKey(d_app->btnSelect, QKeySequence(Qt::Key_4), tr("Data Selector"));
+        setOriginKey(d_app->actionAddText, QKeySequence(Qt::Key_6), tr("Text Tool"));
+    } else {
+        setOriginKey(d_app->btnPicker, QKeySequence(), tr("Screen Reader"));
+        setOriginKey(d_app->btnCursor, QKeySequence(), tr("Data Reader"));
+        setOriginKey(d_app->btnSelect, QKeySequence(), tr("Data Selector"));
+        setOriginKey(d_app->actionAddText, QKeySequence(), tr("Text Tool"));
+    }
+
+    setOriginKey(d_act_find_replace, QKeySequence::Find, tr("Find & Replace..."));
+    syncMirroredButtons();
 }
 
 void OriginStyleUiManager::restoreClassicShortcuts()
 {
     if (!d_app)
         return;
-    if (d_act_find_replace)
-        d_act_find_replace->setShortcut(QKeySequence());
-    if (d_act_col_props)
-        d_act_col_props->setShortcut(QKeySequence());
+
+    auto restoreTip = [this](QAction *act) {
+        if (!act)
+            return;
+        auto it = d_classic_base_tips.constFind(act);
+        if (it != d_classic_base_tips.constEnd())
+            act->setToolTip(it.value());
+    };
+
+    for (QAction *a : { d_act_find_replace, d_act_col_props, d_act_go_to_cell, d_act_add_column,
+                        d_act_paste_transposed, d_act_customize_toolbars, d_act_ws_props,
+                        d_act_replot, d_act_whole_page, d_act_page_zoom_in, d_act_page_zoom_out,
+                        d_act_import_wizard, d_act_options }) {
+        if (a)
+            a->setShortcut(QKeySequence());
+    }
+    if (d_app->actionReimportData)
+        d_app->actionReimportData->setShortcut(QKeySequence());
     if (d_app->actionCloseAllWindows)
         d_app->actionCloseAllWindows->setShortcut(ApplicationWindow::tr("Ctrl+Q"));
+    if (d_app->actionCloseWindow)
+        d_app->actionCloseWindow->setShortcut(ApplicationWindow::tr("Ctrl+W"));
+    if (d_app->actionCommandPalette)
+        d_app->actionCommandPalette->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
+    if (d_app->actionLoad)
+        d_app->actionLoad->setShortcut(ApplicationWindow::tr("Ctrl+Alt+I"));
+    if (d_app->actionNewTable)
+        d_app->actionNewTable->setShortcut(ApplicationWindow::tr("Ctrl+T"));
+    if (d_app->actionNewGraph)
+        d_app->actionNewGraph->setShortcut(ApplicationWindow::tr("Ctrl+G"));
+    if (d_app->actionNewMatrix)
+        d_app->actionNewMatrix->setShortcut(ApplicationWindow::tr("Ctrl+M"));
+    if (d_app->actionLoadImage)
+        d_app->actionLoadImage->setShortcut(ApplicationWindow::tr("Ctrl+I"));
+    if (d_app->actionExportGraph)
+        d_app->actionExportGraph->setShortcut(ApplicationWindow::tr("Ctrl+Shift+E"));
+    if (d_app->actionCopyGraphFormat)
+        d_app->actionCopyGraphFormat->setShortcut(ApplicationWindow::tr("Ctrl+Shift+C"));
+    if (d_app->actionPasteGraphFormat)
+        d_app->actionPasteGraphFormat->setShortcut(ApplicationWindow::tr("Ctrl+Shift+V"));
+    if (d_app->actionCopyGraphOle)
+        d_app->actionCopyGraphOle->setShortcut(ApplicationWindow::tr("Ctrl+Shift+O"));
+    if (d_app->actionColorPaletteEditor)
+        d_app->actionColorPaletteEditor->setShortcut(QKeySequence());
+    if (d_app->actionManageDialogThemes)
+        d_app->actionManageDialogThemes->setShortcut(QKeySequence());
     if (d_app->actionNoteExecute)
         d_app->actionNoteExecute->setShortcut(ApplicationWindow::tr("Ctrl+J"));
     if (d_app->actionCopyPageImage)
@@ -1408,7 +2281,39 @@ void OriginStyleUiManager::restoreClassicShortcuts()
     if (d_app->actionShowLog)
         d_app->actionShowLog->setShortcut(QKeySequence());
 #ifdef SCRIPTING_CONSOLE
-    if (d_app->actionShowConsole)
+    if (d_app->actionShowConsole) {
+        d_app->actionShowConsole->setText(ApplicationWindow::tr("&Console"));
         d_app->actionShowConsole->setShortcut(QKeySequence());
+    }
 #endif
+    if (d_app->actionOpenPythonConsole)
+        d_app->actionOpenPythonConsole->setShortcut(QKeySequence(Qt::Key_F9));
+    if (d_app->actionShowFitDialog) {
+        d_app->actionShowFitDialog->setText(ApplicationWindow::tr("Fit &Wizard..."));
+        d_app->actionShowFitDialog->setShortcut(ApplicationWindow::tr("Ctrl+Shift+Y"));
+    }
+    if (d_app->actionToggleFocusHudMode)
+        d_app->actionToggleFocusHudMode->setShortcut(QKeySequence(Qt::Key_F11));
+    if (d_app->actionSampleGallery) {
+        d_app->actionSampleGallery->setText(ApplicationWindow::tr("Sample Project &Gallery..."));
+        d_app->actionSampleGallery->setShortcut(QKeySequence());
+    }
+    if (d_app->actionShowCurvesDialog) {
+        d_app->actionShowCurvesDialog->setText(ApplicationWindow::tr("Add/Remove &Curve..."));
+        d_app->actionShowCurvesDialog->setShortcut(ApplicationWindow::tr("Ctrl+Shift+D"));
+    }
+    if (d_app->actionToggleGraphInspector)
+        d_app->actionToggleGraphInspector->setShortcut(
+                QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
+    if (d_app->btnPicker)
+        d_app->btnPicker->setShortcut(QKeySequence());
+    if (d_app->btnCursor)
+        d_app->btnCursor->setShortcut(ApplicationWindow::tr("CTRL+D"));
+    if (d_app->btnSelect)
+        d_app->btnSelect->setShortcut(ApplicationWindow::tr("Ctrl+Alt+S"));
+    if (d_app->actionAddText)
+        d_app->actionAddText->setShortcut(ApplicationWindow::tr("Ctrl+Shift+T"));
+
+    for (auto it = d_classic_base_tips.constBegin(); it != d_classic_base_tips.constEnd(); ++it)
+        restoreTip(it.key());
 }

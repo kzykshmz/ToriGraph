@@ -48,7 +48,9 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QBoxLayout>
+#include <QCheckBox>
 #include <QColorDialog>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -65,6 +67,7 @@
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QLabel>
+#include <QListWidget>
 #include <QMdiArea>
 #include <QMdiSubWindow>
 #include <QTabWidget>
@@ -1852,29 +1855,112 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
     const int endRow = (table->selectedRowCount(false) >= 2) ? table->lastSelectedRow(false) : -1;
 
     QStringList cols;
-    switch (type) {
-    case Graph::Histogram:
-    case Graph::Pie:
-    case Graph::Box:
-        cols = table->selectedColumns();
-        if (cols.isEmpty())
-            cols = table->YColumns();
-        if (cols.isEmpty() && table->numCols() > 0)
-            cols << table->colName(table->numCols() - 1);
-        break;
-    default:
-        if (table->selectedColumnCount(SciDAVis::Y) >= 1) {
-            cols = table->drawableColumnSelection();
-        } else {
+    QString explicitXCol;
+
+    // A-15: In Origin mode, open a compact Plot Setup dialog when no columns are selected
+    // unless /Origin/AutoPlotAllYWhenUnselected is enabled (or running non-interactively).
+    if (isOriginProUiStyle() && table->selectedColumnCount(false) == 0) {
+        QSettings &settings = getSettings();
+        const bool autoPlotAllY =
+                settings.value(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"), false)
+                        .toBool();
+        if (!autoPlotAllY && !isNonInteractiveContext(this)) {
+            QDialog dlg(this);
+            dlg.setObjectName(QStringLiteral("OriginPlotSetupDialog"));
+            dlg.setWindowTitle(tr("Plot Setup"));
+            dlg.setMinimumWidth(360);
+
+            auto *vbox = new QVBoxLayout(&dlg);
+            vbox->addWidget(new QLabel(
+                    tr("No worksheet columns are selected. Choose columns to plot:"), &dlg));
+
+            auto *form = new QFormLayout();
+            auto *xCombo = new QComboBox(&dlg);
+            xCombo->setObjectName(QStringLiteral("OriginPlotSetup_XCombo"));
+            xCombo->addItem(tr("(Default X / Row Index)"), QString());
+            int defaultXIdx = 0;
             for (int i = 0; i < table->numCols(); ++i) {
-                const SciDAVis::PlotDesignation pd = table->colPlotDesignation(i);
-                if (pd == SciDAVis::Y || pd == SciDAVis::yErr || pd == SciDAVis::xErr)
-                    cols << table->colName(i);
+                const QString cname = table->colName(i);
+                xCombo->addItem(cname, cname);
+                if (defaultXIdx == 0 && table->colPlotDesignation(i) == SciDAVis::X)
+                    defaultXIdx = xCombo->count() - 1;
             }
+            xCombo->setCurrentIndex(defaultXIdx);
+            form->addRow(tr("X Column:"), xCombo);
+            vbox->addLayout(form);
+
+            vbox->addWidget(new QLabel(tr("Y / Data Columns:"), &dlg));
+            auto *yList = new QListWidget(&dlg);
+            yList->setObjectName(QStringLiteral("OriginPlotSetup_YList"));
+            const bool singleVar =
+                    (type == Graph::Histogram || type == Graph::Pie || type == Graph::Box);
+            for (int i = 0; i < table->numCols(); ++i) {
+                const QString cname = table->colName(i);
+                const SciDAVis::PlotDesignation pd = table->colPlotDesignation(i);
+                auto *item = new QListWidgetItem(cname, yList);
+                item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+                bool preCheck = (pd == SciDAVis::Y || pd == SciDAVis::yErr || pd == SciDAVis::xErr);
+                if (singleVar && !preCheck && i == table->numCols() - 1)
+                    preCheck = true;
+                item->setCheckState(preCheck ? Qt::Checked : Qt::Unchecked);
+                item->setData(Qt::UserRole, cname);
+            }
+            vbox->addWidget(yList);
+
+            auto *autoCheck = new QCheckBox(
+                    tr("Always plot all Y columns automatically when nothing is selected"), &dlg);
+            autoCheck->setObjectName(QStringLiteral("OriginPlotSetup_AutoPlotAllYCheck"));
+            vbox->addWidget(autoCheck);
+
+            auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+            bb->setObjectName(QStringLiteral("OriginPlotSetup_Buttons"));
+            vbox->addWidget(bb);
+            connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+            connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+            if (dlg.exec() != QDialog::Accepted)
+                return nullptr;
+
+            if (autoCheck->isChecked())
+                settings.setValue(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"), true);
+
+            explicitXCol = xCombo->currentData().toString();
+            for (int i = 0; i < yList->count(); ++i) {
+                QListWidgetItem *it = yList->item(i);
+                if (it && it->checkState() == Qt::Checked)
+                    cols << it->data(Qt::UserRole).toString();
+            }
+            if (cols.isEmpty())
+                return nullptr;
         }
-        break;
     }
-    MultiLayer *created = multilayerPlot(table, cols, (Graph::CurveType)type, startRow, endRow);
+
+    if (cols.isEmpty()) {
+        switch (type) {
+        case Graph::Histogram:
+        case Graph::Pie:
+        case Graph::Box:
+            cols = table->selectedColumns();
+            if (cols.isEmpty())
+                cols = table->YColumns();
+            if (cols.isEmpty() && table->numCols() > 0)
+                cols << table->colName(table->numCols() - 1);
+            break;
+        default:
+            if (table->selectedColumnCount(SciDAVis::Y) >= 1) {
+                cols = table->drawableColumnSelection();
+            } else {
+                for (int i = 0; i < table->numCols(); ++i) {
+                    const SciDAVis::PlotDesignation pd = table->colPlotDesignation(i);
+                    if (pd == SciDAVis::Y || pd == SciDAVis::yErr || pd == SciDAVis::xErr)
+                        cols << table->colName(i);
+                }
+            }
+            break;
+        }
+    }
+    MultiLayer *created =
+            multilayerPlot(table, cols, (Graph::CurveType)type, startRow, endRow, explicitXCol);
     if (created)
         ToriUx::dismissPlotThisDataBar(table);
     return created;

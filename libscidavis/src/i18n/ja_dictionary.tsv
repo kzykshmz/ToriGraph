@@ -8414,3 +8414,267 @@ Set Displa&y Format	数値表示書式の設定(&Y)	OriginStyleUiManager
 Im&port Image	画像のインポート(&P)	OriginStyleUiManager
 Maximi&ze	最大化(&Z)
 Propert&ies...	プロパティ(&I)...
+Please provide at least three columns (X, Y, and Z) in worksheet %1.	ワークシート %1 に X, Y, Z の少なくとも 3 列を用意してください。	OriginStyleUiManager
+Need at least 3 valid numeric (X, Y, Z) rows in worksheet %1.	ワークシート %1 に有効な数値の (X, Y, Z) 行が 3 行以上必要です。	OriginStyleUiManager
+&Toolbars	ツールバー(&T)	OriginStyleUiManager
+Co&nnectivity	接続(&N)	OriginStyleUiManager
+Import &Wizard...	インポートウィザード(&W)...	OriginStyleUiManager
+Import Wizard...	インポートウィザード...	OriginStyleUiManager
+&Go to Cell...	指定セルへ移動(&G)...	OriginStyleUiManager
+Go to Cell...	指定セルへ移動...	OriginStyleUiManager
+Add Co&lumn	列を追加(&L)	OriginStyleUiManager
+Paste Trans&posed	転置貼り付け(&P)	OriginStyleUiManager
+Paste Transposed	転置貼り付け	OriginStyleUiManager
+Customize &Toolbars...	ツールバーのカスタマイズ(&T)...	OriginStyleUiManager
+Customize Toolbars...	ツールバーのカスタマイズ...	OriginStyleUiManager
+Customize Toolbars	ツールバーのカスタマイズ	OriginStyleUiManager
+Select toolbars to display in Origin mode:	Origin モードで表示するツールバーを選択:	OriginStyleUiManager
+&Reset to Defaults	既定値にリセット(&R)	OriginStyleUiManager
+Worksheet &Properties...	ワークシートプロパティ(&P)...	OriginStyleUiManager
+Worksheet Properties...	ワークシートプロパティ...	OriginStyleUiManager
+Refresh / &Replot	再描画 / 再作図(&R)	OriginStyleUiManager
+Refresh / Replot	再描画 / 再作図	OriginStyleUiManager
+&Whole Page	ページ全体表示(&W)	OriginStyleUiManager
+Whole Page	ページ全体表示	OriginStyleUiManager
+Zoom &In (Page)	ページ拡大(&I)	OriginStyleUiManager
+Zoom In (Page)	ページ拡大	OriginStyleUiManager
+Zoom &Out (Page)	ページ縮小(&O)	OriginStyleUiManager
+Zoom Out (Page)	ページ縮小	OriginStyleUiManager
+&Learning Center...	ラーニングセンター(&L)...	OriginStyleUiManager
+Learning Center...	ラーニングセンター...	OriginStyleUiManager
+Contour from &XYZ...	XYZ 列から等高線(&X)...	OriginStyleUiManager
+Contour from XYZ	XYZ 列から等高線	OriginStyleUiManager
+&Heatmap from XYZ...	XYZ 列からヒートマップ(&H)...	OriginStyleUiManager
+Heatmap from XYZ	XYZ 列からヒートマップ	OriginStyleUiManager
+3D &Surface from XYZ...	XYZ 列から 3D 曲面(&S)...	OriginStyleUiManager
+3D Surface from XYZ	XYZ 列から 3D 曲面	OriginStyleUiManager
+&Contour	等高線(&C)	OriginStyleUiManager
+&3D	3D(&3)	OriginStyleUiManager
+Basic &2D	基本 2D(&2)	OriginStyleUiManager
+&Bar, Pie, Area	棒・円・面グラフ(&B)	OriginStyleUiManager
+Multi-&Panel / Multi-Axis	マルチパネル・マルチ軸(&P)	OriginStyleUiManager
+&Statistical	統計グラフ(&S)	OriginStyleUiManager
+Spec&ialized 2D	特殊 2D(&I)	OriginStyleUiManager
+Template &Library	テンプレートライブラリ(&L)	OriginStyleUiManager
+New Layer (A&xes)	新しいレイヤ (軸)(&X)
+Linked: &Top X	連動: 上 X 軸(&T)
+Linked: &Right Y	連動: 右 Y 軸(&R)
+Independent: Ri&ght Y	独立: 右 Y 軸(&G)
+Independent: T&op X	独立: 上 X 軸(&O)
+Independent: Top &X + Right Y	独立: 上 X + 右 Y 軸(&X)
+Extract to &Graph	グラフへ抽出(&G)
+Extract to La&yers	レイヤへ抽出(&Y)
+Align && &Order	整列と順序(&O)
+Align &Left	左揃え(&L)
+Align &Right	右揃え(&R)
+Align &Top	上揃え(&T)
+Align &Bottom	下揃え(&B)
+Align &Horizontal Center	左右中央揃え(&H)
+Align &Vertical Center	上下中央揃え(&V)
+Distribute Hori&zontally	水平方向に整列(&Z)
+Distribute Vert&ically	垂直方向に整列(&I)
+Same &Width	幅を揃える(&W)
+Same H&eight	高さを揃える(&E)
+Same &Size	サイズを揃える(&S)
+Bring to &Front	最前面へ(&F)
+Send to Bac&k	最背面へ(&K)
+Object Edit	オブジェクト編集	OriginStyleUiManager
+&Descriptive Statistics	記述統計(&D)	OriginStyleUiManager
+&Hypothesis Tests	仮説検定(&H)	OriginStyleUiManager
+&ANOVA	分散分析(&A)	OriginStyleUiManager
+&Nonparametric Tests	ノンパラメトリック検定(&N)	OriginStyleUiManager
+&Multivariate && Survival	多変量・生存時間解析(&M)	OriginStyleUiManager
+&One-Sample t-Test...	1 標本 t 検定(&O)...
+&Two-Sample t-Test...	2 標本 t 検定(&T)...
+&Paired-Sample t-Test...	対応のある t 検定(&P)...
+Linear &Fit...	線形フィット(&F)...
+Run &Last Used	直近の解析を再実行(&L)
+Open Last &Dialog...	直近のダイアログを開く(&D)...
+Column Properties & F(x)=...	列プロパティと計算式 F(x)=...	OriginStyleUiManager
+Find & Replace...	検索と置換...	OriginStyleUiManager
+Open Command Palette	コマンドパレットを開く	OriginStyleUiManager
+Import Single ASCII...	単一 ASCII インポート...	OriginStyleUiManager
+Re-Import Directly	直接再インポート	OriginStyleUiManager
+Options...	オプション...	OriginStyleUiManager
+Color Manager...	カラーマネージャ...	OriginStyleUiManager
+Theme Organizer...	テーマオーガナイザ...	OriginStyleUiManager
+Open Python Console...	Python コンソールを開く...	OriginStyleUiManager
+Nonlinear Curve &Fit...	非線形曲線フィット(&F)...	OriginStyleUiManager
+Nonlinear Curve Fit...	非線形曲線フィット...	OriginStyleUiManager
+Toggle Focus HUD Mode	フォーカス HUD モード切替	OriginStyleUiManager
+Layer Co&ntents...	レイヤの内容(&N)...	OriginStyleUiManager
+Layer Contents...	レイヤの内容...	OriginStyleUiManager
+&Command Window	コマンドウィンドウ(&C)	OriginStyleUiManager
+Command Window	コマンドウィンドウ	OriginStyleUiManager
+Data Selector	データセレクタ	OriginStyleUiManager
+Import...	インポート...	OriginStyleUiManager
+Plot Setup	作図セットアップ	ApplicationWindow
+No worksheet columns are selected. Choose columns to plot:	列が選択されていません。作図する列を選択してください:	ApplicationWindow
+(Default X / Row Index)	(既定の X 列 / 行番号)	ApplicationWindow
+Y / Data Columns:	Y / データ列:	ApplicationWindow
+Always plot all Y columns automatically when nothing is selected	未選択時は常にすべての Y 列を自動で作図する	ApplicationWindow
+Command Window	コマンドウィンドウ
+Command Input	コマンド入力
+Enter Python expression or command (Up/Down for history)...	Python 式またはコマンドを入力 (上下キーで履歴)...
+Run	実行
+Run Command	コマンドを実行
+Command Window Output	コマンドウィンドウ出力
+Toggle Command Window (Alt+3)	コマンドウィンドウの表示切替 (Alt+3)
+Unpin Panel (Auto-Hide)	ピン留め解除(自動隠し)
+Pin Panel as Dock	ドックとして固定
+Close Panel	パネルを閉じる
+Text & Numeric	テキスト & 数値
+Change cell text	セルテキストを変更
+Date/time text entered in empty column %1 — switch Type to 'Date and time' in Column Properties if you want to treat it as dates.	空列 %1 に日時文字列が入力されました — 日時として扱う場合は列プロパティで型を「日時」へ切り替えてください。
+Kept text "%1" in column %2 row %3; existing numeric values are preserved.	列 %2 行 %3 にテキスト「%1」を保持しました(既存の数値セルは保持されています)。
+Align Left	左揃え
+Align Right	右揃え
+Align Top	上揃え
+Align Bottom	下揃え
+Align Horizontal Center	左右中央揃え
+Align Vertical Center	上下中央揃え
+Distribute Horizontally	水平方向に整列
+Distribute Vertically	垂直方向に整列
+Same Width	幅を揃える
+Same Height	高さを揃える
+Same Size	サイズを揃える
+Make Same Width	幅を揃える
+Make Same Height	高さを揃える
+Make Same Size	大きさを揃える
+Align Objects	オブジェクトを整列
+Bring to Front	最前面へ
+Send to Back	最背面へ
+Copied object format.	オブジェクトの書式をコピーしました。
+Pasted object format.	オブジェクトの書式を貼り付けました。
+Selected target does not match the copied object format.	選択対象がコピーされた書式の種類と一致しません。
+Select a matching target object to paste the copied format.	書式を貼り付ける対応オブジェクトを選択してください。
+Format Painter stays on (Arrow): click each target line or arrow, press Esc to finish.	書式ブラシ連続モード(矢印): 対象の線・矢印をクリック、Esc で終了。
+Format Painter stays on (Image): click each target image, press Esc to finish.	書式ブラシ連続モード(画像): 対象の画像をクリック、Esc で終了。
+Select a curve, graph, text, arrow, or image first to copy its format.	先に書式をコピーする曲線・グラフ・テキスト・矢印・画像を選択してください。
+Arrow format copied — click a target line or arrow to paste (Esc to cancel).	矢印の書式をコピーしました — 貼り付け先の線・矢印をクリック(Esc で中止)。
+Image format copied — click a target image to paste (Esc to cancel).	画像の書式をコピーしました — 貼り付け先の画像をクリック(Esc で中止)。
+Click a line or arrow to paste the format (Esc to cancel).	書式を貼り付ける線または矢印をクリックしてください(Esc で中止)。
+Click an image to paste the format (Esc to cancel).	書式を貼り付ける画像をクリックしてください(Esc で中止)。
+Data Info	データ情報
+X Axis - Layer %1	X軸 - レイヤ%1
+Y Axis - Layer %1	Y軸 - レイヤ%1
+Top X Axis - Layer %1	上X軸 - レイヤ%1
+Right Y Axis - Layer %1	右Y軸 - レイヤ%1
+Line & Ticks	線と目盛り
+Special Ticks	特殊な目盛りラベル
+Break	ブレーク
+Major Ticks (Count)	主目盛り(本数)
+Step (Interval)	間隔(刻み幅)
+Number of major ticks along the axis	軸の主目盛り本数
+Interval between major ticks	主目盛りの間隔
+Axis Line and Ticks (Per Axis)	軸線と目盛り(軸ごと)
+Auto (Match Curve Color)	自動(曲線色に連動)
+Automatically match axis line, ticks, numbers, and title to the first curve on this axis.	軸線・目盛り・数字・タイトルをこの軸の先頭曲線色に自動連動させます。
+Use Custom Tick Positions and Labels	カスタム目盛り位置とラベルを使用
+Add Tick	目盛り追加
+Tick Label Rotation:	目盛りラベル角度:
+Layer Contents	レイヤの内容
+Added standard layer to %1.	%1 に標準レイヤを追加しました。
+Added linked top-X axis layer to %1.	%1 にリンク上X軸レイヤを追加しました。
+Added linked right-Y axis layer to %1.	%1 にリンク右Y軸レイヤを追加しました。
+Added independent right-Y axis layer to %1.	%1 に独立右Y軸レイヤを追加しました。
+Added independent top-X axis layer to %1.	%1 に独立上X軸レイヤを追加しました。
+Added independent top-X / right-Y axis layer to %1.	%1 に独立上X・右Y軸レイヤを追加しました。
+Extracted active layer to new graph %1.	アクティブレイヤを新しいグラフ %1 へ抽出しました。
+At least two curves are required to extract to layers.	レイヤへ抽出するには2本以上の曲線が必要です。
+Extract to Layers	レイヤへ抽出
+Extracted %1 curves to separate layers in %2.	%1 本の曲線を %2 内の個別レイヤへ抽出しました。
+Auto Color (Palette)	自動色(パレット)
+Drop Line	ドロップライン
+Group	グループ
+Edit Mode	編集モード
+Dependent	従属
+Independent	独立
+Group Increments	グループ増分設定
+Color Mode	色モード
+Auto (Palette)	自動(パレット)
+Single Color	単色
+By Points (Index)	点ごと(インデックス)
+By Points (Colormap)	点ごと(カラーマップ)
+Color Increment	色増分
+Edit Palette...	パレット編集...
+Point Z Column	点の Z 列
+Point Colormap	点カラーマップ
+Line Style Increment	線種増分
+None (Keep)	なし(維持)
+Cycle Line Styles	線種を順に切替
+All Solid	すべて実線
+Symbol Increment	シンボル増分
+Cycle Shapes	形状を順に切替
+Hollow / Filled Alternate	中空・塗りつぶし交互
+Shapes + Hollow Alternate	形状＋中空交互
+Fill Increment	塗り増分
+Match Line / Hollow	線色/中空に連動
+Cycle Fill Patterns	塗りパターンを順に切替
+Increment Preview	増分プレビュー
+Data Labels	データラベル
+Enable Data Point Labels	データ点ラベルを表示
+Y Value	Y 値
+(X, Y)	(X, Y)
+Row Index	行番号
+Spl&ine	スプライン曲線(&I)	OriginStyleUiManager
+Color-Mapped S&catter (Z)...	カラーマップ散布図(Z 値で色分け)(&C)...	OriginStyleUiManager
+Pole &Figure (XRD)...	極点図(XRD)(&F)...	OriginStyleUiManager
+3D Surfac&e from XYZ...	XYZ 列から 3D 曲面(&E)...	OriginStyleUiManager
+Paste Transp&osed	転置貼り付け(&O)	OriginStyleUiManager
+&Customize Toolbars...	ツールバーのカスタマイズ(&C)...	OriginStyleUiManager
+Refres&h / Replot	再描画 / 再作図(&H)	OriginStyleUiManager
+Layer C&ontents...	レイヤの内容(&K)...	OriginStyleUiManager
+&Nonlinear Curve Fit...	非線形曲線フィット(&N)...	OriginStyleUiManager
+&Linear Fit...	線形フィット(&L)...
+&Open Last Dialog...	直近のダイアログを開く(&O)...
+Export Reproducible P&ython Script...	再現用 Python スクリプトをエクスポート(&E)...	OriginStyleUiManager
+Independent: Top X + Right &Y	独立: 上 X + 右 Y 軸(&Y)
+Customi&ze Toolbars...	ツールバーのカスタマイズ(&Z)...	OriginStyleUiManager
+Re&fresh / Replot	再描画 / 再作図(&F)	OriginStyleUiManager
+Nonlinear Curve Fit (&Z)...	非線形曲線フィット(&Z)...	OriginStyleUiManager
+Layer &Contents...	レイヤの内容(&C)...	OriginStyleUiManager
+Independent: &Both (Top X + Right Y)	独立: 上 X + 右 Y 軸(&B)
+C&ustomize Toolbars...	ツールバーのカスタマイズ(&U)...	OriginStyleUiManager
+Nonlinear Curve Fit (&W)...	非線形曲線フィット(&W)...	OriginStyleUiManager
+Hypothesis Testing (t-Test)	仮説検定 (t検定)
+One-Sample t-Test	1標本 t検定
+Two-Sample t-Test	2標本 t検定
+Paired t-Test	対応のある t検定
+Test Type:	検定の種類:
+Data Column 1:	データ列 1:
+Data Column 2:	データ列 2:
+Hypothesized Mean (H0):	帰無仮説の平均 (H0):
+Alternative Hypothesis:	対立仮説:
+Two-tailed (!=)	両側 (!=)
+Upper-tailed (>)	上側片側 (>)
+Lower-tailed (<)	下側片側 (<)
+Significance Level (alpha):	有意水準 (α):
+Output Result Sheet in Workbook	ワークブックに結果シートを出力
+Student's t-Test	Student の t検定
+Welch's t-Test	Welch の t検定
+F-Test (Variance Ratio)	F検定 (分散比)
+Mean Difference (Diff - H0)	平均の差 (差 - H0)
+Descriptive Stats & One-Way ANOVA	記述統計と一元配置分散分析
+ANOVA: Model (Between)	分散分析: 群間 (モデル)
+ANOVA: Error (Within)	分散分析: 群内 (誤差)
+ANOVA: Total	分散分析: 全体
+Dialog Theme:	ダイアログテーマ:
+Recalculate:	再計算:
+Input Data	入力データ
+Source Workbook (New Sheet)	元ワークブック (新しいシート)
+None (Graph / Log Only)	なし (グラフ/ログのみ)
+Output Sheet:	出力シート:
+Plot Result Curve on Graph	結果曲線をグラフに描画
+Write Summary to Results Log	結果ログにサマリー出力
+Full Data Range	全データ範囲
+Input Range Options	入力範囲オプション
+Integration Settings	積分設定
+Fit Settings	フィット設定
+Smooth Settings	平滑化設定
+Interpolation Settings	補間設定
+Span Fraction	スパン比率
+Smoothness Lambda	平滑化パラメータ λ
+Left Points	左側の点数
+Right Points	右側の点数
+Points of Window	ウィンドウ点数

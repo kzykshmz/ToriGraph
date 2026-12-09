@@ -32,17 +32,24 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QColorDialog>
 #include <QComboBox>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QEvent>
 #include <QFontDatabase>
 #include <QHBoxLayout>
+#include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
+#include <QPushButton>
+#include <QVBoxLayout>
 #include <QPlainTextEdit>
 #include <QSet>
 #include <QSignalBlocker>
@@ -536,6 +543,8 @@ void OriginStyleUiManager::buildOriginToolbars()
     // -------------------------------------------------------------------------
     d_tb_standard =
             makeToolbar(QStringLiteral("OriginToolbar_Standard"), tr("Standard"), Qt::TopToolBarArea);
+    if (QLayout *stdLay = d_tb_standard->layout())
+        stdLay->setSpacing(1);
     addMirroredBtn(d_tb_standard, d_app->actionNewProject, QStringLiteral("OriginTbStd_NewProjectBtn"),
                    QString(), tr("New Project"));
     addMirroredBtn(d_tb_standard, d_app->actionNewTable, QStringLiteral("OriginTbStd_NewTableBtn"),
@@ -1043,10 +1052,84 @@ void OriginStyleUiManager::buildOriginToolbars()
     }
     addMirroredBtn(d_tb_tools, d_app->btnPointer, QStringLiteral("OriginTbTools_PointerBtn"),
                    QString(), tr("Pointer"));
-    addMirroredBtn(d_tb_tools, d_app->btnCursor, QStringLiteral("OriginTbTools_DataReaderBtn"),
-                   QString(), tr("Data Reader"));
-    addMirroredBtn(d_tb_tools, d_app->btnPicker, QStringLiteral("OriginTbTools_ScreenReaderBtn"),
-                   QString(), tr("Screen Reader"));
+
+    auto makeToolsFlyout = [this](const QString &btnObjName, const QString &menuObjName,
+                                  QAction *defaultAct, const QString &fallbackIconId,
+                                  const QString &fallbackTip, const QList<QAction *> &choices,
+                                  QMenu **outMenu) -> QToolButton * {
+        const QSize iconSz = d_tb_tools ? d_tb_tools->iconSize() : QSize(18, 18);
+        QToolButton *btn = new QToolButton(d_tb_tools);
+        btn->setObjectName(btnObjName);
+        btn->setAutoRaise(true);
+        btn->setFocusPolicy(Qt::NoFocus);
+        btn->setIconSize(iconSz);
+        btn->setPopupMode(QToolButton::MenuButtonPopup);
+        if (defaultAct && !defaultAct->icon().isNull())
+            btn->setIcon(defaultAct->icon());
+        else if (!fallbackIconId.isEmpty())
+            btn->setIcon(IconLoader::duotoneIcon(fallbackIconId, iconSz.width(), false));
+        btn->setCheckable(defaultAct ? defaultAct->isCheckable() : false);
+        btn->setChecked(defaultAct ? defaultAct->isChecked() : false);
+
+        QMenu *menu = new QMenu(btn);
+        menu->setObjectName(menuObjName);
+        for (QAction *a : choices) {
+            if (a)
+                menu->addAction(a);
+        }
+        btn->setMenu(menu);
+        btn->installEventFilter(OriginSplitArrowPainter::instance());
+        if (outMenu)
+            *outMenu = menu;
+
+        const int bindingIdx = d_mirrored_buttons.size();
+        d_mirrored_buttons.append({ btn, defaultAct, QString(), fallbackTip });
+
+        connect(btn, &QToolButton::clicked, this, [this, bindingIdx]() {
+            if (bindingIdx < 0 || bindingIdx >= d_mirrored_buttons.size())
+                return;
+            if (QAction *cur = d_mirrored_buttons.at(bindingIdx).act) {
+                if (cur->isEnabled())
+                    cur->trigger();
+            }
+        });
+        connect(menu, &QMenu::triggered, this, [this, bindingIdx](QAction *chosen) {
+            if (!chosen || bindingIdx < 0 || bindingIdx >= d_mirrored_buttons.size())
+                return;
+            d_mirrored_buttons[bindingIdx].act = chosen;
+            d_mirrored_buttons[bindingIdx].fallbackTip =
+                    cleanActionLabelForToolbarTip(chosen, d_mirrored_buttons[bindingIdx].fallbackTip);
+            syncMirroredButtons();
+        });
+        for (QAction *a : choices) {
+            if (!a)
+                continue;
+            connect(a, &QAction::changed, this, [this]() {
+                if (d_active)
+                    syncMirroredButtons();
+            });
+        }
+        d_tb_tools->addWidget(btn);
+        return btn;
+    };
+
+    // A-17: Reader flyout (Screen Reader / Data Reader / Vertical Cursor), immediately followed
+    // by Data Selector flyout (Data Selector / Region Data / Mask ROI / Unmask ROI).
+    d_tools_reader_btn = makeToolsFlyout(
+            QStringLiteral("OriginTbTools_ScreenReaderBtn"),
+            QStringLiteral("OriginTbTools_ReaderMenu"), d_app->btnPicker,
+            QStringLiteral("screen-reader"), tr("Screen Reader"),
+            { d_app->btnPicker, d_app->btnCursor, d_app->actionGadgetVerticalCursor },
+            &d_tools_reader_menu);
+
+    d_tools_selector_btn = makeToolsFlyout(
+            QStringLiteral("OriginTbTools_DataSelectorBtn"),
+            QStringLiteral("OriginTbTools_SelectorMenu"), d_app->btnSelect,
+            QStringLiteral("gadget-delta"), tr("Data Selector"),
+            { d_app->btnSelect, d_app->actionGadgetRegionStats, d_app->actionMaskRegionROI,
+              d_app->actionUnmaskRegionROI },
+            &d_tools_selector_menu);
+
     addMirroredBtn(d_tb_tools, d_app->btnZoomIn, QStringLiteral("OriginTbTools_ZoomInBtn"),
                    QString(), tr("Zoom In"));
     addMirroredBtn(d_tb_tools, d_app->btnZoomOut, QStringLiteral("OriginTbTools_ZoomOutBtn"),
@@ -1067,12 +1150,6 @@ void OriginStyleUiManager::buildOriginToolbars()
                    QString(), tr("Mask Points"));
     addMirroredBtn(d_tb_tools, d_app->btnUnmaskPoints,
                    QStringLiteral("OriginTbTools_UnmaskPtsBtn"), QString(), tr("Unmask Points"));
-    addMirroredBtn(d_tb_tools, d_app->actionMaskRegionROI,
-                   QStringLiteral("OriginTbTools_MaskRoiBtn"), QStringLiteral("mask-roi"),
-                   tr("Mask Region (ROI)"));
-    addMirroredBtn(d_tb_tools, d_app->actionUnmaskRegionROI,
-                   QStringLiteral("OriginTbTools_UnmaskRoiBtn"), QStringLiteral("unmask-roi"),
-                   tr("Unmask Region (ROI)"));
 
     // -------------------------------------------------------------------------
     // 5. 2D Graphs Toolbar (Bottom)
@@ -1196,6 +1273,123 @@ void OriginStyleUiManager::buildOriginToolbars()
                    tr("Copy Graph for PowerPoint (OLE)"));
     addMirroredBtn(d_tb_graph, d_app->actionExportGraph, QStringLiteral("OriginTbGraph_ExportBtn"),
                    QString(), tr("Export Graph"));
+
+    // -------------------------------------------------------------------------
+    // 7. Object Edit Toolbar (A-35: Align, Distribute, Same Size, Z-Order)
+    // -------------------------------------------------------------------------
+    d_app->addToolBarBreak(Qt::BottomToolBarArea);
+    d_tb_object_edit = makeToolbar(QStringLiteral("OriginToolbar_ObjectEdit"), tr("Object Edit"),
+                                   Qt::BottomToolBarArea);
+    auto makeObjEditIcon = [](int kind) -> QIcon {
+        QPixmap pm(16, 16);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, false);
+        const QColor ink(QStringLiteral("#334155"));
+        const QColor accent(QStringLiteral("#2563EB"));
+        p.setPen(Qt::NoPen);
+        switch (kind) {
+        case 0: // Align Left
+            p.fillRect(2, 2, 2, 12, accent);
+            p.fillRect(5, 3, 8, 4, ink);
+            p.fillRect(5, 9, 5, 4, ink);
+            break;
+        case 1: // Align Right
+            p.fillRect(12, 2, 2, 12, accent);
+            p.fillRect(3, 3, 8, 4, ink);
+            p.fillRect(6, 9, 5, 4, ink);
+            break;
+        case 2: // Align Top
+            p.fillRect(2, 2, 12, 2, accent);
+            p.fillRect(3, 5, 4, 8, ink);
+            p.fillRect(9, 5, 4, 5, ink);
+            break;
+        case 3: // Align Bottom
+            p.fillRect(2, 12, 12, 2, accent);
+            p.fillRect(3, 3, 4, 8, ink);
+            p.fillRect(9, 6, 4, 5, ink);
+            break;
+        case 4: // Align HCenter
+            p.fillRect(7, 1, 2, 14, accent);
+            p.fillRect(3, 3, 10, 4, ink);
+            p.fillRect(5, 9, 6, 4, ink);
+            break;
+        case 5: // Align VCenter
+            p.fillRect(1, 7, 14, 2, accent);
+            p.fillRect(3, 3, 4, 10, ink);
+            p.fillRect(9, 5, 4, 6, ink);
+            break;
+        case 6: // Distribute Horiz
+            p.fillRect(2, 2, 2, 12, accent);
+            p.fillRect(12, 2, 2, 12, accent);
+            p.fillRect(6, 4, 4, 8, ink);
+            break;
+        case 7: // Distribute Vert
+            p.fillRect(2, 2, 12, 2, accent);
+            p.fillRect(2, 12, 12, 2, accent);
+            p.fillRect(4, 6, 8, 4, ink);
+            break;
+        case 8: // Same Width
+            p.fillRect(3, 3, 10, 4, ink);
+            p.fillRect(3, 9, 10, 4, accent);
+            break;
+        case 9: // Same Height
+            p.fillRect(3, 3, 4, 10, ink);
+            p.fillRect(9, 3, 4, 10, accent);
+            break;
+        case 10: // Same Size
+            p.fillRect(2, 2, 6, 6, ink);
+            p.fillRect(8, 8, 6, 6, accent);
+            break;
+        case 11: // Bring to Front
+            p.fillRect(2, 2, 7, 7, ink);
+            p.fillRect(6, 6, 8, 8, accent);
+            break;
+        case 12: // Send to Back
+        default:
+            p.fillRect(6, 6, 8, 8, accent);
+            p.fillRect(2, 2, 7, 7, ink);
+            break;
+        }
+        return QIcon(pm);
+    };
+    struct ObjEditSpec {
+        const char *objName;
+        const char *label;
+        const char *slotName;
+        int iconKind;
+        bool sepAfter;
+    };
+    static const ObjEditSpec kObjEditSpecs[] = {
+        { "OriginTbObj_AlignLeftBtn", "Align Left", SLOT(alignObjectsLeft()), 0, false },
+        { "OriginTbObj_AlignRightBtn", "Align Right", SLOT(alignObjectsRight()), 1, false },
+        { "OriginTbObj_AlignTopBtn", "Align Top", SLOT(alignObjectsTop()), 2, false },
+        { "OriginTbObj_AlignBottomBtn", "Align Bottom", SLOT(alignObjectsBottom()), 3, false },
+        { "OriginTbObj_AlignHCenterBtn", "Align Horizontal Center",
+          SLOT(alignObjectsHCenter()), 4, false },
+        { "OriginTbObj_AlignVCenterBtn", "Align Vertical Center",
+          SLOT(alignObjectsVCenter()), 5, true },
+        { "OriginTbObj_DistHorizBtn", "Distribute Horizontally",
+          SLOT(distributeObjectsHorizontally()), 6, false },
+        { "OriginTbObj_DistVertBtn", "Distribute Vertically",
+          SLOT(distributeObjectsVertically()), 7, true },
+        { "OriginTbObj_SameWidthBtn", "Same Width", SLOT(makeObjectsSameWidth()), 8, false },
+        { "OriginTbObj_SameHeightBtn", "Same Height", SLOT(makeObjectsSameHeight()), 9, false },
+        { "OriginTbObj_SameSizeBtn", "Same Size", SLOT(makeObjectsSameSize()), 10, true },
+        { "OriginTbObj_BringFrontBtn", "Bring to Front", SLOT(bringSelectedObjectToFront()), 11,
+          false },
+        { "OriginTbObj_SendBackBtn", "Send to Back", SLOT(sendSelectedObjectToBack()), 12, false }
+    };
+    for (const ObjEditSpec &sp : kObjEditSpecs) {
+        const QString tip = tr(sp.label);
+        QToolButton *b = addDirectBtn(d_tb_object_edit, QString::fromLatin1(sp.objName),
+                                      QString(), tip, std::function<void()>());
+        b->setProperty("originObjEditLabel", QString::fromLatin1(sp.label));
+        b->setIcon(makeObjEditIcon(sp.iconKind));
+        connect(b, SIGNAL(clicked()), d_app.data(), sp.slotName);
+        if (sp.sepAfter)
+            d_tb_object_edit->addSeparator();
+    }
 }
 
 void OriginStyleUiManager::populateFontCombo()
@@ -1362,7 +1556,7 @@ void OriginStyleUiManager::syncMirroredButtonsForWindow(MyWidget *w)
             allowedInContext = hasColTarget;
         } else if (parentTb == d_tb_2dgraphs) {
             allowedInContext = canPlot2D;
-        } else if (parentTb == d_tb_graph) {
+        } else if (parentTb == d_tb_graph || parentTb == d_tb_object_edit) {
             allowedInContext = isGraph2D;
         } else if (parentTb == d_tb_tools) {
             // Keep Pointer enabled in all windows; graph-only tools require a 2D graph.
@@ -1386,6 +1580,19 @@ void OriginStyleUiManager::syncMirroredButtonsForWindow(MyWidget *w)
         b.btn->setToolTip(tip);
         b.btn->setAccessibleName(cleanActionLabelForToolbarTip(b.act, b.fallbackTip));
     }
+
+    auto appendDirectShortcutTip = [](QToolButton *b, QAction *act, const QString &base) {
+        if (!b)
+            return;
+        QString tip = base;
+        if (act && !act->shortcut().isEmpty())
+            tip += QStringLiteral(" (%1)").arg(act->shortcut().toString(QKeySequence::NativeText));
+        b->setToolTip(tip);
+        b->setAccessibleName(base);
+    };
+    appendDirectShortcutTip(d_col_btn_add, d_act_add_column, tr("Add Column"));
+    appendDirectShortcutTip(d_col_btn_formula, d_act_col_props,
+                            tr("Set Column Values / Formula..."));
 }
 
 void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
@@ -1393,8 +1600,27 @@ void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
     if (!d_app || !d_active)
         return;
 
+    // Preserve compact Origin toolbar icon sizes if ModernUiTheme::upgradeAllWindowIcons() bumped them.
+    for (QToolBar *tb : { d_tb_standard, d_tb_column, d_tb_format, d_tb_torigraph }) {
+        if (tb && tb->iconSize() != QSize(16, 16)) {
+            tb->setIconSize(QSize(16, 16));
+            if (tb->layout())
+                tb->layout()->invalidate();
+            tb->updateGeometry();
+        }
+    }
+    for (QToolBar *tb : { d_tb_tools, d_tb_2dgraphs, d_tb_graph, d_tb_object_edit }) {
+        if (tb && tb->iconSize() != QSize(18, 18)) {
+            tb->setIconSize(QSize(18, 18));
+            if (tb->layout())
+                tb->layout()->invalidate();
+            tb->updateGeometry();
+        }
+    }
+
     const WindowKind kind = classifyWindow(w);
     const bool isTbl = (kind == WindowKind::Table);
+    const bool isGraph2D = (kind == WindowKind::Graph2D);
 
     Table *tbl = isTbl ? qobject_cast<Table *>(w) : nullptr;
     const bool hasColTarget = (tbl && tbl->numCols() > 0);
@@ -1406,6 +1632,12 @@ void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
     }
     if (d_col_btn_add)
         d_col_btn_add->setEnabled(tbl != nullptr);
+    if (d_tb_object_edit) {
+        for (QToolButton *b : d_tb_object_edit->findChildren<QToolButton *>()) {
+            if (b)
+                b->setEnabled(isGraph2D);
+        }
+    }
 
     syncMirroredButtonsForWindow(w);
     syncFormatToolbarFromSelection();
@@ -1425,6 +1657,19 @@ void OriginStyleUiManager::retranslateOriginToolbars()
         d_tb_2dgraphs->setWindowTitle(tr("2D Graphs"));
     if (d_tb_graph)
         d_tb_graph->setWindowTitle(tr("Graph"));
+    if (d_tb_object_edit) {
+        d_tb_object_edit->setWindowTitle(tr("Object Edit"));
+        for (QToolButton *b : d_tb_object_edit->findChildren<QToolButton *>()) {
+            if (!b)
+                continue;
+            const QByteArray raw = b->property("originObjEditLabel").toString().toLatin1();
+            if (!raw.isEmpty()) {
+                const QString lbl = tr(raw.constData());
+                b->setToolTip(lbl);
+                b->setAccessibleName(lbl);
+            }
+        }
+    }
     if (d_tb_torigraph)
         d_tb_torigraph->setWindowTitle(tr("ToriGraph"));
     if (d_std_switch_ui_btn) {
@@ -1527,6 +1772,92 @@ void OriginStyleUiManager::retranslateOriginToolbars()
     }
     syncMirroredButtons();
     syncFormatToolbarFromSelection();
+    for (QToolBar *tb : originToolBars()) {
+        if (tb && tb->layout()) {
+            tb->layout()->invalidate();
+            tb->updateGeometry();
+        }
+    }
+}
+
+void OriginStyleUiManager::resetOriginToolbarsToDefaults()
+{
+    if (!d_app)
+        return;
+    d_programmatic_tb_vis = true;
+    for (QToolBar *tb : originToolBars()) {
+        if (!tb)
+            continue;
+        const bool showDef = (tb != d_tb_torigraph);
+        d_toolbar_user_visible.insert(tb, showDef);
+        if (d_active)
+            tb->setVisible(showDef);
+    }
+    d_programmatic_tb_vis = false;
+}
+
+void OriginStyleUiManager::showCustomizeToolbarsDialog()
+{
+    if (!d_app || ApplicationWindow::isNonInteractiveContext(d_app))
+        return;
+
+    QDialog dlg(d_app);
+    dlg.setObjectName(QStringLiteral("OriginCustomizeToolbarsDialog"));
+    dlg.setWindowTitle(tr("Customize Toolbars"));
+    dlg.setMinimumWidth(340);
+
+    QVBoxLayout *vbox = new QVBoxLayout(&dlg);
+    QLabel *hdr = new QLabel(tr("Select toolbars to display in Origin mode:"), &dlg);
+    vbox->addWidget(hdr);
+
+    QListWidget *list = new QListWidget(&dlg);
+    list->setObjectName(QStringLiteral("OriginCustomizeToolbars_List"));
+    QList<QToolBar *> tbs = originToolBars();
+    for (QToolBar *tb : tbs) {
+        if (!tb)
+            continue;
+        QListWidgetItem *item = new QListWidgetItem(tb->windowTitle(), list);
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(tb->isVisible() ? Qt::Checked : Qt::Unchecked);
+        item->setData(Qt::UserRole, tb->objectName());
+    }
+    vbox->addWidget(list);
+
+    QHBoxLayout *btnRow = new QHBoxLayout();
+    QPushButton *resetBtn = new QPushButton(tr("&Reset to Defaults"), &dlg);
+    resetBtn->setObjectName(QStringLiteral("OriginCustomizeToolbars_ResetBtn"));
+    btnRow->addWidget(resetBtn);
+    btnRow->addStretch();
+
+    QDialogButtonBox *bb =
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    btnRow->addWidget(bb);
+    vbox->addLayout(btnRow);
+
+    connect(resetBtn, &QPushButton::clicked, &dlg, [this, list, tbs]() {
+        resetOriginToolbarsToDefaults();
+        for (int i = 0; i < list->count() && i < tbs.size(); ++i) {
+            if (tbs.at(i) && list->item(i))
+                list->item(i)->setCheckState(tbs.at(i)->isVisible() ? Qt::Checked : Qt::Unchecked);
+        }
+    });
+    connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+    if (dlg.exec() == QDialog::Accepted) {
+        d_programmatic_tb_vis = true;
+        for (int i = 0; i < list->count() && i < tbs.size(); ++i) {
+            QToolBar *tb = tbs.at(i);
+            QListWidgetItem *item = list->item(i);
+            if (tb && item) {
+                const bool vis = (item->checkState() == Qt::Checked);
+                d_toolbar_user_visible.insert(tb, vis);
+                if (d_active)
+                    tb->setVisible(vis);
+            }
+        }
+        d_programmatic_tb_vis = false;
+    }
 }
 
 void OriginStyleUiManager::applyColumnRoleToActiveTable(int roleCode)
