@@ -103,6 +103,8 @@ class CurveRangeDialog;
 class Project;
 class AbstractAspect;
 class AxesDialog;
+class CurvesDialog;
+class PlotDialog;
 class ModernRibbonBar;
 class GraphInspectorDock;
 class OriginStyleSideRail;
@@ -211,7 +213,8 @@ public:
     void setUiStyle(UiStyle style, bool persist = true);
     bool setUiStyleByName(const QString &name, bool persist = true);
     QString uiStyleName() const;
-    void arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize = false);
+    void arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize = false,
+                                   bool showIfHidden = false);
     QMenu *createPopupMenu() override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     void updateExplorerAdaptiveLayout(bool allowAutoCollapse = true);
@@ -270,6 +273,7 @@ public slots:
     void showStatusBarContextMenu(const QPoint &pos);
     //! Set status bar text
     void setStatusBarText(const QString &);
+    void onPlotToolStatusText(const QString &text);
     //! \name Projects and Project Files
     //@{
     void open();
@@ -575,6 +579,7 @@ public slots:
     MyWidget *clone();
     MyWidget *clone(MyWidget *);
     void renameActiveWindow();
+    void renameWindowDialog(MyWidget *w);
 
     //!  Called when the user presses F2 and an item is selected in lv.
     void renameWindow(QTreeWidgetItem *item, int, const QString &s);
@@ -583,7 +588,10 @@ public slots:
     bool renameWindow(MyWidget *w, const QString &text);
 
     void maximizeWindow();
+    void maximizeWindow(MyWidget *w);
     void minimizeWindow();
+    void minimizeWindow(MyWidget *w);
+    void resizeWindow(MyWidget *w);
     //! Changes the geometry of the active MDI window
     void setWindowGeometry(int x, int y, int w, int h);
 
@@ -591,6 +599,7 @@ public slots:
 
     bool hidden(MyWidget *window);
     void closeActiveWindow();
+    void closeSpecificWindow(MyWidget *w);
     void closeWindow(MyWidget *window);
     //! Deletes \a window as the user's Delete does: a graph or a note can then be restored
     //! with Undo. Asks nothing.
@@ -1199,6 +1208,7 @@ public slots:
 
     //!  pops up information about the selected window item
     void windowProperties();
+    void windowProperties(MyWidget *w);
 
     //!  pops up information about the current project
     void projectProperties();
@@ -1424,6 +1434,7 @@ public:
     //! List of tables and matrices renamed in order to avoid conflicts when appending a project to a folder
     QStringList renamedTables;
     Graph::MarkerType copiedMarkerType;
+    QVector<Graph::MarkerCopySpec> d_copied_markers;
 
     //! \name variables used when user copy/paste markers
     //@{
@@ -1467,7 +1478,13 @@ public:
 protected:
     //! Show a context menu for the widget
     QMenu *showWindowMenuImpl(MyWidget *widget);
-    void showWindowMenu(MyWidget *widget) { showWindowMenuImpl(widget)->exec(QCursor::pos()); }
+    void showWindowMenu(MyWidget *widget)
+    {
+        if (QMenu *m = showWindowMenuImpl(widget)) {
+            m->exec(QCursor::pos());
+            m->deleteLater();
+        }
+    }
 
 private:
     bool m_batch = false;
@@ -1664,6 +1681,11 @@ private:
     int d_window_delete_redo_run = 0;
     bool d_in_window_delete_step = false;
     QPointer<QDialog> d_active_peak_analyzer_dlg;
+    QPointer<PlotDialog> d_active_plot_dialog;
+    QPointer<CurvesDialog> d_active_curves_dialog;
+    bool d_changing_folder = false;
+    bool d_close_already_confirmed = false;
+    bool confirmSaveBeforeClose();
     QToolButton *d_btn_style_presets_popup = nullptr;
     QWidget *d_explorer_container = nullptr;
     QGridLayout *d_explorer_bar_grid = nullptr;

@@ -90,6 +90,7 @@ public:
                      const QString &srcCurveTitle, const QString &outCurveTitle,
                      OpType op, const QVariantMap &params = QVariantMap(),
                      Table *resultTable = nullptr);
+    void setLinkSummaryMarkerId(int linkId, long markerId);
     void removeLinksForGraph(Graph *g);
     int activeLinkCount(Graph *g = nullptr) const;
     bool hasDirtyLinks(Graph *g = nullptr) const;
@@ -138,6 +139,7 @@ private:
         OpType op = OpLinearFit;
         QVariantMap params;
         QPointer<Table> resultTable;
+        long summaryMarkerId = -1;
         bool dirty = false;
         QString lastError;
     };

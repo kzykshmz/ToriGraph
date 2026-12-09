@@ -325,7 +325,8 @@ void resizeMultiLayerSubWindowForCanvas(MultiLayer *ml, QWidget *mainW, QFrame *
             && app->modernRibbonBar()->workspaceLayoutMode()
                     == ModernRibbonBar::LayoutSplitTableGraph;
     const bool isTabbed = (ml->mdiArea() && ml->mdiArea()->viewMode() == QMdiArea::TabbedView);
-    if (isSplit || isTabbed)
+    const bool isOriginMode = (app && app->isOriginProUiStyle());
+    if (isSplit || isTabbed || isOriginMode)
         return;
     const int hostPad = freePixelMode ? 0 : 16;
     const int topBarH = (pillFrame && !pillFrame->isHidden())
@@ -2559,7 +2560,23 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
 
     Plot *srcPlot = sourceLayer->plotWidget();
 
-    auto scanYInXWindow = [&](double xMin, double xMax, double &yMinOut, double &yMaxOut) -> bool {
+    bool hasLeftY = false;
+    bool hasRightY = false;
+    for (int k = 0; k < sourceLayer->curves(); ++k) {
+        const int cType = sourceLayer->curveType(k);
+        if (cType == Graph::ErrorBars || cType == Graph::Pie || cType == Graph::Box)
+            continue;
+        QwtPlotCurve *cv = sourceLayer->curve(k);
+        if (!cv || !cv->isVisible())
+            continue;
+        if (cv->yAxis() == QwtPlot::yRight)
+            hasRightY = true;
+        else
+            hasLeftY = true;
+    }
+
+    auto scanYInXWindowForAxis = [&](int targetYAxis, double xMin, double xMax, double &yMinOut,
+                                      double &yMaxOut) -> bool {
         bool hasY = false;
         yMinOut = 0.0;
         yMaxOut = 0.0;
@@ -2584,6 +2601,8 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                 return;
             QwtPlotCurve *cv = sourceLayer->curve(cIdx);
             if (!cv || !cv->isVisible())
+                return;
+            if (targetYAxis >= 0 && cv->yAxis() != targetYAxis)
                 return;
             const int n = cv->dataSize();
             for (int k = 0; k < n; ++k) {
@@ -2641,6 +2660,10 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                 scanCurve(k);
         }
         return hasY;
+    };
+    const int primaryYAxis = hasLeftY ? QwtPlot::yLeft : (hasRightY ? QwtPlot::yRight : -1);
+    auto scanYInXWindow = [&](double xMin, double xMax, double &yMinOut, double &yMaxOut) -> bool {
+        return scanYInXWindowForAxis(primaryYAxis, xMin, xMax, yMinOut, yMaxOut);
     };
 
     auto fallbackAxisSubRange = [&](int axisId, double frac0, double frac1, double &loOut,
@@ -2789,9 +2812,44 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
         if (pCanvas.width() > 60 && pCanvas.height() > 60) {
             iw = qBound(60, qRound(0.42 * pCanvas.width()), qMax(60, pCanvas.width() - 12));
             ih = qBound(50, qRound(0.42 * pCanvas.height()), qMax(50, pCanvas.height() - 12));
-            ix = qMax(pCanvas.left() + 6, pCanvas.right() - iw - 10);
-            iy = pCanvas.top() + 10;
-            iy = qBound(pCanvas.top() + 6, iy, qMax(pCanvas.top() + 6, pCanvas.bottom() - ih - 6));
+            const int xRight = qMax(pCanvas.left() + 6, pCanvas.right() - iw - 10);
+            const int xLeft = pCanvas.left() + 10;
+            const int yTop = qBound(pCanvas.top() + 6, pCanvas.top() + 10,
+                                    qMax(pCanvas.top() + 6, pCanvas.bottom() - ih - 6));
+            const int yBottom = qMax(pCanvas.top() + 6, pCanvas.bottom() - ih - 10);
+            ix = xRight;
+            iy = yTop;
+
+            QRect legendRect;
+            if (Legend *srcLeg = sourceLayer->legend(); srcLeg && srcLeg->isVisible()) {
+                const QPoint cvOff = srcPlot->canvas()
+                        ? srcPlot->canvas()->mapTo(sourceLayer, QPoint(0, 0)) + srcGeo.topLeft()
+                        : srcGeo.topLeft();
+                legendRect = srcLeg->rect().translated(cvOff);
+            }
+            if (!legendRect.isEmpty()) {
+                const QPoint corners[4] = {
+                    QPoint(xRight, yTop),
+                    QPoint(xRight, yBottom),
+                    QPoint(xLeft, yTop),
+                    QPoint(xLeft, yBottom),
+                };
+                qint64 bestOverlap = std::numeric_limits<qint64>::max();
+                for (int c = 0; c < 4; ++c) {
+                    const QRect cand(corners[c].x(), corners[c].y(), iw, ih);
+                    const QRect inter = cand.intersected(legendRect);
+                    const qint64 area = inter.isEmpty()
+                            ? 0
+                            : qint64(inter.width()) * qint64(inter.height());
+                    if (area < bestOverlap) {
+                        bestOverlap = area;
+                        ix = corners[c].x();
+                        iy = corners[c].y();
+                        if (area == 0)
+                            break;
+                    }
+                }
+            }
             if (srcGeo.width() >= 20 && srcGeo.height() >= 20) {
                 initialNormGeo = QRectF(double(ix - srcGeo.x()) / double(srcGeo.width()),
                                         double(iy - srcGeo.y()) / double(srcGeo.height()),
@@ -2856,6 +2914,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             if (inset->insertCurve(dc->table(), dc->xColumnName(), dc->yColumnName(), cType,
                                    dc->startRow(), dc->endRow())) {
                 if (QwtPlotCurve *dstCurve = inset->curve(inset->curves() - 1)) {
+                    dstCurve->setAxis(srcCurve->xAxis(), srcCurve->yAxis());
                     dstCurve->setPen(srcCurve->pen());
                     dstCurve->setSymbol(srcCurve->symbol());
                     dstCurve->setBrush(srcCurve->brush());
@@ -2876,6 +2935,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     yv[j] = srcFc->y(j);
                 }
                 dstFc->setData(xv.constData(), yv.constData(), n);
+                dstFc->setAxis(srcFc->xAxis(), srcFc->yAxis());
                 dstFc->setPen(srcFc->pen());
                 dstFc->setSymbol(srcFc->symbol());
                 dstFc->setBrush(srcFc->brush());
@@ -2895,6 +2955,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     yv[j] = srcCurve->y(j);
                 }
                 pc->setData(xv.constData(), yv.constData(), n);
+                pc->setAxis(srcCurve->xAxis(), srcCurve->yAxis());
                 pc->setPen(srcCurve->pen());
                 pc->setSymbol(srcCurve->symbol());
                 pc->setBrush(srcCurve->brush());
@@ -2918,8 +2979,10 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                                 qMax(1, srcErr->width()), srcErr->capLength(), srcErr->color(),
                                 srcErr->throughSymbol(), srcErr->minusSide(),
                                 srcErr->plusSide())) {
-            if (QwtPlotCurve *dstErr = inset->curve(inset->curves() - 1))
+            if (QwtPlotCurve *dstErr = inset->curve(inset->curves() - 1)) {
+                dstErr->setAxis(srcErr->xAxis(), srcErr->yAxis());
                 dstErr->setVisible(srcErr->isVisible());
+            }
         }
     }
 
@@ -2937,6 +3000,21 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     inset->applyFramePreset(Graph::FrameBoxInwardTicks);
     inset->setTicksLength(2, 4);
     inset->setAxesLinewidth(1);
+    if (hasRightY) {
+        inset->enableAxis(QwtPlot::yRight, true);
+        inset->setAxisBackboneVisible(QwtPlot::yRight, true);
+        if (Plot *inPlot = inset->plotWidget()) {
+            if (QwtScaleDraw *sdRight = inPlot->axisScaleDraw(QwtPlot::yRight))
+                sdRight->enableComponent(QwtAbstractScaleDraw::Labels, true);
+            inPlot->setMajorTicksType(QwtPlot::yRight, ScaleDraw::In);
+            inPlot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::In);
+            if (srcPlot && srcPlot->axisWidget(QwtPlot::yRight)
+                && inPlot->axisWidget(QwtPlot::yRight)) {
+                inPlot->axisWidget(QwtPlot::yRight)
+                        ->setPalette(srcPlot->axisWidget(QwtPlot::yRight)->palette());
+            }
+        }
+    }
 
     const int xScaleType = (srcPlot && Plot::isLog10ScaleEngine(srcPlot->axisScaleEngine(QwtPlot::xBottom)))
             ? 1
@@ -2952,9 +3030,9 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     if (!effectiveRoi.isNull()
         && (qAbs(effectiveRoi.width()) > 1e-15 || qAbs(effectiveRoi.height()) > 1e-15)) {
         inset->enableAutoscaling(false);
+        const double xLo = qMin(effectiveRoi.left(), effectiveRoi.right());
+        const double xHi = qMax(effectiveRoi.left(), effectiveRoi.right());
         if (qAbs(effectiveRoi.width()) > 1e-15) {
-            const double xLo = qMin(effectiveRoi.left(), effectiveRoi.right());
-            const double xHi = qMax(effectiveRoi.left(), effectiveRoi.right());
             const int inXMaj = (iw < 105) ? 2 : 3;
             inset->setScale(QwtPlot::xBottom, xLo, xHi, 0.0, inXMaj, 1, xScaleType, xInv);
             inset->setScale(QwtPlot::xTop, xLo, xHi, 0.0, inXMaj, 1, xScaleType, xInv);
@@ -2963,7 +3041,38 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             const double yLo = qMin(effectiveRoi.top(), effectiveRoi.bottom());
             const double yHi = qMax(effectiveRoi.top(), effectiveRoi.bottom());
             inset->setScale(QwtPlot::yLeft, yLo, yHi, 0.0, 3, 1, yScaleType, yInv);
-            inset->setScale(QwtPlot::yRight, yLo, yHi, 0.0, 3, 1, yScaleType, yInv);
+            if (!hasRightY)
+                inset->setScale(QwtPlot::yRight, yLo, yHi, 0.0, 3, 1, yScaleType, yInv);
+        }
+        if (hasRightY) {
+            const int yRScaleType = (srcPlot
+                                     && Plot::isLog10ScaleEngine(
+                                             srcPlot->axisScaleEngine(QwtPlot::yRight)))
+                    ? 1
+                    : 0;
+            const bool yRInv = srcPlot && srcPlot->axisScaleEngine(QwtPlot::yRight)
+                    && srcPlot->axisScaleEngine(QwtPlot::yRight)
+                               ->testAttribute(QwtScaleEngine::Inverted);
+            double yrMin = 0.0, yrMax = 0.0;
+            double zYR0 = 0.0, zYR1 = 1.0;
+            if (scanYInXWindowForAxis(QwtPlot::yRight, xLo, xHi, yrMin, yrMax)) {
+                if (yRScaleType == 1 && yrMin > 0.0 && yrMax > 0.0) {
+                    const double ly0 = std::log10(yrMin);
+                    const double ly1 = std::log10(yrMax);
+                    const double lSpan = qMax(0.05, ly1 - ly0);
+                    zYR0 = std::pow(10.0, ly0 - 0.08 * lSpan);
+                    zYR1 = std::pow(10.0, ly1 + 0.08 * lSpan);
+                } else {
+                    const double padY = (yrMax > yrMin + 1e-15)
+                            ? 0.08 * (yrMax - yrMin)
+                            : qMax(1e-6, qAbs(yrMax) * 0.08);
+                    zYR0 = yrMin - padY;
+                    zYR1 = yrMax + padY;
+                }
+            } else {
+                fallbackAxisSubRange(QwtPlot::yRight, 0.30, 0.70, zYR0, zYR1);
+            }
+            inset->setScale(QwtPlot::yRight, zYR0, zYR1, 0.0, 3, 1, yRScaleType, yRInv);
         }
     } else {
         inset->setAutoScale();

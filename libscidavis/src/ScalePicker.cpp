@@ -949,8 +949,10 @@ void ScalePicker::mouseDblClicked(const QwtScaleWidget *scale, const QPoint &pos
         return;
     }
 
-    if (scale)
+    if (scale) {
+        emit clicked();
         emit axisDblClicked(scale->alignment());
+    }
 }
 
 void ScalePicker::mouseRightClicked(const QwtScaleWidget *scale, const QPoint &pos)

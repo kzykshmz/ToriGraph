@@ -391,9 +391,9 @@ void ApplicationWindow::initToolBars()
     actionAddText = new QAction(tr("Add &Text"), this);
     actionAddText->setObjectName(QStringLiteral("actionAddText")); // ribbon / command search binding
     actionAddText->setShortcut(tr("Ctrl+Shift+T"));
+    actionAddText->setActionGroup(dataTools);
     actionAddText->setIcon(IconLoader::load("text-label"));
     actionAddText->setCheckable(true);
-    connect(actionAddText, SIGNAL(triggered()), this, SLOT(addText()));
     menu_plot_enrichments->addAction(actionAddText);
 
     btnArrow = new QAction(tr("Draw &Arrow"), this);
@@ -6353,19 +6353,38 @@ QMenu *ApplicationWindow::createPopupMenu()
 
 QMenu *ApplicationWindow::showWindowMenuImpl(MyWidget *widget)
 {
-    d_workspace.setActiveSubWindow(widget); // FIXME not user-friendly, but can't be simply removed
+    if (!widget)
+        return nullptr;
 
     QMenu *cm = new QMenu(this);
     QMenu *depend_menu = new QMenu(this);
+    QPointer<MyWidget> wGuard(widget);
+
+    auto addBoundAction = [cm](QAction *templateAct, const QString &fallbackText,
+                               const std::function<void()> &fn) {
+        const QIcon ic = templateAct ? templateAct->icon() : QIcon();
+        const QString txt = templateAct ? templateAct->text() : fallbackText;
+        QAction *act = cm->addAction(ic, txt, fn);
+        if (templateAct && !templateAct->shortcut().isEmpty())
+            act->setShortcut(templateAct->shortcut());
+        if (templateAct && !templateAct->objectName().isEmpty())
+            act->setObjectName(templateAct->objectName() + QStringLiteral("_PeMenuItem"));
+        return act;
+    };
 
     if (widget->inherits("MultiLayer")) {
-        QPointer<MyWidget> wGuard(widget);
         cm->addAction(tr("&Open"), this, [this, wGuard]() {
             if (wGuard)
                 activateSubWindow(wGuard.data());
         });
-        cm->addAction(actionRename);
-        cm->addAction(actionCopyWindow);
+        addBoundAction(actionRename, tr("&Rename"), [this, wGuard]() {
+            if (wGuard)
+                renameWindowDialog(wGuard.data());
+        });
+        addBoundAction(actionCopyWindow, tr("&Duplicate"), [this, wGuard]() {
+            if (wGuard)
+                clone(wGuard.data());
+        });
         cm->addSeparator();
         cm->addAction(IconLoader::duotoneIcon(QStringLiteral("export-image"), 16),
                       tr("Export Image / PDF..."), this, [this, wGuard]() {
@@ -6374,8 +6393,19 @@ QMenu *ApplicationWindow::showWindowMenuImpl(MyWidget *widget)
                               exportGraph();
                           }
                       });
-        cm->addAction(actionCopyGraphOle);
-        cm->addAction(actionCopyPageImage);
+        addBoundAction(actionCopyGraphOle, tr("Copy for PowerPoint"), [this, wGuard]() {
+            if (wGuard) {
+                activateSubWindow(wGuard.data());
+                if (actionCopyGraphOle)
+                    actionCopyGraphOle->trigger();
+            }
+        });
+        addBoundAction(actionCopyPageImage, tr("Copy Page"), [this, wGuard]() {
+            if (wGuard) {
+                activateSubWindow(wGuard.data());
+                copyActiveLayer();
+            }
+        });
         const QStringList tbls = multilayerDependencies(widget);
         if (!tbls.isEmpty()) {
             cm->addSeparator();
@@ -6385,34 +6415,93 @@ QMenu *ApplicationWindow::showWindowMenuImpl(MyWidget *widget)
             cm->addMenu(depend_menu);
         }
         cm->addSeparator();
-        cm->addAction(tr("&Properties..."), this, SLOT(windowProperties()));
-        if (!hidden(widget))
-            cm->addAction(actionHideActiveWindow);
-        cm->addAction(actionCloseWindow);
+        cm->addAction(tr("&Properties..."), this, [this, wGuard]() {
+            if (wGuard)
+                windowProperties(wGuard.data());
+        });
+        if (!hidden(widget)) {
+            addBoundAction(actionHideActiveWindow, tr("&Hide"), [this, wGuard]() {
+                if (wGuard)
+                    hideWindow(wGuard.data());
+            });
+        }
+        addBoundAction(actionCloseWindow, tr("&Close Window"), [this, wGuard]() {
+            if (wGuard)
+                closeSpecificWindow(wGuard.data());
+        });
 
         ModernUiTheme::upgradeMenuIcons(cm);
         return cm;
     }
 
-    if (widget->inherits("Table"))
-        cm->addAction(actionShowExportASCIIDialog);
-    else if (widget->inherits("Note"))
-        cm->addAction(actionSaveNote);
-    else
-        cm->addAction(actionSaveTemplate);
-    cm->addAction(actionPrint);
-    cm->addAction(actionCopyWindow);
+    if (widget->inherits("Table")) {
+        addBoundAction(actionShowExportASCIIDialog, tr("&Export ASCII..."), [this, wGuard]() {
+            if (wGuard) {
+                activateSubWindow(wGuard.data());
+                showExportASCIIDialog();
+            }
+        });
+    } else if (widget->inherits("Note")) {
+        addBoundAction(actionSaveNote, tr("Save &Note As..."), [this, wGuard]() {
+            if (wGuard) {
+                activateSubWindow(wGuard.data());
+                saveNoteAs();
+            }
+        });
+    } else {
+        addBoundAction(actionSaveTemplate, tr("Save &Template..."), [this, wGuard]() {
+            if (wGuard) {
+                activateSubWindow(wGuard.data());
+                saveAsTemplate();
+            }
+        });
+    }
+    addBoundAction(actionPrint, tr("&Print"), [this, wGuard]() {
+        if (wGuard) {
+            activateSubWindow(wGuard.data());
+            print();
+        }
+    });
+    addBoundAction(actionCopyWindow, tr("&Duplicate"), [this, wGuard]() {
+        if (wGuard)
+            clone(wGuard.data());
+    });
     cm->addSeparator();
-    cm->addAction(actionRename);
-    cm->addAction(actionCloseWindow);
-    if (!hidden(widget))
-        cm->addAction(actionHideActiveWindow);
-    cm->addAction(actionActivateWindow);
-    cm->addAction(actionMinimizeWindow);
-    cm->addAction(actionMaximizeWindow);
-    cm->addAction(actionResizeWindow);
+    addBoundAction(actionRename, tr("&Rename"), [this, wGuard]() {
+        if (wGuard)
+            renameWindowDialog(wGuard.data());
+    });
+    addBoundAction(actionCloseWindow, tr("&Close Window"), [this, wGuard]() {
+        if (wGuard)
+            closeSpecificWindow(wGuard.data());
+    });
+    if (!hidden(widget)) {
+        addBoundAction(actionHideActiveWindow, tr("&Hide"), [this, wGuard]() {
+            if (wGuard)
+                hideWindow(wGuard.data());
+        });
+    }
+    addBoundAction(actionActivateWindow, tr("&Activate"), [this, wGuard]() {
+        if (wGuard)
+            activateSubWindow(wGuard.data());
+    });
+    addBoundAction(actionMinimizeWindow, tr("Mi&nimize"), [this, wGuard]() {
+        if (wGuard)
+            minimizeWindow(wGuard.data());
+    });
+    addBoundAction(actionMaximizeWindow, tr("Ma&ximize"), [this, wGuard]() {
+        if (wGuard)
+            maximizeWindow(wGuard.data());
+    });
+    addBoundAction(actionResizeWindow, tr("&Resize..."), [this, wGuard]() {
+        if (wGuard)
+            resizeWindow(wGuard.data());
+    });
     cm->addSeparator();
-    cm->addAction(tr("&Properties..."), this, SLOT(windowProperties()));
+    cm->addAction(tr("&Properties..."), this, [this, wGuard]() {
+        if (wGuard)
+            windowProperties(wGuard.data());
+    });
     if (widget->inherits("Table"))
         WorkbookManager::instance(this)->populateWindowMenu(cm, widget); // D8
 

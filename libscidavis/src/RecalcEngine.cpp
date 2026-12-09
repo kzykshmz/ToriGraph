@@ -13,6 +13,7 @@
 #include "FunctionCurve.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
+#include "Legend.h"
 #include "MultiLayer.h"
 #include "MultiPeakFit.h"
 #include "NonLinearFit.h"
@@ -631,6 +632,13 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     return newId;
 }
 
+void RecalcManager::setLinkSummaryMarkerId(int linkId, long markerId)
+{
+    const int idx = findLinkIndexById(linkId);
+    if (idx >= 0)
+        d_links[idx].summaryMarkerId = markerId;
+}
+
 void RecalcManager::removeLinksForGraph(Graph *g)
 {
     if (!g)
@@ -854,9 +862,34 @@ bool RecalcManager::executeLink(RecalcLink &link)
         oldOutCurve = nullptr; // never delete the source
     bool hasSavedPen = false;
     QPen savedPen;
+    QString oldLegendLabel;
     if (oldOutCurve) {
         savedPen = oldOutCurve->pen();
         hasSavedPen = true;
+        if (Legend *leg = g->legend()) {
+            const int oldIdx = indexOfCurvePtr(g, oldOutCurve);
+            if (oldIdx >= 0) {
+                const QString nStr = QString::number(oldIdx + 1);
+                const QStringList legLines = leg->text().split(QLatin1Char('\n'));
+                for (const QString &ln : legLines) {
+                    const QString cPfx = QStringLiteral("\\c{%1}").arg(nStr);
+                    const QString pPfx = QStringLiteral("\\p{%1}").arg(nStr);
+                    const QString lPfx = QStringLiteral("\\l(%1)").arg(nStr);
+                    if (ln.startsWith(cPfx)) {
+                        oldLegendLabel = ln.mid(cPfx.length());
+                        break;
+                    }
+                    if (ln.startsWith(pPfx)) {
+                        oldLegendLabel = ln.mid(pPfx.length());
+                        break;
+                    }
+                    if (ln.startsWith(lPfx)) {
+                        oldLegendLabel = ln.mid(lPfx.length());
+                        break;
+                    }
+                }
+            }
+        }
     }
     QList<QwtPlotCurve *> oldExtraCurves;
     for (const QString &extraTitle : link.extraCurveTitles) {
@@ -869,6 +902,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
     std::vector<double> fitVals;
     std::vector<double> fitErrs;
     double fitR2 = 0.0;
+    QString summaryBoxText;
 
     QString errMsg = tr("The fit/filter could not be computed for curve \"%1\" "
                         "(not enough valid data or invalid settings).")
@@ -914,6 +948,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         fitVals = fitter.results();
         fitErrs = fitter.errors();
         fitR2 = fitter.rSquare();
+        summaryBoxText = fitter.formatFitSummaryBoxText();
         break;
     }
     case OpPolyFit: {
@@ -933,6 +968,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         fitVals = fitter.results();
         fitErrs = fitter.errors();
         fitR2 = fitter.rSquare();
+        summaryBoxText = fitter.formatFitSummaryBoxText();
         break;
     }
     case OpNonLinearBuiltIn: {
@@ -969,6 +1005,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         fitVals = fitter.results();
         fitErrs = fitter.errors();
         fitR2 = fitter.rSquare();
+        summaryBoxText = fitter.formatFitSummaryBoxText();
         break;
     }
     case OpMultiPeakFit: {
@@ -990,6 +1027,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         fitVals = fitter.results();
         fitErrs = fitter.errors();
         fitR2 = fitter.rSquare();
+        summaryBoxText = fitter.formatFitSummaryBoxText();
         break;
     }
     case OpSmooth: {
@@ -1419,6 +1457,54 @@ bool RecalcManager::executeLink(RecalcLink &link)
         link.extraCurveTitles.append(addedCurves[k]->title().text());
     link.lastError.clear();
 
+    const QString targetLegendLabel =
+            !oldLegendLabel.isEmpty() ? oldLegendLabel : preferredTitle;
+    if (!targetLegendLabel.isEmpty()) {
+        if (Legend *leg = g->legend()) {
+            const int finalIdx = indexOfCurvePtr(g, newPrimary);
+            if (finalIdx >= 0) {
+                const QString nStr = QString::number(finalIdx + 1);
+                const QString txt = leg->text();
+                const bool trailingNl = txt.endsWith(QLatin1Char('\n'));
+                const QString core = trailingNl ? txt.chopped(1) : txt;
+                QStringList legLines = core.split(QLatin1Char('\n'));
+                bool changed = false;
+                for (QString &ln : legLines) {
+                    const QString cPfx = QStringLiteral("\\c{%1}").arg(nStr);
+                    const QString pPfx = QStringLiteral("\\p{%1}").arg(nStr);
+                    const QString lPfx = QStringLiteral("\\l(%1)").arg(nStr);
+                    QString pfx;
+                    if (ln.startsWith(cPfx))
+                        pfx = cPfx;
+                    else if (ln.startsWith(pPfx))
+                        pfx = pPfx;
+                    else if (ln.startsWith(lPfx))
+                        pfx = lPfx;
+                    if (!pfx.isEmpty()) {
+                        const QString rep = pfx + targetLegendLabel;
+                        if (ln != rep) {
+                            ln = rep;
+                            changed = true;
+                        }
+                        break;
+                    }
+                }
+                if (changed) {
+                    QString updated = legLines.join(QLatin1Char('\n'));
+                    if (trailingNl)
+                        updated.append(QLatin1Char('\n'));
+                    leg->setText(updated);
+                }
+            }
+        }
+    }
+
+    if (link.summaryMarkerId >= 0 && !summaryBoxText.isEmpty()
+        && g->textMarkerKeys().contains(link.summaryMarkerId) && g->plotWidget()) {
+        if (Legend *sumMrk = dynamic_cast<Legend *>(g->plotWidget()->marker(link.summaryMarkerId)))
+            sumMrk->setText(summaryBoxText);
+    }
+
     if (link.resultTable && !fitVals.empty())
         updateFitSummaryTable(link.resultTable.data(), fitParamNames, fitVals, fitErrs, fitR2);
 
@@ -1587,6 +1673,12 @@ QString RecalcManager::saveLinksXmlForGraph(const Graph *g) const
                          lnk.resultTable ? lnk.resultTable->name() : QString());
         w.writeAttribute(QStringLiteral("dirty"), lnk.dirty ? QStringLiteral("1")
                                                             : QStringLiteral("0"));
+        const int smIdx =
+                (lnk.summaryMarkerId >= 0)
+                        ? const_cast<Graph *>(g)->textMarkerKeys().indexOf(lnk.summaryMarkerId)
+                        : -1;
+        if (smIdx >= 0)
+            w.writeAttribute(QStringLiteral("summaryMarkerIndex"), QString::number(smIdx));
         for (const QString &extra : lnk.extraCurveTitles)
             w.writeTextElement(QStringLiteral("Extra"), extra);
         const QByteArray json = QJsonDocument::fromVariant(QVariant(lnk.params))
@@ -1626,6 +1718,12 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
         link.outCurveTitle = a.value(QLatin1String("outCurve")).toString();
         link.desiredOutTitle = a.value(QLatin1String("desiredOut")).toString();
         link.dirty = (a.value(QLatin1String("dirty")).toString() == QLatin1String("1"));
+        const QString smIdxStr = a.value(QLatin1String("summaryMarkerIndex")).toString();
+        bool smOk = false;
+        const int smIdx = smIdxStr.isEmpty() ? -1 : smIdxStr.toInt(&smOk);
+        const QVector<int> textKeys = g->textMarkerKeys();
+        if (smOk && smIdx >= 0 && smIdx < textKeys.size())
+            link.summaryMarkerId = textKeys.at(smIdx);
         const QString srcTblName = a.value(QLatin1String("srcTable")).toString();
         const QString resTblName = a.value(QLatin1String("resultTable")).toString();
 

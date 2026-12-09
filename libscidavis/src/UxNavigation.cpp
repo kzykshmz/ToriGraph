@@ -511,6 +511,7 @@ bool wrapLayoutInScrollArea(QWidget *window)
 
     QScrollArea *scroll = new QScrollArea(window);
     scroll->setObjectName(QStringLiteral("ToriScreenFitScrollArea"));
+    scroll->setFocusPolicy(Qt::NoFocus);
     scroll->setFrameShape(QFrame::NoFrame);
     scroll->setWidgetResizable(true);
     scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -1175,9 +1176,19 @@ bool positionDialogBesideGraph(QDialog *dlg, MultiLayer *ml, QWidget *fallbackOw
         }
     }
 
-    const QPoint pt = placeRectOutsideAvoid(dlgSize, primaryAvoid.center(), primaryAvoid,
-                                            secondaryAvoid, clientBounds, PopupAnchorSide::Right,
-                                            dockAvoid, 14);
+    QPoint pt = placeRectOutsideAvoid(dlgSize, primaryAvoid.center(), primaryAvoid,
+                                      secondaryAvoid, clientBounds, PopupAnchorSide::Right,
+                                      dockAvoid, 14);
+    if (rectOverlapArea(QRect(pt, dlgSize), primaryAvoid) > 0) {
+        QWidget *ownerWin = fallbackOwner ? fallbackOwner->window()
+                                          : (dlg->parentWidget() ? dlg->parentWidget()->window()
+                                                                 : nullptr);
+        const QRect ownerRect =
+                (ownerWin && ownerWin->isVisible()) ? ownerWin->frameGeometry() : clientBounds;
+        const QPoint centered(ownerRect.center().x() - dlgSize.width() / 2,
+                              ownerRect.center().y() - dlgSize.height() / 2);
+        pt = clampTopLeftInBounds(centered, dlgSize, clientBounds);
+    }
     dlg->setProperty("toriPositionedBesideGraph", true);
     if (dlg->pos() != pt)
         dlg->move(pt);

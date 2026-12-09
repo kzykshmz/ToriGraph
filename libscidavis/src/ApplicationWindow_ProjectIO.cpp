@@ -1955,6 +1955,8 @@ ApplicationWindow *ApplicationWindow::openProject(const QString &fn)
     unique_ptr<ApplicationWindow> app(new ApplicationWindow);
     app->setHeadlessMode(d_headless_mode);
     app->applyUserSettings();
+    if (isOriginProUiStyle() && !app->isOriginProUiStyle())
+        app->setUiStyle(UiStyle::OriginPro, false);
     ApplicationWindow *replacement = nullptr;
     if (app->loadProjectImpl(fn, &replacement))
         return app.release();

@@ -2561,9 +2561,10 @@ void Plot::removeMarker(int index)
 
 int Plot::insertMarker(QwtPlotMarker *m)
 {
-    marker_key++;
-    if (!d_markers.contains(marker_key))
-        d_markers.insert(marker_key, m);
+    do {
+        ++marker_key;
+    } while (d_markers.contains(marker_key));
+    d_markers.insert(marker_key, m);
     m->setRenderHint(QwtPlotItem::RenderAntialiased, ((Graph *)parent())->antialiasing());
     m->attach(((QwtPlot *)this));
     return marker_key;

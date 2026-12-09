@@ -52,6 +52,9 @@ public:
     QList<QToolBar *> originToolBars() const;
     OriginStyleSideRail *sideRail() const { return d_side_rail; }
 
+public slots:
+    void onGraphToolStatusText(const QString &txt);
+
 private slots:
     void onGraphCursorInfo(const QString &txt);
 

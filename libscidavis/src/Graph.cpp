@@ -1469,6 +1469,10 @@ void Graph::disableTools()
         zoom(false);
     if (drawLineActive())
         drawLine(false);
+    if (drawTextActive()) {
+        drawText(false);
+        emit drawTextOff();
+    }
     setActiveTool(NULL);
     if (d_range_selector)
         delete d_range_selector;
@@ -3352,12 +3356,7 @@ bool Graph::handleEscapeKey()
 
     if (zoomOn() || activeTool() || rangeSelectorsEnabled() || drawLineActive()
         || drawTextActive()) {
-        const bool wasDrawText = drawTextActive();
         disableTools();
-        if (wasDrawText) {
-            drawText(false);
-            emit drawTextOff();
-        }
         if (MultiLayer *ml = multiLayerParent())
             emit ml->setPointerCursor();
         if (d_plot && d_plot->canvas())

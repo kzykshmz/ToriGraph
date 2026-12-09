@@ -498,15 +498,78 @@ void ApplicationWindow::showExpDecayDialog()
     showExpDecayDialog(1);
 }
 
+static MultiLayer *resolveOrPlotTargetGraphForAnalysis(ApplicationWindow *app,
+                                                        const QString &opLabel,
+                                                        Graph::CurveType defaultStyle = Graph::Scatter)
+{
+    if (!app)
+        return nullptr;
+
+    QWidget *w = app->d_workspace.activeSubWindow();
+    if (!w)
+        w = app->activeWindow();
+    if (!w) {
+        if (!ApplicationWindow::isNonInteractiveContext(app)) {
+            app->showUxHint(ApplicationWindow::tr(
+                    "Please activate a graph or worksheet with data to run %1.")
+                                    .arg(opLabel));
+        }
+        return nullptr;
+    }
+
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
+        Graph *g = ml->activeGraph();
+        if (!g || !g->validCurvesDataSize()) {
+            if (!ApplicationWindow::isNonInteractiveContext(app)) {
+                app->showUxHint(ApplicationWindow::tr(
+                        "The active graph \"%1\" has no valid curve data for %2.")
+                                        .arg(ml->name(), opLabel));
+            }
+            return nullptr;
+        }
+        return ml;
+    }
+
+    if (Table *t = qobject_cast<Table *>(w)) {
+        QStringList cols = t->selectedYColumns();
+        if (cols.isEmpty())
+            cols = t->YColumns();
+        if (t->noXColumn() || cols.isEmpty()) {
+            if (!ApplicationWindow::isNonInteractiveContext(app)) {
+                app->showUxHint(ApplicationWindow::tr(
+                        "Select at least one Y column (with an X column) in \"%1\" to run %2.")
+                                        .arg(t->name(), opLabel));
+            }
+            return nullptr;
+        }
+        int startRow = 0;
+        int endRow = -1;
+        if (t->selectedRowCount(false) >= 2) {
+            startRow = t->firstSelectedRow(false);
+            endRow = t->lastSelectedRow(false);
+        }
+        MultiLayer *ml = app->multilayerPlot(t, cols, defaultStyle, startRow, endRow);
+        if (!ml || !ml->activeGraph() || !ml->activeGraph()->validCurvesDataSize())
+            return nullptr;
+        app->activateSubWindow(ml);
+        return ml;
+    }
+
+    if (!ApplicationWindow::isNonInteractiveContext(app)) {
+        app->showUxHint(ApplicationWindow::tr(
+                "Please activate a graph or worksheet with data to run %1.")
+                                .arg(opLabel));
+    }
+    return nullptr;
+}
+
 void ApplicationWindow::showExpDecayDialog(int type)
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
+    MultiLayer *ml =
+            resolveOrPlotTargetGraphForAnalysis(this, tr("Exponential Fit"), Graph::Scatter);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
@@ -571,11 +634,8 @@ void ApplicationWindow::showFilterDialog(int filter)
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(this, tr("FFT Filter"), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
     if (g && g->validCurvesDataSize()) {
         FilterDialog *fd = new FilterDialog(filter, this);
         fd->setAttribute(Qt::WA_DeleteOnClose);
@@ -639,11 +699,8 @@ void ApplicationWindow::showSmoothDialog(int m)
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(this, tr("Smooth"), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
@@ -673,11 +730,9 @@ void ApplicationWindow::showInterpolationDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
+    MultiLayer *ml =
+            resolveOrPlotTargetGraphForAnalysis(this, tr("Interpolate"), Graph::LineSymbols);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
@@ -693,11 +748,9 @@ void ApplicationWindow::showFitPolynomDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
+    MultiLayer *ml =
+            resolveOrPlotTargetGraphForAnalysis(this, tr("Polynomial Fit"), Graph::Scatter);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
@@ -718,11 +771,8 @@ void ApplicationWindow::showIntegrationDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    Graph *g = ml->activeGraph();
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(this, tr("Integrate"), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
@@ -807,8 +857,9 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
 
             const QStringList curvesBefore = g->curvesList();
             fitter->fit();
+            Legend *summaryMrk = nullptr;
             if (pasteFitResultsToPlot)
-                fitter->insertFitSummaryBoxOnGraph();
+                summaryMrk = fitter->insertFitSummaryBoxOnGraph();
 
             if (whichFit == "fitLinear"
                 && RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled) {
@@ -822,9 +873,17 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                 }
                 DataCurve *srcDc = dynamic_cast<DataCurve *>(g->curve(curveTitle));
                 if (srcDc && srcDc->table() && !outCurveTitle.isEmpty()) {
-                    RecalcManager::instance(this)->registerLink(
+                    const int linkId = RecalcManager::instance(this)->registerLink(
                             this, g, srcDc->table(), curveTitle, outCurveTitle,
                             RecalcManager::OpLinearFit);
+                    if (linkId > 0 && summaryMrk) {
+                        for (int k : g->textMarkerKeys()) {
+                            if (g->textMarker(k) == summaryMrk) {
+                                RecalcManager::instance(this)->setLinkSummaryMarkerId(linkId, k);
+                                break;
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -837,7 +896,7 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
 
 void ApplicationWindow::analysis(const QString &whichFit)
 {
-    MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(this, whichFit, Graph::Scatter);
     if (!ml)
         return;
 
@@ -928,7 +987,7 @@ void ApplicationWindow::translateCurveHor()
     } else if (g->validCurvesDataSize()) {
         btnPointer->setChecked(true);
         g->setActiveTool(new TranslateCurveTool(g, this, TranslateCurveTool::Horizontal,
-                                                d_status_info, SLOT(setText(const QString &))));
+                                                this, SLOT(onPlotToolStatusText(const QString &))));
     }
 }
 
@@ -963,7 +1022,7 @@ void ApplicationWindow::translateCurveVert()
     } else if (g->validCurvesDataSize()) {
         btnPointer->setChecked(true);
         g->setActiveTool(new TranslateCurveTool(g, this, TranslateCurveTool::Vertical,
-                                                d_status_info, SLOT(setText(const QString &))));
+                                                this, SLOT(onPlotToolStatusText(const QString &))));
     }
 }
 
@@ -3363,8 +3422,8 @@ void ApplicationWindow::maskDataPointsTool()
         btnMaskPoints->setChecked(true);
         dataTools->blockSignals(false);
     }
-    g->setActiveTool(new DataPickerTool(g, this, DataPickerTool::Mask, d_status_info,
-                                        SLOT(setText(const QString &))));
+    g->setActiveTool(new DataPickerTool(g, this, DataPickerTool::Mask, this,
+                                        SLOT(onPlotToolStatusText(const QString &))));
 }
 
 void ApplicationWindow::unmaskDataPointsTool()
@@ -3378,8 +3437,8 @@ void ApplicationWindow::unmaskDataPointsTool()
         btnUnmaskPoints->setChecked(true);
         dataTools->blockSignals(false);
     }
-    g->setActiveTool(new DataPickerTool(g, this, DataPickerTool::Unmask, d_status_info,
-                                        SLOT(setText(const QString &))));
+    g->setActiveTool(new DataPickerTool(g, this, DataPickerTool::Unmask, this,
+                                        SLOT(onPlotToolStatusText(const QString &))));
 }
 
 void ApplicationWindow::maskRegionGadget()
@@ -3409,9 +3468,10 @@ void ApplicationWindow::clearAllMasksOnGraph()
         return;
 
     const int clearedCurves = g->clearAllCurveMasksWithUndo();
-    if (d_status_info && clearedCurves > 0)
-        d_status_info->setText(
+    if (clearedCurves > 0) {
+        onPlotToolStatusText(
                 tr("Cleared all masked points across %1 curve(s).").arg(clearedCurves));
+    }
 }
 
 void ApplicationWindow::attachVerticalCursorGadget()
@@ -3619,12 +3679,10 @@ void ApplicationWindow::calculatePolygonLoopArea()
                          QString::number(areaSigned, 'g', fit_output_precision),
                          QString::number(arcLen, 'g', fit_output_precision));
     updateLog(report);
-    if (d_status_info) {
-        d_status_info->setText(
-                tr("%1: |Area| = %2, Arc Length = %3")
-                        .arg(targetCurve, QString::number(areaAbs, 'g', 6),
-                             QString::number(arcLen, 'g', 6)));
-    }
+    onPlotToolStatusText(
+            tr("%1: |Area| = %2, Arc Length = %3")
+                    .arg(targetCurve, QString::number(areaAbs, 'g', 6),
+                         QString::number(arcLen, 'g', 6)));
     if (!nonInteractive) {
         QMessageBox::information(
                 this, tr("Polygon / Hysteresis Loop Area & Arc Length"),
@@ -4077,10 +4135,8 @@ void ApplicationWindow::recalculatePendingLinksNow()
     }
     const int updatedFormulas = recalculateAllTableFormulasBounded(this, liveTables);
     const int updatedLinks = RecalcManager::instance(this)->recalculateAll();
-    if (d_status_info) {
-        d_status_info->setText(
-                tr("Recalculated %1 linked analysis output(s).").arg(updatedFormulas + updatedLinks));
-    }
+    onPlotToolStatusText(
+            tr("Recalculated %1 linked analysis output(s).").arg(updatedFormulas + updatedLinks));
 }
 
 void ApplicationWindow::repeatLinearFitForAllCurves()

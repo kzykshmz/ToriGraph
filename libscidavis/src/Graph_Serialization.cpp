@@ -700,7 +700,9 @@ QString Graph::saveMarkers()
     QString s;
     int t = d_texts.size(), l = d_lines.size(), im = d_images.size();
     for (int i = 0; i < im; i++) {
-        ImageMarker *mrkI = (ImageMarker *)d_plot->marker(d_images[i]);
+        ImageMarker *mrkI = dynamic_cast<ImageMarker *>(d_plot->marker(d_images[i]));
+        if (!mrkI)
+            continue;
         s += "<image>\t";
         s += mrkI->fileName() + "\t";
         s += QString::number(mrkI->xValue(), 'g', 15) + "\t";
@@ -710,7 +712,9 @@ QString Graph::saveMarkers()
     }
 
     for (int i = 0; i < l; i++) {
-        ArrowMarker *mrkL = (ArrowMarker *)d_plot->marker(d_lines[i]);
+        ArrowMarker *mrkL = dynamic_cast<ArrowMarker *>(d_plot->marker(d_lines[i]));
+        if (!mrkL)
+            continue;
         s += "<line>\t";
 
         QwtDoublePoint sp = mrkL->startPointCoord();
@@ -739,7 +743,9 @@ QString Graph::saveMarkers()
     }
 
     for (int i = 0; i < t; i++) {
-        Legend *mrk = (Legend *)d_plot->marker(d_texts[i]);
+        Legend *mrk = dynamic_cast<Legend *>(d_plot->marker(d_texts[i]));
+        if (!mrk)
+            continue;
         if (d_texts[i] != legendMarkerID)
             s += "<text>\t";
         else

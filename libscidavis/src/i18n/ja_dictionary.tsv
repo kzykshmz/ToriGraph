@@ -18,7 +18,7 @@
 \sVertical drop lines	\s垂直ドロップライン
 \sVertical steps	\s垂直ステップ線
 \s[R-Y]	\s[右Y]
-\salgorithm with tolerance =\s	\sアルゴリズム (収束判定許容値 =\s
+\salgorithm with tolerance =\s	\sアルゴリズム、収束判定許容値 =\s
 \sis a built-in function name<p>You must choose another name for your function!	\sは組み込み関数名です。<p>別の関数名を指定してください。
 \sminutes	\s分
 \snot supported	\s未対応
@@ -506,7 +506,7 @@ St&yle Presets	スタイルプリセット(&Y)
 (area)	(面積)
 (center %1)	(中心 %1)
 (center)	(中心位置)
-(e-folding time)	(e-折りたたみ時定数)
+(e-folding time)	(減衰時定数)
 (e1)?(e2):(e3):\n if e1 then e2 else e3.	(e1)?(e2):(e3):\n 条件式 e1 が真なら e2、偽なら e3 を返します。
 (final value)	(最終漸近値)
 (first amplitude)	(第1振幅)
@@ -525,7 +525,7 @@ St&yle Presets	スタイルプリセット(&Y)
 (third lifetime)	(第3寿命)
 (time constant)	(時定数 / 勾配幅)
 (width %1)	(幅 %1)
-(width)	(半値幅)
+(width)	(幅)
 (y-intercept)	(Y切片)
 (αhν)^(1/2) ((eV/cm)^(1/2))	間接許容遷移 (αhν)^(1/2) ((eV/cm)^(1/2))
 (αhν)^2 ((eV/cm)^2)	直接許容遷移 (αhν)^2 ((eV/cm)^2)
@@ -1416,7 +1416,7 @@ Colorbar Title	カラーバータイトル
 Colorbar Title:	カラーバータイトル:
 Colormap files	カラーマップファイル
 Colors	配色
-Cols	対象列範囲
+Cols	列数
 Column	列
 Column %1	列 %1
 Column Headings	列ヘッダー
@@ -4839,7 +4839,7 @@ Value	値
 Value / Statistic	値 / 統計量
 Variables (2+ Numeric Columns)	解析変数 (2列以上の数値列)
 Variables (2+ Numeric Columns):	解析変数 (2列以上の数値列):
-Variance	分散重み
+Variance	分散
 Variance (w = 1/s^2 col)	分散重み (w = 1/s² 指定列)
 Vector	ベクトル
 Vector Data	ベクトルデータ
@@ -5130,7 +5130,7 @@ Zoom Out	縮小 (ズームアウト)
 abs(x):\n Absolute value of x.	abs(x):\n x の絶対値を計算します。
 acos(x):\n Inverse cos function.	acos(x):\n 逆余弦 (アークコサイン) を計算します。
 acosh(x):\n Hyperbolic inverse cos function.	acosh(x):\n 逆双曲線余弦関数を計算します。
-algorithm with tolerance =	アルゴリズム (収束判定許容値 =
+algorithm with tolerance =	アルゴリズム、収束判定許容値 =
 all subwindows in the project	プロジェクト内のすべてのサブウィンドウ
 append a new column to the table	ワークシート末尾に新しい列を追加
 are empty and will not be added to the plot!	は空のためプロットに追加されません。
@@ -8359,3 +8359,13 @@ Preset name cannot be empty.	プリセット名は空にできません。
 Add &Current as Frame Preset...	現在の設定をフレームプリセットに追加(&C)...	ApplicationWindow
 Apply Axis Frame Preset	軸フレームプリセットの適用	ApplicationWindow
 Saved axis frame preset "%1".	軸フレームプリセット「%1」を保存しました。	ApplicationWindow
+&Guess	自動配置(&G)	ApplicationWindow
+Orientation	方向	AxesDialog
+Iterations	反復回数	Fit
+success	成功	Fit
+ - Layer %1	 - レイヤー %1	ApplicationWindow
+Bin	ビン	PlotDialog
+Count	度数	PlotDialog
+Cumulative Count	累積度数	PlotDialog
+Cumulative %	累積%	PlotDialog
+Bin Count	ビン数	PlotDialog

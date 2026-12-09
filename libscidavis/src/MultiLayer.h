@@ -520,6 +520,7 @@ signals:
     void pasteMarker();
     void createIntensityTable(const QString &);
     void setPointerCursor();
+    void activeLayerChanged(Graph *layer);
     void selectionChanged(MultiLayer *page, Graph *layer, const Graph::GraphSelection &sel);
 
 private:
@@ -744,6 +745,7 @@ public:
 protected:
     void mousePressEvent(QMouseEvent *);
     void mouseDoubleClickEvent(QMouseEvent *);
+    void nextCheckState() override;
 
 signals:
     void showCurvesDialog();

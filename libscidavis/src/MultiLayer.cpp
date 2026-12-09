@@ -223,6 +223,12 @@ void LayerButton::mouseDoubleClickEvent(QMouseEvent *)
     emit showCurvesDialog();
 }
 
+void LayerButton::nextCheckState()
+{
+    if (!isChecked())
+        emit clicked(this);
+}
+
 namespace {
 
 class CustomPaintWidget : public QWidget
@@ -1166,33 +1172,29 @@ void MultiLayer::clearLayerSelector()
     old->disconnect(SIGNAL(targetsChanged()));
     if (QWidget *pw = old->parentWidget())
         pw->removeEventFilter(old);
-    old->hide();
-    old->setParent(nullptr);
     if (hadFocus && active_graph) {
         if (active_graph->plotWidget() && active_graph->plotWidget()->canvas())
             active_graph->plotWidget()->canvas()->setFocus();
         else
             active_graph->setFocus();
     }
+    old->hide();
+    old->setParent(nullptr);
     old->deleteLater();
 }
 
 void MultiLayer::activateGraph(LayerButton *button)
 {
     clearLayerSelector();
-    for (int i = 0; i < buttonsList.count(); i++) {
-        LayerButton *btn = (LayerButton *)buttonsList.at(i);
-        if (btn->isChecked())
-            btn->setChecked(false);
-
-        if (btn == button) {
-            active_graph = (Graph *)graphsList.at(i);
-            active_graph->setFocus();
-            button->setChecked(true);
-        }
-    }
-    enforceLayerZOrder();
-    updateCanvasStatusPill();
+    const int idx = buttonsList.indexOf(button);
+    if (idx < 0 || idx >= graphsList.count())
+        return;
+    Graph *target = qobject_cast<Graph *>(graphsList.at(idx));
+    if (!target)
+        return;
+    if (button && !button->isChecked())
+        button->setChecked(true);
+    setActiveGraph(target);
 }
 
 void MultiLayer::setActiveGraph(Graph *g)
@@ -1200,7 +1202,12 @@ void MultiLayer::setActiveGraph(Graph *g)
     if (!g || !graphsList.contains(g))
         return;
     clearLayerSelector();
-    if (active_graph == g) {
+    const bool changed = (active_graph != g);
+    if (!changed) {
+        for (int i = 0; i < graphsList.count() && i < buttonsList.count(); ++i) {
+            if (LayerButton *btn = qobject_cast<LayerButton *>(buttonsList.at(i)))
+                btn->setChecked(graphsList.at(i) == g);
+        }
         enforceLayerZOrder();
         return;
     }
@@ -1210,15 +1217,14 @@ void MultiLayer::setActiveGraph(Graph *g)
 
     enforceLayerZOrder();
 
-    for (int i = 0; i < (int)graphsList.count(); i++) {
-        Graph *gr = (Graph *)graphsList.at(i);
-        LayerButton *btn = (LayerButton *)buttonsList.at(i);
-        if (gr == g)
-            btn->setChecked(true);
-        else
-            btn->setChecked(false);
+    for (int i = 0; i < graphsList.count() && i < buttonsList.count(); ++i) {
+        Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
+        LayerButton *btn = qobject_cast<LayerButton *>(buttonsList.at(i));
+        if (btn)
+            btn->setChecked(gr == g);
     }
     updateCanvasStatusPill();
+    emit activeLayerChanged(active_graph);
 }
 
 void MultiLayer::contextMenuEvent(QContextMenuEvent *e)
@@ -1440,27 +1446,22 @@ void MultiLayer::removeLayer()
     CanvasInlineTextEditor::cancelActiveForGraph(active_graph);
     active_graph->cancelInlineScaleEditor();
 
-    // remove corresponding button cleanly without leaking or polluting layout
-    LayerButton *btn = 0;
-    int i;
-    for (i = 0; i < buttonsList.count(); i++) {
-        btn = (LayerButton *)buttonsList.at(i);
-        if (btn && btn->isChecked()) {
-            buttonsList.removeAll(btn);
+    int index = graphsList.indexOf(active_graph);
+    // remove corresponding button by matching layer index without relying on isChecked()
+    if (index >= 0 && index < buttonsList.count()) {
+        if (LayerButton *btn = qobject_cast<LayerButton *>(buttonsList.takeAt(index))) {
             if (layerButtonsBox)
                 layerButtonsBox->removeWidget(btn);
             btn->disconnect(this);
             btn->hide();
             btn->setParent(nullptr);
             btn->deleteLater();
-            break;
         }
     }
 
     // update the texts of the buttons
-    for (i = 0; i < buttonsList.count(); i++) {
-        btn = (LayerButton *)buttonsList.at(i);
-        if (btn) {
+    for (int i = 0; i < buttonsList.count(); i++) {
+        if (LayerButton *btn = qobject_cast<LayerButton *>(buttonsList.at(i))) {
             btn->setText(QString::number(i + 1));
             btn->setToolTip(tr("Layer %1").arg(i + 1));
         }
@@ -1469,7 +1470,6 @@ void MultiLayer::removeLayer()
     if (active_graph->zoomOn() || active_graph->activeTool())
         emit setPointerCursor();
 
-    int index = graphsList.indexOf(active_graph);
     d_inset_specs.remove(active_graph);
     for (auto it = d_inset_specs.begin(); it != d_inset_specs.end();) {
         if (it.value().sourceLayer.isNull() || it.value().sourceLayer.data() == active_graph)
@@ -1494,11 +1494,12 @@ void MultiLayer::removeLayer()
         refreshLayerButtonBadges();
         syncCanvasOverlayVisibility();
         updateCanvasStatusPill();
+        emit activeLayerChanged(nullptr);
         emit modifiedPlot();
         return;
     }
 
-    for (i = 0; i < (int)graphsList.count(); i++) {
+    for (int i = 0; i < (int)graphsList.count(); i++) {
         Graph *gr = (Graph *)graphsList.at(i);
         if (gr == active_graph && i < buttonsList.count()) {
             LayerButton *button = (LayerButton *)buttonsList.at(i);
@@ -1511,6 +1512,8 @@ void MultiLayer::removeLayer()
     enforceLayerZOrder();
     refreshLayerButtonBadges();
     syncCanvasOverlayVisibility();
+    updateCanvasStatusPill();
+    emit activeLayerChanged(active_graph);
     emit modifiedPlot();
 }
 
@@ -1595,35 +1598,73 @@ void MultiLayer::installLayerEventFilters(Graph *g)
 
 void MultiLayer::connectLayer(Graph *g)
 {
+    QPointer<Graph> safeG(g);
+    auto activateSourceLayer = [this, safeG]() {
+        if (safeG && active_graph != safeG)
+            setActiveGraph(safeG.data());
+    };
     connect(g, SIGNAL(drawLineEnded(bool)), this, SIGNAL(drawLineEnded(bool)));
     connect(g, SIGNAL(drawTextOff()), this, SIGNAL(drawTextOff()));
-    connect(g, SIGNAL(showPlotDialog(int)), this, SIGNAL(showPlotDialog(int)));
+    connect(g, &Graph::showPlotDialog, this, [this, activateSourceLayer](int key) {
+        activateSourceLayer();
+        emit showPlotDialog(key);
+    });
     connect(g, SIGNAL(createTable(const QString &, const QString &, QList<Column *>)), this,
             SIGNAL(createTable(const QString &, const QString &, QList<Column *>)));
-    connect(g, SIGNAL(viewLineDialog()), this, SIGNAL(showLineDialog()));
+    connect(g, &Graph::viewLineDialog, this, [this, activateSourceLayer]() {
+        activateSourceLayer();
+        emit showLineDialog();
+    });
     connect(g, SIGNAL(showContextMenu()), this, SIGNAL(showGraphContextMenu()));
     connect(g, SIGNAL(showLayerButtonContextMenu()), this, SIGNAL(showLayerButtonContextMenu()));
-    connect(g, SIGNAL(showAxisDialog(int)), this, SIGNAL(showAxisDialog(int)));
-    connect(g, SIGNAL(axisDblClicked(int)), this, SIGNAL(showScaleDialog(int)));
-    connect(g, SIGNAL(xAxisTitleDblClicked()), this, SIGNAL(showXAxisTitleDialog()));
-    connect(g, SIGNAL(yAxisTitleDblClicked()), this, SIGNAL(showYAxisTitleDialog()));
-    connect(g, SIGNAL(rightAxisTitleDblClicked()), this, SIGNAL(showRightAxisTitleDialog()));
-    connect(g, SIGNAL(topAxisTitleDblClicked()), this, SIGNAL(showTopAxisTitleDialog()));
+    connect(g, QOverload<int>::of(&Graph::showAxisDialog), this,
+            [this, activateSourceLayer](int axis) {
+                activateSourceLayer();
+                emit showAxisDialog(axis);
+            });
+    connect(g, &Graph::axisDblClicked, this, [this, activateSourceLayer](int axis) {
+        activateSourceLayer();
+        emit showScaleDialog(axis);
+    });
+    connect(g, &Graph::xAxisTitleDblClicked, this, [this, activateSourceLayer]() {
+        activateSourceLayer();
+        emit showXAxisTitleDialog();
+    });
+    connect(g, &Graph::yAxisTitleDblClicked, this, [this, activateSourceLayer]() {
+        activateSourceLayer();
+        emit showYAxisTitleDialog();
+    });
+    connect(g, &Graph::rightAxisTitleDblClicked, this, [this, activateSourceLayer]() {
+        activateSourceLayer();
+        emit showRightAxisTitleDialog();
+    });
+    connect(g, &Graph::topAxisTitleDblClicked, this, [this, activateSourceLayer]() {
+        activateSourceLayer();
+        emit showTopAxisTitleDialog();
+    });
     connect(g, SIGNAL(showMarkerPopupMenu()), this, SIGNAL(showMarkerPopupMenu()));
     connect(g, SIGNAL(showCurveContextMenu(int)), this, SIGNAL(showCurveContextMenu(int)));
     connect(g, SIGNAL(cursorInfo(const QString &)), this, SIGNAL(cursorInfo(const QString &)));
-    connect(g, SIGNAL(viewImageDialog()), this, SIGNAL(showImageDialog()));
-    connect(g, SIGNAL(viewTitleDialog()), this, SIGNAL(viewTitleDialog()));
+    connect(g, &Graph::viewImageDialog, this, [this, activateSourceLayer]() {
+        activateSourceLayer();
+        emit showImageDialog();
+    });
+    connect(g, &Graph::viewTitleDialog, this, [this, activateSourceLayer]() {
+        activateSourceLayer();
+        emit viewTitleDialog();
+    });
     connect(g, SIGNAL(modifiedGraph()), this, SIGNAL(modifiedPlot()));
     connect(g, SIGNAL(selectedGraph(Graph *)), this, SLOT(setActiveGraph(Graph *)));
-    connect(g, SIGNAL(viewTextDialog()), this, SIGNAL(showTextDialog()));
+    connect(g, &Graph::viewTextDialog, this, [this, activateSourceLayer]() {
+        activateSourceLayer();
+        emit showTextDialog();
+    });
     connect(g, SIGNAL(createIntensityTable(const QString &)), this,
             SIGNAL(createIntensityTable(const QString &)));
     connect(g, &Graph::selectionChanged, this,
             [this](Graph *layer, const Graph::GraphSelection &sel) {
                 emit selectionChanged(this, layer, sel);
             });
-    QPointer<Graph> safeG(g);
     connect(g, &Graph::modifiedGraph, this, [this, safeG]() {
         if (safeG && d_inset_specs.contains(safeG.data()) && !d_syncing_inset_geometries
             && !d_is_restoring_snapshot) {

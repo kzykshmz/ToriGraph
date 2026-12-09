@@ -1056,10 +1056,14 @@ ApplicationWindow::ApplicationWindow()
                     d_pending_origin_subwindow_arrange = false;
                     QMdiSubWindow *curActive = d_workspace.activeSubWindow();
                     for (QMdiSubWindow *sw : d_workspace.subWindowList(QMdiArea::CreationOrder)) {
-                        if (!sw || sw->isHidden() || sw->isMinimized())
+                        if (!sw || sw->isHidden() || sw->isMinimized() || sw->isMaximized())
+                            continue;
+                        if (sw->property("_tg_origin_framed").toBool())
                             continue;
                         if (MyWidget *mw = qobject_cast<MyWidget *>(sw)) {
-                            if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
+                            if (mw->status() == MyWidget::Hidden
+                                || mw->status() == MyWidget::Maximized
+                                || hiddenWindows.contains(mw)
                                 || outWindows.contains(mw))
                                 continue;
                             if (current_folder && mw->folder() && mw->folder() != current_folder)
@@ -1611,14 +1615,19 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
         }
     }
 
-    if (isOriginProUiStyle()) {
-        if (Table *actTbl = qobject_cast<Table *>(effW)) {
-            if (!actTbl->property("_tg_origin_framed").toBool()) {
-                actTbl->setProperty("_tg_origin_framed", true);
-                QPointer<Table> safeTbl(actTbl);
-                QTimer::singleShot(0, this, [this, safeTbl]() {
-                    if (safeTbl && isOriginProUiStyle())
-                        arrangeOriginProSubWindow(safeTbl.data(), false);
+    if (isOriginProUiStyle() && effW && !effW->isMaximized()
+        && (!qobject_cast<MyWidget *>(effW)
+            || qobject_cast<MyWidget *>(effW)->status() != MyWidget::Maximized)) {
+        if (qobject_cast<Table *>(effW) || qobject_cast<Matrix *>(effW)
+            || qobject_cast<Note *>(effW)) {
+            if (!effW->property("_tg_origin_framed").toBool()) {
+                effW->setProperty("_tg_origin_framed", true);
+                QPointer<MyWidget> safeWin(qobject_cast<MyWidget *>(effW));
+                QTimer::singleShot(0, this, [this, safeWin]() {
+                    if (safeWin && isOriginProUiStyle() && !safeWin->isMaximized()
+                        && safeWin->status() != MyWidget::Maximized) {
+                        arrangeOriginProSubWindow(safeWin.data(), false);
+                    }
                 });
             }
         }
@@ -1737,10 +1746,18 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
     const bool hide = hidden(w) || w->status() == MyWidget::Hidden;
     const bool tabbed = isTabbedWorkspaceView();
     if (!tabbed && w->status() == MyWidget::Maximized && !hide) {
+        QRect nr = w->normalGeometry();
+        if (!nr.isValid() || nr.width() < 120 || nr.height() < 120) {
+            nr = w->parent() ? QRect(w->pos(), w->frameGeometry().size()) : QRect(0, 0, 500, 400);
+        }
+        s += QStringLiteral("%1\t%2\t%3\t%4\tmaximized")
+                     .arg(nr.x())
+                     .arg(nr.y())
+                     .arg(nr.width())
+                     .arg(nr.height());
         if (w == w->folder()->activeWindow())
-            return s + "maximized\tactive\n";
-        else
-            return s + "maximized\n";
+            return s + "\tactive\n";
+        return s + "\n";
     }
 
     if (!w->parent())
@@ -1789,11 +1806,23 @@ void ApplicationWindow::restoreWindowGeometry(ApplicationWindow *app, MyWidget *
         w->setStatus(MyWidget::Minimized);
         app->setListView(caption, tr("Minimized"));
     } else if (lst.contains("maximized") && !isHidden) {
+        if (lst.count() > 4) {
+            bool okX = false, okY = false, okW = false, okH = false;
+            const int rx = lst[1].toInt(&okX);
+            const int ry = lst[2].toInt(&okY);
+            const int rw = lst[3].toInt(&okW);
+            const int rh = lst[4].toInt(&okH);
+            if (okX && okY && okW && okH && rw > 0 && rh > 0)
+                w->setGeometry(rx, ry, rw, rh);
+        }
         w->setStatus(MyWidget::Maximized);
+        w->setProperty("_tg_origin_framed", true);
         app->setListView(caption, tr("Maximized"));
     } else {
-        if (lst.count() > 4)
+        if (lst.count() > 4) {
             w->setGeometry(lst[1].toInt(), lst[2].toInt(), lst[3].toInt(), lst[4].toInt());
+            w->setProperty("_tg_origin_framed", true);
+        }
         w->setStatus(MyWidget::Normal);
     }
 
@@ -1845,10 +1874,12 @@ Folder *ApplicationWindow::projectFolder()
 
 void ApplicationWindow::renameActiveWindow()
 {
-    if (isNonInteractiveContext(this))
-        return;
-    MyWidget *m = (MyWidget *)d_workspace.activeSubWindow();
-    if (!m)
+    renameWindowDialog(qobject_cast<MyWidget *>(d_workspace.activeSubWindow()));
+}
+
+void ApplicationWindow::renameWindowDialog(MyWidget *m)
+{
+    if (isNonInteractiveContext(this) || !m)
         return;
 
     RenameWindowDialog *rwd = new RenameWindowDialog(this);
@@ -2299,6 +2330,8 @@ bool ApplicationWindow::hidden(MyWidget *window)
 
 void ApplicationWindow::updateWindowStatus(MyWidget *w)
 {
+    if (d_changing_folder || !w)
+        return;
     setListView(w->name(), w->aspect());
     if (w->status() == MyWidget::Maximized) {
         QList<MyWidget *> windows = current_folder->windowsList();
@@ -2375,8 +2408,12 @@ static void runWindowGeometryDialog(ApplicationWindow *app, MyWidget *w)
     if (!app || !w)
         return;
     QPointer<ImageDialog> id(new ImageDialog(app));
-    app->connect(id.data(), SIGNAL(setGeometry(int, int, int, int)), app,
-                 SLOT(setWindowGeometry(int, int, int, int)));
+    QPointer<MyWidget> wGuard(w);
+    app->connect(id.data(), &ImageDialog::setGeometry, app,
+                 [wGuard](int x, int y, int width, int height) {
+                     if (wGuard)
+                         wGuard->setGeometry(x, y, width, height);
+                 });
     id->setWindowTitle(ApplicationWindow::tr("Window Geometry"));
     id->setOrigin(w->pos());
     id->setSize(w->size());
@@ -2386,24 +2423,19 @@ static void runWindowGeometryDialog(ApplicationWindow *app, MyWidget *w)
 
 void ApplicationWindow::resizeActiveWindow()
 {
-    if (isNonInteractiveContext(this))
-        return;
-    MyWidget *w = qobject_cast<MyWidget *>(d_workspace.activeSubWindow());
-    if (!w)
-        return;
-
-    runWindowGeometryDialog(this, w);
+    resizeWindow(qobject_cast<MyWidget *>(d_workspace.activeSubWindow()));
 }
 
 void ApplicationWindow::resizeWindow()
 {
-    if (isNonInteractiveContext(this))
-        return;
-    MyWidget *w = qobject_cast<MyWidget *>(d_workspace.activeSubWindow());
-    if (!w)
+    resizeWindow(qobject_cast<MyWidget *>(d_workspace.activeSubWindow()));
+}
+
+void ApplicationWindow::resizeWindow(MyWidget *w)
+{
+    if (isNonInteractiveContext(this) || !w)
         return;
 
-    d_workspace.setActiveSubWindow(w);
     runWindowGeometryDialog(this, w);
 }
 
@@ -2430,7 +2462,7 @@ void ApplicationWindow::activateSubWindow(MyWidget *w)
     if (!w)
         return;
 
-    if (isTabbedWorkspaceView())
+    if (isTabbedWorkspaceView() || w->status() == MyWidget::Maximized || w->isMaximized())
         w->setMaximized();
     else
         w->setNormal();
@@ -2442,7 +2474,11 @@ void ApplicationWindow::activateSubWindow(MyWidget *w)
 
 void ApplicationWindow::maximizeWindow()
 {
-    MyWidget *w = qobject_cast<MyWidget *>(d_workspace.activeSubWindow());
+    maximizeWindow(qobject_cast<MyWidget *>(d_workspace.activeSubWindow()));
+}
+
+void ApplicationWindow::maximizeWindow(MyWidget *w)
+{
     if (!w)
         return;
 
@@ -2453,7 +2489,11 @@ void ApplicationWindow::maximizeWindow()
 
 void ApplicationWindow::minimizeWindow()
 {
-    MyWidget *w = qobject_cast<MyWidget *>(d_workspace.activeSubWindow());
+    minimizeWindow(qobject_cast<MyWidget *>(d_workspace.activeSubWindow()));
+}
+
+void ApplicationWindow::minimizeWindow(MyWidget *w)
+{
     if (!w)
         return;
 
@@ -2480,7 +2520,12 @@ void ApplicationWindow::updateWindowLists(MyWidget *w)
 
 void ApplicationWindow::closeActiveWindow()
 {
-    QPointer<QWidget> w = (QWidget *)d_workspace.activeSubWindow();
+    closeSpecificWindow(qobject_cast<MyWidget *>(d_workspace.activeSubWindow()));
+}
+
+void ApplicationWindow::closeSpecificWindow(MyWidget *target)
+{
+    QPointer<MyWidget> w(target);
     if (!w)
         return;
     // a user's request: if the window is deleted (not hidden), Undo can restore it
@@ -2865,14 +2910,47 @@ void ApplicationWindow::about()
     SciDAVis::about();
 }
 
+bool ApplicationWindow::confirmSaveBeforeClose()
+{
+    if (d_headless_mode || m_batch || isNonInteractiveContext(this))
+        return true;
+
+    if (!saved) {
+        QString s = tr("Save changes to project: <p><b> %1 </b> ?").arg(projectname);
+        // Verb buttons instead of Yes/No: the answer must be readable without the question.
+        switch (QMessageBox::information(this, tr("ToriGraph"), s, tr("&Save"), tr("Do&n't Save"),
+                                         tr("Cancel"), 0, 2)) {
+        case 0:
+            if (!saveProject())
+                return false;
+            saveSettings(); // the recent projects must be saved
+            return true;
+
+        case 1:
+        default:
+            saveSettings(); // the recent projects must be saved
+            return true;
+
+        case 2:
+            return false;
+        }
+    }
+
+    saveSettings(); // the recent projects must be saved
+    return true;
+}
+
 void ApplicationWindow::newProject()
 {
     if (guardProjectActionOutsideOleEmbedded(tr("start a new project")))
         return;
-    saveSettings(); // the recent projects must be saved
+    if (!d_ole_embedded && !confirmSaveBeforeClose())
+        return;
 
     ApplicationWindow *ed = new ApplicationWindow();
     ed->applyUserSettings();
+    if (isOriginProUiStyle() && !ed->isOriginProUiStyle())
+        ed->setUiStyle(UiStyle::OriginPro, false);
     ed->newTable();
 
     if (this->isMaximized())
@@ -2882,8 +2960,11 @@ void ApplicationWindow::newProject()
 
     ed->savedProject();
 
-    if (!d_ole_embedded)
+    if (!d_ole_embedded) {
+        d_close_already_confirmed = true;
         this->close();
+        d_close_already_confirmed = false;
+    }
 }
 
 void ApplicationWindow::savedProject()
@@ -3436,34 +3517,10 @@ void ApplicationWindow::closeEvent(QCloseEvent *ce)
         return;
     }
 
-    if (!saved) {
-        QString s = tr("Save changes to project: <p><b> %1 </b> ?").arg(projectname);
-        // Verb buttons instead of Yes/No: the answer must be readable without the question.
-        switch (QMessageBox::information(this, tr("ToriGraph"), s, tr("&Save"), tr("Do&n't Save"),
-                                         tr("Cancel"), 0, 2)) {
-        case 0:
-            if (!saveProject()) {
-                ce->ignore();
-                break;
-            }
-            saveSettings(); // the recent projects must be saved
-            ce->accept();
-            break;
-
-        case 1:
-        default:
-            saveSettings(); // the recent projects must be saved
-            ce->accept();
-            break;
-
-        case 2:
-            ce->ignore();
-            break;
-        }
-    } else {
-        saveSettings(); // the recent projects must be saved
+    if (d_close_already_confirmed || confirmSaveBeforeClose())
         ce->accept();
-    }
+    else
+        ce->ignore();
 
     // Regular close (saved, or the user chose not to save): the recovery copy is obsolete.
     if (ce->isAccepted()) {
@@ -4549,6 +4606,7 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
     if (current_folder == newFolder && !force)
         return false;
 
+    QScopedValueRollback<bool> folderGuard(d_changing_folder, true);
     const bool isSplitView = d_modern_ribbon
             && d_modern_ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph;
 
@@ -4591,7 +4649,6 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
 
     QList<MyWidget *> lst = newFolder->windowsList();
     foreach (MyWidget *w, lst) {
-        w->blockSignals(true);
         if (!hiddenSet.contains(w) && !outSet.contains(w)
             && show_windows_policy != HideAll) {
             // show only windows in the current folder which are not hidden by the user
@@ -4654,8 +4711,6 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
     }
 
     d_workspace.blockSignals(false);
-    foreach (MyWidget *w, newFolder->windowsList())
-        w->blockSignals(false);
 
     if ((!active_window || hiddenSet.contains(active_window)
          || outSet.contains(active_window))
@@ -4684,34 +4739,23 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
             active_window->showMinimized(); // d_workspace.setActiveWindow() makes minimized windows
                                             // to be shown normally
         } else if (active_window_state == MyWidget::Maximized) {
-            if (isOriginProUiStyle()) {
-                const bool isGraph = (qobject_cast<MultiLayer *>(active_window) != nullptr)
-                        || (qobject_cast<Graph3D *>(active_window) != nullptr);
-                arrangeOriginProSubWindow(active_window, isGraph);
-                active_window->setProperty("_tg_origin_framed", true);
-            } else {
-                if (active_window->inherits("Graph3D"))
-                    ((Graph3D *)active_window)->setIgnoreFonts(true);
-                active_window->showMaximized();
-                if (active_window->inherits("Graph3D"))
-                    ((Graph3D *)active_window)->setIgnoreFonts(false);
-            }
+            if (active_window->inherits("Graph3D"))
+                ((Graph3D *)active_window)->setIgnoreFonts(true);
+            active_window->showMaximized();
+            if (active_window->inherits("Graph3D"))
+                ((Graph3D *)active_window)->setIgnoreFonts(false);
         }
         current_folder->setActiveWindow(active_window);
-        customMenu(active_window);
-        customToolBars(active_window);
+        windowActivated(active_window);
         if (d_modern_ribbon) {
-            d_modern_ribbon->updateActiveContext(active_window);
             if (isSplitView)
                 d_modern_ribbon->applySplitWorkspaceGeometry();
         }
     } else {
         d_workspace.setActiveSubWindow(nullptr);
         current_folder->setActiveWindow(nullptr);
-        customMenu(nullptr);
-        customToolBars(nullptr);
+        windowActivated(nullptr);
         if (d_modern_ribbon) {
-            d_modern_ribbon->updateActiveContext(nullptr);
             if (isSplitView)
                 d_modern_ribbon->applySplitWorkspaceGeometry();
         }
@@ -4823,15 +4867,16 @@ void ApplicationWindow::addListViewItem(MyWidget *w)
 
 void ApplicationWindow::windowProperties()
 {
-    if (isNonInteractiveContext(this))
-        return;
-
     QTreeWidgetItem *cur = lv.currentItem();
     if (!cur || cur->type() != WindowListItem::WindowType)
         return;
     WindowListItem *it = static_cast<WindowListItem *>(cur);
-    MyWidget *w = it->window();
-    if (!w)
+    windowProperties(it->window());
+}
+
+void ApplicationWindow::windowProperties(MyWidget *w)
+{
+    if (isNonInteractiveContext(this) || !w)
         return;
 
     QMessageBox *mbox =
@@ -4859,9 +4904,10 @@ void ApplicationWindow::windowProperties()
         mbox->setIconPixmap(IconLoader::duotonePixmap("plot-3d-ribbon", 32));
         s += tr("Type") + ": " + tr("3D Graph") + "\n\n";
     }
-    s += tr("Path") + ": " + current_folder->path() + "\n\n";
+    Folder *wf = w->folder() ? w->folder() : current_folder;
+    s += tr("Path") + ": " + (wf ? wf->path() : QStringLiteral("/")) + "\n\n";
     s += tr("Created") + ": " + w->birthDate() + "\n\n";
-    s += tr("Status") + ": " + it->text(2) + "\n\n";
+    s += tr("Status") + ": " + w->aspect() + "\n\n";
     mbox->setText(s);
     mbox->show();
 }
@@ -5779,9 +5825,17 @@ void ApplicationWindow::updateExplorerAdaptiveLayout(bool allowAutoCollapse)
     }
 }
 
+void ApplicationWindow::onPlotToolStatusText(const QString &text)
+{
+    if (d_status_info)
+        d_status_info->setText(text);
+    if (isOriginProUiStyle() && d_origin_ui)
+        d_origin_ui->onGraphToolStatusText(text);
+}
+
 void ApplicationWindow::setStatusBarText(const QString &text)
 {
-    d_status_info->setText(text);
+    onPlotToolStatusText(text);
     QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
 }
 
@@ -6325,11 +6379,12 @@ bool ApplicationWindow::setUiStyleByName(const QString &name, bool persist)
     return false;
 }
 
-void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize)
+void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize,
+                                                    bool showIfHidden)
 {
     if (!sub || !isOriginProUiStyle())
         return;
-    if (sub->isHidden() || sub->isMinimized())
+    if (sub->isMinimized() || (!showIfHidden && sub->isHidden()))
         return;
     if (MyWidget *mw = qobject_cast<MyWidget *>(sub)) {
         if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
@@ -6550,11 +6605,13 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
         if (isVisible() && layout())
             layout()->activate();
         for (QMdiSubWindow *sw : d_workspace.subWindowList(QMdiArea::CreationOrder)) {
-            if (!sw || sw->isHidden() || sw->isMinimized())
+            if (!sw || sw->isHidden() || sw->isMinimized() || sw->isMaximized())
+                continue;
+            if (sw->property("_tg_origin_framed").toBool())
                 continue;
             if (MyWidget *mw = qobject_cast<MyWidget *>(sw)) {
-                if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
-                    || outWindows.contains(mw))
+                if (mw->status() == MyWidget::Hidden || mw->status() == MyWidget::Maximized
+                    || hiddenWindows.contains(mw) || outWindows.contains(mw))
                     continue;
                 if (current_folder && mw->folder() && mw->folder() != current_folder)
                     continue;

@@ -157,6 +157,19 @@ long Graph::selectedMarkerKey()
     return selectedMarker;
 }
 
+QList<long> Graph::selectedMarkerKeys() const
+{
+    if (d_markers_selector) {
+        const QList<long> keys =
+                d_markers_selector->selectedMarkerKeysForGraph(const_cast<Graph *>(this));
+        if (!keys.isEmpty())
+            return keys;
+    }
+    if (selectedMarker >= 0)
+        return { selectedMarker };
+    return {};
+}
+
 QwtPlotMarker *Graph::selectedMarkerPtr()
 {
     return d_plot->marker(selectedMarker);
@@ -192,23 +205,28 @@ void Graph::setSelectedMarker(long mrk, bool add)
                     SIGNAL(showMarkerPopupMenu()));
         }
     } else {
+        const bool singleInSelector =
+                !d_markers_selector
+                || d_markers_selector->selectedMarkerKeysForGraph(this).size() <= 1;
         if (d_texts.contains(mrk)) {
             if (d_markers_selector) {
-                if (d_markers_selector->contains((Legend *)d_plot->marker(mrk)))
+                if (singleInSelector && d_markers_selector->contains((Legend *)d_plot->marker(mrk)))
                     return;
                 detachAndDeleteMarkerSelector(d_markers_selector);
             }
             d_markers_selector = new SelectionMoveResizer((Legend *)d_plot->marker(mrk));
         } else if (d_lines.contains(mrk)) {
             if (d_markers_selector) {
-                if (d_markers_selector->contains((ArrowMarker *)d_plot->marker(mrk)))
+                if (singleInSelector
+                    && d_markers_selector->contains((ArrowMarker *)d_plot->marker(mrk)))
                     return;
                 detachAndDeleteMarkerSelector(d_markers_selector);
             }
             d_markers_selector = new SelectionMoveResizer((ArrowMarker *)d_plot->marker(mrk));
         } else if (d_images.contains(mrk)) {
             if (d_markers_selector) {
-                if (d_markers_selector->contains((ImageMarker *)d_plot->marker(mrk)))
+                if (singleInSelector
+                    && d_markers_selector->contains((ImageMarker *)d_plot->marker(mrk)))
                     return;
                 detachAndDeleteMarkerSelector(d_markers_selector);
             }
@@ -227,56 +245,85 @@ void Graph::setSelectedMarker(long mrk, bool add)
 
 bool Graph::markerSelected()
 {
-    return (selectedMarker >= 0);
+    return (selectedMarker >= 0) || !selectedMarkerKeys().isEmpty();
+}
+
+bool Graph::removeMarkerByKey(long key)
+{
+    if (key < 0 || !d_plot)
+        return false;
+
+    if (d_markers_selector) {
+        if (d_texts.contains(key))
+            d_markers_selector->removeAll(dynamic_cast<Legend *>(d_plot->marker(key)));
+        else if (d_lines.contains(key))
+            d_markers_selector->removeAll(dynamic_cast<ArrowMarker *>(d_plot->marker(key)));
+        else if (d_images.contains(key))
+            d_markers_selector->removeAll(dynamic_cast<ImageMarker *>(d_plot->marker(key)));
+    }
+    d_plot->removeMarker(key);
+
+    if (key == legendMarkerID)
+        legendMarkerID = -1;
+
+    if (d_lines.contains(key)) {
+        const int idx = d_lines.indexOf(key);
+        const int lastIdx = static_cast<int>(d_lines.size()) - 1;
+        for (int i = idx; i < lastIdx; ++i)
+            d_lines[i] = d_lines[i + 1];
+        d_lines.resize(lastIdx);
+    } else if (d_texts.contains(key)) {
+        const int idx = d_texts.indexOf(key);
+        const int lastIdx = static_cast<int>(d_texts.size()) - 1;
+        for (int i = idx; i < lastIdx; ++i)
+            d_texts[i] = d_texts[i + 1];
+        d_texts.resize(lastIdx);
+    } else if (d_images.contains(key)) {
+        const int idx = d_images.indexOf(key);
+        const int lastIdx = static_cast<int>(d_images.size()) - 1;
+        for (int i = idx; i < lastIdx; ++i)
+            d_images[i] = d_images[i + 1];
+        d_images.resize(lastIdx);
+    }
+    if (selectedMarker == key)
+        selectedMarker = -1;
+    return true;
 }
 
 void Graph::removeMarker()
 {
     if (selectedMarker >= 0) {
-        if (d_markers_selector) {
-            if (d_texts.contains(selectedMarker))
-                d_markers_selector->removeAll((Legend *)d_plot->marker(selectedMarker));
-            else if (d_lines.contains(selectedMarker))
-                d_markers_selector->removeAll((ArrowMarker *)d_plot->marker(selectedMarker));
-            else if (d_images.contains(selectedMarker))
-                d_markers_selector->removeAll((ImageMarker *)d_plot->marker(selectedMarker));
-        }
         if (cp)
             cp->disableEditing();
-        d_plot->removeMarker(selectedMarker);
+        if (removeMarkerByKey(selectedMarker)) {
+            d_plot->replot();
+            emit modifiedGraph();
+        }
+    }
+}
+
+void Graph::removeSelectedMarkers()
+{
+    const QList<long> keys = selectedMarkerKeys();
+    if (keys.isEmpty())
+        return;
+    if (cp)
+        cp->disableEditing();
+    detachAndDeleteMarkerSelector(d_markers_selector);
+    bool removedAny = false;
+    for (long k : keys)
+        removedAny = removeMarkerByKey(k) || removedAny;
+    selectedMarker = -1;
+    if (removedAny) {
         d_plot->replot();
         emit modifiedGraph();
-
-        if (selectedMarker == legendMarkerID)
-            legendMarkerID = -1;
-
-        if (d_lines.contains(selectedMarker)) {
-            int index = d_lines.indexOf(selectedMarker);
-            int last_line_marker = (int)d_lines.size() - 1;
-            for (int i = index; i < last_line_marker; i++)
-                d_lines[i] = d_lines[i + 1];
-            d_lines.resize(last_line_marker);
-        } else if (d_texts.contains(selectedMarker)) {
-            int index = d_texts.indexOf(selectedMarker);
-            int last_text_marker = d_texts.size() - 1;
-            for (int i = index; i < last_text_marker; i++)
-                d_texts[i] = d_texts[i + 1];
-            d_texts.resize(last_text_marker);
-        } else if (d_images.contains(selectedMarker)) {
-            int index = d_images.indexOf(selectedMarker);
-            int last_image_marker = d_images.size() - 1;
-            for (int i = index; i < last_image_marker; i++)
-                d_images[i] = d_images[i + 1];
-            d_images.resize(last_image_marker);
-        }
-        selectedMarker = -1;
     }
 }
 
 void Graph::cutMarker()
 {
     copyMarker();
-    removeMarker();
+    removeSelectedMarkers();
 }
 
 bool Graph::arrowMarkerSelected()
@@ -361,6 +408,121 @@ void Graph::pasteMarker()
 
     d_plot->replot();
     deselectMarker();
+}
+
+QVector<Graph::MarkerCopySpec> Graph::captureSelectedMarkers() const
+{
+    QVector<MarkerCopySpec> specs;
+    if (!d_plot)
+        return specs;
+    const QList<long> keys = selectedMarkerKeys();
+    for (long k : keys) {
+        if (d_lines.contains(k)) {
+            if (ArrowMarker *mrkL = dynamic_cast<ArrowMarker *>(d_plot->marker(k))) {
+                MarkerCopySpec spec;
+                spec.type = Arrow;
+                spec.start = mrkL->startPoint();
+                spec.end = mrkL->endPoint();
+                spec.width = mrkL->widthF();
+                spec.color = mrkL->color();
+                spec.style = mrkL->style();
+                spec.startArrow = mrkL->hasStartArrow();
+                spec.endArrow = mrkL->hasEndArrow();
+                spec.headLength = mrkL->headLength();
+                spec.headAngle = mrkL->headAngle();
+                spec.filledHead = mrkL->filledArrowHead();
+                specs.append(spec);
+            }
+        } else if (d_images.contains(k)) {
+            if (ImageMarker *mrkI = dynamic_cast<ImageMarker *>(d_plot->marker(k))) {
+                MarkerCopySpec spec;
+                spec.type = Image;
+                spec.start = mrkI->origin();
+                spec.end = mrkI->rect().bottomRight();
+                spec.fileName = mrkI->fileName();
+                specs.append(spec);
+            }
+        } else if (d_texts.contains(k)) {
+            if (Legend *leg = dynamic_cast<Legend *>(d_plot->marker(k))) {
+                MarkerCopySpec spec;
+                spec.type = Text;
+                spec.start = leg->rect().topLeft();
+                spec.end = leg->rect().bottomRight();
+                spec.text = leg->text();
+                spec.font = leg->font();
+                spec.color = leg->textColor();
+                spec.bkgColor = leg->backgroundColor();
+                spec.bkgFrame = leg->frameStyle();
+                spec.angle = leg->angle();
+                spec.numColumns = leg->numColumns();
+                specs.append(spec);
+            }
+        }
+    }
+    return specs;
+}
+
+QList<long> Graph::pasteCopiedMarkers(const QVector<MarkerCopySpec> &specs, const QPoint &offset)
+{
+    QList<long> pastedKeys;
+    if (!d_plot || specs.isEmpty())
+        return pastedKeys;
+
+    deselectMarker();
+    for (const MarkerCopySpec &spec : specs) {
+        if (spec.type == Arrow) {
+            ArrowMarker *mrkL = new ArrowMarker();
+            const long key = d_plot->insertMarker(mrkL);
+            int linesOnPlot = static_cast<int>(d_lines.size());
+            d_lines.resize(linesOnPlot + 1);
+            d_lines[linesOnPlot] = key;
+
+            mrkL->setColor(spec.color);
+            mrkL->setWidthF(spec.width);
+            mrkL->setStyle(spec.style);
+            mrkL->setStartPoint(spec.start + offset);
+            mrkL->setEndPoint(spec.end + offset);
+            mrkL->drawStartArrow(spec.startArrow);
+            mrkL->drawEndArrow(spec.endArrow);
+            mrkL->setHeadLength(spec.headLength);
+            mrkL->setHeadAngle(spec.headAngle);
+            mrkL->fillArrowHead(spec.filledHead);
+            pastedKeys.append(key);
+        } else if (spec.type == Image) {
+            ImageMarker *mrk = new ImageMarker(spec.fileName);
+            const long key = d_plot->insertMarker(mrk);
+            int imagesOnPlot = static_cast<int>(d_images.size());
+            d_images.resize(imagesOnPlot + 1);
+            d_images[imagesOnPlot] = key;
+
+            mrk->setOrigin(spec.start + offset);
+            mrk->setSize(QRect(spec.start, spec.end).size());
+            pastedKeys.append(key);
+        } else if (spec.type == Text) {
+            Legend *mrk = new Legend(d_plot);
+            const long key = d_plot->insertMarker(mrk);
+            int texts = static_cast<int>(d_texts.size());
+            d_texts.resize(texts + 1);
+            d_texts[texts] = key;
+
+            mrk->setOrigin(spec.start + offset);
+            mrk->setAngle(spec.angle);
+            mrk->setNumColumns(spec.numColumns);
+            mrk->setFrameStyle(spec.bkgFrame);
+            mrk->setFont(spec.font);
+            mrk->setText(spec.text);
+            mrk->setTextColor(spec.color);
+            mrk->setBackgroundColor(spec.bkgColor);
+            pastedKeys.append(key);
+        }
+    }
+
+    d_plot->replot();
+    for (int i = 0; i < pastedKeys.size(); ++i)
+        setSelectedMarker(pastedKeys.at(i), i > 0);
+    if (!pastedKeys.isEmpty())
+        emit modifiedGraph();
+    return pastedKeys;
 }
 
 void Graph::setCopiedMarkerEnds(const QPoint &start, const QPoint &end)
@@ -606,13 +768,14 @@ void Graph::addTimeStamp()
 
 Legend *Graph::newLegend(const QString &text)
 {
-    Legend *mrk = new Legend(d_plot);
-    selectedMarker = d_plot->insertMarker(mrk);
     detachAndDeleteMarkerSelector(d_markers_selector);
+    Legend *mrk = new Legend(d_plot);
+    const long key = d_plot->insertMarker(mrk);
+    selectedMarker = key;
 
     int texts = d_texts.size();
     d_texts.resize(++texts);
-    d_texts[texts - 1] = selectedMarker;
+    d_texts[texts - 1] = key;
 
     mrk->setOrigin(QPoint(5, 5));
     mrk->setText(text);
@@ -780,13 +943,14 @@ Legend *Graph::textMarker(long id)
 
 long Graph::insertTextMarker(Legend *mrk)
 {
-    Legend *aux = new Legend(d_plot);
-    selectedMarker = d_plot->insertMarker(aux);
     detachAndDeleteMarkerSelector(d_markers_selector);
+    Legend *aux = new Legend(d_plot);
+    const long key = d_plot->insertMarker(aux);
+    selectedMarker = key;
 
     int texts = d_texts.size();
     d_texts.resize(++texts);
-    d_texts[texts - 1] = selectedMarker;
+    d_texts[texts - 1] = key;
 
     aux->setTextColor(mrk->textColor());
     aux->setBackgroundColor(mrk->backgroundColor());
@@ -796,7 +960,7 @@ long Graph::insertTextMarker(Legend *mrk)
     aux->setAngle(mrk->angle());
     aux->setNumColumns(mrk->numColumns());
     aux->setText(mrk->text());
-    return selectedMarker;
+    return key;
 }
 
 void Graph::removeLegendItem(int index)

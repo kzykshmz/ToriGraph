@@ -4390,27 +4390,27 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 : qRound(optionalJsonFiniteDouble(params, QStringLiteral("rotation"), 0.0, 360.0));
 
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Add Text"));
-        auto *mrk = new Legend(g->plotWidget());
-        mrk->setText(txt);
+        Legend mrk(g->plotWidget());
+        mrk.setText(txt);
         QFont f(optionalJsonString(params, QStringLiteral("font_family"), QStringLiteral("Arial")),
                 qRound(fontPt));
         f.setPointSizeF(fontPt);
         f.setBold(optionalJsonBool(params, QStringLiteral("bold"), false));
-        mrk->setFont(f);
-        mrk->setTextColor(
+        mrk.setFont(f);
+        mrk.setTextColor(
                 parseColorValue(params.value(QStringLiteral("color")), QColor(Qt::black)));
         if (params.contains(QStringLiteral("background_color"))
             || params.contains(QStringLiteral("bg_color"))) {
             const QJsonValue bgV = params.contains(QStringLiteral("background_color"))
                     ? params.value(QStringLiteral("background_color"))
                     : params.value(QStringLiteral("bg_color"));
-            mrk->setBackgroundColor(parseColorValue(bgV, QColor(Qt::white)));
+            mrk.setBackgroundColor(parseColorValue(bgV, QColor(Qt::white)));
         }
-        mrk->setFrameStyle(frameSt);
-        mrk->setAngle(angleDeg);
+        mrk.setFrameStyle(frameSt);
+        mrk.setAngle(angleDeg);
         if (hasCoords)
-            mrk->setOriginCoord(xCoord, yCoord);
-        const long id = g->insertTextMarker(mrk);
+            mrk.setOriginCoord(xCoord, yCoord);
+        const long id = g->insertTextMarker(&mrk);
         replotGraphOrDefer(g);
         undoGuard.commit();
         outResult[QStringLiteral("ok")] = true;

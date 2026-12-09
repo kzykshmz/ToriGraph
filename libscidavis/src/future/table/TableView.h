@@ -50,6 +50,7 @@
 #include "ui_controltabs.h"
 #include <QtDebug>
 #include <QHash>
+#include <QPersistentModelIndex>
 #include <QPointer>
 #include <QSet>
 #include "globals.h"
@@ -93,6 +94,7 @@ protected:
 private:
     bool d_defer_geometries = false;
     bool d_geometries_pending = false;
+    QPersistentModelIndex d_shift_anchor;
 
 signals:
     void advanceCell();

@@ -4321,8 +4321,93 @@ void TableViewWidget::updateHeaderGeometry(Qt::Orientation o, int first, int las
 
 void TableViewWidget::keyPressEvent(QKeyEvent *event)
 {
-    if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
-        const Qt::KeyboardModifiers mods = event->modifiers();
+    const Qt::KeyboardModifiers mods = event->modifiers();
+    const int key = event->key();
+    if (!(mods & Qt::ShiftModifier)
+        && (key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Left || key == Qt::Key_Right
+            || key == Qt::Key_Home || key == Qt::Key_End || key == Qt::Key_PageUp
+            || key == Qt::Key_PageDown)) {
+        d_shift_anchor = QModelIndex();
+    }
+
+    if ((mods & Qt::ControlModifier) && !(mods & (Qt::AltModifier | Qt::MetaModifier))
+        && (key == Qt::Key_Up || key == Qt::Key_Down || key == Qt::Key_Left
+            || key == Qt::Key_Right)) {
+        QAbstractItemModel *mdl = model();
+        QItemSelectionModel *selMdl = selectionModel();
+        const QModelIndex cur = currentIndex();
+        const int rows = mdl ? mdl->rowCount() : 0;
+        const int cols = mdl ? mdl->columnCount() : 0;
+        if (mdl && selMdl && cur.isValid() && rows > 0 && cols > 0) {
+            const int dr = (key == Qt::Key_Up) ? -1 : ((key == Qt::Key_Down) ? 1 : 0);
+            const int dc = (key == Qt::Key_Left) ? -1 : ((key == Qt::Key_Right) ? 1 : 0);
+            TableModel *tm = qobject_cast<TableModel *>(mdl);
+
+            auto isCellNonEmpty = [&](int r, int c) -> bool {
+                if (tm) {
+                    Column *colObj = tm->column(c);
+                    if (!colObj || colObj->isInvalid(r))
+                        return false;
+                    if (colObj->columnMode() == SciDAVis::ColumnMode::Text)
+                        return !colObj->textAt(r).isEmpty();
+                    return true;
+                }
+                return !mdl->data(mdl->index(r, c), Qt::DisplayRole).toString().isEmpty();
+            };
+
+            auto nextVisibleStep = [&](int r, int c, int &nr, int &nc) -> bool {
+                nr = r + dr;
+                nc = c + dc;
+                while (dc != 0 && nc >= 0 && nc < cols && isColumnHidden(nc))
+                    nc += dc;
+                return (nr >= 0 && nr < rows && nc >= 0 && nc < cols);
+            };
+
+            int tr = cur.row();
+            int tc = cur.column();
+            int nr = tr, nc = tc;
+            if (nextVisibleStep(tr, tc, nr, nc)) {
+                const bool curFilled = isCellNonEmpty(tr, tc);
+                const bool nextFilled = isCellNonEmpty(nr, nc);
+                if (curFilled && nextFilled) {
+                    tr = nr;
+                    tc = nc;
+                    while (nextVisibleStep(tr, tc, nr, nc) && isCellNonEmpty(nr, nc)) {
+                        tr = nr;
+                        tc = nc;
+                    }
+                } else {
+                    tr = nr;
+                    tc = nc;
+                    while (!isCellNonEmpty(tr, tc) && nextVisibleStep(tr, tc, nr, nc)) {
+                        tr = nr;
+                        tc = nc;
+                    }
+                }
+            }
+
+            const QModelIndex target = mdl->index(tr, tc);
+            if (mods & Qt::ShiftModifier) {
+                if (!d_shift_anchor.isValid() || d_shift_anchor.model() != mdl)
+                    d_shift_anchor = cur;
+                const QModelIndex anchor(d_shift_anchor);
+                const int r0 = qMin(anchor.row(), target.row());
+                const int r1 = qMax(anchor.row(), target.row());
+                const int c0 = qMin(anchor.column(), target.column());
+                const int c1 = qMax(anchor.column(), target.column());
+                QItemSelection rectSel(mdl->index(r0, c0), mdl->index(r1, c1));
+                selMdl->select(rectSel, QItemSelectionModel::ClearAndSelect);
+                selMdl->setCurrentIndex(target, QItemSelectionModel::NoUpdate);
+            } else {
+                selMdl->setCurrentIndex(target, QItemSelectionModel::ClearAndSelect);
+            }
+            scrollTo(target, QAbstractItemView::EnsureVisible);
+            event->accept();
+            return;
+        }
+    }
+
+    if (key == Qt::Key_Return || key == Qt::Key_Enter) {
         if (!(mods & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier))) {
             if (mods & Qt::ShiftModifier) {
                 const QModelIndex idx = currentIndex();

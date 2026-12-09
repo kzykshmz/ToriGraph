@@ -1615,7 +1615,7 @@ void ApplicationWindow::initPlot3D(Graph3D *plot)
 
     plot->setWindowIcon(IconLoader::load("plot-3d-ribbon"));
     if (isOriginProUiStyle()) {
-        arrangeOriginProSubWindow(plot, true);
+        arrangeOriginProSubWindow(plot, true, true);
         plot->setProperty("_tg_origin_framed", true);
     } else if (isTabbedWorkspaceView())
         plot->showMaximized();
@@ -1673,7 +1673,7 @@ MultiLayer *ApplicationWindow::newGraph(const QString &caption)
         g->setIgnoreResizeEvents(!autoResizeLayers);
         finalizeLastGraphSettings(ml);
         if (isOriginProUiStyle()) {
-            arrangeOriginProSubWindow(ml, true);
+            arrangeOriginProSubWindow(ml, true, true);
             ml->setProperty("_tg_origin_framed", true);
         }
         customMenu(ml);
@@ -2003,7 +2003,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
         finalizeLastGraphSettings(g);
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
     if (isOriginProUiStyle()) {
-        arrangeOriginProSubWindow(g, true);
+        arrangeOriginProSubWindow(g, true, true);
         g->setProperty("_tg_origin_framed", true);
     }
     if (w)
@@ -2097,7 +2097,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
     }
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
     if (isOriginProUiStyle()) {
-        arrangeOriginProSubWindow(g, true);
+        arrangeOriginProSubWindow(g, true, true);
         g->setProperty("_tg_origin_framed", true);
     }
     if (w)
@@ -2173,7 +2173,7 @@ MultiLayer *ApplicationWindow::multilayerPlot(const QStringList &colList)
     finalizeLastGraphSettings(g);
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
     if (isOriginProUiStyle()) {
-        arrangeOriginProSubWindow(g, true);
+        arrangeOriginProSubWindow(g, true, true);
         g->setProperty("_tg_origin_framed", true);
     }
     customMenu(g);
@@ -2224,7 +2224,7 @@ void ApplicationWindow::initMultilayerPlot(MultiLayer *g, const QString &name)
     } else if (isSplitLayout) {
         g->show();
     } else if (isOriginProUiStyle()) {
-        arrangeOriginProSubWindow(g, true);
+        arrangeOriginProSubWindow(g, true, true);
     } else {
         applyLastGraphWindowGeometry(g);
     }
@@ -3009,17 +3009,18 @@ void ApplicationWindow::showCurvesDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow());
+    if (!ml)
         return;
 
-    if (((MultiLayer *)d_workspace.activeSubWindow())->isEmpty()) {
+    if (ml->isEmpty()) {
         QMessageBox::warning(this, tr("Error"),
                              tr("<h4>There are no plot layers available in this window.</h4>"
                                 "<p><h4>Please add a layer and try again!</h4>"));
         return;
     }
 
-    Graph *g = ((MultiLayer *)d_workspace.activeSubWindow())->activeGraph();
+    Graph *g = ml->activeGraph();
     if (!g)
         return;
 
@@ -3027,8 +3028,18 @@ void ApplicationWindow::showCurvesDialog()
         QMessageBox::warning(this, tr("Error"),
                              tr("This functionality is not available for pie plots!"));
     } else {
-        MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
+        if (d_active_curves_dialog) {
+            if (d_active_curves_dialog->property("targetMultiLayerPtr").value<QObject *>() == ml) {
+                d_active_curves_dialog->setGraph(g);
+                d_active_curves_dialog->show();
+                d_active_curves_dialog->raise();
+                d_active_curves_dialog->activateWindow();
+                return;
+            }
+            d_active_curves_dialog->close();
+        }
         CurvesDialog *crvDialog = new CurvesDialog(this);
+        d_active_curves_dialog = crvDialog;
         crvDialog->setAttribute(Qt::WA_DeleteOnClose);
         crvDialog->setProperty("targetMultiLayerPtr",
                                QVariant::fromValue(static_cast<QObject *>(ml)));
@@ -3211,6 +3222,13 @@ AxesDialog *ApplicationWindow::openAxesDialogConfigured(
     ad.setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
     ad.setGraph(g);
     ad.setCurrentScale(QwtScaleDraw::BottomScale);
+    if (ml->layers() > 1) {
+        const int layerIdx = ml->layersList().indexOf(g);
+        if (layerIdx >= 0) {
+            ad.setWindowTitle(ad.windowTitle()
+                              + tr(" - Layer %1").arg(layerIdx + 1));
+        }
+    }
     if (configure)
         configure(&ad);
     QPointer<AxesDialog> guard(&ad);
@@ -3407,31 +3425,44 @@ void ApplicationWindow::showPlotDialog(int curveKey)
 {
     if (isNonInteractiveContext(this))
         return;
-    QWidget *w = d_workspace.activeSubWindow();
-    if (!w)
+    MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow());
+    if (!ml)
         return;
 
-    if (w->inherits("MultiLayer")) {
-        MultiLayer *ml = static_cast<MultiLayer *>(w);
-        PlotDialog *pd = new PlotDialog(d_extended_plot_dialog, this);
-        pd->setAttribute(Qt::WA_DeleteOnClose);
-        pd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-        // setMultiLayer() also fills the Fonts page from this graph (not the defaults).
-        pd->setMultiLayer(ml);
-        pd->insertColumnsList(columnsList());
-        if (curveKey >= 0) {
-            Graph *g = ml->activeGraph();
-            if (g) {
-                const int idx = g->curveIndex(curveKey);
-                // Error bars open on their own page (double-click on error bars).
-                if (idx < 0 || !dynamic_cast<QwtErrorPlotCurve *>(g->plotItem(idx))
-                    || !pd->selectErrorBars(idx))
-                    pd->selectCurve(idx);
-            }
+    auto selectTargetCurve = [&](PlotDialog *pd) {
+        if (!pd || curveKey < 0)
+            return;
+        Graph *g = ml->activeGraph();
+        if (g) {
+            const int idx = g->curveIndex(curveKey);
+            // Error bars open on their own page (double-click on error bars).
+            if (idx < 0 || !dynamic_cast<QwtErrorPlotCurve *>(g->plotItem(idx))
+                || !pd->selectErrorBars(idx))
+                pd->selectCurve(idx);
         }
-        pd->showAll(d_extended_plot_dialog);
-        pd->show();
+    };
+
+    if (d_active_plot_dialog) {
+        if (d_active_plot_dialog->property("targetMultiLayerPtr").value<QObject *>() == ml) {
+            selectTargetCurve(d_active_plot_dialog.data());
+            d_active_plot_dialog->show();
+            d_active_plot_dialog->raise();
+            d_active_plot_dialog->activateWindow();
+            return;
+        }
+        d_active_plot_dialog->close();
     }
+
+    PlotDialog *pd = new PlotDialog(d_extended_plot_dialog, this);
+    d_active_plot_dialog = pd;
+    pd->setAttribute(Qt::WA_DeleteOnClose);
+    pd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
+    // setMultiLayer() also fills the Fonts page from this graph (not the defaults).
+    pd->setMultiLayer(ml);
+    pd->insertColumnsList(columnsList());
+    selectTargetCurve(pd);
+    pd->showAll(d_extended_plot_dialog);
+    pd->show();
 }
 
 void ApplicationWindow::showCurvePlotDialog()
@@ -3597,10 +3628,9 @@ void ApplicationWindow::showCurveWorksheet()
 
 void ApplicationWindow::zoomIn()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Warning"),
@@ -3629,10 +3659,9 @@ void ApplicationWindow::zoomIn()
 
 void ApplicationWindow::zoomOut()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty() || (Graph *)plot->activeGraph()->isPiePlot())
         return;
 
@@ -3642,10 +3671,9 @@ void ApplicationWindow::zoomOut()
 
 void ApplicationWindow::setAutoScale()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Warning"),
@@ -3667,10 +3695,9 @@ void ApplicationWindow::removePoints()
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         QMessageBox::warning(this, tr("Warning"),
                              tr("<h4>There are no plot layers available in this window.</h4>"
@@ -3699,8 +3726,8 @@ void ApplicationWindow::removePoints()
         case 0:
             if (safeG) {
                 safeG->setActiveTool(new DataPickerTool(safeG.data(), this, DataPickerTool::Remove,
-                                                        d_status_info,
-                                                        SLOT(setText(const QString &))));
+                                                        this,
+                                                        SLOT(onPlotToolStatusText(const QString &))));
             }
             break;
 
@@ -3715,10 +3742,9 @@ void ApplicationWindow::movePoints()
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         QMessageBox::warning(this, tr("Warning"),
                              tr("<h4>There are no plot layers available in this window.</h4>"
@@ -3748,8 +3774,8 @@ void ApplicationWindow::movePoints()
         case 0:
             if (safeG) {
                 safeG->setActiveTool(new DataPickerTool(safeG.data(), this, DataPickerTool::Move,
-                                                        d_status_info,
-                                                        SLOT(setText(const QString &))));
+                                                        this,
+                                                        SLOT(onPlotToolStatusText(const QString &))));
             }
             break;
 
@@ -3762,10 +3788,9 @@ void ApplicationWindow::movePoints()
 
 void ApplicationWindow::showScreenReader()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Warning"),
@@ -3779,16 +3804,15 @@ void ApplicationWindow::showScreenReader()
     QWidgetList graphsList = plot->graphPtrs();
     foreach (QWidget *w, graphsList)
         ((Graph *)w)
-                ->setActiveTool(new ScreenPickerTool((Graph *)w, d_status_info,
-                                                     SLOT(setText(const QString &))));
+                ->setActiveTool(new ScreenPickerTool((Graph *)w, this,
+                                                     SLOT(onPlotToolStatusText(const QString &))));
 }
 
 void ApplicationWindow::showRangeSelectors()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Warning"),
@@ -3818,15 +3842,14 @@ void ApplicationWindow::showRangeSelectors()
         return;
     }
 
-    g->enableRangeSelectors(d_status_info, SLOT(setText(const QString &)));
+    g->enableRangeSelectors(this, SLOT(onPlotToolStatusText(const QString &)));
 }
 
 void ApplicationWindow::showCursor()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Warning"),
@@ -3852,8 +3875,8 @@ void ApplicationWindow::showCursor()
         if (!((Graph *)w)->isPiePlot() && ((Graph *)w)->validCurvesDataSize())
             ((Graph *)w)
                     ->setActiveTool(new DataPickerTool((Graph *)w, this, DataPickerTool::Display,
-                                                       d_status_info,
-                                                       SLOT(setText(const QString &))));
+                                                       this,
+                                                       SLOT(onPlotToolStatusText(const QString &))));
 }
 
 void ApplicationWindow::newLegend()
@@ -3909,34 +3932,42 @@ void ApplicationWindow::addTimeStamp()
 
 void ApplicationWindow::disableAddText()
 {
-    actionAddText->setChecked(false);
+    if (actionAddText && actionAddText->isChecked() && btnPointer && dataTools) {
+        QSignalBlocker blockTools(dataTools);
+        btnPointer->setChecked(true);
+    } else if (actionAddText) {
+        actionAddText->setChecked(false);
+    }
+    refreshToolModeIndicator();
 }
 
 void ApplicationWindow::addText()
 {
-    if (isNonInteractiveContext(this))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden()) {
+        disableAddText();
         return;
-    if (!btnPointer->isChecked())
-        btnPointer->setChecked(true);
-
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
-        return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
+    }
 
     // C9: no "new layer or active layer?" question. Text goes on the active layer at the
     // clicked position and is typed in place (CanvasPicker::drawTextMarker opens the inline
     // editor). A page without layers gets a text layer, which was the only sensible answer there.
     if (plot->isEmpty()) {
-        plot->addTextLayer(legendFrameStyle, plotLegendFont, legendTextColor, legendBackground);
-        actionAddText->setChecked(false);
+        if (!isNonInteractiveContext(this))
+            plot->addTextLayer(legendFrameStyle, plotLegendFont, legendTextColor, legendBackground);
+        disableAddText();
         return;
     }
 
-    Graph *g = (Graph *)plot->activeGraph();
+    Graph *g = plot->activeGraph();
     if (!g) {
-        actionAddText->setChecked(false);
+        disableAddText();
         return;
+    }
+    g->disableTools();
+    if (actionAddText && !actionAddText->isChecked() && dataTools) {
+        QSignalBlocker blockTools(dataTools);
+        actionAddText->setChecked(true);
     }
     g->drawText(true);
     statusBar()->showMessage(
@@ -3992,10 +4023,9 @@ void ApplicationWindow::addImage()
 
 void ApplicationWindow::drawLine()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Warning"),
@@ -4016,10 +4046,9 @@ void ApplicationWindow::drawLine()
 
 void ApplicationWindow::drawArrow()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot || plot->isHidden())
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Warning"),
@@ -4629,7 +4658,7 @@ void ApplicationWindow::addLayer()
             this, tr("Guess best origin for the new layer?"),
             tr("Do you want ToriGraph to guess the best position for the new layer?\n Warning: this "
                "will rearrange existing layers!"),
-            tr("&Guess"), tr("&Top-left corner"), tr("&Cancel"), 0, 2);
+            tr("&Guess"), tr("&Top-left corner"), tr("&Cancel"), 1, 2);
     if (!plot)
         return;
     switch (choice) {
@@ -4676,6 +4705,11 @@ void ApplicationWindow::deleteLayer()
 void ApplicationWindow::pickPointerCursor()
 {
     btnPointer->setChecked(true);
+    if (MultiLayer *m = qobject_cast<MultiLayer *>(activeWindow())) {
+        if (Graph *g = m->activeGraph())
+            g->disableTools();
+    }
+    refreshToolModeIndicator();
 }
 
 void ApplicationWindow::pickDataTool(QAction *action)
@@ -4683,8 +4717,8 @@ void ApplicationWindow::pickDataTool(QAction *action)
     if (!action)
         return;
 
-    MultiLayer *m = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    if (!m)
+    MultiLayer *m = qobject_cast<MultiLayer *>(activeWindow());
+    if (!m || m->isHidden())
         return;
 
     Graph *g = m->activeGraph();
@@ -4715,6 +4749,9 @@ void ApplicationWindow::pickDataTool(QAction *action)
         drawArrow();
     else if (action == btnLine)
         drawLine();
+    else if (action == actionAddText)
+        addText();
+    refreshToolModeIndicator();
 }
 
 void ApplicationWindow::connectSurfacePlot(Graph3D *plot)
@@ -4836,7 +4873,7 @@ void ApplicationWindow::plot3DMatrix(int style)
 
 void ApplicationWindow::plotGrayScale()
 {
-    if (Matrix *mat = qobject_cast<Matrix *>(d_workspace.activeSubWindow()))
+    if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
         plotSpectrogram(mat, Graph::GrayMap);
 }
 
@@ -4850,7 +4887,7 @@ MultiLayer *ApplicationWindow::plotGrayScale(Matrix *m)
 
 void ApplicationWindow::plotContour()
 {
-    if (Matrix *mat = qobject_cast<Matrix *>(d_workspace.activeSubWindow()))
+    if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
         plotSpectrogram(mat, Graph::ContourMap);
 }
 
@@ -4864,7 +4901,7 @@ MultiLayer *ApplicationWindow::plotContour(Matrix *m)
 
 void ApplicationWindow::plotColorMap()
 {
-    if (Matrix *mat = qobject_cast<Matrix *>(d_workspace.activeSubWindow()))
+    if (Matrix *mat = qobject_cast<Matrix *>(activeWindow()); mat && !mat->isHidden())
         plotSpectrogram(mat, Graph::ColorMap);
 }
 
@@ -5172,10 +5209,11 @@ static void syncSingleRightAxisColor(Graph *g)
 
 void ApplicationWindow::selectPlotType(int type)
 {
-    if (!d_workspace.activeSubWindow())
+    MyWidget *aw = activeWindow();
+    if (!aw || aw->isHidden())
         return;
 
-    Table *table = qobject_cast<Table *>(d_workspace.activeSubWindow());
+    Table *table = qobject_cast<Table *>(aw);
     if (table) {
         // Validation, empty-table guidance and column collection live in plotColumnsFromTable()
         // so that the ribbon (which may resolve the source table of a graph) behaves the same.
@@ -5183,7 +5221,7 @@ void ApplicationWindow::selectPlotType(int type)
         return;
     }
 
-    MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
     if (ml) {
         Graph *g = ml->activeGraph();
         if (g && g->curves() > 0) {

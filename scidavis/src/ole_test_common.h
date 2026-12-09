@@ -728,5 +728,6 @@ int runSuite146InspectorEditsReachEveryTarget(ApplicationWindow *mw);
 int runSuite147AxisTitleDetails(ApplicationWindow *mw);
 int runSuite148TickAndFrameLineWidth(ApplicationWindow *mw);
 int runSuite149OriginProUiStyle(ApplicationWindow *mw);
+int runSuite150OriginGuiFixesWave1(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

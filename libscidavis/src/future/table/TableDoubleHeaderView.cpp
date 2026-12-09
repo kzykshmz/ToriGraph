@@ -683,6 +683,17 @@ void TableDoubleHeaderView::mousePressEvent(QMouseEvent *event)
             if (qAbs(event->pos().x() - leftEdge) <= 4 || qAbs(event->pos().x() - rightEdge) <= 4)
                 onResizeGrip = true;
         }
+        const int topH = topHeaderHeight();
+        if (d_show_comments && event->pos().y() >= topH && !onResizeGrip && col >= 0
+            && !(event->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) {
+            const int lineH = d_slave ? d_slave->subRowLineHeight() : 17;
+            const int maxRows = d_slave ? d_slave->subRowCount() : 4;
+            const int subRow =
+                    qBound(0, (event->pos().y() - topH - 2) / qMax(1, lineH), qMax(0, maxRows - 1));
+            event->accept();
+            beginInlineSubHeaderEdit(col, subRow);
+            return;
+        }
         if (!onResizeGrip && col >= 0) {
             d_drag_candidate = true;
             d_drag_start_pos = event->pos();

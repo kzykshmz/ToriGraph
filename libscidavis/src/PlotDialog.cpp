@@ -339,6 +339,7 @@ PlotDialog::PlotDialog(bool showExtended, QWidget *parent, Qt::WindowFlags fl)
     // Keep the curve/layer navigation tree pinned on the left; only the right tab area scrolls.
     QScrollArea *contentScroll = new QScrollArea(this);
     contentScroll->setObjectName(QStringLiteral("PlotDialogContentScrollArea"));
+    contentScroll->setFocusPolicy(Qt::NoFocus);
     contentScroll->setWidgetResizable(true);
     contentScroll->setFrameShape(QFrame::NoFrame);
     contentScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -1950,7 +1951,7 @@ void PlotDialog::showStatistics()
     if (!h)
         return;
 
-    QString tableName = app->generateUniqueName(tr("Bins"));
+    QString tableName = app->generateUniqueName(tr("Bin"));
     Table *t = app->newTable(h->dataSize(), 4, tableName,
                              tr("Histogram and Probabilities for") + " " + h->title().text());
     if (t) {
@@ -1966,7 +1967,8 @@ void PlotDialog::showStatistics()
             t->column(2)->setValueAt(i, sum);
             t->column(3)->setValueAt(i, (h_sum > 0.0) ? (sum / h_sum * 100.0) : 0.0);
         }
-        t->setHeader(QStringList() << tr("Bins") << tr("Quantity") << tr("Sum") << tr("Percent"));
+        t->setHeader(QStringList() << tr("Bin") << tr("Count") << tr("Cumulative Count")
+                                   << tr("Cumulative %"));
         t->showMaximized();
     }
 
@@ -1977,7 +1979,7 @@ void PlotDialog::showStatistics()
     info += tr("Standard Deviation") + " = " + QString::number(h->standardDeviation()) + "\n";
     info += tr("Minimum") + " = " + QString::number(h->minimum()) + "\t";
     info += tr("Maximum") + " = " + QString::number(h->maximum()) + "\t";
-    info += tr("Bins") + " = " + QString::number(h->dataSize()) + "\n";
+    info += tr("Bin Count") + " = " + QString::number(h->dataSize()) + "\n";
     info += "-------------------------------------------------------------\n";
     if (!info.isEmpty()) {
         app->logInfo += info;
@@ -4953,7 +4955,14 @@ void PlotDialog::fitInitialSizeToContents()
         scr = QGuiApplication::primaryScreen();
     if (scr) {
         const QRect avail = scr->availableGeometry();
-        need = need.boundedTo(QSize(qMax(200, avail.width() - 24), qMax(150, avail.height() - 48)));
+        const int maxDialogW = qMax(200, avail.width() - 24);
+        if (need.width() > maxDialogW) {
+            const QMargins lm = layout() ? layout()->contentsMargins() : QMargins(10, 10, 10, 10);
+            const int availLeft =
+                    maxDialogW - rightSz.width() - handleW - lm.left() - lm.right();
+            leftW = qMax(qMin(leftW, 240), qMin(leftW, availLeft));
+        }
+        need = need.boundedTo(QSize(maxDialogW, qMax(150, avail.height() - 48)));
     }
     need = need.expandedTo(minimumSize());
     resize(need);

@@ -4584,6 +4584,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
             }
             d_app->refreshAllGraphsAutoAxisTitles();
+            if (RecalcManager *rm = RecalcManager::existing(d_app);
+                rm && rm->recalcMode() == RecalcManager::Auto && rm->hasDirtyLinks()) {
+                rm->recalculateAll();
+            }
         };
 
         const QString graphParam = optionalJsonString(params, QStringLiteral("graph")).trimmed();
@@ -4782,7 +4786,6 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         }
 
         if (activeSub) {
-            ScopedTableReplayGuard replayGuard;
             if (isUndo)
                 d_app->undo();
             else

@@ -323,13 +323,52 @@ void ErrDialog::preselectBestErrorColumn(int tabnr)
         bestCol = (bestRightCol >= 0) ? bestRightCol : bestAnyCol;
     }
 
-    // 3. Fallback to adjacent column (yColIndex + 1) instead of column 0
-    if (bestCol < 0 && baseColIdx >= 0 && baseColIdx + 1 < numCols)
-        bestCol = baseColIdx + 1;
+    // 3. Designation-aware fallback: prefer adjacent column only if it is NOT another curve's X
+    // or opposite error column; otherwise search nearest non-X numeric column.
+    if (bestCol < 0) {
+        const SciDAVis::PlotDesignation oppositeErrDesig =
+                xErrBox->isChecked() ? SciDAVis::yErr : SciDAVis::xErr;
+        auto isAcceptableFallback = [&](int c) -> bool {
+            if (c < 0 || c >= numCols || c == baseColIdx)
+                return false;
+            const int d = t->colPlotDesignation(c);
+            if (d == SciDAVis::X || d == oppositeErrDesig)
+                return false;
+            Column *colObj = t->column(c);
+            return !colObj || colObj->dataType() == SciDAVis::TypeDouble;
+        };
+        if (baseColIdx >= 0 && isAcceptableFallback(baseColIdx + 1)) {
+            bestCol = baseColIdx + 1;
+        } else {
+            const int anchor = (baseColIdx >= 0) ? (baseColIdx + 1) : 0;
+            int bestNoneDist = numCols + 1;
+            int bestOtherDist = numCols + 1;
+            int bestNoneCol = -1;
+            int bestOtherCol = -1;
+            for (int c = 0; c < numCols; ++c) {
+                if (!isAcceptableFallback(c))
+                    continue;
+                const int dist = qAbs(c - anchor);
+                if (t->colPlotDesignation(c) == SciDAVis::noDesignation) {
+                    if (dist < bestNoneDist) {
+                        bestNoneDist = dist;
+                        bestNoneCol = c;
+                    }
+                } else if (dist < bestOtherDist) {
+                    bestOtherDist = dist;
+                    bestOtherCol = c;
+                }
+            }
+            bestCol = (bestNoneCol >= 0) ? bestNoneCol : bestOtherCol;
+        }
+    }
 
     if (bestCol >= 0 && bestCol < colNamesBox->count()) {
         QSignalBlocker blocker(colNamesBox);
         colNamesBox->setCurrentIndex(bestCol);
+    } else {
+        QSignalBlocker blocker(colNamesBox);
+        colNamesBox->setCurrentIndex(-1);
     }
 }
 

@@ -2589,6 +2589,9 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
 
     const QString preservedName = this->name();
     const QRect preservedWindowGeo = this->geometry();
+    const PageUnit prevPageUnit = d_page_unit;
+    const bool prevPageView = d_page_view_mode;
+    const QSize prevBasePagePx = d_base_page_px;
 
     // Detach old LayerButtons safely without dropping Qt's QObject::destroyed() connection
     const QWidgetList oldButtons = buttonsList;
@@ -2815,9 +2818,15 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
                 canvas->resize(targetCanvasSz);
         }
         if (!restoreGeometry && !isMaximized() && parentWidget()) {
+            const bool originMode = (app && app->isOriginProUiStyle());
+            const bool pageChanged = (d_page_unit != prevPageUnit || d_page_view_mode != prevPageView
+                                      || d_base_page_px != prevBasePagePx);
             const bool freePx =
                     (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-            if (!freePx) {
+            if (originMode || !pageChanged) {
+                if (preservedWindowGeo.isValid() && this->geometry() != preservedWindowGeo)
+                    this->setGeometry(preservedWindowGeo);
+            } else if (!freePx) {
                 resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame,
                                                    targetCanvasSz.width(), targetCanvasSz.height(),
                                                    false);

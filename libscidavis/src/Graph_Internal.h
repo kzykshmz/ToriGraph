@@ -109,10 +109,10 @@ inline void detachAndDeleteMarkerSelector(QPointer<SelectionMoveResizer> &sel)
     old->disconnect(SIGNAL(targetsChanged()));
     if (pw)
         pw->removeEventFilter(old);
-    old->hide();
-    old->setParent(nullptr);
     if (pw && hadFocus)
         pw->setFocus();
+    old->hide();
+    old->setParent(nullptr);
     old->deleteLater();
 }
 

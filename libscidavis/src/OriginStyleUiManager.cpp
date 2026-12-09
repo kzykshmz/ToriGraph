@@ -380,14 +380,19 @@ void OriginStyleUiManager::connectActiveWindowSignals(MyWidget *w)
     d_bound_window = w;
 
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
-        d_active_conns << connect(
-                ml, &MultiLayer::selectionChanged, this,
-                [this](MultiLayer *, Graph *, const Graph::GraphSelection &) {
-                    if (d_active) {
-                        syncFormatToolbarFromSelection();
-                        updateStatusBarTargetText(d_bound_window.data());
-                    }
-                });
+        d_active_conns << connect(ml, &MultiLayer::selectionChanged, this,
+                                  [this](MultiLayer *, Graph *, const Graph::GraphSelection &) {
+                                      if (d_active) {
+                                          syncFormatToolbarFromSelection();
+                                          updateStatusBarTargetText(d_bound_window.data());
+                                      }
+                                  });
+        d_active_conns << connect(ml, &MultiLayer::activeLayerChanged, this, [this](Graph *) {
+            if (d_active) {
+                syncFormatToolbarFromSelection();
+                updateStatusBarTargetText(d_bound_window.data());
+            }
+        });
         d_active_conns << connect(ml, &MultiLayer::modifiedPlot, this, [this, ml]() {
             if (!d_active)
                 return;
@@ -714,8 +719,18 @@ void OriginStyleUiManager::syncToolbarUserVisibilityFromWidgets()
     }
 }
 
+void OriginStyleUiManager::onGraphToolStatusText(const QString &txt)
+{
+    if (!d_active || !d_status_stats)
+        return;
+    d_status_stats->setText(txt);
+    d_status_stats->setVisible(true);
+}
+
 void OriginStyleUiManager::onGraphCursorInfo(const QString &txt)
 {
-    if (d_active && d_status_coord)
+    if (d_active && d_status_coord) {
         d_status_coord->setText(txt);
+        d_status_coord->setVisible(!txt.isEmpty());
+    }
 }

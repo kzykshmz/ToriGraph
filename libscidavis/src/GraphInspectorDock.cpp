@@ -1624,6 +1624,12 @@ void GraphInspectorDock::connectMultiLayerSignals(MultiLayer *ml)
     });
     connect(ml, &MultiLayer::selectionChanged, this, &GraphInspectorDock::onGraphSelectionChanged,
             Qt::UniqueConnection);
+    connect(ml, &MultiLayer::activeLayerChanged, this, [this](Graph *) {
+        if (!d_syncing_tree && !d_syncing_props && d_target_ml && !d_target_ml->isRestoringSnapshot()) {
+            refreshObjectTree();
+            syncInspectorFromSelection();
+        }
+    });
     connect(ml, &MultiLayer::modifiedPlot, this, [this]() {
         if (!d_target_ml || d_target_ml->isRestoringSnapshot())
             return;

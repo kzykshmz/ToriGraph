@@ -43,6 +43,7 @@
 
 class Table;
 class Matrix;
+class Legend;
 class MultiLayer;
 class ApplicationWindow;
 class Script;
@@ -142,7 +143,8 @@ public:
     double anovaFValue() const;
     double anovaPValue() const;
 
-    void insertFitSummaryBoxOnGraph();
+    QString formatFitSummaryBoxText() const;
+    Legend *insertFitSummaryBoxOnGraph();
     MultiLayer *createResidualPlotWindow();
     //! Fits every model and ranks the converged fits by AIC. Non-converged fits are listed after
     //! them with no ΔAIC / weight / rank and a note in the "Convergence" column.

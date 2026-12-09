@@ -216,6 +216,7 @@ Column::UnitFormat unitFormatFromIndex(int idx)
 QWidget *createScrollPage(QWidget *&innerOut)
 {
     QScrollArea *area = new QScrollArea();
+    area->setFocusPolicy(Qt::NoFocus);
     area->setWidgetResizable(true);
     area->setFrameShape(QFrame::NoFrame);
     area->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);

@@ -205,13 +205,6 @@ Graph *resolveActiveGraph(ApplicationWindow *app, Graph *explicitGraph = nullptr
                 return static_cast<MultiLayer *>(w)->activeGraph();
         }
     }
-    for (MyWidget *w : app->windowsList()) {
-        if (w && w->inherits("MultiLayer")) {
-            Graph *g = static_cast<MultiLayer *>(w)->activeGraph();
-            if (g)
-                return g;
-        }
-    }
     return nullptr;
 }
 

@@ -835,8 +835,27 @@ bool Table::recalculate()
     return allOk;
 }
 
+namespace {
+static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula, QSet<int> &refs,
+                                 bool &selfWithoutRow);
+}
+
 bool Table::recalculate(int col, bool only_selected_rows)
 {
+    if (Column *cp = column(col)) {
+        for (const Interval<int> &iv : cp->formulaIntervals()) {
+            QSet<int> refs;
+            bool selfNoRow = false;
+            collectSameTableRefs(this, col, cp->formula(iv.start()), refs, selfNoRow);
+            if (selfNoRow) {
+                setColumnFormulaError(
+                        col, tr("Circular reference: the formula depends on its own result. "
+                                "The values were not updated."));
+                reportFormulaErrorsToUser(col);
+                return false;
+            }
+        }
+    }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const bool ok = recalculateColumnInternal(col, only_selected_rows, false);
     QApplication::restoreOverrideCursor();
@@ -1126,6 +1145,14 @@ static QStringList splitUnescapedFormulaPath(const QString &raw)
     return parts;
 }
 
+static int resolveFormulaColIndex(Table *tbl, const QString &name)
+{
+    if (!tbl || !tbl->d_future_table)
+        return -1;
+    Column *c = tbl->d_future_table->column(name, false);
+    return c ? tbl->d_future_table->columnIndex(c) : -1;
+}
+
 static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
                                  QSet<int> &refs, bool &selfWithoutRow)
 {
@@ -1145,16 +1172,16 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
             if (fn == QLatin1String("col")) {
                 QString decoded = raw;
                 decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
-                idx = tbl->colIndex(decoded);
+                idx = resolveFormulaColIndex(tbl, decoded);
             } else {
                 const QStringList parts = splitUnescapedFormulaPath(raw);
                 if (parts.size() == 1) {
-                    idx = tbl->colIndex(parts.at(0));
+                    idx = resolveFormulaColIndex(tbl, parts.at(0));
                 } else {
                     const QString &tablePart = parts.at(parts.size() - 2);
                     if (tablePart != tbl->name())
                         continue; // another table: handled by the cross-table passes
-                    idx = tbl->colIndex(parts.last());
+                    idx = resolveFormulaColIndex(tbl, parts.last());
                 }
             }
         } else {
@@ -1163,8 +1190,11 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
             const int n = arg.toInt(&isNum);
             if (isNum)
                 idx = n - 1; // 1-based column number
-            else if (tbl->colIndex(arg) >= 0)
-                idx = tbl->colIndex(arg);
+            else {
+                const int resolved = resolveFormulaColIndex(tbl, arg);
+                if (resolved >= 0)
+                    idx = resolved;
+            }
         }
         if (idx < 0 || idx >= tbl->numCols()) {
             allResolved = false;
@@ -1203,11 +1233,11 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
             if (fn == QLatin1String("col")) {
                 QString decoded = raw;
                 decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
-                idx = ownerTbl->colIndex(decoded);
+                idx = resolveFormulaColIndex(ownerTbl, decoded);
             } else {
                 const QStringList parts = splitUnescapedFormulaPath(raw);
                 if (parts.size() == 1) {
-                    idx = ownerTbl->colIndex(parts.at(0));
+                    idx = resolveFormulaColIndex(ownerTbl, parts.at(0));
                 } else {
                     const QString &tablePart = parts.at(parts.size() - 2);
                     targetTbl = tablesByName.value(tablePart, nullptr);
@@ -1215,7 +1245,7 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
                         allResolved = false;
                         continue;
                     }
-                    idx = targetTbl->colIndex(parts.last());
+                    idx = resolveFormulaColIndex(targetTbl, parts.last());
                 }
             }
         } else {
@@ -1224,8 +1254,11 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
             const int n = arg.toInt(&isNum);
             if (isNum)
                 idx = n - 1;
-            else if (ownerTbl->colIndex(arg) >= 0)
-                idx = ownerTbl->colIndex(arg);
+            else {
+                const int resolved = resolveFormulaColIndex(ownerTbl, arg);
+                if (resolved >= 0)
+                    idx = resolved;
+            }
         }
         if (!targetTbl || idx < 0 || idx >= targetTbl->numCols()) {
             allResolved = false;

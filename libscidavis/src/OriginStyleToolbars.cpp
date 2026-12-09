@@ -683,8 +683,10 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_size_combo->setToolTip(tr("Font Size"));
     d_fmt_size_combo->setEditable(true);
     d_fmt_size_combo->setInsertPolicy(QComboBox::NoInsert);
-    d_fmt_size_combo->setMinimumWidth(54);
-    d_fmt_size_combo->setMaximumWidth(56);
+    const QFontMetrics sizeFm(d_fmt_size_combo->font());
+    const int sizeW = qMax(68, sizeFm.horizontalAdvance(QStringLiteral("10.5")) + 38);
+    d_fmt_size_combo->setMinimumWidth(sizeW);
+    d_fmt_size_combo->setMaximumWidth(sizeW + 6);
     for (int pt : { 8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36 })
         d_fmt_size_combo->addItem(QString::number(pt), double(pt));
     connect(d_fmt_size_combo, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
@@ -788,8 +790,10 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_line_width_combo->setAccessibleName(tr("Line Width"));
     d_fmt_line_width_combo->setToolTip(tr("Line Width"));
     d_fmt_line_width_combo->setIconSize(QSize(14, 14));
-    d_fmt_line_width_combo->setMinimumWidth(74);
-    d_fmt_line_width_combo->setMaximumWidth(76);
+    const QFontMetrics lwFm(d_fmt_line_width_combo->font());
+    const int lwW = qMax(84, lwFm.horizontalAdvance(QStringLiteral("0.75")) + 14 + 42);
+    d_fmt_line_width_combo->setMinimumWidth(lwW);
+    d_fmt_line_width_combo->setMaximumWidth(lwW + 6);
     for (double w : { 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0 }) {
         d_fmt_line_width_combo->addItem(makeLineWidthIcon(w),
                                         QStringLiteral("%1").arg(w), w);
@@ -867,8 +871,10 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_sym_size_combo->setObjectName(QStringLiteral("OriginTbFmt_SymbolSizeCombo"));
     d_fmt_sym_size_combo->setAccessibleName(tr("Symbol Size"));
     d_fmt_sym_size_combo->setToolTip(tr("Symbol Size"));
-    d_fmt_sym_size_combo->setMinimumWidth(50);
-    d_fmt_sym_size_combo->setMaximumWidth(52);
+    const QFontMetrics symSzFm(d_fmt_sym_size_combo->font());
+    const int symSzW = qMax(60, symSzFm.horizontalAdvance(QStringLiteral("20")) + 38);
+    d_fmt_sym_size_combo->setMinimumWidth(symSzW);
+    d_fmt_sym_size_combo->setMaximumWidth(symSzW + 6);
     for (int sz : { 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20 }) {
         d_fmt_sym_size_combo->addItem(QString::number(sz), sz);
     }
@@ -1773,10 +1779,13 @@ void OriginStyleUiManager::syncFormatToolbarFromSelection()
                     ? QString::number(qRound(pt))
                     : QString::number(pt, 'g', 3);
             const int sIdx = d_fmt_size_combo->findText(ptTxt);
-            if (sIdx >= 0)
+            if (sIdx >= 0) {
                 d_fmt_size_combo->setCurrentIndex(sIdx);
-            else
+            } else {
                 d_fmt_size_combo->setEditText(ptTxt);
+            }
+            if (QLineEdit *le = d_fmt_size_combo->lineEdit())
+                le->setCursorPosition(0);
         }
         if (d_fmt_bold_btn)
             d_fmt_bold_btn->setChecked(currentFont.bold());

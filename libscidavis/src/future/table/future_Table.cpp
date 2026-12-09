@@ -69,6 +69,7 @@
 #include <memory>
 #include <QUndoCommand>
 #include <mutex>
+#include <QRegularExpression>
 #include <QSet>
 #if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
 #include <QRandomGenerator>
@@ -2570,11 +2571,113 @@ void Table::dimensionsDialog()
 
 void Table::moveColumn(int from, int to)
 {
+    const int nCols = columnCount();
+    if (from < 0 || from >= nCols || to < 0 || to >= nCols)
+        return;
+
     beginMacro(tr("%1: move column %2 from position %3 to %4.")
                        .arg(name())
                        .arg(d_table_private.column(from)->name())
                        .arg(from + 1)
                        .arg(to + 1));
+
+    if (from != to) {
+        auto isUpperAlphaName = [](const QString &s) {
+            if (s.isEmpty())
+                return false;
+            for (const QChar ch : s) {
+                if (ch < QLatin1Char('A') || ch > QLatin1Char('Z'))
+                    return false;
+            }
+            return true;
+        };
+        int alphaCount = 0;
+        bool alphaPosLike = false;
+        for (int i = 0; i < nCols; ++i) {
+            if (const Column *c = d_table_private.column(i)) {
+                if (isUpperAlphaName(c->name())) {
+                    ++alphaCount;
+                    int alphaIdx = 0;
+                    for (const QChar ch : c->name()) {
+                        alphaIdx = alphaIdx * 26 + (ch.unicode() - QLatin1Char('A').unicode() + 1);
+                        if (alphaIdx > 2 * nCols)
+                            break;
+                    }
+                    if (alphaIdx >= 1 && alphaIdx <= 2 * nCols)
+                        alphaPosLike = true;
+                }
+            }
+        }
+        const bool tableUsesAlphaNames = alphaPosLike && (2 * alphaCount >= nCols);
+        if (!tableUsesAlphaNames) {
+            QVector<int> perm(nCols);
+            for (int i = 0; i < nCols; ++i) {
+                if (i == from)
+                    perm[i] = to;
+                else if (from < to && i > from && i <= to)
+                    perm[i] = i - 1;
+                else if (to < from && i >= to && i < from)
+                    perm[i] = i + 1;
+                else
+                    perm[i] = i;
+            }
+            auto indexToLetters = [](int zeroBasedIdx) -> QString {
+                int n = zeroBasedIdx + 1;
+                QString out;
+                while (n > 0) {
+                    const int rem = (n - 1) % 26;
+                    out.prepend(QChar(QLatin1Char('A').unicode() + rem));
+                    n = (n - 1) / 26;
+                }
+                return out;
+            };
+            static const QRegularExpression kPosRefRx(QStringLiteral(
+                    "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_)\\s*\\(\\s*(\"([A-Z]+)\"|([A-Z]+))\\s*(,|\\))"));
+            for (int ci = 0; ci < nCols; ++ci) {
+                Column *colObj = d_table_private.column(ci);
+                if (!colObj)
+                    continue;
+                const QList<Interval<int>> intervals = colObj->formulaIntervals();
+                for (const Interval<int> &iv : intervals) {
+                    const QString oldFormula = colObj->formula(iv.start());
+                    if (oldFormula.isEmpty())
+                        continue;
+                    QString newFormula;
+                    int lastPos = 0;
+                    QRegularExpressionMatchIterator it = kPosRefRx.globalMatch(oldFormula);
+                    while (it.hasNext()) {
+                        const QRegularExpressionMatch m = it.next();
+                        const bool quoted = m.capturedStart(3) >= 0;
+                        const int capIdx = quoted ? 3 : 4;
+                        const QString letters = m.captured(capIdx);
+                        if (letters.isEmpty() || this->column(letters, true) != nullptr)
+                            continue;
+                        int oneBased = 0;
+                        for (const QChar ch : letters) {
+                            oneBased = oneBased * 26 + (ch.unicode() - QLatin1Char('A').unicode() + 1);
+                            if (oneBased > nCols)
+                                break;
+                        }
+                        if (oneBased < 1 || oneBased > nCols)
+                            continue;
+                        const int newColIdx = perm.at(oneBased - 1);
+                        if (newColIdx == oneBased - 1)
+                            continue;
+                        const QString newLetters = indexToLetters(newColIdx);
+                        newFormula.append(oldFormula.midRef(lastPos, m.capturedStart(capIdx) - lastPos));
+                        newFormula.append(newLetters);
+                        lastPos = m.capturedEnd(capIdx);
+                    }
+                    if (lastPos > 0) {
+                        newFormula.append(oldFormula.midRef(lastPos));
+                        if (newFormula != oldFormula)
+                            colObj->setFormula(iv, newFormula);
+                    }
+                }
+            }
+        }
+    }
+
     // first in the macro, so that its undo() runs last, after the child move has been undone
     exec(new TableReconnectColumnCmd(d_table_private, from));
     moveChild(from, to);

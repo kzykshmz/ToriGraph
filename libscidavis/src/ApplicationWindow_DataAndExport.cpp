@@ -882,7 +882,10 @@ Note *ApplicationWindow::newNote(const QString &caption)
         initNote(m, caption);
     if (isTabbedWorkspaceView())
         m->showMaximized();
-    else
+    else if (isOriginProUiStyle()) {
+        arrangeOriginProSubWindow(m, false, true);
+        m->setProperty("_tg_origin_framed", true);
+    } else
         m->showNormal();
     return m;
 }
@@ -1024,7 +1027,10 @@ void ApplicationWindow::initMatrix(Matrix *m)
         m->hide();
     } else if (isTabbedWorkspaceView())
         m->showMaximized();
-    else
+    else if (isOriginProUiStyle()) {
+        arrangeOriginProSubWindow(m, false, true);
+        m->setProperty("_tg_origin_framed", true);
+    } else
         m->showNormal();
 
     connect(m, SIGNAL(showTitleBarMenu()), this, SLOT(showWindowTitleBarMenu()),
@@ -1296,7 +1302,9 @@ void ApplicationWindow::importASCII(const QStringList &files, int import_mode,
         return;
     }
 
-    Table *table = qobject_cast<Table *>(d_workspace.currentSubWindow());
+    Table *table = qobject_cast<Table *>(d_workspace.activeSubWindow()
+                                               ? d_workspace.activeSubWindow()
+                                               : d_workspace.currentSubWindow());
     if (!table)
         return;
 
@@ -2816,10 +2824,11 @@ void ApplicationWindow::clearSelection()
         if (g->titleSelected()) {
             g->removeTitle();
         } else if (g->markerSelected()) {
-            const bool isPrimaryLeg = (g->selectedMarkerPtr() == g->legend());
+            const bool isPrimaryLeg =
+                    (g->selectedMarkerKeys().size() == 1 && g->selectedMarkerPtr() == g->legend());
             ModalMultiLayerUndoHelper undoHelper(
                     plot, isPrimaryLeg ? tr("Remove Legend") : tr("Remove Annotation"));
-            g->removeMarker();
+            g->removeSelectedMarkers();
             undoHelper.commitIfChanged();
         } else {
             const Graph::GraphSelection sel = g->currentSelection();
@@ -2965,11 +2974,12 @@ void ApplicationWindow::cutSelection()
             return;
         const Graph::GraphSelection sel = g->currentSelection();
         if (g->markerSelected()) {
-            const bool isPrimaryLeg = (g->selectedMarkerPtr() == g->legend());
+            const bool isPrimaryLeg =
+                    (g->selectedMarkerKeys().size() == 1 && g->selectedMarkerPtr() == g->legend());
             ModalMultiLayerUndoHelper undoHelper(
                     plot, isPrimaryLeg ? tr("Remove Legend") : tr("Cut Annotation"));
             copyMarker();
-            g->removeMarker();
+            g->removeSelectedMarkers();
             undoHelper.commitIfChanged();
         } else if (g->titleSelected() || sel.kind == Graph::GraphSelection::PlotTitle) {
             const QString titleText =
@@ -3040,7 +3050,9 @@ void ApplicationWindow::copyMarker()
     if (!plot)
         return;
     Graph *g = plot->activeGraph();
+    d_copied_markers.clear();
     if (g && g->markerSelected()) {
+        d_copied_markers = g->captureSelectedMarkers();
         g->copyMarker();
         copiedMarkerType = g->copiedMarkerType();
         QRect rect = g->copiedMarkerRect();
@@ -3157,19 +3169,23 @@ void ApplicationWindow::pasteSelection()
             if (!g)
                 return;
 
-            g->setCopiedMarkerType(copiedMarkerType);
-            g->setCopiedMarkerEnds(auxMrkStart, auxMrkEnd);
+            if (!d_copied_markers.isEmpty()) {
+                g->pasteCopiedMarkers(d_copied_markers);
+            } else {
+                g->setCopiedMarkerType(copiedMarkerType);
+                g->setCopiedMarkerEnds(auxMrkStart, auxMrkEnd);
 
-            if (copiedMarkerType == Graph::Text)
-                g->setCopiedTextOptions(auxMrkBkg, auxMrkText, auxMrkFont, auxMrkColor,
-                                        auxMrkBkgColor);
-            if (copiedMarkerType == Graph::Arrow)
-                g->setCopiedArrowOptions(auxMrkWidth, auxMrkStyle, auxMrkColor, startArrowOn,
-                                         endArrowOn, arrowHeadLength, arrowHeadAngle,
-                                         fillArrowHead);
-            if (copiedMarkerType == Graph::Image)
-                g->setCopiedImageName(auxMrkFileName);
-            g->pasteMarker();
+                if (copiedMarkerType == Graph::Text)
+                    g->setCopiedTextOptions(auxMrkBkg, auxMrkText, auxMrkFont, auxMrkColor,
+                                            auxMrkBkgColor);
+                if (copiedMarkerType == Graph::Arrow)
+                    g->setCopiedArrowOptions(auxMrkWidth, auxMrkStyle, auxMrkColor, startArrowOn,
+                                             endArrowOn, arrowHeadLength, arrowHeadAngle,
+                                             fillArrowHead);
+                if (copiedMarkerType == Graph::Image)
+                    g->setCopiedImageName(auxMrkFileName);
+                g->pasteMarker();
+            }
             if (!plot->undoStack() || plot->undoStack()->count() == prevCount)
                 plot->pushUndoSnapshot(tr("Paste Selection"), before);
         }

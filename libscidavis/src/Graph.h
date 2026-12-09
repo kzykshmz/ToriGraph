@@ -610,7 +610,9 @@ public slots:
 
     //! \name Common to all Markers
     //@{
+    bool removeMarkerByKey(long key);
     void removeMarker();
+    void removeSelectedMarkers();
     void cutMarker();
     void copyMarker();
     void pasteMarker();
@@ -618,6 +620,30 @@ public slots:
     void updateMarkersBoundingRect();
 
 public:
+    struct MarkerCopySpec
+    {
+        MarkerType type = None;
+        QPoint start;
+        QPoint end;
+        QString text;
+        QFont font;
+        QColor color;
+        QColor bkgColor;
+        int bkgFrame = 0;
+        int angle = 0;
+        int numColumns = 1;
+        double width = 1.0;
+        Qt::PenStyle style = Qt::SolidLine;
+        bool startArrow = false;
+        bool endArrow = true;
+        int headLength = 4;
+        int headAngle = 45;
+        bool filledHead = true;
+        QString fileName;
+    };
+    QVector<MarkerCopySpec> captureSelectedMarkers() const;
+    QList<long> pasteCopiedMarkers(const QVector<MarkerCopySpec> &specs,
+                                   const QPoint &offset = QPoint(15, 15));
     //! The axis scales as the markers see them, taken before a scale change.
     struct MarkerAxisState {
         //! False while the scale division is invalid (Qwt's setAxisScale() until the replot).
@@ -643,6 +669,7 @@ public:
 public slots:
 
     long selectedMarkerKey();
+    QList<long> selectedMarkerKeys() const;
     /*!\brief Set the selected marker.
      * \param mrk key of the marker to be selected.
      * \param add whether the marker is to be added to an existing selection.

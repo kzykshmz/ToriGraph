@@ -14,6 +14,7 @@
 
 #include <qwt_plot_canvas.h>
 
+#include <QAbstractButton>
 #include <QAction>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -569,6 +570,23 @@ private:
                     popup->close();
                     d_res.closedModal = true;
                     continue;
+                }
+                if (auto *mb = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+                    if (QAbstractButton *escBtn = mb->escapeButton()) {
+                        escBtn->click();
+                        d_res.closedModal = true;
+                        continue;
+                    }
+                    if (QAbstractButton *cancelBtn = mb->button(QMessageBox::Cancel)) {
+                        cancelBtn->click();
+                        d_res.closedModal = true;
+                        continue;
+                    }
+                    if (QAbstractButton *noBtn = mb->button(QMessageBox::No)) {
+                        noBtn->click();
+                        d_res.closedModal = true;
+                        continue;
+                    }
                 }
                 if (auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget())) {
                     dlg->reject();

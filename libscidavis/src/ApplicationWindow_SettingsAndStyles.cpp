@@ -3882,7 +3882,9 @@ void ApplicationWindow::addLinkedTopRightLayer()
     if (ml->isEmpty())
         ml->addLayer();
     const QString before = ml->captureUndoSnapshot();
-    if (ml->addLinkedLayer()) {
+    if (Graph *child = ml->addLinkedLayer(ml->activeGraph(), true, true, QStringLiteral("x"),
+                                          QStringLiteral("y"))) {
+        ml->setActiveGraph(child);
         ml->pushUndoSnapshot(tr("Add Linked Layer"), before);
         if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
             d_graph_inspector_dock->setTargetMultiLayer(ml, true);

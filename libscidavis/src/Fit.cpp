@@ -2514,6 +2514,8 @@ QString Fit::logFitInfo(const vector<double> &par, int iterations, int status,
         info += tr("Iterations") + " = " + QString::number(iterations) + "\n";
         if (status == GSL_SUCCESS && !converged())
             info += tr("Status") + " = " + convergenceMessage() + "\n";
+        else if (status == GSL_SUCCESS)
+            info += tr("Status") + " = " + tr("success") + "\n";
         else
             info += tr("Status") + " = " + gsl_strerror(status) + "\n";
         info += "----------------------------------------------------------------------------------"
@@ -4819,10 +4821,10 @@ double Fit::anovaPValue() const
     return std::max(0.0, std::min(1.0, p));
 }
 
-void Fit::insertFitSummaryBoxOnGraph()
+QString Fit::formatFitSummaryBoxText() const
 {
     if (!d_graph)
-        return;
+        return QString();
 
     QString curveLabel;
     if (d_curve) {
@@ -4884,7 +4886,15 @@ void Fit::insertFitSummaryBoxOnGraph()
         lines << pLine;
     }
 
-    const QString text = lines.join(QLatin1Char('\n'));
+    return lines.join(QLatin1Char('\n'));
+}
+
+Legend *Fit::insertFitSummaryBoxOnGraph()
+{
+    if (!d_graph)
+        return nullptr;
+
+    const QString text = formatFitSummaryBoxText();
 
     Legend *mrk = d_graph->newLegend(text);
     if (mrk) {
@@ -4897,6 +4907,7 @@ void Fit::insertFitSummaryBoxOnGraph()
         CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, false, true);
     }
     d_graph->replot();
+    return mrk;
 }
 
 MultiLayer *Fit::createResidualPlotWindow()

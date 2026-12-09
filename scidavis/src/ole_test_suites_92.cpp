@@ -193,6 +193,10 @@ int runSuite92RenamePropagation(ApplicationWindow *mw)
     QUndoStack *us = suite92ProjectStack(mw);
     CHECK_COND(us != nullptr, "92: project undo stack");
 
+    const bool prevTabbed92 = mw->isTabbedWorkspaceView();
+    if (prevTabbed92)
+        mw->setTabbedWorkspaceView(false);
+
     // ------------------------------------------------ 92a: sheet rename, Undo, Redo
     {
         Table *t = mw->newTable(QStringLiteral("S92Src"), 4, 2);
@@ -1023,6 +1027,8 @@ int runSuite92RenamePropagation(ApplicationWindow *mw)
         }
     }
 
+    if (prevTabbed92)
+        mw->setTabbedWorkspaceView(true);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
     if (g92Failures != 0) {
         std::cerr << "[FAIL] Suite 92: " << g92Failures << " check(s) failed\n";
