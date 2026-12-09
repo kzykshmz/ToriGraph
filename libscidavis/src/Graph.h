@@ -1282,6 +1282,10 @@ public:
     {
         return d_curve_label_specs.value(curveIndex);
     }
+    const QMap<int, CurveLabelSpec> &curveLabelSpecs() const
+    {
+        return d_curve_label_specs;
+    }
     void setCurveLabelSpec(int curveIndex, const CurveLabelSpec &spec)
     {
         if (curveIndex >= 0)

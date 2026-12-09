@@ -1194,6 +1194,92 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
     if (dataFront)
         drawEdgeDataSymbols(painter, rect, map, edgeInner);
 
+    if (g && !g->curveLabelSpecs().isEmpty()) {
+        const double devScale = axisDecorationScale(painter);
+        const QRect clipR = rect.adjusted(-2, -2, 2, 2);
+        painter->save();
+        painter->setClipRect(rect);
+
+        const int nCurves = g->curves();
+        const int yOffset = qMax(4, qRound(5.0 * devScale));
+        const int pad = qMax(2, qRound(2.0 * devScale));
+        for (int ci = 0; ci < nCurves; ++ci) {
+            const Graph::CurveLabelSpec spec = g->curveLabelSpec(ci);
+            if (!spec.enabled)
+                continue;
+            const QwtPlotCurve *cv = g->curve(ci);
+            if (!cv || !cv->isVisible() || cv->dataSize() <= 0)
+                continue;
+            if (g->curveType(ci) == Graph::ErrorBars)
+                continue;
+            const DataCurve *dc = dynamic_cast<const DataCurve *>(cv);
+
+            QFont fnt = painter->font();
+            const double pt = double(spec.fontSize > 0 ? spec.fontSize : 9);
+            fnt.setPointSizeF(qBound(4.0, pt * devScale, 96.0));
+            painter->setFont(fnt);
+            const QColor penCol = (spec.color.isValid() && spec.color.alpha() > 0)
+                    ? spec.color
+                    : cv->pen().color();
+            painter->setPen(penCol.isValid() ? penCol : QColor(Qt::black));
+
+            const QFontMetrics fm(fnt);
+            const QwtScaleMap &xMap = map[cv->xAxis()];
+            const QwtScaleMap &yMap = map[cv->yAxis()];
+            const int nPts = cv->dataSize();
+            QList<QRectF> placed;
+
+            for (int pi = 0; pi < nPts; ++pi) {
+                if (dc && dc->isPointMasked(pi))
+                    continue;
+                const double xv = cv->x(pi);
+                const double yv = cv->y(pi);
+                if (!std::isfinite(xv) || !std::isfinite(yv))
+                    continue;
+                const double px = xMap.xTransform(xv);
+                const double py = yMap.xTransform(yv);
+                if (!std::isfinite(px) || !std::isfinite(py))
+                    continue;
+                if (!clipR.contains(QPoint(qRound(px), qRound(py))))
+                    continue;
+
+                QString text;
+                if (spec.format == 1) {
+                    text = QStringLiteral("(%1, %2)")
+                                   .arg(QString::number(xv, 'g', 5), QString::number(yv, 'g', 5));
+                } else if (spec.format == 2) {
+                    text = QString::number(pi + 1);
+                } else {
+                    text = QString::number(yv, 'g', 5);
+                }
+
+                const QRect br = fm.boundingRect(text);
+                double tx = px - 0.5 * double(br.width());
+                double ty = py - yOffset - double(br.height());
+                if (ty < double(rect.top() + 2))
+                    ty = py + yOffset;
+                tx = qBound(double(rect.left() + 2), tx,
+                            qMax(double(rect.left() + 2), double(rect.right() - br.width() - 2)));
+                const QRectF labelRect(tx, ty, double(br.width()), double(br.height()));
+                const QRectF padded = labelRect.adjusted(-pad, -pad, pad, pad);
+                bool overlaps = false;
+                for (const QRectF &prev : placed) {
+                    if (prev.intersects(padded)) {
+                        overlaps = true;
+                        break;
+                    }
+                }
+                if (overlaps)
+                    continue;
+
+                painter->drawText(QPointF(tx, ty + fm.ascent()), text);
+                placed.append(labelRect);
+            }
+        }
+
+        painter->restore();
+    }
+
     if (g && isScreenWidgetPainter(painter)) {
         painter->save();
         painter->setRenderHint(QPainter::Antialiasing, true);

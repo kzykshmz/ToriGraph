@@ -327,6 +327,8 @@ protected:
         bool showAxis = true;
         bool showBackbone = true;
         QString title;
+        QString titleRawLoaded;
+        QString titleEditableLoaded;
         bool autoTitle = true;
         //! Colour the title is drawn in, and its horizontal alignment (Qt::AlignHCenter /
         //! AlignLeft / AlignRight; -1 = not staged).

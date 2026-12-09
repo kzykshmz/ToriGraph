@@ -28,6 +28,7 @@
  ***************************************************************************/
 #include "ApplicationWindow.h"
 #include "AxesDialog.h"
+#include "CanvasInlineTextEditor.h"
 #include "I18nJapanese.h"
 #include "MultiLayer.h"
 #include "IconLoader.h"
@@ -128,14 +129,14 @@ void registerAxesDialogTranslations()
     reg("Tick Labels", "目盛りラベル");
     reg("Line & Ticks", "線と目盛り");
     reg("Special Ticks", "特殊な目盛りラベル");
-    reg("Use Custom Tick Positions & Labels", "カスタム目盛り位置とラベルを使用");
+    reg("Use Custom Tick Positions and Labels", "カスタム目盛り位置とラベルを使用");
     reg("Add Tick", "目盛りを追加");
     reg("Remove Selected", "選択行を削除");
     reg("Clear All", "すべて削除");
     reg("Position", "位置");
     reg("Label", "ラベル");
     reg("Tick Label Rotation:", "目盛りラベルの回転:");
-    reg("Axis Line & Ticks (Per Axis)", "軸線と目盛り (軸ごと)");
+    reg("Axis Line and Ticks (Per Axis)", "軸線と目盛り (軸ごと)");
     reg("Break", "ブレーク");
 }
 
@@ -3451,13 +3452,13 @@ void AxesDialog::updateTitleBox(int axis)
             : d_graph->isAxisTitleAuto(axisId);
     QString shownTitle = (axis >= 0 && axis < 4 && d_stagedAxes[axis].dirty)
             ? d_stagedAxes[axis].title
-            : d_graph->axisTitle(axisId);
+            : CanvasInlineTextEditor::htmlToOriginRichText(d_graph->axisTitle(axisId));
     if (isAuto && d_unitFormatDirty) {
         const QString preview = previewAutoAxisTitle(axisId, effFmt);
         if (!preview.isEmpty())
-            shownTitle = preview;
+            shownTitle = CanvasInlineTextEditor::htmlToOriginRichText(preview);
     }
-    boxTitle->setText(shownTitle);
+    boxTitle->setPlainText(shownTitle);
     boxAutoAxisTitle->setChecked(isAuto);
     boxAxisUnitFormat->setCurrentIndex(fmtIdx);
     if (boxTitleFontSize) {
@@ -3491,7 +3492,7 @@ void AxesDialog::onTitleTextEdited()
     const int axisId = mapToQwtAxisId();
     const QString baseTitle = (row >= 0 && row < 4 && d_stagedAxes[row].dirty)
             ? d_stagedAxes[row].title
-            : d_graph->axisTitle(axisId);
+            : CanvasInlineTextEditor::htmlToOriginRichText(d_graph->axisTitle(axisId));
     if (boxTitle->toPlainText() != baseTitle && boxAutoAxisTitle->isChecked()) {
         QSignalBlocker b(boxAutoAxisTitle);
         boxAutoAxisTitle->setChecked(false);
@@ -3514,12 +3515,15 @@ void AxesDialog::onAutoAxisTitleToggled(bool checked)
         QString autoTxt = previewAutoAxisTitle(axisId, fmt);
         if (autoTxt.isEmpty())
             autoTxt = d_graph->axisTitle(axisId);
+        const QString editableAuto = CanvasInlineTextEditor::htmlToOriginRichText(autoTxt);
         QSignalBlocker b(boxTitle);
-        boxTitle->setText(autoTxt);
+        boxTitle->setPlainText(editableAuto);
         const int row = axesTitlesList ? axesTitlesList->currentRow() : -1;
         if (row >= 0 && row < 4) {
             d_stagedAxes[row].autoTitle = true;
-            d_stagedAxes[row].title = autoTxt;
+            d_stagedAxes[row].titleRawLoaded = autoTxt;
+            d_stagedAxes[row].titleEditableLoaded = editableAuto;
+            d_stagedAxes[row].title = editableAuto;
         }
     }
 }
@@ -3540,7 +3544,11 @@ void AxesDialog::onAxisUnitFormatChanged(int index)
             const QString previewTitle = previewAutoAxisTitle(axisId, fmt);
             if (!previewTitle.isEmpty()) {
                 QSignalBlocker b(boxTitle);
-                boxTitle->setText(previewTitle);
+                boxTitle->setPlainText(
+                        CanvasInlineTextEditor::htmlToOriginRichText(previewTitle));
+                d_stagedAxes[curRow].titleRawLoaded = previewTitle;
+                d_stagedAxes[curRow].titleEditableLoaded =
+                        CanvasInlineTextEditor::htmlToOriginRichText(previewTitle);
             }
         } else {
             // A typed title is rewritten too, as the inspector does (audit item 24).
@@ -3566,14 +3574,17 @@ void AxesDialog::onAxisUnitFormatChanged(int index)
             ensureAxisRowStaged(r);
             d_stagedAxes[r].unitDisplayMode = index;
             const QString previewTitle = previewAutoAxisTitle(axisId, fmt);
-            if (!previewTitle.isEmpty())
-                d_stagedAxes[r].title = previewTitle;
+            if (!previewTitle.isEmpty()) {
+                d_stagedAxes[r].titleRawLoaded = previewTitle;
+                d_stagedAxes[r].titleEditableLoaded =
+                        CanvasInlineTextEditor::htmlToOriginRichText(previewTitle);
+                d_stagedAxes[r].title = d_stagedAxes[r].titleEditableLoaded;
+            }
         } else {
-            const QString typed = d_stagedAxes[r].dirty ? d_stagedAxes[r].title
-                                                        : d_graph->axisTitle(axisId);
+            ensureAxisRowStaged(r);
+            const QString typed = d_stagedAxes[r].title;
             const QString rewritten = Graph::rewriteTitleUnitFormat(typed, fmt);
             if (rewritten != typed) {
-                ensureAxisRowStaged(r);
                 d_stagedAxes[r].unitDisplayMode = index;
                 d_stagedAxes[r].title = rewritten;
             }
@@ -3913,7 +3924,10 @@ void AxesDialog::ensureAxisRowStaged(int row)
     Plot *p = d_graph->plotWidget();
     st.showAxis = p ? p->axisEnabled(axis) : true;
     st.showBackbone = d_graph->isAxisBackboneVisible(axis);
-    st.title = d_graph->axisTitle(axis);
+    const QString rawTitle = d_graph->axisTitle(axis);
+    st.titleRawLoaded = rawTitle;
+    st.titleEditableLoaded = CanvasInlineTextEditor::htmlToOriginRichText(rawTitle);
+    st.title = st.titleEditableLoaded;
     st.autoTitle = d_graph->isAxisTitleAuto(axis);
     st.titleColor = shownAxisTitleColor(d_graph.data(), axis);
     st.titleAlign =
@@ -5005,7 +5019,7 @@ void AxesDialog::onAxesTitlesRowChanged(int row)
     }
 
     if (d_stagedAxes[row].dirty) {
-        const StagedAxisEdit &st = d_stagedAxes[row];
+        StagedAxisEdit &st = d_stagedAxes[row];
         QSignalBlocker bShow(boxShowAxis);
         QSignalBlocker bBack(boxAxisBackbone);
         QSignalBlocker bTitle(boxTitle);
@@ -5030,7 +5044,7 @@ void AxesDialog::onAxesTitlesRowChanged(int row)
 
         boxShowAxis->setChecked(st.showAxis);
         boxAxisBackbone->setChecked(st.showBackbone);
-        boxTitle->setText(st.title);
+        boxTitle->setPlainText(st.title);
         boxAutoAxisTitle->setChecked(st.autoTitle);
         if (st.titleFontDirty && boxTitleFontSize) {
             QSignalBlocker bTfs(boxTitleFontSize);
@@ -5243,7 +5257,7 @@ void AxesDialog::markAxisDirty()
     if (row < 0 || row >= 4)
         return;
     d_axesTabDirty = true;
-    d_stagedAxes[row].dirty = true;
+    ensureAxisRowStaged(row);
     captureAxisRowFromUi(row);
 }
 
@@ -5439,7 +5453,7 @@ bool AxesDialog::commitAxisRow(int row)
 {
     if (!d_graph || row < 0 || row >= 4)
         return false;
-    const StagedAxisEdit &st = d_stagedAxes[row];
+    StagedAxisEdit &st = d_stagedAxes[row];
     const int axis = Graph::mapToQwtAxis(row);
     const Graph::AxisType format = st.axisType;
     if (axis >= 0 && axis < axesType.size())
@@ -5477,13 +5491,25 @@ bool AxesDialog::commitAxisRow(int row)
     d_graph->setAxisTitleAuto(axis, st.autoTitle);
     if (st.autoTitle) {
         d_graph->refreshAutoAxisTitlesFromColumns();
+        const QString refreshedRaw = d_graph->axisTitle(axis);
+        st.titleRawLoaded = refreshedRaw;
+        st.titleEditableLoaded = CanvasInlineTextEditor::htmlToOriginRichText(refreshedRaw);
+        st.title = st.titleEditableLoaded;
         if (axesTitlesList && axesTitlesList->currentRow() == row) {
             QSignalBlocker b(boxTitle);
-            boxTitle->setText(d_graph->axisTitle(axis));
+            boxTitle->setPlainText(st.title);
         }
-    } else if (d_graph->axisTitle(axis) != st.title) {
-        d_graph->setAxisTitle(axis, st.title);
-        d_graph->setAxisTitleAuto(axis, false);
+    } else {
+        const QString committedTitle = (st.title == st.titleEditableLoaded)
+                ? st.titleRawLoaded
+                : CanvasInlineTextEditor::normalizeTypedRichText(st.title);
+        if (d_graph->axisTitle(axis) != committedTitle) {
+            d_graph->setAxisTitle(axis, committedTitle);
+            d_graph->setAxisTitleAuto(axis, false);
+        }
+        st.titleRawLoaded = committedTitle;
+        st.titleEditableLoaded = CanvasInlineTextEditor::htmlToOriginRichText(committedTitle);
+        st.title = st.titleEditableLoaded;
     }
 
     if (axis == QwtPlot::xBottom)
@@ -5543,7 +5569,7 @@ bool AxesDialog::commitAxisRowFonts(int row)
 {
     if (!d_graph || row < 0 || row >= 4)
         return false;
-    const StagedAxisEdit &st = d_stagedAxes[row];
+    StagedAxisEdit &st = d_stagedAxes[row];
     if (!st.dirty || (!st.axisFontDirty && !st.titleFontDirty))
         return false;
     const int axis = Graph::mapToQwtAxis(row);

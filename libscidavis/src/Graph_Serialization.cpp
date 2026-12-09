@@ -1088,6 +1088,26 @@ QString Graph::saveToString(bool saveAsTemplate)
                      .arg(d_group_spec.fillIncrement)
                      .arg(d_group_spec.pointCmapPreset)
                      .arg(escAttr(d_group_spec.pointZColumn));
+        if (!d_curve_label_specs.isEmpty()) {
+            QStringList labelEntries;
+            for (auto it = d_curve_label_specs.constBegin(); it != d_curve_label_specs.constEnd();
+                 ++it) {
+                const CurveLabelSpec &lbl = it.value();
+                if (!lbl.enabled && lbl.format == 0 && lbl.fontSize == 9
+                    && lbl.color == QColor(Qt::black))
+                    continue;
+                labelEntries.append(QStringLiteral("%1:%2,%3,%4,%5")
+                                            .arg(it.key())
+                                            .arg(lbl.enabled ? 1 : 0)
+                                            .arg(lbl.format)
+                                            .arg(lbl.fontSize)
+                                            .arg(lbl.color.name(QColor::HexArgb)));
+            }
+            if (!labelEntries.isEmpty()) {
+                s += QStringLiteral("<ToriCurveLabels val=\"%1\"/>\n")
+                             .arg(escAttr(labelEntries.join(QLatin1Char(';'))));
+            }
+        }
 
         for (const ReferenceLineSpec &rl : d_ref_lines) {
             s += QString("<ToriRefLine orient=\"%1\" value=\"%2\" stat=\"%3\" color=\"%4\" "
@@ -1891,6 +1911,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     }
     d_template_curve_styles = g->d_template_curve_styles;
     d_group_spec = g->d_group_spec;
+    d_curve_label_specs = g->d_curve_label_specs;
 
     d_legend_visible = g->d_legend_visible;
     if (Legend *leg = legend())
@@ -2395,6 +2416,33 @@ bool Graph::restorePhase5Tag(const QString &line)
         d_group_spec.fillIncrement = attrs.value("fi", "0").toInt();
         d_group_spec.pointCmapPreset = attrs.value("cp", "2").toInt();
         d_group_spec.pointZColumn = attrs.value("zc");
+        return true;
+    }
+
+    if (s.startsWith("<ToriCurveLabels")) {
+        d_curve_label_specs.clear();
+        const QStringList entries = attrs.value("val").split(QLatin1Char(';'));
+        for (const QString &entry : entries) {
+            if (entry.isEmpty())
+                continue;
+            const int colon = entry.indexOf(QLatin1Char(':'));
+            if (colon <= 0)
+                continue;
+            bool okIdx = false;
+            const int idx = entry.left(colon).toInt(&okIdx);
+            if (!okIdx || idx < 0)
+                continue;
+            const QStringList fields = entry.mid(colon + 1).split(QLatin1Char(','));
+            if (fields.size() < 4)
+                continue;
+            CurveLabelSpec lbl;
+            lbl.enabled = (fields[0].toInt() != 0);
+            lbl.format = qBound(0, fields[1].toInt(), 2);
+            lbl.fontSize = qBound(4, fields[2].toInt(), 72);
+            const QColor c(fields[3]);
+            lbl.color = c.isValid() ? c : QColor(Qt::black);
+            d_curve_label_specs.insert(idx, lbl);
+        }
         return true;
     }
 

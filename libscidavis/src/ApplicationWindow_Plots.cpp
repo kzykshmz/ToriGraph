@@ -4950,34 +4950,52 @@ void ApplicationWindow::extractToLayers()
     const QString before = ml->captureUndoSnapshot();
     const QRect srcGeo = srcG->geometry();
     QList<Graph *> createdLayers;
+    QList<QwtPlotCurve *> clonedCurves;
     for (int k = 1; k < curveIndices.size(); ++k) {
+        const int srcIdx = curveIndices[k];
+        QwtPlotCurve *srcCv = srcG->curve(srcIdx);
+        if (!srcCv)
+            continue;
         Graph *dstG = ml->addLayer(srcGeo.x(), srcGeo.y(), srcGeo.width(), srcGeo.height());
         if (!dstG)
             continue;
         setPreferences(dstG);
-        if (cloneCurveBetweenGraphs(this, srcG, curveIndices[k], dstG)) {
+        if (cloneCurveBetweenGraphs(this, srcG, srcIdx, dstG)) {
             dstG->setAutoScale();
             dstG->refreshAutoAxisTitlesFromColumns();
             dstG->replot();
             createdLayers.append(dstG);
+            clonedCurves.append(srcCv);
+        } else {
+            ml->setActiveGraph(dstG);
+            ml->removeLayer();
         }
     }
-    for (int k = curveIndices.size() - 1; k >= 1; --k)
-        srcG->removeCurve(curveIndices[k]);
+    if (createdLayers.isEmpty()) {
+        ml->setActiveGraph(srcG);
+        return;
+    }
+    for (QwtPlotCurve *cv : clonedCurves) {
+        for (int ci = srcG->curves() - 1; ci >= 0; --ci) {
+            if (srcG->curve(ci) == cv) {
+                srcG->removeCurve(ci);
+                break;
+            }
+        }
+    }
     srcG->setAutoScale();
     srcG->refreshAutoAxisTitlesFromColumns();
     srcG->replot();
 
     ml->arrangeLayers(true, false);
-    if (!createdLayers.isEmpty())
-        ml->setActiveGraph(createdLayers.first());
+    ml->setActiveGraph(createdLayers.first());
     ml->refreshLayerButtonBadges();
     ml->pushUndoSnapshot(tr("Extract to Layers"), before);
     if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
         d_graph_inspector_dock->setTargetMultiLayer(ml, true);
     if (statusBar())
         statusBar()->showMessage(tr("Extracted %1 curves to separate layers in %2.")
-                                         .arg(curveIndices.size())
+                                         .arg(clonedCurves.size() + 1)
                                          .arg(ml->name()),
                                  3500);
     emit modified();
@@ -5504,9 +5522,10 @@ static void syncSingleRightAxisColor(Graph *g)
             }
         }
     }
-    if (rightCurveCount == 1 && rightCurveIdx >= 0)
+    if (rightCurveCount == 1 && rightCurveIdx >= 0) {
         g->setAxisColorAuto(QwtPlot::yRight, true);
-    g->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
+        g->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
+    }
 }
 } // namespace
 

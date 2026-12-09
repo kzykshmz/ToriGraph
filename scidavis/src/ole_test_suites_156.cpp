@@ -63,6 +63,8 @@ public:
     QRadioButton *majorCountRadio() const { return btnMajor; }
     QRadioButton *stepIntervalRadio() const { return btnStep; }
     QCheckBox *autoColorCheck() const { return boxAxisColorAuto; }
+    QTextEdit *titleEdit() const { return boxTitle; }
+    QPushButton *applyButton() const { return buttonApply; }
 };
 
 QWidget *findTabByTitlePrefix(QTabWidget *tw, const QString &enName, const QString &jaFallback = QString())
@@ -400,6 +402,57 @@ int runSuite156Wave4GraphDialogs(ApplicationWindow *mw)
                 CanvasInlineTextEditor::normalizeTypedRichText(QStringLiteral("\\g(m)m"));
         CHECK156(typedGreek == QStringLiteral("\u03BCm"),
                  "d: normalizeTypedRichText should convert \\g(m) to mu");
+
+        // Verify AxesDialog Title tab Origin round-trip (untouched raw preserved + edit normalized)
+        Table *at = w->newTable("AxisTitleRT156", 4, 2);
+        for (int r = 0; r < 4; ++r) {
+            at->setCell(r, 0, double(r));
+            at->setCell(r, 1, double(r * 2));
+        }
+        MultiLayer *aml = w->multilayerPlot(at, QStringList() << at->colName(1), Graph::Line);
+        Graph *ag = aml->activeGraph();
+        ag->setAxisTitle(QwtPlot::xBottom, QStringLiteral("H<sub>2</sub>O"));
+        ag->setAxisTitleAuto(QwtPlot::xBottom, false);
+        aml->show();
+        pump156(25);
+
+        AxesDialog156Probe adlg;
+        adlg.setGraph(ag);
+        adlg.setCurrentScale(QwtScaleDraw::BottomScale);
+        if (QTabWidget *atw = adlg.tabs()) {
+            if (QWidget *titleTab = findTabByTitlePrefix(atw, QStringLiteral("Title"), QStringLiteral("タイトル")))
+                atw->setCurrentWidget(titleTab);
+        }
+        pump156(20);
+        CHECK156(adlg.titleEdit() != nullptr
+                         && adlg.titleEdit()->toPlainText() == QStringLiteral("H\\-(2)O"),
+                 "d: AxesDialog Title tab should show Origin escapes H\\-(2)O");
+        if (adlg.applyButton()) {
+            // Untouched Apply must preserve raw stored HTML
+            QMetaObject::invokeMethod(&adlg, "markAxisDirty", Qt::DirectConnection);
+            adlg.applyButton()->click();
+            pump156(20);
+            CHECK156(ag->axisTitle(QwtPlot::xBottom) == QStringLiteral("H<sub>2</sub>O"),
+                     "d: untouched AxesDialog Title Apply should preserve raw HTML");
+
+            // Edited Title with Origin escapes must normalize and commit
+            if (adlg.titleEdit()) {
+                adlg.titleEdit()->setPlainText(QStringLiteral("H\\-(2)O + \\g(a)"));
+                pump156(15);
+                adlg.applyButton()->click();
+                pump156(20);
+                const QString updated = ag->axisTitle(QwtPlot::xBottom);
+                CHECK156(updated.contains(QStringLiteral("<sub>2</sub>"))
+                                 && updated.contains(QStringLiteral("\u03B1")),
+                         "d: edited AxesDialog Title should normalize Origin escapes");
+            }
+        }
+        adlg.close();
+        aml->askOnCloseEvent(false);
+        at->askOnCloseEvent(false);
+        aml->close();
+        at->close();
+        pump156(20);
     }
 
     // -------------------------------------------------------------------------
@@ -669,6 +722,69 @@ int runSuite156Wave4GraphDialogs(ApplicationWindow *mw)
                     auto *dc0 = dynamic_cast<DataCurve *>(g->curve(0));
                     CHECK156(dc0 != nullptr && dc0->hasPointColorMap(),
                              "g: A-29 By Points (Colormap) did not activate PointColorMap");
+
+                    // Test Drop Line tab -> Vertical Drop Lines
+                    QWidget *dropW = pd.findChild<QWidget *>(QStringLiteral("PlotDialogDropLinePage"));
+                    auto *dropVert =
+                            pd.findChild<QCheckBox *>(QStringLiteral("PlotDialogDropLineVertical"));
+                    CHECK156(dropW != nullptr && dropVert != nullptr,
+                             "g: PlotDialog Drop Line tab/controls missing");
+                    if (dropW && dropVert) {
+                        tw->setCurrentWidget(dropW);
+                        pump156(15);
+                        dropVert->setChecked(true);
+                        if (applyBtn)
+                            applyBtn->click();
+                        pump156(20);
+                        CHECK156(g->curve(0)->style() == QwtPlotCurve::Sticks,
+                                 "g: Drop Line Vertical Drop Lines did not set Sticks style");
+                        dropVert->setChecked(false);
+                        if (applyBtn)
+                            applyBtn->click();
+                        pump156(20);
+                    }
+
+                    // Test Label tab -> curveLabelSpec + canvas rendering + snapshot serialization
+                    QWidget *labelW = pd.findChild<QWidget *>(QStringLiteral("PlotDialogLabelPage"));
+                    auto *lblEnable =
+                            pd.findChild<QCheckBox *>(QStringLiteral("PlotDialogDataLabelsEnable"));
+                    auto *lblFmt =
+                            pd.findChild<QComboBox *>(QStringLiteral("PlotDialogDataLabelFormat"));
+                    auto *lblSize =
+                            pd.findChild<QSpinBox *>(QStringLiteral("PlotDialogDataLabelSize"));
+                    CHECK156(labelW && lblEnable && lblFmt && lblSize,
+                             "g: PlotDialog Label tab/controls missing");
+                    if (labelW && lblEnable && lblFmt && lblSize) {
+                        const QImage beforeLblImg = g->plotWidget()->grab().toImage();
+                        tw->setCurrentWidget(labelW);
+                        pump156(15);
+                        lblEnable->setChecked(true);
+                        lblFmt->setCurrentIndex(1); // (X, Y)
+                        lblSize->setValue(12);
+                        if (applyBtn)
+                            applyBtn->click();
+                        pump156(25);
+
+                        const Graph::CurveLabelSpec spec = g->curveLabelSpec(0);
+                        CHECK156(spec.enabled && spec.format == 1 && spec.fontSize == 12,
+                                 "g: Label tab did not commit CurveLabelSpec to Graph");
+                        const QImage afterLblImg = g->plotWidget()->grab().toImage();
+                        CHECK156(beforeLblImg != afterLblImg,
+                                 "g: CurveLabelSpec enabled did not render visible pixels on canvas");
+
+                        const QString snap = ml->captureUndoSnapshot();
+                        CHECK156(snap.contains(QStringLiteral("<ToriCurveLabels")),
+                                 "g: CurveLabelSpec missing from Graph serialization snapshot");
+                        Graph::CurveLabelSpec disabled;
+                        g->setCurveLabelSpec(0, disabled);
+                        ml->restoreSnapshotInPlace(w, snap);
+                        pump156(20);
+                        if (Graph *gRestored = ml->activeGraph()) {
+                            const Graph::CurveLabelSpec rSpec = gRestored->curveLabelSpec(0);
+                            CHECK156(rSpec.enabled && rSpec.format == 1 && rSpec.fontSize == 12,
+                                     "g: CurveLabelSpec did not round-trip across snapshot restore");
+                        }
+                    }
                 }
             }
         }
