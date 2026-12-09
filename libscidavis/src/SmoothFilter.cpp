@@ -32,6 +32,7 @@
 
 #include "ApplicationWindow.h"
 #include "I18nJapanese.h"
+#include "RecalcEngine.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -60,6 +61,42 @@ SmoothFilter::SmoothFilter(ApplicationWindow *parent, Graph *g, const QString &c
 {
     setDataFromCurve(curveTitle, start, end);
     init(m);
+}
+
+SmoothFilter::SmoothFilter(ApplicationWindow *parent, int m)
+    : Filter(parent, static_cast<Table *>(nullptr))
+{
+    init(m);
+}
+
+bool SmoothFilter::setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                                    int startRow, int endRow, double xFrom, double xTo)
+{
+    d_init_err = false;
+    d_table = t;
+    d_curve = nullptr;
+    if (!RecalcManager::readTableXYData(t, xColName, yColName, startRow, endRow, xFrom, xTo,
+                                        d_sort_data, d_x, d_y, d_indices)
+        || !isDataAcceptable()) {
+        d_init_err = true;
+        return false;
+    }
+    d_points = static_cast<int>(d_x.size());
+    auto mm = std::minmax_element(d_x.cbegin(), d_x.cend());
+    d_from = *mm.first;
+    d_to = *mm.second;
+    return true;
+}
+
+void SmoothFilter::output()
+{
+    std::vector<double> X(d_points);
+    std::vector<double> Y(d_points);
+    calculateOutputData(X, Y);
+    d_last_out_x = X;
+    d_last_out_y = Y;
+    if (d_plot_result && d_graph)
+        addResultCurve(X, Y);
 }
 
 namespace {

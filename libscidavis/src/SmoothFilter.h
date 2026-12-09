@@ -32,7 +32,10 @@
 #include "Filter.h"
 #include <gsl/gsl_matrix_double.h>
 
+#include <limits>
 #include <vector>
+
+class Table;
 
 class SmoothFilter : public Filter
 {
@@ -42,6 +45,7 @@ public:
     SmoothFilter(ApplicationWindow *parent, Graph *g, const QString &curveTitle, int m = 3);
     SmoothFilter(ApplicationWindow *parent, Graph *g, const QString &curveTitle, double start,
                  double end, int m = 3);
+    explicit SmoothFilter(ApplicationWindow *parent, int m = 3);
 
     enum SmoothMethod {
         SavitzkyGolay = 1,
@@ -75,8 +79,17 @@ public:
     //! signal.smooth): non-monotonic or unequally spaced X; empty if X is equally spaced.
     static QString indexSmoothingXNotice(const std::vector<double> &x, const QString &methodName);
 
+    void setPlotResult(bool on) { d_plot_result = on; }
+    bool setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                          int startRow = 0, int endRow = -1,
+                          double xFrom = -std::numeric_limits<double>::infinity(),
+                          double xTo = std::numeric_limits<double>::infinity());
+    const std::vector<double> &lastOutputX() const { return d_last_out_x; }
+    const std::vector<double> &lastOutputY() const { return d_last_out_y; }
+
 protected:
     QString logInfo() override;
+    void output() override;
 
 private:
     void init(int m);
@@ -110,6 +123,9 @@ private:
 
     //! Notice written to the results log after smoothing (X spacing handling).
     QString d_notice;
+    bool d_plot_result = true;
+    std::vector<double> d_last_out_x;
+    std::vector<double> d_last_out_y;
 };
 
 #endif

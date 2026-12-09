@@ -37,7 +37,9 @@ class QPushButton;
 class QLineEdit;
 class QComboBox;
 class Graph;
+class Table;
 class ColorButton;
+class XFunctionDialogFrame;
 
 //! Fit polynomial dialog
 class PolynomFitDialog : public QDialog
@@ -47,23 +49,30 @@ class PolynomFitDialog : public QDialog
 public:
     PolynomFitDialog(QWidget *parent = 0, Qt::WindowFlags fl = Qt::Widget);
 
+    void applySettings(const QVariantMap &s);
+    QVariantMap currentSettings() const;
+
 public slots:
     void fit();
+    void accept() override;
     void setGraph(Graph *g);
+    void setSourceTable(Table *t);
     void activateCurve(const QString &curveName);
     void changeDataRange();
 
 private:
-    Graph *graph;
+    Graph *graph = nullptr;
+    Table *d_src_table = nullptr;
+    XFunctionDialogFrame *d_frame = nullptr;
 
-    QPushButton *buttonFit;
-    QPushButton *buttonCancel;
-    QCheckBox *boxShowFormula;
-    QComboBox *boxName;
-    QSpinBox *boxOrder;
-    QLineEdit *boxStart;
-    QLineEdit *boxEnd;
-    ColorButton *btnColor;
+    QPushButton *buttonFit = nullptr;
+    QPushButton *buttonCancel = nullptr;
+    QCheckBox *boxShowFormula = nullptr;
+    QComboBox *boxName = nullptr;
+    QSpinBox *boxOrder = nullptr;
+    QLineEdit *boxStart = nullptr;
+    QLineEdit *boxEnd = nullptr;
+    ColorButton *btnColor = nullptr;
 };
 
 #endif

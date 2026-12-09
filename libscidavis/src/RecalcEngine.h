@@ -7,6 +7,7 @@
 #ifndef RECALC_ENGINE_H
 #define RECALC_ENGINE_H
 
+#include <QDialog>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -15,6 +16,7 @@
 #include <QVector>
 
 class ApplicationWindow;
+class Column;
 class Graph;
 class Table;
 class QWidget;
@@ -36,7 +38,9 @@ public:
         OpPiecewiseFit = 8,
         OpIIRFilter = 9,
         OpSavGolDeriv = 10,
-        OpWaveletDenoise = 11
+        OpWaveletDenoise = 11,
+        OpInterpolate = 12,
+        OpIntegrate = 13
     };
 
     //! Per-window manager. app == nullptr (or no argument) returns the legacy default instance.
@@ -115,6 +119,48 @@ public:
     static void repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType op,
                                    const QVariantMap &params = QVariantMap());
 
+    //! Mark an analysis output table produced by a non-recalculable operation as stale whenever
+    //! its source table is modified (A-39).
+    void markStaticResultTable(Table *srcTable, Table *outTable, const QString &opLabel);
+
+    //! Format a numeric range bound cleanly (e.g. 14.8059273422562 -> 14.8059, tiny noise -> 0).
+    static QString formatNaturalRangeBound(double value, double spanHint = 0.0, int sigDigits = 6);
+    //! Parse a scalar expression or locale number cleanly.
+    static bool parseRangeScalar(const QString &text, double *outVal);
+    //! Create or append a named sheet inside srcTable's workbook with A/B/... short names (A-11, B-103).
+    static Table *createWorkbookResultSheet(ApplicationWindow *app, Table *srcTable,
+                                            const QString &sheetPrefix, int rows, int cols,
+                                            const QString &windowLabel = QString(),
+                                            bool activateSheet = false);
+    //! Copy X values from srcX to dstX preserving DateTime column mode & format if applicable (B-103).
+    static void copySourceXColumn(const Column *srcX, Column *dstX, const std::vector<double> &xVals);
+    //! Resolve the backing source Table of a curve on Graph g (nullptr if none).
+    static Table *sourceTableForCurve(Graph *g, const QString &curveTitle);
+    //! Shared helper to read numeric/DateTime X,Y pairs from a Table without creating a Graph.
+    static bool readTableXYData(Table *t, const QString &xColName, const QString &yColName,
+                                int startRow, int endRow, double xFrom, double xTo, bool sortByX,
+                                std::vector<double> &outX, std::vector<double> &outY,
+                                std::vector<size_t> &outIndices, Column **outXCol = nullptr,
+                                Column **outYCol = nullptr);
+    //! Populate a newly created workbook result sheet for a Fit object (A-11, B-103).
+    static Table *writeFitResultSheet(ApplicationWindow *app, Table *srcTable,
+                                      const QString &sheetPrefix, const QString &title,
+                                      const QStringList &paramNames,
+                                      const std::vector<double> &values,
+                                      const std::vector<double> &errors, double r2, double chi2dof,
+                                      int dof, double rss, bool activateSheet = false);
+    //! Populate a newly created workbook result sheet for a 2-column (X, Y) curve analysis (A-11, B-103).
+    static Table *writeCurveResultSheet(ApplicationWindow *app, Table *srcTable,
+                                        const QString &sheetPrefix, const QString &title,
+                                        const Column *srcXCol, const QString &yLongName,
+                                        const QString &yUnits, const std::vector<double> &xVals,
+                                        const std::vector<double> &yVals,
+                                        bool activateSheet = false);
+    //! Record & retrieve the last executed X-Function tool id / settings (A-10).
+    static void recordLastAnalysisTool(const QString &toolId, const QVariantMap &settings);
+    static QString lastAnalysisToolId();
+    static QVariantMap lastAnalysisSettings(const QString &toolId);
+
 signals:
     //! Emitted when a link could not be recalculated. The previous output is left untouched.
     void linkFailed(Graph *g, const QString &message);
@@ -169,6 +215,176 @@ public:
     static QStringList themeNames(const QString &toolId = QString());
     static void deleteTheme(const QString &toolId, const QString &themeName);
     static void showManageThemesDialog(QWidget *parent, const QString &toolId = QString());
+};
+
+class QComboBox;
+class QCheckBox;
+class QLineEdit;
+class QSpinBox;
+class QToolButton;
+class QDoubleSpinBox;
+class QGroupBox;
+class QVBoxLayout;
+
+//! Reusable Origin-style X-Function dialog frame (A-10, C-59, A-11, A-39).
+class XFunctionDialogFrame : public QObject
+{
+    Q_OBJECT
+public:
+    enum OutputDestination { OutputSourceWorkbookSheet = 0, OutputNewWorkbook = 1, OutputNone = 2 };
+
+    XFunctionDialogFrame(const QString &toolId, ApplicationWindow *app, QWidget *dialogParent,
+                         bool showRangeBounds = true, bool showPlotResultCheck = true,
+                         bool defaultPlotResult = true);
+
+    void addToLayout(QVBoxLayout *parentLayout, QWidget *settingsGroup);
+
+    //! Initialize input sources from Graph and/or active Table without plotting a temp graph.
+    void initializeInput(Graph *g, Table *activeTbl = nullptr);
+    void setActiveCurveName(const QString &curveName);
+
+    Graph *graph() const { return d_graph; }
+    Table *selectedTable() const;
+    QString selectedCurveName() const;
+    QString selectedXColumnName() const;
+    QString selectedYColumnName() const;
+    int selectedStartRow() const;
+    int selectedEndRow() const;
+    double effectiveFrom(bool *ok = nullptr) const;
+    double effectiveTo(bool *ok = nullptr) const;
+    void setRangeFromExact(double lo, double hi);
+
+    RecalcManager::RecalcMode selectedRecalcMode() const;
+    void setSelectedRecalcMode(RecalcManager::RecalcMode mode);
+
+    OutputDestination outputDestination() const;
+    void setOutputDestination(OutputDestination dest);
+    bool plotResultToGraph() const;
+    void setPlotResultToGraph(bool on);
+    bool writeToLog() const;
+    void setWriteToLog(bool on);
+
+    //! Snapshot / restore common frame fields into a theme QVariantMap.
+    void writeCommonTheme(QVariantMap &map) const;
+    void applyCommonTheme(const QVariantMap &map);
+
+    QComboBox *curveCombo() const { return d_curve_combo; }
+    QComboBox *recalcCombo() const { return d_recalc_combo; }
+    QComboBox *outputDestCombo() const { return d_output_combo; }
+    QCheckBox *plotResultCheckBox() const { return d_plot_result_check; }
+    QLineEdit *fromEdit() const { return d_from_edit; }
+    QLineEdit *toEdit() const { return d_to_edit; }
+    QToolButton *rangeMenuButton() const { return d_range_menu_btn; }
+    QComboBox *themeCombo() const { return d_theme_combo; }
+
+signals:
+    void inputSelectionChanged();
+    void themeLoaded(const QVariantMap &settings);
+    void themeRequestedForSave(QVariantMap &outSettings);
+
+private slots:
+    void onCurveChanged(int);
+    void onTableChanged(int);
+    void onGraphDataRangeChanged();
+    void onThemeActivated(int idx);
+    void onSaveThemeClicked();
+    void onManageThemesClicked();
+    void updateRangeFromCurrentSelection();
+
+private:
+    void refreshThemeCombo();
+    void populateTablesAndCols(Table *preferredTbl);
+    void applyRangeDisplay(double lo, double hi);
+
+    QString d_tool_id;
+    QPointer<ApplicationWindow> d_app;
+    QWidget *d_dlg = nullptr;
+    QPointer<Graph> d_graph;
+    bool d_show_range = true;
+    bool d_show_plot_check = true;
+    bool d_default_plot_result = true;
+
+    QComboBox *d_theme_combo = nullptr;
+    QComboBox *d_recalc_combo = nullptr;
+    QComboBox *d_curve_combo = nullptr;
+    QComboBox *d_table_combo = nullptr;
+    QComboBox *d_xcol_combo = nullptr;
+    QComboBox *d_ycol_combo = nullptr;
+    QSpinBox *d_row_from = nullptr;
+    QSpinBox *d_row_to = nullptr;
+    QWidget *d_curve_row_widget = nullptr;
+    QWidget *d_table_rows_widget = nullptr;
+
+    QLineEdit *d_from_edit = nullptr;
+    QLineEdit *d_to_edit = nullptr;
+    QToolButton *d_range_menu_btn = nullptr;
+    double d_exact_from = 0.0;
+    double d_exact_to = 0.0;
+    QString d_default_from_text;
+    QString d_default_to_text;
+
+    QComboBox *d_output_combo = nullptr;
+    QCheckBox *d_plot_result_check = nullptr;
+    QCheckBox *d_write_log_check = nullptr;
+};
+
+//! Unified X-Function Linear Fit dialog (A-10, A-11, A-39).
+class LinearFitXDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    LinearFitXDialog(ApplicationWindow *app, Graph *g = nullptr, Table *t = nullptr,
+                     QWidget *parent = nullptr);
+    void applySettings(const QVariantMap &s);
+    QVariantMap currentSettings() const;
+
+public slots:
+    void accept() override;
+
+private:
+    QPointer<ApplicationWindow> d_app;
+    XFunctionDialogFrame *d_frame = nullptr;
+    QCheckBox *d_apparent_check = nullptr;
+    QCheckBox *d_summary_box_check = nullptr;
+    QCheckBox *d_two_points_check = nullptr;
+};
+
+//! Unified X-Function Integration dialog (A-10, A-11, A-39).
+class IntegrationXDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    IntegrationXDialog(ApplicationWindow *app, Graph *g = nullptr, Table *t = nullptr,
+                       QWidget *parent = nullptr);
+    void applySettings(const QVariantMap &s);
+    QVariantMap currentSettings() const;
+
+public slots:
+    void accept() override;
+
+private:
+    QPointer<ApplicationWindow> d_app;
+    XFunctionDialogFrame *d_frame = nullptr;
+    QComboBox *d_method_combo = nullptr;
+    QCheckBox *d_show_formula_check = nullptr;
+};
+
+//! Unified X-Function Differentiation dialog (A-10, A-11, A-39).
+class DifferentiationXDialog : public QDialog
+{
+    Q_OBJECT
+public:
+    DifferentiationXDialog(ApplicationWindow *app, Graph *g = nullptr, Table *t = nullptr,
+                           QWidget *parent = nullptr);
+    void applySettings(const QVariantMap &s);
+    QVariantMap currentSettings() const;
+
+public slots:
+    void accept() override;
+
+private:
+    QPointer<ApplicationWindow> d_app;
+    XFunctionDialogFrame *d_frame = nullptr;
 };
 
 #endif // RECALC_ENGINE_H

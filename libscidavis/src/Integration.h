@@ -58,6 +58,12 @@ public:
     //! false: compute the area only, without adding the integral curve (and its hidden table)
     //! to the graph, so the graph (curves, legend, axis ranges) stays as it was.
     void setPlotResult(bool on) { d_plot_result = on; }
+    bool setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                          int startRow = 0, int endRow = -1,
+                          double xFrom = -std::numeric_limits<double>::infinity(),
+                          double xTo = std::numeric_limits<double>::infinity());
+    const std::vector<double> &lastOutputX() const { return d_last_out_x; }
+    const std::vector<double> &lastOutputY() const { return d_last_out_y; }
 
 protected:
     bool isDataAcceptable() const override;
@@ -73,6 +79,8 @@ private:
 
     double d_result;
     bool d_plot_result = true;
+    std::vector<double> d_last_out_x;
+    std::vector<double> d_last_out_y;
 };
 
 #endif

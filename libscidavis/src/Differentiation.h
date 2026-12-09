@@ -47,6 +47,14 @@ public:
     //! Why the last run() refused to differentiate; empty if it did not.
     QString errorMessage() const { return d_error_message; }
 
+    bool setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                          int startRow = 0, int endRow = -1,
+                          double xFrom = -std::numeric_limits<double>::infinity(),
+                          double xTo = std::numeric_limits<double>::infinity());
+    void setPlotResult(bool on) { d_plot_result = on; }
+    const std::vector<double> &lastOutputX() const { return d_last_out_x; }
+    const std::vector<double> &lastOutputY() const { return d_last_out_y; }
+
 protected:
     QString logInfo() override;
 
@@ -56,5 +64,8 @@ private:
 
     QString d_notice;
     QString d_error_message;
+    bool d_plot_result = true;
+    std::vector<double> d_last_out_x;
+    std::vector<double> d_last_out_y;
 };
 #endif

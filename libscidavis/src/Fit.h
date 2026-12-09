@@ -103,6 +103,15 @@ public:
     bool evaluatePreviewCurve(std::vector<double> &X, std::vector<double> &Y, int nPoints = 200);
 
     void setDataCurve(int curve, double start, double end) override;
+    //! Populate fit data directly from a worksheet without creating a temporary graph (A-05).
+    bool setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                          int startRow = 0, int endRow = -1,
+                          double xFrom = -std::numeric_limits<double>::infinity(),
+                          double xTo = std::numeric_limits<double>::infinity());
+    QString sourceDatasetLabel() const;
+    const QStringList &parameterNames() const { return d_param_names; }
+    int maxIterations() const { return d_max_iterations; }
+    void suppressCurveOutput(bool on) { d_suppress_curve_output = on; }
 
     QString formula() { return d_formula; };
     int numParameters() const { return d_p; }
@@ -466,6 +475,10 @@ protected:
 
     //! Exponential tail parameter tau for EMG profile (default 1.2)
     double d_tail_tau = 1.2;
+
+    //! Optional worksheet source column names when fitting without a Graph (A-05)
+    QString d_source_x_col;
+    QString d_source_y_col;
 
     //! Script used to evaluate user-defined functions.
     std::unique_ptr<Script> d_script;

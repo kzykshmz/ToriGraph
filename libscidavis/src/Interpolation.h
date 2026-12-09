@@ -30,8 +30,10 @@
 #define INTERPOLATION_H
 
 #include "Filter.h"
+#include <limits>
 
 class QwtPlotCurve;
+class Table;
 class Interpolation : public Filter
 {
     Q_OBJECT
@@ -42,6 +44,7 @@ public:
     Interpolation(ApplicationWindow *parent, Graph *g, const QString &curveTitle, int m = 0);
     Interpolation(ApplicationWindow *parent, Graph *g, const QString &curveTitle, double start,
                   double end, int m = 0);
+    explicit Interpolation(ApplicationWindow *parent, int m = 0);
 
     int method() { return d_method; };
     void setMethod(int m);
@@ -60,11 +63,21 @@ public:
     double dataXMin() const { return d_data_x_min; }
     double dataXMax() const { return d_data_x_max; }
 
+    void setPlotResult(bool on) { d_plot_result = on; }
+    bool setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                          int startRow = 0, int endRow = -1,
+                          double xFrom = -std::numeric_limits<double>::infinity(),
+                          double xTo = std::numeric_limits<double>::infinity());
+    const std::vector<double> &lastOutputX() const { return d_last_out_x; }
+    const std::vector<double> &lastOutputY() const { return d_last_out_y; }
+
 protected:
     bool isDataAcceptable() const override;
+    void output() override;
 
 private:
     void init(int m);
+    void finalizeInterpolantWindow(double start, double end);
     void calculateOutputData(std::vector<double>&  x, std::vector<double>& y) override;
 
     //! the interpolation method
@@ -74,6 +87,9 @@ private:
     double d_data_x_max = 0.0;
     //! set while setDataCurve() reads the whole curve: repeated X are checked afterwards
     bool d_defer_duplicate_check = false;
+    bool d_plot_result = true;
+    std::vector<double> d_last_out_x;
+    std::vector<double> d_last_out_y;
 };
 
 #endif

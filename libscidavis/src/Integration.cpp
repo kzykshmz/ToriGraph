@@ -29,6 +29,7 @@
 #include "Integration.h"
 #include "MultiLayer.h"
 #include "Legend.h"
+#include "RecalcEngine.h"
 
 #include <QMessageBox>
 #include <QDateTime>
@@ -69,6 +70,23 @@ void Integration::init()
     d_result = NAN;
 }
 
+bool Integration::setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                                   int startRow, int endRow, double xFrom, double xTo)
+{
+    d_init_err = false;
+    d_table = t;
+    d_curve = nullptr;
+    if (!RecalcManager::readTableXYData(t, xColName, yColName, startRow, endRow, xFrom, xTo,
+                                        d_sort_data, d_x, d_y, d_indices)
+        || !isDataAcceptable()) {
+        d_init_err = true;
+        return false;
+    }
+    d_from = d_x.front();
+    d_to = d_x.back();
+    return true;
+}
+
 double Integration::trapezoid()
 {
     if (d_x.empty() || d_y.size() != d_x.size())
@@ -86,7 +104,9 @@ double Integration::trapezoid()
 
     result.push_back(sum);
     d_points = int(d_x.size());
-    if (d_plot_result)
+    d_last_out_x = d_x;
+    d_last_out_y = result;
+    if (d_plot_result && d_graph)
         addResultCurve(d_x, result);
     return sum;
 }
@@ -123,7 +143,7 @@ bool Integration::isDataAcceptable() const
 
 void Integration::output()
 {
-    if (!d_graph) {
+    if ((!d_graph && !d_table) || d_x.size() < 2) {
         d_init_err = true;
         return;
     }
@@ -175,7 +195,10 @@ void Integration::output()
                                                 d_x[i], acc);
             }
             d_points = int(d_x.size());
-            addResultCurve(d_x, cum);
+            d_last_out_x = d_x;
+            d_last_out_y = cum;
+            if (d_graph)
+                addResultCurve(d_x, cum);
         }
     }
 
@@ -185,7 +208,7 @@ void Integration::output()
 
 QString Integration::logInfo()
 {
-    if (!d_graph || d_init_err || d_x.empty() || d_y.size() != d_x.size())
+    if ((!d_graph && !d_table) || d_init_err || d_x.empty() || d_y.size() != d_x.size())
         return QString();
 
     QString method_name;
@@ -204,9 +227,10 @@ QString Integration::logInfo()
     }
 
     const QString srcTitle =
-            (d_curve && d_graph->curveIndex(d_curve) >= 0) ? d_curve->title().text() : objectName();
+            (d_curve && d_graph && d_graph->curveIndex(d_curve) >= 0) ? d_curve->title().text() : objectName();
+    const QString targetName = d_graph ? d_graph->parentPlotName() : (d_table ? d_table->name() : objectName());
     QString logInfo = "[" + QLocale().toString(QDateTime::currentDateTime()) + "\t" + tr("Plot")
-            + ": ''" + d_graph->parentPlotName() + "'']\n";
+            + ": \"" + targetName + "\"]\n";
     logInfo += "\n" + tr("Numerical integration of") + ": " + srcTitle
             + tr(" using ") + method_name + tr("Interpolation") + "\n";
 

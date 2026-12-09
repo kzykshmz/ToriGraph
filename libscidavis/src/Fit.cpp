@@ -45,6 +45,7 @@
 #include "SigmoidalFit.h"
 #include "CurveMathTools.h"
 #include "future/core/column/Column.h"
+#include "core/datatypes/DateTime2StringFilter.h"
 #include "I18nJapanese.h"
 
 #include <gsl/gsl_statistics.h>
@@ -2346,6 +2347,8 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
 void Fit::setDataCurve(int curve, double start, double end)
 {
     Filter::setDataCurve(curve, start, end);
+    d_source_x_col.clear();
+    d_source_y_col.clear();
 
     if (d_explicit_weighting) {
         if (!setWeightingMethod(d_weighting_method, d_weighting_col)) {
@@ -2357,6 +2360,143 @@ void Fit::setDataCurve(int curve, double start, double end)
         if (!setYErrorSource(AssociatedErrors, QString(), true))
             setYErrorSource(UnknownErrors);
     }
+}
+
+bool Fit::setDataFromTable(Table *t, const QString &xColName, const QString &yColName, int startRow,
+                           int endRow, double xFrom, double xTo)
+{
+    d_init_err = false;
+    d_x.clear();
+    d_y.clear();
+    d_indices.clear();
+    d_table = t;
+    d_curve = nullptr;
+    d_source_x_col = xColName;
+    d_source_y_col = yColName;
+
+    if (!t || t->numRows() <= 0) {
+        d_init_err = true;
+        return false;
+    }
+
+    const int yi = t->colIndex(yColName);
+    Column *yCol = (yi >= 0) ? t->column(yi) : t->column(yColName);
+    if (!yCol) {
+        d_init_err = true;
+        return false;
+    }
+
+    Column *xCol = nullptr;
+    if (!xColName.isEmpty()) {
+        const int xi = t->colIndex(xColName);
+        xCol = (xi >= 0) ? t->column(xi) : t->column(xColName);
+        if (!xCol) {
+            const int autoXi = t->colX(yi >= 0 ? yi : t->colIndex(yCol->name()));
+            if (autoXi >= 0)
+                xCol = t->column(autoXi);
+        }
+    } else {
+        const int autoXi = t->colX(yi >= 0 ? yi : t->colIndex(yCol->name()));
+        if (autoXi >= 0)
+            xCol = t->column(autoXi);
+    }
+    if (xCol)
+        d_source_x_col = xCol->name();
+
+    const int r0 = qBound(0, startRow, t->numRows() - 1);
+    const int r1 = (endRow < 0) ? (t->numRows() - 1) : qBound(r0, endRow, t->numRows() - 1);
+    if (xFrom > xTo)
+        std::swap(xFrom, xTo);
+
+    auto readColScalar = [](Column *col, int row, double &out) -> bool {
+        if (!col || row < 0 || row >= col->rowCount() || col->isInvalid(row) || col->isMasked(row))
+            return false;
+        switch (col->columnMode()) {
+        case SciDAVis::ColumnMode::Numeric:
+            out = col->valueAt(row);
+            return std::isfinite(out);
+        case SciDAVis::ColumnMode::DateTime: {
+            const QDateTime dt = col->dateTimeAt(row);
+            if (!dt.isValid())
+                return false;
+            out = dt.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+            return std::isfinite(out);
+        }
+        case SciDAVis::ColumnMode::Month:
+            out = double(col->dateAt(row).month());
+            return std::isfinite(out);
+        case SciDAVis::ColumnMode::Day:
+            out = double(col->dateAt(row).dayOfWeek());
+            return std::isfinite(out);
+        default: {
+            bool ok = false;
+            const double v = QLocale::c().toDouble(col->textAt(row).trimmed(), &ok);
+            if (ok && std::isfinite(v)) {
+                out = v;
+                return true;
+            }
+            return false;
+        }
+        }
+    };
+
+    std::vector<std::tuple<double, double, size_t>> pts;
+    pts.reserve(size_t(r1 - r0 + 1));
+    for (int r = r0; r <= r1; ++r) {
+        double yv = 0.0;
+        if (!readColScalar(yCol, r, yv))
+            continue;
+        double xv = double(r + 1);
+        if (xCol && !readColScalar(xCol, r, xv))
+            continue;
+        if (xv < xFrom || xv > xTo)
+            continue;
+        pts.emplace_back(xv, yv, size_t(r));
+    }
+
+    if (d_sort_data) {
+        std::stable_sort(pts.begin(), pts.end(),
+                         [](const auto &a, const auto &b) { return std::get<0>(a) < std::get<0>(b); });
+    }
+
+    d_x.reserve(pts.size());
+    d_y.reserve(pts.size());
+    d_indices.reserve(pts.size());
+    for (const auto &pt : pts) {
+        d_x.push_back(std::get<0>(pt));
+        d_y.push_back(std::get<1>(pt));
+        d_indices.push_back(std::get<2>(pt));
+    }
+
+    if (!isDataAcceptable()) {
+        d_init_err = true;
+        return false;
+    }
+
+    auto minMax = std::minmax_element(d_x.cbegin(), d_x.cend());
+    d_from = *minMax.first;
+    d_to = *minMax.second;
+
+    if (d_explicit_weighting) {
+        if (!setWeightingMethod(d_weighting_method, d_weighting_col)) {
+            d_explicit_weighting = false;
+            setYErrorSource(UnknownErrors);
+        }
+    } else {
+        setYErrorSource(UnknownErrors);
+    }
+    return !d_init_err;
+}
+
+QString Fit::sourceDatasetLabel() const
+{
+    if (d_curve && d_graph && d_graph->curveIndex(d_curve) >= 0)
+        return d_curve->title().text();
+    if (d_table && !d_source_y_col.isEmpty())
+        return d_table->name() + QLatin1Char('_') + d_source_y_col;
+    if (d_table)
+        return d_table->name();
+    return objectName();
 }
 
 void Fit::setInitialGuesses(double *x_init)
@@ -2433,10 +2573,9 @@ QString Fit::logFitInfo(const vector<double> &par, int iterations, int status,
                         const QString &plotName)
 {
     QDateTime dt = QDateTime::currentDateTime();
-    const QString curveTitle =
-            (d_curve && d_graph && d_graph->curveIndex(d_curve) >= 0) ? d_curve->title().text()
-                                                                      : objectName();
-    QString info = "[" + QLocale().toString(dt) + "\t" + tr("Plot") + ": ''" + plotName + "'']\n";
+    const QString curveTitle = sourceDatasetLabel();
+    QString info = QStringLiteral("[%1\t%2: \"%3\"]\n")
+                           .arg(QLocale().toString(dt), tr("Plot"), plotName);
     info += d_explanation + " " + tr("fit of dataset") + ": " + curveTitle;
     if (!d_formula.isEmpty())
         info += ", " + tr("using function") + ": " + d_formula + "\n";
@@ -2472,8 +2611,9 @@ QString Fit::logFitInfo(const vector<double> &par, int iterations, int status,
     }
 
     if (!d_x.empty()) {
-        info += tr("From x") + " = " + QLocale().toString(d_x[0], 'g', 15) + " " + tr("to x")
-                + " = " + QLocale().toString(d_x.back(), 'g', 15) + "\n";
+        const int rangePrec = qBound(4, d_prec, 7);
+        info += tr("From x") + " = " + QLocale().toString(d_x[0], 'g', rangePrec) + " "
+                + tr("to x") + " = " + QLocale().toString(d_x.back(), 'g', rangePrec) + "\n";
     }
     if (!converged() && status == GSL_SUCCESS) {
         info += "*** " + convergenceMessage() + " ***\n";
@@ -3588,8 +3728,11 @@ void Fit::fit()
     }
 
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
-    if (app && app->writeFitResultsToLog && !d_silent && d_graph)
-        app->updateLog(logFitInfo(d_results, iterations, status, d_graph->parentPlotName()));
+    if (app && app->writeFitResultsToLog && !d_silent) {
+        const QString targetName =
+                d_graph ? d_graph->parentPlotName() : (d_table ? d_table->name() : objectName());
+        app->updateLog(logFitInfo(d_results, iterations, status, targetName));
+    }
     disconnect(d_script.get(), SIGNAL(error(const QString &, const QString &, int)), this,
                SLOT(scriptError(const QString &, const QString &, int)));
     QApplication::restoreOverrideCursor();

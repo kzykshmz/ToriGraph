@@ -30,6 +30,7 @@
 #include "MultiLayer.h"
 #include "Legend.h"
 #include "PlotCurve.h"
+#include "RecalcEngine.h"
 #include "core/column/Column.h"
 #include "core/datatypes/Double2StringFilter.h"
 
@@ -99,6 +100,24 @@ void Differentiation::init()
     // Take the points in row order; output() decides how to treat X (see there). Sorting by X
     // up front broke scans that go out and back (loading/unloading, CV, hysteresis).
     d_sort_data = false;
+}
+
+bool Differentiation::setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                                       int startRow, int endRow, double xFrom, double xTo)
+{
+    d_init_err = false;
+    d_table = t;
+    d_curve = nullptr;
+    if (!RecalcManager::readTableXYData(t, xColName, yColName, startRow, endRow, xFrom, xTo,
+                                        d_sort_data, d_x, d_y, d_indices)
+        || !isDataAcceptable()) {
+        d_init_err = true;
+        return false;
+    }
+    auto mm = std::minmax_element(d_x.cbegin(), d_x.cend());
+    d_from = *mm.first;
+    d_to = *mm.second;
+    return true;
 }
 
 QString Differentiation::logInfo()
@@ -248,6 +267,10 @@ void Differentiation::output()
     // one-sided (forward / backward) difference, so the output keeps all n points. A turning
     // point of an out-and-back scan ends one branch and starts the next: the mean would mix
     // the slopes of two different branches, so it takes the incoming branch's slope.
+    d_last_out_x.clear();
+    d_last_out_y.clear();
+    d_last_out_x.reserve(nPts);
+    d_last_out_y.reserve(nPts);
     int nTurnPts = 0;
     double firstTurnX = 0.0;
     for (size_t i = 0; i < nPts; i++) {
@@ -264,6 +287,8 @@ void Differentiation::output()
             dydx = 0.5
                     * ((d_y[i + 1] - d_y[i]) / (d_x[i + 1] - d_x[i])
                        + (d_y[i] - d_y[i - 1]) / (d_x[i] - d_x[i - 1]));
+        d_last_out_x.push_back(d_x[i]);
+        d_last_out_y.push_back(dydx);
         xCol->setValueAt(int(i), d_x[i]);
         yCol->setValueAt(int(i), dydx);
     }
@@ -273,6 +298,12 @@ void Differentiation::output()
                       "incoming branch.")
                            .arg(nTurnPts)
                            .arg(firstTurnX, 0, 'g', 8);
+
+    if (!d_plot_result) {
+        delete xCol;
+        delete yCol;
+        return;
+    }
 
     if (!xLongName.isEmpty())
         xCol->setLongName(xLongName);

@@ -27,170 +27,252 @@
  *                                                                         *
  ***************************************************************************/
 #include "InterpolationDialog.h"
-#include "Graph.h"
-#include "MyParser.h"
+#include "ApplicationWindow.h"
 #include "ColorButton.h"
+#include "Graph.h"
 #include "Interpolation.h"
+#include "RecalcEngine.h"
 
+#include <QComboBox>
+#include <QGridLayout>
 #include <QGroupBox>
-#include <QSpinBox>
-#include <QMessageBox>
-#include <QPushButton>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QComboBox>
-#include <QLayout>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScopedValueRollback>
+#include <QSpinBox>
+#include <QVBoxLayout>
+#include <memory>
 
 InterpolationDialog::InterpolationDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
     setWindowTitle(tr("Interpolation Options"));
+    setObjectName(QStringLiteral("InterpolationDialog"));
+    setAccessibleName(tr("Interpolation Options"));
+    setSizeGripEnabled(true);
+    setMinimumWidth(460);
 
-    QGroupBox *gb1 = new QGroupBox();
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent);
+    QVBoxLayout *mainLayout = new QVBoxLayout(this);
+
+    d_frame = new XFunctionDialogFrame(QStringLiteral("Interpolate"), app, this, true, true, true);
+
+    QGroupBox *gb1 = new QGroupBox(tr("Interpolation Settings"), this);
+    gb1->setObjectName(QStringLiteral("InterpSettingsGroup"));
     QGridLayout *gl1 = new QGridLayout(gb1);
-    gl1->addWidget(new QLabel(tr("Make curve from")), 0, 0);
 
-    boxName = new QComboBox();
-    gl1->addWidget(boxName, 0, 1);
+    gl1->addWidget(new QLabel(tr("Method"), gb1), 0, 0);
+    boxMethod = new QComboBox(gb1);
+    boxMethod->setObjectName(QStringLiteral("InterpMethodCombo"));
+    boxMethod->setAccessibleName(tr("Interpolation Method"));
+    boxMethod->addItem(tr("Linear"), int(Interpolation::Linear));
+    boxMethod->addItem(tr("Cubic"), int(Interpolation::Cubic));
+    boxMethod->addItem(tr("Akima"), int(Interpolation::Akima));
+    gl1->addWidget(boxMethod, 0, 1);
 
-    gl1->addWidget(new QLabel(tr("Spline")), 1, 0);
-    boxMethod = new QComboBox();
-    boxMethod->addItem(tr("Linear"));
-    boxMethod->addItem(tr("Cubic"));
-    boxMethod->addItem(tr("Non-rounded Akima"));
-    gl1->addWidget(boxMethod, 1, 1);
-
-    gl1->addWidget(new QLabel(tr("Points")), 2, 0);
-    boxPoints = new QSpinBox();
+    gl1->addWidget(new QLabel(tr("Number of Points"), gb1), 1, 0);
+    boxPoints = new QSpinBox(gb1);
+    boxPoints->setObjectName(QStringLiteral("InterpPointsSpin"));
+    boxPoints->setAccessibleName(tr("Number of Points"));
     boxPoints->setRange(3, 100000);
-    boxPoints->setSingleStep(10);
     boxPoints->setValue(1000);
-    gl1->addWidget(boxPoints, 2, 1);
+    gl1->addWidget(boxPoints, 1, 1);
 
-    gl1->addWidget(new QLabel(tr("From Xmin")), 3, 0);
-    boxStart = new QLineEdit();
-    boxStart->setText(tr("0"));
-    gl1->addWidget(boxStart, 3, 1);
-
-    gl1->addWidget(new QLabel(tr("To Xmax")), 4, 0);
-    boxEnd = new QLineEdit();
-    gl1->addWidget(boxEnd, 4, 1);
-
-    gl1->addWidget(new QLabel(tr("Color")), 5, 0);
-
-    btnColor = new ColorButton();
+    gl1->addWidget(new QLabel(tr("Color"), gb1), 2, 0);
+    btnColor = new ColorButton(gb1);
+    btnColor->setObjectName(QStringLiteral("InterpColorBtn"));
+    btnColor->setAccessibleName(tr("Curve Color"));
     btnColor->setColor(QColor(Qt::red));
-    gl1->addWidget(btnColor, 5, 1);
-    gl1->setRowStretch(6, 1);
+    gl1->addWidget(btnColor, 2, 1);
 
-    buttonFit = new QPushButton(tr("&Make"));
+    d_frame->addToLayout(mainLayout, gb1);
+    boxName = d_frame->curveCombo();
+    boxStart = d_frame->fromEdit();
+    boxEnd = d_frame->toEdit();
+
+    QHBoxLayout *btnRow = new QHBoxLayout();
+    btnRow->addStretch();
+    buttonFit = new QPushButton(tr("&Interpolate"), this);
+    buttonFit->setObjectName(QStringLiteral("InterpOkBtn"));
+    buttonFit->setAccessibleName(tr("Interpolate"));
     buttonFit->setDefault(true);
-    buttonCancel = new QPushButton(tr("&Close"));
+    buttonCancel = new QPushButton(tr("&Close"), this);
+    buttonCancel->setObjectName(QStringLiteral("InterpCancelBtn"));
+    buttonCancel->setAccessibleName(tr("Close"));
+    btnRow->addWidget(buttonFit);
+    btnRow->addWidget(buttonCancel);
+    mainLayout->addLayout(btnRow);
 
-    QVBoxLayout *vl = new QVBoxLayout();
-    vl->addWidget(buttonFit);
-    vl->addWidget(buttonCancel);
-    vl->addStretch();
+    connect(buttonFit, &QPushButton::clicked, this, &InterpolationDialog::interpolate);
+    connect(buttonCancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(d_frame, &XFunctionDialogFrame::themeLoaded, this,
+            &InterpolationDialog::applySettings);
+    connect(d_frame, &XFunctionDialogFrame::themeRequestedForSave, this,
+            [this](QVariantMap &out) { out = currentSettings(); });
+}
 
-    QHBoxLayout *hb = new QHBoxLayout(this);
-    hb->addWidget(gb1);
-    hb->addLayout(vl);
+QVariantMap InterpolationDialog::currentSettings() const
+{
+    QVariantMap m;
+    d_frame->writeCommonTheme(m);
+    m.insert(QStringLiteral("method"), boxMethod->currentData().toInt());
+    m.insert(QStringLiteral("points"), boxPoints->value());
+    m.insert(QStringLiteral("color"), btnColor->color().name());
+    return m;
+}
 
-    connect(boxName, SIGNAL(activated(const QString &)), this,
-            SLOT(activateCurve(const QString &)));
-    connect(buttonFit, SIGNAL(clicked()), this, SLOT(interpolate()));
-    connect(buttonCancel, SIGNAL(clicked()), this, SLOT(reject()));
+void InterpolationDialog::applySettings(const QVariantMap &s)
+{
+    d_frame->applyCommonTheme(s);
+    if (s.contains(QStringLiteral("method"))) {
+        int idx = boxMethod->findData(s.value(QStringLiteral("method")).toInt());
+        if (idx >= 0)
+            boxMethod->setCurrentIndex(idx);
+    }
+    if (s.contains(QStringLiteral("points")))
+        boxPoints->setValue(std::clamp(s.value(QStringLiteral("points")).toInt(), 3, 100000));
+    if (s.contains(QStringLiteral("color"))) {
+        QColor c(s.value(QStringLiteral("color")).toString());
+        if (c.isValid())
+            btnColor->setColor(c);
+    }
+}
+
+void InterpolationDialog::accept()
+{
+    interpolate();
 }
 
 void InterpolationDialog::interpolate()
 {
-    QString curve = boxName->currentText();
-    QStringList curvesList = graph->analysableCurvesList();
-    if (!curvesList.contains(curve)) {
-        QMessageBox::critical(
-                this, tr("Warning"),
-                tr("The curve <b> %1 </b> doesn't exist anymore! Operation aborted!").arg(curve));
-        boxName->clear();
-        boxName->addItems(curvesList);
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
+    if (!app) {
+        QDialog::accept();
         return;
     }
 
-    double from, to;
-    try {
-        MyParser parser;
-        parser.SetExpr(boxStart->text().replace(",", "."));
-        from = parser.Eval();
-    } catch (mu::ParserError &e) {
-        QMessageBox::critical(this, tr("Start limit error"), QStringFromString(e.GetMsg()));
-        boxStart->setFocus();
+    bool okFrom = false, okTo = false;
+    const double xFrom = d_frame->effectiveFrom(&okFrom);
+    const double xTo = d_frame->effectiveTo(&okTo);
+    if (!okFrom || !okTo || !(xFrom < xTo)) {
+        QMessageBox::warning(this, tr("Input error"),
+                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
         return;
     }
 
-    try {
-        MyParser parser;
-        parser.SetExpr(boxEnd->text().replace(",", "."));
-        to = parser.Eval();
-    } catch (mu::ParserError &e) {
-        QMessageBox::critical(this, tr("End limit error"), QStringFromString(e.GetMsg()));
-        boxEnd->setFocus();
+    const int method = boxMethod->currentData().toInt();
+    const int nPts = boxPoints->value();
+    const QColor color = btnColor->color();
+    const QVariantMap settings = currentSettings();
+    RecalcManager::recordLastAnalysisTool(QStringLiteral("Interpolate"), settings);
+    const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
+    if (RecalcManager *mgr = RecalcManager::instance(app))
+        mgr->setRecalcMode(rMode);
+
+    Graph *g = d_frame->graph();
+    Table *srcTbl = d_frame->selectedTable();
+    const bool plotCurve = d_frame->plotResultToGraph();
+    QScopedValueRollback<bool> logGuard(app->writeFitResultsToLog, d_frame->writeToLog());
+
+    std::unique_ptr<Interpolation> interp;
+    QString curveTitle;
+    QStringList curvesBefore;
+    if (g) {
+        curveTitle = d_frame->selectedCurveName();
+        if (curveTitle.isEmpty() && !g->analysableCurvesList().isEmpty())
+            curveTitle = g->analysableCurvesList().first();
+        curvesBefore = g->curvesList();
+        interp.reset(new Interpolation(app, g, curveTitle, xFrom, xTo, method));
+    } else if (srcTbl) {
+        interp.reset(new Interpolation(app, method));
+        interp->setDataFromTable(srcTbl, d_frame->selectedXColumnName(),
+                                 d_frame->selectedYColumnName(), d_frame->selectedStartRow(),
+                                 d_frame->selectedEndRow(), xFrom, xTo);
+    }
+    if (!interp || interp->error())
         return;
+
+    interp->setMethod(method);
+    interp->setOutputPoints(nPts);
+    interp->setColor(color);
+    interp->setPlotResult(plotCurve && g != nullptr);
+    if (interp->error() || !interp->run())
+        return;
+
+    Table *outSheet = nullptr;
+    const auto outDest = d_frame->outputDestination();
+    if (outDest != XFunctionDialogFrame::OutputNone && !interp->lastOutputX().empty()) {
+        Table *targetBookTbl = (outDest == XFunctionDialogFrame::OutputSourceWorkbookSheet)
+                ? srcTbl
+                : nullptr;
+        const Column *srcX = srcTbl
+                ? srcTbl->column(d_frame->selectedXColumnName())
+                : nullptr;
+        outSheet = RecalcManager::writeCurveResultSheet(
+                app, targetBookTbl, QStringLiteral("Interpolate"), tr("Interpolate"), srcX,
+                tr("Interpolated Y"), QString(), interp->lastOutputX(), interp->lastOutputY(),
+                g == nullptr);
     }
 
-    if (from >= to) {
-        QMessageBox::critical(this, tr("Input error"),
-                              tr("Please enter x limits that satisfy: from < to!"));
-        boxEnd->setFocus();
-        return;
+    if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
+        const QStringList curvesAfter = g->curvesList();
+        QString outCurveTitle;
+        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+            if (!curvesBefore.contains(curvesAfter[i])) {
+                outCurveTitle = curvesAfter[i];
+                break;
+            }
+        }
+        QVariantMap linkParams;
+        linkParams.insert(QStringLiteral("method"), method);
+        linkParams.insert(QStringLiteral("points"), nPts);
+        linkParams.insert(QStringLiteral("xFrom"), xFrom);
+        linkParams.insert(QStringLiteral("xTo"), xTo);
+        linkParams.insert(QStringLiteral("color"), color.name());
+        if (!outCurveTitle.isEmpty()) {
+            RecalcManager::instance(app)->registerLink(app, g, srcTbl, curveTitle, outCurveTitle,
+                                                       RecalcManager::OpInterpolate, linkParams,
+                                                       outSheet);
+        }
+    } else if (srcTbl && outSheet) {
+        RecalcManager::instance(app)->markStaticResultTable(srcTbl, outSheet, tr("Interpolate"));
     }
 
-    Interpolation *i = new Interpolation((ApplicationWindow *)this->parent(), graph, curve, from,
-                                         to, boxMethod->currentIndex());
-    i->setOutputPoints(boxPoints->value());
-    i->setColor(btnColor->color());
-    i->run();
-    delete i;
+    QDialog::accept();
 }
 
 void InterpolationDialog::setGraph(Graph *g)
 {
     graph = g;
-    boxName->addItems(g->analysableCurvesList());
+    d_src_table = nullptr;
+    d_frame->setPlotResultToGraph(g != nullptr);
+    d_frame->initializeInput(g, nullptr);
+    if (g)
+        connect(g, SIGNAL(dataRangeChanged()), this, SLOT(changeDataRange()),
+                Qt::UniqueConnection);
+}
 
-    QString selectedCurve = g->selectedCurveTitle();
-    if (!selectedCurve.isEmpty()) {
-        int index = boxName->findText(selectedCurve);
-        boxName->setCurrentIndex(index);
-    }
-
-    activateCurve(boxName->currentText());
-
-    connect(graph, SIGNAL(closedGraph()), this, SLOT(close()));
-    connect(graph, SIGNAL(dataRangeChanged()), this, SLOT(changeDataRange()));
+void InterpolationDialog::setSourceTable(Table *t)
+{
+    graph = nullptr;
+    d_src_table = t;
+    d_frame->setPlotResultToGraph(false);
+    d_frame->initializeInput(nullptr, t);
 }
 
 void InterpolationDialog::activateCurve(const QString &curveName)
 {
-    QwtPlotCurve *c = graph->curve(curveName);
-    if (!c)
-        return;
-
-    ApplicationWindow *app = (ApplicationWindow *)parent();
-    if (!app)
-        return;
-
-    double start, end;
-    graph->range(graph->curveIndex(curveName), start, end);
-    boxStart->setText(QString::number(qMin(start, end), 'g', app->d_decimal_digits));
-    boxEnd->setText(QString::number(qMax(start, end), 'g', app->d_decimal_digits));
+    d_frame->setActiveCurveName(curveName);
 }
 
 void InterpolationDialog::changeDataRange()
 {
-    ApplicationWindow *app = (ApplicationWindow *)parent();
-    if (!app)
+    if (!graph)
         return;
-
-    double start = graph->selectedXStartValue();
-    double end = graph->selectedXEndValue();
-    boxStart->setText(QString::number(qMin(start, end), 'g', app->d_decimal_digits));
-    boxEnd->setText(QString::number(qMax(start, end), 'g', app->d_decimal_digits));
+    double start = 0.0, end = 0.0;
+    graph->range(graph->curveIndex(d_frame->selectedCurveName()), start, end);
+    if (start < end)
+        d_frame->setRangeFromExact(start, end);
 }

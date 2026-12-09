@@ -27,6 +27,8 @@
  *                                                                         *
  ***************************************************************************/
 #include "Interpolation.h"
+#include "ApplicationWindow.h"
+#include "RecalcEngine.h"
 
 #include <QApplication>
 #include <QMessageBox>
@@ -52,6 +54,12 @@ Interpolation::Interpolation(ApplicationWindow *parent, Graph *g, const QString 
 {
     init(m);
     setDataFromCurve(curveTitle, start, end);
+}
+
+Interpolation::Interpolation(ApplicationWindow *parent, int m)
+    : Filter(parent, static_cast<Table *>(nullptr))
+{
+    init(m);
 }
 
 void Interpolation::init(int m)
@@ -99,10 +107,43 @@ void Interpolation::setDataCurve(int curve, double start, double end)
     Filter::setDataCurve(curve, -std::numeric_limits<double>::infinity(),
                          std::numeric_limits<double>::infinity());
     d_defer_duplicate_check = false;
-    if (d_init_err)
+    if (d_init_err || d_x.empty())
         return;
     d_data_x_min = d_from;
     d_data_x_max = d_to;
+    finalizeInterpolantWindow(start, end);
+}
+
+bool Interpolation::setDataFromTable(Table *t, const QString &xColName, const QString &yColName,
+                                     int startRow, int endRow, double xFrom, double xTo)
+{
+    if (xFrom > xTo)
+        qSwap(xFrom, xTo);
+    d_init_err = false;
+    d_range_clipped = false;
+    d_table = t;
+    d_curve = nullptr;
+    d_defer_duplicate_check = true;
+    const double negInf = -std::numeric_limits<double>::infinity();
+    const double posInf = std::numeric_limits<double>::infinity();
+    const bool ok = RecalcManager::readTableXYData(t, xColName, yColName, startRow, endRow,
+                                                   negInf, posInf, true, d_x, d_y, d_indices)
+            && isDataAcceptable();
+    d_defer_duplicate_check = false;
+    if (!ok || d_x.empty()) {
+        d_init_err = true;
+        return false;
+    }
+    d_data_x_min = d_x.front();
+    d_data_x_max = d_x.back();
+    d_from = d_data_x_min;
+    d_to = d_data_x_max;
+    finalizeInterpolantWindow(xFrom, xTo);
+    return !d_init_err;
+}
+
+void Interpolation::finalizeInterpolantWindow(double start, double end)
+{
     const double from = std::max(start, d_data_x_min);
     const double to = std::min(end, d_data_x_max);
     if (!(from < to)) {
@@ -151,6 +192,17 @@ void Interpolation::setDataCurve(int curve, double start, double end)
     }
     if (!isDataAcceptable())
         d_init_err = true;
+}
+
+void Interpolation::output()
+{
+    std::vector<double> X(d_points);
+    std::vector<double> Y(d_points);
+    calculateOutputData(X, Y);
+    d_last_out_x = X;
+    d_last_out_y = Y;
+    if (d_plot_result && d_graph)
+        addResultCurve(X, Y);
 }
 
 void Interpolation::setMethod(int m)

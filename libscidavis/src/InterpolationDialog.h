@@ -36,7 +36,9 @@ class QLineEdit;
 class QComboBox;
 class QSpinBox;
 class Graph;
+class Table;
 class ColorButton;
+class XFunctionDialogFrame;
 
 //! Interpolation options dialog
 class InterpolationDialog : public QDialog
@@ -47,23 +49,30 @@ public:
     InterpolationDialog(QWidget *parent = 0, Qt::WindowFlags fl = Qt::Widget);
     ~InterpolationDialog() {};
 
-    QPushButton *buttonFit;
-    QPushButton *buttonCancel;
-    QComboBox *boxName;
-    QComboBox *boxMethod;
-    QSpinBox *boxPoints;
-    QLineEdit *boxStart;
-    QLineEdit *boxEnd;
-    ColorButton *btnColor;
+    void applySettings(const QVariantMap &s);
+    QVariantMap currentSettings() const;
+
+    QPushButton *buttonFit = nullptr;
+    QPushButton *buttonCancel = nullptr;
+    QComboBox *boxName = nullptr;
+    QComboBox *boxMethod = nullptr;
+    QSpinBox *boxPoints = nullptr;
+    QLineEdit *boxStart = nullptr;
+    QLineEdit *boxEnd = nullptr;
+    ColorButton *btnColor = nullptr;
 
 public slots:
     void activateCurve(const QString &curveName);
     void setGraph(Graph *g);
+    void setSourceTable(Table *t);
     void interpolate();
+    void accept() override;
     void changeDataRange();
 
 private:
-    Graph *graph;
+    Graph *graph = nullptr;
+    Table *d_src_table = nullptr;
+    XFunctionDialogFrame *d_frame = nullptr;
 };
 
 #endif

@@ -47,8 +47,12 @@ class QRadioButton;
 class QLineEdit;
 class ColorButton;
 class Fit;
+class CustomActionDialog;
 class Legend;
 class QwtPlotCurve;
+class Table;
+class QSpinBox;
+class QGroupBox;
 
 //! Fit Wizard
 class FitDialog : public QDialog
@@ -119,6 +123,12 @@ public slots:
     bool containsUserFunctionName(const QString &function);
     //! Set the graph that is to be fitted
     void setGraph(Graph *g);
+    //! Populate worksheet input mode directly from a Table without creating a temp graph (A-05)
+    void setSourceTable(Table *t = nullptr);
+    //! Recompute initial parameter guesses for the active curve or worksheet selection
+    void autoGuessInitialValues();
+    //! Perform a single fit iteration (step-by-step fitting, A-05)
+    void fitOneIteration();
     //! Read the range of curve 'curveName' and set the from/to fields
     void activateCurve(const QString &curveName);
     //! Let the user select the Plugin folder
@@ -162,6 +172,8 @@ private slots:
     void selectRangeOnGraph();
     //! Collapse or expand custom function editor depending on selected category
     void updateCustomEditPaneVisibility();
+    void onInputTableChanged(int idx);
+    void onInputColumnOrRowChanged();
 
 signals:
     void clearFunctionsList();
@@ -183,12 +195,33 @@ public:
 private:
     void clearPreviewCurve();
     void refreshRecentModelsBox();
+    void setRangeBoundsExact(double lo, double hi);
+    bool resolveEffectiveRange(double *outFrom, double *outTo, QString *outErr = nullptr) const;
+    bool performFit(int maxIterationsOverride);
+    void updateTableModeUi();
     QLineEdit *modelSearchBox = nullptr;
     QComboBox *recentModelBox = nullptr;
 
     Fit *d_fitter;
     int d_accept_depth = 0;
     QPointer<Graph> d_graph;
+    QPointer<Table> d_source_table;
+    double d_exact_from = 0.0;
+    double d_exact_to = 0.0;
+    QString d_default_from_text;
+    QString d_default_to_text;
+    QGroupBox *gbTableInput = nullptr;
+    QComboBox *inputTableBox = nullptr;
+    QComboBox *inputXColBox = nullptr;
+    QComboBox *inputYColBox = nullptr;
+    QSpinBox *rowFromSpin = nullptr;
+    QSpinBox *rowToSpin = nullptr;
+    QCheckBox *chkPlotFitCurve = nullptr;
+    QCheckBox *chkAddResultSheet = nullptr;
+    QPushButton *btnAutoGuess = nullptr;
+    QPushButton *btnOneIter = nullptr;
+    QLabel *lblFitStatus = nullptr;
+    QLabel *lblCurveRow = nullptr;
     Legend *d_result_box = nullptr;
     QPointer<Graph> d_result_box_graph;
     int d_result_box_key = -1;

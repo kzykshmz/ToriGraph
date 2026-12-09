@@ -455,6 +455,55 @@ void ApplicationWindow::deconvolute()
     delete dcv;
 }
 
+namespace {
+
+Table *materializeStatsSheetInOriginMode(ApplicationWindow *app, Table *src, TableStatistics *ts,
+                                       const QString &prefix)
+{
+    if (!app || !ts)
+        return nullptr;
+    if (!app->isOriginProUiStyle() || !src) {
+        ts->showNormal();
+        return ts;
+    }
+    Table *sheet = RecalcManager::createWorkbookResultSheet(app, src, prefix, ts->numRows(),
+                                                            ts->numCols(), ts->windowLabel(), true);
+    if (!sheet) {
+        ts->showNormal();
+        return ts;
+    }
+    for (int c = 0; c < ts->numCols() && c < sheet->numCols(); ++c) {
+        Column *srcCol = ts->column(c);
+        Column *dstCol = sheet->column(c);
+        if (!srcCol || !dstCol)
+            continue;
+        sheet->setColumnType(c, srcCol->columnMode());
+        sheet->setColPlotDesignation(c, srcCol->plotDesignation());
+        const QString ln = srcCol->longName().trimmed().isEmpty() ? srcCol->name()
+                                                                  : srcCol->longName().trimmed();
+        dstCol->setLongName(ln);
+        if (!srcCol->units().trimmed().isEmpty())
+            dstCol->setUnits(srcCol->units());
+        for (int r = 0; r < ts->numRows() && r < sheet->numRows(); ++r) {
+            if (srcCol->isInvalid(r)) {
+                dstCol->setInvalid(r, true);
+            } else if (srcCol->columnMode() == SciDAVis::ColumnMode::Text) {
+                dstCol->setTextAt(r, srcCol->textAt(r));
+            } else if (srcCol->columnMode() == SciDAVis::ColumnMode::DateTime) {
+                dstCol->setDateTimeAt(r, srcCol->dateTimeAt(r));
+            } else {
+                dstCol->setValueAt(r, srcCol->valueAt(r));
+            }
+        }
+    }
+    ts->askOnCloseEvent(false);
+    app->closeWindow(ts);
+    RecalcManager::instance(app)->markStaticResultTable(src, sheet, prefix);
+    return sheet;
+}
+
+} // namespace
+
 void ApplicationWindow::showColStatistics()
 {
     if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table"))
@@ -466,7 +515,8 @@ void ApplicationWindow::showColStatistics()
         for (int i = 0; i < t->numCols(); i++)
             if (t->isColumnSelected(i, false))
                 targets << i;
-        newTableStatistics(t, TableStatistics::StatColumn, targets)->showNormal();
+        TableStatistics *ts = newTableStatistics(t, TableStatistics::StatColumn, targets);
+        materializeStatsSheetInOriginMode(this, t, ts, QStringLiteral("ColStats"));
     } else if (!isNonInteractiveContext(this))
         QMessageBox::warning(this, tr("Column selection error"),
                              tr("Please select a column first!"));
@@ -483,7 +533,8 @@ void ApplicationWindow::showRowStatistics()
         for (int i = 0; i < t->numRows(); i++)
             if (t->isRowSelected(i, false))
                 targets << i;
-        newTableStatistics(t, TableStatistics::StatRow, targets)->showNormal();
+        TableStatistics *ts = newTableStatistics(t, TableStatistics::StatRow, targets);
+        materializeStatsSheetInOriginMode(this, t, ts, QStringLiteral("RowStats"));
     } else if (!isNonInteractiveContext(this))
         QMessageBox::warning(this, tr("Row selection error"), tr("Please select a row first!"));
 }
@@ -758,31 +809,33 @@ void ApplicationWindow::showFitDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    bool createdTemp = false;
-    Table *srcTable = nullptr;
-    MultiLayer *plot = resolveOrPlotTargetGraphForAnalysis(
-            this, tr("Nonlinear Curve Fit"), Graph::LineSymbols, &createdTemp, &srcTable);
-    if (!plot)
-        return;
+    QWidget *aw = d_workspace.activeSubWindow();
+    MultiLayer *plot = qobject_cast<MultiLayer *>(aw);
+    Graph *g = (plot && !plot->isEmpty()) ? plot->activeGraph() : nullptr;
+    Table *srcTbl = qobject_cast<Table *>(aw);
+    if (!g && !srcTbl) {
+        for (MyWidget *mw : windowsList()) {
+            if (auto *t = qobject_cast<Table *>(mw)) {
+                srcTbl = t;
+                break;
+            }
+        }
+    }
 
-    Graph *g = (Graph *)plot->activeGraph();
-    if (!g || !g->validCurvesDataSize())
-        return;
-
-    const TempAnalysisSnapshot snap =
-            createdTemp ? TempAnalysisSnapshot::capture(this, plot, srcTable) : TempAnalysisSnapshot();
     FitDialog *fd = new FitDialog(this);
     fd->setAttribute(Qt::WA_DeleteOnClose);
     fd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(plot)));
     connect(fd, SIGNAL(clearFunctionsList()), this, SLOT(clearFitFunctionsList()));
     connect(fd, SIGNAL(saveFunctionsList(const QStringList &)), this,
             SLOT(saveFitFunctionsList(const QStringList &)));
-    connect(plot, SIGNAL(destroyed()), fd, SLOT(close()));
-    if (createdTemp)
-        attachTempGraphCancelCleanup(fd, snap);
-
-    fd->addUserFunctions(fitFunctions);
-    fd->setGraph(g);
+    if (plot && g && g->validCurvesDataSize()) {
+        connect(plot, SIGNAL(destroyed()), fd, SLOT(close()));
+        fd->addUserFunctions(fitFunctions);
+        fd->setGraph(g);
+    } else {
+        fd->addUserFunctions(fitFunctions);
+        fd->setSourceTable(srcTbl);
+    }
     fd->setSrcTables(tableList());
     fd->show();
     fd->raise();
@@ -865,23 +918,31 @@ void ApplicationWindow::showSmoothDialog(int m)
 {
     if (isNonInteractiveContext(this))
         return;
-    bool createdTemp = false;
-    Table *srcTable = nullptr;
-    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
-            this, tr("Smooth"), Graph::Line, &createdTemp, &srcTable);
-    Graph *g = ml ? ml->activeGraph() : nullptr;
-    if (!g || !g->validCurvesDataSize())
+    QWidget *aw = d_workspace.activeSubWindow();
+    MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
+    Graph *g = (ml && !ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
+            ? ml->activeGraph()
+            : nullptr;
+    Table *srcTable = g ? nullptr : qobject_cast<Table *>(aw);
+    if (!g && !srcTable) {
+        for (MyWidget *mw : windowsList()) {
+            if (auto *t = qobject_cast<Table *>(mw)) {
+                srcTable = t;
+                break;
+            }
+        }
+    }
+    if (!g && !srcTable)
         return;
 
-    const TempAnalysisSnapshot snap =
-            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
     SmoothCurveDialog *sd = new SmoothCurveDialog(m, this);
     sd->setAttribute(Qt::WA_DeleteOnClose);
     sd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-    sd->setGraph(g);
+    if (g)
+        sd->setGraph(g);
+    else
+        sd->setSourceTable(srcTable);
     sd->exec();
-    if (createdTemp)
-        snap.cleanupIfCancelled();
 }
 
 void ApplicationWindow::showSmoothSavGolDialog()
@@ -903,23 +964,32 @@ void ApplicationWindow::showInterpolationDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    bool createdTemp = false;
-    Table *srcTable = nullptr;
-    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
-            this, tr("Interpolate"), Graph::LineSymbols, &createdTemp, &srcTable);
-    Graph *g = ml ? ml->activeGraph() : nullptr;
-    if (!g || !g->validCurvesDataSize())
+    QWidget *aw = d_workspace.activeSubWindow();
+    MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
+    Graph *g = (ml && !ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
+            ? ml->activeGraph()
+            : nullptr;
+    Table *srcTable = g ? nullptr : qobject_cast<Table *>(aw);
+    if (!g && !srcTable) {
+        for (MyWidget *mw : windowsList()) {
+            if (auto *t = qobject_cast<Table *>(mw)) {
+                srcTable = t;
+                break;
+            }
+        }
+    }
+    if (!g && !srcTable)
         return;
 
-    const TempAnalysisSnapshot snap =
-            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
     InterpolationDialog *id = new InterpolationDialog(this);
     id->setAttribute(Qt::WA_DeleteOnClose);
     id->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-    connect(g, SIGNAL(destroyed()), id, SLOT(close()));
-    if (createdTemp)
-        attachTempGraphCancelCleanup(id, snap);
-    id->setGraph(g);
+    if (g) {
+        connect(g, SIGNAL(destroyed()), id, SLOT(close()));
+        id->setGraph(g);
+    } else {
+        id->setSourceTable(srcTable);
+    }
     id->show();
 }
 
@@ -927,23 +997,32 @@ void ApplicationWindow::showFitPolynomDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    bool createdTemp = false;
-    Table *srcTable = nullptr;
-    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
-            this, tr("Polynomial Fit"), Graph::Scatter, &createdTemp, &srcTable);
-    Graph *g = ml ? ml->activeGraph() : nullptr;
-    if (!g || !g->validCurvesDataSize())
+    QWidget *aw = d_workspace.activeSubWindow();
+    MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
+    Graph *g = (ml && !ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
+            ? ml->activeGraph()
+            : nullptr;
+    Table *srcTable = g ? nullptr : qobject_cast<Table *>(aw);
+    if (!g && !srcTable) {
+        for (MyWidget *mw : windowsList()) {
+            if (auto *t = qobject_cast<Table *>(mw)) {
+                srcTable = t;
+                break;
+            }
+        }
+    }
+    if (!g && !srcTable)
         return;
 
-    const TempAnalysisSnapshot snap =
-            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
     PolynomFitDialog *pfd = new PolynomFitDialog(this);
     pfd->setAttribute(Qt::WA_DeleteOnClose);
     pfd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-    connect(g, SIGNAL(destroyed()), pfd, SLOT(close()));
-    if (createdTemp)
-        attachTempGraphCancelCleanup(pfd, snap);
-    pfd->setGraph(g);
+    if (g) {
+        connect(g, SIGNAL(destroyed()), pfd, SLOT(close()));
+        pfd->setGraph(g);
+    } else {
+        pfd->setSourceTable(srcTable);
+    }
     pfd->show();
 }
 
@@ -956,23 +1035,28 @@ void ApplicationWindow::showIntegrationDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    bool createdTemp = false;
-    Table *srcTable = nullptr;
-    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
-            this, tr("Integrate"), Graph::Line, &createdTemp, &srcTable);
-    Graph *g = ml ? ml->activeGraph() : nullptr;
-    if (!g || !g->validCurvesDataSize())
+    QWidget *aw = d_workspace.activeSubWindow();
+    MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
+    Graph *g = (ml && !ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
+            ? ml->activeGraph()
+            : nullptr;
+    Table *srcTable = g ? nullptr : qobject_cast<Table *>(aw);
+    if (!g && !srcTable) {
+        for (MyWidget *mw : windowsList()) {
+            if (auto *t = qobject_cast<Table *>(mw)) {
+                srcTable = t;
+                break;
+            }
+        }
+    }
+    if (!g && !srcTable)
         return;
 
-    const TempAnalysisSnapshot snap =
-            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
-    IntDialog *id = new IntDialog(this);
+    IntegrationXDialog *id = new IntegrationXDialog(this, g, srcTable, this);
     id->setAttribute(Qt::WA_DeleteOnClose);
     id->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-    connect(g, SIGNAL(destroyed()), id, SLOT(close()));
-    if (createdTemp)
-        attachTempGraphCancelCleanup(id, snap);
-    id->setGraph(g);
+    if (g)
+        connect(g, SIGNAL(destroyed()), id, SLOT(close()));
     id->show();
 }
 
@@ -1053,35 +1137,88 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
             if (pasteFitResultsToPlot)
                 summaryMrk = fitter->insertFitSummaryBoxOnGraph();
 
-            if (whichFit == "fitLinear"
-                && RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled) {
-                const QStringList curvesAfter = g->curvesList();
-                QString outCurveTitle;
-                for (int i = curvesAfter.size() - 1; i >= 0; --i) {
-                    if (!curvesBefore.contains(curvesAfter[i])) {
-                        outCurveTitle = curvesAfter[i];
-                        break;
-                    }
+            const QStringList curvesAfter = g->curvesList();
+            QString outCurveTitle;
+            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+                if (!curvesBefore.contains(curvesAfter[i])) {
+                    outCurveTitle = curvesAfter[i];
+                    break;
                 }
-                DataCurve *srcDc = dynamic_cast<DataCurve *>(g->curve(curveTitle));
-                if (srcDc && srcDc->table() && !outCurveTitle.isEmpty()) {
-                    const int linkId = RecalcManager::instance(this)->registerLink(
-                            this, g, srcDc->table(), curveTitle, outCurveTitle,
-                            RecalcManager::OpLinearFit);
-                    if (linkId > 0 && summaryMrk) {
-                        for (int k : g->textMarkerKeys()) {
-                            if (g->textMarker(k) == summaryMrk) {
-                                RecalcManager::instance(this)->setLinkSummaryMarkerId(linkId, k);
-                                break;
-                            }
+            }
+            Table *srcTbl = RecalcManager::sourceTableForCurve(g, curveTitle);
+            Table *outSheet = nullptr;
+            if (isOriginProUiStyle() && srcTbl && !fitter->results().empty()) {
+                const QString prefix = (whichFit == "fitLinear" || whichFit == "fitApparentLinear")
+                        ? QStringLiteral("FitLinear")
+                        : QStringLiteral("FitNL");
+                outSheet = RecalcManager::writeFitResultSheet(
+                        this, srcTbl, prefix, fitter->objectName(), fitter->parameterNames(),
+                        fitter->results(), fitter->errors(), fitter->rSquare(),
+                        fitter->reducedChiSquare(), fitter->degreesOfFreedom(), fitter->rss(), false);
+            }
+            if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled && srcTbl
+                && !outCurveTitle.isEmpty()) {
+                RecalcManager::OpType op = RecalcManager::OpLinearFit;
+                QVariantMap lp;
+                if (whichFit == "fitApparentLinear") {
+                    op = RecalcManager::OpLinearFit;
+                    lp.insert(QStringLiteral("apparent"), true);
+                } else if (whichFit == "fitSigmoidal") {
+                    op = RecalcManager::OpNonLinearBuiltIn;
+                    lp.insert(QStringLiteral("model"), QStringLiteral("Boltzmann"));
+                } else if (whichFit == "fitGauss") {
+                    op = RecalcManager::OpMultiPeakFit;
+                    lp.insert(QStringLiteral("profile"), int(MultiPeakFit::Gauss));
+                    lp.insert(QStringLiteral("peaks"), 1);
+                } else if (whichFit == "fitLorentz") {
+                    op = RecalcManager::OpMultiPeakFit;
+                    lp.insert(QStringLiteral("profile"), int(MultiPeakFit::Lorentz));
+                    lp.insert(QStringLiteral("peaks"), 1);
+                }
+                const int linkId = RecalcManager::instance(this)->registerLink(
+                        this, g, srcTbl, curveTitle, outCurveTitle, op, lp, outSheet);
+                if (linkId > 0 && summaryMrk) {
+                    for (int k : g->textMarkerKeys()) {
+                        if (g->textMarker(k) == summaryMrk) {
+                            RecalcManager::instance(this)->setLinkSummaryMarkerId(linkId, k);
+                            break;
                         }
                     }
                 }
+            } else if (srcTbl && outSheet) {
+                RecalcManager::instance(this)->markStaticResultTable(srcTbl, outSheet,
+                                                                    fitter->objectName());
             }
         }
     } else if (whichFit == "differentiate") {
+        const QStringList curvesBefore = g->curvesList();
         Differentiation *diff = new Differentiation(this, g, curveTitle);
-        diff->run();
+        if (diff->run()) {
+            const QStringList curvesAfter = g->curvesList();
+            QString outCurveTitle;
+            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+                if (!curvesBefore.contains(curvesAfter[i])) {
+                    outCurveTitle = curvesAfter[i];
+                    break;
+                }
+            }
+            Table *srcTbl = RecalcManager::sourceTableForCurve(g, curveTitle);
+            Table *outSheet = nullptr;
+            if (isOriginProUiStyle() && srcTbl && !diff->lastOutputX().empty()) {
+                outSheet = RecalcManager::writeCurveResultSheet(
+                        this, srcTbl, QStringLiteral("Differentiate"), tr("Derivative"), nullptr,
+                        tr("Derivative dY/dX"), QString(), diff->lastOutputX(),
+                        diff->lastOutputY(), false);
+            }
+            if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled && srcTbl) {
+                RecalcManager::instance(this)->registerLink(
+                        this, g, srcTbl, curveTitle, outCurveTitle,
+                        RecalcManager::OpDifferentiate, QVariantMap(), outSheet);
+            } else if (srcTbl && outSheet) {
+                RecalcManager::instance(this)->markStaticResultTable(srcTbl, outSheet,
+                                                                    tr("Differentiate"));
+            }
+        }
         delete diff;
     }
 }
@@ -1318,6 +1455,7 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
     fitter->generateFunction(generateUniformFitPoints, fitPoints);
 
     if (fitter->setDataFromCurve(targetCurve)) {
+        const QStringList curvesBefore = g->curvesList();
         if (autoCount || numPeaks <= 0) {
             int maxP = (numPeaks > 0) ? numPeaks : 10;
             fitter->autoDetectAndUpdateNumPeaks(maxP, prominence);
@@ -1337,6 +1475,26 @@ void ApplicationWindow::runAutoPeakFit(int profile, int numPeaks, bool autoCount
         if (createResiduals)
             fitter->createResidualsTable();
         g->replot();
+        if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled) {
+            const QStringList curvesAfter = g->curvesList();
+            QString outCurveTitle;
+            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+                if (!curvesBefore.contains(curvesAfter[i])) {
+                    outCurveTitle = curvesAfter[i];
+                    break;
+                }
+            }
+            if (Table *srcTbl = RecalcManager::sourceTableForCurve(g, targetCurve)) {
+                if (!outCurveTitle.isEmpty()) {
+                    QVariantMap lp;
+                    lp.insert(QStringLiteral("profile"), profile);
+                    lp.insert(QStringLiteral("peaks"), fitter->peaks());
+                    RecalcManager::instance(this)->registerLink(
+                            this, g, srcTbl, targetCurve, outCurveTitle,
+                            RecalcManager::OpMultiPeakFit, lp);
+                }
+            }
+        }
     }
     delete fitter;
 }
@@ -4721,4 +4879,149 @@ void ApplicationWindow::quickLinearFitSelection()
     emit ml->modifiedPlot();
     activateSubWindow(ml);
     emit modified();
+}
+
+namespace {
+
+void resolveActiveAnalysisTarget(ApplicationWindow *app, Graph *&outGraph, Table *&outTable)
+{
+    outGraph = nullptr;
+    outTable = nullptr;
+    if (!app)
+        return;
+    QWidget *aw = app->d_workspace.activeSubWindow();
+    if (auto *ml = qobject_cast<MultiLayer *>(aw)) {
+        if (!ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
+            outGraph = ml->activeGraph();
+    } else if (auto *t = qobject_cast<Table *>(aw)) {
+        outTable = t;
+    }
+    if (!outGraph && !outTable) {
+        for (MyWidget *mw : app->windowsList()) {
+            if (auto *t = qobject_cast<Table *>(mw)) {
+                outTable = t;
+                break;
+            }
+        }
+    }
+}
+
+void dispatchLastAnalysisTool(ApplicationWindow *app, bool executeImmediately)
+{
+    if (!app)
+        return;
+    const QString toolId = RecalcManager::lastAnalysisToolId();
+    if (toolId.isEmpty()) {
+        app->showLinearFitDialog();
+        return;
+    }
+    Graph *g = nullptr;
+    Table *t = nullptr;
+    resolveActiveAnalysisTarget(app, g, t);
+    if (!g && !t)
+        return;
+
+    const QVariantMap s = RecalcManager::lastAnalysisSettings(toolId);
+    auto finishDialog = [executeImmediately](QDialog *dlg) {
+        if (!dlg)
+            return;
+        if (executeImmediately) {
+            QMetaObject::invokeMethod(dlg, "accept", Qt::DirectConnection);
+            dlg->deleteLater();
+        } else {
+            dlg->setAttribute(Qt::WA_DeleteOnClose);
+            dlg->show();
+        }
+    };
+
+    if (toolId == QLatin1String("LinearFit")) {
+        auto *dlg = new LinearFitXDialog(app, g, t, app);
+        dlg->applySettings(s);
+        finishDialog(dlg);
+    } else if (toolId == QLatin1String("PolyFit")) {
+        auto *dlg = new PolynomFitDialog(app);
+        if (g)
+            dlg->setGraph(g);
+        else
+            dlg->setSourceTable(t);
+        dlg->applySettings(s);
+        finishDialog(dlg);
+    } else if (toolId == QLatin1String("Smooth")) {
+        const int method = s.value(QStringLiteral("method"), int(SmoothFilter::SavitzkyGolay))
+                                   .toInt();
+        auto *dlg = new SmoothCurveDialog(method, app);
+        if (g)
+            dlg->setGraph(g);
+        else
+            dlg->setSourceTable(t);
+        dlg->applySettings(s);
+        finishDialog(dlg);
+    } else if (toolId == QLatin1String("Interpolate")) {
+        auto *dlg = new InterpolationDialog(app);
+        if (g)
+            dlg->setGraph(g);
+        else
+            dlg->setSourceTable(t);
+        dlg->applySettings(s);
+        finishDialog(dlg);
+    } else if (toolId == QLatin1String("Integrate")) {
+        auto *dlg = new IntegrationXDialog(app, g, t, app);
+        dlg->applySettings(s);
+        finishDialog(dlg);
+    } else if (toolId == QLatin1String("Differentiate")) {
+        auto *dlg = new DifferentiationXDialog(app, g, t, app);
+        dlg->applySettings(s);
+        finishDialog(dlg);
+    } else {
+        app->showLinearFitDialog();
+    }
+}
+
+} // namespace
+
+void ApplicationWindow::showLinearFitDialog()
+{
+    if (isNonInteractiveContext(this))
+        return;
+    Graph *g = nullptr;
+    Table *t = nullptr;
+    resolveActiveAnalysisTarget(this, g, t);
+    if (!g && !t)
+        return;
+    LinearFitXDialog *dlg = new LinearFitXDialog(this, g, t, this);
+    dlg->setAttribute(Qt::WA_DeleteOnClose);
+    dlg->show();
+}
+
+void ApplicationWindow::runLastAnalysisDialog()
+{
+    dispatchLastAnalysisTool(this, true);
+}
+
+void ApplicationWindow::reopenLastAnalysisDialog()
+{
+    if (isNonInteractiveContext(this))
+        return;
+    dispatchLastAnalysisTool(this, false);
+}
+
+void ApplicationWindow::showOneSampleTTestDialog()
+{
+    if (isNonInteractiveContext(this))
+        return;
+    GraphStatsAndSurfaceFit::showTTestDialog(this, GraphStatsAndSurfaceFit::TTestOneSample);
+}
+
+void ApplicationWindow::showTwoSampleTTestDialog()
+{
+    if (isNonInteractiveContext(this))
+        return;
+    GraphStatsAndSurfaceFit::showTTestDialog(this, GraphStatsAndSurfaceFit::TTestTwoSample);
+}
+
+void ApplicationWindow::showPairedTTestDialog()
+{
+    if (isNonInteractiveContext(this))
+        return;
+    GraphStatsAndSurfaceFit::showTTestDialog(this, GraphStatsAndSurfaceFit::TTestPaired);
 }

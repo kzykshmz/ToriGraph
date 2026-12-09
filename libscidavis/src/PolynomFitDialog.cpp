@@ -27,133 +27,245 @@
  *                                                                         *
  ***************************************************************************/
 #include "PolynomFitDialog.h"
-#include "Graph.h"
-#include "ColorButton.h"
 #include "ApplicationWindow.h"
+#include "ColorButton.h"
+#include "Graph.h"
 #include "PolynomialFit.h"
+#include "RecalcEngine.h"
 
-#include <QSpinBox>
 #include <QCheckBox>
-#include <QMessageBox>
-#include <QLayout>
+#include <QComboBox>
+#include <QDialogButtonBox>
+#include <QGridLayout>
 #include <QGroupBox>
-#include <QPushButton>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLineEdit>
-#include <QComboBox>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QScopedValueRollback>
+#include <QSpinBox>
+#include <QVBoxLayout>
+#include <memory>
 
 PolynomFitDialog::PolynomFitDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
-    setWindowTitle(tr("Polynomial Fit Options"));
+    setWindowTitle(tr("Polynomial Fit"));
+    setObjectName(QStringLiteral("PolynomFitDialog"));
+    setAccessibleName(tr("Polynomial Fit"));
     setSizeGripEnabled(true);
+    setMinimumWidth(460);
 
-    QGroupBox *gb1 = new QGroupBox();
-    QGridLayout *gl1 = new QGridLayout(gb1);
-    gl1->addWidget(new QLabel(tr("Polynomial Fit of")), 0, 0);
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent);
+    QVBoxLayout *mainLayout = new QVBoxLayout(this);
 
-    boxName = new QComboBox();
-    gl1->addWidget(boxName, 0, 1);
+    d_frame = new XFunctionDialogFrame(QStringLiteral("PolyFit"), app, this, true, true, true);
 
-    gl1->addWidget(new QLabel(tr("Order (1 - 9, 1 = linear)")), 1, 0);
-    boxOrder = new QSpinBox();
+    QGroupBox *gbSettings = new QGroupBox(tr("Fit Settings"), this);
+    gbSettings->setObjectName(QStringLiteral("PolyFitSettingsGroup"));
+    QGridLayout *gl = new QGridLayout(gbSettings);
+    gl->addWidget(new QLabel(tr("Order (1 - 9, 1 = linear)"), gbSettings), 0, 0);
+    boxOrder = new QSpinBox(gbSettings);
+    boxOrder->setObjectName(QStringLiteral("PolyFitOrderSpin"));
+    boxOrder->setAccessibleName(tr("Polynomial Order"));
     boxOrder->setRange(1, 9);
     boxOrder->setValue(2);
-    gl1->addWidget(boxOrder, 1, 1);
+    gl->addWidget(boxOrder, 0, 1);
 
-    gl1->addWidget(new QLabel(tr("Fit curve Xmin")), 2, 0);
-    boxStart = new QLineEdit(tr("0"));
-    gl1->addWidget(boxStart, 2, 1);
-
-    gl1->addWidget(new QLabel(tr("Fit curve Xmax")), 3, 0);
-    boxEnd = new QLineEdit();
-    gl1->addWidget(boxEnd, 3, 1);
-
-    gl1->addWidget(new QLabel(tr("Color")), 4, 0);
-    btnColor = new ColorButton();
+    gl->addWidget(new QLabel(tr("Color"), gbSettings), 1, 0);
+    btnColor = new ColorButton(gbSettings);
+    btnColor->setObjectName(QStringLiteral("PolyFitColorBtn"));
+    btnColor->setAccessibleName(tr("Curve Color"));
     btnColor->setColor(QColor(Qt::red));
-    gl1->addWidget(btnColor, 4, 1);
+    gl->addWidget(btnColor, 1, 1);
 
-    boxShowFormula = new QCheckBox(tr("Show Formula on Graph?"));
-    boxShowFormula->setChecked(true);
-    gl1->addWidget(boxShowFormula, 5, 1);
-    gl1->setRowStretch(6, 1);
+    boxShowFormula = new QCheckBox(tr("Show formula on graph"), gbSettings);
+    boxShowFormula->setObjectName(QStringLiteral("PolyFitShowFormulaCheck"));
+    boxShowFormula->setAccessibleName(tr("Show formula on graph"));
+    boxShowFormula->setChecked(false);
+    gl->addWidget(boxShowFormula, 2, 0, 1, 2);
 
-    buttonFit = new QPushButton(tr("&Fit"));
+    d_frame->addToLayout(mainLayout, gbSettings);
+    boxName = d_frame->curveCombo();
+    boxStart = d_frame->fromEdit();
+    boxEnd = d_frame->toEdit();
+
+    QHBoxLayout *btnRow = new QHBoxLayout();
+    btnRow->addStretch();
+    buttonFit = new QPushButton(tr("&Fit"), this);
+    buttonFit->setObjectName(QStringLiteral("PolyFitOkBtn"));
+    buttonFit->setAccessibleName(tr("Fit"));
     buttonFit->setDefault(true);
+    buttonCancel = new QPushButton(tr("&Close"), this);
+    buttonCancel->setObjectName(QStringLiteral("PolyFitCancelBtn"));
+    buttonCancel->setAccessibleName(tr("Close"));
+    btnRow->addWidget(buttonFit);
+    btnRow->addWidget(buttonCancel);
+    mainLayout->addLayout(btnRow);
 
-    buttonCancel = new QPushButton(tr("&Close"));
+    connect(buttonFit, &QPushButton::clicked, this, &PolynomFitDialog::fit);
+    connect(buttonCancel, &QPushButton::clicked, this, &QDialog::reject);
+    connect(d_frame, &XFunctionDialogFrame::themeLoaded, this, &PolynomFitDialog::applySettings);
+    connect(d_frame, &XFunctionDialogFrame::themeRequestedForSave, this,
+            [this](QVariantMap &out) { out = currentSettings(); });
+}
 
-    QVBoxLayout *vl = new QVBoxLayout();
-    vl->addWidget(buttonFit);
-    vl->addWidget(buttonCancel);
-    vl->addStretch();
+QVariantMap PolynomFitDialog::currentSettings() const
+{
+    QVariantMap m;
+    d_frame->writeCommonTheme(m);
+    m.insert(QStringLiteral("order"), boxOrder->value());
+    m.insert(QStringLiteral("showFormula"), boxShowFormula->isChecked());
+    m.insert(QStringLiteral("color"), btnColor->color().name());
+    return m;
+}
 
-    QHBoxLayout *hlayout = new QHBoxLayout(this);
-    hlayout->addWidget(gb1);
-    hlayout->addLayout(vl);
+void PolynomFitDialog::applySettings(const QVariantMap &s)
+{
+    d_frame->applyCommonTheme(s);
+    if (s.contains(QStringLiteral("order")))
+        boxOrder->setValue(std::clamp(s.value(QStringLiteral("order")).toInt(), 1, 9));
+    if (s.contains(QStringLiteral("showFormula")))
+        boxShowFormula->setChecked(s.value(QStringLiteral("showFormula")).toBool());
+    if (s.contains(QStringLiteral("color"))) {
+        QColor c(s.value(QStringLiteral("color")).toString());
+        if (c.isValid())
+            btnColor->setColor(c);
+    }
+}
 
-    connect(buttonFit, SIGNAL(clicked()), this, SLOT(fit()));
-    connect(buttonCancel, SIGNAL(clicked()), this, SLOT(reject()));
-    connect(boxName, SIGNAL(activated(const QString &)), this,
-            SLOT(activateCurve(const QString &)));
+void PolynomFitDialog::accept()
+{
+    fit();
 }
 
 void PolynomFitDialog::fit()
 {
-    QString curveName = boxName->currentText();
-    QStringList curvesList = graph->analysableCurvesList();
-    if (!curvesList.contains(curveName)) {
-        QMessageBox::critical(this, tr("Warning"),
-                              tr("The curve <b> %1 </b> doesn't exist anymore! Operation aborted!")
-                                      .arg(curveName));
-        boxName->clear();
-        boxName->addItems(curvesList);
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
+    if (!app) {
+        QDialog::accept();
         return;
     }
 
-    ApplicationWindow *app = (ApplicationWindow *)this->parent();
-    PolynomialFit *fitter =
-            new PolynomialFit(app, graph, boxOrder->value(), boxShowFormula->isChecked());
-    if (fitter->setDataFromCurve(curveName, boxStart->text().toDouble(),
-                                 boxEnd->text().toDouble())) {
-        fitter->setColor(btnColor->color());
-        fitter->scaleErrors(app->fit_scale_errors);
-        fitter->setOutputPrecision(app->fit_output_precision);
-        fitter->generateFunction(app->generateUniformFitPoints, app->fitPoints);
-        fitter->fit();
-        delete fitter;
+    bool okFrom = false, okTo = false;
+    const double start = d_frame->effectiveFrom(&okFrom);
+    const double end = d_frame->effectiveTo(&okTo);
+    if (!okFrom || !okTo || !(start < end)) {
+        QMessageBox::warning(this, tr("Input error"),
+                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        return;
     }
+
+    const int order = boxOrder->value();
+    const bool showLegend = boxShowFormula->isChecked();
+    const QColor color = btnColor->color();
+    const QVariantMap settings = currentSettings();
+    RecalcManager::recordLastAnalysisTool(QStringLiteral("PolyFit"), settings);
+    const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
+    if (RecalcManager *mgr = RecalcManager::instance(app))
+        mgr->setRecalcMode(rMode);
+
+    Graph *g = d_frame->graph();
+    Table *srcTbl = d_frame->selectedTable();
+    const bool plotCurve = d_frame->plotResultToGraph();
+    QScopedValueRollback<bool> logGuard(app->writeFitResultsToLog, d_frame->writeToLog());
+
+    std::unique_ptr<PolynomialFit> fitter;
+    QString curveTitle;
+    QStringList curvesBefore;
+    if (g) {
+        curveTitle = d_frame->selectedCurveName();
+        if (curveTitle.isEmpty() && !g->analysableCurvesList().isEmpty())
+            curveTitle = g->analysableCurvesList().first();
+        curvesBefore = g->curvesList();
+        fitter.reset(new PolynomialFit(app, g, curveTitle, start, end, order, showLegend));
+    } else if (srcTbl) {
+        fitter.reset(new PolynomialFit(app, static_cast<Graph *>(nullptr), order, showLegend));
+        fitter->setDataFromTable(srcTbl, d_frame->selectedXColumnName(),
+                                 d_frame->selectedYColumnName(), d_frame->selectedStartRow(),
+                                 d_frame->selectedEndRow(), start, end);
+    }
+    if (!fitter || fitter->error())
+        return;
+
+    fitter->setColor(color);
+    fitter->suppressCurveOutput(!(plotCurve && g != nullptr));
+    fitter->fit();
+
+    if (fitter->error() || fitter->results().empty())
+        return;
+
+    Table *outSheet = nullptr;
+    const auto outDest = d_frame->outputDestination();
+    if (outDest != XFunctionDialogFrame::OutputNone) {
+        Table *targetBookTbl = (outDest == XFunctionDialogFrame::OutputSourceWorkbookSheet)
+                ? srcTbl
+                : nullptr;
+        outSheet = RecalcManager::writeFitResultSheet(
+                app, targetBookTbl, QStringLiteral("FitPoly"),
+                tr("Polynomial Fit (Order %1)").arg(order), fitter->parameterNames(),
+                fitter->results(), fitter->errors(), fitter->rSquare(), fitter->reducedChiSquare(),
+                fitter->degreesOfFreedom(), fitter->rss(), g == nullptr);
+    }
+
+    if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
+        const QStringList curvesAfter = g->curvesList();
+        QString outCurveTitle;
+        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+            if (!curvesBefore.contains(curvesAfter[i])) {
+                outCurveTitle = curvesAfter[i];
+                break;
+            }
+        }
+        QVariantMap linkParams;
+        linkParams.insert(QStringLiteral("order"), order);
+        linkParams.insert(QStringLiteral("showFormula"), showLegend);
+        linkParams.insert(QStringLiteral("xFrom"), start);
+        linkParams.insert(QStringLiteral("xTo"), end);
+        linkParams.insert(QStringLiteral("color"), color.name());
+        if (!outCurveTitle.isEmpty()) {
+            RecalcManager::instance(app)->registerLink(app, g, srcTbl, curveTitle, outCurveTitle,
+                                                       RecalcManager::OpPolyFit, linkParams,
+                                                       outSheet);
+        }
+    } else if (srcTbl && outSheet) {
+        RecalcManager::instance(app)->markStaticResultTable(srcTbl, outSheet,
+                                                            tr("Polynomial Fit"));
+    }
+
+    QDialog::accept();
 }
 
 void PolynomFitDialog::setGraph(Graph *g)
 {
     graph = g;
-    boxName->addItems(g->analysableCurvesList());
+    d_src_table = nullptr;
+    d_frame->setPlotResultToGraph(g != nullptr);
+    d_frame->initializeInput(g, nullptr);
+    if (g)
+        connect(g, SIGNAL(dataRangeChanged()), this, SLOT(changeDataRange()),
+                Qt::UniqueConnection);
+}
 
-    QString selectedCurve = g->selectedCurveTitle();
-    if (!selectedCurve.isEmpty()) {
-        int index = boxName->findText(selectedCurve);
-        boxName->setCurrentIndex(index);
-    }
-    activateCurve(boxName->currentText());
-
-    connect(graph, SIGNAL(closedGraph()), this, SLOT(close()));
-    connect(graph, SIGNAL(dataRangeChanged()), this, SLOT(changeDataRange()));
+void PolynomFitDialog::setSourceTable(Table *t)
+{
+    graph = nullptr;
+    d_src_table = t;
+    d_frame->setPlotResultToGraph(false);
+    d_frame->initializeInput(nullptr, t);
 }
 
 void PolynomFitDialog::activateCurve(const QString &curveName)
 {
-    double start, end;
-    graph->range(graph->curveIndex(curveName), start, end);
-
-    boxStart->setText(QString::number(start, 'g', 15));
-    boxEnd->setText(QString::number(end, 'g', 15));
+    d_frame->setActiveCurveName(curveName);
 }
 
 void PolynomFitDialog::changeDataRange()
 {
-    double start = graph->selectedXStartValue();
-    double end = graph->selectedXEndValue();
-    boxStart->setText(QString::number(qMin(start, end), 'g', 15));
-    boxEnd->setText(QString::number(qMax(start, end), 'g', 15));
+    if (!graph)
+        return;
+    double start = 0.0, end = 0.0;
+    graph->range(graph->curveIndex(d_frame->selectedCurveName()), start, end);
+    if (start < end)
+        d_frame->setRangeFromExact(start, end);
 }

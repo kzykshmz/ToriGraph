@@ -780,43 +780,60 @@ void MultiPeakFit::setNumPeaks(int n)
     if (!d_per_peak_profiles.isEmpty()) {
         d_explanation = tr("Mixed-Profile(%1) multi-peak").arg(d_peaks);
     } else {
+        QString modelObjName = QStringLiteral("MultiPeak");
         switch (d_profile) {
         case Gauss:
             d_explanation = tr("Gauss Fit");
+            modelObjName = QStringLiteral("Gauss");
             break;
         case Lorentz:
             d_explanation = tr("Lorentz Fit");
+            modelObjName = QStringLiteral("Lorentz");
             break;
         case GaussAmp:
             d_explanation = tr("GaussAmp Fit");
+            modelObjName = QStringLiteral("GaussAmp");
             break;
         case PseudoVoigt:
             d_explanation = tr("PseudoVoigt Fit");
+            modelObjName = QStringLiteral("PseudoVoigt");
             break;
         case PearsonVII:
             d_explanation = tr("PearsonVII Fit");
+            modelObjName = QStringLiteral("PearsonVII");
             break;
         case Voigt:
             d_explanation = tr("Voigt Fit");
+            modelObjName = QStringLiteral("Voigt");
             break;
         case BiGaussian:
             d_explanation = tr("BiGaussian Fit");
+            modelObjName = QStringLiteral("BiGaussian");
             break;
         case EMG:
             d_explanation = tr("EMG Fit");
+            modelObjName = QStringLiteral("EMG");
             break;
         case LogNormal:
             d_explanation = tr("LogNormal Fit");
+            modelObjName = QStringLiteral("LogNormal");
             break;
         case Asym2Sig:
             d_explanation = tr("Asym2Sig Fit");
+            modelObjName = QStringLiteral("Asym2Sig");
             break;
         case DoniachSunjic:
             d_explanation = tr("DoniachSunjic Fit");
+            modelObjName = QStringLiteral("DoniachSunjic");
             break;
         }
-        if (d_peaks > 1)
+        if (d_peaks > 1) {
             d_explanation += "(" + QString::number(d_peaks) + ") " + tr("multi-peak");
+            setObjectName(QStringLiteral("MultiPeak"));
+        } else {
+            // B-79: single peak uses the model name rather than MultiPeak
+            setObjectName(modelObjName);
+        }
     }
 
     d_p = 3 * d_peaks + 1;
@@ -2608,7 +2625,8 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
     std::vector<double> X(d_points);
     std::vector<double> Y(d_points);
     int i, j;
-    int peaks_aux = generate_peak_curves ? d_peaks : 0;
+    // B-79: single-peak fit does not create redundant component peak curves
+    int peaks_aux = (generate_peak_curves && d_peaks > 1) ? d_peaks : 0;
 
     const bool nonAnalyticSubBaseline =
             (d_baseline_subtracted && d_last_baseline.size() == d_x.size()

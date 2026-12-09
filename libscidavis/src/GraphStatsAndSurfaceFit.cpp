@@ -2645,6 +2645,7 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
     struct GroupData
     {
         QString label;
+        QString displayLabel;
         std::vector<double> vals;
         double mean = 0.0;
         double var = 0.0;
@@ -2659,6 +2660,8 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
             continue;
         GroupData gd;
         gd.label = col->name();
+        const QString ln = col->longName().trimmed();
+        gd.displayLabel = ln.isEmpty() ? col->name() : ln;
         for (int r = 0; r < col->rowCount(); ++r) {
             double v = 0.0;
             if (readNumericColumnCell(col, r, v))
@@ -2972,6 +2975,77 @@ Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow 
     resTbl->column(5)->setValueAt(0, pAnova);
     resTbl->column(6)->setValueAt(0, etaSq);
     resTbl->column(7)->setTextAt(0, starRatingForP(pAnova));
+
+    // B-80: companion Descriptive Statistics + SS/df/MS/F/p ANOVA sheet inside source workbook + log
+    if (Table *statsSheet = RecalcManager::createWorkbookResultSheet(
+                app, srcTable, QStringLiteral("AnovaStats"), K + 4, 6,
+                QObject::tr("Descriptive Stats & One-Way ANOVA"), false)) {
+        const QStringList hdrs = { QObject::tr("Item"), QObject::tr("N / df"),
+                                   QObject::tr("Mean / SS"), QObject::tr("SD / MS"),
+                                   QObject::tr("SEM / F"), QObject::tr("Min..Max / p") };
+        for (int c = 0; c < 6; ++c) {
+            if (Column *sc = statsSheet->column(c))
+                sc->setLongName(hdrs[c]);
+        }
+        statsSheet->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int c = 1; c <= 4; ++c)
+            statsSheet->column(c)->setColumnMode(SciDAVis::ColumnMode::Numeric);
+        statsSheet->column(5)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int k = 0; k < K; ++k) {
+            const GroupData &gd = groups[static_cast<size_t>(k)];
+            const double sd = std::sqrt(std::max(0.0, gd.var));
+            const double sem = gd.vals.empty() ? 0.0 : sd / std::sqrt(double(gd.vals.size()));
+            statsSheet->column(0)->setTextAt(k, gd.displayLabel);
+            statsSheet->column(1)->setValueAt(k, double(gd.vals.size()));
+            statsSheet->column(2)->setValueAt(k, gd.mean);
+            statsSheet->column(3)->setValueAt(k, sd);
+            statsSheet->column(4)->setValueAt(k, sem);
+            statsSheet->column(5)->setTextAt(
+                    k, QStringLiteral("%1 .. %2").arg(gd.minV, 0, 'g', 4).arg(gd.maxV, 0, 'g', 4));
+        }
+        const int rModel = K + 1;
+        statsSheet->column(0)->setTextAt(rModel, QObject::tr("ANOVA: Model (Between)"));
+        statsSheet->column(1)->setValueAt(rModel, df1);
+        statsSheet->column(2)->setValueAt(rModel, ssBetween);
+        statsSheet->column(3)->setValueAt(rModel, msBetween);
+        statsSheet->column(4)->setValueAt(rModel, fStat);
+        statsSheet->column(5)->setTextAt(rModel, QString::number(pAnova, 'g', 5));
+
+        const int rErr = K + 2;
+        statsSheet->column(0)->setTextAt(rErr, QObject::tr("ANOVA: Error (Within)"));
+        statsSheet->column(1)->setValueAt(rErr, df2);
+        statsSheet->column(2)->setValueAt(rErr, ssWithin);
+        statsSheet->column(3)->setValueAt(rErr, msWithin);
+
+        const int rTot = K + 3;
+        statsSheet->column(0)->setTextAt(rTot, QObject::tr("ANOVA: Total"));
+        statsSheet->column(1)->setValueAt(rTot, df1 + df2);
+        statsSheet->column(2)->setValueAt(rTot, ssBetween + ssWithin);
+        RecalcManager::instance(app)->markStaticResultTable(srcTable, statsSheet,
+                                                            QObject::tr("One-Way ANOVA"));
+    }
+    if (app->writeFitResultsToLog) {
+        QString msg = QStringLiteral("[%1 - %2]\n")
+                              .arg(QObject::tr("One-Way ANOVA"), srcTable->objectName());
+        for (const GroupData &gd : groups) {
+            const double sd = std::sqrt(std::max(0.0, gd.var));
+            msg += QStringLiteral("  %1: N=%2, Mean=%3, SD=%4\n")
+                           .arg(gd.displayLabel)
+                           .arg(int(gd.vals.size()))
+                           .arg(gd.mean, 0, 'g', 5)
+                           .arg(sd, 0, 'g', 5);
+        }
+        msg += QStringLiteral("  Model(df=%1, SS=%2, MS=%3, F=%4, p=%5), Error(df=%6, SS=%7, MS=%8)\n")
+                       .arg(df1, 0, 'g', 4)
+                       .arg(ssBetween, 0, 'g', 5)
+                       .arg(msBetween, 0, 'g', 5)
+                       .arg(fStat, 0, 'g', 5)
+                       .arg(pAnova, 0, 'g', 5)
+                       .arg(df2, 0, 'g', 4)
+                       .arg(ssWithin, 0, 'g', 5)
+                       .arg(msWithin, 0, 'g', 5);
+        app->updateLog(msg);
+    }
 
     // Rows 1..M: Post-hoc comparisons
     for (size_t m = 0; m < M; ++m) {
@@ -4284,10 +4358,19 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
         if (idx < 0 || idx >= tables.size())
             return;
         Table *t = tables[idx];
+        bool hasAnyY = false;
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (t->colPlotDesignation(c) == SciDAVis::Y) {
+                hasAnyY = true;
+                break;
+            }
+        }
         for (int c = 0; c < t->numCols(); ++c) {
             QListWidgetItem *it = new QListWidgetItem(t->column(c)->name(), colList);
-            if (t->colPlotDesignation(c) == SciDAVis::Y || t->numCols() <= 3)
+            if (t->colPlotDesignation(c) == SciDAVis::Y
+                || (!hasAnyY && t->colPlotDesignation(c) != SciDAVis::X)) {
                 it->setSelected(true);
+            }
         }
         refreshControlGroups();
     };
@@ -10218,4 +10301,426 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
         plotHierarchicalDendrogram(app, tables[cbTable->currentIndex()], selected,
                                    cbLinkage->currentData().toInt());
     }
+}
+
+namespace {
+
+double computeTTestTailP(double tStat, double df, GraphStatsAndSurfaceFit::TTestTail tail)
+{
+    if (!std::isfinite(tStat) || df <= 0.0)
+        return 1.0;
+    const double absT = std::abs(tStat);
+    double p = 1.0;
+    if (tail == GraphStatsAndSurfaceFit::TailTwoSided) {
+        p = 2.0 * gsl_cdf_tdist_Q(absT, df);
+    } else if (tail == GraphStatsAndSurfaceFit::TailUpper) {
+        p = (tStat >= 0.0) ? gsl_cdf_tdist_Q(tStat, df) : gsl_cdf_tdist_P(-tStat, df);
+    } else {
+        p = (tStat <= 0.0) ? gsl_cdf_tdist_Q(-tStat, df) : gsl_cdf_tdist_P(tStat, df);
+    }
+    return std::clamp(p, 0.0, 1.0);
+}
+
+void computeMeanAndSD(const std::vector<double> &vals, double &outMean, double &outSD)
+{
+    outMean = 0.0;
+    outSD = 0.0;
+    if (vals.empty())
+        return;
+    outMean = std::accumulate(vals.begin(), vals.end(), 0.0) / double(vals.size());
+    if (vals.size() < 2)
+        return;
+    double ss = 0.0;
+    for (double v : vals) {
+        const double d = v - outMean;
+        ss += d * d;
+    }
+    outSD = std::sqrt(ss / double(vals.size() - 1));
+}
+
+} // namespace
+
+GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
+        ApplicationWindow *app, Table *srcTable, const QString &col1Name,
+        const QString &col2Name, TTestMode mode, double testMean, TTestTail tail, double alpha,
+        bool createSheet)
+{
+    TTestResult res;
+    res.mode = int(mode);
+    res.tail = int(tail);
+    res.alpha = std::clamp(std::isfinite(alpha) ? alpha : 0.05, 1e-6, 0.5);
+    if (!app || !srcTable)
+        return res;
+
+    Column *c1 = resolveTableColumn(srcTable, col1Name);
+    Column *c2 = (mode != TTestOneSample) ? resolveTableColumn(srcTable, col2Name) : nullptr;
+    if (!c1 || (mode != TTestOneSample && !c2))
+        return res;
+
+    std::vector<double> v1, v2;
+    if (mode == TTestPaired) {
+        const int nRows = std::min(c1->rowCount(), c2->rowCount());
+        for (int r = 0; r < nRows; ++r) {
+            double a = 0.0, b = 0.0;
+            if (readNumericColumnCell(c1, r, a) && readNumericColumnCell(c2, r, b)) {
+                v1.push_back(a);
+                v2.push_back(b);
+            }
+        }
+        if (v1.size() < 2)
+            return res;
+        res.n1 = int(v1.size());
+        res.n2 = int(v2.size());
+        computeMeanAndSD(v1, res.mean1, res.sd1);
+        computeMeanAndSD(v2, res.mean2, res.sd2);
+
+        std::vector<double> diffs(v1.size(), 0.0);
+        for (size_t i = 0; i < v1.size(); ++i)
+            diffs[i] = v1[i] - v2[i];
+        double diffMean = 0.0, diffSD = 0.0;
+        computeMeanAndSD(diffs, diffMean, diffSD);
+        res.meanDiff = diffMean - testMean;
+        res.dfStudent = double(diffs.size() - 1);
+        const double se = diffSD / std::sqrt(double(diffs.size()));
+        res.tStudent = (se > 1e-30) ? (res.meanDiff / se)
+                                    : ((std::abs(res.meanDiff) < 1e-30) ? 0.0
+                                                                        : (res.meanDiff > 0 ? 1e6 : -1e6));
+        res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
+        res.tWelch = res.tStudent;
+        res.dfWelch = res.dfStudent;
+        res.pWelch = res.pStudent;
+        const double tCrit = gsl_cdf_tdist_Pinv(1.0 - res.alpha * 0.5, res.dfStudent);
+        res.ciLow = res.meanDiff - tCrit * se;
+        res.ciHigh = res.meanDiff + tCrit * se;
+    } else if (mode == TTestOneSample) {
+        for (int r = 0; r < c1->rowCount(); ++r) {
+            double a = 0.0;
+            if (readNumericColumnCell(c1, r, a))
+                v1.push_back(a);
+        }
+        if (v1.size() < 2)
+            return res;
+        res.n1 = int(v1.size());
+        computeMeanAndSD(v1, res.mean1, res.sd1);
+        res.meanDiff = res.mean1 - testMean;
+        res.dfStudent = double(v1.size() - 1);
+        const double se = res.sd1 / std::sqrt(double(v1.size()));
+        res.tStudent = (se > 1e-30) ? (res.meanDiff / se)
+                                    : ((std::abs(res.meanDiff) < 1e-30) ? 0.0
+                                                                        : (res.meanDiff > 0 ? 1e6 : -1e6));
+        res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
+        res.tWelch = res.tStudent;
+        res.dfWelch = res.dfStudent;
+        res.pWelch = res.pStudent;
+        const double tCrit = gsl_cdf_tdist_Pinv(1.0 - res.alpha * 0.5, res.dfStudent);
+        res.ciLow = res.meanDiff - tCrit * se;
+        res.ciHigh = res.meanDiff + tCrit * se;
+    } else {
+        for (int r = 0; r < c1->rowCount(); ++r) {
+            double a = 0.0;
+            if (readNumericColumnCell(c1, r, a))
+                v1.push_back(a);
+        }
+        for (int r = 0; r < c2->rowCount(); ++r) {
+            double b = 0.0;
+            if (readNumericColumnCell(c2, r, b))
+                v2.push_back(b);
+        }
+        if (v1.size() < 2 || v2.size() < 2)
+            return res;
+        res.n1 = int(v1.size());
+        res.n2 = int(v2.size());
+        computeMeanAndSD(v1, res.mean1, res.sd1);
+        computeMeanAndSD(v2, res.mean2, res.sd2);
+        res.meanDiff = res.mean1 - res.mean2;
+
+        const double n1 = double(res.n1), n2 = double(res.n2);
+        const double var1 = res.sd1 * res.sd1;
+        const double var2 = res.sd2 * res.sd2;
+        res.dfStudent = n1 + n2 - 2.0;
+        const double s2Pool = ((n1 - 1.0) * var1 + (n2 - 1.0) * var2) / res.dfStudent;
+        const double sePool = std::sqrt(std::max(0.0, s2Pool * (1.0 / n1 + 1.0 / n2)));
+        res.tStudent = (sePool > 1e-30) ? ((res.meanDiff - testMean) / sePool)
+                                        : ((std::abs(res.meanDiff - testMean) < 1e-30)
+                                                   ? 0.0
+                                                   : (res.meanDiff > testMean ? 1e6 : -1e6));
+        res.pStudent = computeTTestTailP(res.tStudent, res.dfStudent, tail);
+
+        const double se1 = var1 / n1;
+        const double se2 = var2 / n2;
+        const double seWelch = std::sqrt(std::max(0.0, se1 + se2));
+        const double wDen = (se1 * se1) / (n1 - 1.0) + (se2 * se2) / (n2 - 1.0);
+        res.dfWelch = (wDen > 1e-30) ? ((se1 + se2) * (se1 + se2) / wDen) : res.dfStudent;
+        res.tWelch = (seWelch > 1e-30) ? ((res.meanDiff - testMean) / seWelch) : res.tStudent;
+        res.pWelch = computeTTestTailP(res.tWelch, res.dfWelch, tail);
+
+        if (var2 > 1e-30 && var1 >= 0.0) {
+            res.fVariance = var1 / var2;
+            const double pLo = gsl_cdf_fdist_P(res.fVariance, n1 - 1.0, n2 - 1.0);
+            const double pHi = gsl_cdf_fdist_Q(res.fVariance, n1 - 1.0, n2 - 1.0);
+            res.pVariance = std::clamp(2.0 * std::min(pLo, pHi), 0.0, 1.0);
+        }
+        const double tCrit = gsl_cdf_tdist_Pinv(1.0 - res.alpha * 0.5, res.dfStudent);
+        res.ciLow = res.meanDiff - tCrit * sePool;
+        res.ciHigh = res.meanDiff + tCrit * sePool;
+    }
+
+    res.valid = true;
+    const QString title = (mode == TTestOneSample) ? QObject::tr("One-Sample t-Test")
+            : (mode == TTestPaired)                ? QObject::tr("Paired t-Test")
+                                                   : QObject::tr("Two-Sample t-Test");
+    const QString prefix = (mode == TTestOneSample) ? QStringLiteral("OneSampleTTest")
+            : (mode == TTestPaired)                 ? QStringLiteral("PairedTTest")
+                                                    : QStringLiteral("TwoSampleTTest");
+    const QString tailLabel = (tail == TailUpper) ? QObject::tr("Upper-tailed (> 0)")
+            : (tail == TailLower)                 ? QObject::tr("Lower-tailed (< 0)")
+                                                  : QObject::tr("Two-tailed (!= 0)");
+    const QString label1 = c1->longName().trimmed().isEmpty() ? c1->name() : c1->longName().trimmed();
+    const QString label2 = c2
+            ? (c2->longName().trimmed().isEmpty() ? c2->name() : c2->longName().trimmed())
+            : QString();
+
+    if (createSheet) {
+        const int nRows = (mode == TTestTwoSample) ? 8 : 6;
+        if (Table *tbl = RecalcManager::createWorkbookResultSheet(app, srcTable, prefix, nRows, 5,
+                                                                  title, true)) {
+            const QStringList hdrs = { QObject::tr("Item / Statistic"), QObject::tr("N / df"),
+                                       QObject::tr("Value / t"), QObject::tr("SD / p-value"),
+                                       QObject::tr("Notes / CI") };
+            for (int c = 0; c < 5; ++c) {
+                if (Column *col = tbl->column(c))
+                    col->setLongName(hdrs[c]);
+            }
+            tbl->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+            for (int c = 1; c <= 3; ++c)
+                tbl->column(c)->setColumnMode(SciDAVis::ColumnMode::Numeric);
+            tbl->column(4)->setColumnMode(SciDAVis::ColumnMode::Text);
+
+            tbl->column(0)->setTextAt(0, label1);
+            tbl->column(1)->setValueAt(0, res.n1);
+            tbl->column(2)->setValueAt(0, res.mean1);
+            tbl->column(3)->setValueAt(0, res.sd1);
+            tbl->column(4)->setTextAt(0, tailLabel);
+
+            int r = 1;
+            if (mode != TTestOneSample) {
+                tbl->column(0)->setTextAt(r, label2);
+                tbl->column(1)->setValueAt(r, res.n2);
+                tbl->column(2)->setValueAt(r, res.mean2);
+                tbl->column(3)->setValueAt(r, res.sd2);
+                ++r;
+            }
+            tbl->column(0)->setTextAt(r, QObject::tr("Mean Difference (Diff - H0)"));
+            tbl->column(1)->setValueAt(r, res.n1);
+            tbl->column(2)->setValueAt(r, res.meanDiff);
+            tbl->column(3)->setValueAt(r, testMean);
+            tbl->column(4)->setTextAt(
+                    r, QStringLiteral("[%1, %2]").arg(res.ciLow, 0, 'g', 5).arg(res.ciHigh, 0, 'g', 5));
+            ++r;
+
+            const bool rejectStudent = (res.pStudent < res.alpha);
+            tbl->column(0)->setTextAt(r,
+                                      mode == TTestTwoSample ? QObject::tr("Student's t-Test")
+                                                             : QObject::tr("t-Test"));
+            tbl->column(1)->setValueAt(r, res.dfStudent);
+            tbl->column(2)->setValueAt(r, res.tStudent);
+            tbl->column(3)->setValueAt(r, res.pStudent);
+            tbl->column(4)->setTextAt(
+                    r, rejectStudent ? QObject::tr("Reject H0 (alpha=%1)").arg(res.alpha)
+                                     : QObject::tr("Do not reject H0 (alpha=%1)").arg(res.alpha));
+            ++r;
+
+            if (mode == TTestTwoSample) {
+                tbl->column(0)->setTextAt(r, QObject::tr("Welch's t-Test"));
+                tbl->column(1)->setValueAt(r, res.dfWelch);
+                tbl->column(2)->setValueAt(r, res.tWelch);
+                tbl->column(3)->setValueAt(r, res.pWelch);
+                tbl->column(4)->setTextAt(
+                        r, (res.pWelch < res.alpha) ? QObject::tr("Reject H0")
+                                                    : QObject::tr("Do not reject H0"));
+                ++r;
+
+                tbl->column(0)->setTextAt(r, QObject::tr("F-Test (Variance Ratio)"));
+                tbl->column(1)->setValueAt(r, double(res.n1 - 1));
+                tbl->column(2)->setValueAt(r, res.fVariance);
+                tbl->column(3)->setValueAt(r, res.pVariance);
+                tbl->column(4)->setTextAt(r, starRatingForP(res.pVariance));
+                ++r;
+            }
+            tbl->column(0)->setTextAt(r, QObject::tr("Significance"));
+            tbl->column(3)->setValueAt(r, res.pStudent);
+            tbl->column(4)->setTextAt(r, starRatingForP(res.pStudent));
+            res.resultTable = tbl;
+            RecalcManager::instance(app)->markStaticResultTable(srcTable, tbl, title);
+        }
+    }
+
+    if (app->writeFitResultsToLog) {
+        QString msg = QStringLiteral("[%1 - %2]\n").arg(title, srcTable->objectName());
+        msg += QStringLiteral("  %1 (N=%2, Mean=%3, SD=%4)\n")
+                       .arg(label1)
+                       .arg(res.n1)
+                       .arg(res.mean1, 0, 'g', 5)
+                       .arg(res.sd1, 0, 'g', 5);
+        if (mode != TTestOneSample) {
+            msg += QStringLiteral("  %1 (N=%2, Mean=%3, SD=%4)\n")
+                           .arg(label2)
+                           .arg(res.n2)
+                           .arg(res.mean2, 0, 'g', 5)
+                           .arg(res.sd2, 0, 'g', 5);
+        }
+        msg += QStringLiteral("  %1: t=%2, df=%3, p=%4, %5% CI=[%6, %7]\n")
+                       .arg(tailLabel)
+                       .arg(res.tStudent, 0, 'g', 5)
+                       .arg(res.dfStudent, 0, 'g', 4)
+                       .arg(res.pStudent, 0, 'g', 5)
+                       .arg(100.0 * (1.0 - res.alpha), 0, 'f', 1)
+                       .arg(res.ciLow, 0, 'g', 5)
+                       .arg(res.ciHigh, 0, 'g', 5);
+        app->updateLog(msg);
+    }
+    return res;
+}
+
+void GraphStatsAndSurfaceFit::showTTestDialog(ApplicationWindow *app, TTestMode initialMode)
+{
+    if (!app)
+        return;
+    QList<Table *> tables = allProjectTables(app);
+    if (tables.isEmpty()) {
+        if (!isNonInteractiveApp(app))
+            QMessageBox::information(app, QObject::tr("Hypothesis Testing (t-Test)"),
+                                     QObject::tr("Create or open a table with numeric columns first."));
+        return;
+    }
+
+    QDialog dlg(app);
+    dlg.setWindowTitle(QObject::tr("Hypothesis Testing (t-Test)"));
+    dlg.setObjectName(QStringLiteral("TTestDialog"));
+    dlg.setAccessibleName(QObject::tr("Hypothesis Testing (t-Test)"));
+    dlg.setMinimumWidth(440);
+    QVBoxLayout *lay = new QVBoxLayout(&dlg);
+    QFormLayout *fl = new QFormLayout();
+
+    QComboBox *modeCombo = new QComboBox(&dlg);
+    modeCombo->setObjectName(QStringLiteral("TTestModeCombo"));
+    modeCombo->addItem(QObject::tr("One-Sample t-Test"), int(TTestOneSample));
+    modeCombo->addItem(QObject::tr("Two-Sample t-Test"), int(TTestTwoSample));
+    modeCombo->addItem(QObject::tr("Paired t-Test"), int(TTestPaired));
+    modeCombo->setCurrentIndex(std::clamp(int(initialMode), 0, 2));
+    fl->addRow(QObject::tr("Test Type:"), modeCombo);
+
+    QComboBox *tableCombo = new QComboBox(&dlg);
+    tableCombo->setObjectName(QStringLiteral("TTestTableCombo"));
+    Table *activeTbl = qobject_cast<Table *>(app->d_workspace.activeSubWindow());
+    int activeIdx = 0;
+    for (int i = 0; i < tables.size(); ++i) {
+        tableCombo->addItem(tables[i]->objectName());
+        if (tables[i] == activeTbl)
+            activeIdx = i;
+    }
+    tableCombo->setCurrentIndex(activeIdx);
+    fl->addRow(QObject::tr("Table:"), tableCombo);
+
+    QComboBox *col1Combo = new QComboBox(&dlg);
+    col1Combo->setObjectName(QStringLiteral("TTestCol1Combo"));
+    fl->addRow(QObject::tr("Data Column 1:"), col1Combo);
+
+    QComboBox *col2Combo = new QComboBox(&dlg);
+    col2Combo->setObjectName(QStringLiteral("TTestCol2Combo"));
+    fl->addRow(QObject::tr("Data Column 2:"), col2Combo);
+
+    QDoubleSpinBox *mean0Spin = new QDoubleSpinBox(&dlg);
+    mean0Spin->setObjectName(QStringLiteral("TTestMean0Spin"));
+    mean0Spin->setRange(-1e12, 1e12);
+    mean0Spin->setDecimals(6);
+    mean0Spin->setValue(0.0);
+    fl->addRow(QObject::tr("Hypothesized Mean (H0):"), mean0Spin);
+
+    QComboBox *tailCombo = new QComboBox(&dlg);
+    tailCombo->setObjectName(QStringLiteral("TTestTailCombo"));
+    tailCombo->addItem(QObject::tr("Two-tailed (!=)"), int(TailTwoSided));
+    tailCombo->addItem(QObject::tr("Upper-tailed (>)"), int(TailUpper));
+    tailCombo->addItem(QObject::tr("Lower-tailed (<)"), int(TailLower));
+    fl->addRow(QObject::tr("Alternative Hypothesis:"), tailCombo);
+
+    QDoubleSpinBox *alphaSpin = new QDoubleSpinBox(&dlg);
+    alphaSpin->setObjectName(QStringLiteral("TTestAlphaSpin"));
+    alphaSpin->setRange(0.0001, 0.49);
+    alphaSpin->setDecimals(4);
+    alphaSpin->setSingleStep(0.01);
+    alphaSpin->setValue(0.05);
+    fl->addRow(QObject::tr("Significance Level (alpha):"), alphaSpin);
+
+    QCheckBox *sheetCheck = new QCheckBox(QObject::tr("Output Result Sheet in Workbook"), &dlg);
+    sheetCheck->setObjectName(QStringLiteral("TTestOutputSheetCheck"));
+    sheetCheck->setChecked(true);
+    fl->addRow(QString(), sheetCheck);
+    lay->addLayout(fl);
+
+    QDialogButtonBox *btns =
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    QPushButton *okBtn = btns->button(QDialogButtonBox::Ok);
+    lay->addWidget(btns);
+
+    auto populateColumns = [&]() {
+        col1Combo->clear();
+        col2Combo->clear();
+        const int tidx = tableCombo->currentIndex();
+        if (tidx < 0 || tidx >= tables.size())
+            return;
+        Table *t = tables[tidx];
+        QList<int> yCols;
+        QList<int> nonXCols;
+        for (int c = 0; c < t->numCols(); ++c) {
+            Column *col = t->column(c);
+            if (!columnHasNumericValues(col))
+                continue;
+            const int idx1 = col1Combo->count();
+            col1Combo->addItem(col->name());
+            col2Combo->addItem(col->name());
+            if (col->plotDesignation() == SciDAVis::Y)
+                yCols.append(idx1);
+            if (col->plotDesignation() != SciDAVis::X)
+                nonXCols.append(idx1);
+        }
+        // A-04: Never auto-select an X column as a default t-test target
+        const QList<int> &pref = !yCols.isEmpty() ? yCols : nonXCols;
+        if (!pref.isEmpty()) {
+            col1Combo->setCurrentIndex(pref.first());
+            if (pref.size() >= 2)
+                col2Combo->setCurrentIndex(pref[1]);
+            else if (col2Combo->count() > 1)
+                col2Combo->setCurrentIndex(pref.first());
+        }
+    };
+    auto syncModeUi = [&]() {
+        const auto m = static_cast<TTestMode>(modeCombo->currentData().toInt());
+        col2Combo->setEnabled(m != TTestOneSample);
+        const bool hasCol1 = (col1Combo->count() > 0);
+        const bool hasCol2 = (m == TTestOneSample) || (col2Combo->count() > 0);
+        if (okBtn)
+            okBtn->setEnabled(hasCol1 && hasCol2);
+    };
+    populateColumns();
+    syncModeUi();
+
+    QObject::connect(tableCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+                     [&](int) {
+                         populateColumns();
+                         syncModeUi();
+                     });
+    QObject::connect(modeCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), &dlg,
+                     [&](int) { syncModeUi(); });
+    QObject::connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    QObject::connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+
+    Table *chosenTbl = tables[tableCombo->currentIndex()];
+    const auto mode = static_cast<TTestMode>(modeCombo->currentData().toInt());
+    const auto tail = static_cast<TTestTail>(tailCombo->currentData().toInt());
+    runTTest(app, chosenTbl, col1Combo->currentText(), col2Combo->currentText(), mode,
+             mean0Spin->value(), tail, alphaSpin->value(), sheetCheck->isChecked());
 }

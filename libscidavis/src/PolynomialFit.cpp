@@ -919,8 +919,9 @@ void PolynomialFit::fit()
     }
 
     ApplicationWindow *app = (ApplicationWindow *)parent();
-    if (app && app->writeFitResultsToLog && !d_silent && d_graph)
-        app->updateLog(logFitInfo(d_results, 0, 0, d_graph->parentPlotName()));
+    if (app && app->writeFitResultsToLog && !d_silent)
+        app->updateLog(logFitInfo(d_results, 0, 0,
+                                  d_graph ? d_graph->parentPlotName() : sourceDatasetLabel()));
 
     if ((show_legend || (app && app->pasteFitResultsToPlot)) && !d_suppress_curve_output
         && !property("_tg_skip_poly_legend").toBool() && d_graph)
@@ -1283,8 +1284,9 @@ void LinearFit::fit()
     }
 
     ApplicationWindow *app = (ApplicationWindow *)parent();
-    if (app && app->writeFitResultsToLog && !d_silent && d_graph)
-        app->updateLog(logFitInfo(d_results, 0, 0, d_graph->parentPlotName()));
+    if (app && app->writeFitResultsToLog && !d_silent)
+        app->updateLog(logFitInfo(d_results, 0, 0,
+                                  d_graph ? d_graph->parentPlotName() : sourceDatasetLabel()));
 
     if (!d_suppress_curve_output && d_graph) {
         generateFitCurve(d_results);

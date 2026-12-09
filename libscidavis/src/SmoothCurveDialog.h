@@ -37,7 +37,9 @@ class QSpinBox;
 class QDoubleSpinBox;
 class QLabel;
 class Graph;
+class Table;
 class ColorButton;
+class XFunctionDialogFrame;
 
 //! Smoothing options dialog
 class SmoothCurveDialog : public QDialog
@@ -48,28 +50,35 @@ public:
     SmoothCurveDialog(int method, QWidget *parent = 0, Qt::WindowFlags fl = Qt::Widget);
     ~SmoothCurveDialog() {};
 
-    QPushButton *btnSmooth;
-    QPushButton *buttonCancel;
-    QComboBox *boxName;
-    QComboBox *boxMethod;
-    QSpinBox *boxPointsLeft, *boxPointsRight, *boxOrder;
-    QDoubleSpinBox *boxLowessSpan, *boxWhittakerLambda;
-    ColorButton *btnColor;
+    void applySettings(const QVariantMap &s);
+    QVariantMap currentSettings() const;
+
+    QPushButton *btnSmooth = nullptr;
+    QPushButton *buttonCancel = nullptr;
+    QComboBox *boxName = nullptr;
+    QComboBox *boxMethod = nullptr;
+    QSpinBox *boxPointsLeft = nullptr, *boxPointsRight = nullptr, *boxOrder = nullptr;
+    QDoubleSpinBox *boxLowessSpan = nullptr, *boxWhittakerLambda = nullptr;
+    ColorButton *btnColor = nullptr;
 
 public slots:
     void setGraph(Graph *g);
+    void setSourceTable(Table *t);
     void smooth();
+    void accept() override;
     void activateCurve(const QString &curveName);
     void updateMethodControls(int methodIndex);
 
 private:
-    Graph *graph;
+    Graph *graph = nullptr;
+    Table *d_src_table = nullptr;
+    XFunctionDialogFrame *d_frame = nullptr;
     int smooth_method;
-    QLabel *lblOrder;
-    QLabel *lblPointsLeft;
-    QLabel *lblPointsRight;
-    QLabel *lblLowessSpan;
-    QLabel *lblWhittakerLambda;
+    QLabel *lblOrder = nullptr;
+    QLabel *lblPointsLeft = nullptr;
+    QLabel *lblPointsRight = nullptr;
+    QLabel *lblLowessSpan = nullptr;
+    QLabel *lblWhittakerLambda = nullptr;
 };
 
 #endif

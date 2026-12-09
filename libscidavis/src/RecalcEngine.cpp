@@ -13,9 +13,12 @@
 #include "FunctionCurve.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
+#include "Integration.h"
+#include "Interpolation.h"
 #include "Legend.h"
 #include "MultiLayer.h"
 #include "MultiPeakFit.h"
+#include "MyParser.h"
 #include "NonLinearFit.h"
 #include "PiecewiseAndRobustFit.h"
 #include "Plot.h"
@@ -23,33 +26,48 @@
 #include "PolynomialFit.h"
 #include "SmoothFilter.h"
 #include "Table.h"
+#include "Workbook.h"
 #include "core/Project.h"
 #include "core/column/Column.h"
+#include "core/datatypes/DateTime2StringFilter.h"
+#include "core/datatypes/Double2StringFilter.h"
+#include "table/future_Table.h"
 
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_curve.h>
 
 #include <QApplication>
 #include <QByteArray>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDataStream>
+#include <QDateTime>
 #include <QDialog>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
+#include <QFormLayout>
+#include <QGridLayout>
+#include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QIODevice>
 #include <QInputDialog>
 #include <QJsonDocument>
 #include <QLabel>
+#include <QLineEdit>
 #include <QListWidget>
 #include <QMap>
 #include <QMenu>
+#include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScopedValueRollback>
 #include <QSet>
 #include <QSettings>
+#include <QSignalBlocker>
+#include <QSpinBox>
 #include <QStatusBar>
+#include <QToolButton>
 #include <QUrl>
 #include <QVBoxLayout>
 #include <QXmlStreamAttributes>
@@ -614,8 +632,12 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     link.dirty = false;
 
     const int newId = link.id;
-    const bool needExec =
-            (d_mode == Auto && (link.outCurveTitle.isEmpty() || g->curve(link.outCurveTitle) == nullptr));
+    const bool isSheetOnlyOp = (op == OpIntegrate
+                                && !params.value(QStringLiteral("plotResult"), false).toBool())
+            || op == OpDifferentiate;
+    const bool needExec = (d_mode == Auto
+                           && !(isSheetOnlyOp && resultTable != nullptr)
+                           && (link.outCurveTitle.isEmpty() || g->curve(link.outCurveTitle) == nullptr));
     d_links.append(link);
     connect(g, &QObject::destroyed, this, [this, newId]() {
         const int idx = findLinkIndexById(newId);
@@ -908,6 +930,17 @@ bool RecalcManager::executeLink(RecalcLink &link)
                         "(not enough valid data or invalid settings).")
                              .arg(srcCurve);
 
+    double integArea = std::numeric_limits<double>::quiet_NaN();
+    double integFrom = 0.0;
+    double integTo = 0.0;
+    int integPts = 0;
+    bool hasIntegResult = false;
+    std::vector<double> diffOutX;
+    std::vector<double> diffOutY;
+    const bool allowNoCurve = (link.op == OpIntegrate
+                               && !link.params.value(QStringLiteral("plotResult"), false).toBool())
+            || (link.op == OpDifferentiate);
+
     auto runOp = [&]() -> bool {
     struct NonInteractiveScopeGuard
     {
@@ -932,9 +965,17 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     switch (link.op) {
     case OpLinearFit: {
-        LinearFit fitter(app, g, srcCurve);
+        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+                && link.params.contains(QStringLiteral("xTo"));
+        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
+        LinearFit fitter(app, g);
         fitter.setSilent(true);
-        if (fitter.error())
+        fitter.setApparentFit(link.params.value(QStringLiteral("apparent"), false).toBool());
+        const bool dataOk = (hasRange && xFrom < xTo)
+                ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
+                : fitter.setDataFromCurve(srcCurve);
+        if (!dataOk || fitter.error())
             return false;
         int pts = link.params.value(QStringLiteral("points"),
                                     app->d_2_linear_fit_points ? 2 : std::max(2, app->fitPoints))
@@ -953,10 +994,17 @@ bool RecalcManager::executeLink(RecalcLink &link)
     }
     case OpPolyFit: {
         int order = std::max(1, link.params.value(QStringLiteral("order"), 2).toInt());
+        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+                && link.params.contains(QStringLiteral("xTo"));
+        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
         QString cTitle = srcCurve;
-        PolynomialFit fitter(app, g, cTitle, order, false);
+        PolynomialFit fitter(app, g, order, false);
         fitter.setSilent(true);
-        if (fitter.error())
+        const bool dataOk = (hasRange && xFrom < xTo)
+                ? fitter.setDataFromCurve(cTitle, xFrom, xTo)
+                : fitter.setDataFromCurve(cTitle);
+        if (!dataOk || fitter.error())
             return false;
         int pts = std::max(2, link.params.value(QStringLiteral("points"), app->fitPoints).toInt());
         bool genFn = link.params.value(QStringLiteral("generateFunction"), true).toBool();
@@ -972,10 +1020,12 @@ bool RecalcManager::executeLink(RecalcLink &link)
         break;
     }
     case OpNonLinearBuiltIn: {
-        NonLinearFit fitter(app, g, srcCurve);
+        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+                && link.params.contains(QStringLiteral("xTo"));
+        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
+        NonLinearFit fitter(app, g);
         fitter.setSilent(true);
-        if (fitter.error())
-            return false;
         QString modelName =
                 link.params.value(QStringLiteral("model"), QStringLiteral("GaussAmp")).toString();
         QStringList resolvedParamNames;
@@ -994,6 +1044,11 @@ bool RecalcManager::executeLink(RecalcLink &link)
                         NonLinearFit::builtInModelParameters(QStringLiteral("GaussAmp"));
             }
         }
+        const bool dataOk = (hasRange && xFrom < xTo)
+                ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
+                : fitter.setDataFromCurve(srcCurve);
+        if (!dataOk || fitter.error())
+            return false;
         fitter.guessInitialValues();
         fitter.scaleErrors(app->fit_scale_errors);
         fitter.setOutputPrecision(app->fit_output_precision);
@@ -1011,10 +1066,17 @@ bool RecalcManager::executeLink(RecalcLink &link)
     case OpMultiPeakFit: {
         int profile = link.params.value(QStringLiteral("profile"), int(MultiPeakFit::Gauss)).toInt();
         int peaks = std::max(1, link.params.value(QStringLiteral("peaks"), 2).toInt());
+        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+                && link.params.contains(QStringLiteral("xTo"));
+        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
         MultiPeakFit fitter(app, g, static_cast<MultiPeakFit::PeakProfile>(profile), peaks);
         fitter.setSilent(true);
         fitter.enablePeakCurves(link.params.value(QStringLiteral("peakCurves"), false).toBool());
-        if (!fitter.setDataFromCurve(srcCurve))
+        const bool dataOk = (hasRange && xFrom < xTo)
+                ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
+                : fitter.setDataFromCurve(srcCurve);
+        if (!dataOk)
             return false;
         double prom = link.params.value(QStringLiteral("prominence"), 0.08).toDouble();
         fitter.autoDetectPeaks(peaks, prom);
@@ -1038,7 +1100,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         sf.setSilent(true);
         if (sf.error())
             return false;
-        int pts = std::max(3, link.params.value(QStringLiteral("points"), 5).toInt());
+        int pts = std::max(1, link.params.value(QStringLiteral("points"), 5).toInt());
         if (method == int(SmoothFilter::SavitzkyGolay)) {
             int rightPts = link.params.contains(QStringLiteral("rightPoints"))
                     ? std::max(1, link.params.value(QStringLiteral("rightPoints")).toInt())
@@ -1049,11 +1111,18 @@ bool RecalcManager::executeLink(RecalcLink &link)
             sf.setSmoothPoints(rightPts, leftPts);
             const int maxOrder = std::max(1, leftPts + rightPts - 1);
             sf.setPolynomOrder(
-                    std::clamp(link.params.value(QStringLiteral("polyOrder"), 2).toInt(), 1, maxOrder));
+                    std::clamp(link.params.value(QStringLiteral("polyOrder"), 2).toInt(), 0, maxOrder));
+        } else if (method == int(SmoothFilter::LOWESS)) {
+            sf.setLowessSpan(
+                    std::clamp(link.params.value(QStringLiteral("lowessSpan"), 0.2).toDouble(), 0.01, 1.0));
+        } else if (method == int(SmoothFilter::Whittaker)) {
+            sf.setWhittakerLambda(
+                    std::max(0.01, link.params.value(QStringLiteral("whittakerLambda"), 100.0).toDouble()));
         } else {
-            sf.setSmoothPoints(pts, 0);
+            sf.setSmoothPoints(std::max(1, pts), 0);
         }
-        sf.run();
+        if (!sf.run())
+            return false;
         break;
     }
     case OpNormalize: {
@@ -1062,11 +1131,20 @@ bool RecalcManager::executeLink(RecalcLink &link)
         break;
     }
     case OpDifferentiate: {
-        Differentiation diff(app, g, srcCurve);
-        diff.setSilent(true);
-        if (diff.error())
+        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+                && link.params.contains(QStringLiteral("xTo"));
+        const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+        const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
+        std::unique_ptr<Differentiation> diff(
+                (hasRange && xFrom < xTo)
+                        ? new Differentiation(app, g, srcCurve, xFrom, xTo)
+                        : new Differentiation(app, g, srcCurve));
+        diff->setSilent(true);
+        diff->setPlotResult(false);
+        if (diff->error() || !diff->run())
             return false;
-        diff.run();
+        diffOutX = diff->lastOutputX();
+        diffOutY = diff->lastOutputY();
         break;
     }
     case OpRobustFit: {
@@ -1297,6 +1375,50 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
         break;
     }
+    case OpInterpolate: {
+        int method = std::clamp(link.params.value(QStringLiteral("method"), 0).toInt(), 0, 2);
+        int pts = std::max(3, link.params.value(QStringLiteral("points"), 1000).toInt());
+        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+                && link.params.contains(QStringLiteral("xTo"));
+        double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+        double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
+        std::unique_ptr<Interpolation> interp(
+                (hasRange && xFrom < xTo)
+                        ? new Interpolation(app, g, srcCurve, xFrom, xTo, method)
+                        : new Interpolation(app, g, srcCurve, method));
+        interp->setSilent(true);
+        if (interp->error())
+            return false;
+        interp->setOutputPoints(pts);
+        if (!interp->run())
+            return false;
+        break;
+    }
+    case OpIntegrate: {
+        int method = std::clamp(link.params.value(QStringLiteral("method"), 0).toInt(), 0, 2);
+        bool plotRes = link.params.value(QStringLiteral("plotResult"), false).toBool();
+        const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+                && link.params.contains(QStringLiteral("xTo"));
+        double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+        double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
+        std::unique_ptr<Integration> integ(
+                (hasRange && xFrom < xTo)
+                        ? new Integration(app, g, srcCurve, xFrom, xTo)
+                        : new Integration(app, g, srcCurve));
+        integ->setSilent(true);
+        integ->setMethod(static_cast<Integration::InterpolationMethod>(method));
+        integ->setPlotResult(plotRes);
+        if (integ->error() || !integ->run())
+            return false;
+        integArea = integ->result();
+        integPts = integ->dataSize();
+        if (!integ->x().empty()) {
+            integFrom = integ->x().front();
+            integTo = integ->x().back();
+        }
+        hasIntegResult = std::isfinite(integArea);
+        break;
+    }
     }
     return true;
     };
@@ -1379,7 +1501,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     }
 
-    if (!opOk || addedCurves.isEmpty()) {
+    if (!opOk || (addedCurves.isEmpty() && !allowNoCurve)) {
         // Failure: discard whatever the failed run left behind and keep the old output intact.
         for (int k = addedCurves.size() - 1; k >= 0; --k)
             retireCurve(addedCurves[k], QList<Table *>(), false);
@@ -1388,6 +1510,46 @@ bool RecalcManager::executeLink(RecalcLink &link)
                               : errMsg;
         g->replot();
         return false;
+    }
+
+    auto syncXYResultTable = [](Table *dst, const std::vector<double> &xv,
+                                const std::vector<double> &yv) {
+        const int nPts = static_cast<int>(std::min(xv.size(), yv.size()));
+        if (!dst || nPts <= 0 || dst->numCols() < 2)
+            return;
+        dst->setNumRows(nPts);
+        if (dst->column(0)) {
+            if (dst->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime) {
+                for (int i = 0; i < nPts; ++i)
+                    dst->column(0)->setDateTimeAt(
+                            i, QDateTime::fromMSecsSinceEpoch(llround((xv[size_t(i)] - 2440587.5) * 86400000.0)));
+            } else {
+                for (int i = 0; i < nPts; ++i)
+                    dst->column(0)->setValueAt(i, xv[size_t(i)]);
+            }
+        }
+        if (dst->column(1) && dst->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            for (int i = 0; i < nPts; ++i)
+                dst->column(1)->setValueAt(i, yv[size_t(i)]);
+        }
+    };
+
+    if (addedCurves.isEmpty() && allowNoCurve) {
+        link.lastError.clear();
+        if (link.resultTable && hasIntegResult && link.resultTable->numCols() >= 2
+            && link.resultTable->numRows() >= 4) {
+            if (link.resultTable->column(1)
+                && link.resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+                link.resultTable->column(1)->setValueAt(0, integArea);
+                link.resultTable->column(1)->setValueAt(1, integFrom);
+                link.resultTable->column(1)->setValueAt(2, integTo);
+                link.resultTable->column(1)->setValueAt(3, double(integPts));
+            }
+        } else if (link.resultTable && link.op == OpDifferentiate && !diffOutX.empty()) {
+            syncXYResultTable(link.resultTable.data(), diffOutX, diffOutY);
+        }
+        g->replot();
+        return true;
     }
 
     // Success: rebind any downstream chained links referencing the replaced output curve/table
@@ -1507,6 +1669,25 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     if (link.resultTable && !fitVals.empty())
         updateFitSummaryTable(link.resultTable.data(), fitParamNames, fitVals, fitErrs, fitR2);
+    else if (link.resultTable && hasIntegResult && link.resultTable->numCols() >= 2
+             && link.resultTable->numRows() >= 4
+             && link.resultTable->column(1)
+             && link.resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+        link.resultTable->column(1)->setValueAt(0, integArea);
+        link.resultTable->column(1)->setValueAt(1, integFrom);
+        link.resultTable->column(1)->setValueAt(2, integTo);
+        link.resultTable->column(1)->setValueAt(3, double(integPts));
+    } else if (link.resultTable && newPrimary && newPrimary->dataSize() > 0
+               && (link.op == OpSmooth || link.op == OpDifferentiate || link.op == OpInterpolate)) {
+        const int nPts = newPrimary->dataSize();
+        std::vector<double> xv(static_cast<size_t>(nPts), 0.0);
+        std::vector<double> yv(static_cast<size_t>(nPts), 0.0);
+        for (int i = 0; i < nPts; ++i) {
+            xv[size_t(i)] = newPrimary->x(i);
+            yv[size_t(i)] = newPrimary->y(i);
+        }
+        syncXYResultTable(link.resultTable.data(), xv, yv);
+    }
 
     g->replot();
     return true;
@@ -1745,7 +1926,7 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
             }
         }
 
-        if (!opOk || opInt < int(OpLinearFit) || opInt > int(OpWaveletDenoise))
+        if (!opOk || opInt < int(OpLinearFit) || opInt > int(OpIntegrate))
             continue;
 
         Table *src = srcTblName.isEmpty() ? nullptr : effApp->table(srcTblName);
@@ -2165,6 +2346,31 @@ void RecalcManager::repeatForAllCurves(ApplicationWindow *app, Graph *g, OpType 
             }
             break;
         }
+        case OpInterpolate: {
+            int method = std::clamp(params.value(QStringLiteral("method"), 0).toInt(), 0, 2);
+            int pts = std::max(3, params.value(QStringLiteral("points"), 1000).toInt());
+            Interpolation interp(effApp, g, srcTitle, method);
+            interp.setSilent(true);
+            if (!interp.error()) {
+                interp.setColor(outColor);
+                interp.setOutputPoints(pts);
+                interp.run();
+            }
+            break;
+        }
+        case OpIntegrate: {
+            int method = std::clamp(params.value(QStringLiteral("method"), 0).toInt(), 0, 2);
+            bool plotRes = params.value(QStringLiteral("plotResult"), true).toBool();
+            Integration integ(effApp, g, srcTitle);
+            integ.setSilent(true);
+            if (!integ.error()) {
+                integ.setColor(outColor);
+                integ.setMethod(static_cast<Integration::InterpolationMethod>(method));
+                integ.setPlotResult(plotRes);
+                integ.run();
+            }
+            break;
+        }
         }
 
         const QStringList after = g->curvesList();
@@ -2386,4 +2592,1478 @@ void DialogThemeManager::showManageThemesDialog(QWidget *parent, const QString &
     mainLay->addWidget(btns);
 
     dlg.exec();
+}
+
+// ============================================================================
+// A-39 Static Stale Marker & A-10 / A-11 / B-103 / C-59 Helpers
+// ============================================================================
+
+void RecalcManager::markStaticResultTable(Table *srcTable, Table *outTable, const QString &opLabel)
+{
+    if (!srcTable || !outTable)
+        return;
+    outTable->setProperty("torigraph_recalc_type", QStringLiteral("Static"));
+    outTable->setProperty("torigraph_recalc_stale", false);
+    outTable->setProperty("torigraph_recalc_op", opLabel);
+    QPointer<Table> safeOut(outTable);
+    QObject::connect(srcTable, &Table::modifiedData, outTable,
+                     [safeOut, opLabel](Table *, const QString &) {
+                         if (!safeOut)
+                             return;
+                         safeOut->setProperty("torigraph_recalc_stale", true);
+                         const QString baseTitle = safeOut->windowLabel().isEmpty()
+                                 ? safeOut->name()
+                                 : safeOut->windowLabel();
+                         if (!baseTitle.contains(QStringLiteral("[Stale]"))) {
+                             safeOut->setWindowLabel(
+                                     QObject::tr("%1 [Stale - %2]").arg(baseTitle, opLabel));
+                         }
+                     },
+                     Qt::UniqueConnection);
+}
+
+QString RecalcManager::formatNaturalRangeBound(double value, double spanHint, int sigDigits)
+{
+    if (!std::isfinite(value))
+        return QStringLiteral("0");
+    const double effSpan = (std::isfinite(spanHint) && spanHint > 0.0) ? spanHint : std::abs(value);
+    if (effSpan > 0.0 && std::abs(value) <= 1e-12 * effSpan)
+        return QStringLiteral("0");
+
+    const int prec = qBound(3, sigDigits, 9);
+    QLocale loc = QLocale::c();
+    loc.setNumberOptions(QLocale::OmitGroupSeparator);
+    QString s = loc.toString(value, 'g', prec);
+    if (s == QLatin1String("-0"))
+        s = QStringLiteral("0");
+    return s;
+}
+
+bool RecalcManager::parseRangeScalar(const QString &text, double *outVal)
+{
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+
+    const QLocale curLoc = QLocale();
+    QLocale locNoGroup = curLoc;
+    locNoGroup.setNumberOptions((curLoc.numberOptions() & ~QLocale::OmitGroupSeparator)
+                                | QLocale::RejectGroupSeparator);
+    bool ok = false;
+    double val = locNoGroup.toDouble(trimmed, &ok);
+    if (ok && std::isfinite(val)) {
+        if (outVal)
+            *outVal = val;
+        return true;
+    }
+
+    QLocale cLoc = QLocale::c();
+    cLoc.setNumberOptions(QLocale::RejectGroupSeparator);
+    val = cLoc.toDouble(trimmed, &ok);
+    if (ok && std::isfinite(val)) {
+        if (outVal)
+            *outVal = val;
+        return true;
+    }
+
+    try {
+        MyParser parser;
+        QString expr = trimmed;
+        if (curLoc.decimalPoint() == QLatin1Char(','))
+            expr.replace(QLatin1Char(','), QLatin1Char('.'));
+        parser.SetExpr(expr);
+        int nRes = 0;
+        const double *vals = parser.Eval(nRes);
+        if (nRes == 1 && vals && std::isfinite(vals[0])) {
+            if (outVal)
+                *outVal = vals[0];
+            return true;
+        }
+    } catch (...) {
+    }
+    return false;
+}
+
+Table *RecalcManager::sourceTableForCurve(Graph *g, const QString &curveTitle)
+{
+    if (!g || curveTitle.isEmpty())
+        return nullptr;
+    if (auto *dc = dynamic_cast<DataCurve *>(g->curve(curveTitle)))
+        return dc->table();
+    return nullptr;
+}
+
+bool RecalcManager::readTableXYData(Table *t, const QString &xColName, const QString &yColName,
+                                    int startRow, int endRow, double xFrom, double xTo,
+                                    bool sortByX, std::vector<double> &outX,
+                                    std::vector<double> &outY, std::vector<size_t> &outIndices,
+                                    Column **outXCol, Column **outYCol)
+{
+    outX.clear();
+    outY.clear();
+    outIndices.clear();
+    if (outXCol)
+        *outXCol = nullptr;
+    if (outYCol)
+        *outYCol = nullptr;
+    if (!t || t->numRows() <= 0)
+        return false;
+
+    const int yi = t->colIndex(yColName);
+    Column *yCol = (yi >= 0) ? t->column(yi) : t->column(yColName);
+    if (!yCol)
+        return false;
+
+    Column *xCol = nullptr;
+    if (!xColName.isEmpty()) {
+        const int xi = t->colIndex(xColName);
+        xCol = (xi >= 0) ? t->column(xi) : t->column(xColName);
+    }
+    if (!xCol) {
+        const int yIdx = (yi >= 0) ? yi : t->colIndex(yCol->name());
+        const int autoXi = (yIdx >= 0) ? t->colX(yIdx) : -1;
+        if (autoXi >= 0)
+            xCol = t->column(autoXi);
+    }
+    if (outXCol)
+        *outXCol = xCol;
+    if (outYCol)
+        *outYCol = yCol;
+
+    const int r0 = qBound(0, startRow, t->numRows() - 1);
+    const int r1 = (endRow < 0) ? (t->numRows() - 1) : qBound(r0, endRow, t->numRows() - 1);
+    if (xFrom > xTo)
+        std::swap(xFrom, xTo);
+
+    auto readColScalar = [](Column *col, int row, double &out) -> bool {
+        if (!col || row < 0 || row >= col->rowCount() || col->isInvalid(row) || col->isMasked(row))
+            return false;
+        switch (col->columnMode()) {
+        case SciDAVis::ColumnMode::Numeric:
+            out = col->valueAt(row);
+            return std::isfinite(out);
+        case SciDAVis::ColumnMode::DateTime: {
+            const QDateTime dt = col->dateTimeAt(row);
+            if (!dt.isValid())
+                return false;
+            out = dt.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+            return std::isfinite(out);
+        }
+        case SciDAVis::ColumnMode::Month:
+            out = double(col->dateAt(row).month());
+            return std::isfinite(out);
+        case SciDAVis::ColumnMode::Day:
+            out = double(col->dateAt(row).dayOfWeek());
+            return std::isfinite(out);
+        default: {
+            bool ok = false;
+            const double v = QLocale::c().toDouble(col->textAt(row).trimmed(), &ok);
+            if (ok && std::isfinite(v)) {
+                out = v;
+                return true;
+            }
+            return false;
+        }
+        }
+    };
+
+    std::vector<std::tuple<double, double, size_t>> pts;
+    pts.reserve(size_t(r1 - r0 + 1));
+    for (int r = r0; r <= r1; ++r) {
+        double yv = 0.0;
+        if (!readColScalar(yCol, r, yv))
+            continue;
+        double xv = double(r + 1);
+        if (xCol && !readColScalar(xCol, r, xv))
+            continue;
+        if (xv < xFrom || xv > xTo)
+            continue;
+        pts.emplace_back(xv, yv, size_t(r));
+    }
+
+    if (sortByX) {
+        std::stable_sort(pts.begin(), pts.end(),
+                         [](const auto &a, const auto &b) { return std::get<0>(a) < std::get<0>(b); });
+    }
+
+    outX.reserve(pts.size());
+    outY.reserve(pts.size());
+    outIndices.reserve(pts.size());
+    for (const auto &pt : pts) {
+        outX.push_back(std::get<0>(pt));
+        outY.push_back(std::get<1>(pt));
+        outIndices.push_back(std::get<2>(pt));
+    }
+    return !outX.empty();
+}
+
+Table *RecalcManager::createWorkbookResultSheet(ApplicationWindow *app, Table *srcTable,
+                                                const QString &sheetPrefix, int rows, int cols,
+                                                const QString &windowLabel, bool activateSheet)
+{
+    if (!app)
+        return nullptr;
+
+    const QString cleanPrefix = sheetPrefix.trimmed().isEmpty()
+            ? QStringLiteral("Result")
+            : WorkbookManager::sanitizeName(sheetPrefix.trimmed());
+
+    Table *sheet = nullptr;
+    if (srcTable) {
+        if (WorkbookManager *wm = WorkbookManager::instance(app)) {
+            QString bkName = wm->bookOf(srcTable);
+            if (bkName.isEmpty() && app->isOriginProUiStyle()) {
+                bkName = wm->createBookFromTables(srcTable->name(), QList<Table *>() << srcTable,
+                                                  srcTable);
+            }
+            if (!bkName.isEmpty()) {
+                QSet<QString> usedLabelsLower;
+                for (Table *s : wm->sheets(bkName)) {
+                    if (s)
+                        usedLabelsLower.insert(wm->sheetDisplayLabel(s).toLower());
+                }
+                QString targetLabel;
+                for (int n = 1;; ++n) {
+                    const QString cand = cleanPrefix + QString::number(n);
+                    if (!usedLabelsLower.contains(cand.toLower())
+                        && !app->alreadyUsedName(bkName + QLatin1Char('_') + cand)
+                        && !app->alreadyUsedName(bkName + QLatin1Char('-') + cand)) {
+                        targetLabel = cand;
+                        break;
+                    }
+                }
+                sheet = wm->addSheet(bkName, targetLabel, -1, activateSheet);
+                if (sheet) {
+                    sheet->setNumRows(std::max(1, rows));
+                    sheet->setNumCols(std::max(1, cols));
+                    if (!activateSheet && wm->currentSheet(bkName) != srcTable)
+                        wm->setCurrentSheet(srcTable, false);
+                }
+            }
+        }
+    }
+
+    if (!sheet) {
+        const QString name = app->generateUniqueName(cleanPrefix);
+        sheet = app->newTable(name, std::max(1, rows), std::max(1, cols));
+    }
+    if (!sheet)
+        return nullptr;
+
+    if (!windowLabel.isEmpty())
+        sheet->setWindowLabel(windowLabel);
+
+    for (int c = 0; c < sheet->numCols(); ++c)
+        sheet->setColName(c, future::Table::originColumnLetter(c));
+
+    return sheet;
+}
+
+void RecalcManager::copySourceXColumn(const Column *srcX, Column *dstX,
+                                      const std::vector<double> &xVals)
+{
+    if (!dstX)
+        return;
+    const int n = static_cast<int>(xVals.size());
+    if (srcX && srcX->columnMode() == SciDAVis::ColumnMode::DateTime) {
+        dstX->setColumnMode(SciDAVis::ColumnMode::DateTime);
+        if (auto *srcFmt = qobject_cast<DateTime2StringFilter *>(
+                    const_cast<Column *>(srcX)->outputFilter())) {
+            if (auto *dstFmt = qobject_cast<DateTime2StringFilter *>(dstX->outputFilter()))
+                dstFmt->setFormat(srcFmt->format());
+        }
+        for (int i = 0; i < n; ++i) {
+            const qint64 ms = llround((xVals[size_t(i)] - 2440587.5) * 86400000.0);
+            dstX->setDateTimeAt(i, QDateTime::fromMSecsSinceEpoch(ms));
+        }
+    } else {
+        dstX->setColumnMode(SciDAVis::ColumnMode::Numeric);
+        for (int i = 0; i < n; ++i)
+            dstX->setValueAt(i, xVals[size_t(i)]);
+    }
+    dstX->setPlotDesignation(SciDAVis::X);
+    if (srcX) {
+        if (!srcX->longName().trimmed().isEmpty())
+            dstX->setLongName(srcX->longName());
+        if (!srcX->units().trimmed().isEmpty())
+            dstX->setUnits(srcX->units());
+    }
+}
+
+Table *RecalcManager::writeFitResultSheet(ApplicationWindow *app, Table *srcTable,
+                                          const QString &sheetPrefix, const QString &title,
+                                          const QStringList &paramNames,
+                                          const std::vector<double> &values,
+                                          const std::vector<double> &errors, double r2,
+                                          double chi2dof, int dof, double rss, bool activateSheet)
+{
+    const int p = static_cast<int>(values.size());
+    if (!app || p <= 0)
+        return nullptr;
+
+    const int nRows = p + 4;
+    Table *sheet = createWorkbookResultSheet(app, srcTable, sheetPrefix, nRows, 3, title,
+                                             activateSheet);
+    if (!sheet)
+        return nullptr;
+
+    sheet->setColumnType(0, SciDAVis::ColumnMode::Text);
+    sheet->setColumnType(1, SciDAVis::ColumnMode::Numeric);
+    sheet->setColumnType(2, SciDAVis::ColumnMode::Numeric);
+    sheet->setColPlotDesignation(0, SciDAVis::X);
+    sheet->setColPlotDesignation(1, SciDAVis::Y);
+    sheet->setColPlotDesignation(2, SciDAVis::yErr);
+    sheet->column(0)->setLongName(QObject::tr("Parameter"));
+    sheet->column(1)->setLongName(QObject::tr("Value"));
+    sheet->column(2)->setLongName(QObject::tr("Standard Error"));
+
+    for (int i = 0; i < p; ++i) {
+        const QString nm = (i < paramNames.size()) ? paramNames[i]
+                                                   : QStringLiteral("p%1").arg(i + 1);
+        sheet->column(0)->setTextAt(i, nm);
+        if (std::isfinite(values[size_t(i)]))
+            sheet->column(1)->setValueAt(i, values[size_t(i)]);
+        else
+            sheet->column(1)->setInvalid(i, true);
+        if (size_t(i) < errors.size() && std::isfinite(errors[size_t(i)]))
+            sheet->column(2)->setValueAt(i, errors[size_t(i)]);
+        else
+            sheet->column(2)->setInvalid(i, true);
+    }
+
+    sheet->column(0)->setTextAt(p, QObject::tr("R^2 (COD)"));
+    if (std::isfinite(r2))
+        sheet->column(1)->setValueAt(p, r2);
+    else
+        sheet->column(1)->setInvalid(p, true);
+    sheet->column(2)->setInvalid(p, true);
+
+    sheet->column(0)->setTextAt(p + 1, QObject::tr("Reduced Chi^2"));
+    if (std::isfinite(chi2dof))
+        sheet->column(1)->setValueAt(p + 1, chi2dof);
+    else
+        sheet->column(1)->setInvalid(p + 1, true);
+    sheet->column(2)->setInvalid(p + 1, true);
+
+    sheet->column(0)->setTextAt(p + 2, QObject::tr("RSS"));
+    if (std::isfinite(rss))
+        sheet->column(1)->setValueAt(p + 2, rss);
+    else
+        sheet->column(1)->setInvalid(p + 2, true);
+    sheet->column(2)->setInvalid(p + 2, true);
+
+    sheet->column(0)->setTextAt(p + 3, QObject::tr("Degrees of freedom"));
+    sheet->column(1)->setValueAt(p + 3, double(std::max(0, dof)));
+    sheet->column(2)->setInvalid(p + 3, true);
+
+    return sheet;
+}
+
+Table *RecalcManager::writeCurveResultSheet(ApplicationWindow *app, Table *srcTable,
+                                            const QString &sheetPrefix, const QString &title,
+                                            const Column *srcXCol, const QString &yLongName,
+                                            const QString &yUnits, const std::vector<double> &xVals,
+                                            const std::vector<double> &yVals, bool activateSheet)
+{
+    const int n = static_cast<int>(std::min(xVals.size(), yVals.size()));
+    if (!app || n <= 0)
+        return nullptr;
+
+    Table *sheet = createWorkbookResultSheet(app, srcTable, sheetPrefix, n, 2, title, activateSheet);
+    if (!sheet)
+        return nullptr;
+
+    copySourceXColumn(srcXCol, sheet->column(0), xVals);
+    if (sheet->column(0)->longName().trimmed().isEmpty())
+        sheet->column(0)->setLongName(QObject::tr("X"));
+
+    sheet->setColumnType(1, SciDAVis::ColumnMode::Numeric);
+    sheet->setColPlotDesignation(1, SciDAVis::Y);
+    sheet->column(1)->setLongName(yLongName.isEmpty() ? title : yLongName);
+    if (!yUnits.trimmed().isEmpty())
+        sheet->column(1)->setUnits(yUnits);
+    for (int i = 0; i < n; ++i) {
+        if (std::isfinite(yVals[size_t(i)]))
+            sheet->column(1)->setValueAt(i, yVals[size_t(i)]);
+        else
+            sheet->column(1)->setInvalid(i, true);
+    }
+    if (auto *d2s = qobject_cast<Double2StringFilter *>(sheet->column(1)->outputFilter())) {
+        d2s->setNumericFormat('g');
+        d2s->setNumDigits(6);
+    }
+    return sheet;
+}
+
+void RecalcManager::recordLastAnalysisTool(const QString &toolId, const QVariantMap &settings)
+{
+    if (toolId.trimmed().isEmpty())
+        return;
+    ApplicationWindow::getSettings().setValue(QStringLiteral("Analysis/LastToolId"),
+                                              toolId.trimmed());
+    DialogThemeManager::saveTheme(toolId.trimmed(), QStringLiteral("<Last used>"), settings);
+}
+
+QString RecalcManager::lastAnalysisToolId()
+{
+    return ApplicationWindow::getSettings()
+            .value(QStringLiteral("Analysis/LastToolId"))
+            .toString()
+            .trimmed();
+}
+
+QVariantMap RecalcManager::lastAnalysisSettings(const QString &toolId)
+{
+    return DialogThemeManager::loadTheme(toolId.trimmed(), QStringLiteral("<Last used>"));
+}
+
+// ============================================================================
+// XFunctionDialogFrame Implementation (A-10, C-59, A-11, A-39)
+// ============================================================================
+
+XFunctionDialogFrame::XFunctionDialogFrame(const QString &toolId, ApplicationWindow *app,
+                                           QWidget *dialogParent, bool showRangeBounds,
+                                           bool showPlotResultCheck, bool defaultPlotResult)
+    : QObject(dialogParent),
+      d_tool_id(toolId),
+      d_app(app),
+      d_dlg(dialogParent),
+      d_show_range(showRangeBounds),
+      d_show_plot_check(showPlotResultCheck),
+      d_default_plot_result(defaultPlotResult)
+{
+}
+
+void XFunctionDialogFrame::addToLayout(QVBoxLayout *parentLayout, QWidget *settingsGroup)
+{
+    if (!parentLayout || !d_dlg)
+        return;
+
+    // 1. Top bar: Dialog Theme + Recalculation Mode
+    QHBoxLayout *topBar = new QHBoxLayout();
+    topBar->addWidget(new QLabel(tr("Dialog Theme:"), d_dlg));
+    d_theme_combo = new QComboBox(d_dlg);
+    d_theme_combo->setObjectName(QStringLiteral("xfThemeCombo_") + d_tool_id);
+    d_theme_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    topBar->addWidget(d_theme_combo, 1);
+
+    QPushButton *btnSaveTheme = new QPushButton(tr("Save..."), d_dlg);
+    btnSaveTheme->setObjectName(QStringLiteral("xfSaveThemeBtn_") + d_tool_id);
+    QPushButton *btnManageTheme = new QPushButton(tr("Manage..."), d_dlg);
+    btnManageTheme->setObjectName(QStringLiteral("xfManageThemeBtn_") + d_tool_id);
+    topBar->addWidget(btnSaveTheme);
+    topBar->addWidget(btnManageTheme);
+
+    topBar->addSpacing(10);
+    topBar->addWidget(new QLabel(tr("Recalculate:"), d_dlg));
+    d_recalc_combo = new QComboBox(d_dlg);
+    d_recalc_combo->setObjectName(QStringLiteral("xfRecalcCombo_") + d_tool_id);
+    d_recalc_combo->addItem(tr("Auto"), int(RecalcManager::Auto));
+    d_recalc_combo->addItem(tr("Manual"), int(RecalcManager::Manual));
+    d_recalc_combo->addItem(tr("None"), int(RecalcManager::Disabled));
+    if (d_app) {
+        const int idx = d_recalc_combo->findData(int(RecalcManager::instance(d_app)->recalcMode()));
+        if (idx >= 0)
+            d_recalc_combo->setCurrentIndex(idx);
+    }
+    topBar->addWidget(d_recalc_combo);
+    parentLayout->addLayout(topBar);
+
+    // 2. Input Data & Range Group
+    QGroupBox *gbInput = new QGroupBox(tr("Input Data"), d_dlg);
+    gbInput->setObjectName(QStringLiteral("xfInputGroup_") + d_tool_id);
+    QVBoxLayout *inLay = new QVBoxLayout(gbInput);
+
+    d_curve_row_widget = new QWidget(gbInput);
+    QFormLayout *curveForm = new QFormLayout(d_curve_row_widget);
+    curveForm->setContentsMargins(0, 0, 0, 0);
+    d_curve_combo = new QComboBox(d_curve_row_widget);
+    d_curve_combo->setObjectName(QStringLiteral("xfCurveCombo_") + d_tool_id);
+    curveForm->addRow(tr("Curve:"), d_curve_combo);
+    inLay->addWidget(d_curve_row_widget);
+
+    d_table_rows_widget = new QWidget(gbInput);
+    QGridLayout *tblGrid = new QGridLayout(d_table_rows_widget);
+    tblGrid->setContentsMargins(0, 0, 0, 0);
+    tblGrid->addWidget(new QLabel(tr("Worksheet:"), d_table_rows_widget), 0, 0);
+    d_table_combo = new QComboBox(d_table_rows_widget);
+    d_table_combo->setObjectName(QStringLiteral("xfTableCombo_") + d_tool_id);
+    tblGrid->addWidget(d_table_combo, 0, 1, 1, 3);
+
+    tblGrid->addWidget(new QLabel(tr("X Column:"), d_table_rows_widget), 1, 0);
+    d_xcol_combo = new QComboBox(d_table_rows_widget);
+    d_xcol_combo->setObjectName(QStringLiteral("xfXColCombo_") + d_tool_id);
+    tblGrid->addWidget(d_xcol_combo, 1, 1);
+
+    tblGrid->addWidget(new QLabel(tr("Y Column:"), d_table_rows_widget), 1, 2);
+    d_ycol_combo = new QComboBox(d_table_rows_widget);
+    d_ycol_combo->setObjectName(QStringLiteral("xfYColCombo_") + d_tool_id);
+    tblGrid->addWidget(d_ycol_combo, 1, 3);
+
+    tblGrid->addWidget(new QLabel(tr("Rows From:"), d_table_rows_widget), 2, 0);
+    d_row_from = new QSpinBox(d_table_rows_widget);
+    d_row_from->setObjectName(QStringLiteral("xfRowFromSpin_") + d_tool_id);
+    d_row_from->setMinimum(1);
+    d_row_from->setMaximum(10000000);
+    tblGrid->addWidget(d_row_from, 2, 1);
+
+    tblGrid->addWidget(new QLabel(tr("To:"), d_table_rows_widget), 2, 2);
+    d_row_to = new QSpinBox(d_table_rows_widget);
+    d_row_to->setObjectName(QStringLiteral("xfRowToSpin_") + d_tool_id);
+    d_row_to->setMinimum(1);
+    d_row_to->setMaximum(10000000);
+    tblGrid->addWidget(d_row_to, 2, 3);
+    inLay->addWidget(d_table_rows_widget);
+
+    if (d_show_range) {
+        QHBoxLayout *rngLay = new QHBoxLayout();
+        rngLay->addWidget(new QLabel(tr("Xmin:"), gbInput));
+        d_from_edit = new QLineEdit(QStringLiteral("0"), gbInput);
+        d_from_edit->setObjectName(QStringLiteral("xfFromEdit_") + d_tool_id);
+        rngLay->addWidget(d_from_edit, 1);
+        rngLay->addWidget(new QLabel(tr("Xmax:"), gbInput));
+        d_to_edit = new QLineEdit(QStringLiteral("1"), gbInput);
+        d_to_edit->setObjectName(QStringLiteral("xfToEdit_") + d_tool_id);
+        rngLay->addWidget(d_to_edit, 1);
+
+        d_range_menu_btn = new QToolButton(gbInput);
+        d_range_menu_btn->setObjectName(QStringLiteral("xfRangeMenuBtn_") + d_tool_id);
+        d_range_menu_btn->setText(QStringLiteral("\u25BC"));
+        d_range_menu_btn->setToolTip(tr("Input Range Options"));
+        d_range_menu_btn->setPopupMode(QToolButton::InstantPopup);
+        QMenu *rngMenu = new QMenu(d_range_menu_btn);
+        QAction *actFull = rngMenu->addAction(tr("Full Data Range"));
+        QAction *actSel = rngMenu->addAction(tr("Select Range on Graph"));
+        connect(actFull, &QAction::triggered, this,
+                &XFunctionDialogFrame::updateRangeFromCurrentSelection);
+        connect(actSel, &QAction::triggered, this, [this]() {
+            if (!d_graph || !d_app)
+                return;
+            if (MultiLayer *ml = d_graph->multiLayerParent()) {
+                d_app->activateSubWindow(ml);
+                ml->setActiveGraph(d_graph.data());
+            }
+            d_app->showRangeSelectors();
+        });
+        d_range_menu_btn->setMenu(rngMenu);
+        rngLay->addWidget(d_range_menu_btn);
+        inLay->addLayout(rngLay);
+    }
+    parentLayout->addWidget(gbInput);
+
+    // 3. Operation-specific Settings Group
+    if (settingsGroup)
+        parentLayout->addWidget(settingsGroup);
+
+    // 4. Output Destination Group
+    QGroupBox *gbOut = new QGroupBox(tr("Output"), d_dlg);
+    gbOut->setObjectName(QStringLiteral("xfOutputGroup_") + d_tool_id);
+    QFormLayout *outForm = new QFormLayout(gbOut);
+    d_output_combo = new QComboBox(gbOut);
+    d_output_combo->setObjectName(QStringLiteral("xfOutputCombo_") + d_tool_id);
+    d_output_combo->addItem(tr("Source Workbook (New Sheet)"), int(OutputSourceWorkbookSheet));
+    d_output_combo->addItem(tr("New Workbook"), int(OutputNewWorkbook));
+    d_output_combo->addItem(tr("None (Graph / Log Only)"), int(OutputNone));
+    outForm->addRow(tr("Output Sheet:"), d_output_combo);
+
+    if (d_show_plot_check) {
+        d_plot_result_check = new QCheckBox(tr("Plot Result Curve on Graph"), gbOut);
+        d_plot_result_check->setObjectName(QStringLiteral("xfPlotResultCheck_") + d_tool_id);
+        d_plot_result_check->setChecked(d_default_plot_result);
+        outForm->addRow(QString(), d_plot_result_check);
+    }
+
+    d_write_log_check = new QCheckBox(tr("Write Summary to Results Log"), gbOut);
+    d_write_log_check->setObjectName(QStringLiteral("xfWriteLogCheck_") + d_tool_id);
+    d_write_log_check->setChecked(d_app ? d_app->writeFitResultsToLog : true);
+    outForm->addRow(QString(), d_write_log_check);
+    parentLayout->addWidget(gbOut);
+
+    refreshThemeCombo();
+
+    connect(d_curve_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &XFunctionDialogFrame::onCurveChanged);
+    connect(d_table_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &XFunctionDialogFrame::onTableChanged);
+    connect(d_xcol_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                updateRangeFromCurrentSelection();
+                emit inputSelectionChanged();
+            });
+    connect(d_ycol_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) {
+                updateRangeFromCurrentSelection();
+                emit inputSelectionChanged();
+            });
+    connect(d_row_from, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int) { updateRangeFromCurrentSelection(); });
+    connect(d_row_to, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            [this](int) { updateRangeFromCurrentSelection(); });
+    connect(d_theme_combo, QOverload<int>::of(&QComboBox::activated), this,
+            &XFunctionDialogFrame::onThemeActivated);
+    connect(btnSaveTheme, &QPushButton::clicked, this,
+            &XFunctionDialogFrame::onSaveThemeClicked);
+    connect(btnManageTheme, &QPushButton::clicked, this,
+            &XFunctionDialogFrame::onManageThemesClicked);
+}
+
+void XFunctionDialogFrame::initializeInput(Graph *g, Table *activeTbl)
+{
+    d_graph = g;
+    const bool hasGraph = (g != nullptr && g->validCurvesDataSize());
+    if (d_curve_row_widget)
+        d_curve_row_widget->setVisible(hasGraph);
+    if (d_table_rows_widget)
+        d_table_rows_widget->setVisible(!hasGraph);
+
+    if (hasGraph) {
+        QSignalBlocker b(d_curve_combo);
+        d_curve_combo->clear();
+        d_curve_combo->addItems(g->analysableCurvesList());
+        const QString sel = g->selectedCurveTitle();
+        if (!sel.isEmpty()) {
+            const int idx = d_curve_combo->findText(sel);
+            if (idx >= 0)
+                d_curve_combo->setCurrentIndex(idx);
+        }
+        connect(g, &Graph::dataRangeChanged, this, &XFunctionDialogFrame::onGraphDataRangeChanged,
+                Qt::UniqueConnection);
+        updateRangeFromCurrentSelection();
+    } else {
+        populateTablesAndCols(activeTbl);
+        updateRangeFromCurrentSelection();
+    }
+}
+
+void XFunctionDialogFrame::setActiveCurveName(const QString &curveName)
+{
+    if (!d_curve_combo || curveName.isEmpty())
+        return;
+    const int idx = d_curve_combo->findText(curveName);
+    if (idx >= 0) {
+        d_curve_combo->setCurrentIndex(idx);
+        updateRangeFromCurrentSelection();
+    }
+}
+
+void XFunctionDialogFrame::populateTablesAndCols(Table *preferredTbl)
+{
+    if (!d_table_combo || !d_app)
+        return;
+    QSignalBlocker bt(d_table_combo);
+    d_table_combo->clear();
+    QList<Table *> tables;
+    WorkbookManager *wm = WorkbookManager::instance(d_app);
+    for (MyWidget *w : d_app->windowsList()) {
+        if (auto *t = qobject_cast<Table *>(w)) {
+            const bool inBook = wm && !wm->bookOf(t).isEmpty();
+            if (!d_app->hidden(t) || t == preferredTbl || inBook)
+                tables.append(t);
+        }
+    }
+    int selIdx = 0;
+    for (int i = 0; i < tables.size(); ++i) {
+        Table *t = tables[i];
+        d_table_combo->addItem(t->name(), QVariant::fromValue(static_cast<QObject *>(t)));
+        if (t == preferredTbl)
+            selIdx = i;
+    }
+    if (!tables.isEmpty())
+        d_table_combo->setCurrentIndex(selIdx);
+    onTableChanged(d_table_combo->currentIndex());
+}
+
+void XFunctionDialogFrame::onTableChanged(int)
+{
+    Table *t = selectedTable();
+    QSignalBlocker bx(d_xcol_combo);
+    QSignalBlocker by(d_ycol_combo);
+    QSignalBlocker br1(d_row_from);
+    QSignalBlocker br2(d_row_to);
+    d_xcol_combo->clear();
+    d_ycol_combo->clear();
+    if (!t)
+        return;
+
+    d_xcol_combo->addItem(tr("(Row Index)"), QString());
+    int defaultXIdx = 0;
+    int defaultYIdx = -1;
+    const QStringList selY = t->selectedYColumns();
+    QString preferredYShort = !selY.isEmpty() ? t->colLabel(t->colIndex(selY.first())) : QString();
+
+    for (int c = 0; c < t->numCols(); ++c) {
+        Column *col = t->column(c);
+        if (!col)
+            continue;
+        const QString shortNm = col->name();
+        const QString disp = col->longName().trimmed().isEmpty()
+                ? shortNm
+                : QStringLiteral("%1 (%2)").arg(shortNm, col->longName().trimmed());
+        d_xcol_combo->addItem(disp, shortNm);
+        if (t->colPlotDesignation(c) == SciDAVis::X && defaultXIdx == 0)
+            defaultXIdx = d_xcol_combo->count() - 1;
+
+        if (t->colPlotDesignation(c) != SciDAVis::X) {
+            d_ycol_combo->addItem(disp, shortNm);
+            if (!preferredYShort.isEmpty() && shortNm == preferredYShort)
+                defaultYIdx = d_ycol_combo->count() - 1;
+            else if (defaultYIdx < 0 && t->colPlotDesignation(c) == SciDAVis::Y)
+                defaultYIdx = d_ycol_combo->count() - 1;
+        }
+    }
+    if (d_ycol_combo->count() == 0) {
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (Column *col = t->column(c))
+                d_ycol_combo->addItem(col->name(), col->name());
+        }
+    }
+    if (defaultYIdx >= 0) {
+        d_ycol_combo->setCurrentIndex(defaultYIdx);
+        const int yi = t->colIndex(d_ycol_combo->currentData().toString());
+        const int assocX = (yi >= 0) ? t->colX(yi) : -1;
+        if (assocX >= 0) {
+            const int xItem = d_xcol_combo->findData(t->colLabel(assocX));
+            if (xItem >= 0)
+                defaultXIdx = xItem;
+        }
+    }
+    d_xcol_combo->setCurrentIndex(defaultXIdx);
+
+    const int maxRows = std::max(1, t->numRows());
+    d_row_from->setRange(1, maxRows);
+    d_row_to->setRange(1, maxRows);
+    if (t->selectedRowCount(false) >= 2) {
+        d_row_from->setValue(t->firstSelectedRow(false) + 1);
+        d_row_to->setValue(t->lastSelectedRow(false) + 1);
+    } else {
+        d_row_from->setValue(1);
+        d_row_to->setValue(maxRows);
+    }
+    updateRangeFromCurrentSelection();
+    emit inputSelectionChanged();
+}
+
+void XFunctionDialogFrame::onCurveChanged(int)
+{
+    updateRangeFromCurrentSelection();
+    emit inputSelectionChanged();
+}
+
+void XFunctionDialogFrame::onGraphDataRangeChanged()
+{
+    if (!d_graph)
+        return;
+    const double s = d_graph->selectedXStartValue();
+    const double e = d_graph->selectedXEndValue();
+    applyRangeDisplay(qMin(s, e), qMax(s, e));
+}
+
+void XFunctionDialogFrame::updateRangeFromCurrentSelection()
+{
+    if (!d_show_range)
+        return;
+    if (d_graph) {
+        const QString cName = selectedCurveName();
+        const int ci = d_graph->curveIndex(cName);
+        if (ci >= 0) {
+            double s = 0.0, e = 1.0;
+            d_graph->range(ci, s, e);
+            applyRangeDisplay(qMin(s, e), qMax(s, e));
+        }
+    } else if (Table *t = selectedTable()) {
+        std::vector<double> xv, yv;
+        std::vector<size_t> idx;
+        if (RecalcManager::readTableXYData(
+                    t, selectedXColumnName(), selectedYColumnName(), selectedStartRow(),
+                    selectedEndRow(), -std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity(), false, xv, yv, idx)) {
+            auto mm = std::minmax_element(xv.cbegin(), xv.cend());
+            applyRangeDisplay(*mm.first, *mm.second);
+        }
+    }
+}
+
+void XFunctionDialogFrame::applyRangeDisplay(double lo, double hi)
+{
+    if (!d_from_edit || !d_to_edit)
+        return;
+    if (lo > hi)
+        std::swap(lo, hi);
+    d_exact_from = lo;
+    d_exact_to = hi;
+    const double span = hi - lo;
+    d_default_from_text = RecalcManager::formatNaturalRangeBound(lo, span, 6);
+    d_default_to_text = RecalcManager::formatNaturalRangeBound(hi, span, 6);
+    d_from_edit->setText(d_default_from_text);
+    d_to_edit->setText(d_default_to_text);
+}
+
+void XFunctionDialogFrame::setRangeFromExact(double lo, double hi)
+{
+    applyRangeDisplay(lo, hi);
+}
+
+double XFunctionDialogFrame::effectiveFrom(bool *ok) const
+{
+    if (ok)
+        *ok = true;
+    if (!d_from_edit)
+        return d_exact_from;
+    const QString txt = d_from_edit->text().trimmed();
+    if (txt == d_default_from_text && std::isfinite(d_exact_from))
+        return d_exact_from;
+    double v = 0.0;
+    const bool parsed = RecalcManager::parseRangeScalar(txt, &v);
+    if (ok)
+        *ok = parsed;
+    return parsed ? v : d_exact_from;
+}
+
+double XFunctionDialogFrame::effectiveTo(bool *ok) const
+{
+    if (ok)
+        *ok = true;
+    if (!d_to_edit)
+        return d_exact_to;
+    const QString txt = d_to_edit->text().trimmed();
+    if (txt == d_default_to_text && std::isfinite(d_exact_to))
+        return d_exact_to;
+    double v = 0.0;
+    const bool parsed = RecalcManager::parseRangeScalar(txt, &v);
+    if (ok)
+        *ok = parsed;
+    return parsed ? v : d_exact_to;
+}
+
+Table *XFunctionDialogFrame::selectedTable() const
+{
+    if (d_graph)
+        return RecalcManager::sourceTableForCurve(d_graph.data(), selectedCurveName());
+    if (!d_table_combo)
+        return nullptr;
+    return qobject_cast<Table *>(d_table_combo->currentData().value<QObject *>());
+}
+
+QString XFunctionDialogFrame::selectedCurveName() const
+{
+    return d_curve_combo ? d_curve_combo->currentText() : QString();
+}
+
+QString XFunctionDialogFrame::selectedXColumnName() const
+{
+    return d_xcol_combo ? d_xcol_combo->currentData().toString() : QString();
+}
+
+QString XFunctionDialogFrame::selectedYColumnName() const
+{
+    return d_ycol_combo ? d_ycol_combo->currentData().toString() : QString();
+}
+
+int XFunctionDialogFrame::selectedStartRow() const
+{
+    return d_row_from ? (d_row_from->value() - 1) : 0;
+}
+
+int XFunctionDialogFrame::selectedEndRow() const
+{
+    return d_row_to ? (d_row_to->value() - 1) : -1;
+}
+
+RecalcManager::RecalcMode XFunctionDialogFrame::selectedRecalcMode() const
+{
+    if (!d_recalc_combo)
+        return RecalcManager::Auto;
+    return static_cast<RecalcManager::RecalcMode>(d_recalc_combo->currentData().toInt());
+}
+
+void XFunctionDialogFrame::setSelectedRecalcMode(RecalcManager::RecalcMode mode)
+{
+    if (!d_recalc_combo)
+        return;
+    const int idx = d_recalc_combo->findData(int(mode));
+    if (idx >= 0)
+        d_recalc_combo->setCurrentIndex(idx);
+}
+
+XFunctionDialogFrame::OutputDestination XFunctionDialogFrame::outputDestination() const
+{
+    if (!d_output_combo)
+        return OutputSourceWorkbookSheet;
+    return static_cast<OutputDestination>(d_output_combo->currentData().toInt());
+}
+
+void XFunctionDialogFrame::setOutputDestination(OutputDestination dest)
+{
+    if (!d_output_combo)
+        return;
+    const int idx = d_output_combo->findData(int(dest));
+    if (idx >= 0)
+        d_output_combo->setCurrentIndex(idx);
+}
+
+bool XFunctionDialogFrame::plotResultToGraph() const
+{
+    return d_plot_result_check ? d_plot_result_check->isChecked() : d_default_plot_result;
+}
+
+void XFunctionDialogFrame::setPlotResultToGraph(bool on)
+{
+    if (d_plot_result_check)
+        d_plot_result_check->setChecked(on);
+}
+
+bool XFunctionDialogFrame::writeToLog() const
+{
+    return d_write_log_check ? d_write_log_check->isChecked() : true;
+}
+
+void XFunctionDialogFrame::setWriteToLog(bool on)
+{
+    if (d_write_log_check)
+        d_write_log_check->setChecked(on);
+}
+
+void XFunctionDialogFrame::writeCommonTheme(QVariantMap &map) const
+{
+    map.insert(QStringLiteral("recalcMode"), int(selectedRecalcMode()));
+    map.insert(QStringLiteral("outputDestination"), int(outputDestination()));
+    map.insert(QStringLiteral("plotResult"), plotResultToGraph());
+    map.insert(QStringLiteral("writeToLog"), writeToLog());
+}
+
+void XFunctionDialogFrame::applyCommonTheme(const QVariantMap &map)
+{
+    if (map.contains(QStringLiteral("recalcMode")))
+        setSelectedRecalcMode(
+                static_cast<RecalcManager::RecalcMode>(map.value(QStringLiteral("recalcMode")).toInt()));
+    if (map.contains(QStringLiteral("outputDestination")))
+        setOutputDestination(static_cast<OutputDestination>(
+                map.value(QStringLiteral("outputDestination")).toInt()));
+    if (map.contains(QStringLiteral("plotResult")))
+        setPlotResultToGraph(map.value(QStringLiteral("plotResult")).toBool());
+    if (map.contains(QStringLiteral("writeToLog")))
+        setWriteToLog(map.value(QStringLiteral("writeToLog")).toBool());
+}
+
+void XFunctionDialogFrame::refreshThemeCombo()
+{
+    if (!d_theme_combo)
+        return;
+    QSignalBlocker b(d_theme_combo);
+    d_theme_combo->clear();
+    d_theme_combo->addItem(tr("<Dialog Default>"), QString());
+    for (const QString &name : DialogThemeManager::themeNames(d_tool_id))
+        d_theme_combo->addItem(name, name);
+}
+
+void XFunctionDialogFrame::onThemeActivated(int idx)
+{
+    if (!d_theme_combo || idx <= 0)
+        return;
+    const QString name = d_theme_combo->itemData(idx).toString();
+    const QVariantMap s = DialogThemeManager::loadTheme(d_tool_id, name);
+    if (!s.isEmpty()) {
+        applyCommonTheme(s);
+        emit themeLoaded(s);
+    }
+}
+
+void XFunctionDialogFrame::onSaveThemeClicked()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(d_dlg, tr("Save Dialog Theme"),
+                                               tr("Theme name:"), QLineEdit::Normal,
+                                               QString(), &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    QVariantMap s;
+    writeCommonTheme(s);
+    emit themeRequestedForSave(s);
+    DialogThemeManager::saveTheme(d_tool_id, name.trimmed(), s);
+    refreshThemeCombo();
+    const int idx = d_theme_combo->findData(name.trimmed());
+    if (idx >= 0)
+        d_theme_combo->setCurrentIndex(idx);
+}
+
+void XFunctionDialogFrame::onManageThemesClicked()
+{
+    DialogThemeManager::showManageThemesDialog(d_dlg, d_tool_id);
+    refreshThemeCombo();
+}
+
+// ============================================================================
+// LinearFitXDialog (A-10, A-11, A-39)
+// ============================================================================
+
+LinearFitXDialog::LinearFitXDialog(ApplicationWindow *app, Graph *g, Table *t, QWidget *parent)
+    : QDialog(parent ? parent : app), d_app(app)
+{
+    setWindowTitle(tr("Linear Fit"));
+    setObjectName(QStringLiteral("LinearFitXDialog"));
+    setMinimumWidth(460);
+
+    QVBoxLayout *mainLay = new QVBoxLayout(this);
+    d_frame = new XFunctionDialogFrame(QStringLiteral("LinearFit"), app, this, true, true,
+                                       g != nullptr);
+
+    QGroupBox *gbSet = new QGroupBox(tr("Fit Settings"), this);
+    QVBoxLayout *setLay = new QVBoxLayout(gbSet);
+    d_apparent_check = new QCheckBox(tr("Apparent Fit (in transformed axis scale)"), gbSet);
+    d_apparent_check->setObjectName(QStringLiteral("linFitApparentCheck"));
+    d_two_points_check = new QCheckBox(tr("2-Point Fit Curve"), gbSet);
+    d_two_points_check->setObjectName(QStringLiteral("linFitTwoPtsCheck"));
+    d_two_points_check->setChecked(app ? app->d_2_linear_fit_points : true);
+    d_summary_box_check = new QCheckBox(tr("Show Fit Results Box on Graph"), gbSet);
+    d_summary_box_check->setObjectName(QStringLiteral("linFitSummaryBoxCheck"));
+    d_summary_box_check->setChecked(app ? app->pasteFitResultsToPlot : true);
+    setLay->addWidget(d_apparent_check);
+    setLay->addWidget(d_two_points_check);
+    setLay->addWidget(d_summary_box_check);
+
+    d_frame->addToLayout(mainLay, gbSet);
+    d_frame->initializeInput(g, t);
+
+    QDialogButtonBox *btns =
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    connect(btns, &QDialogButtonBox::accepted, this, &LinearFitXDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, this, &LinearFitXDialog::reject);
+    mainLay->addWidget(btns);
+
+    connect(d_frame, &XFunctionDialogFrame::themeLoaded, this, &LinearFitXDialog::applySettings);
+    connect(d_frame, &XFunctionDialogFrame::themeRequestedForSave, this,
+            [this](QVariantMap &out) { out = currentSettings(); });
+}
+
+QVariantMap LinearFitXDialog::currentSettings() const
+{
+    QVariantMap m;
+    d_frame->writeCommonTheme(m);
+    m.insert(QStringLiteral("apparent"), d_apparent_check->isChecked());
+    m.insert(QStringLiteral("twoPoints"), d_two_points_check->isChecked());
+    m.insert(QStringLiteral("summaryBox"), d_summary_box_check->isChecked());
+    return m;
+}
+
+void LinearFitXDialog::applySettings(const QVariantMap &s)
+{
+    d_frame->applyCommonTheme(s);
+    if (s.contains(QStringLiteral("apparent")))
+        d_apparent_check->setChecked(s.value(QStringLiteral("apparent")).toBool());
+    if (s.contains(QStringLiteral("twoPoints")))
+        d_two_points_check->setChecked(s.value(QStringLiteral("twoPoints")).toBool());
+    if (s.contains(QStringLiteral("summaryBox")))
+        d_summary_box_check->setChecked(s.value(QStringLiteral("summaryBox")).toBool());
+}
+
+void LinearFitXDialog::accept()
+{
+    if (!d_app) {
+        QDialog::accept();
+        return;
+    }
+    bool okFrom = false, okTo = false;
+    const double xFrom = d_frame->effectiveFrom(&okFrom);
+    const double xTo = d_frame->effectiveTo(&okTo);
+    if (!okFrom || !okTo || !(xFrom < xTo)) {
+        QMessageBox::warning(this, tr("Input error"),
+                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        return;
+    }
+
+    const QVariantMap settings = currentSettings();
+    RecalcManager::recordLastAnalysisTool(QStringLiteral("LinearFit"), settings);
+    const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
+    if (RecalcManager *mgr = RecalcManager::instance(d_app))
+        mgr->setRecalcMode(rMode);
+
+    Graph *g = d_frame->graph();
+    Table *srcTbl = d_frame->selectedTable();
+    const bool wantPlot = d_frame->plotResultToGraph();
+    if (!g && wantPlot && srcTbl) {
+        const QString yCol = d_frame->selectedYColumnName();
+        if (!yCol.isEmpty()) {
+            MultiLayer *ml = d_app->multilayerPlot(
+                    srcTbl, QStringList() << (srcTbl->name() + QLatin1Char('_') + yCol),
+                    Graph::Scatter, d_frame->selectedStartRow(), d_frame->selectedEndRow());
+            if (ml)
+                g = ml->activeGraph();
+        }
+    }
+
+    const int pts = d_two_points_check->isChecked() ? 2 : std::max(2, d_app->fitPoints);
+    QScopedValueRollback<bool> logGuard(d_app->writeFitResultsToLog, d_frame->writeToLog());
+
+    std::unique_ptr<LinearFit> fitter(new LinearFit(d_app, g));
+    fitter->setApparentFit(d_apparent_check->isChecked());
+    fitter->scaleErrors(d_app->fit_scale_errors);
+    fitter->setOutputPrecision(d_app->fit_output_precision);
+    fitter->generateFunction(d_app->generateUniformFitPoints, pts);
+
+    QString curveTitle;
+    QStringList curvesBefore;
+    bool dataOk = false;
+    if (g) {
+        curveTitle = d_frame->selectedCurveName();
+        if (curveTitle.isEmpty() && !g->analysableCurvesList().isEmpty())
+            curveTitle = g->analysableCurvesList().first();
+        curvesBefore = g->curvesList();
+        dataOk = !curveTitle.isEmpty() && fitter->setDataFromCurve(curveTitle, xFrom, xTo);
+    } else if (srcTbl) {
+        dataOk = fitter->setDataFromTable(srcTbl, d_frame->selectedXColumnName(),
+                                          d_frame->selectedYColumnName(), d_frame->selectedStartRow(),
+                                          d_frame->selectedEndRow(), xFrom, xTo);
+    }
+
+    if (!dataOk || fitter->error())
+        return;
+
+    fitter->fit();
+    Legend *sumMrk = nullptr;
+    if (g && d_summary_box_check->isChecked())
+        sumMrk = fitter->insertFitSummaryBoxOnGraph();
+
+    Table *outSheet = nullptr;
+    const auto outDest = d_frame->outputDestination();
+    if (outDest != XFunctionDialogFrame::OutputNone && !fitter->results().empty()) {
+        Table *targetBookTbl = (outDest == XFunctionDialogFrame::OutputSourceWorkbookSheet)
+                ? srcTbl
+                : nullptr;
+        outSheet = RecalcManager::writeFitResultSheet(
+                d_app, targetBookTbl, QStringLiteral("FitLinear"),
+                tr("Linear Fit of %1").arg(fitter->sourceDatasetLabel()),
+                fitter->parameterNames(), fitter->results(), fitter->errors(), fitter->rSquare(),
+                fitter->reducedChiSquare(), fitter->degreesOfFreedom(), fitter->rss(),
+                g == nullptr);
+    }
+
+    if (g && rMode != RecalcManager::Disabled) {
+        const QStringList curvesAfter = g->curvesList();
+        QString outCurveTitle;
+        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+            if (!curvesBefore.contains(curvesAfter[i])) {
+                outCurveTitle = curvesAfter[i];
+                break;
+            }
+        }
+        if (srcTbl && !outCurveTitle.isEmpty()) {
+            QVariantMap linkParams;
+            linkParams.insert(QStringLiteral("points"), pts);
+            linkParams.insert(QStringLiteral("apparent"), d_apparent_check->isChecked());
+            linkParams.insert(QStringLiteral("xFrom"), xFrom);
+            linkParams.insert(QStringLiteral("xTo"), xTo);
+            const int linkId = RecalcManager::instance(d_app)->registerLink(
+                    d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpLinearFit,
+                    linkParams, outSheet);
+            if (linkId > 0 && sumMrk) {
+                for (int k : g->textMarkerKeys()) {
+                    if (g->textMarker(k) == sumMrk) {
+                        RecalcManager::instance(d_app)->setLinkSummaryMarkerId(linkId, k);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    QDialog::accept();
+}
+
+// ============================================================================
+// IntegrationXDialog (A-10, A-11, A-39)
+// ============================================================================
+
+IntegrationXDialog::IntegrationXDialog(ApplicationWindow *app, Graph *g, Table *t, QWidget *parent)
+    : QDialog(parent ? parent : app), d_app(app)
+{
+    setWindowTitle(tr("Integration Options"));
+    setObjectName(QStringLiteral("IntegrationXDialog"));
+    setMinimumWidth(460);
+
+    QVBoxLayout *mainLay = new QVBoxLayout(this);
+    // A-11: do not overlay integral curve onto source layer by default
+    d_frame = new XFunctionDialogFrame(QStringLiteral("Integrate"), app, this, true, true, false);
+
+    QGroupBox *gbSet = new QGroupBox(tr("Integration Settings"), this);
+    QFormLayout *form = new QFormLayout(gbSet);
+    d_method_combo = new QComboBox(gbSet);
+    d_method_combo->setObjectName(QStringLiteral("integMethodCombo"));
+    d_method_combo->addItem(tr("Linear"), int(Integration::Linear));
+    d_method_combo->addItem(tr("Cubic"), int(Integration::Cubic));
+    d_method_combo->addItem(tr("Non-rounded Akima"), int(Integration::Akima));
+    form->addRow(tr("Interpolation:"), d_method_combo);
+
+    d_show_formula_check = new QCheckBox(tr("Add Integral Summary to Graph"), gbSet);
+    d_show_formula_check->setObjectName(QStringLiteral("integShowSummaryCheck"));
+    d_show_formula_check->setChecked(false);
+    form->addRow(QString(), d_show_formula_check);
+
+    d_frame->addToLayout(mainLay, gbSet);
+    d_frame->initializeInput(g, t);
+
+    QDialogButtonBox *btns =
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    connect(btns, &QDialogButtonBox::accepted, this, &IntegrationXDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, this, &IntegrationXDialog::reject);
+    mainLay->addWidget(btns);
+
+    connect(d_frame, &XFunctionDialogFrame::themeLoaded, this, &IntegrationXDialog::applySettings);
+    connect(d_frame, &XFunctionDialogFrame::themeRequestedForSave, this,
+            [this](QVariantMap &out) { out = currentSettings(); });
+}
+
+QVariantMap IntegrationXDialog::currentSettings() const
+{
+    QVariantMap m;
+    d_frame->writeCommonTheme(m);
+    m.insert(QStringLiteral("method"), d_method_combo->currentData().toInt());
+    m.insert(QStringLiteral("showSummary"), d_show_formula_check->isChecked());
+    return m;
+}
+
+void IntegrationXDialog::applySettings(const QVariantMap &s)
+{
+    d_frame->applyCommonTheme(s);
+    if (s.contains(QStringLiteral("method"))) {
+        const int idx = d_method_combo->findData(s.value(QStringLiteral("method")).toInt());
+        if (idx >= 0)
+            d_method_combo->setCurrentIndex(idx);
+    }
+    if (s.contains(QStringLiteral("showSummary")))
+        d_show_formula_check->setChecked(s.value(QStringLiteral("showSummary")).toBool());
+}
+
+void IntegrationXDialog::accept()
+{
+    if (!d_app) {
+        QDialog::accept();
+        return;
+    }
+    bool okFrom = false, okTo = false;
+    const double xFrom = d_frame->effectiveFrom(&okFrom);
+    const double xTo = d_frame->effectiveTo(&okTo);
+    if (!okFrom || !okTo || !(xFrom < xTo)) {
+        QMessageBox::warning(this, tr("Input error"),
+                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        return;
+    }
+
+    const QVariantMap settings = currentSettings();
+    RecalcManager::recordLastAnalysisTool(QStringLiteral("Integrate"), settings);
+    const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
+    if (RecalcManager *mgr = RecalcManager::instance(d_app))
+        mgr->setRecalcMode(rMode);
+
+    Graph *g = d_frame->graph();
+    Table *srcTbl = d_frame->selectedTable();
+    const bool plotCurve = d_frame->plotResultToGraph();
+    const int method = d_method_combo->currentData().toInt();
+    QScopedValueRollback<bool> logGuard(d_app->writeFitResultsToLog, d_frame->writeToLog());
+
+    std::unique_ptr<Integration> integ;
+    QString curveTitle;
+    QStringList curvesBefore;
+    if (g) {
+        curveTitle = d_frame->selectedCurveName();
+        if (curveTitle.isEmpty() && !g->analysableCurvesList().isEmpty())
+            curveTitle = g->analysableCurvesList().first();
+        curvesBefore = g->curvesList();
+        integ.reset(new Integration(d_app, g, curveTitle, xFrom, xTo));
+    } else if (srcTbl) {
+        integ.reset(new Integration(d_app, static_cast<Graph *>(nullptr)));
+        integ->setDataFromTable(srcTbl, d_frame->selectedXColumnName(),
+                                d_frame->selectedYColumnName(), d_frame->selectedStartRow(),
+                                d_frame->selectedEndRow(), xFrom, xTo);
+    }
+    if (!integ)
+        return;
+
+    integ->setMethod(static_cast<Integration::InterpolationMethod>(method));
+    integ->setPlotResult(plotCurve && g != nullptr);
+    if (integ->error() || !integ->run())
+        return;
+
+    Table *outSheet = nullptr;
+    const auto outDest = d_frame->outputDestination();
+    if (outDest != XFunctionDialogFrame::OutputNone) {
+        Table *targetBookTbl = (outDest == XFunctionDialogFrame::OutputSourceWorkbookSheet)
+                ? srcTbl
+                : nullptr;
+        outSheet = RecalcManager::createWorkbookResultSheet(
+                d_app, targetBookTbl, QStringLiteral("Integrate"), 4, 2,
+                tr("Integration Result"), g == nullptr);
+        if (outSheet) {
+            outSheet->setColumnType(0, SciDAVis::ColumnMode::Text);
+            outSheet->setColumnType(1, SciDAVis::ColumnMode::Numeric);
+            outSheet->setColPlotDesignation(0, SciDAVis::X);
+            outSheet->setColPlotDesignation(1, SciDAVis::Y);
+            outSheet->column(0)->setLongName(tr("Quantity"));
+            outSheet->column(1)->setLongName(tr("Value"));
+            outSheet->column(0)->setTextAt(0, tr("Area"));
+            outSheet->column(1)->setValueAt(0, integ->result());
+            outSheet->column(0)->setTextAt(1, tr("From x"));
+            outSheet->column(1)->setValueAt(1, integ->x().empty() ? xFrom : integ->x().front());
+            outSheet->column(0)->setTextAt(2, tr("To x"));
+            outSheet->column(1)->setValueAt(2, integ->x().empty() ? xTo : integ->x().back());
+            outSheet->column(0)->setTextAt(3, tr("Points"));
+            outSheet->column(1)->setValueAt(3, double(integ->dataSize()));
+        }
+    }
+
+    if (g && d_show_formula_check->isChecked()) {
+        Legend *mrk = g->newLegend(QStringLiteral("%1 = %2").arg(
+                tr("Area"), QLocale().toString(integ->result(), 'g', 6)));
+        if (mrk)
+            CurveMathTools::placeCalloutAutoAvoid(g, mrk, 14, false, true);
+        g->replot();
+    }
+
+    if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
+        const QStringList curvesAfter = g->curvesList();
+        QString outCurveTitle;
+        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+            if (!curvesBefore.contains(curvesAfter[i])) {
+                outCurveTitle = curvesAfter[i];
+                break;
+            }
+        }
+        QVariantMap linkParams;
+        linkParams.insert(QStringLiteral("method"), method);
+        linkParams.insert(QStringLiteral("plotResult"), plotCurve);
+        linkParams.insert(QStringLiteral("xFrom"), xFrom);
+        linkParams.insert(QStringLiteral("xTo"), xTo);
+        RecalcManager::instance(d_app)->registerLink(
+                d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpIntegrate,
+                linkParams, outSheet);
+    } else if (srcTbl && outSheet) {
+        RecalcManager::instance(d_app)->markStaticResultTable(srcTbl, outSheet, tr("Integrate"));
+    }
+
+    QDialog::accept();
+}
+
+// ============================================================================
+// DifferentiationXDialog (A-10, A-11, A-39)
+// ============================================================================
+
+DifferentiationXDialog::DifferentiationXDialog(ApplicationWindow *app, Graph *g, Table *t,
+                                               QWidget *parent)
+    : QDialog(parent ? parent : app), d_app(app)
+{
+    setWindowTitle(tr("Differentiate"));
+    setObjectName(QStringLiteral("DifferentiationXDialog"));
+    setMinimumWidth(460);
+
+    QVBoxLayout *mainLay = new QVBoxLayout(this);
+    d_frame = new XFunctionDialogFrame(QStringLiteral("Differentiate"), app, this, true, true,
+                                       g != nullptr);
+
+    d_frame->addToLayout(mainLay, nullptr);
+    d_frame->initializeInput(g, t);
+
+    QDialogButtonBox *btns =
+            new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
+    connect(btns, &QDialogButtonBox::accepted, this, &DifferentiationXDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, this, &DifferentiationXDialog::reject);
+    mainLay->addWidget(btns);
+
+    connect(d_frame, &XFunctionDialogFrame::themeLoaded, this,
+            &DifferentiationXDialog::applySettings);
+    connect(d_frame, &XFunctionDialogFrame::themeRequestedForSave, this,
+            [this](QVariantMap &out) { out = currentSettings(); });
+}
+
+QVariantMap DifferentiationXDialog::currentSettings() const
+{
+    QVariantMap m;
+    d_frame->writeCommonTheme(m);
+    return m;
+}
+
+void DifferentiationXDialog::applySettings(const QVariantMap &s)
+{
+    d_frame->applyCommonTheme(s);
+}
+
+void DifferentiationXDialog::accept()
+{
+    if (!d_app) {
+        QDialog::accept();
+        return;
+    }
+    bool okFrom = false, okTo = false;
+    const double xFrom = d_frame->effectiveFrom(&okFrom);
+    const double xTo = d_frame->effectiveTo(&okTo);
+    if (!okFrom || !okTo || !(xFrom < xTo)) {
+        QMessageBox::warning(this, tr("Input error"),
+                             tr("Please enter valid X limits that satisfy Xmin < Xmax."));
+        return;
+    }
+
+    const QVariantMap settings = currentSettings();
+    RecalcManager::recordLastAnalysisTool(QStringLiteral("Differentiate"), settings);
+    const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
+    if (RecalcManager *mgr = RecalcManager::instance(d_app))
+        mgr->setRecalcMode(rMode);
+
+    Graph *g = d_frame->graph();
+    Table *srcTbl = d_frame->selectedTable();
+    const bool plotCurve = d_frame->plotResultToGraph();
+    QScopedValueRollback<bool> logGuard(d_app->writeFitResultsToLog, d_frame->writeToLog());
+
+    std::unique_ptr<Differentiation> diff;
+    QString curveTitle;
+    QStringList curvesBefore;
+    if (g) {
+        curveTitle = d_frame->selectedCurveName();
+        if (curveTitle.isEmpty() && !g->analysableCurvesList().isEmpty())
+            curveTitle = g->analysableCurvesList().first();
+        curvesBefore = g->curvesList();
+        diff.reset(new Differentiation(d_app, g, curveTitle, xFrom, xTo));
+    } else if (srcTbl) {
+        diff.reset(new Differentiation(d_app, static_cast<Graph *>(nullptr)));
+        diff->setDataFromTable(srcTbl, d_frame->selectedXColumnName(),
+                               d_frame->selectedYColumnName(), d_frame->selectedStartRow(),
+                               d_frame->selectedEndRow(), xFrom, xTo);
+    }
+    if (!diff)
+        return;
+
+    diff->setPlotResult(plotCurve && g != nullptr);
+    if (diff->error() || !diff->run())
+        return;
+
+    Table *outSheet = nullptr;
+    const auto outDest = d_frame->outputDestination();
+    if (outDest != XFunctionDialogFrame::OutputNone && !diff->lastOutputX().empty()) {
+        Table *targetBookTbl = (outDest == XFunctionDialogFrame::OutputSourceWorkbookSheet)
+                ? srcTbl
+                : nullptr;
+        const Column *srcX = srcTbl
+                ? srcTbl->column(d_frame->selectedXColumnName())
+                : nullptr;
+        outSheet = RecalcManager::writeCurveResultSheet(
+                d_app, targetBookTbl, QStringLiteral("Differentiate"), tr("Derivative"), srcX,
+                tr("Derivative dY/dX"), QString(), diff->lastOutputX(), diff->lastOutputY(),
+                g == nullptr);
+    }
+
+    if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
+        const QStringList curvesAfter = g->curvesList();
+        QString outCurveTitle;
+        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+            if (!curvesBefore.contains(curvesAfter[i])) {
+                outCurveTitle = curvesAfter[i];
+                break;
+            }
+        }
+        QVariantMap linkParams;
+        linkParams.insert(QStringLiteral("xFrom"), xFrom);
+        linkParams.insert(QStringLiteral("xTo"), xTo);
+        RecalcManager::instance(d_app)->registerLink(
+                d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpDifferentiate,
+                linkParams, outSheet);
+    }
+
+    QDialog::accept();
 }

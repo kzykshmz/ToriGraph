@@ -37,9 +37,13 @@
 #include "PolynomialFit.h"
 #include "PluginFit.h"
 #include "NonLinearFit.h"
+#include "RecalcEngine.h"
 #include "SigmoidalFit.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
+#include "Table.h"
+#include "Workbook.h"
+#include "future/core/column/Column.h"
 #include <muParserError.h>
 #include <QUndoStack>
 
@@ -112,6 +116,19 @@ void registerFitDialogJapaneseStrings()
             "increase the number of iterations, or fix some parameters, and fit again.",
             "表示中の曲線とパラメータは最後の反復値です。初期値を見直す、反復回数を増やす、"
             "一部のパラメータを固定する、などをしてからフィットし直してください。");
+        reg("Nonlinear Curve Fit", "非線形曲線フィット");
+        reg("Worksheet Input", "ワークシート入力");
+        reg("X Column", "X 列");
+        reg("Y Column", "Y 列");
+        reg("Auto &Guess", "初期値自動推定(&G)");
+        reg("&1 Iteration", "1回反復(&1)");
+        reg("&Fit until Converged", "収束するまでフィット(&F)");
+        reg("Plot Fit Curve", "フィット曲線を描画");
+        reg("Report Sheet in Workbook", "ブックに結果シート出力");
+        reg("Parameters initialized", "パラメータ初期化完了");
+        reg("1 iteration completed", "1回反復完了");
+        reg("Fit converged", "フィット収束");
+        reg("Fit stopped before convergence", "未収束で停止");
     });
 }
 
@@ -340,11 +357,14 @@ bool evalScalarExpr(const QString &raw, double *out, QString *errMsg = nullptr)
 
 FitDialog::FitDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
-    setWindowTitle(tr("Fit Wizard"));
+    registerFitDialogJapaneseStrings();
+    setWindowTitle(tr("Nonlinear Curve Fit"));
+    setObjectName(QStringLiteral("FitDialog"));
+    setAccessibleName(tr("Nonlinear Curve Fit"));
     setSizeGripEnabled(true);
     setProperty("toriHasInternalScroll", true);
-    setMinimumSize(620, 340);
-    resize(780, 520);
+    setMinimumSize(680, 520);
+    resize(840, 620);
 
     d_user_function_names = QStringList();
     d_user_functions = QStringList();
@@ -394,9 +414,41 @@ FitDialog::~FitDialog()
 
 void FitDialog::initFitPage()
 {
+    gbTableInput = new QGroupBox(tr("Worksheet Input"));
+    gbTableInput->setObjectName(QStringLiteral("fitTableInputGroup"));
+    QGridLayout *glTbl = new QGridLayout(gbTableInput);
+    glTbl->addWidget(new QLabel(tr("Table")), 0, 0);
+    inputTableBox = new QComboBox();
+    inputTableBox->setObjectName(QStringLiteral("fitInputTableBox"));
+    inputTableBox->setAccessibleName(tr("Source Table"));
+    glTbl->addWidget(inputTableBox, 0, 1, 1, 3);
+    glTbl->addWidget(new QLabel(tr("X Column")), 1, 0);
+    inputXColBox = new QComboBox();
+    inputXColBox->setObjectName(QStringLiteral("fitInputXColBox"));
+    inputXColBox->setAccessibleName(tr("X Column"));
+    glTbl->addWidget(inputXColBox, 1, 1);
+    glTbl->addWidget(new QLabel(tr("Y Column")), 1, 2);
+    inputYColBox = new QComboBox();
+    inputYColBox->setObjectName(QStringLiteral("fitInputYColBox"));
+    inputYColBox->setAccessibleName(tr("Y Column"));
+    glTbl->addWidget(inputYColBox, 1, 3);
+    glTbl->addWidget(new QLabel(tr("From Row")), 2, 0);
+    rowFromSpin = new QSpinBox();
+    rowFromSpin->setObjectName(QStringLiteral("fitRowFromSpin"));
+    rowFromSpin->setMinimum(1);
+    glTbl->addWidget(rowFromSpin, 2, 1);
+    glTbl->addWidget(new QLabel(tr("To Row")), 2, 2);
+    rowToSpin = new QSpinBox();
+    rowToSpin->setObjectName(QStringLiteral("fitRowToSpin"));
+    rowToSpin->setMinimum(1);
+    glTbl->addWidget(rowToSpin, 2, 3);
+    gbTableInput->hide();
+
     QGridLayout *gl1 = new QGridLayout();
-    gl1->addWidget(new QLabel(tr("Curve")), 0, 0);
+    lblCurveRow = new QLabel(tr("Curve"));
+    gl1->addWidget(lblCurveRow, 0, 0);
     boxCurve = new QComboBox();
+    boxCurve->setObjectName(QStringLiteral("fitCurveBox"));
     gl1->addWidget(boxCurve, 0, 1);
     gl1->addWidget(new QLabel(tr("Function")), 1, 0);
     lblFunction = new QLabel();
@@ -411,7 +463,9 @@ void FitDialog::initFitPage()
     gl1->addWidget(new QLabel(tr("Initial guesses")), 3, 0);
 
     boxParams = new QTableWidget();
-    boxParams->setMinimumHeight(88);
+    boxParams->setObjectName(QStringLiteral("fitParamsTable"));
+    boxParams->setAccessibleName(tr("Parameters"));
+    boxParams->setMinimumHeight(150);
     boxParams->setColumnCount(5);
 #if QT_VERSION >= 0x050000
     boxParams->horizontalHeader()->setSectionsClickable(false);
@@ -512,22 +566,42 @@ void FitDialog::initFitPage()
     colNamesBox->setEnabled(false);
     hbox2->addWidget(colNamesBox);
 
-    QHBoxLayout *hbox3 = new QHBoxLayout();
-    hbox3->setSpacing(6);
+    QHBoxLayout *hboxActionsTop = new QHBoxLayout();
+    hboxActionsTop->setSpacing(6);
     buttonEdit = new QPushButton(tr("<< &Edit function"));
-    hbox3->addWidget(buttonEdit);
+    hboxActionsTop->addWidget(buttonEdit);
     btnDeleteFitCurves = new QPushButton(tr("&Delete Fit Curves"));
-    hbox3->addWidget(btnDeleteFitCurves);
+    hboxActionsTop->addWidget(btnDeleteFitCurves);
     btnBootstrapCI = new QPushButton(tr("&Bootstrap CI..."));
-    hbox3->addWidget(btnBootstrapCI);
+    btnBootstrapCI->setObjectName(QStringLiteral("fitBootstrapButton"));
+    btnBootstrapCI->setAccessibleName(tr("Bootstrap CI..."));
+    hboxActionsTop->addWidget(btnBootstrapCI);
     buttonAdvanced = new QPushButton(tr("Custom &Output >>"));
-    hbox3->addWidget(buttonAdvanced);
-    hbox3->addStretch();
-    buttonOk = new QPushButton(tr("&Fit"));
+    hboxActionsTop->addWidget(buttonAdvanced);
+    hboxActionsTop->addStretch();
+
+    QHBoxLayout *hboxActionsBottom = new QHBoxLayout();
+    hboxActionsBottom->setSpacing(6);
+    lblFitStatus = new QLabel(tr("Parameters initialized"));
+    lblFitStatus->setObjectName(QStringLiteral("fitStatusLabel"));
+    hboxActionsBottom->addWidget(lblFitStatus);
+    hboxActionsBottom->addStretch();
+    btnAutoGuess = new QPushButton(tr("Auto &Guess"));
+    btnAutoGuess->setObjectName(QStringLiteral("fitAutoGuessButton"));
+    btnAutoGuess->setAccessibleName(tr("Auto Guess"));
+    hboxActionsBottom->addWidget(btnAutoGuess);
+    btnOneIter = new QPushButton(tr("&1 Iteration"));
+    btnOneIter->setObjectName(QStringLiteral("fitOneIterButton"));
+    btnOneIter->setAccessibleName(tr("1 Iteration"));
+    hboxActionsBottom->addWidget(btnOneIter);
+    buttonOk = new QPushButton(tr("&Fit until Converged"));
+    buttonOk->setObjectName(QStringLiteral("fitConvergeButton"));
+    buttonOk->setAccessibleName(tr("Fit until Converged"));
     buttonOk->setDefault(true);
-    hbox3->addWidget(buttonOk);
+    hboxActionsBottom->addWidget(buttonOk);
     buttonCancel1 = new QPushButton(tr("&Close"));
-    hbox3->addWidget(buttonCancel1);
+    buttonCancel1->setObjectName(QStringLiteral("fitCloseButton"));
+    hboxActionsBottom->addWidget(buttonCancel1);
 
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
     QHBoxLayout *hboxBands = new QHBoxLayout();
@@ -538,10 +612,18 @@ void FitDialog::initFitPage()
     predBandBox = new QCheckBox(tr("95% Prediction Band"));
     summaryOnGraphBox = new QCheckBox(tr("Show Fit Results Box on Graph"));
     summaryOnGraphBox->setChecked(app ? app->pasteFitResultsToPlot : false);
+    chkPlotFitCurve = new QCheckBox(tr("Plot Fit Curve"));
+    chkPlotFitCurve->setObjectName(QStringLiteral("fitPlotCurveCheck"));
+    chkPlotFitCurve->setChecked(true);
+    chkAddResultSheet = new QCheckBox(tr("Report Sheet in Workbook"));
+    chkAddResultSheet->setObjectName(QStringLiteral("fitReportSheetCheck"));
+    chkAddResultSheet->setChecked(true);
     hboxBands->addWidget(chkLivePreview);
     hboxBands->addWidget(confBandBox);
     hboxBands->addWidget(predBandBox);
     hboxBands->addWidget(summaryOnGraphBox);
+    hboxBands->addWidget(chkPlotFitCurve);
+    hboxBands->addWidget(chkAddResultSheet);
     hboxBands->addStretch();
     QGroupBox *gbBands = new QGroupBox(tr("Bands && Diagnostics"));
     gbBands->setLayout(hboxBands);
@@ -550,6 +632,7 @@ void FitDialog::initFitPage()
     QVBoxLayout *fitBodyLayout = new QVBoxLayout(fitBody);
     fitBodyLayout->setContentsMargins(0, 0, 4, 0);
     fitBodyLayout->setSpacing(6);
+    fitBodyLayout->addWidget(gbTableInput);
     fitBodyLayout->addWidget(gb1, 1);
     fitBodyLayout->addLayout(hbox1);
     fitBodyLayout->addWidget(gb4);
@@ -559,14 +642,15 @@ void FitDialog::initFitPage()
     fitScroll->setFrameShape(QFrame::NoFrame);
     fitScroll->setWidgetResizable(true);
     fitScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
-    fitScroll->setMinimumHeight(160);
+    fitScroll->setMinimumHeight(180);
     fitScroll->setWidget(fitBody);
 
     QVBoxLayout *vbox1 = new QVBoxLayout();
     vbox1->setContentsMargins(2, 2, 2, 2);
     vbox1->setSpacing(6);
     vbox1->addWidget(fitScroll, 1);
-    vbox1->addLayout(hbox3);
+    vbox1->addLayout(hboxActionsTop);
+    vbox1->addLayout(hboxActionsBottom);
 
     fitPage = new QWidget();
     fitPage->setLayout(vbox1);
@@ -574,6 +658,18 @@ void FitDialog::initFitPage()
 
     connect(boxCurve, SIGNAL(activated(const QString &)), this,
             SLOT(activateCurve(const QString &)));
+    connect(inputTableBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &FitDialog::onInputTableChanged);
+    connect(inputXColBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &FitDialog::onInputColumnOrRowChanged);
+    connect(inputYColBox, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            &FitDialog::onInputColumnOrRowChanged);
+    connect(rowFromSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            &FitDialog::onInputColumnOrRowChanged);
+    connect(rowToSpin, QOverload<int>::of(&QSpinBox::valueChanged), this,
+            &FitDialog::onInputColumnOrRowChanged);
+    connect(btnAutoGuess, &QPushButton::clicked, this, &FitDialog::autoGuessInitialValues);
+    connect(btnOneIter, &QPushButton::clicked, this, &FitDialog::fitOneIteration);
     connect(buttonOk, SIGNAL(clicked()), this, SLOT(accept()));
     connect(btnBootstrapCI, SIGNAL(clicked()), this, SLOT(showBootstrapDialog()));
     connect(buttonCancel1, SIGNAL(clicked()), this, SLOT(close()));
@@ -701,8 +797,9 @@ void FitDialog::initEditPage()
     hbox1->addWidget(polynomOrderLabel);
 
     polynomOrderBox = new QSpinBox();
+    polynomOrderBox->setObjectName(QStringLiteral("fitPolynomOrderSpin"));
     polynomOrderBox->setMinimum(1);
-    polynomOrderBox->setValue(2);
+    polynomOrderBox->setValue(1);
     polynomOrderBox->hide();
     connect(polynomOrderBox, SIGNAL(valueChanged(int)), this, SLOT(showExpression(int)));
     hbox1->addWidget(polynomOrderBox);
@@ -1053,9 +1150,11 @@ void FitDialog::showBootstrapDialog()
 
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
     const int prec = qMax(1, boxPrecision ? boxPrecision->value() : 6);
+    const QString bootDatasetLabel = boxCurve && d_graph ? boxCurve->currentText()
+                                                      : d_fitter->sourceDatasetLabel();
     if (app && app->writeFitResultsToLog) {
         QString msg = QString("[%1 - %2 (%3 %4, %5% CI)]\n")
-                              .arg(tr("Bootstrap CI"), boxCurve->currentText(),
+                              .arg(tr("Bootstrap CI"), bootDatasetLabel,
                                    QString::number(boot.nSuccess), tr("replicates"),
                                    QLocale().toString(confSpin->value(), 'f', 1));
         for (int i = 0; i < boxParams->rowCount() && i < boot.meanParams.size(); ++i) {
@@ -1078,7 +1177,7 @@ void FitDialog::showBootstrapDialog()
         QVBoxLayout *rvl = new QVBoxLayout(&resDlg);
         QLabel *hdr = new QLabel(
                 tr("Curve: %1 | Successful replicates: %2 | Confidence level: %3%")
-                        .arg(boxCurve->currentText(), QString::number(boot.nSuccess),
+                        .arg(bootDatasetLabel, QString::number(boot.nSuccess),
                              QLocale().toString(confSpin->value(), 'f', 1)),
                 &resDlg);
         rvl->addWidget(hdr);
@@ -1244,6 +1343,63 @@ void FitDialog::showPointsBox(bool)
     }
 }
 
+void FitDialog::setRangeBoundsExact(double lo, double hi)
+{
+    if (lo > hi)
+        std::swap(lo, hi);
+    d_exact_from = lo;
+    d_exact_to = hi;
+    const double span = std::abs(hi - lo);
+    d_default_from_text = RecalcManager::formatNaturalRangeBound(lo, span);
+    d_default_to_text = RecalcManager::formatNaturalRangeBound(hi, span);
+    if (boxFrom)
+        boxFrom->setText(d_default_from_text);
+    if (boxTo)
+        boxTo->setText(d_default_to_text);
+}
+
+bool FitDialog::resolveEffectiveRange(double *outFrom, double *outTo, QString *outErr) const
+{
+    double fromVal = 0.0;
+    double toVal = 0.0;
+    const QString fromTxt = boxFrom ? boxFrom->text().trimmed() : QString();
+    const QString toTxt = boxTo ? boxTo->text().trimmed() : QString();
+    if (!d_default_from_text.isEmpty() && fromTxt == d_default_from_text) {
+        fromVal = d_exact_from;
+    } else if (!evalScalarExpr(fromTxt.toLower(), &fromVal, outErr)) {
+        return false;
+    }
+    if (!d_default_to_text.isEmpty() && toTxt == d_default_to_text) {
+        toVal = d_exact_to;
+    } else if (!evalScalarExpr(toTxt.toLower(), &toVal, outErr)) {
+        return false;
+    }
+    if (outFrom)
+        *outFrom = fromVal;
+    if (outTo)
+        *outTo = toVal;
+    return true;
+}
+
+void FitDialog::updateTableModeUi()
+{
+    const bool tableMode = (d_graph == nullptr);
+    if (gbTableInput)
+        gbTableInput->setVisible(tableMode);
+    if (lblCurveRow)
+        lblCurveRow->setVisible(!tableMode);
+    if (boxCurve)
+        boxCurve->setVisible(!tableMode);
+    if (btnSelectRange)
+        btnSelectRange->setVisible(!tableMode);
+    if (btnDeleteFitCurves)
+        btnDeleteFitCurves->setEnabled(!tableMode);
+    if (chkLivePreview)
+        chkLivePreview->setEnabled(!tableMode);
+    if (summaryOnGraphBox)
+        summaryOnGraphBox->setEnabled(!tableMode);
+}
+
 void FitDialog::setGraph(Graph *g)
 {
     if (!g)
@@ -1253,9 +1409,13 @@ void FitDialog::setGraph(Graph *g)
         disconnect(d_graph, nullptr, this, nullptr);
 
     d_graph = g;
+    d_source_table = nullptr;
     d_result_box = nullptr;
     d_result_box_graph = nullptr;
     d_result_box_key = -1;
+    updateTableModeUi();
+    if (chkPlotFitCurve)
+        chkPlotFitCurve->setChecked(true);
     boxCurve->clear();
     boxCurve->addItems(d_graph->analysableCurvesList());
 
@@ -1277,6 +1437,131 @@ void FitDialog::setGraph(Graph *g)
     connect(d_graph, SIGNAL(dataRangeChanged()), this, SLOT(changeDataRange()));
 }
 
+void FitDialog::setSourceTable(Table *t)
+{
+    if (d_graph)
+        disconnect(d_graph, nullptr, this, nullptr);
+    d_graph = nullptr;
+    d_source_table = t;
+    updateTableModeUi();
+    if (chkPlotFitCurve)
+        chkPlotFitCurve->setChecked(false);
+    if (chkAddResultSheet)
+        chkAddResultSheet->setChecked(true);
+
+    if (!inputTableBox)
+        return;
+    QSignalBlocker blk(inputTableBox);
+    inputTableBox->clear();
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
+    QList<Table *> tables;
+    if (app) {
+        WorkbookManager *wm = WorkbookManager::instance(app);
+        for (MyWidget *mw : app->windowsList()) {
+            if (auto *tbl = qobject_cast<Table *>(mw)) {
+                const bool inBook = wm && !wm->bookOf(tbl).isEmpty();
+                if (!app->hidden(tbl) || tbl == t || inBook)
+                    tables.append(tbl);
+            }
+        }
+    }
+    if (t && !tables.contains(t))
+        tables.prepend(t);
+    int selectIdx = -1;
+    for (int i = 0; i < tables.size(); ++i) {
+        inputTableBox->addItem(tables[i]->objectName(),
+                               QVariant::fromValue(static_cast<QObject *>(tables[i])));
+        if (tables[i] == t)
+            selectIdx = i;
+    }
+    if (selectIdx < 0 && !tables.isEmpty())
+        selectIdx = 0;
+    if (selectIdx >= 0)
+        inputTableBox->setCurrentIndex(selectIdx);
+    onInputTableChanged(selectIdx);
+}
+
+void FitDialog::onInputTableChanged(int idx)
+{
+    Table *tbl = nullptr;
+    if (inputTableBox && idx >= 0 && idx < inputTableBox->count())
+        tbl = qobject_cast<Table *>(inputTableBox->itemData(idx).value<QObject *>());
+    d_source_table = tbl;
+
+    if (!inputXColBox || !inputYColBox || !rowFromSpin || !rowToSpin)
+        return;
+    QSignalBlocker bx(inputXColBox), by(inputYColBox), br1(rowFromSpin), br2(rowToSpin);
+    inputXColBox->clear();
+    inputYColBox->clear();
+    if (!tbl) {
+        rowFromSpin->setRange(1, 1);
+        rowToSpin->setRange(1, 1);
+        setRangeBoundsExact(0.0, 1.0);
+        return;
+    }
+
+    int xIdx = -1;
+    int yIdx = -1;
+    const QStringList selectedNames = tbl->selectedColumns();
+    for (int c = 0; c < tbl->numCols(); ++c) {
+        const QString colName = tbl->colName(c);
+        inputXColBox->addItem(colName);
+        inputYColBox->addItem(colName);
+        if (xIdx < 0 && tbl->colPlotDesignation(c) == SciDAVis::X)
+            xIdx = c;
+        if (yIdx < 0 && tbl->colPlotDesignation(c) == SciDAVis::Y
+            && (selectedNames.isEmpty() || selectedNames.contains(tbl->name() + "_" + colName)
+                || selectedNames.contains(colName))) {
+            yIdx = c;
+        }
+    }
+    if (xIdx < 0 && inputXColBox->count() > 0)
+        xIdx = 0;
+    if (yIdx < 0) {
+        for (int c = 0; c < tbl->numCols(); ++c) {
+            if (tbl->colPlotDesignation(c) == SciDAVis::Y) {
+                yIdx = c;
+                break;
+            }
+        }
+    }
+    if (yIdx < 0 && inputYColBox->count() > 1)
+        yIdx = (xIdx == 0) ? 1 : 0;
+    else if (yIdx < 0 && inputYColBox->count() > 0)
+        yIdx = 0;
+
+    if (xIdx >= 0)
+        inputXColBox->setCurrentIndex(xIdx);
+    if (yIdx >= 0)
+        inputYColBox->setCurrentIndex(yIdx);
+
+    const int nRows = qMax(1, tbl->numRows());
+    rowFromSpin->setRange(1, nRows);
+    rowToSpin->setRange(1, nRows);
+    rowFromSpin->setValue(1);
+    rowToSpin->setValue(nRows);
+    onInputColumnOrRowChanged();
+}
+
+void FitDialog::onInputColumnOrRowChanged()
+{
+    if (d_graph || !d_source_table || !inputXColBox || !inputYColBox || !rowFromSpin || !rowToSpin)
+        return;
+    std::vector<double> xv, yv;
+    std::vector<size_t> idx;
+    const int r1 = qMax(0, rowFromSpin->value() - 1);
+    const int r2 = qMax(r1, rowToSpin->value() - 1);
+    const double negInf = -std::numeric_limits<double>::infinity();
+    const double posInf = std::numeric_limits<double>::infinity();
+    if (RecalcManager::readTableXYData(d_source_table, inputXColBox->currentText(),
+                                       inputYColBox->currentText(), r1, r2, negInf, posInf, false,
+                                       xv, yv, idx)
+        && !xv.empty()) {
+        auto mm = std::minmax_element(xv.cbegin(), xv.cend());
+        setRangeBoundsExact(*mm.first, *mm.second);
+    }
+}
+
 void FitDialog::activateCurve(const QString &curveName)
 {
     if (!d_graph)
@@ -1287,8 +1572,7 @@ void FitDialog::activateCurve(const QString &curveName)
 
     double start, end;
     d_graph->range(d_graph->curveIndex(curveName), start, end);
-    boxFrom->setText(formatLocaleScalar(qMin(start, end), 'g', 15));
-    boxTo->setText(formatLocaleScalar(qMax(start, end), 'g', 15));
+    setRangeBoundsExact(qMin(start, end), qMax(start, end));
     updateLivePreview();
 }
 
@@ -1419,7 +1703,7 @@ void FitDialog::showFitPage()
 
     const int minVisRows = qBound(2, parameters, 4);
     const int hdrH = qMax(22, boxParams->horizontalHeader()->height());
-    boxParams->setMinimumHeight(4 + (minVisRows + 1) * hdrH);
+    boxParams->setMinimumHeight(qMax(150, 4 + (minVisRows + 1) * hdrH));
 
     for (int i = param_table_rows; i < paramList.count(); i++) {
         QTableWidgetItem *it = new QTableWidgetItem(paramList[i]);
@@ -1472,52 +1756,73 @@ void FitDialog::showFitPage()
         }
     }
 
-    QPointer<FitDialog> self(this);
-    // Auto-populate smart initial parameter guesses from the active curve
-    if (d_graph && boxCurve && !boxCurve->currentText().isEmpty() && !paramList.isEmpty()) {
-        ApplicationWindow *app = (ApplicationWindow *)this->parent();
-        QString fnName = boxName->text().trimmed();
-        if ((categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4)
-            && funcBox->currentItem())
-            fnName = funcBox->currentItem()->text().trimmed();
-
-        NonLinearFit tmpFit(app, d_graph);
-        tmpFit.setSilent(true);
-        tmpFit.setParametersList(paramList);
-        tmpFit.setFormula(editBox->toPlainText().simplified());
-        // C4-4: guess from the same X range the fit will use (From/To boxes), not the
-        // whole curve, so a peak picked inside a sub-range gets sensible start values.
-        double xStart = 0.0, xEnd = 0.0;
-        const bool okFrom = boxFrom && evalScalarExpr(boxFrom->text(), &xStart);
-        const bool okTo = boxTo && evalScalarExpr(boxTo->text(), &xEnd);
-        const bool rangeOk = okFrom && okTo && xStart < xEnd;
-        const bool guessDataOk = rangeOk
-                ? tmpFit.setDataFromCurve(boxCurve->currentText(), xStart, xEnd)
-                : tmpFit.setDataFromCurve(boxCurve->currentText());
-        if (!self)
-            return;
-        if (guessDataOk) {
-            tmpFit.guessBuiltInParameters(fnName);
-            for (int i = 0; i < paramList.count() && i < tmpFit.numParameters(); ++i) {
-                QCheckBox *cb = qobject_cast<QCheckBox *>(boxParams->cellWidget(i, 2));
-                if (cb && cb->isChecked())
-                    continue;
-                double val = tmpFit.initialGuess(i);
-                if (std::isfinite(val)) {
-                    boxParams->item(i, 1)->setText(
-                            formatLocaleScalar(val, 'g', boxPrecision->value()));
-                }
-            }
-        }
-    }
-    if (!self)
-        return;
-
     boxFunction->setText(editBox->toPlainText().simplified());
     lblFunction->setText(boxName->text() + " (x, " + par + ")");
     boxParams->blockSignals(false);
 
+    autoGuessInitialValues();
     tw->setCurrentWidget(fitPage);
+}
+
+void FitDialog::autoGuessInitialValues()
+{
+    QStringList paramList;
+    for (int i = 0; i < boxParams->rowCount(); ++i) {
+        if (boxParams->item(i, 0))
+            paramList << boxParams->item(i, 0)->text();
+    }
+    if (paramList.isEmpty())
+        return;
+    const bool hasCurveInput = (d_graph && boxCurve && !boxCurve->currentText().isEmpty());
+    const bool hasTableInput = (!d_graph && d_source_table && inputXColBox && inputYColBox);
+    if (!hasCurveInput && !hasTableInput)
+        return;
+
+    QPointer<FitDialog> self(this);
+    ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
+    QString fnName = boxName->text().trimmed();
+    if ((categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4) && funcBox->currentItem())
+        fnName = funcBox->currentItem()->text().trimmed();
+
+    NonLinearFit tmpFit(app, d_graph);
+    tmpFit.setSilent(true);
+    tmpFit.setParametersList(paramList);
+    tmpFit.setFormula(editBox->toPlainText().simplified());
+    double xStart = 0.0, xEnd = 0.0;
+    const bool rangeOk = resolveEffectiveRange(&xStart, &xEnd) && xStart < xEnd;
+    bool guessDataOk = false;
+    if (hasCurveInput) {
+        guessDataOk = rangeOk ? tmpFit.setDataFromCurve(boxCurve->currentText(), xStart, xEnd)
+                              : tmpFit.setDataFromCurve(boxCurve->currentText());
+    } else if (hasTableInput) {
+        const int r1 = qMax(0, rowFromSpin->value() - 1);
+        const int r2 = qMax(r1, rowToSpin->value() - 1);
+        const double negInf = -std::numeric_limits<double>::infinity();
+        const double posInf = std::numeric_limits<double>::infinity();
+        guessDataOk = tmpFit.setDataFromTable(d_source_table, inputXColBox->currentText(),
+                                              inputYColBox->currentText(), r1, r2,
+                                              rangeOk ? xStart : negInf,
+                                              rangeOk ? xEnd : posInf);
+    }
+    if (!self)
+        return;
+    if (guessDataOk) {
+        tmpFit.guessBuiltInParameters(fnName);
+        boxParams->blockSignals(true);
+        for (int i = 0; i < paramList.count() && i < tmpFit.numParameters(); ++i) {
+            QCheckBox *cb = qobject_cast<QCheckBox *>(boxParams->cellWidget(i, 2));
+            if (cb && cb->isChecked())
+                continue;
+            double val = tmpFit.initialGuess(i);
+            if (std::isfinite(val) && boxParams->item(i, 1)) {
+                boxParams->item(i, 1)->setText(
+                        formatLocaleScalar(val, 'g', boxPrecision->value()));
+            }
+        }
+        boxParams->blockSignals(false);
+        if (lblFitStatus)
+            lblFitStatus->setText(tr("Parameters initialized"));
+    }
     updateLivePreview();
 }
 
@@ -2042,8 +2347,19 @@ void FitDialog::pasteFunctionName()
 
 void FitDialog::accept()
 {
-    if (!d_graph || d_accept_depth > 0)
-        return;
+    performFit(-1);
+}
+
+void FitDialog::fitOneIteration()
+{
+    performFit(1);
+}
+
+bool FitDialog::performFit(int maxIterationsOverride)
+{
+    const bool hasTableInput = (!d_graph && d_source_table && inputXColBox && inputYColBox);
+    if ((!d_graph && !hasTableInput) || d_accept_depth > 0)
+        return false;
     QPointer<FitDialog> self(this);
     struct AcceptDepthGuard {
         QPointer<FitDialog> dlg;
@@ -2070,69 +2386,70 @@ void FitDialog::accept()
     AcceptDepthGuard acceptGuard(this, &activeFitter);
     QPointer<QWidget> msgParent(parentWidget());
 
-    QString curve = boxCurve->currentText();
-    QStringList curvesList = d_graph->analysableCurvesList();
-    if (curve.isEmpty() || (!curvesList.contains(curve) && !d_graph->curvesList().contains(curve))) {
-        QMessageBox::critical(
-                msgParent.data(), tr("Warning"),
-                tr("The curve <b> %1 </b> doesn't exist anymore! Operation aborted!").arg(curve));
-        if (!self)
-            return;
-        boxCurve->clear();
-        boxCurve->addItems(curvesList);
-        return;
+    QString curve;
+    QStringList curvesBefore;
+    if (d_graph) {
+        curve = boxCurve->currentText();
+        QStringList curvesList = d_graph->analysableCurvesList();
+        if (curve.isEmpty() || (!curvesList.contains(curve) && !d_graph->curvesList().contains(curve))) {
+            QMessageBox::critical(
+                    msgParent.data(), tr("Warning"),
+                    tr("The curve <b> %1 </b> doesn't exist anymore! Operation aborted!").arg(curve));
+            if (!self)
+                return false;
+            boxCurve->clear();
+            boxCurve->addItems(curvesList);
+            return false;
+        }
+        curvesBefore = d_graph->curvesList();
+    } else if (!d_source_table || inputXColBox->count() == 0 || inputYColBox->count() == 0) {
+        QMessageBox::warning(msgParent.data(), tr("Warning"),
+                             tr("Please select a valid table and X/Y columns."));
+        return false;
     }
 
-    if (!validInitialValues() || !self || !d_graph)
-        return;
+    if (!validInitialValues() || !self || (!d_graph && !d_source_table))
+        return false;
 
     double start = 0.0, end = 0.0, eps = 0.0;
     QString errMsg;
-    if (!evalScalarExpr(boxFrom->text().toLower(), &start, &errMsg)) {
-        QMessageBox::critical(msgParent.data(), tr("Start limit error"), errMsg);
+    if (!resolveEffectiveRange(&start, &end, &errMsg)) {
+        QMessageBox::critical(msgParent.data(), tr("Range limit error"), errMsg);
         if (!self)
-            return;
+            return false;
         boxFrom->setFocus();
-        return;
-    }
-
-    if (!evalScalarExpr(boxTo->text().toLower(), &end, &errMsg)) {
-        QMessageBox::critical(msgParent.data(), tr("End limit error"), errMsg);
-        if (!self)
-            return;
-        boxTo->setFocus();
-        return;
+        return false;
     }
 
     if (start >= end) {
         QMessageBox::critical(msgParent.data(), tr("Input error"),
                               tr("Please enter x limits that satisfy: from < end!"));
         if (!self)
-            return;
+            return false;
         boxTo->setFocus();
-        return;
+        return false;
     }
 
     if (!evalScalarExpr(boxTolerance->text().toLower(), &eps, &errMsg)) {
         QMessageBox::critical(msgParent.data(), tr("Tolerance input error"), errMsg);
         if (!self)
-            return;
+            return false;
         boxTolerance->setFocus();
-        return;
+        return false;
     }
 
     if (eps <= 0.0 || eps >= 1.0) {
         QMessageBox::critical(msgParent.data(), tr("Tolerance input error"),
                               tr("The tolerance value must be positive and less than 1!"));
         if (!self)
-            return;
+            return false;
         boxTolerance->setFocus();
-        return;
+        return false;
     }
 
     const int rows = boxParams->rowCount();
     if (rows <= 0)
-        return;
+        return false;
 
     QStringList parameters;
     std::vector<double> paramsInit(static_cast<size_t>(rows), 0.0);
@@ -2158,15 +2475,15 @@ void FitDialog::accept()
         QTableWidgetItem *nameItem = boxParams->item(i, 0);
         QTableWidgetItem *valItem = boxParams->item(i, 1);
         if (!nameItem || !valItem)
-            return;
+            return false;
 
         double v = 0.0;
         if (!evalScalarExpr(valItem->text(), &v, &errMsg)) {
             QMessageBox::critical(msgParent.data(), tr("Initial guess error"), errMsg);
             if (!self)
-                return;
+                return false;
             boxParams->setCurrentCell(i, 1);
-            return;
+            return false;
         }
         paramsInit[static_cast<size_t>(i)] = v;
         parameters << nameItem->text();
@@ -2181,18 +2498,18 @@ void FitDialog::accept()
                         msgParent.data(), tr("Bound input error"),
                         tr("Invalid lower bound for parameter '%1': %2").arg(nameItem->text(), errMsg));
                 if (!self)
-                    return;
+                    return false;
                 boxParams->setCurrentCell(i, 3);
-                return;
+                return false;
             }
             if (!hiTxt.isEmpty() && !evalScalarExpr(hiTxt, &hiVal, &errMsg)) {
                 QMessageBox::critical(
                         msgParent.data(), tr("Bound input error"),
                         tr("Invalid upper bound for parameter '%1': %2").arg(nameItem->text(), errMsg));
                 if (!self)
-                    return;
+                    return false;
                 boxParams->setCurrentCell(i, 4);
-                return;
+                return false;
             }
             if (loVal > hiVal) {
                 QMessageBox::critical(
@@ -2200,9 +2517,9 @@ void FitDialog::accept()
                         tr("Lower bound must be <= upper bound for parameter '%1'.")
                                 .arg(nameItem->text()));
                 if (!self)
-                    return;
+                    return false;
                 boxParams->setCurrentCell(i, 3);
-                return;
+                return false;
             }
             loBounds[static_cast<size_t>(i)] = loVal;
             hiBounds[static_cast<size_t>(i)] = hiVal;
@@ -2218,7 +2535,7 @@ void FitDialog::accept()
         if (!funcBox->currentItem()) {
             QMessageBox::warning(msgParent.data(), tr("Input error"),
                                  tr("Please select a fit function."));
-            return;
+            return false;
         }
         builtInFuncName = funcBox->currentItem()->text();
         auto checkTauNonZero = [&](int idx) -> bool {
@@ -2235,25 +2552,40 @@ void FitDialog::accept()
         };
         if ((builtInFuncName == "ExpDecay1" || builtInFuncName == "ExpGrowth")
             && !checkTauNonZero(1))
-            return;
+            return false;
         if (builtInFuncName == "ExpDecay2" && (!checkTauNonZero(1) || !checkTauNonZero(3)))
-            return;
+            return false;
         if (builtInFuncName == "ExpDecay3"
             && (!checkTauNonZero(1) || !checkTauNonZero(3) || !checkTauNonZero(5)))
-            return;
+            return false;
     } else if (usePluginCat) {
         const int pluginRow = funcBox ? funcBox->currentRow() : -1;
         if (pluginRow < 0 || pluginRow >= d_plugin_files_list.size()) {
             QMessageBox::warning(msgParent.data(), tr("Input error"),
                                  tr("Please select a plugin fit function."));
-            return;
+            return false;
         }
     }
 
-    if (!self || !d_graph)
-        return;
+    if (!self || (!d_graph && !d_source_table))
+        return false;
 
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
+
+    if (!d_graph && maxIterationsOverride <= 0 && chkPlotFitCurve && chkPlotFitCurve->isChecked()
+        && app && d_source_table && inputYColBox) {
+        const QString yFull = d_source_table->name() + "_" + inputYColBox->currentText();
+        if (MultiLayer *ml = app->multilayerPlot(d_source_table, QStringList() << yFull,
+                                                 Graph::Scatter)) {
+            if (Graph *newG = ml->activeGraph()) {
+                d_graph = newG;
+                curve = newG->analysableCurvesList().isEmpty()
+                        ? QString()
+                        : newG->analysableCurvesList().first();
+                curvesBefore = newG->curvesList();
+            }
+        }
+    }
 
     if (d_fitter) {
         delete d_fitter;
@@ -2275,12 +2607,12 @@ void FitDialog::accept()
         const bool pluginLoaded =
                 ((PluginFit *)d_fitter)->load(d_plugin_files_list[funcBox->currentRow()]);
         if (!self)
-            return;
+            return false;
         if (!pluginLoaded) {
             delete d_fitter;
             d_fitter = 0;
             activeFitter = nullptr;
-            return;
+            return false;
         }
         const int needP = d_fitter->numParameters();
         if (needP > 0) {
@@ -2315,14 +2647,24 @@ void FitDialog::accept()
         }
     }
 
-    const bool dataOk = d_fitter && d_fitter->setDataFromCurve(curve, start, end);
+    bool dataOk = false;
+    if (d_fitter) {
+        if (d_graph) {
+            dataOk = d_fitter->setDataFromCurve(curve, start, end);
+        } else if (d_source_table) {
+            const int r1 = qMax(0, rowFromSpin->value() - 1);
+            const int r2 = qMax(r1, rowToSpin->value() - 1);
+            dataOk = d_fitter->setDataFromTable(d_source_table, inputXColBox->currentText(),
+                                                inputYColBox->currentText(), r1, r2, start, end);
+        }
+    }
     if (!self)
-        return;
+        return false;
     if (!dataOk) {
         delete d_fitter;
         d_fitter = 0;
         activeFitter = nullptr;
-        return;
+        return false;
     }
 
     const int weightIdx = boxYErrorSource->currentIndex();
@@ -2338,7 +2680,7 @@ void FitDialog::accept()
         weightOk = d_fitter->setWeightingMethod(Fit::WeightVariance, colFullName);
     }
     if (!self)
-        return;
+        return false;
     if (!weightOk) {
         if (weightIdx == 4 || weightIdx == 6) {
             QMessageBox::critical(msgParent.data(), tr("Weighting Error"),
@@ -2346,11 +2688,11 @@ void FitDialog::accept()
                                           .arg(colFullName));
         }
         if (!self)
-            return;
+            return false;
         delete d_fitter;
         d_fitter = 0;
         activeFitter = nullptr;
-        return;
+        return false;
     }
 
     if (boxLinearConstraints && !boxLinearConstraints->text().trimmed().isEmpty()) {
@@ -2360,11 +2702,11 @@ void FitDialog::accept()
                     tr("Invalid or inconsistent linear parameter constraint expression:\n%1")
                             .arg(boxLinearConstraints->text().trimmed()));
             if (!self)
-                return;
+                return false;
             delete d_fitter;
             d_fitter = 0;
             activeFitter = nullptr;
-            return;
+            return false;
         }
     }
 
@@ -2376,37 +2718,45 @@ void FitDialog::accept()
     clearPreviewCurve();
 
     if (!self)
-        return;
-    if (!d_graph) {
+        return false;
+    if (!d_graph && !d_source_table) {
         delete d_fitter;
         d_fitter = 0;
         activeFitter = nullptr;
-        return;
+        return false;
     }
 
+    const bool isStepIter = (maxIterationsOverride > 0);
+    const int effMaxIter = isStepIter ? maxIterationsOverride : boxPoints->value();
+    const bool plotResult = d_graph != nullptr && (!chkPlotFitCurve || chkPlotFitCurve->isChecked());
+    d_fitter->suppressCurveOutput(!plotResult || isStepIter);
     d_fitter->setTolerance(eps);
     d_fitter->setAlgorithm((Fit::Algorithm)boxAlgorithm->currentIndex());
     d_fitter->setColor(btnColor->color());
     d_fitter->generateFunction(generatePointsBtn->isChecked(), generatePointsBox->value());
-    d_fitter->setMaximumIterations(boxPoints->value());
+    d_fitter->setMaximumIterations(effMaxIter);
     d_fitter->scaleErrors(scaleErrorsBox->isChecked());
-    d_fitter->enableConfidenceBand(confBandBox && confBandBox->isChecked(), 0.95);
-    d_fitter->enablePredictionBand(predBandBox && predBandBox->isChecked(), 0.95);
+    d_fitter->enableConfidenceBand(!isStepIter && confBandBox && confBandBox->isChecked(), 0.95);
+    d_fitter->enablePredictionBand(!isStepIter && predBandBox && predBandBox->isChecked(), 0.95);
 
-    if (d_fitter->objectName() == tr("MultiPeak") && ((MultiPeakFit *)d_fitter)->peaks() > 1) {
-        ((MultiPeakFit *)d_fitter)->enablePeakCurves(app ? app->generatePeakCurves : false);
-        if (app)
-            ((MultiPeakFit *)d_fitter)->setPeakCurvesColor(app->peakCurvesColor);
+    if (auto *mpf = dynamic_cast<MultiPeakFit *>(d_fitter)) {
+        if (mpf->peaks() > 1) {
+            mpf->enablePeakCurves(app ? app->generatePeakCurves : false);
+            if (app)
+                mpf->setPeakCurvesColor(app->peakCurvesColor);
+        }
     }
 
     // FitDialog manages its own single summary box via summaryOnGraphBox below, so
     // suppress PolynomialFit's automatic showLegend() duplicate.
     d_fitter->setProperty("_tg_skip_poly_legend", true);
+    if (isStepIter)
+        d_fitter->setSilent(true);
     d_fitter->fit();
     if (!self || !d_fitter)
-        return;
+        return false;
     // F11: remember the built-in model for the "Recently used" list
-    if (boxUseBuiltIn->isChecked()
+    if (!isStepIter && boxUseBuiltIn->isChecked()
         && (categoryBox->currentRow() == 1 || categoryBox->currentRow() >= 4)
         && funcBox->currentItem()) {
         recordRecentModel(funcBox->currentItem()->text());
@@ -2456,7 +2806,7 @@ void FitDialog::accept()
         if (removeTrackedResultBox(d_graph.data(), nullptr))
             d_graph->replot();
     }
-    if (!d_fitter->converged() && (!app || !app->isHeadlessMode())
+    if (!isStepIter && !d_fitter->converged() && (!app || !app->isHeadlessMode())
         && !(qApp && qApp->property("torigraph_noninteractive").toBool())) {
         registerFitDialogJapaneseStrings();
         QMessageBox::warning(msgParent.data(), tr("Fit Warning"),
@@ -2466,7 +2816,7 @@ void FitDialog::accept()
                                           "Check the initial values, increase the number of "
                                           "iterations, or fix some parameters, and fit again."));
         if (!self || !d_fitter)
-            return;
+            return false;
     }
 
     auto res = d_fitter->results();
@@ -2477,6 +2827,78 @@ void FitDialog::accept()
                     formatLocaleScalar(res[size_t(i)], 'g', boxPrecision->value()));
     }
     boxParams->blockSignals(false);
+    if (lblFitStatus) {
+        if (isStepIter)
+            lblFitStatus->setText(tr("1 iteration completed"));
+        else if (d_fitter->converged())
+            lblFitStatus->setText(tr("Fit converged"));
+        else
+            lblFitStatus->setText(tr("Fit stopped before convergence"));
+    }
+
+    if (!isStepIter && app) {
+        Table *srcTbl = d_graph ? RecalcManager::sourceTableForCurve(d_graph, curve)
+                                : d_source_table.data();
+        Table *outSheet = nullptr;
+        if (chkAddResultSheet && chkAddResultSheet->isChecked() && srcTbl && !res.empty()) {
+            const QString sheetTitle = builtInFuncName.isEmpty() ? boxName->text() : builtInFuncName;
+            outSheet = RecalcManager::writeFitResultSheet(
+                    app, srcTbl, QStringLiteral("FitNL"), sheetTitle, d_fitter->parameterNames(),
+                    res, d_fitter->errors(), d_fitter->rSquare(), d_fitter->reducedChiSquare(),
+                    d_fitter->degreesOfFreedom(), d_fitter->rss(), d_graph == nullptr);
+        }
+        if (d_graph && srcTbl && !curve.isEmpty()) {
+            const QStringList curvesAfter = d_graph->curvesList();
+            QString outCurveTitle;
+            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+                if (!curvesBefore.contains(curvesAfter[i])) {
+                    outCurveTitle = curvesAfter[i];
+                    break;
+                }
+            }
+            if (!outCurveTitle.isEmpty()) {
+                if (auto *pf = dynamic_cast<PolynomialFit *>(d_fitter)) {
+                    QVariantMap lp;
+                    lp.insert(QStringLiteral("order"), polynomOrderBox->value());
+                    lp.insert(QStringLiteral("xFrom"), start);
+                    lp.insert(QStringLiteral("xTo"), end);
+                    lp.insert(QStringLiteral("color"), btnColor->color().name());
+                    RecalcManager::instance(app)->registerLink(
+                            app, d_graph, srcTbl, curve, outCurveTitle,
+                            (dynamic_cast<LinearFit *>(pf) != nullptr) ? RecalcManager::OpLinearFit
+                                                                       : RecalcManager::OpPolyFit,
+                            lp, outSheet);
+                } else if (auto *mpf = dynamic_cast<MultiPeakFit *>(d_fitter)) {
+                    QVariantMap lp;
+                    lp.insert(QStringLiteral("profile"), int(mpf->profile()));
+                    lp.insert(QStringLiteral("peaks"), mpf->peaks());
+                    lp.insert(QStringLiteral("xFrom"), start);
+                    lp.insert(QStringLiteral("xTo"), end);
+                    lp.insert(QStringLiteral("color"), btnColor->color().name());
+                    RecalcManager::instance(app)->registerLink(
+                            app, d_graph, srcTbl, curve, outCurveTitle,
+                            RecalcManager::OpMultiPeakFit, lp, outSheet);
+                } else if (useBuiltInCat && !builtInFuncName.isEmpty()) {
+                    QVariantMap lp;
+                    lp.insert(QStringLiteral("model"), builtInFuncName);
+                    lp.insert(QStringLiteral("xFrom"), start);
+                    lp.insert(QStringLiteral("xTo"), end);
+                    lp.insert(QStringLiteral("color"), btnColor->color().name());
+                    RecalcManager::instance(app)->registerLink(
+                            app, d_graph, srcTbl, curve, outCurveTitle,
+                            RecalcManager::OpNonLinearBuiltIn, lp, outSheet);
+                } else if (outSheet) {
+                    RecalcManager::instance(app)->markStaticResultTable(
+                            srcTbl, outSheet,
+                            builtInFuncName.isEmpty() ? boxName->text() : builtInFuncName);
+                }
+            }
+        } else if (srcTbl && outSheet) {
+            RecalcManager::instance(app)->markStaticResultTable(
+                    srcTbl, outSheet, builtInFuncName.isEmpty() ? boxName->text() : builtInFuncName);
+        }
+    }
+    return true;
 }
 
 void FitDialog::fitBuiltInFunction(const QString &function, double *initVal)
@@ -2665,8 +3087,7 @@ void FitDialog::changeDataRange()
         return;
     double start = d_graph->selectedXStartValue();
     double end = d_graph->selectedXEndValue();
-    boxFrom->setText(formatLocaleScalar(qMin(start, end), 'g', 15));
-    boxTo->setText(formatLocaleScalar(qMax(start, end), 'g', 15));
+    setRangeBoundsExact(qMin(start, end), qMax(start, end));
 }
 
 void FitDialog::setSrcTables(QList<MyWidget *> *tables)

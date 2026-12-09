@@ -227,10 +227,45 @@ public:
                                                   const QStringList &colNames,
                                                   int linkage = 0 /*0=Ward,1=Complete,2=Average*/);
 
+    struct TTestResult
+    {
+        bool valid = false;
+        int mode = 0; // 0=OneSample, 1=TwoSample, 2=Paired
+        int tail = 0; // 0=TwoSided, 1=Upper, 2=Lower
+        int n1 = 0;
+        int n2 = 0;
+        double mean1 = 0.0;
+        double mean2 = 0.0;
+        double sd1 = 0.0;
+        double sd2 = 0.0;
+        double meanDiff = 0.0;
+        double tStudent = 0.0;
+        double dfStudent = 0.0;
+        double pStudent = 1.0;
+        double tWelch = 0.0;
+        double dfWelch = 0.0;
+        double pWelch = 1.0;
+        double fVariance = 1.0;
+        double pVariance = 1.0;
+        double ciLow = 0.0;
+        double ciHigh = 0.0;
+        double alpha = 0.05;
+        Table *resultTable = nullptr;
+    };
+
+    enum TTestMode { TTestOneSample = 0, TTestTwoSample = 1, TTestPaired = 2 };
+    enum TTestTail { TailTwoSided = 0, TailUpper = 1, TailLower = 2 };
+
+    static TTestResult runTTest(ApplicationWindow *app, Table *srcTable, const QString &col1Name,
+                                const QString &col2Name, TTestMode mode, double testMean = 0.0,
+                                TTestTail tail = TailTwoSided, double alpha = 0.05,
+                                bool createSheet = true);
+
     static void showSurfaceFitDialog(ApplicationWindow *app);
     static void show2DPeakDialog(ApplicationWindow *app);
     static void showConfidenceEllipseDialog(ApplicationWindow *app, Graph *g = nullptr);
     static void showGroupComparisonDialog(ApplicationWindow *app, Graph *g = nullptr);
+    static void showTTestDialog(ApplicationWindow *app, TTestMode initialMode = TTestTwoSample);
     static void showROCDialog(ApplicationWindow *app);
     static void showKaplanMeierDialog(ApplicationWindow *app);
     static void showPCADialog(ApplicationWindow *app);
