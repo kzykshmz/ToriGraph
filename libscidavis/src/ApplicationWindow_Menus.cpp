@@ -400,7 +400,7 @@ void ApplicationWindow::initToolBars()
     actionAddText->setCheckable(true);
     menu_plot_enrichments->addAction(actionAddText);
 
-    btnArrow = new QAction(tr("Draw Arr&ow"), this);
+    btnArrow = new QAction(tr("Draw Arrow (&U)"), this);
     btnArrow->setObjectName(QStringLiteral("btnArrow")); // ribbon / command search binding
     btnArrow->setShortcut(tr("CTRL+ALT+A"));
     btnArrow->setActionGroup(dataTools);
@@ -484,7 +484,7 @@ void ApplicationWindow::initToolBars()
     btnMovePoints->setCheckable(true);
     btnMovePoints->setIcon(IconLoader::load("move-points"));
 
-    btnRemovePoints = new QAction(tr("Remove &Bad Data Points..."), this);
+    btnRemovePoints = new QAction(tr("Remo&ve Bad Data Points..."), this);
     btnRemovePoints->setShortcut(tr("Ctrl+Shift+B"));
     btnRemovePoints->setActionGroup(dataTools);
     btnRemovePoints->setCheckable(true);
@@ -862,7 +862,7 @@ void ApplicationWindow::insertTranslatedStrings()
     panels->setTitle(tr("Pa&nel"));
     plot3D->setTitle(tr("&3D Plot"));
 
-    translateMenu->setTitle(tr("&Translate"));
+    translateMenu->setTitle(tr("Tra&nslate"));
     smooth->setTitle(tr("&Smooth"));
     filter->setTitle(tr("FF&T Filter"));
     decay->setTitle(tr("Fit E&xponential Decay"));
@@ -892,7 +892,7 @@ void ApplicationWindow::insertTranslatedStrings()
     if (graphStatsMenu)
         graphStatsMenu->setTitle(tr("S&tatistics"));
     if (recalcMenu)
-        recalcMenu->setTitle(tr("&Recalculation && Themes"));
+        recalcMenu->setTitle(tr("Recalculation && T&hemes"));
 
     translateActionsStrings();
     if (d_ribbon_toolbar)
@@ -1285,7 +1285,7 @@ void ApplicationWindow::initMainMenu()
 
     recalcMenu = new QMenu(this);
     recalcMenu->setFont(appFont);
-    recalcMenu->setTitle(tr("&Recalculation && Themes"));
+    recalcMenu->setTitle(tr("Recalculation && T&hemes"));
     recalcMenu->addAction(actionRecalcAuto);
     recalcMenu->addAction(actionRecalcManual);
     recalcMenu->addAction(actionRecalcDisabled);
@@ -1430,7 +1430,7 @@ void ApplicationWindow::initMainMenu()
     calcul->addMenu(recalcMenu);
     calcul->addSeparator();
 
-    translateMenu = calcul->addMenu(tr("&Translate"));
+    translateMenu = calcul->addMenu(tr("Tra&nslate"));
     translateMenu->setFont(appFont);
     translateMenu->addAction(actionTranslateVert);
     translateMenu->addAction(actionTranslateHor);
@@ -1925,6 +1925,21 @@ void ApplicationWindow::customMenu(MyWidget *w)
             qDeleteAll(tableMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
             tableMenu->clear();
             static_cast<Table *>(w)->d_future_table->fillProjectMenu(tableMenu);
+            for (QAction *ta : tableMenu->actions()) {
+                if (!ta)
+                    continue;
+                const QString tt = ta->text();
+                if (tt == QLatin1String("&Dimensions")
+                    || tt == QString::fromUtf8("行数・列数の設定(&D)")
+                    || tt == QString::fromUtf8("次元(&D)")) {
+                    ta->setText(
+                            QCoreApplication::translate("OriginStyleUiManager", "Dimensio&ns"));
+                } else if (tt == QLatin1String("&Find and Replace...")
+                           || tt == QString::fromUtf8("検索と置換(&F)...")) {
+                    ta->setText(QCoreApplication::translate("OriginStyleUiManager",
+                                                            "Find and &Replace..."));
+                }
+            }
             tableMenu->addSeparator();
             if (actionReimportData) {
                 const bool hasSource = static_cast<Table *>(w)->hasImportSource();
@@ -1944,6 +1959,29 @@ void ApplicationWindow::customMenu(MyWidget *w)
             qDeleteAll(matrixMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
             matrixMenu->clear();
             static_cast<Matrix *>(w)->d_future_matrix->fillProjectMenu(matrixMenu);
+            for (QAction *ma : matrixMenu->actions()) {
+                if (!ma)
+                    continue;
+                const QString mt = ma->text();
+                if (mt == QLatin1String("&Dimensions")
+                    || mt == QString::fromUtf8("行数・列数の設定(&D)")
+                    || mt == QString::fromUtf8("次元(&D)")) {
+                    ma->setText(
+                            QCoreApplication::translate("OriginStyleUiManager", "Dimensio&ns"));
+                } else if (mt == QLatin1String("Set &Coordinates")
+                           || mt == QString::fromUtf8("XY 座標範囲の設定(&C)")) {
+                    ma->setText(QCoreApplication::translate("OriginStyleUiManager",
+                                                            "Set C&oordinates"));
+                } else if (mt == QLatin1String("Set Display &Format")
+                           || mt == QString::fromUtf8("数値表示書式の設定(&F)")) {
+                    ma->setText(QCoreApplication::translate("OriginStyleUiManager",
+                                                            "Set Displa&y Format"));
+                } else if (mt == QLatin1String("&Import Image")
+                           || mt == QString::fromUtf8("画像のインポート(&I)")) {
+                    ma->setText(
+                            QCoreApplication::translate("OriginStyleUiManager", "Im&port Image"));
+                }
+            }
             matrixMenu->addSeparator();
             matrixMenu->addAction(actionInvertMatrix);
             matrixMenu->addAction(actionMatrixDeterminant);
@@ -3802,7 +3840,24 @@ void ApplicationWindow::createActions()
     actionClearSelection =
             new QAction(IconLoader::load("clear"), tr("&Delete Selection"), this);
     actionClearSelection->setShortcut(tr("Del", "delete key"));
-    connect(actionClearSelection, SIGNAL(triggered()), this, SLOT(clearSelection()));
+    connect(actionClearSelection, &QAction::triggered, this, [this]() {
+        clearSelection();
+        if (auto *plot = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow())) {
+            if (Graph *ag = plot->activeGraph()) {
+                if (!ag->markerSelected()) {
+                    const auto sel = ag->currentSelection();
+                    if (sel.kind == Graph::GraphSelection::LegendBox
+                        || sel.kind == Graph::GraphSelection::TextAnnotation
+                        || sel.kind == Graph::GraphSelection::ArrowAnnotation
+                        || sel.kind == Graph::GraphSelection::ImageAnnotation) {
+                        ag->setCurrentSelection({ Graph::GraphSelection::None, -1, -1 });
+                    } else if (sel.kind == Graph::GraphSelection::None) {
+                        emit plot->selectionChanged(plot, ag, sel);
+                    }
+                }
+            }
+        }
+    });
 
     locktoolbar = new QAction(IconLoader::load("unlock"), tr("Loc&k Toolbars"), this);
     locktoolbar->setCheckable(true);
@@ -3831,7 +3886,7 @@ void ApplicationWindow::createActions()
 
     // FIXME: "..." should be added before translating, but this would break translations
     actionShowLayerDialog =
-            new QAction(IconLoader::load("layer-arrange"), tr("Arrange Layers (&J)") + "...", this);
+            new QAction(IconLoader::load("layer-arrange"), tr("Arrange Layers (&9)") + "...", this);
     actionShowLayerDialog->setShortcut(tr("Ctrl+Shift+A"));
     connect(actionShowLayerDialog, SIGNAL(triggered()), this, SLOT(showLayerDialog()));
 
@@ -4268,13 +4323,13 @@ void ApplicationWindow::createActions()
     actionGrayMap = new QAction(IconLoader::load("plot-heatmap"), tr("&Gray Scale Map"), this);
     connect(actionGrayMap, SIGNAL(triggered()), this, SLOT(plotGrayScale()));
 
-    actionCorrelate = new QAction(tr("Corre&late"), this);
+    actionCorrelate = new QAction(tr("Correlate (&4)"), this);
     connect(actionCorrelate, SIGNAL(triggered()), this, SLOT(correlate()));
 
     actionAutoCorrelate = new QAction(tr("&Autocorrelate"), this);
     connect(actionAutoCorrelate, SIGNAL(triggered()), this, SLOT(autoCorrelate()));
 
-    actionConvolute = new QAction(tr("&Convolute"), this);
+    actionConvolute = new QAction(tr("Convol&ute"), this);
     connect(actionConvolute, SIGNAL(triggered()), this, SLOT(convolute()));
 
     actionDeconvolute = new QAction(tr("&Deconvolute"), this);
@@ -4306,7 +4361,7 @@ void ApplicationWindow::createActions()
     connect(actionMultiPeakPearsonVII, SIGNAL(triggered()), this, SLOT(fitMultiPeakPearsonVII()));
 
     actionPeakAnalyzerDialog =
-            new QAction(IconLoader::load("peak-analyzer"), tr("Peak &Analyzer..."), this);
+            new QAction(IconLoader::load("peak-analyzer"), tr("Peak Analy&zer..."), this);
     actionPeakAnalyzerDialog->setShortcut(tr("Ctrl+Shift+P"));
     connect(actionPeakAnalyzerDialog, SIGNAL(triggered()), this, SLOT(showPeakAnalyzerDialog()));
 
@@ -4667,7 +4722,7 @@ void ApplicationWindow::createActions()
     actionFitLayersToPage = new QAction(tr("Fit Layers to Page (&Q)"), this);
     connect(actionFitLayersToPage, SIGNAL(triggered()), this, SLOT(fitLayersToPage()));
 
-    actionTogglePageView = new QAction(tr("Toggle Page &View"), this);
+    actionTogglePageView = new QAction(tr("Toggle Page View (&0)"), this);
     actionTogglePageView->setCheckable(true);
     actionTogglePageView->setChecked(false);
     connect(actionTogglePageView, SIGNAL(triggered()), this, SLOT(togglePageViewMode()));
@@ -4690,7 +4745,7 @@ void ApplicationWindow::createActions()
     actionFrameZeroCrossed = new QAction(tr("&Zero-Crossed Axes"), this);
     connect(actionFrameZeroCrossed, SIGNAL(triggered()), this, SLOT(applyFrameZeroCrossed()));
 
-    actionToggleMiniToolbar = new QAction(tr("Toggle Graph Mini-Toolb&ar"), this);
+    actionToggleMiniToolbar = new QAction(tr("Toggle Graph Mini-Tool&bar"), this);
     actionToggleMiniToolbar->setCheckable(true);
     actionToggleMiniToolbar->setChecked(GraphMiniToolbar::isMiniToolbarEnabled());
     connect(actionToggleMiniToolbar, SIGNAL(toggled(bool)), this,
@@ -4698,7 +4753,7 @@ void ApplicationWindow::createActions()
 
     actionToggleGraphInspector =
             new QAction(IconLoader::duotoneIcon(QStringLiteral("inspector")),
-                        tr("&Graph Inspector Dock"), this);
+                        tr("Graph Inspector Dock (&Z)"), this);
     actionToggleGraphInspector->setObjectName(QStringLiteral("actionToggleGraphInspector"));
     actionToggleGraphInspector->setCheckable(true);
     actionToggleGraphInspector->setShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_I));
@@ -4754,10 +4809,10 @@ void ApplicationWindow::createActions()
     actionBlandAltman = new QAction(tr("&Bland-Altman Method Comparison..."), this);
     connect(actionBlandAltman, SIGNAL(triggered()), this, SLOT(showBlandAltmanPlotDialog()));
 
-    actionTwoWayANOVA = new QAction(tr("T&wo-Way ANOVA && Interaction Plot..."), this);
+    actionTwoWayANOVA = new QAction(tr("Two-Wa&y ANOVA && Interaction Plot..."), this);
     connect(actionTwoWayANOVA, SIGNAL(triggered()), this, SLOT(showTwoWayANOVAPlotDialog()));
 
-    actionGraphDigitizer = new QAction(tr("Di&gitizer (Extract Data from Image)..."), this);
+    actionGraphDigitizer = new QAction(tr("Digitizer (Extract Data from Image) (&J)..."), this);
     connect(actionGraphDigitizer, SIGNAL(triggered()), this, SLOT(showGraphDigitizerDialog()));
 
     // Phase 5: OriginPro Format Copy/Paste, Batch Plotting, Style Presets, Delta Cursor, Waterfall & Analysis
@@ -4825,7 +4880,7 @@ void ApplicationWindow::createActions()
             SLOT(showApplyStylePresetToMultipleGraphsDialog()));
 
     actionApplyTableTemplate =
-            new QAction(IconLoader::load("file-open"), tr("Plot Table &Using Template..."), this);
+            new QAction(IconLoader::load("file-open"), tr("&Plot Table Using Template..."), this);
     connect(actionApplyTableTemplate, SIGNAL(triggered()), this,
             SLOT(applyTemplateToActiveTable()));
 
@@ -4862,25 +4917,25 @@ void ApplicationWindow::createActions()
     actionWaterfallStackOffset = new QAction(tr("&Waterfall / Stack Offset..."), this);
     connect(actionWaterfallStackOffset, SIGNAL(triggered()), this, SLOT(showStackOffsetsDialog()));
 
-    actionResetStackOffsets = new QAction(tr("Reset &Stack Offsets"), this);
+    actionResetStackOffsets = new QAction(tr("Reset Stack &Offsets"), this);
     connect(actionResetStackOffsets, SIGNAL(triggered()), this, SLOT(resetActiveGraphStackOffsets()));
 
-    actionWeibullPlot = new QAction(tr("Wei&bull Probability Plot..."), this);
+    actionWeibullPlot = new QAction(tr("Weibull Probability Plot (&Q)..."), this);
     connect(actionWeibullPlot, SIGNAL(triggered()), this, SLOT(showWeibullPlotDialog()));
 
     actionOutlierTest = new QAction(tr("&Outlier Test (Grubbs / ESD / Dixon)..."), this);
     connect(actionOutlierTest, SIGNAL(triggered()), this, SLOT(showOutlierTestDialog()));
 
-    actionNonparametricTests = new QAction(tr("Nonparametric Tests (Mann-Whitney / Kruskal-Wallis / &Auto)..."), this);
+    actionNonparametricTests = new QAction(tr("Nonparametric Tests (Mann-Whitney / Kruskal-Wallis / Auto) (&1)..."), this);
     connect(actionNonparametricTests, SIGNAL(triggered()), this, SLOT(showNonparametricTestsDialog()));
 
     actionPairedComparisonPlot = new QAction(tr("&Paired Comparison Plot (Before-After)..."), this);
     connect(actionPairedComparisonPlot, SIGNAL(triggered()), this, SLOT(showPairedComparisonPlotDialog()));
 
-    actionCorrelationMatrix = new QAction(tr("Correlation &Matrix Heatmap..."), this);
+    actionCorrelationMatrix = new QAction(tr("Correlat&ion Matrix Heatmap..."), this);
     connect(actionCorrelationMatrix, SIGNAL(triggered()), this, SLOT(showCorrelationMatrixDialog()));
 
-    actionClustering = new QAction(tr("Clustering (&K-Means / Dendrogram)..."), this);
+    actionClustering = new QAction(tr("Clustering (K-Mean&s / Dendrogram)..."), this);
     connect(actionClustering, SIGNAL(triggered()), this, SLOT(showClusteringDialog()));
 
     // Round 2: High-DPI Page Copy, 2D Cross-Section Profile Gadget & Domain Analysis
@@ -5003,7 +5058,7 @@ void ApplicationWindow::createActions()
 
     actionWorkspaceLayoutTabbed =
             new QAction(IconLoader::duotoneIcon(QStringLiteral("layout-tabs")),
-                        tr("Ta&bbed Workspace"), this);
+                        tr("Tabbed Workspace (&Y)"), this);
     actionWorkspaceLayoutTabbed->setObjectName(QStringLiteral("actionWorkspaceLayoutTabbed"));
     actionWorkspaceLayoutTabbed->setCheckable(true);
     actionWorkspaceLayoutTabbed->setChecked(true);
@@ -5507,7 +5562,7 @@ void ApplicationWindow::translateActionsStrings()
     actionAddLayer->setShortcut(tr("Ctrl+Shift+L"));
 
     // FIXME: "..." should be added before translating, but this would break translations
-    actionShowLayerDialog->setText(tr("Arrange Layers (&J)") + "...");
+    actionShowLayerDialog->setText(tr("Arrange Layers (&9)") + "...");
     actionShowLayerDialog->setToolTip(tr("Arrange Layers"));
     actionShowLayerDialog->setShortcut(tr("Ctrl+Shift+A"));
 
@@ -5753,9 +5808,9 @@ void ApplicationWindow::translateActionsStrings()
     actionPlot3DHiddenLine->setText(tr("3D &Hidden Line"));
     actionPlot3DPolygons->setText(tr("3D &Polygons"));
     actionPlot3DWireSurface->setText(tr("3D Wire Sur&face"));
-    actionCorrelate->setText(tr("Corre&late"));
+    actionCorrelate->setText(tr("Correlate (&4)"));
     actionAutoCorrelate->setText(tr("&Autocorrelate"));
-    actionConvolute->setText(tr("&Convolute"));
+    actionConvolute->setText(tr("Convol&ute"));
     actionDeconvolute->setText(tr("&Deconvolute"));
     actionTranslateHor->setText(tr("&Horizontal"));
     actionTranslateVert->setText(tr("&Vertical"));
@@ -5772,7 +5827,7 @@ void ApplicationWindow::translateActionsStrings()
     if (actionMultiPeakPearsonVII)
         actionMultiPeakPearsonVII->setText(tr("P&earson VII..."));
     if (actionPeakAnalyzerDialog) {
-        actionPeakAnalyzerDialog->setText(tr("Peak &Analyzer..."));
+        actionPeakAnalyzerDialog->setText(tr("Peak Analy&zer..."));
         actionPeakAnalyzerDialog->setShortcut(tr("Ctrl+Shift+P"));
         actionPeakAnalyzerDialog->setToolTip(
                 tr("Peak Analyzer (Baseline, Peak Finding, Deconvolution & Integration)"));
@@ -5904,7 +5959,7 @@ void ApplicationWindow::translateActionsStrings()
     btnMovePoints->setShortcut(tr("Ctrl+ALT+M"));
     btnMovePoints->setToolTip(tr("Move data points"));
 
-    btnRemovePoints->setText(tr("Remove &Bad Data Points..."));
+    btnRemovePoints->setText(tr("Remo&ve Bad Data Points..."));
     btnRemovePoints->setShortcut(tr("Ctrl+Shift+B"));
     btnRemovePoints->setToolTip(tr("Remove data points"));
 
@@ -6042,7 +6097,7 @@ void ApplicationWindow::translateActionsStrings()
     if (actionFitLayersToPage)
         actionFitLayersToPage->setText(tr("Fit Layers to Page (&Q)"));
     if (actionTogglePageView)
-        actionTogglePageView->setText(tr("Toggle Page &View"));
+        actionTogglePageView->setText(tr("Toggle Page View (&0)"));
     if (actionAddLinkedLayer)
         actionAddLinkedLayer->setText(tr("Add Linked Top-&X / Right-Y Layer"));
     if (actionAddInsetLayer)
@@ -6056,7 +6111,7 @@ void ApplicationWindow::translateActionsStrings()
     if (actionFrameZeroCrossed)
         actionFrameZeroCrossed->setText(tr("&Zero-Crossed Axes"));
     if (actionToggleMiniToolbar)
-        actionToggleMiniToolbar->setText(tr("Toggle Graph Mini-Toolb&ar"));
+        actionToggleMiniToolbar->setText(tr("Toggle Graph Mini-Tool&bar"));
 
     if (actionGadgetDifferentiate)
         actionGadgetDifferentiate->setText(tr("Differen&tiate Gadget..."));
@@ -6086,9 +6141,9 @@ void ApplicationWindow::translateActionsStrings()
     if (actionBlandAltman)
         actionBlandAltman->setText(tr("&Bland-Altman Method Comparison..."));
     if (actionTwoWayANOVA)
-        actionTwoWayANOVA->setText(tr("T&wo-Way ANOVA && Interaction Plot..."));
+        actionTwoWayANOVA->setText(tr("Two-Wa&y ANOVA && Interaction Plot..."));
     if (actionGraphDigitizer)
-        actionGraphDigitizer->setText(tr("Di&gitizer (Extract Data from Image)..."));
+        actionGraphDigitizer->setText(tr("Digitizer (Extract Data from Image) (&J)..."));
 
     if (actionCopyGraphFormat) {
         actionCopyGraphFormat->setText(tr("Copy Format (&X)"));
@@ -6154,7 +6209,7 @@ void ApplicationWindow::translateActionsStrings()
                 tr("Apply Style Preset to &Multiple Graphs..."));
     }
     if (actionApplyTableTemplate)
-        actionApplyTableTemplate->setText(tr("Plot Table &Using Template..."));
+        actionApplyTableTemplate->setText(tr("&Plot Table Using Template..."));
     if (actionReimportData)
         actionReimportData->setText(tr("Re-import So&urce Data"));
     if (actionQuickLinearFit)
@@ -6180,20 +6235,20 @@ void ApplicationWindow::translateActionsStrings()
     if (actionWaterfallStackOffset)
         actionWaterfallStackOffset->setText(tr("&Waterfall / Stack Offset..."));
     if (actionResetStackOffsets)
-        actionResetStackOffsets->setText(tr("Reset &Stack Offsets"));
+        actionResetStackOffsets->setText(tr("Reset Stack &Offsets"));
     if (actionWeibullPlot)
-        actionWeibullPlot->setText(tr("Wei&bull Probability Plot..."));
+        actionWeibullPlot->setText(tr("Weibull Probability Plot (&Q)..."));
     if (actionOutlierTest)
         actionOutlierTest->setText(tr("&Outlier Test (Grubbs / ESD / Dixon)..."));
     if (actionNonparametricTests)
         actionNonparametricTests->setText(
-                tr("Nonparametric Tests (Mann-Whitney / Kruskal-Wallis / &Auto)..."));
+                tr("Nonparametric Tests (Mann-Whitney / Kruskal-Wallis / Auto) (&1)..."));
     if (actionPairedComparisonPlot)
         actionPairedComparisonPlot->setText(tr("&Paired Comparison Plot (Before-After)..."));
     if (actionCorrelationMatrix)
-        actionCorrelationMatrix->setText(tr("Correlation &Matrix Heatmap..."));
+        actionCorrelationMatrix->setText(tr("Correlat&ion Matrix Heatmap..."));
     if (actionClustering)
-        actionClustering->setText(tr("Clustering (&K-Means / Dendrogram)..."));
+        actionClustering->setText(tr("Clustering (K-Mean&s / Dendrogram)..."));
     if (actionCopyPageImage) {
         actionCopyPageImage->setText(tr("Cop&y as Image (High-DPI PNG)"));
         actionCopyPageImage->setShortcut(tr("Ctrl+Alt+C"));
@@ -6264,7 +6319,7 @@ void ApplicationWindow::translateActionsStrings()
     actionNextWindow->setText(tr("&Next", "next window"));
     actionPrevWindow->setText(tr("&Previous", "previous window"));
 
-    btnArrow->setText(tr("Draw Arr&ow"));
+    btnArrow->setText(tr("Draw Arrow (&U)"));
     btnArrow->setShortcut(tr("CTRL+ALT+A"));
     btnArrow->setToolTip(tr("Draw arrow"));
 
@@ -6374,7 +6429,7 @@ void ApplicationWindow::translateActionsStrings()
         actionToggleFocusHudMode->setToolTip(tr("Toggle Focus HUD Mode (F11)"));
     }
     if (actionToggleGraphInspector) {
-        actionToggleGraphInspector->setText(tr("&Graph Inspector Dock"));
+        actionToggleGraphInspector->setText(tr("Graph Inspector Dock (&Z)"));
         actionToggleGraphInspector->setShortcut(QKeySequence(Qt::CTRL + Qt::SHIFT + Qt::Key_I));
         actionToggleGraphInspector->setToolTip(
                 tr("Toggle Graph Inspector Dock (Ctrl+Shift+I)"));
@@ -6385,7 +6440,7 @@ void ApplicationWindow::translateActionsStrings()
         statusCmdHintBtn->setToolTip(tr("Open Fuzzy-Search Command Palette (Ctrl+K)"));
     }
     if (actionWorkspaceLayoutTabbed)
-        actionWorkspaceLayoutTabbed->setText(tr("Ta&bbed Workspace"));
+        actionWorkspaceLayoutTabbed->setText(tr("Tabbed Workspace (&Y)"));
     if (actionWorkspaceLayoutSplit)
         actionWorkspaceLayoutSplit->setText(tr("&Split View (Table + Graph)"));
     if (actionWorkspaceLayoutMdi)

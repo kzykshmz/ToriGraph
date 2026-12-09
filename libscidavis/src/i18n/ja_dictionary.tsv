@@ -160,7 +160,7 @@ Band Bloc&k...	バンド阻止フィルタ(&K)...
 &Clear All Masks on Graph	グラフ上の全マスクをクリア(&C)
 &Close	閉じる(&C)
 Cluster Selector (&Pro)...	クラスタ選択・統計 (Pro)(&P)...
-Clustering (&K-Means / Dendrogram)...	クラスタリング (K-Means / デンドログラム)(&K)...
+Clustering (K-Mean&s / Dendrogram)...	クラスタリング (K-Means / デンドログラム)(&S)...
 &Color	色(&C)
 &Colors	配色(&C)
 &Column Toolbar	列ツールバー(&C)
@@ -168,7 +168,7 @@ Clustering (&K-Means / Dendrogram)...	クラスタリング (K-Means / デンド
 &Console	コマンドウィンドウ(&C)
 &Continue	続行(&C)
 &Convert to Table	ワークシートへ変換(&C)
-&Convolute	畳み込み (Convolution)(&C)
+Convol&ute	畳み込み (Convolution)(&U)
 &Coord	座標読取(&C)
 &Copy	コピー(&C)
 &Copy Graph	グラフをコピー(&C)
@@ -176,7 +176,7 @@ Clustering (&K-Means / Dendrogram)...	クラスタリング (K-Means / デンド
 &Copy Page as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)(&C)
 &Copy Selection	コピー(&C)
 &Copy status bar text	ステータスバーのテキストをコピー(&C)
-Correlation &Matrix Heatmap...	相関行列ヒートマップ(&M)...
+Correlat&ion Matrix Heatmap...	相関行列ヒートマップ(&I)...
 &Current	現在のグラフ(&C)
 &Current...	現在のグラフ(&C)...
 &Custom Aspect Ratio...	カスタム縦横比(&C)...
@@ -202,7 +202,7 @@ Correlation &Matrix Heatmap...	相関行列ヒートマップ(&M)...
 &Determinant	行列式(&D)
 &Differentiate	微分(&D)
 &Differentiate Gadget...	微分ガジェット (ROI)(&D)...
-Di&gitizer (Extract Data from Image)...	デジタイザ (画像からデータ抽出)(&G)...
+Digitizer (Extract Data from Image) (&J)...	デジタイザ (画像からデータ抽出)(&J)...
 &Dimensions	行数・列数の設定(&D)
 &Disable Recalculation	再計算を無効化(&D)
 &Discard	破棄(&D)
@@ -253,7 +253,7 @@ Fourier Self-Decon&volution (Peak Sharpening)...	フーリエ自己デコンボ�
 Global Curve Fit (S&hared Parameters)...	グローバルフィット (共有パラメータ)(&H)...
 &Go to Cell	指定セルへ移動(&G)
 &Graph	グラフ(&G)
-&Graph Inspector Dock	オブジェクトマネージャ(&G)
+Graph Inspector Dock (&Z)	オブジェクトマネージャ(&Z)
 &Graph Toolbar	グラフツールバー(&G)
 &Gray Scale	グレースケール(&G)
 &Gray Scale Map	グレースケールマップ(&G)
@@ -329,7 +329,7 @@ Global Curve Fit (S&hared Parameters)...	グローバルフィット (共有パ�
 &Next	次のウィンドウ(&N)
 &No	いいえ(&N)
 &None	なし(&N)
-Nonparametric Tests (Mann-Whitney / Kruskal-Wallis / &Auto)...	ノンパラメトリック検定 (Mann-Whitney / Kruskal-Wallis / 自動)(&A)...
+Nonparametric Tests (Mann-Whitney / Kruskal-Wallis / Auto) (&1)...	ノンパラメトリック検定 (Mann-Whitney / Kruskal-Wallis / 自動)(&1)...
 &Normality Test (Shapiro-Wilk / KS / AD)...	正規性検定 (Shapiro-Wilk / KS / AD)(&N)...
 &Normalize Amplitude	振幅を正規化(&N)
 &Normalize Columns	列を正規化(&N)
@@ -379,7 +379,7 @@ Pseudo-&Voigt...	擬フォークト関数 (Pseudo-Voigt)(&V)...
 &Quit	終了(&Q)
 &ROC Curve (AUC)...	ROC曲線・AUC解析(&R)...
 &Recalculate Pending Links Now	保留中の再計算リンクを今すぐ更新(&R)
-&Recalculation && Themes	再計算とテーマ(&R)
+Recalculation && T&hemes	再計算とテーマ(&H)
 &Recent Projects	最近使ったプロジェクト(&R)
 &Reconstruct Legend (Ctrl+L)	凡例を再構築(&R) (Ctrl+L)
 &Red:	赤(&R):
@@ -435,7 +435,7 @@ Simple Curve &Math (A +-*/ B)...	単純曲線演算 (A +-*/ B)(&M)...
 &Stacked Layers	スタックレイヤ(&S)
 St&yle Presets	スタイルプリセット(&Y)
 &Surface...	曲面設定(&S)...
-Ta&bbed Workspace	タブ表示ワークスペース(&B)
+Tabbed Workspace (&Y)	タブ表示ワークスペース(&Y)
 &Table	ワークシート(&T)
 &Tauc Plot (Optical Bandgap)...	Taucプロット (光学バンドギャップ)(&T)...
 &Ternary Plot	三角図(&T)
@@ -449,7 +449,7 @@ Ta&bbed Workspace	タブ表示ワークスペース(&B)
 &Top-left corner	左上隅(&T)
 &ToriGraph Homepage	ToriGraph ホームページ(&T)
 &Trajectory	軌跡(&T)
-&Translate	曲線移動(&T)
+Tra&nslate	曲線移動(&N)
 &Transpose	転置(&T)
 &Underline	下線(&U)
 &Undo	元に戻す(&U)
@@ -473,7 +473,7 @@ Ta&bbed Workspace	タブ表示ワークスペース(&B)
 &Waterfall / Stack Offset...	ウォーターフォール / スタックオフセット(&W)...
 &Waterfall / Y-Offset Stack	ウォーターフォール (Yオフセット)(&W)
 &Wavelet Transform (CWT / DWT Denoise)...	ウェーブレット変換 (CWT / DWTノイズ除去)(&W)...
-Wei&bull Probability Plot...	ワイブル確率プロット(&B)...
+Weibull Probability Plot (&Q)...	ワイブル確率プロット(&Q)...
 &Whittaker Smooth...	Whittakerペナルティ付き平滑化(&W)...
 &Window	ウィンドウ(&W)
 &Window Names	ウィンドウ名(&W)
@@ -941,7 +941,7 @@ Area (%)	面積比 (%)
 AreaPercent	面積比率(%)
 Area_SE	ピーク面積標準誤差
 Arithmetic Operations Between Curves	2曲線間の四則演算・差分解析
-Arrange Layers (&J)	レイヤ管理(&J)
+Arrange Layers (&9)	レイヤ管理(&9)
 Arrange Layers (&J)...	レイヤ管理(&J)...
 Arrange Layers	レイヤ管理
 Arrhenius Plot	アレニウスプロット
@@ -1384,7 +1384,7 @@ Cluster Selector (Pro)...	クラスタ選択・統計 (Pro)...
 Clustering	クラスタリング
 Clustering (K-Means / Dendrogram)	クラスタリング解析 (K-Means / デンドログラム)
 Clustering (K-Means / Dendrogram)...	クラスタリング解析 (K-Means / デンドログラム)...
-Corre&late	相互相関(&L)
+Correlate (&4)	相互相関(&4)
 Codepage	文字エンコーディング
 Coef	係数
 Coefficient	回帰係数
@@ -1884,7 +1884,7 @@ Downloading: %1 (%2/s)	ダウンロード中: %1 (%2/秒)
 Downloading: %1 / %2 (%3/s)	ダウンロード中: %1 / %2 (%3/秒)
 Downsample Factor	間引き率 (ファクター)
 Drag or click two corners on the image to define the Auto-Trace ROI box.	画像上でドラッグまたは対角2点をクリックして自動トレースROI範囲を指定してください。
-Draw Arr&ow	矢印を描画(&O)
+Draw Arrow (&U)	矢印を描画(&U)
 Draw &Line	直線を描画(&L)
 Draw Arrow	矢印の描画
 Draw Line	直線の描画
@@ -3906,7 +3906,7 @@ Remember the above options	上記の設定を記憶する
 Remo&ve Columns	列を削除(&V)
 Remo&ve Rows	行を削除(&V)
 Remove	削除
-Remove &Bad Data Points...	外れ値データ点の除外(&B)...
+Remo&ve Bad Data Points...	外れ値データ点の除外(&V)...
 Remove Active Gadget from Graph	グラフ上のアクティブなガジェットを削除
 Remove Annotation	注釈を削除
 Remove Bad Data Points	異常データ点の除去
@@ -3954,7 +3954,7 @@ Reset	リセット
 Reset (0%, 0%)	リセット (0%, 0%)
 Reset Offset	オフセットをリセット
 Reset Offsets	オフセットをリセット
-Reset &Stack Offsets	スタックオフセットをリセット(&S)
+Reset Stack &Offsets	スタックオフセットをリセット(&O)
 Reset Stack Offsets	スタックオフセットをリセット
 Reset rotation	回転をリセット
 Reset to Full Range	全範囲にリセット
@@ -4481,7 +4481,7 @@ Symbol size	シンボルサイズ
 Symbols lying on the frame or axis lines are drawn on top of them, without being cut off	枠線や軸線の上にあるシンボルを、欠けずにそれらより手前に描きます
 Sync Across All Layers	全レイヤ間で同期
 T&itle	タイトル(&I)
-T&wo-Way ANOVA && Interaction Plot...	二元配置分散分析・交互作用プロット(&W)...
+Two-Wa&y ANOVA && Interaction Plot...	二元配置分散分析・交互作用プロット(&Y)...
 TAB	タブ
 TODO	未設定
 TPR_Sens	真陽性率_感度
@@ -4671,7 +4671,7 @@ Toggle Box Frame	四辺ボックス枠の切替
 Toggle Curve Visibility	曲線の表示切替
 Toggle Error Bars	エラーバーの切替
 Toggle Focus HUD Mode (F11)	フォーカスHUDモードの切り替え (F11)
-Toggle Graph Mini-Toolb&ar	グラフミニツールバー表示(&A)
+Toggle Graph Mini-Tool&bar	グラフミニツールバー表示(&B)
 Toggle Graph Inspector	オブジェクトマネージャの表示切替
 Toggle Graph Inspector Dock (Ctrl+Shift+I)	オブジェクトマネージャの表示切替 (Ctrl+Shift+I)
 Toggle Graph Mini-Toolbar	グラフ・ミニツールバー表示切替
@@ -4688,7 +4688,7 @@ Toggle Opposite Axis Line	対向軸線の表示切替
 Toggle Origin-style Tabbed Workspace vs SubWindows	Origin 風タブ表示とサブウィンドウ表示の切り替え
 Toggle OriginPro-Style Graph Inspector Dock (Ctrl+Shift+I)	オブジェクトマネージャの表示切替 (Ctrl+Shift+I)
 Toggle OriginPro-style Tabbed Workspace View	タブ表示ワークスペースの切り替え
-Toggle Page &View	ページ印刷ビュー切替(&V)
+Toggle Page View (&0)	ページ印刷ビュー切替(&0)
 Toggle Page View	ページ表示モードの切り替え
 Toggle Plotted Column	プロット列の表示切替
 Toggle Plotted Columns on Active Layer	アクティブレイヤのプロット列を切替
@@ -5875,7 +5875,7 @@ Toggle Lock Aspect Ratio	縦横比の固定を切り替え
 Added linked top/right axis layer to %1.	%1 に連動上X・右Y軸レイヤを追加しました。
 Added zoom inset layer to %1.	%1 に拡大インセットレイヤを追加しました。
 Interactive ROI Gadgets	インタラクティブROIガジェット
-Peak &Analyzer...	ピークアナライザ(&A)...
+Peak Analy&zer...	ピークアナライザ(&Z)...
 Peak Analyzer (Baseline, Peak Finding, Deconvolution & Integration)	ピークアナライザ (ベースライン・ピーク検出・波形分離・積分)
 Peak Analyzer - Multi-Peak & Baseline Suite	ピークアナライザ - マルチピーク・ベースライン解析
 Toggle Tabbed Workspace View	タブ表示ワークスペースの切り替え
@@ -6980,7 +6980,7 @@ Please enter a workbook name (letters, digits, _ or -).	ワークブック名を
 Please verify that you have the right to write to this location!	この場所に書き込む権限があるか確認してください。
 Plot Polar Graph from Worksheet Columns (Angle, Radius)	ワークシートの角度・半径列から極座標グラフを作成
 Plot Stacked Vertical Bar Chart	積み上げ縦棒グラフを作成
-Plot Table &Using Template...	テンプレートからワークシートを作図(&U)...
+&Plot Table Using Template...	テンプレートからワークシートを作図(&P)...
 Plot Table Using Template...	テンプレートからワークシートを作図...
 Plot Title	グラフタイトル
 Plot Title: %1	グラフタイトル: %1

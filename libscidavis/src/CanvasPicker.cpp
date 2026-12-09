@@ -589,6 +589,14 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
     if (object != static_cast<QObject *>(plotWidget->canvas())) {
         if (auto *smr = qobject_cast<SelectionMoveResizer *>(object)) {
             if (!s_forwardingSmr && smr->parentWidget() == plotWidget->canvas()) {
+                if (e->type() == QEvent::ShortcutOverride) {
+                    auto *ke = static_cast<QKeyEvent *>(e);
+                    if (ke->key() == Qt::Key_Delete && ke->modifiers() == Qt::NoModifier
+                        && !smr->selectedMarkerKeysForGraph(g).isEmpty()) {
+                        ke->accept();
+                        return true;
+                    }
+                }
                 if (e->type() == QEvent::MouseButtonPress) {
                     const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
                     if (me->button() == Qt::LeftButton
@@ -1440,6 +1448,28 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
         return false;
     } break;
 
+    case QEvent::ShortcutOverride: {
+        auto *ke = static_cast<QKeyEvent *>(e);
+        if (ke->key() == Qt::Key_Delete && ke->modifiers() == Qt::NoModifier) {
+            const Graph::GraphSelection curSel = g->currentSelection();
+            SelectionMoveResizer *smr =
+                    plotWidget->canvas()->findChild<SelectionMoveResizer *>();
+            const bool hasDeletable =
+                    (curSel.kind == Graph::GraphSelection::ReferenceLine && curSel.primaryId >= 0
+                     && curSel.primaryId < g->referenceLines().size())
+                    || g->markerSelected() || d_editing_marker
+                    || (smr && !smr->selectedMarkerKeysForGraph(g).isEmpty())
+                    || ((curSel.kind == Graph::GraphSelection::Curve
+                         || curSel.kind == Graph::GraphSelection::ErrorBars)
+                        && curSel.primaryId >= 0 && curSel.primaryId < g->curves());
+            if (hasDeletable) {
+                ke->accept();
+                return true;
+            }
+        }
+        return false;
+    }
+
     case QEvent::KeyPress: {
         if (d_hover_dwell_timer)
             d_hover_dwell_timer->stop();
@@ -1467,10 +1497,11 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 g->removeReferenceLine(curSel.primaryId);
                 return true;
             }
-            if (g->markerSelected() || d_editing_marker) {
+            SelectionMoveResizer *smr =
+                    plotWidget->canvas()->findChild<SelectionMoveResizer *>();
+            if (g->markerSelected() || d_editing_marker
+                || (smr && !smr->selectedMarkerKeysForGraph(g).isEmpty())) {
                 disableEditing();
-                SelectionMoveResizer *smr =
-                        plotWidget->canvas()->findChild<SelectionMoveResizer *>();
                 if (!SelectionMoveResizer::deleteAllSelectedMarkers(g, smr))
                     g->setCurrentSelection({ Graph::GraphSelection::None, -1, -1 });
                 return true;

@@ -1174,7 +1174,12 @@ bool SelectionMoveResizer::deleteAllSelectedMarkers(Graph *g, SelectionMoveResiz
         && smr->d_image_markers.isEmpty() && smr->d_widgets.isEmpty()) {
         smr->detachAndDelete();
     }
-    if (mlGuard && !beforeSnap.isEmpty())
-        mlGuard->pushUndoSnapshot(tr("Delete Annotation"), beforeSnap);
+    if (mlGuard) {
+        if (!beforeSnap.isEmpty())
+            mlGuard->pushUndoSnapshot(tr("Delete Annotation"), beforeSnap);
+        emit mlGuard->modifiedPlot();
+        emit mlGuard->selectionChanged(mlGuard.data(), gGuard.data(),
+                                       { Graph::GraphSelection::None, -1, -1 });
+    }
     return true;
 }

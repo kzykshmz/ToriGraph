@@ -3,6 +3,7 @@
 #include "ArrowMarker.h"
 #include "CanvasPicker.h"
 #include "Graph3D.h"
+#include "GraphInspectorDock.h"
 #include "GuiEventRecorder.h"
 #include "I18nJapanese.h"
 #include "Legend.h"
@@ -32,6 +33,7 @@
 #include <QScreen>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QTreeWidget>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUndoStack>
@@ -437,8 +439,10 @@ int runSuite154OriginGuiFixesWave3(ApplicationWindow * /*mw*/)
 
             Legend *leg1 = g->newLegend(QStringLiteral("MarkerOne"));
             leg1->setOrigin(QPoint(55, 50));
+            const int leg1Key = g->textMarkerKeys().isEmpty() ? -1 : g->textMarkerKeys().last();
             Legend *leg2 = g->newLegend(QStringLiteral("MarkerTwo"));
             leg2->setOrigin(QPoint(160, 50));
+            const int leg2Key = g->textMarkerKeys().isEmpty() ? -1 : g->textMarkerKeys().last();
             ArrowMarker mrk;
             mrk.attach(g->plotWidget());
             mrk.setStartPoint(QPoint(80, 220));
@@ -501,17 +505,56 @@ int runSuite154OriginGuiFixesWave3(ApplicationWindow * /*mw*/)
             sendRelease(canvas, blankPt, Qt::NoModifier);
             pump154();
 
-            // 2) Blank-space rubber-band marquee enclosing leg1 & leg2
+            // 2) Blank-space rubber-band marquee enclosing leg1, leg2 & arrow
             const QPoint dragStart(8, 8);
-            const QPoint dragEnd(qMax(leg1->rect().right(), leg2->rect().right()) + 20,
-                                 qMax(leg1->rect().bottom(), leg2->rect().bottom()) + 20);
+            const QPoint dragEnd(
+                    qMax(qMax(leg1->rect().right(), leg2->rect().right()), pArr.x()) + 25,
+                    qMax(qMax(leg1->rect().bottom(), leg2->rect().bottom()), pArr.y()) + 25);
             sendPress(canvas, dragStart, Qt::NoModifier);
             sendMove(canvas, (dragStart + dragEnd) / 2, Qt::LeftButton);
             sendMove(canvas, dragEnd, Qt::LeftButton);
             sendRelease(canvas, dragEnd, Qt::NoModifier);
-            CHECK154(g->selectedMarkerKeys().size() >= 2,
-                     "e: A-34 pointer marquee drag should select >=2 enclosed markers, got "
+            CHECK154(g->selectedMarkerKeys().size() >= 3,
+                     "e: A-34 pointer marquee drag should select >=3 enclosed markers, got "
                              << g->selectedMarkerKeys().size());
+            if (GraphInspectorDock *dock = w->graphInspectorDock()) {
+                dock->setTargetMultiLayer(ml, true);
+                QTreeWidget *omTree =
+                        dock->findChild<QTreeWidget *>(QStringLiteral("GraphObjectManagerTree"));
+                auto countAnnItems = [omTree]() -> int {
+                    if (!omTree)
+                        return -1;
+                    return omTree->findItems(QStringLiteral("Annotations ("),
+                                             Qt::MatchStartsWith | Qt::MatchRecursive)
+                            .size();
+                };
+                CHECK154(countAnnItems() == 1,
+                         "e: A-34 GraphObjectManagerTree should show Annotations group before Delete");
+                // Focus QwtPlotCanvas (not SelectionMoveResizer) and press Delete
+                int spySel = 0;
+                QObject::connect(ml, &MultiLayer::selectionChanged, ml,
+                                 [&](MultiLayer *, Graph *, const Graph::GraphSelection &) {
+                                     ++spySel;
+                                 });
+                canvas->setFocus();
+                QKeyEvent delPress(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
+                QKeyEvent delRel(QEvent::KeyRelease, Qt::Key_Delete, Qt::NoModifier);
+                QCoreApplication::sendEvent(canvas, &delPress);
+                QCoreApplication::sendEvent(canvas, &delRel);
+                QCoreApplication::processEvents();
+                CHECK154(g->lineMarkerKeys().isEmpty() && !g->textMarkerKeys().contains(leg1Key)
+                                 && !g->textMarkerKeys().contains(leg2Key)
+                                 && g->selectedMarkerKeys().isEmpty() && spySel >= 1,
+                         "e: A-34 canvas-focused Delete should delete all marquee-selected markers "
+                         "(lines="
+                                 << g->lineMarkerKeys().size()
+                                 << ", texts=" << g->textMarkerKeys().size()
+                                 << ", sel=" << g->selectedMarkerKeys().size()
+                                 << ", spySel=" << spySel << ")");
+                CHECK154(countAnnItems() == 0,
+                         "e: A-34 GraphObjectManagerTree must remove Annotations group synchronously after Delete (count="
+                                 << countAnnItems() << ")");
+            }
             Q_UNUSED(pLeg2);
         }
     }
@@ -645,6 +688,34 @@ int runSuite154OriginGuiFixesWave3(ApplicationWindow * /*mw*/)
             pump154();
             checkUiLintClean("JA-Graph3D");
         }
+
+        // Round-trip to ToriGraph mode and verify 0 mnemonic duplicates in JA & EN
+        w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
+        pump154();
+        w->activateSubWindow(tbl);
+        pump154();
+        checkUiLintClean("JA-ToriGraph-Table");
+        w->activateSubWindow(ml);
+        pump154();
+        checkUiLintClean("JA-ToriGraph-Graph2D");
+        w->activateSubWindow(mat);
+        pump154();
+        checkUiLintClean("JA-ToriGraph-Matrix");
+        if (g3) {
+            w->activateSubWindow(g3);
+            pump154();
+            checkUiLintClean("JA-ToriGraph-Graph3D");
+        }
+        w->switchToEnglish();
+        pump154(50);
+        w->activateSubWindow(tbl);
+        pump154();
+        checkUiLintClean("EN-ToriGraph-Table");
+        w->activateSubWindow(ml);
+        pump154();
+        checkUiLintClean("EN-ToriGraph-Graph2D");
+        w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        pump154();
 
         // C-88: PE popup menu cleanup does not leak child QMenu after exec/deleteLater
         QMenu *peMenu = w->showWindowPopupMenuImpl(nullptr);
