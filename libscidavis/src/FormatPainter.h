@@ -32,7 +32,7 @@ class FormatPainter : public QObject
     Q_OBJECT
 
 public:
-    enum class Kind { None = 0, Curve, Layer, Text };
+    enum class Kind { None = 0, Curve, Layer, Text, Arrow, Image };
 
     //! The one painter of the application (a child of qApp).
     static FormatPainter *instance();
@@ -74,7 +74,28 @@ private:
         QString family;
         double pointSize = 0.0;
         int weight = QFont::Normal;
+        bool italic = false;
+        bool underline = false;
         QColor color;
+    };
+
+    struct ArrowFormat
+    {
+        QColor color = Qt::black;
+        double widthF = 1.0;
+        Qt::PenStyle style = Qt::SolidLine;
+        Qt::PenCapStyle capStyle = Qt::FlatCap;
+        Qt::PenJoinStyle joinStyle = Qt::MiterJoin;
+        bool startArrow = false;
+        bool endArrow = true;
+        int headLength = 10;
+        int headAngle = 45;
+        bool fillHead = true;
+    };
+
+    struct ImageFormat
+    {
+        QSize size;
     };
     struct CurveFormat
     {
@@ -116,6 +137,10 @@ private:
 
     static bool takeText(Graph *g, const Graph::GraphSelection &sel, TextFormat &out);
     static bool putText(Graph *g, const Graph::GraphSelection &sel, const TextFormat &f);
+    static bool takeArrow(Graph *g, const Graph::GraphSelection &sel, ArrowFormat &out);
+    static bool putArrow(Graph *g, const Graph::GraphSelection &sel, const ArrowFormat &f);
+    static bool takeImage(Graph *g, const Graph::GraphSelection &sel, ImageFormat &out);
+    static bool putImage(Graph *g, const Graph::GraphSelection &sel, const ImageFormat &f);
     static bool takeCurve(Graph *g, int index, CurveFormat &out);
     static bool putCurve(Graph *g, int index, const CurveFormat &f);
     static void takeLayer(Graph *g, LayerFormat &out);
@@ -124,6 +149,8 @@ private:
 
     Kind d_kind = Kind::None;
     TextFormat d_text;
+    ArrowFormat d_arrow;
+    ImageFormat d_image;
     CurveFormat d_curve;
     LayerFormat d_layer;
     bool d_armed = false;

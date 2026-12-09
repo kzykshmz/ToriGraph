@@ -119,6 +119,37 @@ public:
     QList<long> selectedMarkerKeysForGraph(Graph *g) const;
     static bool deleteAllSelectedMarkers(Graph *g, SelectionMoveResizer *resizer = nullptr);
 
+    //! Alignment and distribution modes for selected objects / layers (A-35).
+    enum class AlignMode {
+        AlignLeft,
+        AlignRight,
+        AlignTop,
+        AlignBottom,
+        AlignHCenter,
+        AlignVCenter,
+        DistributeH,
+        DistributeV,
+        SameWidth,
+        SameHeight,
+        SameSize
+    };
+
+    int targetCount() const
+    {
+        return d_legend_markers.size() + d_line_markers.size() + d_image_markers.size()
+                + d_widgets.size();
+    }
+    const QList<Legend *> &legendMarkers() const { return d_legend_markers; }
+    const QList<ArrowMarker *> &lineMarkers() const { return d_line_markers; }
+    const QList<ImageMarker *> &imageMarkers() const { return d_image_markers; }
+    const QList<QWidget *> &targetWidgets() const { return d_widgets; }
+    //! Align, distribute, or equalize size of all selected targets.
+    bool alignTargets(AlignMode mode);
+    //! Move selected targets in front of all other annotations / layers.
+    bool bringTargetsToFront();
+    //! Move selected targets behind all other annotations / layers.
+    bool sendTargetsToBack();
+
 public slots:
     //! Add target to the list of items to be moved/resized together.
     void add(Legend *target);

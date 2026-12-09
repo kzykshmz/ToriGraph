@@ -1002,7 +1002,10 @@ void Table::copySelection()
                 } else if (col_ptr->dataType() == SciDAVis::TypeDouble) {
                     if ((col_ptr->isInvalid(first_row + r))
                         || (col_ptr->rowCount() <= first_row + r)) {
-                        // Copy invalid / missing cells as empty string (""), not "-"
+                        const QString mixed = mixedCellText(col_ptr, first_row + r);
+                        if (!mixed.isEmpty())
+                            cellOut = mixed;
+                        // Otherwise copy invalid / missing cells as empty string (""), not "-"
                     } else {
                         Double2StringFilter *out_fltr =
                                 static_cast<Double2StringFilter *>(col_ptr->outputFilter());
@@ -1886,15 +1889,20 @@ void Table::clearSelectedCells()
             const Interval<int> i = runs.at(k);
             if (formulaMode)
                 col_ptr->setFormula(i, QString());
-            else if (i.end() == rows - 1)
+            else if (i.end() == rows - 1) {
+                for (int r = i.start(); r <= i.end(); ++r)
+                    setMixedCellText(col_ptr, r, QString());
                 col_ptr->removeRows(i.start(), i.size());
-            else if (col_ptr->columnMode() == SciDAVis::ColumnMode::Text) {
+            } else if (col_ptr->columnMode() == SciDAVis::ColumnMode::Text) {
                 QStringList empties;
                 for (int j = 0; j < i.size(); j++)
                     empties << QString();
                 col_ptr->replaceTexts(i.start(), empties);
-            } else
+            } else {
+                for (int r = i.start(); r <= i.end(); ++r)
+                    setMixedCellText(col_ptr, r, QString());
                 col_ptr->setInvalid(i, true);
+            }
         }
     }
     endMacro();
@@ -3669,8 +3677,10 @@ QString Table::text(int row, int col)
     Column *col_ptr = column(col);
     if (!col_ptr)
         return QString();
-    if (col_ptr->isInvalid(row))
-        return QString();
+    if (col_ptr->isInvalid(row)) {
+        const QString mixed = mixedCellText(col_ptr, row);
+        return mixed;
+    }
 
     AbstractSimpleFilter *out_fltr = col_ptr->outputFilter();
     out_fltr->input(0, col_ptr);
@@ -3686,7 +3696,10 @@ void Table::selectAll()
 
 void Table::handleModeChange(const AbstractColumn *col)
 {
-    int index = columnIndex(static_cast<const Column *>(col));
+    Column *c = const_cast<Column *>(static_cast<const Column *>(col));
+    if (c && c->columnMode() != SciDAVis::ColumnMode::Numeric)
+        clearMixedCellTexts(c);
+    int index = columnIndex(c);
     if (index != -1)
         d_table_private.updateHorizontalHeader(index, index, true);
 }
@@ -3742,7 +3755,10 @@ void Table::handleRowsAboutToBeInserted(const AbstractColumn *col, int before, i
 
 void Table::handleRowsInserted(const AbstractColumn *col, int before, int count)
 {
-    Q_UNUSED(count);
+    if (!::Table::isUndoRedoReplaying()) {
+        shiftMixedCellTextsOnRowsInserted(
+                const_cast<Column *>(static_cast<const Column *>(col)), before, count);
+    }
     int index = columnIndex(static_cast<const Column *>(col));
     if (index != -1 && before <= col->rowCount()) {
         const int lastRow = qMin(rowCount(), col->rowCount()) - 1;
@@ -3760,10 +3776,100 @@ void Table::handleRowsAboutToBeRemoved(const AbstractColumn *col, int first, int
 
 void Table::handleRowsRemoved(const AbstractColumn *col, int first, int count)
 {
-    Q_UNUSED(count);
+    if (!::Table::isUndoRedoReplaying()) {
+        shiftMixedCellTextsOnRowsRemoved(
+                const_cast<Column *>(static_cast<const Column *>(col)), first, count);
+    }
     int index = columnIndex(static_cast<const Column *>(col));
     if (index != -1)
         emit dataChanged(first, index, col->rowCount() - 1, index);
+}
+
+QVariantMap Table::mixedCellTextsMap(const Column *col)
+{
+    if (!col)
+        return QVariantMap();
+    return col->property("_tg_mixed_texts").toMap();
+}
+
+QString Table::mixedCellText(const Column *col, int row)
+{
+    if (!col || row < 0)
+        return QString();
+    const QVariantMap m = col->property("_tg_mixed_texts").toMap();
+    return m.value(QString::number(row)).toString();
+}
+
+bool Table::hasMixedCellText(const Column *col, int row)
+{
+    if (!col || row < 0)
+        return false;
+    const QVariantMap m = col->property("_tg_mixed_texts").toMap();
+    return m.contains(QString::number(row));
+}
+
+void Table::setMixedCellText(Column *col, int row, const QString &text)
+{
+    if (!col || row < 0)
+        return;
+    QVariantMap m = col->property("_tg_mixed_texts").toMap();
+    const QString key = QString::number(row);
+    if (text.isEmpty())
+        m.remove(key);
+    else
+        m.insert(key, text);
+    col->setProperty("_tg_mixed_texts", m.isEmpty() ? QVariant() : QVariant(m));
+}
+
+void Table::clearMixedCellTexts(Column *col)
+{
+    if (col)
+        col->setProperty("_tg_mixed_texts", QVariant());
+}
+
+void Table::shiftMixedCellTextsOnRowsInserted(Column *col, int before, int count)
+{
+    if (!col || count <= 0)
+        return;
+    const QVariantMap oldMap = col->property("_tg_mixed_texts").toMap();
+    if (oldMap.isEmpty())
+        return;
+    QVariantMap nextMap;
+    for (auto it = oldMap.constBegin(); it != oldMap.constEnd(); ++it) {
+        bool ok = false;
+        const int r = it.key().toInt(&ok);
+        if (!ok)
+            continue;
+        const int nr = (r >= before) ? (r + count) : r;
+        nextMap.insert(QString::number(nr), it.value());
+    }
+    col->setProperty("_tg_mixed_texts", nextMap.isEmpty() ? QVariant() : QVariant(nextMap));
+}
+
+void Table::shiftMixedCellTextsOnRowsRemoved(Column *col, int first, int count)
+{
+    if (!col || count <= 0)
+        return;
+    const QVariantMap oldMap = col->property("_tg_mixed_texts").toMap();
+    if (oldMap.isEmpty())
+        return;
+    QVariantMap nextMap;
+    const int last = first + count - 1;
+    for (auto it = oldMap.constBegin(); it != oldMap.constEnd(); ++it) {
+        bool ok = false;
+        const int r = it.key().toInt(&ok);
+        if (!ok || (r >= first && r <= last))
+            continue;
+        const int nr = (r > last) ? (r - count) : r;
+        nextMap.insert(QString::number(nr), it.value());
+    }
+    col->setProperty("_tg_mixed_texts", nextMap.isEmpty() ? QVariant() : QVariant(nextMap));
+}
+
+void Table::notifyMixedCellDataChanged(int row, int col)
+{
+    if (row >= 0 && col >= 0)
+        emit dataChanged(row, col, row, col);
 }
 
 // Unique connections: connecting a column twice (TableMoveColumnCmd and

@@ -114,6 +114,7 @@ class QUndoStack;
 class AutoUpdater;
 class PythonAutomationServer;
 class QMimeData;
+class QProcess;
 
 #ifndef TS_PATH
 #define TS_PATH (qApp->applicationDirPath() + "/translations")
@@ -219,6 +220,9 @@ public:
     QString uiStyleName() const;
     void arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize = false,
                                    bool showIfHidden = false);
+    void clampMdiSubWindowsToViewport();
+    void syncDirtyWindowTitleMarker();
+    void focusCommandWindowInput();
     QMenu *createPopupMenu() override;
     bool eventFilter(QObject *watched, QEvent *event) override;
     void updateExplorerAdaptiveLayout(bool allowAutoCollapse = true);
@@ -871,6 +875,13 @@ public slots:
     void fitLayersToPage();
     void togglePageViewMode();
     void addLinkedTopRightLayer();
+    void addLinkedTopXLayer();
+    void addLinkedRightYLayer();
+    void addIndependentRightYLayer();
+    void addIndependentTopXLayer();
+    void addIndependentTopRightLayer();
+    void extractToGraph();
+    void extractToLayers();
     void addZoomInsetLayer();
     void applyFrameBoxInward();
     void applyFrameBoxPlain();
@@ -962,11 +973,31 @@ public slots:
     void applyTemplateToActiveTable();
     void reimportActiveTable();
     void quickLinearFitSelection();
+    void showLinearFitDialog();
+    void runLastAnalysisDialog();
+    void reopenLastAnalysisDialog();
+    void showOneSampleTTestDialog();
+    void showTwoSampleTTestDialog();
+    void showPairedTTestDialog();
+    void alignObjectsLeft();
+    void alignObjectsRight();
+    void alignObjectsTop();
+    void alignObjectsBottom();
+    void alignObjectsHCenter();
+    void alignObjectsVCenter();
+    void distributeObjectsHorizontally();
+    void distributeObjectsVertically();
+    void makeObjectsSameWidth();
+    void makeObjectsSameHeight();
+    void makeObjectsSameSize();
+    void bringSelectedObjectToFront();
+    void sendSelectedObjectToBack();
     void applyStylePresetById(const QString &presetId);
     //@}
 
     //! \name Event Handlers
     //@{
+    void changeEvent(QEvent *e) override;
     void closeEvent(QCloseEvent *);
     void timerEvent(QTimerEvent *e);
     void dragEnterEvent(QDragEnterEvent *e);
@@ -1700,7 +1731,10 @@ private:
             *actionPlotBubble = nullptr, *actionPlotScatterMatrix = nullptr,
             *actionPlotGroupedBox = nullptr, *actionPlotPolarData = nullptr,
             *actionApplyStyleToMultipleGraphs = nullptr,
-            *actionApplyTableTemplate = nullptr, *actionQuickLinearFit = nullptr;
+            *actionApplyTableTemplate = nullptr, *actionQuickLinearFit = nullptr,
+            *actionShowLinearFitDialog = nullptr, *actionRunLastAnalysis = nullptr,
+            *actionReopenLastAnalysisDialog = nullptr, *actionOneSampleTTest = nullptr,
+            *actionTwoSampleTTest = nullptr, *actionPairedTTest = nullptr;
     bool d_in_aspect_about_to_be_removed = false;
     //! Graph and note windows the user deleted can be brought back with Undo (A-1). Graphs
     //! keep their own Undo history, so while the most recent edits were such deletions,
@@ -1858,6 +1892,22 @@ private:
     SavedGraphSettings d_restored_graph_settings;
     SavedGraphSettings d_exit_graph_settings;
     bool d_config_plot_defaults_updated = false;
+    bool d_syncing_window_title = false;
+    bool d_mdi_clamp_pending = false;
+
+    void setupCommandWindowConsoleUi();
+    void runCommandWindowLine(const QString &code);
+    void shutdownCommandWindowRepl();
+    QWidget *d_command_window_container = nullptr;
+    QLineEdit *d_command_input = nullptr;
+    QToolButton *d_command_run_btn = nullptr;
+    QToolButton *d_command_clear_btn = nullptr;
+    QProcess *d_command_repl_proc = nullptr;
+    bool d_command_repl_ready = false;
+    QByteArray d_command_repl_stdout_buf;
+    QStringList d_command_history;
+    int d_command_history_pos = -1;
+    QString d_command_history_draft;
 
     // ---- Beginner navigation, menus and UI state (implemented in ApplicationWindowUx.cpp) ----
 public:

@@ -134,19 +134,6 @@ QString extractColumnFormula(const Column *col)
     return fx;
 }
 
-QString stripOuterUnitBracketsForHeader(const QString &raw)
-{
-    QString u = raw.trimmed();
-    if (u.size() >= 2
-        && ((u.startsWith(QLatin1Char('[')) && u.endsWith(QLatin1Char(']')))
-            || (u.startsWith(QLatin1Char('(')) && u.endsWith(QLatin1Char(')')))
-            || (u.startsWith(QChar(0xFF08)) && u.endsWith(QChar(0xFF09)))
-            || (u.startsWith(QChar(0xFF3B)) && u.endsWith(QChar(0xFF3D))))) {
-        u = u.mid(1, u.length() - 2).trimmed();
-    }
-    return u;
-}
-
 QString formatOriginProColumnHeaderText(const Column *col, const QString &rawDisplayText)
 {
     QString text = rawDisplayText.trimmed();
@@ -270,7 +257,7 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
 
     const Column *col = d_table_model ? d_table_model->column(logicalIndex) : nullptr;
     const QString ln = col ? col->longName().trimmed() : QString();
-    const QString u = col ? stripOuterUnitBracketsForHeader(col->units()) : QString();
+    const QString u = col ? col->units().trimmed() : QString();
     QString cmt = col ? col->comment().trimmed() : QString();
     cmt.replace(QLatin1String("\r\n"), QLatin1String(" "));
     cmt.replace(QLatin1Char('\r'), QLatin1Char(' '));
@@ -314,7 +301,7 @@ void TableCommentsHeaderView::paintSection(QPainter *painter, const QRect &rect,
             }
         } else if (r == 1) {
             if (!u.isEmpty()) {
-                cellTxt = QStringLiteral("[") + u + QStringLiteral("]");
+                cellTxt = u;
                 lineCol = QColor(0x47, 0x55, 0x69);
             }
         } else if (r == 2) {
@@ -936,7 +923,7 @@ void TableDoubleHeaderView::beginInlineSubHeaderEdit(int logicalCol, int subRow)
         ed->setText(col->longName());
         ed->setPlaceholderText(tr("Long Name"));
     } else if (subRow == 1) {
-        ed->setText(stripOuterUnitBracketsForHeader(col->units()));
+        ed->setText(col->units());
         ed->setPlaceholderText(tr("Units (e.g. MPa, %)"));
     } else if (subRow == 2) {
         QString cmt = col->comment();
@@ -1006,9 +993,8 @@ void TableDoubleHeaderView::commitInlineSubHeaderEdit()
             if (col->longName() != txt)
                 col->setLongName(txt);
         } else if (subRow == 1) {
-            const QString uClean = stripOuterUnitBracketsForHeader(txt);
-            if (col->units() != uClean)
-                col->setUnits(uClean);
+            if (col->units() != txt)
+                col->setUnits(txt);
         } else if (subRow == 2) {
             QString nextComment = rawText;
             if (hadMultilineComment || nextComment.contains(QChar(0x21B5)))

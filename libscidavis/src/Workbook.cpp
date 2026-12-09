@@ -9,16 +9,22 @@
 
 #include "ApplicationWindow.h"
 #include "Folder.h"
+#include "GraphInspectorDock.h"
 #include "I18nJapanese.h"
 #include "IconLoader.h"
+#include "MultiLayer.h"
 #include "MyWidget.h"
 #include "Table.h"
 #include "table/future_Table.h"
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCoreApplication>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QEvent>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -31,6 +37,7 @@
 #include <QRegularExpression>
 #include <QSet>
 #include <QShortcut>
+#include <QSpinBox>
 #include <QTabBar>
 #include <QTimer>
 #include <QToolButton>
@@ -1793,6 +1800,8 @@ void WorkbookManager::refreshBar(Table *t, const Book &b)
     }
     bar->setUpdatesEnabled(prevBarUpdates);
     bar->show();
+    if (QWidget *origBar = t->findChild<QWidget *>(QStringLiteral("OriginWorksheetTabBar")))
+        origBar->setVisible(false);
     t->syncOriginWorksheetTabBar();
 }
 
@@ -1801,25 +1810,127 @@ void WorkbookManager::refreshBar(Table *t, const Book &b)
 // ---------------------------------------------------------------------------
 void WorkbookManager::showRenameSheetDialog(Table *t)
 {
-    Book *b = bookFor(t);
-    if (!b || nonInteractive(d_app))
+    if (!t || nonInteractive(d_app))
         return;
+    Book *b = bookFor(t);
     QPointer<Table> safe(t);
     bool ok = false;
-    const QString cur = sheetDisplayLabel(t);
+    const QString cur = effectiveSheetDisplayLabel(d_app, t);
     const QString text = QInputDialog::getText(
             d_app, wbTr("Rename Sheet"),
             wbTr("Sheet name (letters, digits, _ or -).\nGraphs and column formulas that name "
                  "this sheet (%1) follow the new name.")
                     .arg(t->name()),
             QLineEdit::Normal, cur, &ok);
-    if (!ok || !safe || d_shutdown || !bookFor(safe))
+    if (!ok || !safe || d_shutdown)
         return;
-    if (text.trimmed().isEmpty() || text.trimmed() == cur)
+    const QString trimmed = text.trimmed();
+    if (trimmed.isEmpty() || trimmed == cur)
         return;
-    QString err;
-    if (!renameSheet(safe, text, &err) && !err.isEmpty())
-        QMessageBox::warning(d_app, wbTr("Rename Sheet"), err);
+    if (b) {
+        QString err;
+        if (!renameSheet(safe, text, &err) && !err.isEmpty())
+            QMessageBox::warning(d_app, wbTr("Rename Sheet"), err);
+    } else {
+        const QString lbl = sanitizeName(trimmed);
+        if (lbl.isEmpty()) {
+            QMessageBox::warning(d_app, wbTr("Rename Sheet"),
+                                 wbTr("Please enter a sheet name (letters, digits, _ or -)."));
+            return;
+        }
+        safe->setProperty("_tg_sheet_label", lbl);
+        safe->syncOriginWorksheetTabBar();
+        if (d_app) {
+            d_app->modifiedProject();
+            if (GraphInspectorDock *insp = d_app->graphInspectorDock())
+                insp->refreshAll();
+            if (d_app->activeWindow() == safe)
+                d_app->windowActivated(safe);
+        }
+    }
+}
+
+void WorkbookManager::showSheetPropertiesDialog(Table *t)
+{
+    if (!t || nonInteractive(d_app))
+        return;
+    QPointer<Table> safe(t);
+    QDialog dlg(d_app);
+    dlg.setObjectName(QStringLiteral("WorksheetPropertiesDialog"));
+    dlg.setAccessibleName(wbTr("Worksheet Properties"));
+    dlg.setWindowTitle(wbTr("Worksheet Properties"));
+
+    auto *rootLay = new QVBoxLayout(&dlg);
+    auto *form = new QFormLayout();
+    rootLay->addLayout(form);
+
+    auto *nameEdit = new QLineEdit(effectiveSheetDisplayLabel(d_app, t), &dlg);
+    nameEdit->setObjectName(QStringLiteral("WsPropSheetNameEdit"));
+    nameEdit->setAccessibleName(wbTr("Sheet Name"));
+    form->addRow(wbTr("Sheet Name:"), nameEdit);
+
+    auto *labelEdit = new QLineEdit(t->windowLabel(), &dlg);
+    labelEdit->setObjectName(QStringLiteral("WsPropLabelEdit"));
+    labelEdit->setAccessibleName(wbTr("Window Label"));
+    form->addRow(wbTr("Window Label:"), labelEdit);
+
+    auto *rowsSpin = new QSpinBox(&dlg);
+    rowsSpin->setObjectName(QStringLiteral("WsPropRowsSpin"));
+    rowsSpin->setAccessibleName(wbTr("Rows"));
+    rowsSpin->setRange(1, 1000000);
+    rowsSpin->setValue(qMax(1, t->numRows()));
+    form->addRow(wbTr("Rows:"), rowsSpin);
+
+    auto *colsSpin = new QSpinBox(&dlg);
+    colsSpin->setObjectName(QStringLiteral("WsPropColsSpin"));
+    colsSpin->setAccessibleName(wbTr("Columns"));
+    colsSpin->setRange(1, 10000);
+    colsSpin->setValue(qMax(1, t->numCols()));
+    form->addRow(wbTr("Columns:"), colsSpin);
+
+    auto *hdrCheck = new QCheckBox(wbTr("Show Header Rows"), &dlg);
+    hdrCheck->setObjectName(QStringLiteral("WsPropShowHeadersCheck"));
+    hdrCheck->setAccessibleName(wbTr("Show Header Rows"));
+    hdrCheck->setChecked(t->areCommentsShown());
+    form->addRow(QString(), hdrCheck);
+
+    auto *btns = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    btns->setObjectName(QStringLiteral("WsPropButtonBox"));
+    connect(btns, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(btns, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    rootLay->addWidget(btns);
+
+    if (dlg.exec() != QDialog::Accepted || !safe || d_shutdown)
+        return;
+
+    const QString oldSheet = effectiveSheetDisplayLabel(d_app, safe);
+    const QString newSheet = sanitizeName(nameEdit->text().trimmed());
+    if (!newSheet.isEmpty() && newSheet != oldSheet) {
+        if (bookFor(safe)) {
+            QString err;
+            if (!renameSheet(safe, newSheet, &err) && !err.isEmpty())
+                QMessageBox::warning(d_app, wbTr("Rename Sheet"), err);
+        } else {
+            safe->setProperty("_tg_sheet_label", newSheet);
+            safe->syncOriginWorksheetTabBar();
+        }
+    }
+    const QString newLabel = labelEdit->text();
+    if (safe->windowLabel() != newLabel)
+        safe->setWindowLabel(newLabel);
+    if (rowsSpin->value() != safe->numRows())
+        safe->setNumRows(rowsSpin->value());
+    if (colsSpin->value() != safe->numCols())
+        safe->setNumCols(colsSpin->value());
+    if (hdrCheck->isChecked() != safe->areCommentsShown())
+        safe->showComments(hdrCheck->isChecked());
+    if (d_app) {
+        d_app->modifiedProject();
+        if (GraphInspectorDock *insp = d_app->graphInspectorDock())
+            insp->refreshAll();
+        if (d_app->activeWindow() == safe)
+            d_app->windowActivated(safe);
+    }
 }
 
 void WorkbookManager::showRenameBookDialog(const QString &book)
@@ -1854,30 +1965,64 @@ void WorkbookManager::buildSheetMenu(QMenu *menu, Table *t, bool fromTab)
                 fn();
         });
     };
+
+    auto ensureBookForStandalone = [this](Table *tbl) -> QString {
+        if (!tbl)
+            return QString();
+        if (Book *existing = bookFor(tbl))
+            return existing->name;
+        return createBookFromTables(tbl->name(), QList<Table *>() << tbl, tbl);
+    };
+
+    menu->addAction(wbTr("&Insert Sheet"), this, [this, sp, later, ensureBookForStandalone]() {
+        later([this, sp, ensureBookForStandalone]() {
+            if (!sp)
+                return;
+            const QString bkName = ensureBookForStandalone(sp);
+            if (bkName.isEmpty())
+                return;
+            const Book *bk = find(bkName);
+            const int idx = bk ? bk->sheets.indexOf(sp) : 0;
+            addSheet(bkName, QString(), idx >= 0 ? idx : 0, true);
+        });
+    });
+    menu->addAction(wbTr("&Add Sheet"), this, [this, sp, later, ensureBookForStandalone]() {
+        later([this, sp, ensureBookForStandalone]() {
+            if (!sp)
+                return;
+            const QString bkName = ensureBookForStandalone(sp);
+            if (!bkName.isEmpty() && find(bkName))
+                addSheet(bkName, QString(), -1, true);
+        });
+    });
+    menu->addAction(wbTr("&Delete Sheet..."), this, [this, sp, later]() {
+        later([this, sp]() {
+            if (sp)
+                deleteSheet(sp, true);
+        });
+    });
+    menu->addAction(wbTr("&Rename Sheet..."), this, [this, sp]() {
+        if (sp)
+            showRenameSheetDialog(sp);
+    });
+    menu->addAction(wbTr("D&uplicate Sheet"), this, [this, sp, later, ensureBookForStandalone]() {
+        later([this, sp, ensureBookForStandalone]() {
+            if (!sp)
+                return;
+            if (!bookFor(sp))
+                ensureBookForStandalone(sp);
+            if (bookFor(sp))
+                duplicateSheet(sp);
+        });
+    });
+    menu->addAction(wbTr("&Properties..."), this, [this, sp]() {
+        if (sp)
+            showSheetPropertiesDialog(sp);
+    });
+
     if (b) {
         const QString book = b->name;
-        menu->addAction(wbTr("&Add Sheet"), this, [this, book, later]() {
-            later([this, book]() {
-                if (find(book))
-                    addSheet(book, QString(), -1, true);
-            });
-        });
-        menu->addAction(wbTr("D&uplicate Sheet"), this, [this, sp, later]() {
-            later([this, sp]() {
-                if (sp)
-                    duplicateSheet(sp);
-            });
-        });
-        menu->addAction(wbTr("&Rename Sheet..."), this, [this, sp]() {
-            if (sp)
-                showRenameSheetDialog(sp);
-        });
-        menu->addAction(wbTr("&Delete Sheet..."), this, [this, sp, later]() {
-            later([this, sp]() {
-                if (sp)
-                    deleteSheet(sp, true);
-            });
-        });
+        menu->addSeparator();
         const int idx = b->sheets.indexOf(t);
         QAction *left = menu->addAction(wbTr("Move Sheet &Left"), this, [this, sp, book]() {
             const Book *bk = find(book);
@@ -1919,9 +2064,9 @@ void WorkbookManager::buildSheetMenu(QMenu *menu, Table *t, bool fromTab)
         }
         add->setEnabled(n > 0);
         menu->addSeparator();
-        menu->addAction(wbTr("Rena&me Workbook..."), this,
+        menu->addAction(wbTr("Rename &Workbook..."), this,
                         [this, book]() { showRenameBookDialog(book); });
-        menu->addAction(wbTr("&Ungroup Workbook (Separate Worksheets)"), this,
+        menu->addAction(wbTr("U&ngroup Workbook (Separate Worksheets)"), this,
                         [this, book, later]() {
                             later([this, book]() {
                                 if (find(book))
@@ -1929,13 +2074,14 @@ void WorkbookManager::buildSheetMenu(QMenu *menu, Table *t, bool fromTab)
                             });
                         });
     } else {
+        menu->addSeparator();
         menu->addAction(wbTr("&Make Workbook from This Worksheet"), this, [this, sp, later]() {
             later([this, sp]() {
                 if (sp && !bookFor(sp))
                     createBookFromTables(sp->name(), QList<Table *>() << sp, sp);
             });
         });
-        QMenu *into = menu->addMenu(wbTr("Move &into Workbook"));
+        QMenu *into = menu->addMenu(wbTr("Move int&o Workbook"));
         int n = 0;
         for (const Book &bk : d_books) {
             if (bookFolder(bk) != t->folder())
@@ -2401,18 +2547,30 @@ void WorkbookManager::registerTranslations()
     reg("New workbook: several worksheets as sheet tabs of one window",
         "新しいブック: 1 つのウィンドウに複数のワークシートをシートのタブとしてまとめます");
     reg("&Workbook", "ブック(&W)");
+    reg("&Insert Sheet", "シートを挿入(&I)");
     reg("&Add Sheet", "シートを追加(&A)");
     reg("D&uplicate Sheet", "シートを複製(&U)");
     reg("&Rename Sheet...", "シート名の変更(&R)...");
     reg("&Delete Sheet...", "シートを削除(&D)...");
+    reg("&Properties...", "プロパティ(&P)...");
+    reg("Worksheet Properties", "ワークシートのプロパティ");
+    reg("Sheet Name", "シート名");
+    reg("Sheet Name:", "シート名:");
+    reg("Window Label", "ラベル");
+    reg("Window Label:", "ラベル:");
+    reg("Rows", "行数");
+    reg("Rows:", "行数:");
+    reg("Columns", "列数");
+    reg("Columns:", "列数:");
+    reg("Show Header Rows", "ヘッダ行を表示");
     reg("Move Sheet &Left", "シートを左へ移動(&L)");
     reg("Move Sheet Ri&ght", "シートを右へ移動(&G)");
     reg("&Move Sheet Out of Workbook", "シートをブックから出す(&M)");
     reg("Add &Existing Worksheet", "既存のワークシートを加える(&E)");
-    reg("Rena&me Workbook...", "ブック名の変更(&M)...");
-    reg("&Ungroup Workbook (Separate Worksheets)", "ブックを解く (別々のワークシートにする)(&U)");
+    reg("Rename &Workbook...", "ブック名の変更(&W)...");
+    reg("U&ngroup Workbook (Separate Worksheets)", "ブックを解く (別々のワークシートにする)(&N)");
     reg("&Make Workbook from This Worksheet", "このワークシートからブックを作る(&M)");
-    reg("Move &into Workbook", "ブックに入れる(&I)");
+    reg("Move int&o Workbook", "ブックに入れる(&O)");
     reg("Add a sheet to this workbook", "このブックにシートを追加");
     reg("Workbook %1", "ブック %1");
     reg("Workbook %1, worksheet %2 (graphs and formulas refer to this name)",

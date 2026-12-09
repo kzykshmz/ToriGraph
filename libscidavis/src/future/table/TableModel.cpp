@@ -36,9 +36,13 @@
 #include <QString>
 #include <QBrush>
 #include <QCoreApplication>
+#include <QDate>
+#include <QDateTime>
 #include <QIcon>
 #include <QLocale>
 #include <QPixmap>
+#include <QTime>
+#include <QUndoCommand>
 #include <cmath>
 
 namespace {
@@ -94,6 +98,72 @@ bool isOriginProStyleActive(const TableModel *model)
     const QCoreApplication *app = QCoreApplication::instance();
     return app && app->property("_tg_origin_pro_ui_style").toBool();
 }
+
+bool looksLikeDateTimeText(const QString &trimmed)
+{
+    if (trimmed.isEmpty() || parseLocaleOrCScalar(trimmed, nullptr))
+        return false;
+    static const char *const kDtFormats[] = {
+        "yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd'T'HH:mm:ss",
+        "yyyy-MM-dd'T'HH:mm",  "yyyy/MM/dd HH:mm:ss", "yyyy/MM/dd HH:mm",
+        "yyyy-M-d HH:mm:ss",   "yyyy-M-d HH:mm",   "yyyy-MM-dd HH:mm:ss.zzz",
+        "yyyy/MM/dd HH:mm:ss.zzz"
+    };
+    for (const char *fmt : kDtFormats) {
+        if (QDateTime::fromString(trimmed, QLatin1String(fmt)).isValid())
+            return true;
+    }
+    static const char *const kDateFormats[] = {
+        "yyyy-MM-dd", "yyyy/MM/dd", "yyyy-M-d", "yyyy/M/d", "MM/dd/yyyy", "dd.MM.yyyy"
+    };
+    for (const char *fmt : kDateFormats) {
+        if (QDate::fromString(trimmed, QLatin1String(fmt)).isValid())
+            return true;
+    }
+    static const char *const kTimeFormats[] = { "HH:mm:ss", "HH:mm:ss.zzz", "HH:mm" };
+    for (const char *fmt : kTimeFormats) {
+        if (QTime::fromString(trimmed, QLatin1String(fmt)).isValid())
+            return true;
+    }
+    return false;
+}
+
+class ColumnMixedTextCmd : public QUndoCommand
+{
+public:
+    ColumnMixedTextCmd(future::Table *table, Column *col, int row, const QString &oldText,
+                       const QString &newText)
+        : QUndoCommand(QObject::tr("Change cell text")),
+          d_table(table),
+          d_col(col),
+          d_row(row),
+          d_old(oldText),
+          d_new(newText)
+    {
+    }
+
+    void redo() override { apply(d_new); }
+    void undo() override { apply(d_old); }
+
+private:
+    void apply(const QString &val)
+    {
+        if (!d_col)
+            return;
+        future::Table::setMixedCellText(d_col, d_row, val);
+        if (d_table) {
+            const int ci = d_table->columnIndex(d_col);
+            if (ci >= 0)
+                d_table->notifyMixedCellDataChanged(d_row, ci);
+        }
+    }
+
+    QPointer<future::Table> d_table;
+    QPointer<Column> d_col;
+    int d_row;
+    QString d_old;
+    QString d_new;
+};
 
 } // namespace
 
@@ -173,10 +243,14 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     case Qt::ToolTipRole:
         if (col_ptr->isMasked(row))
             postfix = " " + tr("(masked)");
-        if (!beyondData && col_ptr->isInvalid(row))
+        if (!beyondData && col_ptr->isInvalid(row)) {
+            const QString mixed = future::Table::mixedCellText(col_ptr, row);
+            if (!mixed.isEmpty())
+                return QVariant(mixed + postfix);
             return QVariant(tr("invalid cell (ignored in all operations)",
                                "tooltip string for invalid rows")
                             + postfix);
+        }
         if (d_formula_mode)
             return QVariant(col_ptr->formula(row));
         if (beyondData)
@@ -185,8 +259,12 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     case Qt::EditRole:
         if (d_formula_mode)
             return (row < col_ptr->rowCount()) ? QVariant(col_ptr->formula(row)) : QVariant();
-        if (row >= col_ptr->rowCount() || col_ptr->isInvalid(row))
+        if (row >= col_ptr->rowCount())
             return QVariant();
+        if (col_ptr->isInvalid(row)) {
+            const QString mixed = future::Table::mixedCellText(col_ptr, row);
+            return mixed.isEmpty() ? QVariant() : QVariant(mixed);
+        }
         if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
             QLocale noSepLocale = QLocale();
             noSepLocale.setNumberOptions(noSepLocale.numberOptions() | QLocale::OmitGroupSeparator);
@@ -198,14 +276,29 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
             return QVariant(col_ptr->formula(row));
         if (beyondData)
             return QVariant(QString());
-        if (col_ptr->isInvalid(row))
+        if (col_ptr->isInvalid(row)) {
+            const QString mixed = future::Table::mixedCellText(col_ptr, row);
+            if (!mixed.isEmpty())
+                return QVariant(mixed + postfix);
+            if (isOriginProStyleActive(this))
+                return QVariant(QStringLiteral("--"));
             return QVariant(tr("-", "string for invalid rows"));
+        }
+        if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric
+            && !std::isfinite(col_ptr->valueAt(row)) && isOriginProStyleActive(this)) {
+            return QVariant(QStringLiteral("--"));
+        }
 
         return QVariant(col_ptr->asStringColumn()->textAt(row) + postfix);
     }
     case Qt::ForegroundRole: {
-        if (!beyondData && col_ptr->isInvalid(row))
-            return QVariant(QBrush(QColor(0xff, 0, 0))); // invalid -> red letters
+        if (!beyondData && col_ptr->isInvalid(row)) {
+            if (!future::Table::hasMixedCellText(col_ptr, row)) {
+                if (isOriginProStyleActive(this))
+                    return QVariant(QBrush(QColor(0x64, 0x74, 0x8B)));
+                return QVariant(QBrush(QColor(0xff, 0, 0))); // invalid -> red letters
+            }
+        }
         if (d_table) {
             const QVariant fg = d_table->property("_tg_text_color");
             if (fg.canConvert<QColor>() && fg.value<QColor>().isValid())
@@ -229,6 +322,10 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     case Qt::TextAlignmentRole: {
         if (isOriginProStyleActive(this) && !d_formula_mode && row >= 0
             && row < d_table->rowCount() && col >= 0 && col < d_table->columnCount()) {
+            if (!beyondData && col_ptr->isInvalid(row)
+                && future::Table::hasMixedCellText(col_ptr, row)) {
+                return QVariant(int(Qt::AlignLeft | Qt::AlignVCenter));
+            }
             if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric)
                 return QVariant(int(Qt::AlignRight | Qt::AlignVCenter));
             if (!beyondData && !col_ptr->isInvalid(row)) {
@@ -299,12 +396,15 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
         const bool hasRowFormula =
                 (row < col_ptr->rowCount() && !col_ptr->formula(row).isEmpty());
 
+        const QString oldMixed = future::Table::mixedCellText(col_ptr, row);
         if (!hasRowFormula && row < col_ptr->rowCount()) {
             if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
                 if (isMissingSentinel) {
-                    if (col_ptr->isInvalid(row))
+                    if (col_ptr->isInvalid(row) && oldMixed.isEmpty())
                         return false;
                 } else {
+                    if (!oldMixed.isEmpty() && rawStr == oldMixed)
+                        return false;
                     double parsed = 0.0;
                     if (parseLocaleOrCScalar(trimmed, &parsed) && !col_ptr->isInvalid(row)) {
                         const QString curEditStr = data(index, Qt::EditRole).toString();
@@ -356,40 +456,73 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
             return true;
         }
 
+        auto pushMixedText = [&](const QString &nextMixed) {
+            if (oldMixed == nextMixed)
+                return;
+            if (QUndoStack *us = d_table->undoStack())
+                us->push(new ColumnMixedTextCmd(d_table, col_ptr, row, oldMixed, nextMixed));
+            else {
+                future::Table::setMixedCellText(col_ptr, row, nextMixed);
+                d_table->notifyMixedCellDataChanged(row, index.column());
+            }
+        };
+
         d_table->beginMacro(tr("%1: change cell value(s)").arg(d_table->name()));
         if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
             if (isMissingSentinel) {
+                pushMixedText(QString());
                 if (hasRowFormula)
                     col_ptr->setFormula(row, QString());
                 col_ptr->asStringColumn()->setTextAt(row, QString());
             } else {
                 double parsed = 0.0;
                 if (parseLocaleOrCScalar(trimmed, &parsed)) {
+                    pushMixedText(QString());
                     if (hasRowFormula)
                         col_ptr->setFormula(row, QString());
                     col_ptr->setValueAt(row, parsed);
                 } else {
+                    const bool originMode = isOriginProStyleActive(this);
                     bool promotedToText = false;
                     if (col_ptr->formulaIntervals().isEmpty()) {
-                        bool hasAnyFinite = false;
+                        bool hasAnyFiniteOrMixed = false;
                         const int nRows = col_ptr->rowCount();
                         for (int r = 0; r < nRows; ++r) {
-                            if (r != row && !col_ptr->isInvalid(r)
-                                && std::isfinite(col_ptr->valueAt(r))) {
-                                hasAnyFinite = true;
+                            if (r == row)
+                                continue;
+                            if ((!col_ptr->isInvalid(r) && std::isfinite(col_ptr->valueAt(r)))
+                                || future::Table::hasMixedCellText(col_ptr, r)) {
+                                hasAnyFiniteOrMixed = true;
                                 break;
                             }
                         }
-                        if (!hasAnyFinite) {
+                        if (!hasAnyFiniteOrMixed) {
+                            pushMixedText(QString());
                             col_ptr->setColumnMode(SciDAVis::ColumnMode::Text);
                             col_ptr->setTextAt(row, rawStr);
                             promotedToText = true;
+                            if (originMode && looksLikeDateTimeText(trimmed)) {
+                                emit statusHintRequested(
+                                        tr("Date/time text entered in empty column %1 — switch Type to 'Date and time' in Column Properties if you want to treat it as dates.")
+                                                .arg(col_ptr->name()),
+                                        7000);
+                            }
                         }
                     }
                     if (!promotedToText) {
                         if (hasRowFormula)
                             col_ptr->setFormula(row, QString());
-                        col_ptr->setInvalid(row, true);
+                        if (originMode) {
+                            pushMixedText(rawStr);
+                            col_ptr->setInvalid(row, true);
+                            emit statusHintRequested(
+                                    tr("Kept text \"%1\" in column %2 row %3; existing numeric values are preserved.")
+                                            .arg(rawStr, col_ptr->name())
+                                            .arg(row + 1),
+                                    6000);
+                        } else {
+                            col_ptr->setInvalid(row, true);
+                        }
                     }
                 }
             }

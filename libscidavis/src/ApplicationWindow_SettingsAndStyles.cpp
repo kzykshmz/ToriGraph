@@ -129,7 +129,9 @@
 #include "AutoUpdater.h"
 #include "PythonAutomationServer.h"
 #include "PiecewiseAndRobustFit.h"
+#include "FormatPainter.h"
 #include "GraphDigitizer.h"
+#include "SelectionMoveResizer.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -168,6 +170,7 @@
 #include <QDesktopServices>
 #include <QStatusBar>
 #include <QToolButton>
+#include <qwt_plot_canvas.h>
 #include <QSignalMapper>
 #include <QUndoStack>
 #include <QtDebug>
@@ -4172,6 +4175,38 @@ struct CopiedGraphFormatClipboard
 };
 
 static CopiedGraphFormatClipboard s_copiedGraphFormat;
+static bool s_copiedObjectFormatActive = false;
+
+QList<Graph::GraphSelection> selectedObjectTargets(Graph *g)
+{
+    QList<Graph::GraphSelection> targets;
+    if (!g || !g->plotWidget())
+        return targets;
+    if (g->plotWidget()->canvas()) {
+        if (auto *smr = g->plotWidget()->canvas()->findChild<SelectionMoveResizer *>()) {
+            for (long k : smr->selectedMarkerKeysForGraph(g)) {
+                if (g->textMarker(int(k))) {
+                    const Graph::GraphSelection::Kind tk = (g->legend() == g->textMarker(int(k)))
+                            ? Graph::GraphSelection::LegendBox
+                            : Graph::GraphSelection::TextAnnotation;
+                    targets.append({ tk, int(k), -1 });
+                } else if (g->arrow(int(k))) {
+                    targets.append({ Graph::GraphSelection::ArrowAnnotation, int(k), -1 });
+                } else if (g->imageMarker(int(k))) {
+                    targets.append({ Graph::GraphSelection::ImageAnnotation, int(k), -1 });
+                }
+            }
+        }
+    }
+    if (targets.isEmpty()) {
+        const Graph::GraphSelection sel = g->currentSelection();
+        if (sel.kind != Graph::GraphSelection::None && sel.kind != Graph::GraphSelection::Page
+            && sel.kind != Graph::GraphSelection::Layer) {
+            targets.append(sel);
+        }
+    }
+    return targets;
+}
 
 static CopiedLayerFormatSpec captureLayerFormat(Graph *g)
 {
@@ -4499,6 +4534,19 @@ void ApplicationWindow::copyGraphFormat()
 {
     QWidget *w = d_workspace.activeSubWindow();
     MultiLayer *srcMl = (w && w->inherits("MultiLayer")) ? static_cast<MultiLayer *>(w) : nullptr;
+    if (srcMl && !srcMl->isEmpty()) {
+        if (Graph *actG = srcMl->activeGraph()) {
+            const QList<Graph::GraphSelection> targets = selectedObjectTargets(actG);
+            if (!targets.isEmpty() && FormatPainter::instance()
+                && FormatPainter::instance()->pickUp(actG, targets.first())) {
+                s_copiedObjectFormatActive = true;
+                if (statusBar())
+                    statusBar()->showMessage(tr("Copied object format."), 3000);
+                return;
+            }
+        }
+    }
+    s_copiedObjectFormatActive = false;
     copyGraphFormatFrom(srcMl, nullptr);
 }
 
@@ -4510,6 +4558,7 @@ void ApplicationWindow::copyGraphFormatFrom(MultiLayer *srcMl, Graph *onlyLayer)
     if (onlyLayer && !layers.contains(onlyLayer))
         return;
 
+    s_copiedObjectFormatActive = false;
     s_copiedGraphFormat = CopiedGraphFormatClipboard();
     s_copiedGraphFormat.valid = true;
     s_copiedGraphFormat.pageViewMode = srcMl->pageViewMode();
@@ -4552,6 +4601,40 @@ void ApplicationWindow::copyGraphFormatFrom(MultiLayer *srcMl, Graph *onlyLayer)
 
 void ApplicationWindow::pasteGraphFormat()
 {
+    if (s_copiedObjectFormatActive && FormatPainter::instance()
+        && FormatPainter::instance()->kind() != FormatPainter::Kind::None) {
+        QWidget *w = d_workspace.activeSubWindow();
+        MultiLayer *dstMl =
+                (w && w->inherits("MultiLayer")) ? static_cast<MultiLayer *>(w) : nullptr;
+        Graph *dstG = dstMl ? dstMl->activeGraph() : nullptr;
+        if (dstG && dstG->plotWidget()) {
+            const QList<Graph::GraphSelection> targets = selectedObjectTargets(dstG);
+            int appliedCount = 0;
+            for (const Graph::GraphSelection &t : targets) {
+                if (FormatPainter::instance()->applyTo(dstG, t))
+                    ++appliedCount;
+            }
+            if (appliedCount > 0) {
+                updateUndoRedoActionsForActiveWindow();
+                emit modified();
+                if (statusBar())
+                    statusBar()->showMessage(tr("Pasted object format."), 3000);
+                return;
+            }
+            if (!targets.isEmpty()) {
+                if (statusBar()) {
+                    statusBar()->showMessage(
+                            tr("Selected target does not match the copied object format."), 3500);
+                }
+                return;
+            }
+        }
+        if (statusBar()) {
+            statusBar()->showMessage(
+                    tr("Select a matching target object to paste the copied format."), 3500);
+        }
+        return;
+    }
     pasteGraphFormatWithScope(FormatDefaultSafe);
 }
 
@@ -5874,4 +5957,128 @@ void ApplicationWindow::showApplyStylePresetToMultipleGraphsDialog()
                     3500);
         }
     }
+}
+
+namespace {
+
+SelectionMoveResizer *activeSelectionResizer(QWidget *activeSubWindow)
+{
+    MultiLayer *ml = (activeSubWindow && activeSubWindow->inherits("MultiLayer"))
+            ? static_cast<MultiLayer *>(activeSubWindow)
+            : nullptr;
+    if (!ml)
+        return nullptr;
+    if (Graph *g = ml->activeGraph()) {
+        if (g->plotWidget() && g->plotWidget()->canvas()) {
+            if (auto *smr = g->plotWidget()->canvas()->findChild<SelectionMoveResizer *>())
+                return smr;
+        }
+    }
+    if (auto *smr = ml->findChild<SelectionMoveResizer *>())
+        return smr;
+    return nullptr;
+}
+
+bool applyAlignmentOnWindow(ApplicationWindow *app, QWidget *activeSubWindow,
+                            SelectionMoveResizer::AlignMode mode)
+{
+    SelectionMoveResizer *smr = activeSelectionResizer(activeSubWindow);
+    if (!smr || !smr->alignTargets(mode))
+        return false;
+    if (app) {
+        app->updateUndoRedoActionsForActiveWindow();
+        emit app->modified();
+    }
+    return true;
+}
+
+bool applyZOrderOnWindow(ApplicationWindow *app, QWidget *activeSubWindow, bool bringToFront)
+{
+    SelectionMoveResizer *smr = activeSelectionResizer(activeSubWindow);
+    const bool ok = smr && (bringToFront ? smr->bringTargetsToFront() : smr->sendTargetsToBack());
+    if (!ok)
+        return false;
+    if (app) {
+        app->updateUndoRedoActionsForActiveWindow();
+        emit app->modified();
+    }
+    return true;
+}
+
+} // namespace
+
+void ApplicationWindow::alignObjectsLeft()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::AlignLeft);
+}
+
+void ApplicationWindow::alignObjectsRight()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::AlignRight);
+}
+
+void ApplicationWindow::alignObjectsTop()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::AlignTop);
+}
+
+void ApplicationWindow::alignObjectsBottom()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::AlignBottom);
+}
+
+void ApplicationWindow::alignObjectsHCenter()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::AlignHCenter);
+}
+
+void ApplicationWindow::alignObjectsVCenter()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::AlignVCenter);
+}
+
+void ApplicationWindow::distributeObjectsHorizontally()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::DistributeH);
+}
+
+void ApplicationWindow::distributeObjectsVertically()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::DistributeV);
+}
+
+void ApplicationWindow::makeObjectsSameWidth()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::SameWidth);
+}
+
+void ApplicationWindow::makeObjectsSameHeight()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::SameHeight);
+}
+
+void ApplicationWindow::makeObjectsSameSize()
+{
+    applyAlignmentOnWindow(this, d_workspace.activeSubWindow(),
+                           SelectionMoveResizer::AlignMode::SameSize);
+}
+
+void ApplicationWindow::bringSelectedObjectToFront()
+{
+    applyZOrderOnWindow(this, d_workspace.activeSubWindow(), true);
+}
+
+void ApplicationWindow::sendSelectedObjectToBack()
+{
+    applyZOrderOnWindow(this, d_workspace.activeSubWindow(), false);
 }

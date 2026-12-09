@@ -38,6 +38,8 @@
 #include <QMouseEvent>
 #include <QSet>
 #include <QVariant>
+#include <algorithm>
+#include <cmath>
 
 #include <qwt_scale_map.h>
 #include <qwt_plot.h>
@@ -1182,4 +1184,408 @@ bool SelectionMoveResizer::deleteAllSelectedMarkers(Graph *g, SelectionMoveResiz
                                        { Graph::GraphSelection::None, -1, -1 });
     }
     return true;
+}
+
+namespace {
+
+struct AlignTarget
+{
+    enum Kind { LegendKind, ArrowKind, ImageKind, WidgetKind };
+    Kind kind = LegendKind;
+    Legend *legend = nullptr;
+    ArrowMarker *arrow = nullptr;
+    ImageMarker *image = nullptr;
+    QWidget *widget = nullptr;
+    QRect rect;
+
+    bool canResize() const { return kind != LegendKind; }
+};
+
+void applyAlignedRect(const AlignTarget &t, const QRect &newRect, Graph *ownerGraph,
+                      QSet<QwtPlot *> &plotsToReplot)
+{
+    if (newRect == t.rect)
+        return;
+    switch (t.kind) {
+    case AlignTarget::LegendKind:
+        if (!t.legend)
+            return;
+        t.legend->setOrigin(newRect.topLeft());
+        if (QwtPlot *plt = t.legend->plot()) {
+            if (ownerGraph && ownerGraph->legend() == t.legend)
+                plt->setProperty("_toriLegendAnchor", QVariant());
+            plotsToReplot.insert(plt);
+        }
+        break;
+    case AlignTarget::ArrowKind:
+        if (!t.arrow)
+            return;
+        if (newRect.size() == t.rect.size()) {
+            const QPoint delta = newRect.topLeft() - t.rect.topLeft();
+            t.arrow->setStartPoint(t.arrow->startPoint() + delta);
+            t.arrow->setEndPoint(t.arrow->endPoint() + delta);
+        } else {
+            const QPoint p1 = t.arrow->startPoint();
+            const QPoint p2 = t.arrow->endPoint();
+            const bool p1Left = (p1.x() <= p2.x());
+            const bool p1Top = (p1.y() <= p2.y());
+            const int x1 = p1Left ? newRect.left() : newRect.right();
+            const int x2 = p1Left ? newRect.right() : newRect.left();
+            const int y1 = p1Top ? newRect.top() : newRect.bottom();
+            const int y2 = p1Top ? newRect.bottom() : newRect.top();
+            t.arrow->setStartPoint(QPoint(x1, y1));
+            t.arrow->setEndPoint(QPoint(x2, y2));
+        }
+        if (QwtPlot *plt = t.arrow->plot())
+            plotsToReplot.insert(plt);
+        break;
+    case AlignTarget::ImageKind:
+        if (!t.image)
+            return;
+        t.image->setOrigin(newRect.topLeft());
+        if (newRect.size() != t.rect.size() && newRect.size().isValid())
+            t.image->setSize(newRect.size());
+        if (QwtPlot *plt = t.image->plot())
+            plotsToReplot.insert(plt);
+        break;
+    case AlignTarget::WidgetKind:
+        if (!t.widget)
+            return;
+        if (newRect.size() == t.rect.size()) {
+            t.widget->move(newRect.topLeft());
+        } else {
+            t.widget->setGeometry(newRect);
+            if (Graph *g = qobject_cast<Graph *>(t.widget)) {
+                if (g->plotWidget()) {
+                    g->plotWidget()->resize(t.widget->size());
+                    g->plotWidget()->updateLayout();
+                }
+            }
+        }
+        break;
+    }
+}
+
+QString alignUndoTitle(SelectionMoveResizer::AlignMode mode)
+{
+    switch (mode) {
+    case SelectionMoveResizer::AlignMode::AlignLeft:
+        return SelectionMoveResizer::tr("Align Left");
+    case SelectionMoveResizer::AlignMode::AlignRight:
+        return SelectionMoveResizer::tr("Align Right");
+    case SelectionMoveResizer::AlignMode::AlignTop:
+        return SelectionMoveResizer::tr("Align Top");
+    case SelectionMoveResizer::AlignMode::AlignBottom:
+        return SelectionMoveResizer::tr("Align Bottom");
+    case SelectionMoveResizer::AlignMode::AlignHCenter:
+        return SelectionMoveResizer::tr("Align Horizontal Center");
+    case SelectionMoveResizer::AlignMode::AlignVCenter:
+        return SelectionMoveResizer::tr("Align Vertical Center");
+    case SelectionMoveResizer::AlignMode::DistributeH:
+        return SelectionMoveResizer::tr("Distribute Horizontally");
+    case SelectionMoveResizer::AlignMode::DistributeV:
+        return SelectionMoveResizer::tr("Distribute Vertically");
+    case SelectionMoveResizer::AlignMode::SameWidth:
+        return SelectionMoveResizer::tr("Make Same Width");
+    case SelectionMoveResizer::AlignMode::SameHeight:
+        return SelectionMoveResizer::tr("Make Same Height");
+    case SelectionMoveResizer::AlignMode::SameSize:
+        return SelectionMoveResizer::tr("Make Same Size");
+    }
+    return SelectionMoveResizer::tr("Align Objects");
+}
+
+bool reorderMarkerZOrder(Graph *g, MultiLayer *ml, const QList<Legend *> &legends,
+                         const QList<ArrowMarker *> &arrows, const QList<ImageMarker *> &images,
+                         bool bringToFront, const QString &undoLabel)
+{
+    if (!g || !g->plotWidget())
+        return false;
+
+    QSet<QwtPlotMarker *> selectedSet;
+    for (Legend *leg : legends) {
+        if (leg)
+            selectedSet.insert(leg);
+    }
+    for (ArrowMarker *arr : arrows) {
+        if (arr)
+            selectedSet.insert(arr);
+    }
+    for (ImageMarker *img : images) {
+        if (img)
+            selectedSet.insert(img);
+    }
+    if (selectedSet.isEmpty())
+        return false;
+
+    QVector<QwtPlotMarker *> selectedMarkers;
+    QVector<QwtPlotMarker *> otherMarkers;
+    auto collectMarker = [&](QwtPlotMarker *m) {
+        if (!m)
+            return;
+        if (selectedSet.contains(m))
+            selectedMarkers.append(m);
+        else
+            otherMarkers.append(m);
+    };
+    for (int k : g->textMarkerKeys())
+        collectMarker(g->textMarker(k));
+    for (int k : g->lineMarkerKeys())
+        collectMarker(g->arrow(k));
+    for (int k : g->imageMarkerKeys())
+        collectMarker(g->imageMarker(k));
+
+    if (selectedMarkers.isEmpty() || otherMarkers.isEmpty())
+        return false;
+
+    auto byZ = [](QwtPlotMarker *a, QwtPlotMarker *b) { return a->z() < b->z(); };
+    std::stable_sort(selectedMarkers.begin(), selectedMarkers.end(), byZ);
+    std::stable_sort(otherMarkers.begin(), otherMarkers.end(), byZ);
+
+    const QString beforeSnap =
+            (ml && !ml->isRestoringSnapshot()) ? ml->captureUndoSnapshot() : QString();
+    if (bringToFront) {
+        double nextZ = otherMarkers.last()->z() + 1.0;
+        for (QwtPlotMarker *m : selectedMarkers) {
+            m->setZ(nextZ);
+            nextZ += 1.0;
+        }
+    } else {
+        // Keep every marker above grid/axes (z >= 1.0) while placing selected items behind others.
+        double baseZ = qMax(1.0, qMin(otherMarkers.first()->z(), selectedMarkers.first()->z()));
+        for (QwtPlotMarker *m : selectedMarkers) {
+            m->setZ(baseZ);
+            baseZ += 1.0;
+        }
+        for (QwtPlotMarker *m : otherMarkers) {
+            m->setZ(baseZ);
+            baseZ += 1.0;
+        }
+    }
+    g->plotWidget()->replot();
+    g->notifyChanges();
+    if (ml) {
+        if (!beforeSnap.isEmpty())
+            ml->pushUndoSnapshot(undoLabel, beforeSnap);
+        emit ml->modifiedPlot();
+    }
+    return true;
+}
+
+} // namespace
+
+bool SelectionMoveResizer::alignTargets(AlignMode mode)
+{
+    if (d_scheduled_delete)
+        return false;
+
+    QVector<AlignTarget> items;
+    items.reserve(targetCount());
+    for (Legend *leg : d_legend_markers) {
+        if (leg)
+            items.push_back({ AlignTarget::LegendKind, leg, nullptr, nullptr, nullptr, leg->rect() });
+    }
+    for (ArrowMarker *arr : d_line_markers) {
+        if (arr)
+            items.push_back({ AlignTarget::ArrowKind, nullptr, arr, nullptr, nullptr, arr->rect() });
+    }
+    for (ImageMarker *img : d_image_markers) {
+        if (img)
+            items.push_back({ AlignTarget::ImageKind, nullptr, nullptr, img, nullptr, img->rect() });
+    }
+    for (QWidget *w : d_widgets) {
+        if (w)
+            items.push_back({ AlignTarget::WidgetKind, nullptr, nullptr, nullptr, w, w->geometry() });
+    }
+
+    const int n = items.size();
+    if (n == 0)
+        return false;
+    if ((mode == AlignMode::DistributeH || mode == AlignMode::DistributeV) && n < 3)
+        return false;
+    if ((mode == AlignMode::SameWidth || mode == AlignMode::SameHeight || mode == AlignMode::SameSize)
+        && n < 2)
+        return false;
+
+    QVector<QRect> targetRects(n);
+    for (int i = 0; i < n; ++i)
+        targetRects[i] = items[i].rect;
+
+    QRect refRect;
+    if (n == 1) {
+        if (!parentWidget() || !parentWidget()->rect().isValid())
+            return false;
+        refRect = parentWidget()->rect();
+    } else {
+        refRect = items[0].rect;
+        for (int i = 1; i < n; ++i)
+            refRect |= items[i].rect;
+    }
+
+    switch (mode) {
+    case AlignMode::AlignLeft:
+        for (int i = 0; i < n; ++i)
+            targetRects[i].moveLeft(refRect.left());
+        break;
+    case AlignMode::AlignRight:
+        for (int i = 0; i < n; ++i)
+            targetRects[i].moveRight(refRect.right());
+        break;
+    case AlignMode::AlignTop:
+        for (int i = 0; i < n; ++i)
+            targetRects[i].moveTop(refRect.top());
+        break;
+    case AlignMode::AlignBottom:
+        for (int i = 0; i < n; ++i)
+            targetRects[i].moveBottom(refRect.bottom());
+        break;
+    case AlignMode::AlignHCenter:
+        for (int i = 0; i < n; ++i) {
+            const int x = refRect.left() + (refRect.width() - targetRects[i].width()) / 2;
+            targetRects[i].moveLeft(x);
+        }
+        break;
+    case AlignMode::AlignVCenter:
+        for (int i = 0; i < n; ++i) {
+            const int y = refRect.top() + (refRect.height() - targetRects[i].height()) / 2;
+            targetRects[i].moveTop(y);
+        }
+        break;
+    case AlignMode::DistributeH:
+    case AlignMode::DistributeV: {
+        const bool horiz = (mode == AlignMode::DistributeH);
+        QVector<int> order(n);
+        for (int i = 0; i < n; ++i)
+            order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [&items, horiz](int a, int b) {
+            const QRect &ra = items[a].rect;
+            const QRect &rb = items[b].rect;
+            const int ca = horiz ? ra.center().x() : ra.center().y();
+            const int cb = horiz ? rb.center().x() : rb.center().y();
+            if (ca != cb)
+                return ca < cb;
+            return horiz ? (ra.left() < rb.left()) : (ra.top() < rb.top());
+        });
+        const QRect &firstRect = items[order.first()].rect;
+        const QRect &lastRect = items[order.last()].rect;
+        const int spanStart = horiz ? firstRect.left() : firstRect.top();
+        const int spanEnd = horiz ? lastRect.right() : lastRect.bottom();
+        int sumSize = 0;
+        for (int idx : order)
+            sumSize += horiz ? items[idx].rect.width() : items[idx].rect.height();
+        const double gap = double((spanEnd - spanStart + 1) - sumSize) / double(n - 1);
+        double cursor = double(spanStart)
+                + double(horiz ? firstRect.width() : firstRect.height()) + gap;
+        for (int k = 1; k < n - 1; ++k) {
+            const int idx = order[k];
+            if (horiz) {
+                targetRects[idx].moveLeft(qRound(cursor));
+                cursor += double(targetRects[idx].width()) + gap;
+            } else {
+                targetRects[idx].moveTop(qRound(cursor));
+                cursor += double(targetRects[idx].height()) + gap;
+            }
+        }
+        break;
+    }
+    case AlignMode::SameWidth:
+    case AlignMode::SameHeight:
+    case AlignMode::SameSize: {
+        const QSize refSize = items.first().rect.size();
+        for (int i = 1; i < n; ++i) {
+            if (!items[i].canResize())
+                continue;
+            if (mode == AlignMode::SameWidth || mode == AlignMode::SameSize)
+                targetRects[i].setWidth(refSize.width());
+            if (mode == AlignMode::SameHeight || mode == AlignMode::SameSize)
+                targetRects[i].setHeight(refSize.height());
+        }
+        break;
+    }
+    }
+
+    bool anyChanged = false;
+    for (int i = 0; i < n; ++i) {
+        if (targetRects[i] != items[i].rect) {
+            anyChanged = true;
+            break;
+        }
+    }
+    if (!anyChanged)
+        return false;
+
+    MultiLayer *ml = owningMultiLayer();
+    Graph *ownerGraph = owningGraph();
+    const QString beforeSnap =
+            (ml && !ml->isRestoringSnapshot()) ? ml->captureUndoSnapshot() : QString();
+
+    QSet<QwtPlot *> plotsToReplot;
+    for (int i = 0; i < n; ++i)
+        applyAlignedRect(items[i], targetRects[i], ownerGraph, plotsToReplot);
+
+    for (QwtPlot *plt : plotsToReplot) {
+        if (plt)
+            plt->replot();
+    }
+    recalcBoundingRect();
+    update();
+    emit targetsChanged();
+    if (ml) {
+        if (!beforeSnap.isEmpty())
+            ml->pushUndoSnapshot(alignUndoTitle(mode), beforeSnap);
+        emit ml->modifiedPlot();
+    }
+    return true;
+}
+
+bool SelectionMoveResizer::bringTargetsToFront()
+{
+    if (d_scheduled_delete)
+        return false;
+
+    MultiLayer *ml = owningMultiLayer();
+    if (!d_widgets.isEmpty()) {
+        const QString beforeSnap =
+                (ml && !ml->isRestoringSnapshot()) ? ml->captureUndoSnapshot() : QString();
+        for (QWidget *w : d_widgets) {
+            if (w)
+                w->raise();
+        }
+        raise();
+        if (ml) {
+            if (!beforeSnap.isEmpty())
+                ml->pushUndoSnapshot(tr("Bring to Front"), beforeSnap);
+            emit ml->modifiedPlot();
+        }
+        return true;
+    }
+
+    return reorderMarkerZOrder(owningGraph(), ml, d_legend_markers, d_line_markers,
+                               d_image_markers, true, tr("Bring to Front"));
+}
+
+bool SelectionMoveResizer::sendTargetsToBack()
+{
+    if (d_scheduled_delete)
+        return false;
+
+    MultiLayer *ml = owningMultiLayer();
+    if (!d_widgets.isEmpty()) {
+        const QString beforeSnap =
+                (ml && !ml->isRestoringSnapshot()) ? ml->captureUndoSnapshot() : QString();
+        for (int i = d_widgets.size() - 1; i >= 0; --i) {
+            if (QWidget *w = d_widgets.at(i))
+                w->lower();
+        }
+        raise();
+        if (ml) {
+            if (!beforeSnap.isEmpty())
+                ml->pushUndoSnapshot(tr("Send to Back"), beforeSnap);
+            emit ml->modifiedPlot();
+        }
+        return true;
+    }
+
+    return reorderMarkerZOrder(owningGraph(), ml, d_legend_markers, d_line_markers,
+                               d_image_markers, false, tr("Send to Back"));
 }

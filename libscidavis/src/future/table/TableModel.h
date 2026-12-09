@@ -91,6 +91,9 @@ public:
     void activateFormulaMode(bool on) { d_formula_mode = on; }
     bool formulaModeActive() const { return d_formula_mode; }
 
+signals:
+    void statusHintRequested(const QString &message, int timeoutMs = 6000);
+
 private slots:
     //! \name Handlers for events from Table
     //@{

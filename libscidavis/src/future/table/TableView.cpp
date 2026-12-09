@@ -696,6 +696,13 @@ void TableView::init()
                         updateSelectionStats();
                     }
                 });
+        connect(d_model, &TableModel::statusHintRequested, this,
+                [this](const QString &msg, int timeoutMs) {
+                    if (ApplicationWindow *app = findOwningAppWindow(this)) {
+                        if (app->statusBar())
+                            app->statusBar()->showMessage(msg, timeoutMs);
+                    }
+                });
     }
     connect(d_view_widget, SIGNAL(advanceCell()), this, SLOT(advanceCell()));
     d_main_layout->addWidget(d_view_widget);
@@ -978,9 +985,11 @@ void TableView::setOriginProStyle(bool enabled)
     d_origin_pro_style = enabled;
     if (d_quick_bar)
         d_quick_bar->setVisible(!enabled);
-    if (d_origin_tab_bar) {
-        d_origin_tab_bar->setVisible(enabled);
+    if (d_origin_tab_bar)
         syncOriginWorksheetTabBar();
+    if (ui.type_box && ui.type_box->count() > 0) {
+        QScopedValueRollback<bool> guard(d_updating_ui, true);
+        ui.type_box->setItemText(0, enabled ? tr("Text & Numeric") : tr("Numeric"));
     }
     if (d_model)
         d_model->setProperty("_tg_origin_pro_style", enabled);
@@ -1151,7 +1160,7 @@ void TableView::autoExpandColumnWidthForHeader(int col, bool fitDataCellsToo)
 
     const QString u = colPtr->units().trimmed();
     if (!u.isEmpty())
-        neededW = qMax(neededW, fm.horizontalAdvance(QStringLiteral("[") + u + QStringLiteral("]")) + 18);
+        neededW = qMax(neededW, fm.horizontalAdvance(u) + 18);
 
     if (d_origin_pro_style) {
         QString cmt = colPtr->comment().trimmed();
@@ -1437,7 +1446,8 @@ void TableView::retranslateStrings()
     if (-1 == index)
         index = 0;
     ui.type_box->clear();
-    ui.type_box->addItem(tr("Numeric"), QVariant(int(SciDAVis::ColumnMode::Numeric)));
+    ui.type_box->addItem(d_origin_pro_style ? tr("Text & Numeric") : tr("Numeric"),
+                         QVariant(int(SciDAVis::ColumnMode::Numeric)));
     ui.type_box->addItem(tr("Text"), QVariant(int(SciDAVis::ColumnMode::Text)));
     ui.type_box->addItem(tr("Month names"), QVariant(int(SciDAVis::ColumnMode::Month)));
     ui.type_box->addItem(tr("Day names"), QVariant(int(SciDAVis::ColumnMode::Day)));
@@ -2175,8 +2185,21 @@ void TableView::applyType()
         break;
     }
     case SciDAVis::ColumnMode::Text:
-        foreach (Column *col, list)
+        foreach (Column *col, list) {
+            const QVariantMap savedMixed = future::Table::mixedCellTextsMap(col);
+            future::Table::clearMixedCellTexts(col);
             col->setColumnMode(new_mode);
+            if (!savedMixed.isEmpty()) {
+                for (auto it = savedMixed.constBegin(); it != savedMixed.constEnd(); ++it) {
+                    bool ok = false;
+                    const int r = it.key().toInt(&ok);
+                    if (ok && r >= 0) {
+                        col->setTextAt(r, it.value().toString());
+                        col->setInvalid(r, false);
+                    }
+                }
+            }
+        }
         break;
     case SciDAVis::ColumnMode::Month:
     case SciDAVis::ColumnMode::Day:

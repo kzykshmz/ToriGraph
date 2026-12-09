@@ -220,6 +220,7 @@
 #include <QSlider>
 #include <QMouseEvent>
 #include <QKeyEvent>
+#include <QProcess>
 #include <qwt_symbol.h>
 #include <qwt_plot_canvas.h>
 #include <qwt_scale_div.h>
@@ -704,12 +705,11 @@ ApplicationWindow::ApplicationWindow()
 
 #ifdef SCRIPTING_CONSOLE
     consoleWindow.setObjectName("consoleWindow"); // this is needed for QMainWindow::restoreState()
-    consoleWindow.setWindowTitle(tr("Scripting Console"));
+    consoleWindow.setWindowTitle(tr("Command Window"));
     consoleWindow.setAllowedAreas(Qt::BottomDockWidgetArea | Qt::LeftDockWidgetArea
                                   | Qt::RightDockWidgetArea);
     addDockWidget(Qt::BottomDockWidgetArea, &consoleWindow);
-    console.setReadOnly(true);
-    consoleWindow.setWidget(&console);
+    setupCommandWindowConsoleUi();
     consoleWindow.hide();
 #endif
 
@@ -734,6 +734,13 @@ ApplicationWindow::ApplicationWindow()
                         == ModernRibbonBar::LayoutSplitTableGraph) {
                         d_modern_ribbon->applySplitWorkspaceGeometry();
                     }
+                }
+                if (isOriginProUiStyle() && !d_mdi_clamp_pending) {
+                    d_mdi_clamp_pending = true;
+                    QTimer::singleShot(0, this, [this]() {
+                        d_mdi_clamp_pending = false;
+                        clampMdiSubWindowsToViewport();
+                    });
                 }
             });
 
@@ -1072,6 +1079,13 @@ ApplicationWindow::ApplicationWindow()
             } else if (vp && watched == vp.data()
                        && (et == QEvent::Resize || et == QEvent::Show)) {
                 updateEmptyGraphPanePlaceholder();
+                if (isOriginProUiStyle() && !d_mdi_clamp_pending) {
+                    d_mdi_clamp_pending = true;
+                    QTimer::singleShot(0, this, [this]() {
+                        d_mdi_clamp_pending = false;
+                        clampMdiSubWindowsToViewport();
+                    });
+                }
                 if (d_pending_origin_subwindow_arrange && isOriginProUiStyle()
                     && vp->width() >= 320 && vp->height() >= 240) {
                     d_pending_origin_subwindow_arrange = false;
@@ -3041,6 +3055,7 @@ void ApplicationWindow::savedProject()
     if (d_project && d_project->undoStack())
         d_project->undoStack()->clear();
     removeRecoveryFile();
+    syncDirtyWindowTitleMarker();
 }
 
 /*!
@@ -3056,6 +3071,7 @@ void ApplicationWindow::markProjectSaved()
     if (d_project && d_project->undoStack())
         d_project->undoStack()->setClean();
     removeRecoveryFile();
+    syncDirtyWindowTitleMarker();
 }
 
 void ApplicationWindow::modifiedProject()
@@ -3064,6 +3080,56 @@ void ApplicationWindow::modifiedProject()
         actionSaveProject->setEnabled(true);
     saved = false;
     updateStatusBarForWindow(d_status_info, d_workspace.activeSubWindow());
+    syncDirtyWindowTitleMarker();
+}
+
+void ApplicationWindow::syncDirtyWindowTitleMarker()
+{
+    if (d_syncing_window_title)
+        return;
+    d_syncing_window_title = true;
+    QString title = windowTitle();
+    const bool dirty = !saved;
+    setWindowModified(dirty);
+    if (dirty) {
+        if (!title.endsWith(QLatin1String("*"))) {
+            title.append(QStringLiteral(" *"));
+            setWindowTitle(title);
+        }
+    } else {
+        if (title.endsWith(QLatin1String(" *"))) {
+            title.chop(2);
+            setWindowTitle(title);
+        } else if (title.endsWith(QLatin1Char('*'))) {
+            title.chop(1);
+            setWindowTitle(title);
+        }
+    }
+    d_syncing_window_title = false;
+}
+
+void ApplicationWindow::changeEvent(QEvent *e)
+{
+    QMainWindow::changeEvent(e);
+    if (!e)
+        return;
+    if (e->type() == QEvent::WindowTitleChange && !d_syncing_window_title) {
+        syncDirtyWindowTitleMarker();
+    } else if (e->type() == QEvent::LanguageChange) {
+        if (d_command_input) {
+            d_command_input->setAccessibleName(tr("Command Input"));
+            d_command_input->setPlaceholderText(
+                    tr("Enter Python expression or command (Up/Down for history)..."));
+        }
+        if (d_command_run_btn) {
+            d_command_run_btn->setText(tr("Run"));
+            d_command_run_btn->setAccessibleName(tr("Run Command"));
+        }
+        if (d_command_clear_btn) {
+            d_command_clear_btn->setText(tr("Clear"));
+            d_command_clear_btn->setAccessibleName(tr("Clear Output"));
+        }
+    }
 }
 
 void ApplicationWindow::modifiedProject(MyWidget *w)
@@ -5533,6 +5599,7 @@ ApplicationWindow::~ApplicationWindow()
     }
     if (WorkbookManager *wb = WorkbookManager::existing(this))
         wb->shutdown(); // D8: stop reacting while the windows are torn down
+    shutdownCommandWindowRepl();
     explorerWindow.disconnect(this);
     if (d_explorer_container) {
         d_explorer_container->removeEventFilter(this);
@@ -5770,6 +5837,7 @@ bool ApplicationWindow::eventFilter(QObject *watched, QEvent *event)
             }
         }
         if (!explorerWindow.isFloating()
+            && dockWidgetArea(&explorerWindow) != Qt::NoDockWidgetArea
             && (dockWidgetArea(&explorerWindow) == Qt::LeftDockWidgetArea
                 || dockWidgetArea(&explorerWindow) == Qt::RightDockWidgetArea)
             && explorerWindow.width() > 300) {
@@ -5869,8 +5937,11 @@ void ApplicationWindow::updateExplorerAdaptiveLayout(bool allowAutoCollapse)
 
     const Qt::DockWidgetArea area = dockWidgetArea(&explorerWindow);
     const int contW = d_explorer_container->width();
-    const bool sideDocked = !explorerWindow.isFloating()
-            && (area == Qt::LeftDockWidgetArea || area == Qt::RightDockWidgetArea);
+    const bool isOverlay = d_origin_ui && d_origin_ui->sideRail()
+            && d_origin_ui->sideRail()->isPanelOverlayOpen(OriginStyleSideRail::PanelExplorer);
+    const bool sideDocked = isOverlay
+            || (!explorerWindow.isFloating()
+                && (area == Qt::LeftDockWidgetArea || area == Qt::RightDockWidgetArea));
     const bool verticalMode = sideDocked || (contW > 0 && contW < 420);
 
     const QVariant prevModeVar = d_explorer_container->property("_verticalBarMode");
@@ -6757,6 +6828,9 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
             // (accessible via left side rail); right Object Manager visible.
             explorerWindow.hide();
             logWindow.hide();
+#ifdef SCRIPTING_CONSOLE
+            consoleWindow.hide();
+#endif
             d_inspector_user_closed = false;
             if (d_graph_inspector_dock) {
                 addDockWidget(Qt::RightDockWidgetArea, d_graph_inspector_dock);
@@ -6933,4 +7007,377 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
     updateGraphInspectorResponsiveness();
     updateEmptyGraphPanePlaceholder();
     syncGraphPageAndToolbarMenuState();
+}
+
+void ApplicationWindow::clampMdiSubWindowsToViewport()
+{
+    if (!isOriginProUiStyle() || d_restoring_window_geometry || d_ole_embedded)
+        return;
+    if (d_modern_ribbon
+        && d_modern_ribbon->workspaceLayoutMode() != ModernRibbonBar::LayoutFreeMdi) {
+        return;
+    }
+    QWidget *vp = d_workspace.viewport();
+    if (!vp)
+        return;
+    const int vpW = vp->width();
+    const int vpH = vp->height();
+    if (vpW < 240 || vpH < 180)
+        return;
+
+    const int margin = 4;
+    for (QMdiSubWindow *sw : d_workspace.subWindowList()) {
+        if (!sw || sw->isHidden() || sw->isMinimized() || sw->isMaximized())
+            continue;
+        if (MyWidget *mw = qobject_cast<MyWidget *>(sw)) {
+            if (mw->status() == MyWidget::Hidden || mw->status() == MyWidget::Maximized
+                || hiddenWindows.contains(mw) || outWindows.contains(mw)) {
+                continue;
+            }
+        }
+        const QRect g = sw->geometry();
+        if (!g.isValid())
+            continue;
+        int w = g.width();
+        int h = g.height();
+        int x = g.x();
+        int y = g.y();
+        const int maxW = qMax(200, vpW - 2 * margin);
+        const int maxH = qMax(140, vpH - 2 * margin);
+        if (w > maxW)
+            w = maxW;
+        if (h > maxH)
+            h = maxH;
+        if (x + w > vpW - margin)
+            x = vpW - margin - w;
+        if (x < margin)
+            x = margin;
+        if (y + h > vpH - margin)
+            y = vpH - margin - h;
+        if (y < margin)
+            y = margin;
+        const QRect clamped(x, y, w, h);
+        if (clamped != g) {
+            sw->setGeometry(clamped);
+            if (MyWidget *mw = qobject_cast<MyWidget *>(sw))
+                mw->setProperty("_tg_normal_geo", clamped);
+        }
+    }
+}
+
+void ApplicationWindow::focusCommandWindowInput()
+{
+    if (d_command_input)
+        d_command_input->setFocus(Qt::ShortcutFocusReason);
+}
+
+void ApplicationWindow::setupCommandWindowConsoleUi()
+{
+#ifdef SCRIPTING_CONSOLE
+    if (d_command_window_container)
+        return;
+    d_command_window_container = new QWidget(&consoleWindow);
+    d_command_window_container->setObjectName(QStringLiteral("CommandWindowContainer"));
+    d_command_window_container->setAccessibleName(tr("Command Window"));
+
+    auto *lay = new QVBoxLayout(d_command_window_container);
+    lay->setContentsMargins(4, 4, 4, 4);
+    lay->setSpacing(4);
+
+    console.setParent(d_command_window_container);
+    console.setObjectName(QStringLiteral("CommandWindowOutput"));
+    console.setAccessibleName(tr("Command Window Output"));
+    console.setReadOnly(true);
+    QFont mono = QFontDatabase::systemFont(QFontDatabase::FixedFont);
+    if (mono.pointSizeF() <= 0.0)
+        mono.setPointSize(9);
+    console.setFont(mono);
+    lay->addWidget(&console, 1);
+
+    auto *inputRow = new QHBoxLayout();
+    inputRow->setContentsMargins(0, 0, 0, 0);
+    inputRow->setSpacing(4);
+
+    auto *promptLbl = new QLabel(QStringLiteral(">>>"), d_command_window_container);
+    promptLbl->setObjectName(QStringLiteral("CommandWindowPrompt"));
+    promptLbl->setFont(mono);
+    inputRow->addWidget(promptLbl);
+
+    d_command_input = new QLineEdit(d_command_window_container);
+    d_command_input->setObjectName(QStringLiteral("CommandWindowInput"));
+    d_command_input->setAccessibleName(tr("Command Input"));
+    d_command_input->setFont(mono);
+    d_command_input->setPlaceholderText(
+            tr("Enter Python expression or command (Up/Down for history)..."));
+    inputRow->addWidget(d_command_input, 1);
+
+    d_command_run_btn = new QToolButton(d_command_window_container);
+    d_command_run_btn->setObjectName(QStringLiteral("CommandWindowRunBtn"));
+    d_command_run_btn->setText(tr("Run"));
+    d_command_run_btn->setAccessibleName(tr("Run Command"));
+    d_command_run_btn->setAutoRaise(true);
+    inputRow->addWidget(d_command_run_btn);
+
+    d_command_clear_btn = new QToolButton(d_command_window_container);
+    d_command_clear_btn->setObjectName(QStringLiteral("CommandWindowClearBtn"));
+    d_command_clear_btn->setText(tr("Clear"));
+    d_command_clear_btn->setAccessibleName(tr("Clear Output"));
+    d_command_clear_btn->setAutoRaise(true);
+    inputRow->addWidget(d_command_clear_btn);
+
+    lay->addLayout(inputRow);
+    consoleWindow.setWidget(d_command_window_container);
+
+    auto submitInput = [this]() {
+        if (!d_command_input)
+            return;
+        const QString cmd = d_command_input->text();
+        d_command_input->clear();
+        d_command_history_pos = -1;
+        d_command_history_draft.clear();
+        if (!cmd.trimmed().isEmpty()) {
+            if (d_command_history.isEmpty() || d_command_history.last() != cmd)
+                d_command_history.append(cmd);
+            if (d_command_history.size() > 200)
+                d_command_history.removeFirst();
+        }
+        runCommandWindowLine(cmd);
+    };
+
+    connect(d_command_input, &QLineEdit::returnPressed, this, submitInput);
+    connect(d_command_run_btn, &QToolButton::clicked, this, submitInput);
+    connect(d_command_clear_btn, &QToolButton::clicked, this, [this]() { console.clear(); });
+
+    auto *histFilter = new PeakAnchorEventFilter(d_command_input);
+    histFilter->handler = [this](QObject *watched, QEvent *ev) -> bool {
+        if (watched != d_command_input || !ev || ev->type() != QEvent::KeyPress)
+            return false;
+        auto *ke = static_cast<QKeyEvent *>(ev);
+        if (ke->key() == Qt::Key_Up) {
+            if (d_command_history.isEmpty())
+                return true;
+            if (d_command_history_pos < 0) {
+                d_command_history_draft = d_command_input->text();
+                d_command_history_pos = d_command_history.size() - 1;
+            } else if (d_command_history_pos > 0) {
+                --d_command_history_pos;
+            }
+            d_command_input->setText(d_command_history.at(d_command_history_pos));
+            return true;
+        }
+        if (ke->key() == Qt::Key_Down) {
+            if (d_command_history_pos < 0)
+                return false;
+            if (d_command_history_pos + 1 < d_command_history.size()) {
+                ++d_command_history_pos;
+                d_command_input->setText(d_command_history.at(d_command_history_pos));
+            } else {
+                d_command_history_pos = -1;
+                d_command_input->setText(d_command_history_draft);
+            }
+            return true;
+        }
+        return false;
+    };
+    d_command_input->installEventFilter(histFilter);
+#endif
+}
+
+void ApplicationWindow::runCommandWindowLine(const QString &code)
+{
+#ifdef SCRIPTING_CONSOLE
+    const QString trimmed = code.trimmed();
+    if (trimmed.isEmpty())
+        return;
+
+    auto appendConsoleText = [this](const QString &txt, bool isError) {
+        if (txt.isEmpty())
+            return;
+        console.moveCursor(QTextCursor::End);
+        QTextCursor cur = console.textCursor();
+        QTextCharFormat fmt;
+        if (isError) {
+            const bool darkBase = console.palette().base().color().lightness() < 128;
+            fmt.setForeground(darkBase ? QColor(255, 120, 120) : QColor(200, 30, 30));
+        } else {
+            fmt.setForeground(console.palette().text());
+        }
+        cur.insertText(txt, fmt);
+        console.setTextCursor(cur);
+        console.moveCursor(QTextCursor::End);
+        if (QScrollBar *sb = console.verticalScrollBar())
+            sb->setValue(sb->maximum());
+    };
+
+    appendConsoleText(QStringLiteral(">>> %1\n").arg(code), false);
+    if (trimmed == QLatin1String("clear") || trimmed == QLatin1String("cls")) {
+        console.clear();
+        return;
+    }
+
+    if (!d_python_server)
+        d_python_server = new PythonAutomationServer(this, this);
+    if (!d_python_server->isTcpListening() && !d_python_server->isLocalPipeListening()) {
+        if (!d_python_server->startLocalPipe())
+            d_python_server->startTcp(0, QHostAddress::LocalHost);
+    }
+
+    if (!d_command_repl_proc || d_command_repl_proc->state() == QProcess::NotRunning) {
+        bool invalidEnvPy = false;
+        const QString pyExe = PythonAutomationServer::resolvePythonExecutable(&invalidEnvPy);
+        if (invalidEnvPy) {
+            appendConsoleText(
+                    tr("[Error] Python interpreter not found (%1).\n").arg(pyExe), true);
+            return;
+        }
+        if (d_command_repl_proc) {
+            d_command_repl_proc->disconnect(this);
+            d_command_repl_proc->deleteLater();
+            d_command_repl_proc = nullptr;
+        }
+        d_command_repl_stdout_buf.clear();
+        d_command_repl_ready = false;
+
+        auto *proc = new QProcess(this);
+        QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+        env.insert(QStringLiteral("TORIGRAPH_RPC_ENDPOINT"), d_python_server->endpointString());
+        if (d_python_server->isTcpListening() && !d_python_server->tcpAuthToken().isEmpty())
+            env.insert(QStringLiteral("TORIGRAPH_RPC_TOKEN"), d_python_server->tcpAuthToken());
+        env.insert(QStringLiteral("PYTHONIOENCODING"), QStringLiteral("utf-8"));
+        env.insert(QStringLiteral("PYTHONUTF8"), QStringLiteral("1"));
+        const QString sdkDir = PythonAutomationServer::resolvePythonSdkDir();
+        const QString existingPyPath = env.value(QStringLiteral("PYTHONPATH"));
+        const QString sep =
+#ifdef Q_OS_WIN
+                QStringLiteral(";");
+#else
+                QStringLiteral(":");
+#endif
+        env.insert(QStringLiteral("PYTHONPATH"),
+                   existingPyPath.isEmpty() ? sdkDir : (sdkDir + sep + existingPyPath));
+        proc->setProcessEnvironment(env);
+
+        connect(proc, &QProcess::readyReadStandardOutput, this, [this, appendConsoleText]() {
+            if (!d_command_repl_proc)
+                return;
+            d_command_repl_stdout_buf.append(d_command_repl_proc->readAllStandardOutput());
+            while (true) {
+                const int nl = d_command_repl_stdout_buf.indexOf('\n');
+                if (nl < 0)
+                    break;
+                const QByteArray lineBytes = d_command_repl_stdout_buf.left(nl).trimmed();
+                d_command_repl_stdout_buf.remove(0, nl + 1);
+                if (lineBytes.isEmpty())
+                    continue;
+                const QJsonDocument doc = QJsonDocument::fromJson(lineBytes);
+                if (!doc.isObject()) {
+                    appendConsoleText(QString::fromUtf8(lineBytes) + QLatin1Char('\n'), false);
+                    continue;
+                }
+                const QJsonObject obj = doc.object();
+                const QString out = obj.value(QStringLiteral("out")).toString();
+                const QString err = obj.value(QStringLiteral("err")).toString();
+                if (!out.isEmpty())
+                    appendConsoleText(out.endsWith(QLatin1Char('\n')) ? out : (out + QLatin1Char('\n')),
+                                      false);
+                if (!err.isEmpty())
+                    appendConsoleText(err.endsWith(QLatin1Char('\n')) ? err : (err + QLatin1Char('\n')),
+                                      true);
+            }
+        });
+        connect(proc, &QProcess::readyReadStandardError, this, [this, appendConsoleText]() {
+            if (!d_command_repl_proc)
+                return;
+            const QByteArray raw = d_command_repl_proc->readAllStandardError();
+            if (!raw.isEmpty())
+                appendConsoleText(QString::fromUtf8(raw), true);
+        });
+        connect(proc, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+                [this](int, QProcess::ExitStatus) { d_command_repl_ready = false; });
+
+        static const char kReplDriver[] =
+                "import sys, json, io, traceback\n"
+                "ns = {'__name__': '__main__'}\n"
+                "try:\n"
+                "    import torigraph\n"
+                "    ns['torigraph'] = torigraph\n"
+                "    class _LazyApp:\n"
+                "        _s = None\n"
+                "        def _get(self):\n"
+                "            if self._s is None:\n"
+                "                self._s = torigraph.connect()\n"
+                "            return self._s\n"
+                "        def __getattr__(self, k):\n"
+                "            return getattr(self._get(), k)\n"
+                "        def __repr__(self):\n"
+                "            return repr(self._get())\n"
+                "    ns['app'] = _LazyApp()\n"
+                "except Exception:\n"
+                "    pass\n"
+                "for line in sys.stdin:\n"
+                "    line = line.strip()\n"
+                "    if not line:\n"
+                "        continue\n"
+                "    try:\n"
+                "        src = json.loads(line).get('code', '')\n"
+                "    except Exception as exc:\n"
+                "        sys.stdout.write(json.dumps({'ok': False, 'out': '', 'err': str(exc)}) + '\\n')\n"
+                "        sys.stdout.flush()\n"
+                "        continue\n"
+                "    bo, be = io.StringIO(), io.StringIO()\n"
+                "    oo, oe = sys.stdout, sys.stderr\n"
+                "    sys.stdout, sys.stderr = bo, be\n"
+                "    ok = True\n"
+                "    try:\n"
+                "        try:\n"
+                "            v = eval(compile(src, '<command>', 'eval'), ns, ns)\n"
+                "            if v is not None:\n"
+                "                print(repr(v))\n"
+                "        except SyntaxError:\n"
+                "            exec(compile(src, '<command>', 'exec'), ns, ns)\n"
+                "    except Exception:\n"
+                "        ok = False\n"
+                "        traceback.print_exc(file=be)\n"
+                "    finally:\n"
+                "        sys.stdout, sys.stderr = oo, oe\n"
+                "    sys.stdout.write(json.dumps({'ok': ok, 'out': bo.getvalue(), 'err': be.getvalue()}) + '\\n')\n"
+                "    sys.stdout.flush()\n";
+
+        QStringList args = PythonAutomationServer::pythonLauncherPrefixArgs(pyExe);
+        args << QStringLiteral("-u") << QStringLiteral("-c") << QString::fromLatin1(kReplDriver);
+        proc->start(pyExe, args);
+        if (!proc->waitForStarted(3000)) {
+            appendConsoleText(tr("[Error] Failed to start Python interpreter.\n"), true);
+            proc->deleteLater();
+            return;
+        }
+        d_command_repl_proc = proc;
+        d_command_repl_ready = true;
+    }
+
+    QJsonObject req;
+    req.insert(QStringLiteral("code"), code);
+    const QByteArray payload = QJsonDocument(req).toJson(QJsonDocument::Compact) + '\n';
+    d_command_repl_proc->write(payload);
+#else
+    Q_UNUSED(code);
+#endif
+}
+
+void ApplicationWindow::shutdownCommandWindowRepl()
+{
+    if (!d_command_repl_proc)
+        return;
+    QProcess *proc = d_command_repl_proc;
+    d_command_repl_proc = nullptr;
+    d_command_repl_ready = false;
+    proc->disconnect(this);
+    if (proc->state() != QProcess::NotRunning) {
+        proc->closeWriteChannel();
+        if (!proc->waitForFinished(300)) {
+            proc->kill();
+            proc->waitForFinished(500);
+        }
+    }
+    proc->deleteLater();
 }

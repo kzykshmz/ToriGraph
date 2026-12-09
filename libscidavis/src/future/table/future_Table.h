@@ -403,6 +403,17 @@ public:
         return (loc == QLocale::c()) ? QString() : loc.name();
     }
 
+    //! Mixed text/numeric cell helpers (A-23): preserve non-numeric text entered into
+    //! Numeric columns without discarding input or breaking existing numeric values.
+    static QString mixedCellText(const Column *col, int row);
+    static bool hasMixedCellText(const Column *col, int row);
+    static QVariantMap mixedCellTextsMap(const Column *col);
+    static void setMixedCellText(Column *col, int row, const QString &text);
+    static void clearMixedCellTexts(Column *col);
+    static void shiftMixedCellTextsOnRowsInserted(Column *col, int before, int count);
+    static void shiftMixedCellTextsOnRowsRemoved(Column *col, int first, int count);
+    void notifyMixedCellDataChanged(int row, int col);
+
 private:
     //! Internal function to connect all column signals
     void connectColumn(const Column *col);

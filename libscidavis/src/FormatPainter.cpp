@@ -6,10 +6,12 @@
 #include "FormatPainter.h"
 
 #include "ApplicationWindow.h"
+#include "ArrowMarker.h"
 #include "CurveStyleOps.h"
 #include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
 #include "IconLoader.h"
+#include "ImageMarker.h"
 #include "Legend.h"
 #include "MultiLayer.h"
 #include "Plot.h"
@@ -90,6 +92,24 @@ Legend *textMarker(Graph *g, int key)
     return dynamic_cast<Legend *>(g->plotWidget()->marker(key));
 }
 
+ArrowMarker *arrowMarker(Graph *g, int key)
+{
+    if (!g || !g->plotWidget())
+        return nullptr;
+    if (key >= 0)
+        return dynamic_cast<ArrowMarker *>(g->plotWidget()->marker(key));
+    return dynamic_cast<ArrowMarker *>(g->selectedMarkerPtr());
+}
+
+ImageMarker *imageMarkerForSel(Graph *g, int key)
+{
+    if (!g || !g->plotWidget())
+        return nullptr;
+    if (key >= 0)
+        return dynamic_cast<ImageMarker *>(g->plotWidget()->marker(key));
+    return dynamic_cast<ImageMarker *>(g->selectedMarkerPtr());
+}
+
 bool validAxis(int a)
 {
     return a >= 0 && a < QwtPlot::axisCnt;
@@ -135,6 +155,10 @@ FormatPainter::Kind FormatPainter::kindOf(const Graph::GraphSelection &sel)
     case Graph::GraphSelection::AxisTitle:
     case Graph::GraphSelection::Axis:
         return Kind::Text;
+    case Graph::GraphSelection::ArrowAnnotation:
+        return Kind::Arrow;
+    case Graph::GraphSelection::ImageAnnotation:
+        return Kind::Image;
     case Graph::GraphSelection::None:
     case Graph::GraphSelection::Page:
     case Graph::GraphSelection::Layer:
@@ -159,6 +183,12 @@ void FormatPainter::toggle(Graph *g, const Graph::GraphSelection &sel)
             case Kind::Text:
                 kindMsg = tr("Format Painter stays on (Text): click each target text, axis, or legend, press Esc to finish.");
                 break;
+            case Kind::Arrow:
+                kindMsg = tr("Format Painter stays on (Arrow): click each target line or arrow, press Esc to finish.");
+                break;
+            case Kind::Image:
+                kindMsg = tr("Format Painter stays on (Image): click each target image, press Esc to finish.");
+                break;
             case Kind::Layer:
                 kindMsg = tr("Format Painter stays on (Graph): click each target graph, press Esc to finish.");
                 break;
@@ -174,7 +204,7 @@ void FormatPainter::toggle(Graph *g, const Graph::GraphSelection &sel)
         return;
     }
     if (!pickUp(g, sel)) {
-        showStatus(g, tr("Select a curve, a graph or a text first to copy its format."));
+        showStatus(g, tr("Select a curve, graph, text, arrow, or image first to copy its format."));
         emit armedChanged(false);
         return;
     }
@@ -200,6 +230,20 @@ bool FormatPainter::pickUp(Graph *g, const Graph::GraphSelection &sel)
         ok = takeText(g, sel, f);
         if (ok)
             d_text = f;
+        break;
+    }
+    case Kind::Arrow: {
+        ArrowFormat f;
+        ok = takeArrow(g, sel, f);
+        if (ok)
+            d_arrow = f;
+        break;
+    }
+    case Kind::Image: {
+        ImageFormat f;
+        ok = takeImage(g, sel, f);
+        if (ok)
+            d_image = f;
         break;
     }
     case Kind::Layer: {
@@ -232,6 +276,12 @@ bool FormatPainter::applyTo(Graph *g, const Graph::GraphSelection &sel)
     } else if (d_kind == Kind::Text) {
         if (kindOf(sel) != Kind::Text)
             return false;
+    } else if (d_kind == Kind::Arrow) {
+        if (kindOf(sel) != Kind::Arrow)
+            return false;
+    } else if (d_kind == Kind::Image) {
+        if (kindOf(sel) != Kind::Image)
+            return false;
     }
 
     MultiLayer *ml = g->multiLayerParent();
@@ -247,6 +297,12 @@ bool FormatPainter::applyTo(Graph *g, const Graph::GraphSelection &sel)
         break;
     case Kind::Text:
         ok = putText(g, sel, d_text);
+        break;
+    case Kind::Arrow:
+        ok = putArrow(g, sel, d_arrow);
+        break;
+    case Kind::Image:
+        ok = putImage(g, sel, d_image);
         break;
     case Kind::Layer:
         putLayer(g, d_layer);
@@ -303,6 +359,12 @@ void FormatPainter::arm(bool sticky)
         break;
     case Kind::Text:
         statusMsg = tr("Text format copied — click a target text, axis, or legend to paste (Esc to cancel).");
+        break;
+    case Kind::Arrow:
+        statusMsg = tr("Arrow format copied — click a target line or arrow to paste (Esc to cancel).");
+        break;
+    case Kind::Image:
+        statusMsg = tr("Image format copied — click a target image to paste (Esc to cancel).");
         break;
     case Kind::Layer:
         statusMsg = tr("Graph format copied — click a target graph to paste (Esc to cancel).");
@@ -402,6 +464,12 @@ void FormatPainter::finishClick(Graph *g)
         what = tr("Click a legend, text, title or tick numbers to paste the format (Esc to "
                   "cancel).");
         break;
+    case Kind::Arrow:
+        what = tr("Click a line or arrow to paste the format (Esc to cancel).");
+        break;
+    case Kind::Image:
+        what = tr("Click an image to paste the format (Esc to cancel).");
+        break;
     default:
         what = tr("Click the target to paste the format (Esc to cancel).");
         break;
@@ -457,6 +525,8 @@ bool FormatPainter::takeText(Graph *g, const Graph::GraphSelection &sel, TextFor
     out.family = f.family().trimmed().isEmpty() ? QStringLiteral("Arial") : f.family();
     out.pointSize = pointSizeOf(f);
     out.weight = f.weight();
+    out.italic = f.italic();
+    out.underline = f.underline();
     out.color = c.isValid() ? c : QColor(Qt::black);
     return true;
 }
@@ -468,6 +538,8 @@ bool FormatPainter::putText(Graph *g, const Graph::GraphSelection &sel, const Te
         if (fmt.pointSize > 0.0)
             f.setPointSizeF(fmt.pointSize);
         f.setWeight(fmt.weight);
+        f.setItalic(fmt.italic);
+        f.setUnderline(fmt.underline);
         return f;
     };
     switch (sel.kind) {
@@ -504,6 +576,66 @@ bool FormatPainter::putText(Graph *g, const Graph::GraphSelection &sel, const Te
     default:
         return false;
     }
+}
+
+// ---------------------------------------------------------------------------------------
+// Arrow: color, width, line style, cap/join, start/end arrowheads, length, angle, fill
+// ---------------------------------------------------------------------------------------
+bool FormatPainter::takeArrow(Graph *g, const Graph::GraphSelection &sel, ArrowFormat &out)
+{
+    ArrowMarker *arrow = arrowMarker(g, sel.primaryId);
+    if (!arrow)
+        return false;
+    out.color = arrow->color();
+    out.widthF = arrow->widthF();
+    out.style = arrow->style();
+    out.capStyle = arrow->capStyle();
+    out.joinStyle = arrow->joinStyle();
+    out.startArrow = arrow->hasStartArrow();
+    out.endArrow = arrow->hasEndArrow();
+    out.headLength = arrow->headLength();
+    out.headAngle = arrow->headAngle();
+    out.fillHead = arrow->filledArrowHead();
+    return true;
+}
+
+bool FormatPainter::putArrow(Graph *g, const Graph::GraphSelection &sel, const ArrowFormat &fmt)
+{
+    ArrowMarker *arrow = arrowMarker(g, sel.primaryId);
+    if (!arrow)
+        return false;
+    arrow->setColor(fmt.color);
+    arrow->setWidthF(fmt.widthF);
+    arrow->setStyle(fmt.style);
+    arrow->setCapStyle(fmt.capStyle);
+    arrow->setJoinStyle(fmt.joinStyle);
+    arrow->drawStartArrow(fmt.startArrow);
+    arrow->drawEndArrow(fmt.endArrow);
+    arrow->setHeadLength(fmt.headLength);
+    arrow->setHeadAngle(fmt.headAngle);
+    arrow->fillArrowHead(fmt.fillHead);
+    return true;
+}
+
+// ---------------------------------------------------------------------------------------
+// Image: display size
+// ---------------------------------------------------------------------------------------
+bool FormatPainter::takeImage(Graph *g, const Graph::GraphSelection &sel, ImageFormat &out)
+{
+    ImageMarker *img = imageMarkerForSel(g, sel.primaryId);
+    if (!img)
+        return false;
+    out.size = img->size();
+    return out.size.isValid() && !out.size.isEmpty();
+}
+
+bool FormatPainter::putImage(Graph *g, const Graph::GraphSelection &sel, const ImageFormat &fmt)
+{
+    ImageMarker *img = imageMarkerForSel(g, sel.primaryId);
+    if (!img || !fmt.size.isValid() || fmt.size.isEmpty())
+        return false;
+    img->setSize(fmt.size);
+    return true;
 }
 
 // ---------------------------------------------------------------------------------------

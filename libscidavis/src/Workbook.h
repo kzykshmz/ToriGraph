@@ -158,6 +158,7 @@ private:
     static void removeBar(Table *t);
     void showRenameSheetDialog(Table *t);
     void showRenameBookDialog(const QString &book);
+    void showSheetPropertiesDialog(Table *t);
     QString nextSheetLabel(const Book &b) const;
     bool isShown(Table *t) const;
     void showInPlaceOf(Table *t, const QRect &geometry, bool maximized);
