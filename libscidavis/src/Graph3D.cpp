@@ -2535,23 +2535,16 @@ void Graph3D::copyImage()
 {
     if (!sp)
         return;
-    if (sp->width() <= 0 || sp->height() <= 0)
-        sp->resize(500, 400);
-    if (!sp->context())
-        (void)sp->grabFramebuffer();
-    sp->makeCurrent();
-    resetAxesLabels();
-    sp->updateData();
-
-    QImage fb = sp->grabFramebuffer();
+    QImage fb = renderExportImage(nullptr, 96);
+    if (fb.isNull())
+        return;
 #ifdef Q_OS_WIN
     if (SciDAVisOle::copyImageAsOle(qobject_cast<ApplicationWindow *>(window()), fb, name())) {
         sp->updateData();
         return;
     }
 #endif
-    QApplication::clipboard()->setPixmap(QPixmap::fromImage(fb),
-                                         QClipboard::Clipboard);
+    QApplication::clipboard()->setPixmap(QPixmap::fromImage(fb), QClipboard::Clipboard);
     sp->updateData();
 }
 
@@ -2779,82 +2772,74 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
             zHi = fz1;
         }
     } else if (tbl) {
-        const QStringList parts = plotAssoc.split(QLatin1Char(','), Qt::SkipEmptyParts);
         int xc = -1, yc = -1, zc = -1;
         bool isXYZ = false;
-        for (const QString &part : parts) {
-            QString colNm = part.trimmed();
-            if (colNm.endsWith(QLatin1String("(X)"))) {
-                colNm.chop(3);
-                xc = tbl->colIndex(colNm);
-            } else if (colNm.endsWith(QLatin1String("(Y)"))) {
-                colNm.chop(3);
-                yc = tbl->colIndex(colNm);
-            } else if (colNm.endsWith(QLatin1String("(Z)"))) {
-                colNm.chop(3);
-                zc = tbl->colIndex(colNm);
-                isXYZ = true;
-            }
-        }
-        if (xc >= 0 && yc >= 0 && zc >= 0 && isXYZ) {
-            const int n = tbl->numRows();
-            const int step = qMax(1, n / 1500);
-            double px0 = std::numeric_limits<double>::infinity();
-            double px1 = -std::numeric_limits<double>::infinity();
-            double py0 = std::numeric_limits<double>::infinity();
-            double py1 = -std::numeric_limits<double>::infinity();
-            double pz0 = std::numeric_limits<double>::infinity();
-            double pz1 = -std::numeric_limits<double>::infinity();
-            for (int r = 0; r < n; r += step) {
-                if (tbl->text(r, xc).trimmed().isEmpty() || tbl->text(r, yc).trimmed().isEmpty()
-                    || tbl->text(r, zc).trimmed().isEmpty()) {
-                    continue;
+        if (parsePlotAssociationColumns(tbl, plotAssoc, xc, yc, zc, isXYZ)) {
+            Column *cX = tbl->column(xc);
+            Column *cY = tbl->column(yc);
+            Column *cZ = isXYZ ? tbl->column(zc) : nullptr;
+            if (isXYZ && cX && cY && cZ) {
+                const int n = tbl->numRows();
+                const int step = qMax(1, n / 1500);
+                double px0 = std::numeric_limits<double>::infinity();
+                double px1 = -std::numeric_limits<double>::infinity();
+                double py0 = std::numeric_limits<double>::infinity();
+                double py1 = -std::numeric_limits<double>::infinity();
+                double pz0 = std::numeric_limits<double>::infinity();
+                double pz1 = -std::numeric_limits<double>::infinity();
+                for (int r = 0; r < n; r += step) {
+                    if (cX->isInvalid(r) || cX->isMasked(r) || cY->isInvalid(r) || cY->isMasked(r)
+                        || cZ->isInvalid(r) || cZ->isMasked(r)) {
+                        continue;
+                    }
+                    const double vx = tbl->cell(r, xc);
+                    const double vy = tbl->cell(r, yc);
+                    const double vz = tbl->cell(r, zc);
+                    if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(vz))
+                        continue;
+                    px0 = qMin(px0, vx);
+                    px1 = qMax(px1, vx);
+                    py0 = qMin(py0, vy);
+                    py1 = qMax(py1, vy);
+                    pz0 = qMin(pz0, vz);
+                    pz1 = qMax(pz1, vz);
+                    scatterPts.append(Qwt3D::Triple(vx, vy, vz));
                 }
-                const double vx = tbl->cell(r, xc);
-                const double vy = tbl->cell(r, yc);
-                const double vz = tbl->cell(r, zc);
-                if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(vz))
-                    continue;
-                px0 = qMin(px0, vx);
-                px1 = qMax(px1, vx);
-                py0 = qMin(py0, vy);
-                py1 = qMax(py1, vy);
-                pz0 = qMin(pz0, vz);
-                pz1 = qMax(pz1, vz);
-                scatterPts.append(Qwt3D::Triple(vx, vy, vz));
-            }
-            if (!(xHi > xLo + 1e-12) && px1 >= px0) {
-                xLo = px0;
-                xHi = px1;
-            }
-            if (!(yHi > yLo + 1e-12) && py1 >= py0) {
-                yLo = py0;
-                yHi = py1;
-            }
-            if (!(zHi > zLo + 1e-12) && pz1 >= pz0) {
-                zLo = pz0;
-                zHi = pz1;
-            }
-            isTrajectory = (style_ == Qwt3D::USER && pointStyle == Graph3D::None);
-        } else if (xc >= 0 && yc >= 0) {
-            // Ribbon from 2 columns: extrapolate tiny thickness in X
-            const int n = tbl->numRows();
-            const int step = qMax(1, n / 120);
-            QVector<Qwt3D::Triple> rowA, rowB;
-            for (int r = 0; r < n; r += step) {
-                if (tbl->text(r, xc).trimmed().isEmpty() || tbl->text(r, yc).trimmed().isEmpty())
-                    continue;
-                const double vx = tbl->cell(r, xc);
-                const double vy = tbl->cell(r, yc);
-                if (!std::isfinite(vx) || !std::isfinite(vy))
-                    continue;
-                rowA.append(Qwt3D::Triple(vx, 0.0, vy));
-                rowB.append(Qwt3D::Triple(vx, 1.0, vy));
-            }
-            if (rowA.size() >= 2) {
-                grid.cols = rowA.size();
-                grid.rows = 2;
-                grid.pts = rowA + rowB;
+                if (!(xHi > xLo + 1e-12) && px1 >= px0) {
+                    xLo = px0;
+                    xHi = px1;
+                }
+                if (!(yHi > yLo + 1e-12) && py1 >= py0) {
+                    yLo = py0;
+                    yHi = py1;
+                }
+                if (!(zHi > zLo + 1e-12) && pz1 >= pz0) {
+                    zLo = pz0;
+                    zHi = pz1;
+                }
+                isTrajectory = (style_ == Qwt3D::USER && pointStyle == Graph3D::None);
+            } else if (!isXYZ && cX && cY) {
+                // Ribbon from 2 columns: extrapolate thickness in Y
+                const int n = tbl->numRows();
+                const int step = qMax(1, n / 120);
+                QVector<Qwt3D::Triple> rowA, rowB;
+                for (int r = 0; r < n; r += step) {
+                    if (cX->isInvalid(r) || cX->isMasked(r) || cY->isInvalid(r)
+                        || cY->isMasked(r)) {
+                        continue;
+                    }
+                    const double vx = tbl->cell(r, xc);
+                    const double vy = tbl->cell(r, yc);
+                    if (!std::isfinite(vx) || !std::isfinite(vy))
+                        continue;
+                    rowA.append(Qwt3D::Triple(vx, 0.0, vy));
+                    rowB.append(Qwt3D::Triple(vx, 1.0, vy));
+                }
+                if (rowA.size() >= 2) {
+                    grid.cols = rowA.size();
+                    grid.rows = 2;
+                    grid.pts = rowA + rowB;
+                }
             }
         }
     }

@@ -3506,30 +3506,28 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
         if (!outTbl)
             return nullptr;
         if (d_app && d_graph_guard) {
-            if (d_app->isOriginProUiStyle()) {
-                Table *srcTbl = nullptr;
-                QwtPlotItem *curveItem = !d_curve_title.isEmpty()
-                        ? d_graph_guard->curve(d_curve_title)
-                        : d_graph_guard->curve(0);
-                if (DataCurve *dc = dynamic_cast<DataCurve *>(curveItem))
+            Table *srcTbl = nullptr;
+            QwtPlotItem *curveItem = !d_curve_title.isEmpty()
+                    ? d_graph_guard->curve(d_curve_title)
+                    : d_graph_guard->curve(0);
+            if (DataCurve *dc = dynamic_cast<DataCurve *>(curveItem))
+                srcTbl = dc->table();
+            if (!srcTbl && d_graph_guard->curves() > 0) {
+                if (DataCurve *dc = dynamic_cast<DataCurve *>(d_graph_guard->curve(0)))
                     srcTbl = dc->table();
-                if (!srcTbl && d_graph_guard->curves() > 0) {
-                    if (DataCurve *dc = dynamic_cast<DataCurve *>(d_graph_guard->curve(0)))
-                        srcTbl = dc->table();
-                }
-                if (srcTbl) {
-                    if (WorkbookManager *wm = WorkbookManager::instance(d_app)) {
-                        QString bkName = wm->bookOf(srcTbl);
-                        if (bkName.isEmpty()) {
-                            bkName = wm->createBookFromTables(srcTbl->name(),
-                                                              QList<Table *>() << srcTbl, srcTbl);
-                        }
-                        if (!bkName.isEmpty()) {
-                            wm->attachTable(bkName, outTbl, -1);
-                            if (!sheetLabel.isEmpty())
-                                wm->renameSheet(outTbl, sheetLabel);
-                            wm->setCurrentSheet(srcTbl, false);
-                        }
+            }
+            if (srcTbl) {
+                if (WorkbookManager *wm = WorkbookManager::instance(d_app)) {
+                    QString bkName = wm->bookOf(srcTbl);
+                    if (bkName.isEmpty() && d_app->isOriginProUiStyle()) {
+                        bkName = wm->createBookFromTables(srcTbl->name(),
+                                                          QList<Table *>() << srcTbl, srcTbl);
+                    }
+                    if (!bkName.isEmpty()) {
+                        wm->attachTable(bkName, outTbl, -1);
+                        if (!sheetLabel.isEmpty())
+                            wm->renameSheet(outTbl, sheetLabel);
+                        wm->setCurrentSheet(srcTbl, false);
                     }
                 }
             }

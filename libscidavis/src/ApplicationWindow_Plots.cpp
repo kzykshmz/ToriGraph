@@ -6721,29 +6721,37 @@ void ApplicationWindow::plotStackedArea()
     const int xIdx = t->colX(t->colIndex(yCols.first()));
     Column *srcX = (xIdx >= 0) ? t->column(xIdx) : nullptr;
     const bool isTextX = srcX && srcX->columnMode() == SciDAVis::ColumnMode::Text;
+    const bool isTypedNonNumX = srcX && !isTextX
+            && srcX->columnMode() != SciDAVis::ColumnMode::Numeric;
 
     QList<Column *> stCols;
-    auto *colX = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
+    Column *colX = new Column(QStringLiteral("X"),
+                              isTypedNonNumX ? srcX->columnMode()
+                                             : SciDAVis::ColumnMode::Numeric);
     colX->setPlotDesignation(SciDAVis::X);
     QStringList catLabels;
-    for (int r = 0; r < nRows; ++r) {
-        const int srcRow = startRow + r;
-        double xv = double(r + 1);
-        if (srcX && !isTextX && !srcX->isInvalid(srcRow)) {
-            const double cand = srcX->valueAt(srcRow);
-            if (std::isfinite(cand))
-                xv = cand;
-        } else if (isTextX) {
-            const QString txt = srcX->isInvalid(srcRow) ? QString() : srcX->textAt(srcRow).trimmed();
-            catLabels.append(txt.isEmpty() ? QString::number(r + 1) : txt);
+    if (isTypedNonNumX) {
+        colX->copy(srcX, startRow, 0, nRows);
+    } else {
+        for (int r = 0; r < nRows; ++r) {
+            const int srcRow = startRow + r;
+            double xv = double(r + 1);
+            if (srcX && !isTextX && !srcX->isInvalid(srcRow)) {
+                const double cand = t->cell(srcRow, xIdx);
+                if (std::isfinite(cand))
+                    xv = cand;
+            } else if (isTextX) {
+                const QString txt = srcX->isInvalid(srcRow) ? QString()
+                                                            : srcX->textAt(srcRow).trimmed();
+                catLabels.append(txt.isEmpty() ? QString::number(r + 1) : txt);
+            }
+            colX->setValueAt(r, xv);
         }
-        colX->setValueAt(r, xv);
     }
     stCols << colX;
 
     const int K = yCols.size();
     QVector<Column *> cumCols(K, nullptr);
-    QStringList cumNames;
     for (int k = 0; k < K; ++k) {
         const int yi = t->colIndex(yCols[k]);
         QString lbl = (yi >= 0) ? t->colLabel(yi) : yCols[k];

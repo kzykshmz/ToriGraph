@@ -302,6 +302,41 @@ int runSuite153PlotsLayoutAndOutput(ApplicationWindow * /*mw*/)
             CHECK153(pdfInfo.exists() && pdfInfo.size() > 3000,
                      "153c: exported 3D PDF missing or blank");
         }
+
+        // Table XYZ 3D scatter with masked point excluded
+        Table *txyz = app->newTable(10, 3, "S153XyzTbl");
+        for (int r = 0; r < 10; ++r) {
+            txyz->setCell(r, 0, double(r));
+            txyz->setCell(r, 1, double(r * 2));
+            txyz->setCell(r, 2, double(r * r));
+        }
+        txyz->setCell(5, 2, 1e6);
+        txyz->column(2)->setMasked(5, true);
+        Graph3D *g3xyz = app->dataPlotXYZ(txyz, "S153XyzTbl_3", Graph3D::Scatter);
+        CHECK153(g3xyz != nullptr, "153c: Graph3D XYZ scatter null");
+        if (g3xyz) {
+            g3xyz->resize(520, 420);
+            pump153(30);
+            const QString xyzPng = tmpDir.filePath("s153_xyz_scatter.png");
+            QString errXyz;
+            CHECK153(g3xyz->exportImageChecked(xyzPng, 100, false, &errXyz, 96),
+                     "153c: Graph3D XYZ PNG export failed");
+            QImage xyzImg(xyzPng);
+            CHECK153(!xyzImg.isNull() && xyzImg.width() >= 200,
+                     "153c: exported 3D XYZ PNG invalid");
+            QSet<QRgb> xyzColors;
+            for (int y = 0; y < xyzImg.height(); y += 4) {
+                for (int x = 0; x < xyzImg.width(); x += 4) {
+                    const QRgb c = xyzImg.pixel(x, y);
+                    if (qRed(c) < 245 || qGreen(c) < 245 || qBlue(c) < 245)
+                        xyzColors.insert(c & 0xFFFFFFu);
+                }
+            }
+            CHECK153(xyzColors.size() >= 6,
+                     "153c: exported 3D XYZ PNG missing non-grid scatter data");
+            CHECK153(g3xyz->sp && g3xyz->sp->hull().maxVertex.z < 500.0,
+                     "153c: masked outlier distorted 3D XYZ hull");
+        }
         delWin153(app);
     }
 
@@ -533,6 +568,13 @@ int runSuite153PlotsLayoutAndOutput(ApplicationWindow * /*mw*/)
                 Table *outTbl = gadget->createOutputTable("S153GadgetOut");
                 CHECK153(outTbl != nullptr && outTbl->numRows() >= 2,
                          "153g (B-111): createOutputTable failed");
+                WorkbookManager *wm = WorkbookManager::instance(app);
+                if (wm && outTbl) {
+                    CHECK153(wm->bookOf(outTbl) == QLatin1String("S153Book"),
+                             "153g (B-111): gadget output table not attached to source Workbook");
+                    CHECK153(wm->currentSheet(QStringLiteral("S153Book")) == t,
+                             "153g (B-111): source sheet did not stay active in Workbook");
+                }
                 CHECK153(app->activeWindow() == ml,
                          "153g (B-111): active window did not stay on graph after To Sheet");
                 gadget->keepFittedCurveOnGraph();
