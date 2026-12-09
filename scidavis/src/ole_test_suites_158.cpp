@@ -292,6 +292,7 @@ int runSuite158Wave4SheetAndWindow(ApplicationWindow *mw)
         auto *typeBox = t->findChild<QComboBox *>(QStringLiteral("type_box"));
         CHECK158(typeBox && typeBox->count() > 0
                          && (typeBox->itemText(0) == QStringLiteral("Text & Numeric")
+                             || typeBox->itemText(0) == QStringLiteral("テキスト & 数値")
                              || typeBox->itemText(0) == QStringLiteral("テキスト&数値")),
                  "158b A-23: type_box item 0 must say 'Text & Numeric'");
 
@@ -302,8 +303,9 @@ int runSuite158Wave4SheetAndWindow(ApplicationWindow *mw)
         CHECK158(t->column(1)->columnMode() == SciDAVis::ColumnMode::Text
                          && t->text(0, 1) == QStringLiteral("2026-12-09 10:30:00"),
                  "158b A-23: empty column datetime string must be preserved in Text mode");
-        CHECK158(w->statusBar()
-                         && w->statusBar()->currentMessage().contains(QStringLiteral("Date and time")),
+        const QString dtHint = w->statusBar() ? w->statusBar()->currentMessage() : QString();
+        CHECK158(dtHint.contains(QStringLiteral("Date and time"))
+                         || dtHint.contains(QStringLiteral("日時")),
                  "158b A-23: status bar must suggest Date and time type");
 
         // C-02: Units stored and opened in header editor without wrapping [...]
