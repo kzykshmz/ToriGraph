@@ -1315,12 +1315,8 @@ void Graph::refreshMarkerPixelCaches()
     }
     for (int i = 0; i < (int)d_texts.size(); i++) {
         if (Legend *mrkT = (Legend *)d_plot->marker(d_texts[i])) {
-            if (mrkT == legend()) {
-                if (repositionAnchoredOutsideRightLegend())
-                    continue;
-                if (repositionPinnedLegend())
-                    continue;
-            }
+            if (mrkT == legend() && repositionAnchoredOutsideRightLegend())
+                continue;
             mrkT->refreshPixelOrigin();
         }
     }
@@ -1398,7 +1394,7 @@ void Graph::updateMarkersBoundingRect(const MarkerAxisState &before)
         if (mrkT == legend()) {
             if (repositionAnchoredOutsideRightLegend())
                 continue;
-            if (repositionPinnedLegend())
+            if (!unchanged(mrkT->xAxis(), mrkT->yAxis()) && repositionPinnedLegend())
                 continue;
         }
         if (!unchanged(mrkT->xAxis(), mrkT->yAxis())) {
@@ -4373,17 +4369,8 @@ void Graph::syncPinnedLegendOnReplot()
         return;
     }
 
-    if (!scalesSame || markerChanged) {
+    if (!scalesSame) {
         repositionPinnedLegend();
         return;
     }
-
-    const QwtScaleMap xm = d_plot->canvasMap(leg->xAxis());
-    const QwtScaleMap ym = d_plot->canvasMap(leg->yAxis());
-    const int curPx = qRound(xm.xTransform(leg->xValue()));
-    const int curPy = qRound(ym.xTransform(leg->yValue()));
-    const int wantPx = qRound(d_legend_rel_pos.x() * double(cw));
-    const int wantPy = qRound(d_legend_rel_pos.y() * double(ch));
-    if (qAbs(curPx - wantPx) > 1 || qAbs(curPy - wantPy) > 1)
-        repositionPinnedLegend();
 }

@@ -86,6 +86,29 @@ QWidget *findTabByTitlePrefix(QTabWidget *tw, const QString &enName, const QStri
 int runSuite156Wave4GraphDialogs(ApplicationWindow *mw)
 {
     g156Failures = 0;
+    struct InteractiveGuard156 {
+        QVariant prevNonInteractive;
+        QPointer<ApplicationWindow> win;
+        bool prevHeadless = false;
+        explicit InteractiveGuard156(ApplicationWindow *appWin)
+            : prevNonInteractive(qApp ? qApp->property("torigraph_noninteractive") : QVariant())
+            , win(appWin)
+            , prevHeadless(appWin ? appWin->isHeadlessMode() : false)
+        {
+            if (qApp)
+                qApp->setProperty("torigraph_noninteractive", false);
+            if (win)
+                win->setHeadlessMode(false);
+        }
+        ~InteractiveGuard156()
+        {
+            if (qApp)
+                qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
+            if (win)
+                win->setHeadlessMode(prevHeadless);
+        }
+    } interactiveGuard(mw);
+
     ApplicationWindow *w = mw ? mw : new ApplicationWindow();
     w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
     w->resize(1280, 820);
