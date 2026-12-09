@@ -122,6 +122,9 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 149, "runSuite149OriginProUiStyle", &runSuite149OriginProUiStyle },
     { 150, "runSuite150OriginGuiFixesWave1", &runSuite150OriginGuiFixesWave1 },
     { 151, "runSuite151OriginGuiFixesWave2", &runSuite151OriginGuiFixesWave2 },
+    { 152, "runSuite152OriginFormulaWorkbookFixes", &runSuite152OriginFormulaWorkbookFixes },
+    { 153, "runSuite153PlotsLayoutAndOutput", &runSuite153PlotsLayoutAndOutput },
+    { 154, "runSuite154OriginGuiFixesWave3", &runSuite154OriginGuiFixesWave3 },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

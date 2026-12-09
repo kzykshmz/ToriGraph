@@ -2150,25 +2150,25 @@ int runSuite113SwarmAuditRegressions(ApplicationWindow *mw)
                      "113h: Column::copy self-copy turned out-of-bounds rows into valid phantom values");
         }
 
-        // 2) MuParserScript NaN/Inf/huge row/col indices & lag formula cell(1, i-1)
+        // 2) MuParserScript NaN/Inf/huge row/col indices & lag formula cell(i-1, 1)
         {
             Table *tm = app->newTable(QStringLiteral("MuUb113h"), 3, 2);
             for (int r = 0; r < 3; ++r)
                 tm->setCell(r, 0, double(r + 1));
-            tm->column(1)->setFormula(Interval<int>(0, 2), QStringLiteral("cell(1, 1/0)"));
+            tm->column(1)->setFormula(Interval<int>(0, 2), QStringLiteral("cell(1/0, 1)"));
             tm->recalculate(1, false);
             CHECK113(tm->column(1)->isInvalid(0),
-                     "113h: cell(1, 1/0) did not mark row invalid");
-            tm->column(1)->setFormula(Interval<int>(0, 2), QStringLiteral("cell(1, 1e20)"));
+                     "113h: cell(1/0, 1) did not mark row invalid");
+            tm->column(1)->setFormula(Interval<int>(0, 2), QStringLiteral("cell(1e20, 1)"));
             tm->recalculate(1, false);
             CHECK113(tm->column(1)->isInvalid(0),
-                     "113h: cell(1, 1e20) did not mark row invalid");
-            tm->column(1)->setFormula(Interval<int>(0, 2), QStringLiteral("cell(1, i-1)"));
+                     "113h: cell(1e20, 1) did not mark row invalid");
+            tm->column(1)->setFormula(Interval<int>(0, 2), QStringLiteral("cell(i-1, 1)"));
             tm->recalculate(1, false);
             CHECK113(tm->column(1)->isInvalid(0) && !tm->column(1)->isInvalid(1)
                              && std::abs(tm->cell(1, 1) - 1.0) < 1e-9
                              && std::abs(tm->cell(2, 1) - 2.0) < 1e-9,
-                     "113h: lag formula cell(1, i-1) broke row-1 empty semantics");
+                     "113h: lag formula cell(i-1, 1) broke row-1 empty semantics");
         }
 
         // 3) SigmoidalFit (Boltzmann) on wide X [0, 2000] converges without Inf*0=NaN Jacobian blowup
