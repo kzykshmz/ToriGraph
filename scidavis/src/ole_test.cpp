@@ -125,6 +125,10 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 152, "runSuite152OriginFormulaWorkbookFixes", &runSuite152OriginFormulaWorkbookFixes },
     { 153, "runSuite153PlotsLayoutAndOutput", &runSuite153PlotsLayoutAndOutput },
     { 154, "runSuite154OriginGuiFixesWave3", &runSuite154OriginGuiFixesWave3 },
+    { 155, "runSuite155OriginKeysMenusWave4", &runSuite155OriginKeysMenusWave4 },
+    { 156, "runSuite156Wave4GraphDialogs", &runSuite156Wave4GraphDialogs },
+    { 157, "runSuite157AnalysisRecalcParity", &runSuite157AnalysisRecalcParity },
+    { 158, "runSuite158Wave4SheetAndWindow", &runSuite158Wave4SheetAndWindow },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

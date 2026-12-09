@@ -733,5 +733,9 @@ int runSuite151OriginGuiFixesWave2(ApplicationWindow *mw);
 int runSuite152OriginFormulaWorkbookFixes(ApplicationWindow *mw);
 int runSuite153PlotsLayoutAndOutput(ApplicationWindow *mw);
 int runSuite154OriginGuiFixesWave3(ApplicationWindow *mw);
+int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw);
+int runSuite156Wave4GraphDialogs(ApplicationWindow *mw);
+int runSuite157AnalysisRecalcParity(ApplicationWindow *mw);
+int runSuite158Wave4SheetAndWindow(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

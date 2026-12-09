@@ -231,9 +231,9 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
         const QStringList expectedWs = {
             "OriginMenu_File",       "OriginMenu_Edit",       "OriginMenu_View",
             "OriginMenu_Data",       "OriginMenu_Plot",       "OriginMenu_Column",
-            "OriginMenu_Worksheet",  "OriginMenu_Format",     "OriginMenu_Analysis",
-            "OriginMenu_Statistics", "OriginMenu_Tools",      "OriginMenu_Preferences",
-            "OriginMenu_Window",     "OriginMenu_Help"
+            "OriginMenu_Worksheet",  "OriginMenu_Analysis",   "OriginMenu_Statistics",
+            "OriginMenu_Tools",      "OriginMenu_Format",     "OriginMenu_Connectivity",
+            "OriginMenu_Preferences","OriginMenu_Window",     "OriginMenu_Help"
         };
         CHECK149(wsMenus == expectedWs,
                  "c: Worksheet menu order mismatch: " << wsMenus.join(",").toStdString());
@@ -243,10 +243,10 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
         const QStringList gMenus = topLevelMenuObjectNames(w);
         const QStringList expectedGraph = {
             "OriginMenu_File",       "OriginMenu_Edit",        "OriginMenu_View",
-            "OriginMenu_Graph",      "OriginMenu_Format",      "OriginMenu_Insert",
+            "OriginMenu_Insert",     "OriginMenu_Graph",       "OriginMenu_Format",
             "OriginMenu_Data",       "OriginMenu_Analysis",    "OriginMenu_Statistics",
-            "OriginMenu_Gadgets",    "OriginMenu_Tools",       "OriginMenu_Preferences",
-            "OriginMenu_Window",     "OriginMenu_Help"
+            "OriginMenu_Gadgets",    "OriginMenu_Tools",       "OriginMenu_Connectivity",
+            "OriginMenu_Preferences","OriginMenu_Window",      "OriginMenu_Help"
         };
         CHECK149(gMenus == expectedGraph,
                  "c: Graph2D menu order mismatch: " << gMenus.join(",").toStdString());
@@ -261,12 +261,12 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                  "c: unresolved icon names: "
                          << IconLoader::unresolvedIconNames().join(", ").toStdString());
 
-        // 149d: 7 Origin toolbars (ToriGraph extras hidden by default) + OriginLeftSideRail
+        // 149d: 8 Origin toolbars (ToriGraph extras hidden by default) + OriginLeftSideRail
         OriginStyleUiManager *om = w->originStyleUiManager();
         CHECK149(om != nullptr && om->isActive(), "d: OriginStyleUiManager not active");
         if (om) {
             const QList<QToolBar *> tbs = om->originToolBars();
-            CHECK149(tbs.size() == 7, "d: expected 7 Origin toolbars, got " << tbs.size());
+            CHECK149(tbs.size() == 8, "d: expected 8 Origin toolbars, got " << tbs.size());
             QSet<QString> seenNames;
             for (QToolBar *tb : tbs) {
                 CHECK149(tb != nullptr, "d: null toolbar");
@@ -492,17 +492,17 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                 CHECK149(hasThemes, "g: Preferences menu missing visible actionManageDialogThemes");
             }
 
-            // Unique Ctrl+W shared by File and Window menus; Ctrl+Q routed to Column Properties
+            // Unique Ctrl+F4 shared by File and Window menus (Ctrl+W is Whole Page in Origin A-02); Ctrl+Q routed to Column Properties
             QAction *actCloseWin = w->findChild<QAction *>(QStringLiteral("actionCloseWindow"));
             if (QMenu *winMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Window"))) {
                 int closeWindowMatches = 0;
                 for (QAction *a : winMenu->actions()) {
-                    if (a && a->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_W))
+                    if (a && a->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_F4))
                         ++closeWindowMatches;
                 }
                 CHECK149(closeWindowMatches == 1 && actCloseWin
                                  && winMenu->actions().contains(actCloseWin),
-                         "g: Window menu should reuse actionCloseWindow for Ctrl+W");
+                         "g: Window menu should reuse actionCloseWindow for Ctrl+F4");
             }
             QAction *actCloseAll =
                     w->findChild<QAction *>(QStringLiteral("actionCloseAllWindows"));
@@ -514,13 +514,13 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                          "g: OriginActColProperties missing Ctrl+Q shortcut");
             }
 
-            // Graph2D: Ctrl+J on CopyPageImage, Format Toolbar Axis/Layer/Curve guards, MiniToolbar Frame width
+            // Graph2D: Ctrl+J on CopyGraphOle (A-02), Format Toolbar Axis/Layer/Curve guards, MiniToolbar Frame width
             w->activateSubWindow(ml);
             pump149();
-            if (QAction *actCopyImg =
-                        w->findChild<QAction *>(QStringLiteral("actionCopyPageImage"))) {
-                CHECK149(actCopyImg->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_J)),
-                         "g: Graph2D CopyPageImage missing Ctrl+J shortcut");
+            if (QAction *actCopyOle =
+                        w->findChild<QAction *>(QStringLiteral("actionCopyGraphOle"))) {
+                CHECK149(actCopyOle->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_J)),
+                         "g: Graph2D actionCopyGraphOle missing Ctrl+J shortcut");
             }
             if (Graph *g = ml ? ml->activeGraph() : nullptr) {
                 QComboBox *fontCombo =
