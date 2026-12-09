@@ -193,6 +193,8 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
 
     QAction *actCloseWin = findAct("actionCloseWindow");
     QAction *actCloseAll = findAct("actionCloseAllWindows");
+    QAction *actNextWin = findAct("actionNextWindow");
+    QAction *actPrevWin = findAct("actionPrevWindow");
     QAction *actCmdPal = findAct("actionCommandPalette");
     QAction *actLoad = findAct("actionLoad");
     QAction *actReimport = findAct("actionReimportData");
@@ -247,6 +249,14 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
              "a: Origin Ctrl+F4 closes window");
     CHECK155(actWholePage && actWholePage->shortcut() == QKeySequence(QStringLiteral("Ctrl+W")),
              "a: Origin Ctrl+W is Whole Page");
+    CHECK155(actNextWin
+                     && actNextWin->shortcut()
+                             == QKeySequence(Qt::CTRL | Qt::Key_Tab),
+             "a: Origin Next Window moved off F5 onto Ctrl+Tab");
+    CHECK155(actPrevWin
+                     && actPrevWin->shortcut()
+                             == QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab),
+             "a: Origin Previous Window moved off F6 onto Ctrl+Shift+Tab");
     CHECK155(actCloseAll && actCloseAll->shortcut().isEmpty(),
              "a: Quit Ctrl+Q unbound in Origin mode");
     CHECK155(actColProps && actColProps->shortcut() == QKeySequence(QStringLiteral("Ctrl+Q")),
@@ -305,7 +315,7 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
                      && actAddText && actAddText->shortcut().isEmpty(),
              "a: single-key graph tools 2/3/4/6 are disabled while Table is active");
 
-    // Check contextual Ctrl+T ShortcutOverride on Table cell view
+    // Check contextual Ctrl+T ShortcutOverride and Ctrl+D Add Column on Table cell view
     if (QTableView *tv = tbl->findChild<QTableView *>()) {
         tv->setFocus();
         pump155(10);
@@ -313,6 +323,19 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
         QApplication::sendEvent(tv, &ov);
         CHECK155(ov.isAccepted(),
                  "a: Ctrl+T inside Table accepts ShortcutOverride for transpose paste");
+
+        const int colsBefore = tbl->numCols();
+        QWidget *target = tv->viewport() ? static_cast<QWidget *>(tv->viewport())
+                                         : static_cast<QWidget *>(tv);
+        QKeyEvent ovD(QEvent::ShortcutOverride, Qt::Key_D, Qt::ControlModifier);
+        QApplication::sendEvent(target, &ovD);
+        QKeyEvent kpD(QEvent::KeyPress, Qt::Key_D, Qt::ControlModifier);
+        QApplication::sendEvent(target, &kpD);
+        pump155(10);
+        CHECK155(ovD.isAccepted() && kpD.isAccepted() && tbl->numCols() == colsBefore + 1,
+                 "a: Ctrl+D inside Table triggers Add Column instead of Table::fillSelectionDown");
+        tbl->setNumCols(colsBefore);
+        pump155(10);
     }
 
     // Create Graph2D and verify graph-contextual shortcuts + single-keys 2/3/4/6 + spinbox safety
@@ -343,6 +366,14 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
                  "a: Ctrl+Alt+C/V are Copy/Paste Format");
         CHECK155(actCopyOle && actCopyOle->shortcut() == QKeySequence(QStringLiteral("Ctrl+J")),
                  "a: Ctrl+J on Graph2D is Copy Page (OLE)");
+        int ctrlJCount = 0;
+        const QKeySequence ctrlJSeq(Qt::CTRL | Qt::Key_J);
+        for (QAction *a : w->findChildren<QAction *>()) {
+            if (a && a->isEnabled() && a->shortcut() == ctrlJSeq)
+                ++ctrlJCount;
+        }
+        CHECK155(ctrlJCount == 1,
+                 "a: Ctrl+J on Graph2D is unique (found " << ctrlJCount << " enabled Ctrl+J actions)");
         CHECK155(actCopyPageImg
                          && actCopyPageImg->shortcut() == QKeySequence(QStringLiteral("Ctrl+Alt+O")),
                  "a: Ctrl+Alt+O on Graph2D is displaced Copy Page Image");
@@ -690,11 +721,19 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
     };
 
     for (const char *langTag : { "EN", "JA" }) {
-        if (std::string(langTag) == "JA")
+        if (std::string(langTag) == "JA") {
             w->switchToJapanese();
-        else
+            pump155(50);
+            const QString dependsJa = ApplicationWindow::tr("Depend&s on");
+            CHECK155(dependsJa.contains(QLatin1String("(&M)"))
+                             && !dependsJa.contains(QLatin1String("(&S)"))
+                             && !dependsJa.contains(QLatin1String("(&E)")),
+                     "f: JA Depend&s on uses (&M) to avoid Re&size (&S) and Duplicat&e (&E) clashes: "
+                             << dependsJa.toStdString());
+        } else {
             w->switchToEnglish();
-        pump155(50);
+            pump155(50);
+        }
 
         w->activateSubWindow(tbl);
         pump155();
@@ -739,6 +778,14 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
              "a-roundtrip: ToriGraph actionAddText Ctrl+Shift+T restored");
     CHECK155(actFitDlg && actFitDlg->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+Y")),
              "a-roundtrip: ToriGraph Fit Wizard Ctrl+Shift+Y restored");
+    CHECK155(actNextWin
+                     && actNextWin->shortcut()
+                             == QKeySequence(ApplicationWindow::tr("F5", "next window shortcut")),
+             "a-roundtrip: ToriGraph Next Window F5 restored");
+    CHECK155(actPrevWin
+                     && actPrevWin->shortcut()
+                             == QKeySequence(ApplicationWindow::tr("F6", "previous window shortcut")),
+             "a-roundtrip: ToriGraph Previous Window F6 restored");
 
     // Restore QSettings state
     if (hadAutoPlotKey)

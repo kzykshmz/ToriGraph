@@ -751,7 +751,8 @@ bool OriginStyleUiManager::eventFilter(QObject *watched, QEvent *event)
     if ((et == QEvent::ShortcutOverride || et == QEvent::KeyPress)
         && !QApplication::activeModalWidget() && !QApplication::activePopupWidget()) {
         auto *ke = static_cast<QKeyEvent *>(event);
-        if (ke->modifiers() == Qt::ControlModifier && ke->key() == Qt::Key_T) {
+        if (ke->modifiers() == Qt::ControlModifier
+            && (ke->key() == Qt::Key_T || ke->key() == Qt::Key_D)) {
             if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
                 QWidget *fw = QApplication::focusWidget();
                 QWidget *ww = qobject_cast<QWidget *>(watched);
@@ -761,14 +762,25 @@ bool OriginStyleUiManager::eventFilter(QObject *watched, QEvent *event)
                         && (qobject_cast<QLineEdit *>(fw) != nullptr
                             || qobject_cast<QTextEdit *>(fw) != nullptr
                             || qobject_cast<QPlainTextEdit *>(fw) != nullptr);
-                if (inTable && !inTextEditor && tbl->d_future_table) {
-                    if (et == QEvent::ShortcutOverride) {
+                if (inTable && !inTextEditor) {
+                    if (ke->key() == Qt::Key_T && tbl->d_future_table) {
+                        if (et == QEvent::ShortcutOverride) {
+                            ke->accept();
+                            return true;
+                        }
+                        tbl->d_future_table->pasteIntoSelectionTransposed();
                         ke->accept();
                         return true;
                     }
-                    tbl->d_future_table->pasteIntoSelectionTransposed();
-                    ke->accept();
-                    return true;
+                    if (ke->key() == Qt::Key_D) {
+                        if (et == QEvent::ShortcutOverride) {
+                            ke->accept();
+                            return true;
+                        }
+                        tbl->addCol();
+                        ke->accept();
+                        return true;
+                    }
                 }
             }
         }

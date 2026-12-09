@@ -2001,6 +2001,19 @@ void OriginStyleUiManager::retranslateOriginMenus()
     populatePlotMenu(d_last_menu_kind);
     populateGraphMenu(d_last_menu_kind);
     populateFormatMenu(d_last_menu_kind, d_app->activeWindow());
+    if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
+        populateColumnMenu(tbl);
+        populateWorksheetMenu(tbl);
+    } else {
+        if (d_last_col_menu_table)
+            populateColumnMenu(d_last_col_menu_table.data());
+        if (d_last_ws_menu_table)
+            populateWorksheetMenu(d_last_ws_menu_table.data());
+    }
+    if (Matrix *mat = qobject_cast<Matrix *>(d_app->activeWindow()))
+        populateMatrixMenu(mat);
+    else if (d_last_mat_menu_matrix)
+        populateMatrixMenu(d_last_mat_menu_matrix.data());
     populateInsertMenu();
     populateAnalysisMenu(d_last_menu_kind);
     populateStatisticsMenu(d_last_menu_kind);
@@ -2129,13 +2142,40 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
                  tr("Paste Format"));
     if (kind == WindowKind::Note) {
         setOriginKey(d_app->actionNoteExecute, QKeySequence(Qt::CTRL | Qt::Key_J), tr("Execute"));
+        for (int i = 0; i < d_silenced_script_exec_actions.size(); ++i) {
+            if (d_silenced_script_exec_actions.at(i))
+                d_silenced_script_exec_actions.at(i)->setShortcut(ApplicationWindow::tr("Ctrl+J"));
+        }
         setOriginKey(d_app->actionCopyGraphOle, QKeySequence(),
                      tr("Copy for PowerPoint (Editable)"));
     } else {
         setOriginKey(d_app->actionNoteExecute, QKeySequence(), tr("Execute"));
-        setOriginKey(d_app->actionCopyGraphOle, QKeySequence(Qt::CTRL | Qt::Key_J),
+        const QKeySequence ctrlJ(Qt::CTRL | Qt::Key_J);
+        for (QAction *act : d_app->findChildren<QAction *>()) {
+            if (!act || act == d_app->actionCopyGraphOle || act == d_app->actionNoteExecute)
+                continue;
+            QObject *par = act->parent();
+            if (par && par->inherits("ScriptEdit") && act->shortcut() == ctrlJ) {
+                bool already = false;
+                for (int i = 0; i < d_silenced_script_exec_actions.size(); ++i) {
+                    if (d_silenced_script_exec_actions.at(i) == act) {
+                        already = true;
+                        break;
+                    }
+                }
+                if (!already)
+                    d_silenced_script_exec_actions.append(act);
+                act->setShortcut(QKeySequence());
+            }
+        }
+        setOriginKey(d_app->actionCopyGraphOle, ctrlJ,
                      tr("Copy for PowerPoint (Editable)"));
     }
+
+    // A-02: F5 is Replot on Graph2D/3D, so move Next/Previous Window off F5/F6 onto Ctrl+Tab/Ctrl+Shift+Tab.
+    setOriginKey(d_app->actionNextWindow, QKeySequence(Qt::CTRL | Qt::Key_Tab), tr("Next Window"));
+    setOriginKey(d_app->actionPrevWindow, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab),
+                 tr("Previous Window"));
 
     // A-02: Ctrl+Shift+O -> Color Manager; Copy Page Image moves cleanly to Ctrl+Alt+O.
     setOriginKey(d_app->actionCopyPageImage, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O),
@@ -2265,6 +2305,17 @@ void OriginStyleUiManager::restoreClassicShortcuts()
         d_app->actionManageDialogThemes->setShortcut(QKeySequence());
     if (d_app->actionNoteExecute)
         d_app->actionNoteExecute->setShortcut(ApplicationWindow::tr("Ctrl+J"));
+    for (int i = 0; i < d_silenced_script_exec_actions.size(); ++i) {
+        if (d_silenced_script_exec_actions.at(i))
+            d_silenced_script_exec_actions.at(i)->setShortcut(ApplicationWindow::tr("Ctrl+J"));
+    }
+    d_silenced_script_exec_actions.clear();
+    if (d_app->actionNextWindow)
+        d_app->actionNextWindow->setShortcut(
+                QKeySequence(ApplicationWindow::tr("F5", "next window shortcut")));
+    if (d_app->actionPrevWindow)
+        d_app->actionPrevWindow->setShortcut(
+                QKeySequence(ApplicationWindow::tr("F6", "previous window shortcut")));
     if (d_app->actionCopyPageImage)
         d_app->actionCopyPageImage->setShortcut(ApplicationWindow::tr("Ctrl+Alt+C"));
     if (d_app->actionShowExplorer)

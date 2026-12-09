@@ -266,6 +266,7 @@ private:
     QPointer<Table> d_last_col_menu_table;
     QPointer<Table> d_last_ws_menu_table;
     QPointer<Matrix> d_last_mat_menu_matrix;
+    QList<QPointer<QAction>> d_silenced_script_exec_actions;
 };
 
 #endif // ORIGIN_STYLE_UI_MANAGER_H
