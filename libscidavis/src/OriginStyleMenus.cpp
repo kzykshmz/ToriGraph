@@ -59,9 +59,9 @@ void OriginStyleUiManager::buildOriginMenus()
     makeMenu(d_menu_format, QStringLiteral("OriginMenu_Format"), tr("F&ormat"));
     makeMenu(d_menu_insert, QStringLiteral("OriginMenu_Insert"), tr("&Insert"));
     makeMenu(d_menu_analysis, QStringLiteral("OriginMenu_Analysis"), tr("&Analysis"));
-    makeMenu(d_menu_statistics, QStringLiteral("OriginMenu_Statistics"), tr("S&tatistics"));
-    makeMenu(d_menu_gadgets, QStringLiteral("OriginMenu_Gadgets"), tr("Gadget&s"));
-    makeMenu(d_menu_tools, QStringLiteral("OriginMenu_Tools"), tr("Too&ls"));
+    makeMenu(d_menu_statistics, QStringLiteral("OriginMenu_Statistics"), tr("&Statistics"));
+    makeMenu(d_menu_gadgets, QStringLiteral("OriginMenu_Gadgets"), tr("Gadgets"));
+    makeMenu(d_menu_tools, QStringLiteral("OriginMenu_Tools"), tr("&Tools"));
     makeMenu(d_menu_preferences, QStringLiteral("OriginMenu_Preferences"), tr("P&references"));
     makeMenu(d_menu_window, QStringLiteral("OriginMenu_Window"), tr("&Window"));
     makeMenu(d_menu_help, QStringLiteral("OriginMenu_Help"), tr("&Help"));
@@ -597,6 +597,19 @@ void OriginStyleUiManager::populateWorksheetMenu(Table *tbl)
         tbl->d_future_table->fillProjectMenu(d_menu_worksheet);
         if (QAction *reimpAct = tbl->d_future_table->reimportSourceAction())
             reimpAct->setEnabled(tbl->hasImportSource());
+        for (QAction *wa : d_menu_worksheet->actions()) {
+            if (!wa)
+                continue;
+            const QString wt = wa->text();
+            if (wt == QLatin1String("&Dimensions")
+                || wt == QString::fromUtf8("行数・列数の設定(&D)")
+                || wt == QString::fromUtf8("次元(&D)")) {
+                wa->setText(tr("Dimensio&ns"));
+            } else if (wt == QLatin1String("&Find and Replace...")
+                       || wt == QString::fromUtf8("検索と置換(&F)...")) {
+                wa->setText(tr("Find and &Replace..."));
+            }
+        }
         d_menu_worksheet->setTitle(tr("Wor&ksheet"));
         d_menu_worksheet->addSeparator();
     }
@@ -675,6 +688,25 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
 
     if (mat && mat->d_future_matrix) {
         mat->d_future_matrix->fillProjectMenu(d_menu_matrix);
+        for (QAction *ma : d_menu_matrix->actions()) {
+            if (!ma)
+                continue;
+            const QString mt = ma->text();
+            if (mt == QLatin1String("&Dimensions")
+                || mt == QString::fromUtf8("行数・列数の設定(&D)")
+                || mt == QString::fromUtf8("次元(&D)")) {
+                ma->setText(tr("Dimensio&ns"));
+            } else if (mt == QLatin1String("Set &Coordinates")
+                       || mt == QString::fromUtf8("XY 座標範囲の設定(&C)")) {
+                ma->setText(tr("Set C&oordinates"));
+            } else if (mt == QLatin1String("Set Display &Format")
+                       || mt == QString::fromUtf8("数値表示書式の設定(&F)")) {
+                ma->setText(tr("Set Displa&y Format"));
+            } else if (mt == QLatin1String("&Import Image")
+                       || mt == QString::fromUtf8("画像のインポート(&I)")) {
+                ma->setText(tr("Im&port Image"));
+            }
+        }
         d_menu_matrix->setTitle(tr("&Matrix"));
         d_menu_matrix->addSeparator();
     }
@@ -1044,7 +1076,8 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         if (d_app->actionCopySelection)
             d_app->actionCopySelection->setEnabled(true);
         if (d_app->actionCopyPageImage)
-            d_app->actionCopyPageImage->setEnabled(kind == WindowKind::Graph2D);
+            d_app->actionCopyPageImage->setEnabled(kind == WindowKind::Graph2D
+                                                   || kind == WindowKind::Graph3D);
         if (d_app->actionPasteSelection)
             d_app->actionPasteSelection->setEnabled(true);
         if (d_app->actionClearSelection)
@@ -1115,7 +1148,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     if (d_app->pasteFormatSpecialMenu)
         d_app->pasteFormatSpecialMenu->setEnabled(isGraph2D);
     if (d_app->actionCopyGraphOle)
-        d_app->actionCopyGraphOle->setEnabled(isGraph2D);
+        d_app->actionCopyGraphOle->setEnabled(isGraph2D || kind == WindowKind::Graph3D);
     if (d_app->actionBatchPlot)
         d_app->actionBatchPlot->setEnabled(isGraph2D);
     if (d_app->actionUnzoom)
@@ -1133,7 +1166,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     syncOriginShortcutsForWindow(kind);
 
     if (d_menu_window) {
-        d_menu_window->setEnabled(w != nullptr);
+        d_menu_window->setEnabled(true);
         if (d_app->windowsMenu) {
             d_app->windowsMenuAboutToShow();
             d_menu_window->clear();
@@ -1151,7 +1184,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         }
     }
     if (d_app->windowsMenu)
-        d_app->windowsMenu->setEnabled(w != nullptr);
+        d_app->windowsMenu->setEnabled(true);
 
     QList<QMenu *> desiredMenus;
     switch (kind) {
@@ -1266,11 +1299,11 @@ void OriginStyleUiManager::retranslateOriginMenus()
     if (d_menu_analysis)
         d_menu_analysis->setTitle(tr("&Analysis"));
     if (d_menu_statistics)
-        d_menu_statistics->setTitle(tr("S&tatistics"));
+        d_menu_statistics->setTitle(tr("&Statistics"));
     if (d_menu_gadgets)
-        d_menu_gadgets->setTitle(tr("Gadget&s"));
+        d_menu_gadgets->setTitle(tr("Gadgets"));
     if (d_menu_tools)
-        d_menu_tools->setTitle(tr("Too&ls"));
+        d_menu_tools->setTitle(tr("&Tools"));
     if (d_menu_preferences)
         d_menu_preferences->setTitle(tr("P&references"));
     if (d_menu_window)

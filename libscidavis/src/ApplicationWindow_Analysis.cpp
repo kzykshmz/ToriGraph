@@ -498,10 +498,146 @@ void ApplicationWindow::showExpDecayDialog()
     showExpDecayDialog(1);
 }
 
+namespace {
+
+bool tableHasPlottableDataForAnalysis(Table *t, const QStringList &yCols, int startRow, int endRow)
+{
+    if (!t || t->numRows() <= 0 || yCols.isEmpty())
+        return false;
+    const int r0 = qBound(0, startRow, t->numRows() - 1);
+    const int r1 = (endRow < 0) ? (t->numRows() - 1) : qBound(r0, endRow, t->numRows() - 1);
+    for (const QString &yName : yCols) {
+        const int yi = t->colIndex(yName);
+        if (yi < 0)
+            continue;
+        const int xi = t->colX(yi);
+        Column *xCol = (xi >= 0) ? t->column(xi) : nullptr;
+        Column *yCol = t->column(yi);
+        if (!xCol || !yCol)
+            continue;
+        for (int r = r0; r <= r1; ++r) {
+            if (xCol->isInvalid(r) || yCol->isInvalid(r) || yCol->isMasked(r))
+                continue;
+            if (yCol->columnMode() == SciDAVis::ColumnMode::Numeric
+                && !std::isfinite(yCol->valueAt(r))) {
+                continue;
+            }
+            if (xCol->columnMode() == SciDAVis::ColumnMode::Numeric
+                && !std::isfinite(xCol->valueAt(r))) {
+                continue;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+void discardTemporaryAnalysisGraph(ApplicationWindow *app, MultiLayer *ml, Table *srcTable)
+{
+    if (!app || !ml)
+        return;
+    ml->askOnCloseEvent(false);
+    ml->setProperty(MyWidget::kUserDeleteProperty, QVariant());
+    ml->setProperty(MyWidget::kUserCloseRequestProperty, QVariant());
+    app->closeWindow(ml);
+    if (srcTable && app->windowsList().contains(srcTable))
+        app->activateSubWindow(srcTable);
+}
+
+struct TempAnalysisSnapshot {
+    QPointer<ApplicationWindow> app;
+    QPointer<MultiLayer> ml;
+    QPointer<Graph> g;
+    QPointer<Table> srcTable;
+    int initialCurves = 0;
+    int initialTextMarkers = 0;
+    int initialWindows = 0;
+    int initialLogLen = 0;
+
+    static TempAnalysisSnapshot capture(ApplicationWindow *a, MultiLayer *m, Table *t)
+    {
+        TempAnalysisSnapshot s;
+        s.app = a;
+        s.ml = m;
+        s.g = m ? m->activeGraph() : nullptr;
+        s.srcTable = t;
+        if (s.g) {
+            s.initialCurves = s.g->curves();
+            s.initialTextMarkers = s.g->textMarkerKeys().size();
+        }
+        if (a) {
+            s.initialWindows = a->windowsList().size();
+            s.initialLogLen = a->logInfo.size();
+        }
+        return s;
+    }
+
+    bool producedOutput() const
+    {
+        if (!app || !ml || !g)
+            return true;
+        if (g->curves() > initialCurves)
+            return true;
+        if (g->textMarkerKeys().size() > initialTextMarkers)
+            return true;
+        if (app->windowsList().size() > initialWindows)
+            return true;
+        if (app->logInfo.size() > initialLogLen)
+            return true;
+        return false;
+    }
+
+    void cleanupIfCancelled() const
+    {
+        if (app && ml && !producedOutput())
+            discardTemporaryAnalysisGraph(app.data(), ml.data(), srcTable.data());
+    }
+};
+
+void attachTempGraphCancelCleanup(QDialog *dlg, const TempAnalysisSnapshot &snap)
+{
+    if (!dlg || !snap.ml)
+        return;
+    auto handled = QSharedPointer<bool>::create(false);
+    auto runOnce = [handled, snap]() {
+        if (*handled)
+            return;
+        *handled = true;
+        snap.cleanupIfCancelled();
+    };
+    QObject::connect(dlg, &QDialog::finished, dlg, [runOnce](int) { runOnce(); });
+    QObject::connect(dlg, &QObject::destroyed, dlg, [runOnce]() { runOnce(); });
+}
+
+QString analysisOperationDisplayName(const QString &whichFit)
+{
+    if (whichFit == QLatin1String("fitLinear"))
+        return ApplicationWindow::tr("Linear Fit");
+    if (whichFit == QLatin1String("fitApparentLinear"))
+        return ApplicationWindow::tr("Apparent Linear Fit");
+    if (whichFit == QLatin1String("fitSigmoidal"))
+        return ApplicationWindow::tr("Boltzmann (Sigmoidal) Fit");
+    if (whichFit == QLatin1String("fitGauss"))
+        return ApplicationWindow::tr("Gaussian Fit");
+    if (whichFit == QLatin1String("fitLorentz"))
+        return ApplicationWindow::tr("Lorentzian Fit");
+    if (whichFit == QLatin1String("differentiate"))
+        return ApplicationWindow::tr("Differentiate");
+    return ApplicationWindow::tr("Analysis");
+}
+
+} // namespace
+
 static MultiLayer *resolveOrPlotTargetGraphForAnalysis(ApplicationWindow *app,
                                                         const QString &opLabel,
-                                                        Graph::CurveType defaultStyle = Graph::Scatter)
+                                                        Graph::CurveType defaultStyle = Graph::Scatter,
+                                                        bool *outCreatedTempGraph = nullptr,
+                                                        Table **outSourceTable = nullptr)
 {
+    if (outCreatedTempGraph)
+        *outCreatedTempGraph = false;
+    if (outSourceTable)
+        *outSourceTable = nullptr;
     if (!app)
         return nullptr;
 
@@ -548,9 +684,29 @@ static MultiLayer *resolveOrPlotTargetGraphForAnalysis(ApplicationWindow *app,
             startRow = t->firstSelectedRow(false);
             endRow = t->lastSelectedRow(false);
         }
-        MultiLayer *ml = app->multilayerPlot(t, cols, defaultStyle, startRow, endRow);
-        if (!ml || !ml->activeGraph() || !ml->activeGraph()->validCurvesDataSize())
+        if (!tableHasPlottableDataForAnalysis(t, cols, startRow, endRow)) {
+            if (!ApplicationWindow::isNonInteractiveContext(app)) {
+                app->showUxHint(ApplicationWindow::tr(
+                        "No valid numeric data in \"%1\" to run %2.")
+                                        .arg(t->name(), opLabel));
+            }
             return nullptr;
+        }
+        MultiLayer *ml = app->multilayerPlot(t, cols, defaultStyle, startRow, endRow);
+        if (!ml || !ml->activeGraph() || !ml->activeGraph()->validCurvesDataSize()) {
+            if (ml)
+                discardTemporaryAnalysisGraph(app, ml, t);
+            if (!ApplicationWindow::isNonInteractiveContext(app)) {
+                app->showUxHint(ApplicationWindow::tr(
+                        "No valid numeric data in \"%1\" to run %2.")
+                                        .arg(t->name(), opLabel));
+            }
+            return nullptr;
+        }
+        if (outCreatedTempGraph)
+            *outCreatedTempGraph = true;
+        if (outSourceTable)
+            *outSourceTable = t;
         app->activateSubWindow(ml);
         return ml;
     }
@@ -567,16 +723,22 @@ void ApplicationWindow::showExpDecayDialog(int type)
 {
     if (isNonInteractiveContext(this))
         return;
-    MultiLayer *ml =
-            resolveOrPlotTargetGraphForAnalysis(this, tr("Exponential Fit"), Graph::Scatter);
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
+            this, tr("Exponential Fit"), Graph::Scatter, &createdTemp, &srcTable);
     Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
+    const TempAnalysisSnapshot snap =
+            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
     ExpDecayDialog *edd = new ExpDecayDialog(type, this);
     edd->setAttribute(Qt::WA_DeleteOnClose);
     edd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
     connect(g, SIGNAL(destroyed()), edd, SLOT(close()));
+    if (createdTemp)
+        attachTempGraphCancelCleanup(edd, snap);
 
     edd->setGraph(g);
     edd->show();
@@ -596,17 +758,10 @@ void ApplicationWindow::showFitDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    QWidget *w = d_workspace.activeSubWindow();
-    if (!w)
-        return;
-
-    MultiLayer *plot = 0;
-    if (w->inherits("MultiLayer"))
-        plot = (MultiLayer *)w;
-    else if (w->inherits("Table"))
-        plot = multilayerPlot((Table *)w, ((Table *)w)->drawableColumnSelection(),
-                              Graph::LineSymbols);
-
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
+    MultiLayer *plot = resolveOrPlotTargetGraphForAnalysis(
+            this, tr("Nonlinear Curve Fit"), Graph::LineSymbols, &createdTemp, &srcTable);
     if (!plot)
         return;
 
@@ -614,6 +769,8 @@ void ApplicationWindow::showFitDialog()
     if (!g || !g->validCurvesDataSize())
         return;
 
+    const TempAnalysisSnapshot snap =
+            createdTemp ? TempAnalysisSnapshot::capture(this, plot, srcTable) : TempAnalysisSnapshot();
     FitDialog *fd = new FitDialog(this);
     fd->setAttribute(Qt::WA_DeleteOnClose);
     fd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(plot)));
@@ -621,6 +778,8 @@ void ApplicationWindow::showFitDialog()
     connect(fd, SIGNAL(saveFunctionsList(const QStringList &)), this,
             SLOT(saveFitFunctionsList(const QStringList &)));
     connect(plot, SIGNAL(destroyed()), fd, SLOT(close()));
+    if (createdTemp)
+        attachTempGraphCancelCleanup(fd, snap);
 
     fd->addUserFunctions(fitFunctions);
     fd->setGraph(g);
@@ -634,14 +793,21 @@ void ApplicationWindow::showFilterDialog(int filter)
 {
     if (isNonInteractiveContext(this))
         return;
-    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(this, tr("FFT Filter"), Graph::Line);
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
+            this, tr("FFT Filter"), Graph::Line, &createdTemp, &srcTable);
     Graph *g = ml ? ml->activeGraph() : nullptr;
     if (g && g->validCurvesDataSize()) {
+        const TempAnalysisSnapshot snap =
+                createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
         FilterDialog *fd = new FilterDialog(filter, this);
         fd->setAttribute(Qt::WA_DeleteOnClose);
         fd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
         fd->setGraph(g);
         fd->exec();
+        if (createdTemp)
+            snap.cleanupIfCancelled();
     }
 }
 
@@ -699,16 +865,23 @@ void ApplicationWindow::showSmoothDialog(int m)
 {
     if (isNonInteractiveContext(this))
         return;
-    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(this, tr("Smooth"), Graph::Line);
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
+            this, tr("Smooth"), Graph::Line, &createdTemp, &srcTable);
     Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
+    const TempAnalysisSnapshot snap =
+            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
     SmoothCurveDialog *sd = new SmoothCurveDialog(m, this);
     sd->setAttribute(Qt::WA_DeleteOnClose);
     sd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
     sd->setGraph(g);
     sd->exec();
+    if (createdTemp)
+        snap.cleanupIfCancelled();
 }
 
 void ApplicationWindow::showSmoothSavGolDialog()
@@ -730,16 +903,22 @@ void ApplicationWindow::showInterpolationDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    MultiLayer *ml =
-            resolveOrPlotTargetGraphForAnalysis(this, tr("Interpolate"), Graph::LineSymbols);
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
+            this, tr("Interpolate"), Graph::LineSymbols, &createdTemp, &srcTable);
     Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
+    const TempAnalysisSnapshot snap =
+            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
     InterpolationDialog *id = new InterpolationDialog(this);
     id->setAttribute(Qt::WA_DeleteOnClose);
     id->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
     connect(g, SIGNAL(destroyed()), id, SLOT(close()));
+    if (createdTemp)
+        attachTempGraphCancelCleanup(id, snap);
     id->setGraph(g);
     id->show();
 }
@@ -748,16 +927,22 @@ void ApplicationWindow::showFitPolynomDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    MultiLayer *ml =
-            resolveOrPlotTargetGraphForAnalysis(this, tr("Polynomial Fit"), Graph::Scatter);
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
+            this, tr("Polynomial Fit"), Graph::Scatter, &createdTemp, &srcTable);
     Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
+    const TempAnalysisSnapshot snap =
+            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
     PolynomFitDialog *pfd = new PolynomFitDialog(this);
     pfd->setAttribute(Qt::WA_DeleteOnClose);
     pfd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
     connect(g, SIGNAL(destroyed()), pfd, SLOT(close()));
+    if (createdTemp)
+        attachTempGraphCancelCleanup(pfd, snap);
     pfd->setGraph(g);
     pfd->show();
 }
@@ -771,15 +956,22 @@ void ApplicationWindow::showIntegrationDialog()
 {
     if (isNonInteractiveContext(this))
         return;
-    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(this, tr("Integrate"), Graph::Line);
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
+            this, tr("Integrate"), Graph::Line, &createdTemp, &srcTable);
     Graph *g = ml ? ml->activeGraph() : nullptr;
     if (!g || !g->validCurvesDataSize())
         return;
 
+    const TempAnalysisSnapshot snap =
+            createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
     IntDialog *id = new IntDialog(this);
     id->setAttribute(Qt::WA_DeleteOnClose);
     id->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
     connect(g, SIGNAL(destroyed()), id, SLOT(close()));
+    if (createdTemp)
+        attachTempGraphCancelCleanup(id, snap);
     id->setGraph(g);
     id->show();
 }
@@ -896,7 +1088,10 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
 
 void ApplicationWindow::analysis(const QString &whichFit)
 {
-    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(this, whichFit, Graph::Scatter);
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
+    MultiLayer *ml = resolveOrPlotTargetGraphForAnalysis(
+            this, analysisOperationDisplayName(whichFit), Graph::Scatter, &createdTemp, &srcTable);
     if (!ml)
         return;
 
@@ -918,8 +1113,13 @@ void ApplicationWindow::analysis(const QString &whichFit)
     } else if (isNonInteractiveContext(this) && !lst.isEmpty()) {
         if (g->curve(lst[0]))
             analyzeCurve(g, whichFit, lst[0]);
-    } else
+    } else {
+        const TempAnalysisSnapshot snap =
+                createdTemp ? TempAnalysisSnapshot::capture(this, ml, srcTable) : TempAnalysisSnapshot();
         showDataSetDialog(whichFit);
+        if (createdTemp)
+            snap.cleanupIfCancelled();
+    }
 }
 
 void ApplicationWindow::deleteFitTables()
@@ -1150,13 +1350,31 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                                                : d_workspace.currentSubWindow();
 
     MultiLayer *plot = nullptr;
+    bool createdTemp = false;
+    Table *srcTable = nullptr;
     if (w && w->inherits("MultiLayer")) {
         plot = static_cast<MultiLayer *>(w);
     } else if (w && w->inherits("Table")) {
         Table *t = static_cast<Table *>(w);
         QStringList cols = t->drawableColumnSelection();
-        if (!cols.isEmpty())
-            plot = multilayerPlot(t, cols, Graph::LineSymbols);
+        const int startRow = (t->selectedRowCount(false) >= 2) ? t->firstSelectedRow(false) : 0;
+        const int endRow = (t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false) : -1;
+        if (cols.isEmpty() || !tableHasPlottableDataForAnalysis(t, cols, startRow, endRow)) {
+            showUxHint(tr("No valid numeric data in \"%1\" to run %2.")
+                               .arg(t->name(), tr("Peak Analyzer")));
+            return;
+        }
+        plot = multilayerPlot(t, cols, Graph::LineSymbols, startRow, endRow);
+        if (plot && plot->activeGraph() && plot->activeGraph()->validCurvesDataSize()) {
+            createdTemp = true;
+            srcTable = t;
+        } else if (plot) {
+            discardTemporaryAnalysisGraph(this, plot, t);
+            plot = nullptr;
+            showUxHint(tr("No valid numeric data in \"%1\" to run %2.")
+                               .arg(t->name(), tr("Peak Analyzer")));
+            return;
+        }
     }
     if (!plot) {
         const QList<QMdiSubWindow *> swList = d_workspace.subWindowList();
@@ -1212,6 +1430,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
     dlg->setWindowTitle(tr("Peak Analyzer"));
     dlg->setMinimumSize(620, 540);
     d_active_peak_analyzer_dlg = dlg;
+    if (createdTemp)
+        attachTempGraphCancelCleanup(dlg, TempAnalysisSnapshot::capture(this, plot, srcTable));
 
     enum {
         ComboUserAnchorsLinear = 100,

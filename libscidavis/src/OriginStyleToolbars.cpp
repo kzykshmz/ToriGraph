@@ -410,6 +410,39 @@ bool isInlineFormatTextField(QWidget *fw, int *subRowOut = nullptr)
 
 } // namespace
 
+namespace {
+
+QString cleanActionLabelForToolbarTip(const QAction *act, const QString &fallback)
+{
+    if (!act)
+        return fallback;
+    QString raw = act->text();
+    if (raw.isEmpty())
+        raw = act->toolTip();
+    if (raw.isEmpty())
+        raw = fallback;
+    // Strip Japanese-style mnemonic suffix "(&X)" (and "(X)" if single-char mnemonic)
+    static const QRegularExpression jaMnemRe(QStringLiteral("\\(&[A-Za-z0-9]\\)"));
+    raw.remove(jaMnemRe);
+    QString out;
+    out.reserve(raw.size());
+    for (int i = 0; i < raw.size(); ++i) {
+        const QChar ch = raw.at(i);
+        if (ch == QLatin1Char('&')) {
+            if (i + 1 < raw.size() && raw.at(i + 1) == QLatin1Char('&')) {
+                out.append(QLatin1Char('&'));
+                ++i;
+            }
+            continue;
+        }
+        out.append(ch);
+    }
+    out = out.trimmed();
+    return out.isEmpty() ? fallback : out;
+}
+
+} // namespace
+
 void OriginStyleUiManager::buildOriginToolbars()
 {
     if (!d_app)
@@ -454,12 +487,11 @@ void OriginStyleUiManager::buildOriginToolbars()
             btn->setCheckable(act->isCheckable());
             btn->setChecked(act->isChecked());
             btn->setEnabled(act->isEnabled());
-            QString tip = !fallbackTip.isEmpty() ? fallbackTip : act->toolTip();
+            QString tip = cleanActionLabelForToolbarTip(act, fallbackTip);
             if (!act->shortcut().isEmpty())
                 tip += QStringLiteral(" (%1)").arg(act->shortcut().toString(QKeySequence::NativeText));
             btn->setToolTip(tip);
-            btn->setAccessibleName(fallbackTip.isEmpty() ? act->text().remove(QLatin1Char('&'))
-                                                       : fallbackTip);
+            btn->setAccessibleName(cleanActionLabelForToolbarTip(act, fallbackTip));
             connect(btn, &QToolButton::clicked, act, [act]() {
                 if (act->isEnabled())
                     act->trigger();
@@ -778,11 +810,13 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_line_width_combo->setObjectName(QStringLiteral("OriginTbFmt_LineWidthCombo"));
     d_fmt_line_width_combo->setAccessibleName(tr("Line Width"));
     d_fmt_line_width_combo->setToolTip(tr("Line Width"));
+    d_fmt_line_width_combo->setEditable(true);
+    d_fmt_line_width_combo->setInsertPolicy(QComboBox::NoInsert);
     d_fmt_line_width_combo->setIconSize(QSize(14, 14));
     const QFontMetrics lwFm(d_fmt_line_width_combo->font());
-    const int lwW = qMax(84, lwFm.horizontalAdvance(QStringLiteral("0.75")) + 14 + 42);
+    const int lwW = qMax(84, lwFm.horizontalAdvance(QStringLiteral("88.8")) + 14 + 42);
     d_fmt_line_width_combo->setMinimumWidth(lwW);
-    d_fmt_line_width_combo->setMaximumWidth(lwW + 6);
+    d_fmt_line_width_combo->setMaximumWidth(lwW + 8);
     for (double w : { 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0 }) {
         d_fmt_line_width_combo->addItem(makeLineWidthIcon(w),
                                         QStringLiteral("%1").arg(w), w);
@@ -791,8 +825,23 @@ void OriginStyleUiManager::buildOriginToolbars()
             [this](int idx) {
                 if (d_syncing_format || !d_fmt_line_width_combo || idx < 0)
                     return;
-                applyFormatLineWidth(d_fmt_line_width_combo->itemData(idx).toDouble());
+                bool ok = false;
+                double w = d_fmt_line_width_combo->itemData(idx).toDouble(&ok);
+                if (!ok || w <= 0.0)
+                    w = d_fmt_line_width_combo->itemText(idx).trimmed().toDouble(&ok);
+                if (ok && w > 0.0)
+                    applyFormatLineWidth(w);
             });
+    if (d_fmt_line_width_combo->lineEdit()) {
+        connect(d_fmt_line_width_combo->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
+            if (d_syncing_format || !d_fmt_line_width_combo)
+                return;
+            bool ok = false;
+            const double w = d_fmt_line_width_combo->currentText().trimmed().toDouble(&ok);
+            if (ok && w > 0.0)
+                applyFormatLineWidth(w);
+        });
+    }
     d_tb_format->addWidget(d_fmt_line_width_combo);
 
     d_fmt_line_style_combo = new QComboBox(d_tb_format);
@@ -860,10 +909,12 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_sym_size_combo->setObjectName(QStringLiteral("OriginTbFmt_SymbolSizeCombo"));
     d_fmt_sym_size_combo->setAccessibleName(tr("Symbol Size"));
     d_fmt_sym_size_combo->setToolTip(tr("Symbol Size"));
+    d_fmt_sym_size_combo->setEditable(true);
+    d_fmt_sym_size_combo->setInsertPolicy(QComboBox::NoInsert);
     const QFontMetrics symSzFm(d_fmt_sym_size_combo->font());
-    const int symSzW = qMax(60, symSzFm.horizontalAdvance(QStringLiteral("20")) + 38);
+    const int symSzW = qMax(68, symSzFm.horizontalAdvance(QStringLiteral("888")) + 38);
     d_fmt_sym_size_combo->setMinimumWidth(symSzW);
-    d_fmt_sym_size_combo->setMaximumWidth(symSzW + 6);
+    d_fmt_sym_size_combo->setMaximumWidth(symSzW + 8);
     for (int sz : { 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 20 }) {
         d_fmt_sym_size_combo->addItem(QString::number(sz), sz);
     }
@@ -871,8 +922,23 @@ void OriginStyleUiManager::buildOriginToolbars()
             [this](int idx) {
                 if (d_syncing_format || !d_fmt_sym_size_combo || idx < 0)
                     return;
-                applyFormatSymbolSize(d_fmt_sym_size_combo->itemData(idx).toInt());
+                bool ok = false;
+                int sz = d_fmt_sym_size_combo->itemData(idx).toInt(&ok);
+                if (!ok || sz <= 0)
+                    sz = d_fmt_sym_size_combo->itemText(idx).trimmed().toInt(&ok);
+                if (ok && sz > 0)
+                    applyFormatSymbolSize(sz);
             });
+    if (d_fmt_sym_size_combo->lineEdit()) {
+        connect(d_fmt_sym_size_combo->lineEdit(), &QLineEdit::editingFinished, this, [this]() {
+            if (d_syncing_format || !d_fmt_sym_size_combo)
+                return;
+            bool ok = false;
+            const int sz = d_fmt_sym_size_combo->currentText().trimmed().toInt(&ok);
+            if (ok && sz > 0)
+                applyFormatSymbolSize(sz);
+        });
+    }
     d_tb_format->addWidget(d_fmt_sym_size_combo);
 
     d_tb_format->addSeparator();
@@ -1099,7 +1165,7 @@ void OriginStyleUiManager::buildOriginToolbars()
     addMirroredBtn(d_tb_graph, d_app->actionAddInsetLayer,
                    QStringLiteral("OriginTbGraph_InsetLayerBtn"), QString(), tr("Add Inset Layer"));
     addMirroredBtn(d_tb_graph, d_app->actionAutomaticLayout,
-                   QStringLiteral("OriginTbGraph_AutoLayoutBtn"), QString(), tr("Arrange Layers"));
+                   QStringLiteral("OriginTbGraph_AutoLayoutBtn"), QString(), tr("Automatic Layout"));
     d_tb_graph->addSeparator();
 
     addMirroredBtn(d_tb_graph, d_app->actionNewLegend, QStringLiteral("OriginTbGraph_LegendBtn"),
@@ -1314,10 +1380,11 @@ void OriginStyleUiManager::syncMirroredButtonsForWindow(MyWidget *w)
             b.btn->setChecked(b.act->isChecked());
         if (b.iconId.isEmpty() && !b.act->icon().isNull())
             b.btn->setIcon(b.act->icon());
-        QString tip = !b.fallbackTip.isEmpty() ? b.fallbackTip : b.act->toolTip();
+        QString tip = cleanActionLabelForToolbarTip(b.act, b.fallbackTip);
         if (!b.act->shortcut().isEmpty())
             tip += QStringLiteral(" (%1)").arg(b.act->shortcut().toString(QKeySequence::NativeText));
         b.btn->setToolTip(tip);
+        b.btn->setAccessibleName(cleanActionLabelForToolbarTip(b.act, b.fallbackTip));
     }
 }
 
@@ -1832,17 +1899,25 @@ void OriginStyleUiManager::syncFormatToolbarFromSelection()
     }
 
     if (d_fmt_line_width_combo && lineWidth > 0.0) {
-        int bestIdx = -1;
-        double bestDiff = 1e9;
+        const QSignalBlocker lwBlock(d_fmt_line_width_combo);
+        int exactIdx = -1;
         for (int i = 0; i < d_fmt_line_width_combo->count(); ++i) {
-            const double d = std::abs(d_fmt_line_width_combo->itemData(i).toDouble() - lineWidth);
-            if (d < bestDiff) {
-                bestDiff = d;
-                bestIdx = i;
+            if (std::abs(d_fmt_line_width_combo->itemData(i).toDouble() - lineWidth) < 1e-4) {
+                exactIdx = i;
+                break;
             }
         }
-        if (bestIdx >= 0)
-            d_fmt_line_width_combo->setCurrentIndex(bestIdx);
+        if (exactIdx >= 0) {
+            d_fmt_line_width_combo->setCurrentIndex(exactIdx);
+        } else {
+            const QString lwTxt = (std::abs(lineWidth - std::round(lineWidth)) < 0.01)
+                    ? QString::number(qRound(lineWidth))
+                    : QString::number(lineWidth, 'g', 4);
+            d_fmt_line_width_combo->setCurrentIndex(-1);
+            d_fmt_line_width_combo->setEditText(lwTxt);
+        }
+        if (QLineEdit *le = d_fmt_line_width_combo->lineEdit())
+            le->setCursorPosition(0);
     }
     if (d_fmt_line_style_combo && lineStyleInt >= 0) {
         const int idx = d_fmt_line_style_combo->findData(lineStyleInt);
@@ -1855,17 +1930,16 @@ void OriginStyleUiManager::syncFormatToolbarFromSelection()
             d_fmt_sym_shape_combo->setCurrentIndex(idx);
     }
     if (d_fmt_sym_size_combo && symSizePx > 0) {
-        int bestIdx = -1;
-        int bestDiff = 999999;
-        for (int i = 0; i < d_fmt_sym_size_combo->count(); ++i) {
-            const int d = std::abs(d_fmt_sym_size_combo->itemData(i).toInt() - symSizePx);
-            if (d < bestDiff) {
-                bestDiff = d;
-                bestIdx = i;
-            }
+        const QSignalBlocker szBlock(d_fmt_sym_size_combo);
+        const int exactIdx = d_fmt_sym_size_combo->findData(symSizePx);
+        if (exactIdx >= 0) {
+            d_fmt_sym_size_combo->setCurrentIndex(exactIdx);
+        } else {
+            d_fmt_sym_size_combo->setCurrentIndex(-1);
+            d_fmt_sym_size_combo->setEditText(QString::number(symSizePx));
         }
-        if (bestIdx >= 0)
-            d_fmt_sym_size_combo->setCurrentIndex(bestIdx);
+        if (QLineEdit *le = d_fmt_sym_size_combo->lineEdit())
+            le->setCursorPosition(0);
     }
 
     d_syncing_format = false;

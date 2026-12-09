@@ -33,7 +33,7 @@ import os
 import re
 import sys
 from dataclasses import dataclass
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TSV_PATH = os.path.join(ROOT, "libscidavis", "src", "i18n", "ja_dictionary.tsv")
@@ -265,6 +265,124 @@ def check_entries(entries: List[Entry]) -> List[str]:
     return problems
 
 
+def _strip_en_mnemonic(text: str) -> str:
+    return re.sub(r"&(?!&)", "", text).replace("&&", "&").strip()
+
+
+def _strip_ja_mnemonic_and_punct(text: str) -> str:
+    s = re.sub(r"\(&[A-Za-z0-9]\)", "", text)
+    return s.rstrip(".…:： ").strip()
+
+
+def _lookup_ja(entries: List[Entry], en: str, ctx: str = "") -> str:
+    by_ctx: Dict[Tuple[str, str], str] = {(e.context, e.en): e.ja for e in entries}
+    cands = [
+        en,
+        _strip_en_mnemonic(en),
+        en.rstrip("."),
+        _strip_en_mnemonic(en).rstrip("."),
+    ]
+    for c in cands:
+        if ctx and (ctx, c) in by_ctx:
+            return _strip_ja_mnemonic_and_punct(by_ctx[(ctx, c)])
+        if ("", c) in by_ctx:
+            return _strip_ja_mnemonic_and_punct(by_ctx[("", c)])
+    return ""
+
+
+def check_action_and_shortcut_consistency(entries: List[Entry]) -> List[str]:
+    """A-12.3: Check same-action / same-shortcut Japanese translation consistency."""
+    problems: List[str] = []
+    menus_path = os.path.join(ROOT, "libscidavis", "src", "ApplicationWindow_Menus.cpp")
+    origin_menus_path = os.path.join(ROOT, "libscidavis", "src", "OriginStyleMenus.cpp")
+    origin_tb_path = os.path.join(ROOT, "libscidavis", "src", "OriginStyleToolbars.cpp")
+
+    for p in (menus_path, origin_menus_path, origin_tb_path):
+        if not os.path.exists(p):
+            return problems
+
+    with open(menus_path, encoding="utf-8", errors="replace") as fh:
+        menus_src = fh.read()
+    with open(origin_menus_path, encoding="utf-8", errors="replace") as fh:
+        origin_menus_src = fh.read()
+    with open(origin_tb_path, encoding="utf-8", errors="replace") as fh:
+        origin_tb_src = fh.read()
+
+    # Collect per-action text(), toolTip(), and shortcut() calls
+    action_texts: Dict[str, List[str]] = {}
+    action_tips: Dict[str, List[str]] = {}
+    action_shortcuts: Dict[str, List[str]] = {}
+
+    for src in (menus_src, origin_menus_src):
+        for var, txt in re.findall(r'(\w+)->setText\(\s*(?:ApplicationWindow::)?tr\(\s*"([^"]+)"\s*\)\s*\)', src):
+            action_texts.setdefault(var, []).append(txt)
+        for var, tip in re.findall(r'(\w+)->setToolTip\(\s*(?:ApplicationWindow::)?tr\(\s*"([^"]+)"\s*\)\s*\)', src):
+            action_tips.setdefault(var, []).append(tip)
+        for var, sc in re.findall(r'(\w+)->setShortcut\(\s*(?:ApplicationWindow::)?tr\(\s*"([^"]+)"\s*\)\s*\)', src):
+            action_shortcuts.setdefault(var, []).append(sc.upper())
+
+    # 1. Same QAction: same English core across setText() calls must translate identically
+    for var, txts in sorted(action_texts.items()):
+        seen_ja: Dict[str, Tuple[str, str]] = {}
+        for t in txts:
+            core_en = _strip_en_mnemonic(t).rstrip(".").lower()
+            ja = _lookup_ja(entries, t)
+            if not ja:
+                continue
+            if core_en in seen_ja and seen_ja[core_en][1] != ja:
+                problems.append(
+                    f"action {var}: 同一アクションの原文 {seen_ja[core_en][0]!r}/{t!r} で"
+                    f"訳語が不一致 ({seen_ja[core_en][1]!r} vs {ja!r})"
+                )
+            else:
+                seen_ja[core_en] = (t, ja)
+
+    # 2. Same QAction: when setText() and setToolTip() share the same English core,
+    # their Japanese translations must match (A-12.1 / A-12.3).
+    for var in sorted(set(action_texts) & set(action_tips)):
+        for t in action_texts[var]:
+            t_core = _strip_en_mnemonic(t).rstrip(".").lower()
+            t_ja = _lookup_ja(entries, t)
+            if not t_ja:
+                continue
+            for tip in action_tips[var]:
+                tip_core = _strip_en_mnemonic(tip).rstrip(".").lower()
+                if tip_core != t_core:
+                    continue
+                tip_ja = _lookup_ja(entries, tip)
+                if tip_ja and tip_ja != t_ja:
+                    problems.append(
+                        f"action {var}: メニュー名 {t!r}({t_ja!r}) とツールチップ "
+                        f"{tip!r}({tip_ja!r}) の訳語が不一致"
+                    )
+
+    # 3. Same QAction & same shortcut across menu/toolbar definitions:
+    # Check OriginStyleToolbars uses cleanActionLabelForToolbarTip(act, fallbackTip)
+    if "cleanActionLabelForToolbarTip(" not in origin_tb_src:
+        problems.append("OriginStyleToolbars.cpp: QAction text ベースのツールチップ統一ヘルパが見つかりません")
+
+    # 4. Same shortcut on actions with matching English core must not yield different JA
+    by_sc: Dict[str, List[Tuple[str, str, str]]] = {}
+    for var, scs in action_shortcuts.items():
+        for sc in set(scs):
+            for t in action_texts.get(var, []):
+                ja = _lookup_ja(entries, t)
+                if ja:
+                    by_sc.setdefault(sc, []).append((var, _strip_en_mnemonic(t).rstrip(".").lower(), ja))
+    for sc, items in sorted(by_sc.items()):
+        by_core: Dict[str, Tuple[str, str]] = {}
+        for var, core, ja in items:
+            if core in by_core and by_core[core][1] != ja:
+                problems.append(
+                    f"shortcut {sc}: 同義アクション {by_core[core][0]}/{var} ({core!r}) で"
+                    f"訳語が不一致 ({by_core[core][1]!r} vs {ja!r})"
+                )
+            else:
+                by_core[core] = (var, ja)
+
+    return problems
+
+
 SRC_PATTERN = re.compile(
     r'(?:\badd|\breg|registerExtraTranslation)\(\s*(?:QString::fromUtf8\()?"((?:[^"\\]|\\.)*)"\)?\s*,'
     r'\s*(?:QString::fromUtf8\()?"((?:[^"\\]|\\.)*)"')
@@ -323,6 +441,7 @@ def main(argv: List[str]) -> int:
     header, entries = read_tsv(args.tsv)
 
     problems = check_entries(entries)
+    problems.extend(check_action_and_shortcut_consistency(entries))
     for p in problems:
         print(p)
     if args.sources:

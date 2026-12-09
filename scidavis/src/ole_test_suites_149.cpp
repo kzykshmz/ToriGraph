@@ -782,7 +782,7 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                         }
                     }
 
-                    // PlotDialog compact width + beside-graph placement
+                    // PlotDialog compact width + OriginPro modal centered placement (A-28)
                     {
                         PlotDialog *pd = new PlotDialog(true, w.w);
                         pd->setAttribute(Qt::WA_DeleteOnClose);
@@ -797,8 +797,22 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                                  "h: PlotDialog width exceeds screen (" << pd->width() << " px)");
                         CHECK149(!scr || pd->height() <= scr->availableGeometry().height(),
                                  "h: PlotDialog height exceeds screen (" << pd->height() << " px)");
-                        if (scr && scr->availableGeometry().width()
-                                           >= canvasRect.width() + pd->width() + 60) {
+                        if (w.w->isOriginProUiStyle()) {
+                            CHECK149(pd->windowModality() == Qt::ApplicationModal,
+                                     "h: Origin mode PlotDialog should be ApplicationModal");
+                            const QRect winRect = w.w->frameGeometry();
+                            const QPoint dc = pd->frameGeometry().center();
+                            const QPoint wc = winRect.center();
+                            CHECK149(winRect.contains(dc),
+                                     "h: Origin mode PlotDialog center (" << dc.x() << "," << dc.y()
+                                     << ") outside parent window (" << winRect.x() << ","
+                                     << winRect.y() << " " << winRect.width() << "x"
+                                     << winRect.height() << ")");
+                            CHECK149(qAbs(dc.x() - wc.x()) <= 160 && qAbs(dc.y() - wc.y()) <= 160,
+                                     "h: Origin mode PlotDialog not centered on parent window");
+                        } else if (scr
+                                   && scr->availableGeometry().width()
+                                              >= canvasRect.width() + pd->width() + 60) {
                             CHECK149(!pd->geometry().intersects(canvasRect),
                                      "h: PlotDialog overlapped canvas despite free screen space");
                         }

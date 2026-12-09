@@ -29,6 +29,7 @@
 
 #include "globals.h"
 #include "qwt_global.h"
+#include <QApplication>
 #include <QMessageBox>
 #include <QIcon>
 #include <QObject>
@@ -151,6 +152,8 @@ void SciDAVis::about()
     QDialog *dialog = new QDialog(0, flags);
     Ui::SciDAVisAbout ui;
     ui.setupUi(dialog);
+    if (!QApplication::windowIcon().isNull())
+        dialog->setWindowIcon(QApplication::windowIcon());
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(QObject::tr("About ToriGraph"));
     ui.version_label->setText(versionString() + extraVersion());

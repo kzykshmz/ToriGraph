@@ -84,6 +84,41 @@ QPoint s_smrPressPos(0, 0);
 bool s_smrIsMoveOp = false;
 bool s_forwardingSmr = false;
 
+struct PointerMarqueeState {
+    bool active = false;
+    bool additive = false;
+    QPoint origin;
+    QPointer<QRubberBand> band;
+};
+
+QHash<const CanvasPicker *, PointerMarqueeState> &pointerMarquees()
+{
+    static QHash<const CanvasPicker *, PointerMarqueeState> s_map;
+    return s_map;
+}
+
+bool segmentIntersectsRect(const QPoint &p1, const QPoint &p2, const QRect &r)
+{
+    if (r.contains(p1) || r.contains(p2))
+        return true;
+    const QRect segBounds = QRect(p1, p2).normalized();
+    if (!segBounds.intersects(r))
+        return false;
+    const QLineF seg(p1, p2);
+    const QLineF edges[4] = {
+        QLineF(r.topLeft(), r.topRight()),
+        QLineF(r.topRight(), r.bottomRight()),
+        QLineF(r.bottomRight(), r.bottomLeft()),
+        QLineF(r.bottomLeft(), r.topLeft())
+    };
+    QPointF isect;
+    for (const QLineF &edge : edges) {
+        if (seg.intersect(edge, &isect) == QLineF::BoundedIntersection)
+            return true;
+    }
+    return false;
+}
+
 double canvasDprScale(const Plot *pl)
 {
     if (!pl || !pl->canvas())
@@ -318,6 +353,12 @@ CanvasPicker::~CanvasPicker()
     hidePassiveHoverTooltip();
     if (d_z_marquee_band)
         delete d_z_marquee_band;
+    auto it = pointerMarquees().find(this);
+    if (it != pointerMarquees().end()) {
+        if (it->band)
+            delete it->band;
+        pointerMarquees().erase(it);
+    }
 }
 
 void CanvasPicker::hidePassiveHoverTooltip()
@@ -340,6 +381,16 @@ bool CanvasPicker::cancelActiveInteraction()
         if (plotWidget && plotWidget->canvas())
             plotWidget->canvas()->setCursor(Qt::ArrowCursor);
         return true;
+    }
+
+    {
+        auto it = pointerMarquees().find(this);
+        if (it != pointerMarquees().end() && it->active) {
+            it->active = false;
+            if (it->band)
+                it->band->hide();
+            return true;
+        }
     }
 
     if (d_ref_line_dragging) {
@@ -540,6 +591,15 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
             if (!s_forwardingSmr && smr->parentWidget() == plotWidget->canvas()) {
                 if (e->type() == QEvent::MouseButtonPress) {
                     const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
+                    if (me->button() == Qt::LeftButton
+                        && (me->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) {
+                        const QPoint canvasPos = smr->mapTo(plotWidget->canvas(), me->pos());
+                        QMouseEvent canvasEv(QEvent::MouseButtonPress, canvasPos, me->windowPos(),
+                                             me->screenPos(), me->button(), me->buttons(),
+                                             me->modifiers(), me->source());
+                        if (selectMarker(&canvasEv))
+                            return true;
+                    }
                     if (me->button() == Qt::LeftButton) {
                         s_smrDragTarget = smr;
                         s_smrPressPos = me->pos();
@@ -583,9 +643,14 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
     }
 
     if (e->type() == QEvent::ChildAdded) {
-        if (auto *smr = qobject_cast<SelectionMoveResizer *>(
-                    static_cast<QChildEvent *>(e)->child())) {
+        QPointer<QObject> ch(static_cast<QChildEvent *>(e)->child());
+        if (auto *smr = qobject_cast<SelectionMoveResizer *>(ch.data())) {
             smr->installEventFilter(this);
+        } else if (ch) {
+            QTimer::singleShot(0, this, [this, ch]() {
+                if (auto *smr = qobject_cast<SelectionMoveResizer *>(ch.data()))
+                    smr->installEventFilter(this);
+            });
         }
         return false;
     }
@@ -876,12 +941,22 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 // Pull keyboard focus off any title label / scale widget that kept it,
                 // so a later Delete / arrow key cannot act on an unselected title.
                 plotWidget->canvas()->setFocus(Qt::MouseFocusReason);
+                if (me->button() == Qt::LeftButton && !g->zoomOn() && !g->activeTool()
+                    && !g->rangeSelectorsEnabled() && !g->drawLineActive() && !g->drawTextActive()
+                    && !plotWidget->isZKeyPressed() && !(me->modifiers() & Qt::AltModifier)) {
+                    PointerMarqueeState &ms = pointerMarquees()[this];
+                    ms.active = true;
+                    ms.additive = additiveClick;
+                    ms.origin = me->pos();
+                    if (ms.band)
+                        ms.band->hide();
+                }
                 if (additiveClick && g->markerSelected())
                     return true;
             }
         }
 
-        return !(me->modifiers() & Qt::ShiftModifier);
+        return !(me->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier));
     } break;
 
     case QEvent::MouseButtonDblClick: {
@@ -1009,6 +1084,31 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 d_z_marquee_band->setGeometry(box);
             }
             return true;
+        }
+
+        {
+            auto it = pointerMarquees().find(this);
+            if (it != pointerMarquees().end() && it->active) {
+                PointerMarqueeState &ms = *it;
+                if (!(me->buttons() & Qt::LeftButton)) {
+                    ms.active = false;
+                    if (ms.band)
+                        ms.band->hide();
+                    return false;
+                }
+                const int thresh = qMax(4, QApplication::startDragDistance());
+                if ((me->pos() - ms.origin).manhattanLength() >= thresh
+                    || (ms.band && ms.band->isVisible())) {
+                    if (!ms.band)
+                        ms.band = new QRubberBand(QRubberBand::Rectangle, plotWidget->canvas());
+                    const QRect box = QRect(ms.origin, me->pos())
+                                              .normalized()
+                                              .intersected(plotWidget->canvas()->rect());
+                    ms.band->setGeometry(box);
+                    ms.band->show();
+                    return true;
+                }
+            }
         }
 
         if (d_ref_line_dragging) {
@@ -1260,11 +1360,70 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
             return true;
         }
 
+        if (me->button() == Qt::LeftButton) {
+            auto it = pointerMarquees().find(this);
+            if (it != pointerMarquees().end() && it->active) {
+                PointerMarqueeState &ms = *it;
+                ms.active = false;
+                const bool hadBand = ms.band && ms.band->isVisible();
+                if (ms.band)
+                    ms.band->hide();
+                const QRect cr = plotWidget->canvas()->rect();
+                const QRect box = QRect(ms.origin, me->pos()).normalized().intersected(cr);
+                if (hadBand && box.width() >= 4 && box.height() >= 4) {
+                    if (d_editing_marker) {
+                        d_editing_marker->setEditable(false);
+                        d_editing_marker = nullptr;
+                    }
+                    if (!ms.additive && g->markerSelected())
+                        g->deselectMarker();
+
+                    QVector<QPair<int, Graph::GraphSelection::Kind>> hits;
+                    for (int k : g->textMarkerKeys()) {
+                        if (Legend *m = g->textMarker(k)) {
+                            if (m->isVisible() && m->rect().intersects(box)) {
+                                const auto kind = (g->legend() == m)
+                                        ? Graph::GraphSelection::LegendBox
+                                        : Graph::GraphSelection::TextAnnotation;
+                                hits.append(qMakePair(k, kind));
+                            }
+                        }
+                    }
+                    for (int k : g->imageMarkerKeys()) {
+                        if (ImageMarker *m = g->imageMarker(k)) {
+                            if (m->isVisible() && m->rect().intersects(box))
+                                hits.append(qMakePair(k, Graph::GraphSelection::ImageAnnotation));
+                        }
+                    }
+                    for (int k : g->lineMarkerKeys()) {
+                        if (ArrowMarker *m = g->arrow(k)) {
+                            if (m->isVisible()
+                                && (m->rect().adjusted(-2, -2, 2, 2).intersects(box)
+                                    || segmentIntersectsRect(m->startPoint(), m->endPoint(), box))) {
+                                hits.append(qMakePair(k, Graph::GraphSelection::ArrowAnnotation));
+                            }
+                        }
+                    }
+
+                    if (!hits.isEmpty()) {
+                        for (const auto &h : hits)
+                            g->setSelectedMarker(h.first, g->markerSelected());
+                        g->setCurrentSelection({ hits.last().second, hits.last().first, -1 });
+                        if (auto *smr = plotWidget->canvas()->findChild<SelectionMoveResizer *>())
+                            smr->installEventFilter(this);
+                    } else if (!ms.additive) {
+                        g->setCurrentSelection({ Graph::GraphSelection::Layer, -1, -1 });
+                    }
+                    return true;
+                }
+            }
+        }
+
         if (me->button() == Qt::LeftButton && d_left_click_pending) {
             d_left_click_pending = false;
             if ((me->pos() - d_press_pos).manhattanLength() <= 5
                 && !g->zoomOn() && !g->activeTool() && !g->rangeSelectorsEnabled()
-                && !(me->modifiers() & Qt::ShiftModifier)
+                && !(me->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))
                 && !g->markerSelected() && !d_editing_marker && !g->isPiePlot()) {
                 GraphMiniToolbar *bar = GraphMiniToolbar::isMiniToolbarEnabled()
                         ? GraphMiniToolbar::instance()
@@ -1805,8 +1964,59 @@ bool CanvasPicker::selectMarker(const QMouseEvent *e)
         return false;
 
     const QPoint point = e->pos();
+    const bool shiftMod = (e->modifiers() & Qt::ShiftModifier) != 0;
+    const bool ctrlMod = (e->modifiers() & Qt::ControlModifier) != 0;
+    const bool additiveMod = shiftMod || ctrlMod;
+
+    // If an ArrowMarker is currently in single-edit mode and the user starts Shift/Ctrl
+    // multi-selection on another marker, promote that arrow into SelectionMoveResizer first.
+    auto clearOrPromoteEditingMarker = [&](const ArrowMarker *skipArrow = nullptr) {
+        if (!d_editing_marker || d_editing_marker == skipArrow)
+            return;
+        ArrowMarker *prev = d_editing_marker;
+        d_editing_marker->setEditable(false);
+        d_editing_marker = nullptr;
+        if (additiveMod) {
+            for (int k : g->lineMarkerKeys()) {
+                if (g->arrow(k) == prev) {
+                    g->setSelectedMarker(k, g->markerSelected());
+                    break;
+                }
+            }
+        }
+    };
+
+    auto markerKindForKey = [g](long key) -> Graph::GraphSelection::Kind {
+        if (g->textMarkerKeys().contains(int(key))) {
+            Legend *leg = g->textMarker(key);
+            return (g->legend() == leg) ? Graph::GraphSelection::LegendBox
+                                        : Graph::GraphSelection::TextAnnotation;
+        }
+        if (g->imageMarkerKeys().contains(int(key)))
+            return Graph::GraphSelection::ImageAnnotation;
+        if (g->lineMarkerKeys().contains(int(key)))
+            return Graph::GraphSelection::ArrowAnnotation;
+        return Graph::GraphSelection::Layer;
+    };
+
+    auto toggleOutOfResizer = [&](SelectionMoveResizer *smr, auto *markerPtr) -> bool {
+        if (!smr || !markerPtr || !smr->contains(markerPtr))
+            return false;
+        smr->removeAll(markerPtr);
+        const QList<long> rem = smr->selectedMarkerKeysForGraph(g);
+        if (rem.isEmpty()) {
+            g->deselectMarker();
+            g->setCurrentSelection({ Graph::GraphSelection::Layer, -1, -1 });
+        } else {
+            const long keepKey = rem.last();
+            g->setSelectedMarker(keepKey, true);
+            g->setCurrentSelection({ markerKindForKey(keepKey), int(keepKey), -1 });
+        }
+        return true;
+    };
+
     auto forwardPressToResizer = [&](const QMouseEvent *me) {
-        if (me->button() != Qt::LeftButton || (me->modifiers() & Qt::ShiftModifier))
+        if (me->button() != Qt::LeftButton || (me->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier)))
             return;
         SelectionMoveResizer *resizer =
                 plotWidget->canvas()->findChild<SelectionMoveResizer *>();
@@ -1821,6 +2031,8 @@ bool CanvasPicker::selectMarker(const QMouseEvent *e)
         QCoreApplication::sendEvent(resizer, &mappedPress);
     };
 
+    SelectionMoveResizer *curSmr = plotWidget->canvas()->findChild<SelectionMoveResizer *>();
+
     // Hit-test topmost (last created, drawn last) first so an annotation placed over
     // the legend wins over the legend underneath it.
     const QVector<int> textKeys = g->textMarkerKeys();
@@ -1830,11 +2042,14 @@ bool CanvasPicker::selectMarker(const QMouseEvent *e)
         if (!m || !m->isVisible())
             continue;
         if (m->rect().contains(point)) {
-            if (d_editing_marker) {
-                d_editing_marker->setEditable(false);
-                d_editing_marker = nullptr;
+            clearOrPromoteEditingMarker();
+            if (ctrlMod && curSmr && curSmr->contains(m)) {
+                toggleOutOfResizer(curSmr, m);
+                return true;
             }
-            g->setSelectedMarker(i, e->modifiers() & Qt::ShiftModifier);
+            g->setSelectedMarker(i, additiveMod);
+            if (auto *smr = plotWidget->canvas()->findChild<SelectionMoveResizer *>())
+                smr->installEventFilter(this);
             const Graph::GraphSelection::Kind kind = (g->legend() == m)
                     ? Graph::GraphSelection::LegendBox
                     : Graph::GraphSelection::TextAnnotation;
@@ -1850,11 +2065,14 @@ bool CanvasPicker::selectMarker(const QMouseEvent *e)
         if (!m || !m->isVisible())
             continue;
         if (m->rect().contains(point)) {
-            if (d_editing_marker) {
-                d_editing_marker->setEditable(false);
-                d_editing_marker = nullptr;
+            clearOrPromoteEditingMarker();
+            if (ctrlMod && curSmr && curSmr->contains(m)) {
+                toggleOutOfResizer(curSmr, m);
+                return true;
             }
-            g->setSelectedMarker(i, e->modifiers() & Qt::ShiftModifier);
+            g->setSelectedMarker(i, additiveMod);
+            if (auto *smr = plotWidget->canvas()->findChild<SelectionMoveResizer *>())
+                smr->installEventFilter(this);
             g->setCurrentSelection({ Graph::GraphSelection::ImageAnnotation, i, -1 });
             forwardPressToResizer(e);
             return true;
@@ -1874,12 +2092,26 @@ bool CanvasPicker::selectMarker(const QMouseEvent *e)
                                          + 0.5)));
         const double dist = mrkL->dist(point.x(), point.y());
         if (dist <= d) {
-            if (d_editing_marker && d_editing_marker != mrkL) {
-                d_editing_marker->setEditable(false);
-                d_editing_marker = nullptr;
+            clearOrPromoteEditingMarker(mrkL);
+            if (ctrlMod && curSmr && curSmr->contains(mrkL)) {
+                toggleOutOfResizer(curSmr, mrkL);
+                return true;
             }
-            if (e->modifiers() & Qt::ShiftModifier) {
-                g->setSelectedMarker(i, true);
+            if (ctrlMod && d_editing_marker == mrkL) {
+                mrkL->setEditable(false);
+                d_editing_marker = nullptr;
+                g->deselectMarker();
+                g->setCurrentSelection({ Graph::GraphSelection::Layer, -1, -1 });
+                return true;
+            }
+            if (additiveMod) {
+                if (d_editing_marker == mrkL) {
+                    mrkL->setEditable(false);
+                    d_editing_marker = nullptr;
+                }
+                g->setSelectedMarker(i, g->markerSelected());
+                if (auto *smr = plotWidget->canvas()->findChild<SelectionMoveResizer *>())
+                    smr->installEventFilter(this);
                 g->setCurrentSelection({ Graph::GraphSelection::ArrowAnnotation, i, -1 });
                 forwardPressToResizer(e);
                 return true;

@@ -1041,6 +1041,27 @@ ApplicationWindow::ApplicationWindow()
                 return false;
             const QEvent::Type et = event->type();
             if (watched == this) {
+                if (et == QEvent::Show) {
+                    MyWidget *reactivateMax = nullptr;
+                    for (QMdiSubWindow *sw : d_workspace.subWindowList()) {
+                        MyWidget *mw = qobject_cast<MyWidget *>(sw);
+                        if (!mw || !mw->property("_tg_pending_show_maximize").toBool())
+                            continue;
+                        mw->setProperty("_tg_pending_show_maximize", QVariant());
+                        const bool wantAct = mw->property("_tg_pending_show_activate").toBool();
+                        mw->setProperty("_tg_pending_show_activate", QVariant());
+                        mw->setProperty("_tg_origin_framed", true);
+                        mw->showMaximized();
+                        mw->setStatus(MyWidget::Maximized);
+                        if (wantAct)
+                            reactivateMax = mw;
+                    }
+                    if (reactivateMax) {
+                        d_workspace.setActiveSubWindow(reactivateMax);
+                        reactivateMax->showMaximized();
+                        reactivateMax->setStatus(MyWidget::Maximized);
+                    }
+                }
                 if (et == QEvent::Resize || et == QEvent::Show
                     || et == QEvent::WindowStateChange) {
                     updateGraphInspectorResponsiveness();
@@ -1745,8 +1766,10 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
     QString s = "geometry\t";
     const bool hide = hidden(w) || w->status() == MyWidget::Hidden;
     const bool tabbed = isTabbedWorkspaceView();
-    if (!tabbed && w->status() == MyWidget::Maximized && !hide) {
-        QRect nr = w->normalGeometry();
+    if (!tabbed && (w->status() == MyWidget::Maximized || w->isMaximized()) && !hide) {
+        QRect nr = w->property("_tg_normal_geo").toRect();
+        if (!nr.isValid() || nr.width() < 120 || nr.height() < 120)
+            nr = w->normalGeometry();
         if (!nr.isValid() || nr.width() < 120 || nr.height() < 120) {
             nr = w->parent() ? QRect(w->pos(), w->frameGeometry().size()) : QRect(0, 0, 500, 400);
         }
@@ -1795,15 +1818,27 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
 
 void ApplicationWindow::restoreWindowGeometry(ApplicationWindow *app, MyWidget *w, const QString s)
 {
+    if (!app || !w)
+        return;
+    if (!w->property("_tg_geo_filter").toBool()) {
+        w->setProperty("_tg_geo_filter", true);
+        w->installEventFilter(app);
+    }
     w->blockSignals(true);
     const QString caption = w->name();
     const QStringList lst = s.trimmed().split("\t");
     const bool isHidden = lst.contains("hidden");
 
     if (lst.contains("minimized")) {
-        if (lst.count() > 4)
-            w->setGeometry(lst[1].toInt(), lst[2].toInt(), lst[3].toInt(), lst[4].toInt());
+        if (lst.count() > 4) {
+            const QRect nr(lst[1].toInt(), lst[2].toInt(), lst[3].toInt(), lst[4].toInt());
+            w->setGeometry(nr);
+            if (nr.width() >= 120 && nr.height() >= 120)
+                w->setProperty("_tg_normal_geo", nr);
+        }
         w->setStatus(MyWidget::Minimized);
+        w->setProperty("_tg_restore_pending_status", int(MyWidget::Minimized));
+        w->setProperty("_tg_origin_framed", true);
         app->setListView(caption, tr("Minimized"));
     } else if (lst.contains("maximized") && !isHidden) {
         if (lst.count() > 4) {
@@ -1812,18 +1847,27 @@ void ApplicationWindow::restoreWindowGeometry(ApplicationWindow *app, MyWidget *
             const int ry = lst[2].toInt(&okY);
             const int rw = lst[3].toInt(&okW);
             const int rh = lst[4].toInt(&okH);
-            if (okX && okY && okW && okH && rw > 0 && rh > 0)
-                w->setGeometry(rx, ry, rw, rh);
+            if (okX && okY && okW && okH && rw > 0 && rh > 0) {
+                const QRect nr(rx, ry, rw, rh);
+                w->setGeometry(nr);
+                if (rw >= 120 && rh >= 120)
+                    w->setProperty("_tg_normal_geo", nr);
+            }
         }
         w->setStatus(MyWidget::Maximized);
+        w->setProperty("_tg_restore_pending_status", int(MyWidget::Maximized));
         w->setProperty("_tg_origin_framed", true);
         app->setListView(caption, tr("Maximized"));
     } else {
         if (lst.count() > 4) {
-            w->setGeometry(lst[1].toInt(), lst[2].toInt(), lst[3].toInt(), lst[4].toInt());
+            const QRect nr(lst[1].toInt(), lst[2].toInt(), lst[3].toInt(), lst[4].toInt());
+            w->setGeometry(nr);
+            if (nr.width() >= 120 && nr.height() >= 120)
+                w->setProperty("_tg_normal_geo", nr);
             w->setProperty("_tg_origin_framed", true);
         }
         w->setStatus(MyWidget::Normal);
+        w->setProperty("_tg_restore_pending_status", QVariant());
     }
 
     if (isHidden)
@@ -2482,6 +2526,8 @@ void ApplicationWindow::maximizeWindow(MyWidget *w)
     if (!w)
         return;
 
+    if (!w->isMaximized() && !w->isMinimized() && w->width() >= 120 && w->height() >= 120)
+        w->setProperty("_tg_normal_geo", QRect(w->pos(), w->frameGeometry().size()));
     updateWindowLists(w);
     w->setMaximized();
     emit modified();
@@ -2506,6 +2552,11 @@ void ApplicationWindow::updateWindowLists(MyWidget *w)
 {
     if (!w)
         return;
+
+    if (!w->property("_tg_geo_filter").toBool()) {
+        w->setProperty("_tg_geo_filter", true);
+        w->installEventFilter(this);
+    }
 
     if (hiddenWindows.contains(w)) {
         hiddenWindows.takeAt(hiddenWindows.indexOf(w));
@@ -2629,8 +2680,11 @@ bool ApplicationWindow::captureDeletedWindow(MyWidget *window, DeletedWindowReco
     rec.folder = window->folder();
     rec.hidden = hidden(window) || window->status() == MyWidget::Hidden;
     rec.status = rec.hidden ? int(MyWidget::Normal) : int(window->status());
-    rec.geometry = window->isMaximized() || window->isMinimized()
-            ? window->normalGeometry()
+    QRect normGeo = window->property("_tg_normal_geo").toRect();
+    if (!normGeo.isValid() || normGeo.width() < 120 || normGeo.height() < 120)
+        normGeo = window->normalGeometry();
+    rec.geometry = (window->isMaximized() || window->isMinimized())
+            ? normGeo
             : QRect(window->pos(), window->frameGeometry().size());
     return true;
 }
@@ -4640,8 +4694,12 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
         active_window = d_folder_active_windows.value(newFolder).data();
     if (active_window && active_window->folder() != newFolder)
         active_window = nullptr;
-    if (active_window)
+    if (active_window) {
         active_window_state = active_window->status();
+        const QVariant pendActive = active_window->property("_tg_restore_pending_status");
+        if (pendActive.isValid() && pendActive.toInt() == int(MyWidget::Maximized))
+            active_window_state = MyWidget::Maximized;
+    }
 
     if (oldFolder)
         d_folder_active_windows[oldFolder] = old_active_window;
@@ -4662,10 +4720,16 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
     const QSet<MyWidget *> hiddenSet(hiddenWindows.begin(), hiddenWindows.end());
     const QSet<MyWidget *> outSet(outWindows.begin(), outWindows.end());
 
+    QList<MyWidget *> toMaximize;
     QList<MyWidget *> lst = newFolder->windowsList();
     foreach (MyWidget *w, lst) {
         if (!hiddenSet.contains(w) && !outSet.contains(w)
             && show_windows_policy != HideAll) {
+            const QVariant pendSt = w->property("_tg_restore_pending_status");
+            const bool isRestoredMax =
+                    pendSt.isValid() && pendSt.toInt() == int(MyWidget::Maximized);
+            if (pendSt.isValid())
+                w->setProperty("_tg_restore_pending_status", QVariant());
             // show only windows in the current folder which are not hidden by the user
             if (isSplitView) {
                 if (w->isMaximized() || w->isMinimized()) {
@@ -4674,8 +4738,9 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
                 }
                 w->setStatus(MyWidget::Normal);
                 w->showNormal();
-            } else if (w->status() == MyWidget::Normal || w->status() == MyWidget::Maximized
-                       || w->status() == MyWidget::Hidden) {
+            } else if (w->status() == MyWidget::Maximized || isRestoredMax) {
+                toMaximize.append(w);
+            } else if (w->status() == MyWidget::Normal || w->status() == MyWidget::Hidden) {
                 w->showNormal();
             } else if (w->status() == MyWidget::Minimized) {
                 w->showMinimized();
@@ -4699,6 +4764,11 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
                 foreach (MyWidget *w, lst) {
                     if (!hiddenSet.contains(w) && !outSet.contains(w)) {
                         if (show_windows_policy == SubFolders) {
+                            const QVariant pendSub = w->property("_tg_restore_pending_status");
+                            const bool isRestoredSubMax = pendSub.isValid()
+                                    && pendSub.toInt() == int(MyWidget::Maximized);
+                            if (pendSub.isValid())
+                                w->setProperty("_tg_restore_pending_status", QVariant());
                             if (isSplitView) {
                                 if (w->isMaximized() || w->isMinimized()) {
                                     w->setWindowState(w->windowState()
@@ -4706,8 +4776,9 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
                                 }
                                 w->setStatus(MyWidget::Normal);
                                 w->showNormal();
+                            } else if (w->status() == MyWidget::Maximized || isRestoredSubMax) {
+                                toMaximize.append(w);
                             } else if (w->status() == MyWidget::Normal
-                                       || w->status() == MyWidget::Maximized
                                        || w->status() == MyWidget::Hidden) {
                                 w->showNormal();
                             } else if (w->status() == MyWidget::Minimized) {
@@ -4723,6 +4794,27 @@ bool ApplicationWindow::changeFolder(Folder *newFolder, bool force)
                 item = (FolderListItem *)(*it);
             }
         }
+    }
+
+    // Maximize after showing Normal windows so QMdiArea::showNormal() on siblings does not
+    // un-maximize a previously restored Maximized window.
+    for (MyWidget *w : toMaximize) {
+        if (!w)
+            continue;
+        if (this->isVisible()) {
+            const QRect normGeo = w->property("_tg_normal_geo").toRect();
+            if (normGeo.isValid() && normGeo.width() >= 120 && normGeo.height() >= 120
+                && !w->isMaximized()) {
+                w->setGeometry(normGeo);
+            }
+        } else {
+            w->setProperty("_tg_pending_show_maximize", true);
+            if (w == active_window)
+                w->setProperty("_tg_pending_show_activate", true);
+        }
+        w->setProperty("_tg_origin_framed", true);
+        w->showMaximized();
+        w->setStatus(MyWidget::Maximized);
     }
 
     d_workspace.blockSignals(false);
@@ -5364,35 +5456,27 @@ QString ApplicationWindow::defaultNoteBaseName() const
 
 QString ApplicationWindow::generateUniqueName(const QString &name, bool increment)
 {
-    int index = 0;
-    QList<MyWidget *> windows = windowsList();
-    QStringList lst;
-
-    for (int i = 0; i < windows.count(); i++) {
-        MyWidget *widget = windows.at(i);
-        if (!widget)
-            continue;
-        lst << widget->name();
-        if (widget->name().startsWith(name))
-            index++;
+    QSet<QString> used;
+    const QList<MyWidget *> windows = windowsList();
+    used.reserve(windows.count() + 16);
+    for (MyWidget *widget : windows) {
+        if (widget)
+            used.insert(widget->name());
     }
     // nor the name of a workbook (a workbook answers to its name like a window)
-    if (WorkbookManager *wm = WorkbookManager::existing(this))
-        lst << wm->bookNames();
-
-    QString newName = name;
-    if (increment) // force return of a different name
-        newName += QString::number(++index);
-    else {
-        if (!lst.contains(name))
-            return name;
-        if (index > 0)
-            newName += QString::number(index);
+    if (WorkbookManager *wm = WorkbookManager::existing(this)) {
+        for (const QString &bn : wm->bookNames())
+            used.insert(bn);
     }
 
-    while (lst.contains(newName))
-        newName = name + QString::number(++index);
-    return newName;
+    if (!increment && !used.contains(name))
+        return name;
+
+    for (int index = 1;; ++index) {
+        const QString cand = name + QString::number(index);
+        if (!used.contains(cand))
+            return cand;
+    }
 }
 
 ApplicationWindow::~ApplicationWindow()
@@ -5689,6 +5773,32 @@ bool ApplicationWindow::eventFilter(QObject *watched, QEvent *event)
                     captureLastGraphSettingsForExit(ml);
             } else if (Table *tbl = qobject_cast<Table *>(watched)) {
                 captureLastTableGeometry(tbl, et == QEvent::Close);
+            }
+            if (MyWidget *mw = qobject_cast<MyWidget *>(watched)) {
+                if ((et == QEvent::Move || et == QEvent::Resize) && !isTabbedWorkspaceView()
+                    && !mw->isMaximized() && !mw->isMinimized() && mw->status() == MyWidget::Normal
+                    && !(mw->windowState() & (Qt::WindowMaximized | Qt::WindowMinimized))) {
+                    const QRect r(mw->pos(), mw->frameGeometry().size());
+                    if (r.width() >= 120 && r.height() >= 120)
+                        mw->setProperty("_tg_normal_geo", r);
+                } else if (et == QEvent::WindowStateChange && !isTabbedWorkspaceView()) {
+                    if (auto *wsce = static_cast<QWindowStateChangeEvent *>(event)) {
+                        if ((wsce->oldState() & Qt::WindowMaximized) && !mw->isMaximized()
+                            && !mw->isMinimized()) {
+                            const QRect normGeo = mw->property("_tg_normal_geo").toRect();
+                            if (normGeo.isValid() && normGeo.width() >= 120
+                                && normGeo.height() >= 120) {
+                                QPointer<MyWidget> safeMw(mw);
+                                QTimer::singleShot(0, this, [safeMw, normGeo]() {
+                                    if (safeMw && !safeMw->isMaximized() && !safeMw->isMinimized()
+                                        && safeMw->geometry() != normGeo) {
+                                        safeMw->setGeometry(normGeo);
+                                    }
+                                });
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -6419,15 +6529,21 @@ bool ApplicationWindow::setUiStyleByName(const QString &name, bool persist)
 void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize,
                                                     bool showIfHidden)
 {
-    if (!sub || !isOriginProUiStyle())
+    if (!sub || !isOriginProUiStyle() || d_restoring_window_geometry)
         return;
     if (sub->isMinimized() || (!showIfHidden && sub->isHidden()))
         return;
     if (MyWidget *mw = qobject_cast<MyWidget *>(sub)) {
+        if (!mw->property("_tg_geo_filter").toBool()) {
+            mw->setProperty("_tg_geo_filter", true);
+            mw->installEventFilter(this);
+        }
         if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
             || outWindows.contains(mw)) {
             return;
         }
+        if (mw->status() == MyWidget::Maximized && mw->property("_tg_origin_framed").toBool())
+            return;
     }
 
     if (sub->isMaximized()) {
@@ -6450,9 +6566,12 @@ void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool prefe
     int targetW = qBound(minW, qRound(vp.width() * wRatio), maxW);
     int targetH = qBound(minH, qRound(vp.height() * hRatio), maxH);
 
+    const int baseTargetW = targetW;
+    const int baseTargetH = targetH;
     int x = 14;
     int y = 10;
-    for (int step = 0; step < 8; ++step) {
+    int wrapBand = 0;
+    for (int step = 0; step < 48; ++step) {
         bool overlapsCorner = false;
         for (QMdiSubWindow *other : d_workspace.subWindowList()) {
             if (!other || other == sub || other->isHidden() || other->isMinimized())
@@ -6473,15 +6592,23 @@ void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool prefe
         const int nextX = x + 26;
         const int nextY = y + 22;
         if (nextX + targetW > vp.width() - 10 || nextY + targetH > vp.height() - 10) {
-            if (targetW > minW + 30 && targetH > minH + 24) {
+            if (step < 6 && targetW > minW + 30 && targetH > minH + 24) {
                 targetW = qMax(minW, vp.width() - nextX - 14);
                 targetH = qMax(minH, vp.height() - nextY - 12);
                 x = nextX;
                 y = nextY;
             } else {
-                x = 14;
-                y = 10;
-                break;
+                // Wrap cleanly to an offset cascade band so 7th+ windows continue cascading
+                // without piling onto the same (222, 186) corner.
+                ++wrapBand;
+                targetW = baseTargetW;
+                targetH = baseTargetH;
+                const int maxOffX = qMax(0, vp.width() - targetW - 24);
+                const int maxOffY = qMax(0, vp.height() - targetH - 20);
+                const int bandCol = wrapBand % 5;
+                const int bandRow = (wrapBand / 5) % 4;
+                x = 14 + (maxOffX > 0 ? ((bandCol * 32) % qMax(32, maxOffX)) : 0);
+                y = 10 + (maxOffY > 0 ? ((bandRow * 28) % qMax(28, maxOffY)) : 0);
             }
         } else {
             x = nextX;
@@ -6493,6 +6620,10 @@ void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool prefe
     y = qBound(8, y, qMax(8, vp.height() - targetH - 8));
     sub->resize(targetW, targetH);
     sub->move(x, y);
+    if (MyWidget *mw = qobject_cast<MyWidget *>(sub)) {
+        if (targetW >= 120 && targetH >= 120)
+            mw->setProperty("_tg_normal_geo", QRect(x, y, targetW, targetH));
+    }
     sub->show();
 }
 

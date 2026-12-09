@@ -34,6 +34,7 @@
 #include <QMessageBox>
 #include <QMouseEvent>
 #include <QPixmap>
+#include <QPointer>
 #include <QScreen>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -410,16 +411,43 @@ private:
         if (auto *menu = qobject_cast<QMenu *>(t)) {
             const QString actName = ev.value(QStringLiteral("menu_action_name")).toString();
             const QString actText = ev.value(QStringLiteral("menu_action")).toString();
+            auto stripAmp = [](QString s) {
+                s.replace(QLatin1String("&&"), QLatin1String("\x1f"));
+                s.remove(QLatin1Char('&'));
+                s.replace(QLatin1Char('\x1f'), QLatin1Char('&'));
+                return s.trimmed();
+            };
             if (!actName.isEmpty() || !actText.isEmpty()) {
-                for (QAction *a : menu->actions()) {
-                    const bool match = !actName.isEmpty() ? a->objectName() == actName
-                                                           : a->text() == actText;
-                    if (match && a->isVisible()) {
-                        const QRect r = menu->actionGeometry(a);
-                        if (r.isValid())
-                            pos = QPointF(r.center());
-                        break;
+                QAction *matched = nullptr;
+                if (!actName.isEmpty()) {
+                    for (QAction *a : menu->actions()) {
+                        if (a && a->isVisible() && a->objectName() == actName) {
+                            matched = a;
+                            break;
+                        }
                     }
+                }
+                if (!matched && !actText.isEmpty()) {
+                    for (QAction *a : menu->actions()) {
+                        if (a && a->isVisible() && a->text() == actText) {
+                            matched = a;
+                            break;
+                        }
+                    }
+                }
+                if (!matched && !actText.isEmpty()) {
+                    const QString cleanTarget = stripAmp(actText);
+                    for (QAction *a : menu->actions()) {
+                        if (a && a->isVisible() && stripAmp(a->text()) == cleanTarget) {
+                            matched = a;
+                            break;
+                        }
+                    }
+                }
+                if (matched) {
+                    const QRect r = menu->actionGeometry(matched);
+                    if (r.isValid())
+                        pos = QPointF(r.center());
                 }
             }
         }
@@ -502,8 +530,23 @@ private:
         const int i = d_next++;
         const QJsonObject ev = d_events.at(i).toObject();
         const QJsonObject target = ev.value(QStringLiteral("target")).toObject();
+        if (!d_app) {
+            if (ApplicationWindow *activeAw = qobject_cast<ApplicationWindow *>(
+                        QApplication::activeWindow())) {
+                d_app = activeAw;
+            } else {
+                for (QWidget *tlw : QApplication::topLevelWidgets()) {
+                    if (ApplicationWindow *aw = qobject_cast<ApplicationWindow *>(tlw)) {
+                        if (aw->isVisible()) {
+                            d_app = aw;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
         QString err;
-        QPointer<QWidget> t = GuiEventRecorder::resolveWidget(d_app, target, &err);
+        QPointer<QWidget> t = GuiEventRecorder::resolveWidget(d_app.data(), target, &err);
         if (!t) {
             finish(false,
                    QStringLiteral("Event %1 of %2 ('%3' at t=%4 ms): %5")
@@ -525,6 +568,21 @@ private:
                    i, target);
     }
 
+    static ApplicationWindow *liveAppWindow(const QPointer<ApplicationWindow> &preferred)
+    {
+        if (preferred)
+            return preferred.data();
+        if (auto *activeAw = qobject_cast<ApplicationWindow *>(QApplication::activeWindow()))
+            return activeAw;
+        for (QWidget *tlw : QApplication::topLevelWidgets()) {
+            if (auto *aw = qobject_cast<ApplicationWindow *>(tlw)) {
+                if (aw->isVisible())
+                    return aw;
+            }
+        }
+        return nullptr;
+    }
+
     void finish(bool ok, const QString &error, int index, const QJsonObject &target)
     {
         if (d_finished)
@@ -532,7 +590,8 @@ private:
         d_finished = true;
         d_step.stop();
         d_timeout.stop();
-        syncKeyboardModifierState(d_app, Qt::NoModifier);
+        if (ApplicationWindow *modApp = liveAppWindow(d_app))
+            syncKeyboardModifierState(modApp, Qt::NoModifier);
         d_res.ok = ok;
         d_res.error = error;
         if (!ok) {
@@ -543,7 +602,8 @@ private:
         QApplication::processEvents();
         if (!d_opt.screenshotPath.isEmpty()) {
             QString err;
-            const QPixmap pix = GuiEventRecorder::grabScreenshot(d_app, d_opt.screenshotTarget, &err);
+            const QPixmap pix = GuiEventRecorder::grabScreenshot(
+                    liveAppWindow(d_app), d_opt.screenshotTarget, &err);
             const QFileInfo fi(d_opt.screenshotPath);
             QDir().mkpath(fi.absolutePath());
             if (pix.isNull()) {
@@ -572,18 +632,29 @@ private:
                     continue;
                 }
                 if (auto *mb = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
-                    if (QAbstractButton *escBtn = mb->escapeButton()) {
-                        escBtn->click();
-                        d_res.closedModal = true;
-                        continue;
+                    QAbstractButton *closeBtn = mb->escapeButton();
+                    if (!closeBtn)
+                        closeBtn = mb->button(QMessageBox::Cancel);
+                    if (!closeBtn)
+                        closeBtn = mb->button(QMessageBox::No);
+                    if (!closeBtn)
+                        closeBtn = mb->button(QMessageBox::Close);
+                    if (!closeBtn)
+                        closeBtn = mb->button(QMessageBox::Abort);
+                    if (!closeBtn) {
+                        const QList<QAbstractButton *> btns = mb->buttons();
+                        for (QAbstractButton *b : btns) {
+                            const QMessageBox::ButtonRole role = mb->buttonRole(b);
+                            if (role == QMessageBox::RejectRole || role == QMessageBox::NoRole) {
+                                closeBtn = b;
+                                break;
+                            }
+                        }
+                        if (!closeBtn && btns.size() >= 2)
+                            closeBtn = btns.last();
                     }
-                    if (QAbstractButton *cancelBtn = mb->button(QMessageBox::Cancel)) {
-                        cancelBtn->click();
-                        d_res.closedModal = true;
-                        continue;
-                    }
-                    if (QAbstractButton *noBtn = mb->button(QMessageBox::No)) {
-                        noBtn->click();
+                    if (closeBtn) {
+                        closeBtn->click();
                         d_res.closedModal = true;
                         continue;
                     }
@@ -599,7 +670,7 @@ private:
         d_loop.quit();
     }
 
-    ApplicationWindow *d_app;
+    QPointer<ApplicationWindow> d_app;
     QJsonArray d_events;
     GuiReplayOptions d_opt;
     GuiReplayResult d_res;

@@ -140,7 +140,7 @@
 &Axis	軸設定(&A)
 &Back	戻る(&B)
 &Background	背景(&B)
-&Band Block...	バンド阻止フィルタ(&B)...
+Band Bloc&k...	バンド阻止フィルタ(&K)...
 &Band Pass...	バンドパスフィルタ(&B)...
 &Bars	縦棒(&B)
 &Basic colors	基本色(&B)
@@ -159,8 +159,8 @@
 &Choose plugins folder...	プラグインフォルダの選択(&C)...
 &Clear All Masks on Graph	グラフ上の全マスクをクリア(&C)
 &Close	閉じる(&C)
-&Cluster Selector (Pro)...	クラスタ選択・統計 (Pro)(&C)...
-&Clustering (K-Means / Dendrogram)...	クラスタリング (K-Means / デンドログラム)(&C)...
+Cluster Selector (&Pro)...	クラスタ選択・統計 (Pro)(&P)...
+Clustering (&K-Means / Dendrogram)...	クラスタリング (K-Means / デンドログラム)(&K)...
 &Color	色(&C)
 &Colors	配色(&C)
 &Column Toolbar	列ツールバー(&C)
@@ -176,7 +176,7 @@
 &Copy Page as Image (High-DPI PNG)	画像としてコピー (高解像度 PNG)(&C)
 &Copy Selection	コピー(&C)
 &Copy status bar text	ステータスバーのテキストをコピー(&C)
-&Correlation Matrix Heatmap...	相関行列ヒートマップ(&C)...
+Correlation &Matrix Heatmap...	相関行列ヒートマップ(&M)...
 &Current	現在のグラフ(&C)
 &Current...	現在のグラフ(&C)...
 &Custom Aspect Ratio...	カスタム縦横比(&C)...
@@ -202,7 +202,7 @@
 &Determinant	行列式(&D)
 &Differentiate	微分(&D)
 &Differentiate Gadget...	微分ガジェット (ROI)(&D)...
-&Digitizer (Extract Data from Image)...	デジタイザ (画像からデータ抽出)(&D)...
+Di&gitizer (Extract Data from Image)...	デジタイザ (画像からデータ抽出)(&G)...
 &Dimensions	行数・列数の設定(&D)
 &Disable Recalculation	再計算を無効化(&D)
 &Discard	破棄(&D)
@@ -222,8 +222,8 @@
 &Export PDF	PDFエクスポート(&E)
 &Export PDF...	PDFエクスポート(&E)...
 &Export to Worksheet	ワークシートへ出力(&E)
-&FFT Filter	FFTフィルタ(&F)
-&FFT Filter...	FFTフィルタ平滑化(&F)...
+FF&T Filter	FFTフィルタ(&T)
+FF&T Filter...	FFTフィルタ平滑化(&T)...
 &FFT...	高速フーリエ変換 (FFT)(&F)...
 &File	ファイル(&F)
 &File Toolbar	ファイルツールバー(&F)
@@ -241,7 +241,7 @@
 &Font	フォント(&F)
 &Font:	フォント(&F):
 &Forward	順変換(&F)
-&Fourier Self-Deconvolution (Peak Sharpening)...	フーリエ自己デコンボリューション (FSDピーク先鋭化)(&F)...
+Fourier Self-Decon&volution (Peak Sharpening)...	フーリエ自己デコンボリューション (FSDピーク先鋭化)(&V)...
 &Frame	フレーム枠(&F)
 &Frame Presets	軸フレームプリセット(&F)
 &Functions	関数一覧(&F)
@@ -250,7 +250,7 @@
 &General	全般(&G)
 &Geometry	位置と座標(&G)
 &Geometry...	位置と座標(&G)...
-&Global Curve Fit (Shared Parameters)...	グローバルフィット (共有パラメータ)(&G)...
+Global Curve Fit (S&hared Parameters)...	グローバルフィット (共有パラメータ)(&H)...
 &Go to Cell	指定セルへ移動(&G)
 &Graph	グラフ(&G)
 &Graph Inspector Dock	オブジェクトマネージャ(&G)
@@ -329,7 +329,7 @@
 &Next	次のウィンドウ(&N)
 &No	いいえ(&N)
 &None	なし(&N)
-&Nonparametric Tests (Mann-Whitney / Kruskal-Wallis / Auto)...	ノンパラメトリック検定 (Mann-Whitney / Kruskal-Wallis / 自動)(&N)...
+Nonparametric Tests (Mann-Whitney / Kruskal-Wallis / &Auto)...	ノンパラメトリック検定 (Mann-Whitney / Kruskal-Wallis / 自動)(&A)...
 &Normality Test (Shapiro-Wilk / KS / AD)...	正規性検定 (Shapiro-Wilk / KS / AD)(&N)...
 &Normalize Amplitude	振幅を正規化(&N)
 &Normalize Columns	列を正規化(&N)
@@ -359,7 +359,7 @@
 &Peaks and Baseline	ピークとベースライン(&P)
 &Pick Screen Color	画面から色を取得(&P)
 &Pie	円グラフ(&P)
-&Piecewise Linear Fit (Breakpoint)...	折れ線・区分線形フィット (変化点検出)(&P)...
+Piecewise Linear Fit (Breakp&oint)...	折れ線・区分線形フィット (変化点検出)(&O)...
 &Plot	作図(&P)
 &Plot ...	作図の詳細(&P)...
 &Plot Associations...	プロット列の関連付け(&P)...
@@ -368,13 +368,13 @@
 &Plot details...	作図の詳細(&P)...
 &Presentation Slide (28 pt Arial)	発表スライド (28 pt Arial)(&P)
 &Previous	前のウィンドウ(&P)
-&Principal Component Analysis (PCA Biplot)...	主成分分析 (PCAバイプロット)(&P)...
+Principal Component Analysis (PCA &Biplot)...	主成分分析 (PCAバイプロット)(&B)...
 &Print	印刷(&P)
 &Print Window	ウィンドウを印刷(&P)
 &Print...	印刷(&P)...
 &Properties	プロパティ(&P)
 &Properties...	プロパティ(&P)...
-&Pseudo-Voigt...	擬フォークト関数 (Pseudo-Voigt)(&P)...
+Pseudo-&Voigt...	擬フォークト関数 (Pseudo-Voigt)(&V)...
 &Quick Fit	クイックフィット(&Q)
 &Quit	終了(&Q)
 &ROC Curve (AUC)...	ROC曲線・AUC解析(&R)...
@@ -387,16 +387,15 @@
 &Redo %1	やり直し: %1(&R)
 &Region Statistics (ROI)...	領域統計 (ROI)(&R)...
 &Remove	削除(&R)
-&Remove Layer	レイヤの削除(&R)
 &Remove white spaces from line ends	行頭・行末の空白を除去(&R)
 &Rename	名前の変更(&R)
 &Rename Window	ウィンドウ名の変更(&R)
 &Rescale to Show All	再スケール(&R)
 &Rescale to show all	再スケール(&A)
 &Reset	リセット(&R)
-&Reset to Full Range	全データ範囲にリセット(&R)
+Reset to &Full Range	全データ範囲にリセット(&F)
 &Residual Plot	残差プロット(&R)
-&Restart Scripting	スクリプト環境を再起動(&R)
+Restart Scripti&ng	スクリプト環境を再起動(&N)
 &Restore	元のサイズに戻す(&R)
 &Results Log	結果ログ(&R)
 &Retry	再試行(&R)
@@ -423,7 +422,7 @@
 &Show Range	範囲を表示(&S)
 &Show grids	グリッドを表示(&S)
 &Show statistics	統計結果を表示(&S)
-&Simple Curve Math (A +-*/ B)...	単純曲線演算 (A +-*/ B)(&S)...
+Simple Curve &Math (A +-*/ B)...	単純曲線演算 (A +-*/ B)(&M)...
 &Simplify white spaces	連続する空白を単一スペースに統合(&S)
 &Size	サイズ変更(&S)
 &Smooth	平滑化(&S)
@@ -436,7 +435,7 @@
 &Stacked Layers	スタックレイヤ(&S)
 St&yle Presets	スタイルプリセット(&Y)
 &Surface...	曲面設定(&S)...
-&Tabbed Workspace	タブ表示ワークスペース(&T)
+Ta&bbed Workspace	タブ表示ワークスペース(&B)
 &Table	ワークシート(&T)
 &Tauc Plot (Optical Bandgap)...	Taucプロット (光学バンドギャップ)(&T)...
 &Ternary Plot	三角図(&T)
@@ -474,7 +473,7 @@ St&yle Presets	スタイルプリセット(&Y)
 &Waterfall / Stack Offset...	ウォーターフォール / スタックオフセット(&W)...
 &Waterfall / Y-Offset Stack	ウォーターフォール (Yオフセット)(&W)
 &Wavelet Transform (CWT / DWT Denoise)...	ウェーブレット変換 (CWT / DWTノイズ除去)(&W)...
-&Weibull Probability Plot...	ワイブル確率プロット(&W)...
+Wei&bull Probability Plot...	ワイブル確率プロット(&B)...
 &Whittaker Smooth...	Whittakerペナルティ付き平滑化(&W)...
 &Window	ウィンドウ(&W)
 &Window Names	ウィンドウ名(&W)
@@ -577,11 +576,11 @@ St&yle Presets	スタイルプリセット(&Y)
 2. Model & Shared Parameter Flags	2. モデル式と共有パラメータ設定
 2. Pseudo-Voigt TDS Peak Deconvolution	2. Pseudo-Voigt 昇温脱離 (TDS) ピーク波形分離
 28pt Slide	28pt スライド
-2D &Confidence / Prediction Ellipse...	2D信頼楕円・予測楕円(&C)...
+2D Con&fidence / Prediction Ellipse...	2D信頼楕円・予測楕円(&F)...
 2D &Cross-Section Profile Gadget (Image / Heatmap)	2D断面ラインプロファイル・ガジェット (画像 / ヒートマップ)(&C)
-2D &FFT (Matrix)	2次元FFT (行列)(&F)
-2D &IFFT (Inverse Matrix FFT)	2次元逆FFT (行列IFFT)(&I)
-2D &Spatial Filter && Plane Leveling...	2D空間フィルタ・平面傾き補正(&S)...
+2D FFT (Mat&rix)	2次元FFT (行列)(&R)
+2D IFFT (Inverse Matri&x FFT)	2次元逆FFT (行列IFFT)(&X)
+2D Spatial Fi&lter && Plane Leveling...	2D空間フィルタ・平面傾き補正(&L)...
 2D / 3D Surface Regression Fit	2D / 3D 曲面回帰フィット
 2D Chebyshev Bivariate	2次元チェビシェフ多項式
 2D Confidence / Prediction Ellipse	2次元信頼楕円 / 予測楕円
@@ -644,7 +643,7 @@ St&yle Presets	スタイルプリセット(&Y)
 3D &Hidden Line	3D隠線処理(&H)
 3D &Plot	3Dプロット(&P)
 3D &Polygons	3Dポリゴン(&P)
-3D &Surface Fit (XYZ / Matrix)...	3D曲面フィット (XYZ / 行列)(&S)...
+&3D Surface Fit (XYZ / Matrix)...	3D曲面フィット (XYZ / 行列)(&3)...
 3D &Surface Toolbar	3D 曲面ツールバー(&S)
 3D &Wire Frame	3Dワイヤフレーム(&W)
 3D Bars	3D棒グラフ
@@ -659,7 +658,7 @@ St&yle Presets	スタイルプリセット(&Y)
 3D Surface Fit (XYZ / Matrix)	3D 曲面フィット (XYZ / 行列)
 3D Surface Fit (XYZ / Matrix)...	3D曲面フィット (XYZ / 行列)...
 3D Surface Toolbar	3D 曲面ツールバー
-3D Wire &Surface	3Dワイヤ曲面(&S)
+3D Wire Sur&face	3Dワイヤ曲面(&F)
 3D Wire Frame	3D ワイヤーフレーム
 3D Wire Surface	3D ワイヤーサーフェス
 3rd Derivative	3階微分 (d³y/dx³)
@@ -765,7 +764,7 @@ Actual %1	実測値 %1
 Actual vs. Predicted (R² = %1)	実測値 vs. 予測値 (R² = %1)
 Actual_Y	実測値_Y
 Add	追加
-Add &Error Bars...	エラーバー追加(&E)...
+Add &Error Bars...	エラーバーの追加(&E)...
 Add &Function...	関数曲線の追加(&F)...
 Add &Image	画像の追加(&I)
 Add &Text	テキストの追加(&T)
@@ -942,8 +941,8 @@ Area (%)	面積比 (%)
 AreaPercent	面積比率(%)
 Area_SE	ピーク面積標準誤差
 Arithmetic Operations Between Curves	2曲線間の四則演算・差分解析
-Arran&ge Layers	レイヤ管理(&G)
-Arran&ge Layers...	レイヤ管理(&G)...
+Arrange Layers (&J)	レイヤ管理(&J)
+Arrange Layers (&J)...	レイヤ管理(&J)...
 Arrange Layers	レイヤ管理
 Arrhenius Plot	アレニウスプロット
 Arrhenius Plot (Activation Energy)	アレニウスプロット (活性化エネルギー)
@@ -998,11 +997,11 @@ Auto (Shapiro-Wilk Smart Switch)	自動選択 (Shapiro-Wilk 正規性判定切�
 Auto Column Width	列幅の自動調整
 Auto Gap	自動間隔調整
 Auto Gap (% above Previous Curve Peak)	自動ギャップ (前曲線ピークからの余白%)
-Auto Peak Fit (&Gaussian)	自動ピークフィット (Gaussian)(&G)
-Auto Peak Fit (&Lorentzian)	自動ピークフィット (Lorentzian)(&L)
+Auto Peak Fit (Gauss&ian)	自動ピークフィット (Gaussian)(&I)
+Auto Peak Fit (L&orentzian)	自動ピークフィット (Lorentzian)(&O)
 Auto Peak Fit (Gaussian)	自動ピークフィット (Gaussian)
 Auto Peak Fit (Lorentzian)	自動ピークフィット (Lorentzian)
-Auto Peak Fit (Pseudo-&Voigt)	自動ピークフィット (Pseudo-Voigt)(&V)
+Auto Peak Fit (Pseudo-Voig&t)	自動ピークフィット (Pseudo-Voigt)(&T)
 Auto Peak Fit (Pseudo-Voigt)	自動ピークフィット (Pseudo-Voigt)
 Auto Range	自動範囲
 Auto Range Axis	軸を自動範囲に設定
@@ -1370,7 +1369,7 @@ Clone Across Worksheets	複数ワークシートへ一括展開
 Clone Across Y Columns	Y列ごとに一括展開
 Clone Active Graph Template Across Multiple Worksheets	現在のグラフ様式を複数ワークシートへ一括適用
 Close	閉じる
-Close &Window	ウィンドウを閉じる(&W)
+Close Win&dow	ウィンドウを閉じる(&D)
 Close 2D Profile Gadget	2D断面プロファイル・ガジェットを閉じる
 Close Cursor	カーソルを閉じる
 Close Gadget	ガジェットを閉じる
@@ -1385,7 +1384,7 @@ Cluster Selector (Pro)...	クラスタ選択・統計 (Pro)...
 Clustering	クラスタリング
 Clustering (K-Means / Dendrogram)	クラスタリング解析 (K-Means / デンドログラム)
 Clustering (K-Means / Dendrogram)...	クラスタリング解析 (K-Means / デンドログラム)...
-Co&rrelate	相互相関(&R)
+Corre&late	相互相関(&L)
 Codepage	文字エンコーディング
 Coef	係数
 Coefficient	回帰係数
@@ -1435,7 +1434,7 @@ Columns:	列数:
 Comm10E - 105 x 241 mm	Comm10E 封筒 - 105 × 241 mm
 Comma Separated Values	カンマ区切りファイル (CSV)
 Command	コマンド
-Command &Palette...	コマンドパレット(&P)...
+Command Palette (&Q)...	コマンドパレット(&Q)...
 Command Palette	コマンドパレット
 Comment	コメント
 Comment:	コメント:
@@ -1507,7 +1506,7 @@ Copied %1 as 300 DPI PNG (%2 x %3 px) to clipboard.	%1 を 300 DPI PNG 画像 (%
 Copied graph format from %1.	%1 からグラフ書式をコピーしました。
 Copied page image (300 DPI PNG) to clipboard.	ページ画像 (300 DPI PNG) をクリップボードにコピーしました。
 Copy	コピー
-C&opy Format	書式をコピー(&O)
+Copy Format (&X)	書式をコピー(&X)
 Copy Editable OLE Graph Object for PowerPoint	PowerPoint 用の編集可能な OLE グラフオブジェクトをコピー
 Copy Editable OLE Graph Object for PowerPoint / Word	PowerPoint / Word 用の編集可能な OLE グラフオブジェクトをコピー
 Copy Format	書式のコピー
@@ -1528,7 +1527,7 @@ Copy Visual Style & Axes Format of Active Graph	アクティブグラフの視�
 Copy active graph page to clipboard as a 300 DPI PNG image	アクティブなグラフページを 300 DPI PNG 画像としてクリップボードにコピーします
 Copy as OLE Object	OLEオブジェクトとしてコピー
 Copy graph format (fonts, axes, ticks, page size, curve widths, reference lines)	グラフ書式をコピー (フォント・軸・目盛り・ページ寸法・線幅・参照線)
-Copy selection	選択範囲をコピー
+Copy selection	コピー
 Copy status bar text	ステータスバーのテキストをコピー
 Correlate	相互相関
 Correlation	相関解析
@@ -1605,7 +1604,7 @@ Cursor 2 (C2)	カーソル 2 (C2)
 Cursor: (-, -)	カーソル座標: (-, -)
 Curve	曲線
 Curve & Series Style Properties	曲線・系列スタイル設定
-Curve &Intersections && X/Y Lookup...	曲線の交点・X/Y逆引き検索(&I)...
+Curve Intersections && X/Y &Lookup...	曲線の交点・X/Y逆引き検索(&L)...
 Curve / Series	曲線 / 系列
 Curve A	曲線 A
 Curve A (Reference)	曲線 A (基準)
@@ -1653,13 +1652,13 @@ Cut	切り取り
 Cut Annotation	注釈の切り取り
 Cut Layer	レイヤの切り取り
 Cut Selection	切り取り
-Cut selection	選択範囲を切り取り
+Cut selection	切り取り
 Cutoff	カットオフ値
 Cutoff / Low Frequency (Hz)	カットオフ / 下限周波数 (Hz)
 Cycle Palette Colors	パレット色を順番に割り当て
-D&epending 3D Graphs	依存する 3D グラフ(&E)
-D&epending Graphs	依存するグラフ(&E)
-D&epends on	依存元(&E)
+Depending 3D &Graphs	依存する 3D グラフ(&G)
+Depending &Graphs	依存するグラフ(&G)
+Depend&s on	依存元(&S)
 DF	自由度 (DF)
 DLE - 110 x 220 mm	DLE 封筒 - 110 × 220 mm
 DPI	解像度 (DPI)
@@ -1672,7 +1671,7 @@ Dash-Dot	一点鎖線
 Dash-Dot Line	一点鎖線
 Dashed	破線
 Data	データ
-Data &Masking	データマスク(&M)
+Data Mas&king	データマスク(&K)
 Data &Min	データ最小値(&M)
 Data Column	データ列
 Data Column:	データ列:
@@ -1885,7 +1884,7 @@ Downloading: %1 (%2/s)	ダウンロード中: %1 (%2/秒)
 Downloading: %1 / %2 (%3/s)	ダウンロード中: %1 / %2 (%3/秒)
 Downsample Factor	間引き率 (ファクター)
 Drag or click two corners on the image to define the Auto-Trace ROI box.	画像上でドラッグまたは対角2点をクリックして自動トレースROI範囲を指定してください。
-Draw &Arrow	矢印を描画(&A)
+Draw Arr&ow	矢印を描画(&O)
 Draw &Line	直線を描画(&L)
 Draw Arrow	矢印の描画
 Draw Line	直線の描画
@@ -2083,7 +2082,7 @@ F Value	F値
 F(x)= Column Formula	F(x)= 列数式
 F-Statistic	F統計量
 FDiagonal	右下がり斜線
-FF&T Preview (ROI)...	FFTプレビュー (ROI)(&T)...
+FFT Pre&view (ROI)...	FFTプレビュー (ROI)(&V)...
 FFT	高速フーリエ変換 (FFT)
 FFT Filter	FFT フィルタ
 FFT Options	FFT オプション
@@ -2176,7 +2175,7 @@ First-Order Linear Rational Function	1次有理関数
 Fit	フィット実行
 Fit &Boltzmann (Sigmoidal)	ボルツマン (シグモイド) フィット(&B)
 Fit &Gaussian	ガウスフィット(&G)
-Fit Layers to Page (&D)	レイヤをページに合わせる(&D)
+Fit Layers to Page (&Q)	レイヤをページに合わせる(&Q)
 Fit &Linear	線形フィット(&L)
 Fit &Multi-Peak	マルチピークフィット(&M)
 Fit &Multi-peak	マルチピークフィット(&M)
@@ -2189,7 +2188,7 @@ Fit Curve	曲線フィット
 Fit E&xponential Decay	指数減衰フィット(&X)
 Fit Error	フィットエラー
 Fit Exponential Decay	指数減衰フィット
-Fit Exponential Gro&wth ...	指数成長フィット(&W)...
+Fit Expon&ential Growth ...	指数成長フィット(&E)...
 Fit Exponential Growth	指数成長フィット
 Fit Gaussian	ガウスフィット
 Fit Layers to Page	描画枠をページいっぱいに広げる
@@ -2226,9 +2225,9 @@ Flat	平端
 Floor Data Projection	底面データ投影
 Floor Isolines	底面等高線
 Floor Style	底面スタイル
-Floor data projection	底面へのデータ投影
+Floor data projection	底面データ投影
 Floor grid	底面グリッド
-Floor isolines	底面への等高線投影
+Floor isolines	底面等高線
 Focus (F11)	集中表示 (F11)
 Folder	フォルダ
 Folder %1	フォルダ %1
@@ -2868,7 +2867,7 @@ MLR Diagnostics Data	重回帰診断データ
 MS	平均平方 (MS)
 Ma&x	最大値(&X)
 Ma&ximize	最大化(&X)
-Ma&ximize Window	ウィンドウを最大化(&X)
+Maximi&ze Window	ウィンドウを最大化(&Z)
 Magma	Magma (知覚均等)
 Magn.	大きさ
 Magnifier	拡大ルーペ
@@ -3064,7 +3063,7 @@ Move Selected Curve Down	選択した曲線を下へ移動
 Move Selected Curve Up	選択した曲線を上へ移動
 Move Text	テキストの移動
 Move Up	上へ移動
-Move data points	データ点を移動
+Move data points	データ点の移動
 Move point error	データ点移動エラー
 Moving Average	移動平均
 Moving Window &Average...	移動平均平滑化(&A)...
@@ -3450,7 +3449,7 @@ Paste Selection	貼り付け
 Paste Text	テキストを貼り付け
 Paste copied graph format onto active graph	コピーしたグラフ書式をアクティブグラフへ適用
 Paste from Clipboard	クリップボードから貼り付け
-Paste selection	選択範囲へ貼り付け
+Paste selection	貼り付け
 Paste transposed	転置して貼り付け
 Path	パス
 Pattern	塗りつぶしパターン
@@ -3488,7 +3487,7 @@ Peaks	ピーク数
 Peaks & Fit	ピーク・フィット
 Peaks Color	個別ピーク曲線の色
 Peaks and Baseline	ピークとベースライン
-Pearson &VII...	ピアソンVII関数 (Pearson VII)(&V)...
+P&earson VII...	ピアソンVII関数 (Pearson VII)(&E)...
 Pearson / Spearman Correlation Matrix Heatmap	Pearson / Spearman 相関行列ヒートマップ
 Pearson Correlation	Pearson 積率相関係数
 Pearson Linear Correlation (r)	Pearson積率相関係数 (r)
@@ -3955,7 +3954,7 @@ Reset	リセット
 Reset (0%, 0%)	リセット (0%, 0%)
 Reset Offset	オフセットをリセット
 Reset Offsets	オフセットをリセット
-Reset Stac&k Offsets	スタックオフセットをリセット(&K)
+Reset &Stack Offsets	スタックオフセットをリセット(&S)
 Reset Stack Offsets	スタックオフセットをリセット
 Reset rotation	回転をリセット
 Reset to Full Range	全範囲にリセット
@@ -4037,7 +4036,7 @@ Run Comparison	モデル比較を実行
 Run Fit	フィット実行
 Run Logistic Regression	ロジスティック回帰を実行
 Run Peak Analyzer	ピーク解析を実行
-Run Python &Script...	Pythonスクリプトを実行(&S)...
+R&un Python Script...	Pythonスクリプトを実行(&U)...
 Run Python Script	スクリプト実行
 Run Python Script...	Pythonスクリプトを実行...
 Run Regression	回帰分析を実行
@@ -4101,7 +4100,7 @@ Savitzky-Golay	サビツキー・ゴーレイ法 (Savitzky-Golay)
 Savitzky-Golay Derivative	Savitzky-Golay 微分
 Savitzky-Golay Derivative...	Savitzky-Golay 平滑化微分...
 Savitzky-Golay Smooth	SG平滑化
-Savitzky-Golay Smooth &Derivative...	Savitzky-Golay平滑化微分(&D)...
+Savitzky-&Golay Smooth Derivative...	Savitzky-Golay平滑化微分(&G)...
 Savitzky-Golay Smooth Derivative	Savitzky-Golay 平滑化微分
 Savitzky-Golay Smooth Derivative...	Savitzky-Golay 平滑化微分...
 Savitzky-Golay Smoothing & Derivative	Savitzky-Golay 平滑化・微分フィルタ
@@ -4187,7 +4186,7 @@ Select a saved theme to inspect its parameters...	保存済みテーマを選択
 Select and Execute a .py Automation Script	Python自動化スクリプト (.py) を選択して実行
 Select curves to analyze	解析する曲線を選択
 Select curves to analyze:	解析する曲線を選択:
-Select data range	データ範囲を選択
+Select data range	データ範囲選択
 Select data set	データセットの選択
 Select point and double click to remove it!	データ点を選択し、ダブルクリックして削除します
 Select scripting language	スクリプト言語の選択
@@ -4292,8 +4291,7 @@ Side-by-Side Split View (40% Worksheet / 60% Graph)	左右分割表示(ワーク
 Sigma_X	標準偏差_X (σ_X)
 Sigma_Y	標準偏差_Y (σ_Y)
 Sigmoidal / Growth	シグモイド・成長曲線
-Signal &Processing	信号処理(&P)
-&Signal Processing	信号処理(&S)
+Si&gnal Processing	信号処理(&G)
 Signal A	信号 A
 Signal B	信号 B
 Signal Decimation / Resampling	信号の間引き・再サンプリング
@@ -4673,7 +4671,7 @@ Toggle Box Frame	四辺ボックス枠の切替
 Toggle Curve Visibility	曲線の表示切替
 Toggle Error Bars	エラーバーの切替
 Toggle Focus HUD Mode (F11)	フォーカスHUDモードの切り替え (F11)
-Toggle Graph Mini-Tool&bar	グラフミニツールバー表示(&B)
+Toggle Graph Mini-Toolb&ar	グラフミニツールバー表示(&A)
 Toggle Graph Inspector	オブジェクトマネージャの表示切替
 Toggle Graph Inspector Dock (Ctrl+Shift+I)	オブジェクトマネージャの表示切替 (Ctrl+Shift+I)
 Toggle Graph Mini-Toolbar	グラフ・ミニツールバー表示切替
@@ -4846,10 +4844,10 @@ Vector Data	ベクトルデータ
 Vector XYAM	ベクトル (X, Y, 角度, 大きさ)
 Vector XYXY	ベクトル (始点 X,Y - 終点 X,Y)
 Vectors	ベクトル図
-Vectors &XYXY	ベクトル図 &XYXY
-Vectors XY&AM	ベクトル図 XY&AM
-Vectors XYAM	ベクトル図 (X, Y, 角度, 大きさ)
-Vectors XYXY	ベクトル図 (始点 X,Y - 終点 X,Y)
+Vectors &XYXY	ベクトル図 XYXY(&X)
+Vectors XY&AM	ベクトル図 XYAM(&A)
+Vectors XYAM	ベクトル図 XYAM
+Vectors XYXY	ベクトル図 XYXY
 Verify initial guesses	初期推定値の確認
 Version	バージョン
 Vertical	垂直
@@ -5100,9 +5098,9 @@ Zoom 75%	ズーム 75%
 Zoom Axes	軸範囲のズーム
 Zoom Axis	軸の拡大・縮小
 Zoom Graph	グラフのズーム
-Zoom In	拡大 (ズームイン)
+Zoom In	拡大
 Zoom Inset	拡大インセット
-Zoom Out	縮小 (ズームアウト)
+Zoom Out	縮小
 [%1] Averaged %2 curves -> %3 (%4 grid points)	[%1] %2 本の曲線を平均化 -> %3 (%4 グリッド点)
 [%1] Curve Math (%2): %3 vs %4 -> %5 (%6 pts)	[%1] 曲線演算 (%2): %3 と %4 -> %5 (%6 点)
 [All Curves on Graph]	[グラフ上のすべての曲線]
@@ -6843,7 +6841,7 @@ Lab Slide (18 pt @ 140%, 83.3 mm)	研究室スライド (18 pt @ 140%, 83.3 mm)
 Lab Slide (18 pt on slide, 83.3 mm, paste at 140%)	研究室スライド (スライド上で 18 pt、83.3 mm 角、PowerPoint で 140% に拡大)
 Lab Slide (18 pt, 83.3 mm)	研究室スライド (18 pt, 83.3 mm)
 Label (e.g. (111)):	ラベル(例: (111)):
-Layer P&roperties...	レイヤプロパティ(&R)...
+Layer Propert&ies...	レイヤプロパティ(&I)...
 Layers are placed row by row. The grid may have more cells than layers (for example 2 x 2 for 3 layers); the unused cells stay empty.	レイヤは行ごとに順に配置されます。レイヤ数よりセルが多くてもかまいません (例: 3 枚を 2 x 2 に配置。空いたセルはそのまま空白になります)。
 Legend Frame:	凡例枠:
 Legend Properties...	凡例のプロパティ...
@@ -6888,7 +6886,7 @@ Minor Tick Length (px):	副目盛りの長さ (px):
 Mode: %1 (Esc to cancel)	モード: %1(Esc で解除)
 Model / Mode	モデル / モード
 Models you fitted recently (up to 8)	最近フィットに使ったモデル (最大 8 件)
-More / &Legacy Presets	その他 / 旧プリセット(&L)
+More / Legacy &Presets	その他 / 旧プリセット(&P)
 More / Legacy Presets	その他 / 旧プリセット
 More Layers	レイヤ操作
 Move &into Workbook	ワークブックに入れる(&I)
@@ -6982,7 +6980,7 @@ Please enter a workbook name (letters, digits, _ or -).	ワークブック名を
 Please verify that you have the right to write to this location!	この場所に書き込む権限があるか確認してください。
 Plot Polar Graph from Worksheet Columns (Angle, Radius)	ワークシートの角度・半径列から極座標グラフを作成
 Plot Stacked Vertical Bar Chart	積み上げ縦棒グラフを作成
-Plot Table Using &Template...	テンプレートからワークシートを作図(&T)...
+Plot Table &Using Template...	テンプレートからワークシートを作図(&U)...
 Plot Table Using Template...	テンプレートからワークシートを作図...
 Plot Title	グラフタイトル
 Plot Title: %1	グラフタイトル: %1
@@ -7011,7 +7009,7 @@ Projected pole figure of %1 (%2)	%1 の極点図の投影 (%2)
 Projection:	投影:
 Properties of the Selection...	選択した要素のプロパティ...
 Put the sheets of a file into one workbook (sheet tabs)	1 つのファイルのシートを 1 つのワークブックにまとめる (シートのタブ)
-Quick &Linear Fit (No Dialog)	クイック線形フィット (ダイアログなし)(&L)
+&Quick Linear Fit (No Dialog)	クイック線形フィット (ダイアログなし)(&Q)
 Quick Linear Fit (No Dialog)	クイック線形フィット (ダイアログなし)
 RD / TD (Rolled sheet)	RD / TD (圧延材)
 RD direction:	RD の向き:
@@ -8272,8 +8270,8 @@ Settings &File	設定ファイル(&F)	OriginStyleUiManager
 &UI Style	UIスタイル(&U)
 &Graph	グラフ(&G)	OriginStyleUiManager
 F&ormat	書式(&O)	OriginStyleUiManager
-S&tatistics	統計(&T)	OriginStyleUiManager
-Gadget&s	ガジェット(&S)	OriginStyleUiManager
+&Statistics	統計(&S)	OriginStyleUiManager
+Gadgets	ガジェット(&J)	OriginStyleUiManager
 Format	書式	OriginStyleUiManager
 Previous Column	前の列
 Next Column	次の列
@@ -8288,7 +8286,7 @@ Link Axes &Scales...	軸スケールのリンク(&S)...
 Enable &Right-Y Axis on Active Layer (Double-Y)	右Y軸を有効化 (2軸Y)(&R)
 Add Linked &Overlay Layer (Twin-Axis)	リンク重ね合わせレイヤを追加(&O)
 Add Linked &Top-X / Right-Y Layer	リンク上X・右Yレイヤを追加(&T)
-Re&move Layer	レイヤの削除(&M)
+Remo&ve Layer	レイヤの削除(&V)
 Line %1 px	線幅 %1 px	GraphMiniToolbar
 Frame %1 px	枠幅 %1 px	GraphMiniToolbar
 Decrease Frame Line Width	枠線・軸線の太さを細くする	GraphMiniToolbar
@@ -8386,3 +8384,33 @@ Unknown token or syntax error "%1".	不明な記述または構文エラー "%1"
 Unterminated string literal.	文字列の引用符が閉じていません。	MuParserScript
 Formula is empty.	数式が空です。	MuParserScript
 Unexpected comma in formula.	数式に不要なカンマがあります。	MuParserScript
+No valid numeric data in "%1" to run %2.	"%1" に %2 を実行できる有効な数値データがありません。
+Apparent Linear Fit	見かけ線形フィット
+Gaussian Fit	ガウスフィット
+Lorentzian Fit	ローレンツフィット
+Nonlinear Curve Fit	非線形曲線フィット
+100% Stac&ked Bars	100% 積み上げ棒グラフ(&K)
+100% Stacked Bars	100% 積み上げ棒グラフ
+Stacked Ho&rizontal Bars	積み上げ横棒グラフ(&R)
+Stacked Horizontal Bars	積み上げ横棒グラフ
+100% Stacked Hori&zontal Bars	100% 積み上げ横棒グラフ(&Z)
+100% Stacked Horizontal Bars	100% 積み上げ横棒グラフ
+Stacked Ar&ea	積み上げ面グラフ(&E)
+Stacked Area	積み上げ面グラフ
+&Bubble Plot...	バブルプロット(&B)...
+Bubble Plot	バブルプロット
+Scatter &Matrix...	散布図行列(&M)...
+Scatter Matrix	散布図行列
+Gr&ouped Box Plot...	グループ化箱ひげ図(&O)...
+Grouped Box Plot	グループ化箱ひげ図
+Ba&r, Pie && Area	棒・円・面グラフ(&R)
+Advanc&ed 2D	拡張 2D グラフ(&E)
+&3D Plot	3D プロット(&3)
+Keep the fit curve permanently on the graph even after the gadget is closed	フィット曲線をグラフに残す (ガジェットを閉じても維持されます)	OriginGadgets
+Dimensio&ns	行数・列数の設定(&N)	OriginStyleUiManager
+Find and &Replace...	検索と置換(&R)...	OriginStyleUiManager
+Set C&oordinates	XY 座標範囲の設定(&O)	OriginStyleUiManager
+Set Displa&y Format	数値表示書式の設定(&Y)	OriginStyleUiManager
+Im&port Image	画像のインポート(&P)	OriginStyleUiManager
+Maximi&ze	最大化(&Z)
+Propert&ies...	プロパティ(&I)...

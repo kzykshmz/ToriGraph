@@ -11,6 +11,7 @@
 #include "LayoutLint.h"
 
 #include <QAbstractButton>
+#include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
@@ -1088,6 +1089,8 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
     if (method == QLatin1String("gui.ui_lint")) {
         const QString winParam = params.value(QStringLiteral("window")).toString();
         const bool checkMnemonics = optionalJsonBool(params, QStringLiteral("check_mnemonics"), true);
+        const bool checkContextMenus =
+                optionalJsonBool(params, QStringLiteral("check_context_menus"), true);
         QString err;
         const QList<QWidget *> roots = resolveTreeRoots(d_app, winParam, QJsonObject(), &err);
         if (roots.isEmpty())
@@ -1139,14 +1142,55 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
                     opt.initFrom(cb);
                     const QRect editRect = cb->style()->subControlRect(
                             QStyle::CC_ComboBox, &opt, QStyle::SC_ComboBoxEditField, cb);
-                    int availW = editRect.isValid() ? editRect.width() - 4 : cb->width() - 24;
-                    if (cb->currentIndex() >= 0 && !cb->itemIcon(cb->currentIndex()).isNull())
-                        availW -= cb->iconSize().width() + 4;
-                    const int textW = cb->fontMetrics().horizontalAdvance(text);
+                    int availW = 0;
+                    if (cb->isEditable() && cb->lineEdit()) {
+                        availW = cb->lineEdit()->contentsRect().width() - 4;
+                    } else {
+                        availW = editRect.isValid() ? editRect.width() - 4 : cb->width() - 24;
+                        if (cb->currentIndex() >= 0 && !cb->itemIcon(cb->currentIndex()).isNull())
+                            availW -= cb->iconSize().width() + 4;
+                    }
+                    const QFontMetrics fm = (cb->isEditable() && cb->lineEdit())
+                            ? cb->lineEdit()->fontMetrics()
+                            : cb->fontMetrics();
+                    const int textW = fm.horizontalAdvance(text);
                     if (availW > 0 && textW > availW + 3) {
                         addProblem(QStringLiteral("combobox_text_clipped"), cb, text, textW, availW,
                                    QStringLiteral("ComboBox '%1' text '%2' (%3px) exceeds available width (%4px).")
                                            .arg(cb->objectName(), text)
+                                           .arg(textW)
+                                           .arg(availW));
+                    }
+                }
+            } else if (const auto *sb = qobject_cast<const QAbstractSpinBox *>(w)) {
+                if (QLineEdit *le = sb->findChild<QLineEdit *>()) {
+                    const QString text = le->text();
+                    const int availW = le->contentsRect().width() - 4;
+                    const int textW = le->fontMetrics().horizontalAdvance(text);
+                    if (!text.isEmpty() && availW > 0 && textW > availW + 3) {
+                        addProblem(QStringLiteral("spinbox_text_clipped"), sb, text, textW, availW,
+                                   QStringLiteral("SpinBox '%1' text '%2' (%3px) exceeds available width (%4px).")
+                                           .arg(sb->objectName(), text)
+                                           .arg(textW)
+                                           .arg(availW));
+                    }
+                }
+            } else if (const auto *le = qobject_cast<const QLineEdit *>(w)) {
+                const bool insideComboOrSpin =
+                        le->parentWidget()
+                        && (qobject_cast<QComboBox *>(le->parentWidget()) != nullptr
+                            || qobject_cast<QAbstractSpinBox *>(le->parentWidget()) != nullptr);
+                const bool inToolBar =
+                        le->parentWidget()
+                        && qobject_cast<QToolBar *>(le->parentWidget()) != nullptr;
+                if (!insideComboOrSpin && (le->isReadOnly() || inToolBar)) {
+                    const QString text = le->text();
+                    const int availW = le->contentsRect().width() - 4;
+                    const int textW = le->fontMetrics().horizontalAdvance(text);
+                    if (!text.isEmpty() && availW > 0 && textW > availW + 3) {
+                        addProblem(QStringLiteral("lineedit_text_clipped"), le, text, textW, availW,
+                                   QStringLiteral("LineEdit '%1' text '%2' (%3px) exceeds available width (%4px).")
+                                           .arg(le->objectName(), text)
                                            .arg(textW)
                                            .arg(availW));
                     }
@@ -1214,10 +1258,47 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
             return QChar();
         };
 
+        QSet<const QMenu *> visitedMenus;
+        auto checkMenuMnemonics = [&](const auto &self, const QMenu *menu,
+                                      const QString &menuPath) -> void {
+            if (!menu || visitedMenus.contains(menu))
+                return;
+            visitedMenus.insert(menu);
+            QHash<QChar, QString> seenMnemonics;
+            for (QAction *act : menu->actions()) {
+                if (!act || !act->isVisible() || act->isSeparator())
+                    continue;
+                const QChar key = extractMnemonic(act->text());
+                if (!key.isNull()) {
+                    if (seenMnemonics.contains(key)) {
+                        addProblem(QStringLiteral("duplicate_menu_mnemonic"), menu, act->text(),
+                                   -1, -1,
+                                   QStringLiteral("Duplicate mnemonic Alt+%1 in menu '%2' on '%3' and '%4'.")
+                                           .arg(key)
+                                           .arg(menuPath, seenMnemonics.value(key), act->text()));
+                    } else {
+                        seenMnemonics.insert(key, act->text());
+                    }
+                }
+                if (QMenu *sub = act->menu()) {
+                    const QString subLabel = stripMnemonic(act->text());
+                    const QString nextPath = menuPath.isEmpty()
+                            ? subLabel
+                            : (menuPath + QStringLiteral(" -> ") + subLabel);
+                    self(self, sub, nextPath);
+                }
+            }
+        };
+
         for (QWidget *root : roots) {
             scanWidget(scanWidget, root);
             if (checkMnemonics) {
-                if (const auto *mw = qobject_cast<const QMainWindow *>(root)) {
+                if (const auto *directMenu = qobject_cast<const QMenu *>(root)) {
+                    const QString label = directMenu->objectName().isEmpty()
+                            ? stripMnemonic(directMenu->title())
+                            : directMenu->objectName();
+                    checkMenuMnemonics(checkMenuMnemonics, directMenu, label);
+                } else if (const auto *mw = qobject_cast<const QMainWindow *>(root)) {
                     if (QMenuBar *mb = mw->menuBar()) {
                         if (mb->isVisible()) {
                             QHash<QChar, QString> seenMnemonics;
@@ -1225,20 +1306,58 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
                                 if (!act || !act->isVisible() || act->isSeparator())
                                     continue;
                                 const QChar key = extractMnemonic(act->text());
-                                if (key.isNull())
-                                    continue;
-                                if (seenMnemonics.contains(key)) {
-                                    addProblem(QStringLiteral("duplicate_menu_mnemonic"), mb,
-                                               act->text(), -1, -1,
-                                               QStringLiteral("Duplicate top-level menu mnemonic Alt+%1 on '%2' and '%3'.")
-                                                       .arg(key)
-                                                       .arg(seenMnemonics.value(key), act->text()));
-                                } else {
-                                    seenMnemonics.insert(key, act->text());
+                                if (!key.isNull()) {
+                                    if (seenMnemonics.contains(key)) {
+                                        addProblem(QStringLiteral("duplicate_menu_mnemonic"), mb,
+                                                   act->text(), -1, -1,
+                                                   QStringLiteral("Duplicate top-level menu mnemonic Alt+%1 on '%2' and '%3'.")
+                                                           .arg(key)
+                                                           .arg(seenMnemonics.value(key),
+                                                                act->text()));
+                                    } else {
+                                        seenMnemonics.insert(key, act->text());
+                                    }
+                                }
+                                if (QMenu *sub = act->menu()) {
+                                    const QString subLabel = stripMnemonic(act->text());
+                                    checkMenuMnemonics(checkMenuMnemonics, sub, subLabel);
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+
+        if (checkMnemonics) {
+            for (QWidget *tlw : QApplication::topLevelWidgets()) {
+                if (QMenu *visMenu = qobject_cast<QMenu *>(tlw)) {
+                    if (visMenu->isVisible()) {
+                        const QString label = visMenu->objectName().isEmpty()
+                                ? stripMnemonic(visMenu->title())
+                                : visMenu->objectName();
+                        checkMenuMnemonics(checkMenuMnemonics, visMenu, label);
+                    }
+                }
+            }
+            if (checkContextMenus && d_app) {
+                if (MyWidget *aw = d_app->activeWindow()) {
+                    if (QMenu *peWinMenu = d_app->showWindowMenuImpl(aw)) {
+                        checkMenuMnemonics(checkMenuMnemonics, peWinMenu,
+                                           QStringLiteral("ContextMenu_PE_Window"));
+                        delete peWinMenu;
+                    }
+                    if (auto *ml = qobject_cast<MultiLayer *>(aw)) {
+                        QMenu graphCtx(d_app);
+                        d_app->buildGraphContextMenu(graphCtx, ml, false);
+                        checkMenuMnemonics(checkMenuMnemonics, &graphCtx,
+                                           QStringLiteral("ContextMenu_Graph"));
+                    }
+                }
+                if (QMenu *peListMenu = d_app->showListViewPopupMenuImpl()) {
+                    checkMenuMnemonics(checkMenuMnemonics, peListMenu,
+                                       QStringLiteral("ContextMenu_PE_List"));
+                    delete peListMenu;
                 }
             }
         }

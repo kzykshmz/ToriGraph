@@ -950,6 +950,13 @@ public slots:
     void exportActiveGraphToPython();
     void toggleLanguage();
     void plotStackedBars();
+    void plotStackedBars100();
+    void plotStackedHorizontalBars();
+    void plotStackedHorizontalBars100();
+    void plotStackedArea();
+    void plotBubble();
+    void plotScatterMatrix();
+    void plotGroupedBox();
     void plotPolarData();
     void showApplyStylePresetToMultipleGraphsDialog();
     void applyTemplateToActiveTable();
@@ -1015,11 +1022,23 @@ public slots:
 
     //! Connected to the context menu signal from lv; it's called when there are several items selected in the list
     QMenu *showListViewSelectionMenuImpl();
-    void showListViewSelectionMenu(const QPoint &p) { showListViewSelectionMenuImpl()->exec(p); }
+    void showListViewSelectionMenu(const QPoint &p)
+    {
+        if (QMenu *m = showListViewSelectionMenuImpl()) {
+            m->exec(p);
+            m->deleteLater();
+        }
+    }
 
     //! Connected to the context menu signal from lv; it's called when there are no items selected in the list
     QMenu *showListViewPopupMenuImpl();
-    void showListViewPopupMenu(const QPoint &p) { showListViewPopupMenuImpl()->exec(p); }
+    void showListViewPopupMenu(const QPoint &p)
+    {
+        if (QMenu *m = showListViewPopupMenuImpl()) {
+            m->exec(p);
+            m->deleteLater();
+        }
+    }
 
     void showMoreWindows();
     QMenu *showMarkerPopupMenuImpl();
@@ -1479,7 +1498,7 @@ public:
     QMenu *stylePresetsMenu = nullptr;
     QMenu *pasteFormatSpecialMenu = nullptr;
 
-protected:
+public:
     //! Show a context menu for the widget
     QMenu *showWindowMenuImpl(MyWidget *widget);
     void showWindowMenu(MyWidget *widget)
@@ -1489,6 +1508,8 @@ protected:
             m->deleteLater();
         }
     }
+
+protected:
 
 private:
     bool m_batch = false;
@@ -1674,7 +1695,11 @@ private:
             *actionWorkHardeningDialog = nullptr, *actionXRDAnalyzerDialog = nullptr,
             *actionVaspPlotterDialog = nullptr, *actionExportPythonScript = nullptr;
     QAction *actionReimportData = nullptr, *actionPlotStackedBars = nullptr,
-            *actionPlotPolarData = nullptr, *actionApplyStyleToMultipleGraphs = nullptr,
+            *actionPlotStackedBars100 = nullptr, *actionPlotStackedHorizontalBars = nullptr,
+            *actionPlotStackedHorizontalBars100 = nullptr, *actionPlotStackedArea = nullptr,
+            *actionPlotBubble = nullptr, *actionPlotScatterMatrix = nullptr,
+            *actionPlotGroupedBox = nullptr, *actionPlotPolarData = nullptr,
+            *actionApplyStyleToMultipleGraphs = nullptr,
             *actionApplyTableTemplate = nullptr, *actionQuickLinearFit = nullptr;
     bool d_in_aspect_about_to_be_removed = false;
     //! Graph and note windows the user deleted can be brought back with Undo (A-1). Graphs

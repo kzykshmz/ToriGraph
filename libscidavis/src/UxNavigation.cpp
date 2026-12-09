@@ -211,7 +211,7 @@ void registerUxTranslations()
         reg("Add &Text", "テキストの追加(&T)");
         reg("Anal&yze", "解析(&Y)");
         reg("St&yle", "体裁(&Y)");
-        reg("Layer P&roperties...", "レイヤプロパティ(&R)...");
+        reg("Layer Pr&operties...", "レイヤプロパティ(&O)...");
         reg("E&xport Graph...", "画像をエクスポート(&X)...");
         reg("Export Graph...", "画像をエクスポート...");
         reg("E&xport Image...", "画像をエクスポート(&X)...");
@@ -612,8 +612,30 @@ protected:
                 fitWindowToAvailableScreen(w);
                 if (t == QEvent::Show) {
                     if (QDialog *dlg = qobject_cast<QDialog *>(w)) {
-                        if (!dlg->property("toriPositionedBesideGraph").toBool()
-                            || dlg->size() != prevSz) {
+                        if (dlg->windowModality() == Qt::ApplicationModal) {
+                            if (dlg->size() != prevSz) {
+                                QWidget *owner = dlg->parentWidget() ? dlg->parentWidget()->window()
+                                                                     : nullptr;
+                                QScreen *scr = (owner && owner->screen()) ? owner->screen()
+                                                                          : dlg->screen();
+                                if (!scr)
+                                    scr = QGuiApplication::primaryScreen();
+                                const QRect avail =
+                                        scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+                                const QRect ownerRect =
+                                        (owner && owner->isVisible()) ? owner->frameGeometry()
+                                                                      : avail;
+                                const int minX = avail.left() + 8;
+                                const int maxX = qMax(minX, avail.right() - dlg->width() - 8);
+                                const int minY = avail.top() + 8;
+                                const int maxY = qMax(minY, avail.bottom() - dlg->height() - 8);
+                                dlg->move(qBound(minX, ownerRect.center().x() - dlg->width() / 2,
+                                                 maxX),
+                                          qBound(minY, ownerRect.center().y() - dlg->height() / 2,
+                                                 maxY));
+                            }
+                        } else if (!dlg->property("toriPositionedBesideGraph").toBool()
+                                   || dlg->size() != prevSz) {
                             QObject *mlObj =
                                     dlg->property("targetMultiLayerPtr").value<QObject *>();
                             if (MultiLayer *ml = qobject_cast<MultiLayer *>(mlObj))
@@ -1876,7 +1898,6 @@ QStringList ApplicationWindow::advancedDomainActionNames()
              QStringLiteral("actionLogisticRegression"), QStringLiteral("actionEISAnalyzer"),
              QStringLiteral("actionTaucPlot"),         QStringLiteral("actionWaveletTransform"),
              QStringLiteral("actionStftSpectrogram"),  QStringLiteral("actionHilbertEnvelope"),
-             QStringLiteral("actionPlotPie"),          QStringLiteral("actionPlotPareto"),
              QStringLiteral("actionPlot3DRibbon") };
 }
 
@@ -2501,7 +2522,7 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
                      tr("Export Active Layer..."), this, SLOT(exportLayer()));
     }
     cm.addSeparator();
-    cm.addAction(tr("Layer P&roperties..."), this, SLOT(showGeneralPlotDialog()));
+    cm.addAction(tr("Layer Propert&ies..."), this, SLOT(showGeneralPlotDialog()));
     if (!fromLayerButton) {
         cm.addAction(IconLoader::duotoneIcon(QStringLiteral("delete"), 16), tr("&Delete Layer"),
                      plot, SLOT(confirmRemoveLayer()));

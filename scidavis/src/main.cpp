@@ -41,6 +41,7 @@
 #include <QApplication>
 #include <QGuiApplication>
 #include <QFileInfo>
+#include <QIcon>
 #include <QMessageBox>
 #include <QPointer>
 #include <QProcess>
@@ -414,6 +415,16 @@ int main(int argc, char **argv)
     }
 
     Application app(argc, argv);
+    {
+        QIcon appIcon;
+        appIcon.addFile(QStringLiteral(":/appicon-16"), QSize(16, 16));
+        appIcon.addFile(QStringLiteral(":/appicon-22"), QSize(22, 22));
+        appIcon.addFile(QStringLiteral(":/appicon-32"), QSize(32, 32));
+        appIcon.addFile(QStringLiteral(":/appicon-48"), QSize(48, 48));
+        appIcon.addFile(QStringLiteral(":/appicon-64"), QSize(64, 64));
+        appIcon.addFile(QStringLiteral(":/appicon-128"), QSize(128, 128));
+        app.setWindowIcon(appIcon);
+    }
     ToriGraphCrash::installCrashHandler();
     ToriGraphCrash::runCrashSelfTestIfRequested(); // TORIGRAPH_CRASH_SELFTEST only
 

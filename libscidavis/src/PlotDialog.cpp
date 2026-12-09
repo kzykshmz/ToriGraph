@@ -274,6 +274,11 @@ QString normalizeExprDecimalCommas(const QString &expr)
     }
     return out;
 }
+class PlotCancelObsoletePurgeCmd final : public QUndoCommand
+{
+public:
+    void redo() override { setObsolete(true); }
+};
 } // namespace
 
 PlotDialog::PlotDialog(bool showExtended, QWidget *parent, Qt::WindowFlags fl)
@@ -288,6 +293,10 @@ PlotDialog::PlotDialog(bool showExtended, QWidget *parent, Qt::WindowFlags fl)
     registerPlotDialogTranslations();
     setWindowTitle(tr("Plot details"));
     setSizeGripEnabled(true);
+    if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent)) {
+        if (app->isOriginProUiStyle())
+            setWindowModality(Qt::ApplicationModal);
+    }
     // The tab area lives in an internal QScrollArea (below), so the dialog may be made smaller than
     // its content (e.g. 911 x 472 usable screen); ToriUx must not wrap it a second time.
     setProperty("toriHasInternalScroll", true);
@@ -2915,6 +2924,9 @@ void PlotDialog::takeBaseline()
     d_baselineIndex = st->index();
     d_baselineTop = d_baselineIndex > 0 ? st->command(d_baselineIndex - 1) : nullptr;
     d_baselineSnapshot = ml->saveToString(QString());
+    setProperty("_tg_baseline_win_geo",
+                (!ml->isMaximized() && ml->parentWidget()) ? ml->geometry() : QRect());
+    setProperty("_tg_baseline_win_max", ml->isMaximized());
 }
 
 void PlotDialog::revertToBaseline()
@@ -2930,30 +2942,51 @@ void PlotDialog::revertToBaseline()
         return;
     QScopedValueRollback<bool> guard(d_reverting, true);
     SelfEditDepthGuard selfEdit(this);
+    const QRect baselineGeo = property("_tg_baseline_win_geo").toRect();
+    const bool baselineMax = property("_tg_baseline_win_max").toBool();
+    auto restoreWinGeo = [&]() {
+        if (!ml || !ml->parentWidget())
+            return;
+        if (baselineMax) {
+            if (!ml->isMaximized())
+                ml->showMaximized();
+        } else if (baselineGeo.isValid() && !ml->isMaximized() && ml->geometry() != baselineGeo) {
+            ml->setGeometry(baselineGeo);
+        }
+    };
     // The steps since the baseline are this dialog's own (the baseline moves past every step
-    // made elsewhere): undo them (they stay as Redo).
+    // made elsewhere): undo them and purge the cancelled Redo steps so Cancel leaves no Redo.
     const bool sameHistory = st->count() >= d_baselineIndex
             && (d_baselineIndex == 0 || st->command(d_baselineIndex - 1) == d_baselineTop);
-    if (sameHistory && st->index() == d_baselineIndex)
+    if (sameHistory && st->index() == d_baselineIndex) {
+        restoreWinGeo();
         return;
+    }
     const bool mayBeTrimmed = st->undoLimit() > 0 && st->count() >= st->undoLimit();
     if (sameHistory && !mayBeTrimmed) {
         st->setIndex(d_baselineIndex);
+        if (st->canRedo())
+            st->push(new PlotCancelObsoletePurgeCmd());
+        restoreWinGeo();
+        if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent()))
+            app->updateUndoRedoActionsForActiveWindow();
         return;
     }
     // The history no longer reaches the baseline (undo limit, or undone and edited elsewhere):
-    // restore the baseline state as one step.
-    if (d_baselineSnapshot.isEmpty() || ml->saveToString(QString()) == d_baselineSnapshot)
+    // restore the baseline state without leaving cancelled Redo steps.
+    if (d_baselineSnapshot.isEmpty() || ml->saveToString(QString()) == d_baselineSnapshot) {
+        restoreWinGeo();
         return;
+    }
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent());
     if (!app)
         app = qobject_cast<ApplicationWindow *>(ml->window());
     if (!app)
         return;
-    const QString before = ml->captureUndoSnapshot();
     ml->restoreSnapshotInPlace(app, d_baselineSnapshot, -1, false,
                                ml->capturedLayerIdentities(d_baselineSnapshot));
-    ml->pushUndoSnapshot(tr("Cancel Plot Details"), before);
+    restoreWinGeo();
+    app->updateUndoRedoActionsForActiveWindow();
 }
 
 void PlotDialog::onUndoIndexChanged()
@@ -4883,8 +4916,25 @@ void PlotDialog::setVisible(bool visible)
     if (visible && !d_initialSizeFitted && !isVisible()) {
         d_initialSizeFitted = true;
         fitInitialSizeToContents();
-        if (d_ml)
+        ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parentWidget());
+        if (app && app->isOriginProUiStyle()) {
+            setWindowModality(Qt::ApplicationModal);
+            setProperty("toriPositionedBesideGraph", true);
+            QScreen *scr = app->screen() ? app->screen() : screen();
+            if (!scr)
+                scr = QGuiApplication::primaryScreen();
+            const QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+            const QRect ownerRect = app->isVisible() ? app->frameGeometry() : avail;
+            const int minX = avail.left() + 8;
+            const int maxX = qMax(minX, avail.right() - width() - 8);
+            const int minY = avail.top() + 8;
+            const int maxY = qMax(minY, avail.bottom() - height() - 8);
+            const QPoint centered(qBound(minX, ownerRect.center().x() - width() / 2, maxX),
+                                  qBound(minY, ownerRect.center().y() - height() / 2, maxY));
+            move(centered);
+        } else if (d_ml) {
             ToriUx::positionDialogBesideGraph(this, d_ml.data(), parentWidget());
+        }
     }
     QDialog::setVisible(visible);
 }
