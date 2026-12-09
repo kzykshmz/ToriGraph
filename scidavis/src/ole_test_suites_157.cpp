@@ -170,8 +170,34 @@ int runSuite157AnalysisRecalcParity(ApplicationWindow * /*mw*/)
 
         WorkbookManager *wm = WorkbookManager::instance(w);
         const QString bk = wm ? wm->bookOf(t) : QString();
-        CHECK157(!bk.isEmpty() && wm->sheets(bk).size() >= 2,
+        Table *nlSheet = nullptr;
+        if (!bk.isEmpty()) {
+            for (Table *sh : wm->sheets(bk)) {
+                if (wm->sheetDisplayLabel(sh).startsWith(QLatin1String("FitNL"))) {
+                    nlSheet = sh;
+                    break;
+                }
+            }
+        }
+        CHECK157(nlSheet != nullptr,
                  "157a: worksheet NLFit should output FitNL1 sheet into source workbook");
+        if (nlSheet) {
+            double r2Val = -1.0;
+            double xcVal = 0.0;
+            for (int r = 0; r < nlSheet->numRows(); ++r) {
+                const QString lbl = nlSheet->column(0)->textAt(r);
+                if (lbl.contains(QLatin1String("xc"), Qt::CaseInsensitive))
+                    xcVal = nlSheet->column(1)->valueAt(r);
+                if (lbl.contains(QLatin1String("R^2"), Qt::CaseInsensitive))
+                    r2Val = nlSheet->column(1)->valueAt(r);
+            }
+            CHECK157(std::isfinite(r2Val) && r2Val > 0.99,
+                     "157a: worksheet NLFit must actually run solver and converge (R^2=" << r2Val
+                                                                                         << ")");
+            CHECK157(std::abs(xcVal - 7.5) < 0.2,
+                     "157a: worksheet NLFit peak center should converge near 7.5 (got " << xcVal
+                                                                                       << ")");
+        }
 
         // B-79: 1-peak MultiPeakFit uses model name ('Gauss') and 0 auxiliary curves
         MultiLayer *ml = w->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
@@ -334,6 +360,21 @@ int runSuite157AnalysisRecalcParity(ApplicationWindow * /*mw*/)
             }
         }
         CHECK157(sawColStats, "157b A-11: showColStatistics should output ColStats1 sheet in OriginPro mode");
+
+        // A-39: Static worksheet analysis result sheets (e.g. LinearFitXDialog from table) are
+        //       marked stale when the source table is modified.
+        Table *linSheet = nullptr;
+        for (Table *sh : wm->sheets(bk)) {
+            if (wm->sheetDisplayLabel(sh).startsWith(QLatin1String("FitLinear"))) {
+                linSheet = sh;
+                break;
+            }
+        }
+        t->column(1)->setValueAt(0, t->column(1)->valueAt(0) + 1.0);
+        pump157();
+        CHECK157(linSheet && linSheet->windowLabel().contains(QLatin1String("[Stale")),
+                 "157b A-39: static FitLinear worksheet output should be marked [Stale on edit (label='"
+                         << (linSheet ? linSheet->windowLabel().toStdString() : "") << "')");
     }
 
     // -------------------------------------------------------------------------

@@ -3737,6 +3737,7 @@ void LinearFitXDialog::accept()
                 g == nullptr);
     }
 
+    bool linkRegistered = false;
     if (g && rMode != RecalcManager::Disabled) {
         const QStringList curvesAfter = g->curvesList();
         QString outCurveTitle;
@@ -3755,6 +3756,7 @@ void LinearFitXDialog::accept()
             const int linkId = RecalcManager::instance(d_app)->registerLink(
                     d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpLinearFit,
                     linkParams, outSheet);
+            linkRegistered = (linkId > 0);
             if (linkId > 0 && sumMrk) {
                 for (int k : g->textMarkerKeys()) {
                     if (g->textMarker(k) == sumMrk) {
@@ -3765,6 +3767,8 @@ void LinearFitXDialog::accept()
             }
         }
     }
+    if (!linkRegistered && srcTbl && outSheet)
+        RecalcManager::instance(d_app)->markStaticResultTable(srcTbl, outSheet, tr("Linear Fit"));
 
     QDialog::accept();
 }
@@ -4048,6 +4052,7 @@ void DifferentiationXDialog::accept()
                 g == nullptr);
     }
 
+    bool linkRegistered = false;
     if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
         const QStringList curvesAfter = g->curvesList();
         QString outCurveTitle;
@@ -4060,10 +4065,13 @@ void DifferentiationXDialog::accept()
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("xFrom"), xFrom);
         linkParams.insert(QStringLiteral("xTo"), xTo);
-        RecalcManager::instance(d_app)->registerLink(
+        const int linkId = RecalcManager::instance(d_app)->registerLink(
                 d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpDifferentiate,
                 linkParams, outSheet);
+        linkRegistered = (linkId >= 0);
     }
+    if (!linkRegistered && srcTbl && outSheet)
+        RecalcManager::instance(d_app)->markStaticResultTable(srcTbl, outSheet, tr("Differentiate"));
 
     QDialog::accept();
 }

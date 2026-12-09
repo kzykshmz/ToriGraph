@@ -3623,9 +3623,9 @@ const vector<double> &Fit::errors()
 
 void Fit::fit()
 {
-    if (!d_graph || d_init_err)
+    if ((!d_graph && !d_table) || d_init_err)
         return;
-    if (d_curve && d_graph->curveIndex(d_curve) < 0) {
+    if (d_curve && (!d_graph || d_graph->curveIndex(d_curve) < 0)) {
         d_curve = nullptr;
         d_init_err = true;
         return;
@@ -4025,6 +4025,8 @@ void Fit::generateFitCurve(const vector<double> &par)
 void Fit::insertFitFunctionCurve(const QString &name, std::vector<double> &x,
                                  std::vector<double> &y, int penWidth)
 {
+    if (!d_graph)
+        return;
     QString cleanBase = name.trimmed();
     cleanBase.replace(QStringLiteral("フィット実行"), QStringLiteral("フィット"));
     QString title = cleanBase;

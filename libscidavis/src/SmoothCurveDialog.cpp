@@ -323,6 +323,7 @@ void SmoothCurveDialog::smooth()
                 tr("Smoothed Y"), QString(), sf->lastOutputX(), sf->lastOutputY(), g == nullptr);
     }
 
+    bool linkRegistered = false;
     if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
         const QStringList curvesAfter = g->curvesList();
         QString outCurveTitle;
@@ -342,11 +343,13 @@ void SmoothCurveDialog::smooth()
         linkParams.insert(QStringLiteral("whittakerLambda"), boxWhittakerLambda->value());
         linkParams.insert(QStringLiteral("color"), btnColor->color().name());
         if (!outCurveTitle.isEmpty()) {
-            RecalcManager::instance(app)->registerLink(app, g, srcTbl, curveTitle, outCurveTitle,
-                                                       RecalcManager::OpSmooth, linkParams,
-                                                       outSheet);
+            const int linkId = RecalcManager::instance(app)->registerLink(
+                    app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpSmooth, linkParams,
+                    outSheet);
+            linkRegistered = (linkId > 0);
         }
-    } else if (srcTbl && outSheet) {
+    }
+    if (!linkRegistered && srcTbl && outSheet) {
         RecalcManager::instance(app)->markStaticResultTable(srcTbl, outSheet, tr("Smooth"));
     }
 
