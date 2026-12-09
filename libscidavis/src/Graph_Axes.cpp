@@ -1001,6 +1001,7 @@ void Graph::enableAxis(int axis, bool on)
         scale->setMargin(0);
 
     scalePicker->refresh();
+    reinstallAxisEventFilters();
 }
 
 void Graph::enableAxes(const QStringList &list)
@@ -1017,6 +1018,7 @@ void Graph::enableAxes(const QStringList &list)
             scale->setMargin(0);
     }
     scalePicker->refresh();
+    reinstallAxisEventFilters();
 }
 
 void Graph::enableAxes(QVector<bool> axesOn)
@@ -1030,6 +1032,7 @@ void Graph::enableAxes(QVector<bool> axesOn)
             scale->setMargin(0);
     }
     scalePicker->refresh();
+    reinstallAxisEventFilters();
 }
 
 QVector<bool> Graph::enabledAxes()
@@ -2398,9 +2401,11 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt) const
                 return firstShortFull;
         }
 
-        // Case 3: Long Names differ completely (e.g. "Uncharged" vs "H-charged").
-        // Never hijack curve 1's specimen-specific Long Name! Keep existing non-placeholder
-        // axis title if not a single-curve hijack, or format cleanly without curve 1's sample label.
+        // Case 3: Long Names differ completely — preserve first curve's Long Name when present,
+        // or keep existing non-placeholder axis title rather than clearing it to blank.
+        if (!cols.isEmpty() && !cols.first()->longName().trimmed().isEmpty())
+            return cleanColAxisTitle(cols.first());
+
         QString curPlain = unwrapNoWrapAxisTitle(axisTitle(axis)).trimmed();
         if (curPlain.startsWith("<b>") && curPlain.endsWith("</b>") && curPlain.length() >= 7)
             curPlain = curPlain.mid(3, curPlain.length() - 7).trimmed();
@@ -2419,7 +2424,6 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt) const
                 : QString();
 
         if (!curPlain.isEmpty() && !isAxisPlaceholderTitle(curPlain)
-            && !isSingleColumnHijackCandidate(cols, curPlain)
             && curPlain != genericParen && curPlain != genericSlash
             && curPlain != genericBracket) {
             return curPlain;
@@ -2725,8 +2729,6 @@ void Graph::refreshAutoAxisTitlesFromColumns()
             if (curPlain.startsWith("<b>") && curPlain.endsWith("</b>") && curPlain.length() >= 7)
                 curPlain = curPlain.mid(3, curPlain.length() - 7).trimmed();
             const bool shouldClearHijack = isAxisPlaceholderTitle(curPlain)
-                    || (axisCols[a].size() >= 2
-                        && isSingleColumnHijackCandidate(axisCols[a], curPlain))
                     || (a < axisType.size() && axisType[a] == AxisType::Txt
                         && isSingleColumnHijackCandidate(allGraphCols, curPlain))
                     || ((a == QwtPlot::yRight || a == QwtPlot::xTop) && axisCols[a].isEmpty()
@@ -2841,6 +2843,21 @@ void Graph::refreshAutoAxisTitlesFromColumns()
     }
 
     d_refreshing_auto_titles = prevRefreshing;
+    // Also auto-enable Right-Y curve color tracking when a curve is attached to yRight
+    // unless the user explicitly locked a manual color, and re-sync any auto-colored axes.
+    if (d_plot && d_plot->axisEnabled(QwtPlot::yRight) && !d_axis_color_manual[QwtPlot::yRight]
+        && !d_axis_color_auto[QwtPlot::yRight] && !colorBarAxes.contains(QwtPlot::yRight)) {
+        for (int i = 0; i < n_curves; ++i) {
+            if (i < c_type.size() && c_type[i] == ErrorBars)
+                continue;
+            const QwtPlotCurve *cv = curve(i);
+            if (cv && cv->yAxis() == QwtPlot::yRight) {
+                d_axis_color_auto[QwtPlot::yRight] = true;
+                break;
+            }
+        }
+    }
+    syncAutoAxisColors();
     if (anyChanged) {
         d_plot->replot();
         emit modifiedGraph();
@@ -4269,6 +4286,74 @@ void Graph::syncAxisColorToCurve(int qwtAxis, int curveIndex)
     }
     d_plot->replot();
     emit modifiedGraph();
+}
+
+void Graph::setAxisColorAuto(int axis, bool on)
+{
+    if (axis < 0 || axis >= 4)
+        return;
+    d_axis_color_auto[axis] = on;
+    if (on)
+        d_axis_color_manual[axis] = false;
+    syncAutoAxisColors();
+}
+
+void Graph::syncAutoAxisColors()
+{
+    if (!d_plot || d_syncing_auto_axis_colors)
+        return;
+    d_syncing_auto_axis_colors = true;
+    bool anyUpdated = false;
+    for (int a = 0; a < 4; ++a) {
+        if (!d_axis_color_auto[a] || !d_plot->axisEnabled(a) || hasColorScaleOnAxis(a))
+            continue;
+        int firstCurveIdx = -1;
+        for (int i = 0; i < n_curves; ++i) {
+            if (i < c_type.size() && c_type[i] == ErrorBars)
+                continue;
+            const QwtPlotCurve *cv = curve(i);
+            if (!cv)
+                continue;
+            if ((a == QwtPlot::xBottom || a == QwtPlot::xTop) && cv->xAxis() == a) {
+                firstCurveIdx = i;
+                break;
+            }
+            if ((a == QwtPlot::yLeft || a == QwtPlot::yRight) && cv->yAxis() == a) {
+                firstCurveIdx = i;
+                break;
+            }
+        }
+        if (firstCurveIdx < 0)
+            continue;
+        const QwtPlotCurve *cv = curve(firstCurveIdx);
+        QColor col = cv->pen().color();
+        if (!col.isValid() || col.alpha() == 0)
+            col = cv->symbol().pen().color();
+        if (!col.isValid() || col.alpha() == 0)
+            col = Qt::black;
+        if (QwtScaleWidget *sw = d_plot->axisWidget(a)) {
+            QPalette pal = sw->palette();
+            const bool palDiff = (pal.color(QPalette::Active, QPalette::WindowText) != col)
+                    || (pal.color(QPalette::Active, QPalette::Text) != col);
+            QwtText t = d_plot->axisTitle(a);
+            const bool titleDiff = (t.color() != col);
+            if (palDiff || titleDiff) {
+                if (palDiff) {
+                    pal.setColor(QPalette::WindowText, col);
+                    pal.setColor(QPalette::Text, col);
+                    sw->setPalette(pal);
+                }
+                if (titleDiff) {
+                    t.setColor(col);
+                    d_plot->setAxisTitle(a, t);
+                }
+                sw->update();
+                anyUpdated = true;
+            }
+        }
+    }
+    d_syncing_auto_axis_colors = false;
+    Q_UNUSED(anyUpdated);
 }
 
 void Graph::setLinkedParentLayer(Graph *parentLayer, int xLinkMode, const QString &xExpr,

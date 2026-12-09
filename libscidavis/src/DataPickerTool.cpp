@@ -36,6 +36,8 @@
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
 #include "ApplicationWindow.h"
+#include "Legend.h"
+#include "UxNavigation.h"
 #include "core/Project.h"
 #include "core/column/Column.h"
 
@@ -43,11 +45,18 @@
 #include <qwt_plot_picker.h>
 #include <qwt_plot_curve.h>
 #include <qwt_scale_draw.h>
+#include <QFrame>
+#include <QGuiApplication>
+#include <QLabel>
 #include <QMessageBox>
 #include <QLocale>
 #include <QKeyEvent>
 #include <QMouseEvent>
+#include <QRegularExpression>
+#include <QScreen>
 #include <QUndoStack>
+#include <QVBoxLayout>
+#include <limits>
 
 namespace {
 QUndoStack *resolveProjectUndoStack(ApplicationWindow *app, Table *t)
@@ -124,8 +133,12 @@ DataPickerTool::DataPickerTool(Graph *graph, ApplicationWindow *app, Mode mode,
 
 DataPickerTool::~DataPickerTool()
 {
+    hideDataInfoPopup();
+    if (d_info_popup)
+        delete d_info_popup.data();
     d_selection_marker.detach();
-    d_graph->plotWidget()->canvas()->unsetCursor();
+    if (d_graph && d_graph->plotWidget() && d_graph->plotWidget()->canvas())
+        d_graph->plotWidget()->canvas()->unsetCursor();
 }
 
 void DataPickerTool::append(const QPoint &pos)
@@ -171,6 +184,7 @@ void DataPickerTool::setSelection(QwtPlotCurve *curve, int point_index)
         || d_selected_point >= d_selected_curve->dataSize()) {
         d_selected_curve = NULL;
         d_selection_marker.detach();
+        hideDataInfoPopup();
         if (d_graph && d_graph->plotWidget())
             d_graph->plotWidget()->replot();
         return;
@@ -181,20 +195,30 @@ void DataPickerTool::setSelection(QwtPlotCurve *curve, int point_index)
     d_move_target_pos = QPoint(plot()->transform(xAxis(), d_selected_curve->x(d_selected_point)),
                                plot()->transform(yAxis(), d_selected_curve->y(d_selected_point)));
 
+    const bool originMode = (d_app && d_app->isOriginProUiStyle());
+    const QString displayCurveName = originMode
+            ? resolveDisplayCurveName(d_selected_curve)
+            : d_selected_curve->title().text();
+
     const PlotCurve *pcSel = dynamic_cast<const PlotCurve *>(d_selected_curve);
     const int decDigits = d_app ? d_app->d_decimal_digits : 6;
+    QString infoXStr;
+    QString infoYStr;
+    int infoRow1 = d_selected_point + 1;
     if (pcSel && pcSel->type() == Graph::Function) {
+        infoXStr = QLocale().toString(d_selected_curve->x(d_selected_point), 'G', decDigits);
+        infoYStr = QLocale().toString(d_selected_curve->y(d_selected_point), 'G', decDigits);
         emit statusText(QString("%1[%2]: x=%3; y=%4")
-                                .arg(d_selected_curve->title().text())
-                                .arg(d_selected_point + 1)
-                                .arg(QLocale().toString(d_selected_curve->x(d_selected_point), 'G',
-                                                        decDigits))
-                                .arg(QLocale().toString(d_selected_curve->y(d_selected_point), 'G',
-                                                        decDigits)));
+                                .arg(displayCurveName)
+                                .arg(infoRow1)
+                                .arg(infoXStr)
+                                .arg(infoYStr));
     } else {
         DataCurve *dc = dynamic_cast<DataCurve *>(d_selected_curve);
         int row = dc ? dc->tableRow(d_selected_point) : -1;
         Table *t = dc ? dc->table() : nullptr;
+        if (row >= 0)
+            infoRow1 = row + 1;
 
         if (dc && (d_mode == Mask || d_mode == Unmask) && row < 0) {
             emit statusText(tr("This data point does not correspond to a single table row and "
@@ -221,43 +245,43 @@ void DataPickerTool::setSelection(QwtPlotCurve *curve, int point_index)
             }
             const int xCol = t ? t->colIndex(dc->xColumnName()) : -1;
             const int yCol = t ? t->colIndex(d_selected_curve->title().text()) : -1;
-            const QString xStr = (t && row >= 0 && xCol >= 0)
+            infoXStr = (t && row >= 0 && xCol >= 0)
                     ? t->text(row, xCol)
                     : QLocale().toString(d_selected_curve->x(d_selected_point), 'G', decDigits);
-            const QString yStr = (t && row >= 0 && yCol >= 0)
+            infoYStr = (t && row >= 0 && yCol >= 0)
                     ? t->text(row, yCol)
                     : QLocale().toString(d_selected_curve->y(d_selected_point), 'G', decDigits);
             emit statusText(QString("%1 %2[%3]: x=%4; y=%5")
                                     .arg(doMask ? tr("[Masked]") : tr("[Unmasked]"))
-                                    .arg(d_selected_curve->title().text())
-                                    .arg(row + 1)
-                                    .arg(xStr)
-                                    .arg(yStr));
+                                    .arg(displayCurveName)
+                                    .arg(infoRow1)
+                                    .arg(infoXStr)
+                                    .arg(infoYStr));
             if (d_app)
                 d_app->modifiedProject();
         } else if (t && row >= 0) {
             int xCol = t->colIndex(dc->xColumnName());
             int yCol = t->colIndex(d_selected_curve->title().text());
-            const QString xStr = (xCol >= 0)
+            infoXStr = (xCol >= 0)
                     ? t->text(row, xCol)
                     : QLocale().toString(d_selected_curve->x(d_selected_point), 'G', decDigits);
-            const QString yStr = (yCol >= 0)
+            infoYStr = (yCol >= 0)
                     ? t->text(row, yCol)
                     : QLocale().toString(d_selected_curve->y(d_selected_point), 'G', decDigits);
 
             emit statusText(QString("%1[%2]: x=%3; y=%4")
-                                    .arg(d_selected_curve->title().text())
-                                    .arg(row + 1)
-                                    .arg(xStr)
-                                    .arg(yStr));
+                                    .arg(displayCurveName)
+                                    .arg(infoRow1)
+                                    .arg(infoXStr)
+                                    .arg(infoYStr));
         } else {
+            infoXStr = QLocale().toString(d_selected_curve->x(d_selected_point), 'G', decDigits);
+            infoYStr = QLocale().toString(d_selected_curve->y(d_selected_point), 'G', decDigits);
             emit statusText(QString("%1[%2]: x=%3; y=%4")
-                                    .arg(d_selected_curve->title().text())
-                                    .arg(d_selected_point + 1)
-                                    .arg(QLocale().toString(d_selected_curve->x(d_selected_point),
-                                                            'G', decDigits))
-                                    .arg(QLocale().toString(d_selected_curve->y(d_selected_point),
-                                                            'G', decDigits)));
+                                    .arg(displayCurveName)
+                                    .arg(infoRow1)
+                                    .arg(infoXStr)
+                                    .arg(infoYStr));
         }
     }
 
@@ -267,6 +291,11 @@ void DataPickerTool::setSelection(QwtPlotCurve *curve, int point_index)
     if (d_selection_marker.plot() == NULL)
         d_selection_marker.attach(d_graph->plotWidget());
     d_graph->replot();
+
+    if (originMode && (d_mode == Display || d_mode == Move))
+        updateDataInfoPopup(d_selected_curve, d_selected_point, infoXStr, infoYStr, infoRow1);
+    else
+        hideDataInfoPopup();
 }
 
 bool DataPickerTool::eventFilter(QObject *obj, QEvent *event)
@@ -274,8 +303,13 @@ bool DataPickerTool::eventFilter(QObject *obj, QEvent *event)
     if (d_selected_curve && (!d_graph || d_graph->curveIndex(d_selected_curve) < 0)) {
         d_selected_curve = NULL;
         d_selection_marker.detach();
+        hideDataInfoPopup();
     }
     switch (event->type()) {
+    case QEvent::Hide:
+    case QEvent::Close:
+        hideDataInfoPopup();
+        break;
     case QEvent::MouseButtonDblClick:
         switch (d_mode) {
         case Remove:
@@ -503,6 +537,7 @@ void DataPickerTool::removePoint()
     }
 
     d_selection_marker.detach();
+    hideDataInfoPopup();
     d_graph->plotWidget()->replot();
     d_graph->setFocus();
     d_selected_curve = NULL;
@@ -540,11 +575,20 @@ void DataPickerTool::move(const QPoint &point)
         if (row < 0)
             row = d_selected_point;
         const int decDigits = d_app ? d_app->d_decimal_digits : 6;
+        const bool originMode = (d_app && d_app->isOriginProUiStyle());
+        const QString displayCurveName = originMode
+                ? resolveDisplayCurveName(d_selected_curve)
+                : d_selected_curve->title().text();
+        const QString xStr = QLocale().toString(new_x_val, 'G', decDigits);
+        const QString yStr = QLocale().toString(new_y_val, 'G', decDigits);
         emit statusText(QString("%1[%2]: x=%3; y=%4")
-                                .arg(d_selected_curve->title().text())
+                                .arg(displayCurveName)
                                 .arg(row + 1)
-                                .arg(QLocale().toString(new_x_val, 'G', decDigits))
-                                .arg(QLocale().toString(new_y_val, 'G', decDigits)));
+                                .arg(xStr)
+                                .arg(yStr));
+        if (originMode)
+            updateDataInfoPopup(d_selected_curve, d_selected_point, xStr, yStr, row + 1,
+                                &d_move_target_pos);
     }
 
     QwtPlotPicker::move(d_move_target_pos);
@@ -673,4 +717,211 @@ QwtText DataPickerTool::trackerText(const QwtDoublePoint &point) const
         return QwtText();
     return plot()->axisScaleDraw(xAxis())->label(point.x()).text() + ", "
             + plot()->axisScaleDraw(yAxis())->label(point.y()).text();
+}
+
+QString DataPickerTool::dataInfoText() const
+{
+    return d_last_info_text;
+}
+
+QWidget *DataPickerTool::infoPopupWidget() const
+{
+    return d_info_popup.data();
+}
+
+QString DataPickerTool::resolveDisplayCurveName(QwtPlotCurve *curve) const
+{
+    if (!curve)
+        return QString();
+    QString name;
+    if (DataCurve *dc = dynamic_cast<DataCurve *>(curve)) {
+        if (Table *t = dc->table()) {
+            const int yCol = t->colIndex(dc->yColumnName());
+            if (Column *yc = (yCol >= 0) ? t->column(yCol) : nullptr)
+                name = yc->longName().trimmed();
+        }
+    }
+    if (name.isEmpty() && d_graph) {
+        const int idx = d_graph->curveIndex(curve);
+        if (idx >= 0)
+            name = d_graph->resolvedAutoCurveLabel(idx);
+    }
+    if (name.isEmpty())
+        name = curve->title().text();
+    static const QRegularExpression htmlRe(QStringLiteral("<[^>]+>"));
+    name.remove(htmlRe);
+    return name.trimmed();
+}
+
+void DataPickerTool::hideDataInfoPopup()
+{
+    if (d_info_popup)
+        d_info_popup->hide();
+}
+
+void DataPickerTool::updateDataInfoPopup(QwtPlotCurve *curve, int pointIndex, const QString &xStr,
+                                         const QString &yStr, int displayRow1Based,
+                                         const QPoint *overrideCanvasPos)
+{
+    if (!d_graph || !d_graph->plotWidget() || !curve || pointIndex < 0
+        || pointIndex >= curve->dataSize()) {
+        hideDataInfoPopup();
+        return;
+    }
+
+    const QString curveName = resolveDisplayCurveName(curve);
+    const QString plainSummary = QStringLiteral("%1\n%2 = %3\nX = %4\nY = %5")
+                                         .arg(curveName, tr("Index"))
+                                         .arg(displayRow1Based)
+                                         .arg(xStr, yStr);
+    d_last_info_text = plainSummary;
+
+    if (!d_info_popup) {
+        QWidget *owner = d_graph->window() ? d_graph->window() : static_cast<QWidget *>(d_graph);
+        QFrame *frame = new QFrame(owner, Qt::ToolTip | Qt::FramelessWindowHint
+                                                  | Qt::WindowDoesNotAcceptFocus);
+        frame->setObjectName(QStringLiteral("DataReaderInfoPopup"));
+        frame->setAccessibleName(tr("Data Info"));
+        frame->setAttribute(Qt::WA_ShowWithoutActivating, true);
+        frame->setFocusPolicy(Qt::NoFocus);
+        frame->setStyleSheet(QStringLiteral(
+                "#DataReaderInfoPopup {"
+                "  background-color: #FFFBEB;"
+                "  border: 1px solid #94A3B8;"
+                "  border-radius: 4px;"
+                "}"
+                "QLabel#DataReaderInfoLabel {"
+                "  color: #0F172A;"
+                "  font-family: 'Segoe UI', 'Yu Gothic UI', 'Meiryo UI', sans-serif;"
+                "  font-size: 9pt;"
+                "  padding: 4px 7px;"
+                "}"));
+        QVBoxLayout *lay = new QVBoxLayout(frame);
+        lay->setContentsMargins(0, 0, 0, 0);
+        QLabel *lbl = new QLabel(frame);
+        lbl->setObjectName(QStringLiteral("DataReaderInfoLabel"));
+        lbl->setTextFormat(Qt::RichText);
+        lbl->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        lay->addWidget(lbl);
+        d_info_popup = frame;
+        d_info_label = lbl;
+    }
+
+    if (d_info_label) {
+        const QString html = QStringLiteral("<b>%1</b><br/>%2 = %3<br/>X = %4<br/>Y = %5")
+                                     .arg(curveName.toHtmlEscaped(), tr("Index").toHtmlEscaped())
+                                     .arg(displayRow1Based)
+                                     .arg(xStr.toHtmlEscaped(), yStr.toHtmlEscaped());
+        d_info_label->setText(html);
+    }
+    d_info_popup->adjustSize();
+    const QSize sz = d_info_popup->sizeHint();
+    d_info_popup->resize(sz);
+
+    Plot *pw = d_graph->plotWidget();
+    QWidget *canvas = pw->canvas();
+    if (!canvas) {
+        hideDataInfoPopup();
+        return;
+    }
+
+    const QPoint ptCanvas = overrideCanvasPos
+            ? *overrideCanvasPos
+            : QPoint(pw->transform(curve->xAxis(), curve->x(pointIndex)),
+                     pw->transform(curve->yAxis(), curve->y(pointIndex)));
+    const QPoint anchorGlobal = canvas->mapToGlobal(ptCanvas);
+
+    QRect bounds = ToriUx::workspacePopupBounds(pw, anchorGlobal, true);
+    QScreen *scr = QGuiApplication::screenAt(anchorGlobal);
+    if (!scr && d_graph)
+        scr = d_graph->screen();
+    if (!scr)
+        scr = QGuiApplication::primaryScreen();
+    const QRect scrAvail = scr ? scr->availableGeometry().adjusted(4, 4, -4, -4)
+                               : QRect(0, 0, 1920, 1080);
+    if (!bounds.isValid() || bounds.width() < sz.width() + 8 || bounds.height() < sz.height() + 8)
+        bounds = scrAvail;
+
+    const QRect pointAvoid(anchorGlobal.x() - 14, anchorGlobal.y() - 14, 28, 28);
+    QRect legendAvoid;
+    if (Legend *leg = d_graph->legend()) {
+        if (d_graph->isLegendVisible() && leg->isVisible()) {
+            const QRect lr = leg->rect();
+            if (lr.isValid())
+                legendAvoid = QRect(canvas->mapToGlobal(lr.topLeft()), lr.size());
+        }
+    }
+
+    // Score candidate positions near the cursor/point so the chip avoids the selected crosshair,
+    // plotted curve samples, and legend while staying clamped within screen/workspace bounds.
+    auto clampPt = [&](const QPoint &p) -> QPoint {
+        const int maxX = qMax(bounds.left(), bounds.right() - sz.width() + 1);
+        const int maxY = qMax(bounds.top(), bounds.bottom() - sz.height() + 1);
+        return QPoint(qBound(bounds.left(), p.x(), maxX), qBound(bounds.top(), p.y(), maxY));
+    };
+
+    const int gap = 14;
+    const QVector<QPoint> offsets = {
+        QPoint(gap, -sz.height() - gap),
+        QPoint(gap, gap),
+        QPoint(-sz.width() - gap, -sz.height() - gap),
+        QPoint(-sz.width() - gap, gap),
+        QPoint(-sz.width() / 2, -sz.height() - gap - 6),
+        QPoint(-sz.width() / 2, gap + 6),
+        QPoint(gap + 8, -sz.height() / 2),
+        QPoint(-sz.width() - gap - 8, -sz.height() / 2),
+    };
+
+    auto overlapArea = [](const QRect &a, const QRect &b) -> qint64 {
+        if (!a.isValid() || !b.isValid())
+            return 0;
+        const QRect inter = a.intersected(b);
+        return inter.isEmpty() ? 0 : qint64(inter.width()) * qint64(inter.height());
+    };
+
+    QPoint bestPos = clampPt(anchorGlobal + offsets.first());
+    qint64 bestScore = std::numeric_limits<qint64>::max();
+
+    for (const QPoint &off : offsets) {
+        const QPoint cand = clampPt(anchorGlobal + off);
+        const QRect candGlobal(cand, sz);
+        const QRect candLocal(canvas->mapFromGlobal(cand), sz);
+
+        qint64 score = 0;
+        score += 1000 * overlapArea(candGlobal, pointAvoid);
+        if (legendAvoid.isValid())
+            score += 200 * overlapArea(candGlobal, legendAvoid);
+
+        // Penalize covering nearby plotted curve samples/segments.
+        for (int ci = 0; ci < d_graph->curves(); ++ci) {
+            const QwtPlotCurve *cv = d_graph->curve(ci);
+            if (!cv || !cv->isVisible() || cv->dataSize() <= 0)
+                continue;
+            const int nPts = int(cv->dataSize());
+            const int step = qMax(1, nPts / 80);
+            for (int k = 0; k < nPts; k += step) {
+                const QPoint pLocal(pw->transform(cv->xAxis(), cv->x(k)),
+                                    pw->transform(cv->yAxis(), cv->y(k)));
+                if (candLocal.contains(pLocal))
+                    score += 500;
+            }
+        }
+        // Mild preference for staying close to the anchor point.
+        const qint64 dist2 = qint64(candGlobal.center().x() - anchorGlobal.x())
+                        * qint64(candGlobal.center().x() - anchorGlobal.x())
+                + qint64(candGlobal.center().y() - anchorGlobal.y())
+                        * qint64(candGlobal.center().y() - anchorGlobal.y());
+        score += dist2 / 256;
+
+        if (score < bestScore) {
+            bestScore = score;
+            bestPos = cand;
+        }
+    }
+
+    d_info_popup->move(bestPos);
+    if (d_graph->isVisible() && canvas->isVisible()) {
+        d_info_popup->show();
+        d_info_popup->raise();
+    }
 }

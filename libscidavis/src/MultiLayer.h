@@ -222,6 +222,17 @@ public:
     void syncChildOverlayAndInsetGeometries();
     void showPageSetupDialog();
 
+    enum AxisLayerPreset {
+        AxisStandardBottomLeft = 0,
+        AxisLinkedTopX = 1,
+        AxisLinkedRightY = 2,
+        AxisLinkedTopRight = 3,
+        AxisIndependentRightY = 4,
+        AxisIndependentTopX = 5,
+        AxisIndependentTopRight = 6
+    };
+
+    Graph *addAxisLayer(AxisLayerPreset preset, Graph *parentLayer = nullptr);
     Graph *addLinkedLayer(Graph *parentLayer = nullptr, bool linkX = true, bool linkY = false,
                           const QString &xFormula = QString("x"),
                           const QString &yFormula = QString("y"));

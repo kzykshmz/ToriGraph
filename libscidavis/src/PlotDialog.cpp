@@ -56,6 +56,7 @@
 #include <QLayout>
 #include <QSpinBox>
 #include <QCheckBox>
+#include <QListWidget>
 #include <QPushButton>
 #include <QRadioButton>
 #include <QLabel>
@@ -371,6 +372,9 @@ PlotDialog::PlotDialog(bool showExtended, QWidget *parent, Qt::WindowFlags fl)
     initAxesPage();
     initLinePage();
     initSymbolsPage();
+    initDropLinePage();
+    initGroupPage();
+    initLabelPage();
     initHistogramPage();
     initErrorsPage();
     initSpacingPage();
@@ -386,9 +390,10 @@ PlotDialog::PlotDialog(bool showExtended, QWidget *parent, Qt::WindowFlags fl)
 
     // pageTab only summarises the page (no Apply-committed controls); its print options are
     // tracked through printPage.
-    for (QWidget *page : { axesPage, linePage, symbolPage, histogramPage, errorsPage, spacingPage,
-                           vectPage, boxPage, percentilePage, spectrogramPage, piePage, layerPage,
-                           fontsPage, printPage }) {
+    for (QWidget *page : { axesPage, linePage, symbolPage, dropLinePage, groupPage, labelPage,
+                           histogramPage, errorsPage, spacingPage, vectPage, boxPage,
+                           percentilePage, spectrogramPage, piePage, layerPage, fontsPage,
+                           printPage }) {
         connectTabDirtySignals(page);
     }
 
@@ -1155,6 +1160,54 @@ void PlotDialog::initAxesPage()
     privateTabWidget->addTab(axesPage, tr("Axes"));
 }
 
+namespace {
+
+QColor autoPaletteColorForItem(Graph *g, const QwtPlotItem *item)
+{
+    const QList<QColor> cols = Graph::paletteColors(Graph::defaultCurvePaletteName());
+    if (cols.isEmpty())
+        return QColor(Qt::black);
+    if (!g || !item)
+        return cols.first();
+    int order = 0;
+    for (int i = 0; i < g->curves(); ++i) {
+        if (g->curveType(i) == Graph::ErrorBars)
+            continue;
+        if (g->plotItem(i) == item)
+            return cols[order % cols.size()];
+        ++order;
+    }
+    return cols.first();
+}
+
+void setCurvePenColorPreservingStyle(QwtPlotCurve *curve, const QColor &col)
+{
+    if (!curve || !col.isValid())
+        return;
+    QPen pen = curve->pen();
+    QColor next = col;
+    next.setAlpha(pen.color().alpha());
+    pen.setColor(next);
+    curve->setPen(pen);
+}
+
+void syncCurveErrorBarsColor(QwtPlotItem *item, const QColor &col)
+{
+    if (!item || !col.isValid())
+        return;
+    if (auto *dc = dynamic_cast<DataCurve *>(item)) {
+        for (DataCurve *eb : dc->errorBarsList()) {
+            if (auto *er = dynamic_cast<QwtErrorPlotCurve *>(eb)) {
+                QColor ec = col;
+                ec.setAlpha(er->color().alpha());
+                er->setColor(ec);
+            }
+        }
+    }
+}
+
+} // namespace
+
 void PlotDialog::initLinePage()
 {
     QGroupBox *gb = new QGroupBox();
@@ -1175,13 +1228,18 @@ void PlotDialog::initLinePage()
     penWidget = new PenWidget(this, QPen());
     gl1->addWidget(penWidget, 1, 0, 1, 2);
 
-    gl1->addWidget(new QLabel(tr("Opacity (%):")), 2, 0);
+    boxLineColorAuto = new QCheckBox(tr("Auto Color (Palette)"));
+    boxLineColorAuto->setObjectName(QStringLiteral("PlotDialogLineColorAuto"));
+    boxLineColorAuto->setAccessibleName(tr("Auto Color (Palette)"));
+    gl1->addWidget(boxLineColorAuto, 2, 0, 1, 2);
+
+    gl1->addWidget(new QLabel(tr("Opacity (%):")), 3, 0);
     boxLineOpacity = new QSpinBox();
     boxLineOpacity->setRange(PlotStyleLimits::kOpacityMinPercent,
                              PlotStyleLimits::kOpacityMaxPercent);
     boxLineOpacity->setSuffix(" %");
     boxLineOpacity->setValue(100);
-    gl1->addWidget(boxLineOpacity, 2, 1);
+    gl1->addWidget(boxLineOpacity, 3, 1);
 
     // One series colour: the symbol edge / fill and the error bars follow the line colour.
     boxLinkLineColor = new QCheckBox(tr("Symbol and error bars take the line color"));
@@ -1190,7 +1248,7 @@ void PlotDialog::initLinePage()
             tr("When the line color changes, the symbol edge and fill and the error bars of "
                "this curve change with it. Clear to color them separately."));
     boxLinkLineColor->setChecked(true);
-    gl1->addWidget(boxLinkLineColor, 3, 0, 1, 2);
+    gl1->addWidget(boxLinkLineColor, 4, 0, 1, 2);
 
     fillGroupBox = new QGroupBox(tr("Fill area under curve"));
     fillGroupBox->setCheckable(true);
@@ -1218,8 +1276,31 @@ void PlotDialog::initLinePage()
     privateTabWidget->addTab(linePage, tr("Line"));
 
     connect(fillGroupBox, SIGNAL(toggled(bool)), this, SLOT(showAreaColor(bool)));
-    connect(penWidget->lineColorButton(), &ColorButton::changed, this,
-            [this](QColor c) { linkSeriesColor(c, penWidget->lineColorButton()); });
+    connect(penWidget->lineColorButton(), &ColorButton::changed, this, [this](QColor c) {
+        if (!d_loadingUi && boxLineColorAuto && boxLineColorAuto->isChecked()) {
+            QSignalBlocker b(boxLineColorAuto);
+            boxLineColorAuto->setChecked(false);
+        }
+        linkSeriesColor(c, penWidget->lineColorButton());
+    });
+    connect(boxLineColorAuto, &QCheckBox::toggled, this, [this](bool checked) {
+        if (d_loadingUi || !checked || !listBox)
+            return;
+        auto *ci = dynamic_cast<CurveTreeItem *>(listBox->currentItem());
+        if (!ci || !ci->isCurveAlive())
+            return;
+        const QColor autoCol = autoPaletteColorForItem(ci->graph(), ci->plotItem());
+        if (penWidget && penWidget->lineColorButton()) {
+            QSignalBlocker b(penWidget->lineColorButton());
+            penWidget->lineColorButton()->setColor(autoCol);
+        }
+        if (boxSymbolColorAuto) {
+            QSignalBlocker b(boxSymbolColorAuto);
+            boxSymbolColorAuto->setChecked(true);
+        }
+        linkSeriesColor(autoCol, nullptr);
+        markTabDirty(linePage);
+    });
 }
 
 void PlotDialog::initSymbolsPage()
@@ -1243,7 +1324,11 @@ void PlotDialog::initSymbolsPage()
     gl->addWidget(new QLabel(tr("Edge Color")), 4, 0);
     boxSymbolColor = new ColorButton();
     gl->addWidget(boxSymbolColor, 4, 1);
-    gl->addWidget(new QLabel(tr("Edge Width")), 5, 0);
+    boxSymbolColorAuto = new QCheckBox(tr("Auto Color (Palette)"));
+    boxSymbolColorAuto->setObjectName(QStringLiteral("PlotDialogSymbolColorAuto"));
+    boxSymbolColorAuto->setAccessibleName(tr("Auto Color (Palette)"));
+    gl->addWidget(boxSymbolColorAuto, 5, 0, 1, 2);
+    gl->addWidget(new QLabel(tr("Edge Width")), 6, 0);
     boxPenWidth = new QDoubleSpinBox();
     boxPenWidth->setRange(PlotStyleLimits::kSymbolEdgeWidthMin,
                           PlotStyleLimits::kSymbolEdgeWidthMax);
@@ -1253,22 +1338,22 @@ void PlotDialog::initSymbolsPage()
     // unchanged).
     boxPenWidth->setSuffix(QStringLiteral(" pt"));
     boxPenWidth->setValue(1.0);
-    gl->addWidget(boxPenWidth, 5, 1);
-    gl->addWidget(new QLabel(tr("Opacity (%):")), 6, 0);
+    gl->addWidget(boxPenWidth, 6, 1);
+    gl->addWidget(new QLabel(tr("Opacity (%):")), 7, 0);
     boxSymbolOpacity = new QSpinBox();
     boxSymbolOpacity->setRange(PlotStyleLimits::kOpacityMinPercent,
                                PlotStyleLimits::kOpacityMaxPercent);
     boxSymbolOpacity->setSuffix(" %");
     boxSymbolOpacity->setValue(100);
-    gl->addWidget(boxSymbolOpacity, 6, 1);
+    gl->addWidget(boxSymbolOpacity, 7, 1);
     boxLinkSymbolColor = new QCheckBox(tr("Line and error bars take the edge color"));
     boxLinkSymbolColor->setObjectName(QStringLiteral("PlotDialogLinkSeriesColorSymbol"));
     boxLinkSymbolColor->setToolTip(
             tr("When the edge color changes, the line and the error bars of this curve change "
                "with it. Clear to color them separately."));
     boxLinkSymbolColor->setChecked(true);
-    gl->addWidget(boxLinkSymbolColor, 7, 0, 1, 2);
-    gl->setRowStretch(8, 1);
+    gl->addWidget(boxLinkSymbolColor, 8, 0, 1, 2);
+    gl->setRowStretch(9, 1);
     gl->setColumnStretch(2, 1);
 
     symbolPage = new QWidget();
@@ -1284,8 +1369,31 @@ void PlotDialog::initSymbolsPage()
     // The two "colours together" check boxes are one setting.
     connect(boxLinkLineColor, &QCheckBox::toggled, boxLinkSymbolColor, &QCheckBox::setChecked);
     connect(boxLinkSymbolColor, &QCheckBox::toggled, boxLinkLineColor, &QCheckBox::setChecked);
-    connect(boxSymbolColor, &ColorButton::changed, this,
-            [this](QColor c) { linkSeriesColor(c, boxSymbolColor); });
+    connect(boxSymbolColor, &ColorButton::changed, this, [this](QColor c) {
+        if (!d_loadingUi && boxSymbolColorAuto && boxSymbolColorAuto->isChecked()) {
+            QSignalBlocker b(boxSymbolColorAuto);
+            boxSymbolColorAuto->setChecked(false);
+        }
+        linkSeriesColor(c, boxSymbolColor);
+    });
+    connect(boxSymbolColorAuto, &QCheckBox::toggled, this, [this](bool checked) {
+        if (d_loadingUi || !checked || !listBox)
+            return;
+        auto *ci = dynamic_cast<CurveTreeItem *>(listBox->currentItem());
+        if (!ci || !ci->isCurveAlive())
+            return;
+        const QColor autoCol = autoPaletteColorForItem(ci->graph(), ci->plotItem());
+        {
+            QSignalBlocker b(boxSymbolColor);
+            boxSymbolColor->setColor(autoCol);
+        }
+        if (boxLineColorAuto) {
+            QSignalBlocker b(boxLineColorAuto);
+            boxLineColorAuto->setChecked(true);
+        }
+        linkSeriesColor(autoCol, nullptr);
+        markTabDirty(symbolPage);
+    });
     connect(boxFillSymbol, SIGNAL(clicked()), this, SLOT(fillSymbols()));
     connect(boxHollowSymbol, SIGNAL(toggled(bool)), this, SLOT(onHollowSymbolToggled(bool)));
     connect(boxFillColor, &ColorButton::changed, this, [this](QColor c) {
@@ -1298,6 +1406,494 @@ void PlotDialog::initSymbolsPage()
         }
         markTabDirty(symbolPage);
     });
+}
+
+void PlotDialog::initDropLinePage()
+{
+    dropLinePage = new QWidget();
+    dropLinePage->setObjectName(QStringLiteral("PlotDialogDropLinePage"));
+
+    QGroupBox *gb = new QGroupBox(tr("Drop Lines"));
+    QVBoxLayout *vl = new QVBoxLayout(gb);
+
+    boxDropLineVertical = new QCheckBox(tr("Vertical Drop Lines"));
+    boxDropLineVertical->setObjectName(QStringLiteral("PlotDialogDropLineVertical"));
+    boxDropLineVertical->setAccessibleName(tr("Vertical Drop Lines"));
+    vl->addWidget(boxDropLineVertical);
+
+    boxDropLineHorizSteps = new QCheckBox(tr("Horizontal Steps"));
+    boxDropLineHorizSteps->setObjectName(QStringLiteral("PlotDialogDropLineHorizSteps"));
+    boxDropLineHorizSteps->setAccessibleName(tr("Horizontal Steps"));
+    vl->addWidget(boxDropLineHorizSteps);
+
+    vl->addStretch(1);
+
+    QHBoxLayout *hl = new QHBoxLayout(dropLinePage);
+    hl->addWidget(gb);
+    privateTabWidget->addTab(dropLinePage, tr("Drop Line"));
+}
+
+void PlotDialog::initGroupPage()
+{
+    groupPage = new QWidget();
+    groupPage->setObjectName(QStringLiteral("PlotDialogGroupPage"));
+
+    QVBoxLayout *mainVl = new QVBoxLayout(groupPage);
+
+    QGroupBox *editModeBox = new QGroupBox(tr("Edit Mode"));
+    QHBoxLayout *modeHl = new QHBoxLayout(editModeBox);
+    radioGroupDependent = new QRadioButton(tr("Dependent"));
+    radioGroupDependent->setObjectName(QStringLiteral("PlotDialogGroupDependent"));
+    radioGroupDependent->setAccessibleName(tr("Dependent"));
+    radioGroupIndependent = new QRadioButton(tr("Independent"));
+    radioGroupIndependent->setObjectName(QStringLiteral("PlotDialogGroupIndependent"));
+    radioGroupIndependent->setAccessibleName(tr("Independent"));
+    radioGroupDependent->setChecked(true);
+    modeHl->addWidget(radioGroupDependent);
+    modeHl->addWidget(radioGroupIndependent);
+    modeHl->addStretch(1);
+    mainVl->addWidget(editModeBox);
+
+    QGroupBox *incBox = new QGroupBox(tr("Group Increments"));
+    QGridLayout *gl = new QGridLayout(incBox);
+
+    gl->addWidget(new QLabel(tr("Color Mode")), 0, 0);
+    comboGroupColorMode = new QComboBox();
+    comboGroupColorMode->setObjectName(QStringLiteral("PlotDialogGroupColorMode"));
+    comboGroupColorMode->setAccessibleName(tr("Color Mode"));
+    comboGroupColorMode->addItem(tr("Auto (Palette)"));
+    comboGroupColorMode->addItem(tr("Single Color"));
+    comboGroupColorMode->addItem(tr("By Points (Index)"));
+    comboGroupColorMode->addItem(tr("By Points (Colormap)"));
+    gl->addWidget(comboGroupColorMode, 0, 1);
+
+    gl->addWidget(new QLabel(tr("Color Increment")), 1, 0);
+    QHBoxLayout *palRow = new QHBoxLayout();
+    palRow->setMargin(0);
+    comboGroupPalette = new QComboBox();
+    comboGroupPalette->setObjectName(QStringLiteral("PlotDialogGroupPalette"));
+    comboGroupPalette->setAccessibleName(tr("Color Increment"));
+    comboGroupPalette->addItems(Graph::allPaletteNames());
+    palRow->addWidget(comboGroupPalette, 1);
+    btnGroupEditPalette = new QPushButton(tr("Edit Palette..."));
+    btnGroupEditPalette->setObjectName(QStringLiteral("PlotDialogGroupEditPalette"));
+    btnGroupEditPalette->setAccessibleName(tr("Edit Palette..."));
+    palRow->addWidget(btnGroupEditPalette);
+    gl->addLayout(palRow, 1, 1);
+
+    gl->addWidget(new QLabel(tr("Point Z Column")), 2, 0);
+    comboGroupPointZCol = new QComboBox();
+    comboGroupPointZCol->setObjectName(QStringLiteral("PlotDialogGroupPointZCol"));
+    comboGroupPointZCol->setAccessibleName(tr("Point Z Column"));
+    gl->addWidget(comboGroupPointZCol, 2, 1);
+
+    gl->addWidget(new QLabel(tr("Point Colormap")), 3, 0);
+    comboGroupPointCmapPreset = new QComboBox();
+    comboGroupPointCmapPreset->setObjectName(QStringLiteral("PlotDialogGroupPointCmapPreset"));
+    comboGroupPointCmapPreset->setAccessibleName(tr("Point Colormap"));
+    comboGroupPointCmapPreset->addItem(tr("Default (Rainbow)"));
+    comboGroupPointCmapPreset->addItem(tr("Gray Scale"));
+    comboGroupPointCmapPreset->addItem(tr("Viridis"));
+    comboGroupPointCmapPreset->addItem(tr("Magma"));
+    comboGroupPointCmapPreset->addItem(tr("Inferno"));
+    comboGroupPointCmapPreset->addItem(tr("Plasma"));
+    comboGroupPointCmapPreset->addItem(tr("Cividis"));
+    comboGroupPointCmapPreset->addItem(tr("Jet"));
+    comboGroupPointCmapPreset->addItem(tr("Blue-White-Red"));
+    comboGroupPointCmapPreset->addItem(tr("Cool-Warm"));
+    comboGroupPointCmapPreset->setCurrentIndex(2);
+    gl->addWidget(comboGroupPointCmapPreset, 3, 1);
+
+    gl->addWidget(new QLabel(tr("Line Style Increment")), 4, 0);
+    comboGroupLineInc = new QComboBox();
+    comboGroupLineInc->setObjectName(QStringLiteral("PlotDialogGroupLineIncrement"));
+    comboGroupLineInc->setAccessibleName(tr("Line Style Increment"));
+    comboGroupLineInc->addItem(tr("None (Keep)"));
+    comboGroupLineInc->addItem(tr("Cycle Line Styles"));
+    comboGroupLineInc->addItem(tr("All Solid"));
+    gl->addWidget(comboGroupLineInc, 4, 1);
+
+    gl->addWidget(new QLabel(tr("Symbol Increment")), 5, 0);
+    comboGroupSymbolInc = new QComboBox();
+    comboGroupSymbolInc->setObjectName(QStringLiteral("PlotDialogGroupSymbolIncrement"));
+    comboGroupSymbolInc->setAccessibleName(tr("Symbol Increment"));
+    comboGroupSymbolInc->addItem(tr("None (Keep)"));
+    comboGroupSymbolInc->addItem(tr("Cycle Shapes"));
+    comboGroupSymbolInc->addItem(tr("Hollow / Filled Alternate"));
+    comboGroupSymbolInc->addItem(tr("Shapes + Hollow Alternate"));
+    gl->addWidget(comboGroupSymbolInc, 5, 1);
+
+    gl->addWidget(new QLabel(tr("Fill Increment")), 6, 0);
+    comboGroupFillInc = new QComboBox();
+    comboGroupFillInc->setObjectName(QStringLiteral("PlotDialogGroupFillIncrement"));
+    comboGroupFillInc->setAccessibleName(tr("Fill Increment"));
+    comboGroupFillInc->addItem(tr("None (Keep)"));
+    comboGroupFillInc->addItem(tr("Match Line / Hollow"));
+    comboGroupFillInc->addItem(tr("Cycle Fill Patterns"));
+    gl->addWidget(comboGroupFillInc, 6, 1);
+
+    listGroupColorSwatches = new QListWidget();
+    listGroupColorSwatches->setObjectName(QStringLiteral("PlotDialogGroupColorSwatches"));
+    listGroupColorSwatches->setAccessibleName(tr("Increment Preview"));
+    listGroupColorSwatches->setMaximumHeight(90);
+    listGroupColorSwatches->setFlow(QListView::LeftToRight);
+    listGroupColorSwatches->setWrapping(true);
+    gl->addWidget(listGroupColorSwatches, 7, 0, 1, 2);
+
+    mainVl->addWidget(incBox);
+    mainVl->addStretch(1);
+
+    auto syncIncEnabled = [this]() {
+        const bool dep = radioGroupDependent && radioGroupDependent->isChecked();
+        const int cm = comboGroupColorMode ? comboGroupColorMode->currentIndex() : 0;
+        if (comboGroupColorMode)
+            comboGroupColorMode->setEnabled(dep);
+        if (comboGroupPalette)
+            comboGroupPalette->setEnabled(dep && cm == 0);
+        if (btnGroupEditPalette)
+            btnGroupEditPalette->setEnabled(dep);
+        if (comboGroupPointZCol)
+            comboGroupPointZCol->setEnabled(dep && cm == 3);
+        if (comboGroupPointCmapPreset)
+            comboGroupPointCmapPreset->setEnabled(dep && (cm == 2 || cm == 3));
+        if (comboGroupLineInc)
+            comboGroupLineInc->setEnabled(dep);
+        if (comboGroupSymbolInc)
+            comboGroupSymbolInc->setEnabled(dep);
+        if (comboGroupFillInc)
+            comboGroupFillInc->setEnabled(dep);
+    };
+    connect(radioGroupDependent, &QRadioButton::toggled, this,
+            [syncIncEnabled](bool) { syncIncEnabled(); });
+    connect(comboGroupColorMode, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this, syncIncEnabled](int) {
+                syncIncEnabled();
+                updateGroupColorSwatches();
+            });
+    connect(comboGroupPalette, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int) { updateGroupColorSwatches(); });
+    connect(btnGroupEditPalette, &QPushButton::clicked, this, [this]() {
+        openColorPaletteEditor();
+        if (comboGroupPalette) {
+            QSignalBlocker b(comboGroupPalette);
+            const QString cur = comboGroupPalette->currentText();
+            comboGroupPalette->clear();
+            comboGroupPalette->addItems(Graph::allPaletteNames());
+            if (!cur.isEmpty())
+                comboGroupPalette->setCurrentText(cur);
+        }
+        updateGroupColorSwatches();
+    });
+
+    updateGroupColorSwatches();
+    syncIncEnabled();
+    privateTabWidget->addTab(groupPage, tr("Group"));
+}
+
+void PlotDialog::initLabelPage()
+{
+    labelPage = new QWidget();
+    labelPage->setObjectName(QStringLiteral("PlotDialogLabelPage"));
+
+    QGroupBox *gb = new QGroupBox(tr("Data Labels"));
+    QGridLayout *gl = new QGridLayout(gb);
+
+    boxEnableDataLabels = new QCheckBox(tr("Enable Data Point Labels"));
+    boxEnableDataLabels->setObjectName(QStringLiteral("PlotDialogDataLabelsEnable"));
+    boxEnableDataLabels->setAccessibleName(tr("Enable Data Point Labels"));
+    gl->addWidget(boxEnableDataLabels, 0, 0, 1, 2);
+
+    gl->addWidget(new QLabel(tr("Format")), 1, 0);
+    comboDataLabelFormat = new QComboBox();
+    comboDataLabelFormat->setObjectName(QStringLiteral("PlotDialogDataLabelFormat"));
+    comboDataLabelFormat->setAccessibleName(tr("Format"));
+    comboDataLabelFormat->addItem(tr("Y Value"));
+    comboDataLabelFormat->addItem(tr("(X, Y)"));
+    comboDataLabelFormat->addItem(tr("Row Index"));
+    gl->addWidget(comboDataLabelFormat, 1, 1);
+
+    gl->addWidget(new QLabel(tr("Font Size")), 2, 0);
+    boxDataLabelSize = new QSpinBox();
+    boxDataLabelSize->setObjectName(QStringLiteral("PlotDialogDataLabelSize"));
+    boxDataLabelSize->setAccessibleName(tr("Font Size"));
+    boxDataLabelSize->setRange(6, 48);
+    boxDataLabelSize->setValue(9);
+    gl->addWidget(boxDataLabelSize, 2, 1);
+
+    gl->addWidget(new QLabel(tr("Color")), 3, 0);
+    boxDataLabelColor = new ColorButton();
+    boxDataLabelColor->setObjectName(QStringLiteral("PlotDialogDataLabelColor"));
+    boxDataLabelColor->setAccessibleName(tr("Color"));
+    boxDataLabelColor->setColor(Qt::black);
+    gl->addWidget(boxDataLabelColor, 3, 1);
+
+    gl->setRowStretch(4, 1);
+
+    QHBoxLayout *hl = new QHBoxLayout(labelPage);
+    hl->addWidget(gb);
+    privateTabWidget->addTab(labelPage, tr("Label"));
+}
+
+void PlotDialog::updateGroupColorSwatches()
+{
+    if (!listGroupColorSwatches || !comboGroupPalette)
+        return;
+    listGroupColorSwatches->clear();
+    const QList<QColor> cols = Graph::paletteColors(comboGroupPalette->currentText());
+    for (int i = 0; i < cols.size(); ++i) {
+        const QColor &c = cols.at(i);
+        QPixmap px(14, 14);
+        px.fill(c);
+        QListWidgetItem *item = new QListWidgetItem(QIcon(px), QStringLiteral("%1").arg(i + 1));
+        item->setToolTip(c.name(QColor::HexRgb));
+        listGroupColorSwatches->addItem(item);
+    }
+}
+
+void PlotDialog::refreshGroupPageFromGraph(Graph *g, QwtPlotItem *item)
+{
+    if (!groupPage || !g)
+        return;
+    QSignalBlocker bDep(radioGroupDependent);
+    QSignalBlocker bInd(radioGroupIndependent);
+    QSignalBlocker bCm(comboGroupColorMode);
+    QSignalBlocker bPal(comboGroupPalette);
+    QSignalBlocker bZc(comboGroupPointZCol);
+    QSignalBlocker bCp(comboGroupPointCmapPreset);
+    QSignalBlocker bLi(comboGroupLineInc);
+    QSignalBlocker bSi(comboGroupSymbolInc);
+    QSignalBlocker bFi(comboGroupFillInc);
+
+    const Graph::GroupPlotSpec &sp = g->groupPlotSpec();
+    if (radioGroupDependent && radioGroupIndependent) {
+        radioGroupDependent->setChecked(sp.dependent);
+        radioGroupIndependent->setChecked(!sp.dependent);
+    }
+    if (comboGroupColorMode)
+        comboGroupColorMode->setCurrentIndex(qBound(0, sp.colorMode, 3));
+    if (comboGroupPalette) {
+        const QString pal = sp.paletteName.isEmpty() ? Graph::defaultCurvePaletteName()
+                                                      : sp.paletteName;
+        const int idx = comboGroupPalette->findText(pal);
+        if (idx >= 0)
+            comboGroupPalette->setCurrentIndex(idx);
+    }
+    if (comboGroupPointCmapPreset) {
+        comboGroupPointCmapPreset->setCurrentIndex(
+                qBound(0, sp.pointCmapPreset, comboGroupPointCmapPreset->count() - 1));
+    }
+    if (comboGroupPointZCol) {
+        comboGroupPointZCol->clear();
+        if (const DataCurve *dc = dynamic_cast<const DataCurve *>(item)) {
+            if (Table *tbl = dc->table()) {
+                for (int c = 0; c < tbl->numCols(); ++c) {
+                    const QString fullCol = tbl->colName(c);
+                    comboGroupPointZCol->addItem(tbl->colLabel(c), fullCol);
+                }
+            }
+        }
+        if (!sp.pointZColumn.isEmpty()) {
+            const int zi = comboGroupPointZCol->findData(sp.pointZColumn);
+            if (zi >= 0)
+                comboGroupPointZCol->setCurrentIndex(zi);
+        }
+    }
+    if (comboGroupLineInc)
+        comboGroupLineInc->setCurrentIndex(qBound(0, sp.lineIncrement, 2));
+    if (comboGroupSymbolInc)
+        comboGroupSymbolInc->setCurrentIndex(qBound(0, sp.symbolIncrement, 3));
+    if (comboGroupFillInc)
+        comboGroupFillInc->setCurrentIndex(qBound(0, sp.fillIncrement, 2));
+
+    const bool dep = sp.dependent;
+    const int cm = comboGroupColorMode ? comboGroupColorMode->currentIndex() : 0;
+    if (comboGroupColorMode)
+        comboGroupColorMode->setEnabled(dep);
+    if (comboGroupPalette)
+        comboGroupPalette->setEnabled(dep && cm == 0);
+    if (btnGroupEditPalette)
+        btnGroupEditPalette->setEnabled(dep);
+    if (comboGroupPointZCol)
+        comboGroupPointZCol->setEnabled(dep && cm == 3);
+    if (comboGroupPointCmapPreset)
+        comboGroupPointCmapPreset->setEnabled(dep && (cm == 2 || cm == 3));
+    if (comboGroupLineInc)
+        comboGroupLineInc->setEnabled(dep);
+    if (comboGroupSymbolInc)
+        comboGroupSymbolInc->setEnabled(dep);
+    if (comboGroupFillInc)
+        comboGroupFillInc->setEnabled(dep);
+    updateGroupColorSwatches();
+}
+
+void PlotDialog::applyGroupSettingsToGraph(Graph *g, QwtPlotItem *activePlotItem)
+{
+    if (!g)
+        return;
+
+    Graph::GroupPlotSpec sp;
+    sp.dependent = radioGroupDependent ? radioGroupDependent->isChecked() : true;
+    sp.colorMode = comboGroupColorMode ? comboGroupColorMode->currentIndex() : 0;
+    sp.paletteName = comboGroupPalette ? comboGroupPalette->currentText() : QString();
+    sp.lineIncrement = comboGroupLineInc ? comboGroupLineInc->currentIndex() : 0;
+    sp.symbolIncrement = comboGroupSymbolInc ? comboGroupSymbolInc->currentIndex() : 0;
+    sp.fillIncrement = comboGroupFillInc ? comboGroupFillInc->currentIndex() : 0;
+    sp.pointCmapPreset = comboGroupPointCmapPreset ? comboGroupPointCmapPreset->currentIndex() : 2;
+    sp.pointZColumn = comboGroupPointZCol ? comboGroupPointZCol->currentData().toString() : QString();
+    g->setGroupPlotSpec(sp);
+
+    if (!sp.dependent)
+        return;
+
+    QList<int> targetIndices;
+    for (int i = 0; i < g->curves(); ++i) {
+        if (!g->isCurveVisible(i))
+            continue;
+        const int ct = g->curveType(i);
+        if (ct == Graph::ErrorBars || ct == Graph::ColorMap || ct == Graph::GrayMap
+            || ct == Graph::ContourMap || ct == Graph::Pie) {
+            continue;
+        }
+        if (g->curve(i))
+            targetIndices.append(i);
+    }
+    if (targetIndices.isEmpty())
+        return;
+
+    QList<QColor> palCols = Graph::paletteColors(
+            sp.paletteName.isEmpty() ? Graph::defaultCurvePaletteName() : sp.paletteName);
+    if (palCols.isEmpty())
+        palCols << QColor(Qt::black);
+
+    QColor singleCol = palCols.first();
+    if (QwtPlotCurve *ac = dynamic_cast<QwtPlotCurve *>(activePlotItem)) {
+        if (ac->pen().color().isValid())
+            singleCol = ac->pen().color();
+    } else if (QwtPlotCurve *c0 = g->curve(targetIndices.first())) {
+        if (c0->pen().color().isValid())
+            singleCol = c0->pen().color();
+    }
+
+    static const Qt::PenStyle kLineStyles[] = {
+        Qt::SolidLine, Qt::DashLine, Qt::DotLine, Qt::DashDotLine, Qt::DashDotDotLine
+    };
+    static const QwtSymbol::Style kSymShapes[] = {
+        QwtSymbol::Ellipse, QwtSymbol::Rect, QwtSymbol::UTriangle,
+        QwtSymbol::Diamond, QwtSymbol::DTriangle, QwtSymbol::Cross
+    };
+    static const Qt::BrushStyle kFillPatterns[] = {
+        Qt::SolidPattern, Qt::Dense4Pattern, Qt::BDiagPattern, Qt::FDiagPattern, Qt::CrossPattern
+    };
+
+    for (int k = 0; k < targetIndices.size(); ++k) {
+        const int cIdx = targetIndices.at(k);
+        QwtPlotCurve *c = g->curve(cIdx);
+        if (!c)
+            continue;
+
+        // 1. Color increment / point colormap mode
+        QColor nextCol = c->pen().color();
+        if (sp.colorMode == 0) {
+            nextCol = palCols[k % palCols.size()];
+        } else if (sp.colorMode == 1) {
+            nextCol = singleCol;
+        }
+        if (sp.colorMode == 0 || sp.colorMode == 1) {
+            if (DataCurve *dc = dynamic_cast<DataCurve *>(c)) {
+                if (dc->hasPointColorMap()) {
+                    DataCurve::PointColorMap pm = dc->pointColorMap();
+                    pm.enabled = false;
+                    dc->setPointColorMap(pm);
+                }
+            }
+            setCurvePenColorPreservingStyle(c, nextCol);
+            QwtSymbol sym = c->symbol();
+            QPen spen = sym.pen();
+            QColor ec = nextCol;
+            ec.setAlpha(spen.color().alpha());
+            spen.setColor(ec);
+            sym.setPen(spen);
+            if (!Graph::isSymbolWhiteHollow(c->symbol()) && sym.brush().style() != Qt::NoBrush) {
+                QBrush sbr = sym.brush();
+                QColor fc = nextCol;
+                fc.setAlpha(sbr.color().alpha());
+                sbr.setColor(fc);
+                sym.setBrush(sbr);
+            }
+            c->setSymbol(sym);
+            syncCurveErrorBarsColor(c, nextCol);
+        } else if (DataCurve *dc = dynamic_cast<DataCurve *>(c)) {
+            DataCurve::PointColorMap pm = dc->pointColorMap();
+            pm.enabled = true;
+            pm.preset = sp.pointCmapPreset;
+            pm.autoRange = true;
+            if (sp.colorMode == 2) {
+                pm.zColumn = dc->xColumnName().isEmpty() ? dc->yColumnName() : dc->xColumnName();
+                pm.showColorBar = false;
+            } else {
+                pm.zColumn = sp.pointZColumn.isEmpty() ? dc->yColumnName() : sp.pointZColumn;
+                pm.showColorBar = true;
+            }
+            dc->setPointColorMap(pm);
+            if (c->symbol().style() == QwtSymbol::NoSymbol) {
+                QwtSymbol sym = c->symbol();
+                sym.setStyle(QwtSymbol::Ellipse);
+                if (sym.size().width() < 6)
+                    sym.setSize(QSize(7, 7));
+                c->setSymbol(sym);
+            }
+        }
+
+        // 2. Line style increment
+        if (sp.lineIncrement == 1) {
+            QPen pen = c->pen();
+            pen.setStyle(kLineStyles[k % 5]);
+            c->setPen(pen);
+        } else if (sp.lineIncrement == 2) {
+            QPen pen = c->pen();
+            pen.setStyle(Qt::SolidLine);
+            c->setPen(pen);
+        }
+
+        // 3. Symbol increment
+        if (sp.symbolIncrement > 0) {
+            QwtSymbol sym = c->symbol();
+            if (sp.symbolIncrement == 1 || sp.symbolIncrement == 3) {
+                sym.setStyle(kSymShapes[k % 6]);
+                if (sym.size().width() < 5)
+                    sym.setSize(QSize(7, 7));
+            }
+            if (sp.symbolIncrement == 2 || sp.symbolIncrement == 3) {
+                const bool wantHollow = ((k % 2) == 1);
+                g->setCurveSymbolHollow(cIdx, wantHollow);
+                if (wantHollow) {
+                    sym.setBrush(QBrush(QColor(255, 255, 255, 255), Qt::SolidPattern));
+                } else {
+                    QColor fc = c->pen().color();
+                    fc.setAlpha(sym.pen().color().alpha());
+                    sym.setBrush(QBrush(fc, Qt::SolidPattern));
+                }
+            }
+            c->setSymbol(sym);
+        }
+
+        // 4. Fill increment
+        if (sp.fillIncrement == 1) {
+            QwtSymbol sym = c->symbol();
+            const bool hollow = Graph::isSymbolWhiteHollow(c->symbol());
+            sym.setBrush(hollow ? QBrush(QColor(255, 255, 255, 255), Qt::SolidPattern)
+                                : QBrush(c->pen().color(), Qt::SolidPattern));
+            c->setSymbol(sym);
+        } else if (sp.fillIncrement == 2) {
+            QColor fc = c->pen().color();
+            fc.setAlpha(96);
+            c->setBrush(QBrush(fc, kFillPatterns[k % 5]));
+        }
+    }
+
+    g->syncPointColorBar();
+    g->syncAutoAxisColors();
+    g->updatePlot();
 }
 
 void PlotDialog::initBoxPage()
@@ -2249,25 +2845,38 @@ void PlotDialog::insertTabs(int plot_type)
         return;
     }
 
-    privateTabWidget->addTab(axesPage, tr("Axes"));
     if (plot_type == Graph::Line) {
         boxConnect->setEnabled(true);
         privateTabWidget->addTab(linePage, tr("Line"));
+        privateTabWidget->addTab(dropLinePage, tr("Drop Line"));
+        privateTabWidget->addTab(groupPage, tr("Group"));
+        privateTabWidget->addTab(labelPage, tr("Label"));
+        privateTabWidget->addTab(axesPage, tr("Axes"));
         privateTabWidget->setCurrentIndex(privateTabWidget->indexOf(linePage));
     } else if (plot_type == Graph::Scatter) {
         boxConnect->setEnabled(true);
         privateTabWidget->addTab(symbolPage, tr("Symbol"));
+        privateTabWidget->addTab(dropLinePage, tr("Drop Line"));
+        privateTabWidget->addTab(groupPage, tr("Group"));
+        privateTabWidget->addTab(labelPage, tr("Label"));
+        privateTabWidget->addTab(axesPage, tr("Axes"));
         privateTabWidget->setCurrentIndex(privateTabWidget->indexOf(symbolPage));
     } else if (plot_type == Graph::LineSymbols) {
         boxConnect->setEnabled(true);
         privateTabWidget->addTab(linePage, tr("Line"));
         privateTabWidget->addTab(symbolPage, tr("Symbol"));
+        privateTabWidget->addTab(dropLinePage, tr("Drop Line"));
+        privateTabWidget->addTab(groupPage, tr("Group"));
+        privateTabWidget->addTab(labelPage, tr("Label"));
+        privateTabWidget->addTab(axesPage, tr("Axes"));
         privateTabWidget->setCurrentIndex(privateTabWidget->indexOf(symbolPage));
     } else if (plot_type == Graph::VerticalBars || plot_type == Graph::HorizontalBars
                || plot_type == Graph::Histogram) {
         boxConnect->setEnabled(false);
+        privateTabWidget->addTab(axesPage, tr("Axes"));
         privateTabWidget->addTab(linePage, tr("Pattern"));
         privateTabWidget->addTab(spacingPage, tr("Spacing"));
+        privateTabWidget->addTab(groupPage, tr("Group"));
 
         if (plot_type == Graph::Histogram) {
             privateTabWidget->addTab(histogramPage, tr("Histogram Data"));
@@ -2276,20 +2885,25 @@ void PlotDialog::insertTabs(int plot_type)
             privateTabWidget->setCurrentIndex(privateTabWidget->indexOf(linePage));
     } else if (plot_type == Graph::VectXYXY || plot_type == Graph::VectXYAM) {
         boxConnect->setEnabled(true);
+        privateTabWidget->addTab(axesPage, tr("Axes"));
         privateTabWidget->addTab(vectPage, tr("Vector"));
         customVectorsPage(plot_type == Graph::VectXYAM);
         privateTabWidget->setCurrentIndex(privateTabWidget->indexOf(vectPage));
     } else if (plot_type == Graph::ErrorBars) {
+        privateTabWidget->addTab(axesPage, tr("Axes"));
         privateTabWidget->addTab(errorsPage, tr("Error Bars"));
         privateTabWidget->setCurrentIndex(privateTabWidget->indexOf(errorsPage));
     } else if (plot_type == Graph::Box) {
         boxConnect->setEnabled(false);
+        privateTabWidget->addTab(axesPage, tr("Axes"));
         privateTabWidget->addTab(linePage, tr("Pattern"));
         privateTabWidget->addTab(boxPage, tr("Box/Whiskers"));
         privateTabWidget->addTab(percentilePage, tr("Percentile"));
+        privateTabWidget->addTab(groupPage, tr("Group"));
         privateTabWidget->setCurrentIndex(privateTabWidget->indexOf(linePage));
     } else if (plot_type == Graph::ColorMap || plot_type == Graph::GrayMap
                || plot_type == Graph::ContourMap) {
+        privateTabWidget->addTab(axesPage, tr("Axes"));
         privateTabWidget->addTab(spectrogramPage, tr("Colors") + " / " + tr("Contour"));
         privateTabWidget->setCurrentIndex(privateTabWidget->indexOf(spectrogramPage));
     }
@@ -2300,6 +2914,9 @@ void PlotDialog::clearTabWidget()
     privateTabWidget->removeTab(privateTabWidget->indexOf(axesPage));
     privateTabWidget->removeTab(privateTabWidget->indexOf(linePage));
     privateTabWidget->removeTab(privateTabWidget->indexOf(symbolPage));
+    privateTabWidget->removeTab(privateTabWidget->indexOf(dropLinePage));
+    privateTabWidget->removeTab(privateTabWidget->indexOf(groupPage));
+    privateTabWidget->removeTab(privateTabWidget->indexOf(labelPage));
     privateTabWidget->removeTab(privateTabWidget->indexOf(errorsPage));
     privateTabWidget->removeTab(privateTabWidget->indexOf(histogramPage));
     privateTabWidget->removeTab(privateTabWidget->indexOf(spacingPage));
@@ -2730,6 +3347,38 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
     boxSymbolOpacity->blockSignals(true);
     boxSymbolOpacity->setValue(qRound(s.pen().color().alpha() * 100.0 / 255.0));
     boxSymbolOpacity->blockSignals(false);
+
+    const QColor expectedAutoCol = autoPaletteColorForItem(item->graph(), i);
+    if (boxLineColorAuto) {
+        QSignalBlocker bAutoLine(boxLineColorAuto);
+        boxLineColorAuto->setChecked(c->pen().color().rgb() == expectedAutoCol.rgb());
+    }
+    if (boxSymbolColorAuto) {
+        QSignalBlocker bAutoSym(boxSymbolColorAuto);
+        boxSymbolColorAuto->setChecked(s.pen().color().rgb() == expectedAutoCol.rgb());
+    }
+
+    if (dropLinePage) {
+        QSignalBlocker bV(boxDropLineVertical);
+        QSignalBlocker bH(boxDropLineHorizSteps);
+        boxDropLineVertical->setChecked(c->style() == QwtPlotCurve::Sticks
+                                        || curveType == Graph::VerticalDropLines);
+        boxDropLineHorizSteps->setChecked(c->style() == QwtPlotCurve::Steps
+                                          && curveType == Graph::HorizontalSteps);
+    }
+    refreshGroupPageFromGraph(item->graph(), const_cast<QwtPlotItem *>(i));
+    if (labelPage && item->graph()) {
+        QSignalBlocker bEn(boxEnableDataLabels);
+        QSignalBlocker bFmt(comboDataLabelFormat);
+        QSignalBlocker bSz(boxDataLabelSize);
+        QSignalBlocker bCol(boxDataLabelColor);
+        const Graph::CurveLabelSpec lbl =
+                item->graph()->curveLabelSpec(item->plotItemIndex());
+        boxEnableDataLabels->setChecked(lbl.enabled);
+        comboDataLabelFormat->setCurrentIndex(qBound(0, lbl.format, 2));
+        boxDataLabelSize->setValue(lbl.fontSize > 0 ? lbl.fontSize : 9);
+        boxDataLabelColor->setColor(lbl.color.isValid() ? lbl.color : QColor(Qt::black));
+    }
 
     if (curveType == Graph::VerticalBars || curveType == Graph::HorizontalBars
         || curveType == Graph::Histogram) { // spacing page
@@ -3588,6 +4237,36 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
                 curve->setSymbol(s);
             }
             lineOrSymbolCommitted = true;
+            needReplot = true;
+            anyHandled = true;
+        }
+
+        if (tabsToCommit.contains(dropLinePage) && plotItem->rtti() == QwtPlotItem::Rtti_PlotCurve) {
+            const int index = curveItem->plotItemIndex();
+            if (boxDropLineVertical && boxDropLineVertical->isChecked())
+                graph->setCurveStyle(index, QwtPlotCurve::Sticks);
+            else if (boxDropLineHorizSteps && boxDropLineHorizSteps->isChecked())
+                graph->setCurveStyle(index, QwtPlotCurve::Steps);
+            else if (boxConnect && boxConnect->isEnabled())
+                graph->setCurveStyle(index, boxConnect->currentIndex());
+            lineOrSymbolCommitted = true;
+            needReplot = true;
+            anyHandled = true;
+        }
+
+        if (tabsToCommit.contains(groupPage)) {
+            applyGroupSettingsToGraph(graph, plotItem);
+            needReplot = true;
+            anyHandled = true;
+        }
+
+        if (tabsToCommit.contains(labelPage) && plotItem->rtti() == QwtPlotItem::Rtti_PlotCurve) {
+            Graph::CurveLabelSpec lbl;
+            lbl.enabled = boxEnableDataLabels ? boxEnableDataLabels->isChecked() : false;
+            lbl.format = comboDataLabelFormat ? comboDataLabelFormat->currentIndex() : 0;
+            lbl.fontSize = boxDataLabelSize ? boxDataLabelSize->value() : 9;
+            lbl.color = boxDataLabelColor ? boxDataLabelColor->color() : QColor(Qt::black);
+            graph->setCurveLabelSpec(curveItem->plotItemIndex(), lbl);
             needReplot = true;
             anyHandled = true;
         }

@@ -263,8 +263,12 @@ bool Graph::removeMarkerByKey(long key)
     }
     d_plot->removeMarker(key);
 
-    if (key == legendMarkerID)
+    if (key == legendMarkerID) {
         legendMarkerID = -1;
+        d_legend_rel_pos_valid = false;
+        d_legend_last_x_val = std::numeric_limits<double>::quiet_NaN();
+        d_legend_last_y_val = std::numeric_limits<double>::quiet_NaN();
+    }
 
     if (d_lines.contains(key)) {
         const int idx = d_lines.indexOf(key);
@@ -635,6 +639,9 @@ void Graph::removeLegend()
 
         d_plot->removeMarker(legendMarkerID);
         legendMarkerID = -1;
+        d_legend_rel_pos_valid = false;
+        d_legend_last_x_val = std::numeric_limits<double>::quiet_NaN();
+        d_legend_last_y_val = std::numeric_limits<double>::quiet_NaN();
         if (d_plot->property("_outsideRightMargin").toInt() != 0)
             d_plot->setProperty("_outsideRightMargin", 0);
         d_plot->setProperty("_savedOutsideRightMargin", 0);
@@ -789,6 +796,9 @@ Legend *Graph::newLegend(const QString &text)
 void Graph::insertLegend(const QStringList &lst, int fileVersion)
 {
     legendMarkerID = insertTextMarker(lst, fileVersion);
+    d_legend_rel_pos_valid = false;
+    d_legend_last_x_val = std::numeric_limits<double>::quiet_NaN();
+    d_legend_last_y_val = std::numeric_limits<double>::quiet_NaN();
     if (Legend *leg = legend())
         leg->setVisible(d_legend_visible);
 }
@@ -1305,8 +1315,12 @@ void Graph::refreshMarkerPixelCaches()
     }
     for (int i = 0; i < (int)d_texts.size(); i++) {
         if (Legend *mrkT = (Legend *)d_plot->marker(d_texts[i])) {
-            if (mrkT == legend() && repositionAnchoredOutsideRightLegend())
-                continue;
+            if (mrkT == legend()) {
+                if (repositionAnchoredOutsideRightLegend())
+                    continue;
+                if (repositionPinnedLegend())
+                    continue;
+            }
             mrkT->refreshPixelOrigin();
         }
     }
@@ -1345,6 +1359,33 @@ void Graph::updateMarkersBoundingRect(const MarkerAxisState &before)
         return true;
     };
 
+    if (Legend *leg = legend()) {
+        if (d_legend_frame_pinned && d_plot && d_plot->canvas()
+            && d_plot->property("_toriLegendAnchor").toInt() != int(LegendOutsideRight)) {
+            const int cw = d_plot->canvas()->width();
+            const int ch = d_plot->canvas()->height();
+            if (cw >= 40 && ch >= 40) {
+                const bool movedExternally = !d_legend_rel_pos_valid
+                        || !std::isfinite(d_legend_last_x_val)
+                        || !std::isfinite(d_legend_last_y_val)
+                        || qAbs(leg->xValue() - d_legend_last_x_val)
+                                > 1e-12 * qMax(1.0, qAbs(d_legend_last_x_val))
+                        || qAbs(leg->yValue() - d_legend_last_y_val)
+                                > 1e-12 * qMax(1.0, qAbs(d_legend_last_y_val));
+                QwtScaleMap xm, ym;
+                if (movedExternally && previousMap(leg->xAxis(), xm)
+                    && previousMap(leg->yAxis(), ym)) {
+                    const double px = xm.xTransform(leg->xValue());
+                    const double py = ym.xTransform(leg->yValue());
+                    if (std::isfinite(px) && std::isfinite(py)) {
+                        d_legend_rel_pos = QPointF(px / double(cw), py / double(ch));
+                        d_legend_rel_pos_valid = true;
+                    }
+                }
+            }
+        }
+    }
+
     // Arrows are drawn between data points: they follow the data.
     for (int i = 0; i < (int)d_lines.size(); i++) {
         if (ArrowMarker *mrkL = (ArrowMarker *)d_plot->marker(d_lines[i]))
@@ -1354,8 +1395,12 @@ void Graph::updateMarkersBoundingRect(const MarkerAxisState &before)
         Legend *mrkT = (Legend *)d_plot->marker(d_texts[i]);
         if (!mrkT)
             continue;
-        if (mrkT == legend() && repositionAnchoredOutsideRightLegend())
-            continue;
+        if (mrkT == legend()) {
+            if (repositionAnchoredOutsideRightLegend())
+                continue;
+            if (repositionPinnedLegend())
+                continue;
+        }
         if (!unchanged(mrkT->xAxis(), mrkT->yAxis())) {
             QwtScaleMap xm, ym;
             if (previousMap(mrkT->xAxis(), xm) && previousMap(mrkT->yAxis(), ym))
@@ -1400,8 +1445,12 @@ void Graph::updateMarkersBoundingRect()
         Legend *mrkT = (Legend *)d_plot->marker(d_texts[i]);
         if (!mrkT)
             continue;
-        if (mrkT == legend() && repositionAnchoredOutsideRightLegend())
-            continue;
+        if (mrkT == legend()) {
+            if (repositionAnchoredOutsideRightLegend())
+                continue;
+            if (repositionPinnedLegend())
+                continue;
+        }
         mrkT->updateOrigin();
     }
 
@@ -2674,6 +2723,7 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         // before converting pixel origin -> data coordinates in setOrigin().
         d_plot->replot();
         repositionAnchoredOutsideRightLegend();
+        d_legend_rel_pos_valid = false;
         d_plot->replot();
         unzoomGuard.restoreNow();
         updateSelectionOverlayGeometry();
@@ -4146,9 +4196,194 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
         *outOverlapScore = chosenScore;
 
     leg->setOrigin(useGridOrigin ? bestGridOrigin : originForInsideAnchor(chosenAnchor));
+    captureLegendRelativePos();
     d_plot->replot();
     unzoomGuard.restoreNow();
     updateSelectionOverlayGeometry();
     emit modifiedGraph();
     return anchorName(chosenAnchor);
+}
+
+void Graph::setLegendFramePinned(bool pinned)
+{
+    if (d_legend_frame_pinned == pinned)
+        return;
+    if (pinned)
+        captureLegendRelativePos();
+    d_legend_frame_pinned = pinned;
+    emit modifiedGraph();
+}
+
+void Graph::setLegendRelativePos(const QPointF &relPos)
+{
+    if (!std::isfinite(relPos.x()) || !std::isfinite(relPos.y()))
+        return;
+    d_legend_rel_pos = relPos;
+    d_legend_rel_pos_valid = true;
+    repositionPinnedLegend();
+}
+
+void Graph::captureLegendRelativePos()
+{
+    Legend *leg = legend();
+    if (!leg || !d_plot || !d_plot->canvas())
+        return;
+    if (d_plot->property("_toriLegendAnchor").toInt() == int(LegendOutsideRight)) {
+        d_legend_rel_pos_valid = false;
+        return;
+    }
+    const int cw = d_plot->canvas()->width();
+    const int ch = d_plot->canvas()->height();
+    if (cw < 40 || ch < 40)
+        return;
+    const QwtScaleDiv *xd = d_plot->axisScaleDiv(leg->xAxis());
+    const QwtScaleDiv *yd = d_plot->axisScaleDiv(leg->yAxis());
+    if (!xd || !xd->isValid() || !yd || !yd->isValid())
+        return;
+
+    const QwtScaleMap xm = d_plot->canvasMap(leg->xAxis());
+    const QwtScaleMap ym = d_plot->canvasMap(leg->yAxis());
+    const double px = xm.xTransform(leg->xValue());
+    const double py = ym.xTransform(leg->yValue());
+    if (!std::isfinite(px) || !std::isfinite(py))
+        return;
+
+    d_legend_rel_pos = QPointF(px / double(cw), py / double(ch));
+    d_legend_rel_pos_valid = true;
+    d_legend_last_x_val = leg->xValue();
+    d_legend_last_y_val = leg->yValue();
+    d_legend_scale_x1 = xd->lowerBound();
+    d_legend_scale_x2 = xd->upperBound();
+    d_legend_scale_y1 = yd->lowerBound();
+    d_legend_scale_y2 = yd->upperBound();
+}
+
+void Graph::syncLegendRelativePosBeforeScaleChange()
+{
+    if (!d_legend_frame_pinned || !d_plot || !d_plot->canvas())
+        return;
+    Legend *leg = legend();
+    if (!leg)
+        return;
+    if (d_plot->property("_toriLegendAnchor").toInt() == int(LegendOutsideRight))
+        return;
+    const int cw = d_plot->canvas()->width();
+    const int ch = d_plot->canvas()->height();
+    if (cw < 40 || ch < 40)
+        return;
+
+    const bool movedExternally = !d_legend_rel_pos_valid
+            || !std::isfinite(d_legend_last_x_val)
+            || !std::isfinite(d_legend_last_y_val)
+            || qAbs(leg->xValue() - d_legend_last_x_val)
+                    > 1e-12 * qMax(1.0, qAbs(d_legend_last_x_val))
+            || qAbs(leg->yValue() - d_legend_last_y_val)
+                    > 1e-12 * qMax(1.0, qAbs(d_legend_last_y_val));
+    if (movedExternally)
+        captureLegendRelativePos();
+}
+
+bool Graph::repositionPinnedLegend()
+{
+    if (!d_legend_frame_pinned || !d_legend_rel_pos_valid || !d_plot || !d_plot->canvas())
+        return false;
+    if (d_plot->property("_toriLegendAnchor").toInt() == int(LegendOutsideRight))
+        return false;
+    Legend *leg = legend();
+    if (!leg)
+        return false;
+    const int cw = d_plot->canvas()->width();
+    const int ch = d_plot->canvas()->height();
+    if (cw < 40 || ch < 40)
+        return false;
+    const QwtScaleDiv *xd = d_plot->axisScaleDiv(leg->xAxis());
+    const QwtScaleDiv *yd = d_plot->axisScaleDiv(leg->yAxis());
+    if (!xd || !xd->isValid() || !yd || !yd->isValid())
+        return false;
+
+    int targetX = qRound(d_legend_rel_pos.x() * double(cw));
+    int targetY = qRound(d_legend_rel_pos.y() * double(ch));
+    const QRect legRect = leg->rect();
+    const int legW = legRect.width();
+    const int legH = legRect.height();
+    if (d_legend_rel_pos.x() >= 0.0 && d_legend_rel_pos.x() <= 1.0 && legW > 0 && cw > legW + 4)
+        targetX = qBound(2, targetX, cw - legW - 2);
+    if (d_legend_rel_pos.y() >= 0.0 && d_legend_rel_pos.y() <= 1.0 && legH > 0 && ch > legH + 4)
+        targetY = qBound(2, targetY, ch - legH - 2);
+
+    leg->setOrigin(QPoint(targetX, targetY));
+    d_legend_last_x_val = leg->xValue();
+    d_legend_last_y_val = leg->yValue();
+    d_legend_scale_x1 = xd->lowerBound();
+    d_legend_scale_x2 = xd->upperBound();
+    d_legend_scale_y1 = yd->lowerBound();
+    d_legend_scale_y2 = yd->upperBound();
+    return true;
+}
+
+void Graph::syncPinnedLegendOnReplot()
+{
+    if (!d_legend_frame_pinned || !d_plot || !d_plot->canvas() || d_is_ternary || d_is_polar
+        || isPiePlot()) {
+        return;
+    }
+    Legend *leg = legend();
+    if (!leg)
+        return;
+    if (d_plot->property("_toriLegendAnchor").toInt() == int(LegendOutsideRight)) {
+        repositionAnchoredOutsideRightLegend();
+        return;
+    }
+    const int cw = d_plot->canvas()->width();
+    const int ch = d_plot->canvas()->height();
+    if (cw < 40 || ch < 40)
+        return;
+    const QwtScaleDiv *xd = d_plot->axisScaleDiv(leg->xAxis());
+    const QwtScaleDiv *yd = d_plot->axisScaleDiv(leg->yAxis());
+    if (!xd || !xd->isValid() || !yd || !yd->isValid())
+        return;
+
+    const double sx1 = xd->lowerBound(), sx2 = xd->upperBound();
+    const double sy1 = yd->lowerBound(), sy2 = yd->upperBound();
+    if (!std::isfinite(sx1) || !std::isfinite(sx2) || !std::isfinite(sy1) || !std::isfinite(sy2))
+        return;
+
+    if (!d_legend_rel_pos_valid) {
+        captureLegendRelativePos();
+        return;
+    }
+
+    const bool scalesSame = std::isfinite(d_legend_scale_x1)
+            && std::isfinite(d_legend_scale_x2)
+            && std::isfinite(d_legend_scale_y1)
+            && std::isfinite(d_legend_scale_y2)
+            && qAbs(sx1 - d_legend_scale_x1) <= 1e-12 * qMax(1.0, qAbs(sx1))
+            && qAbs(sx2 - d_legend_scale_x2) <= 1e-12 * qMax(1.0, qAbs(sx2))
+            && qAbs(sy1 - d_legend_scale_y1) <= 1e-12 * qMax(1.0, qAbs(sy1))
+            && qAbs(sy2 - d_legend_scale_y2) <= 1e-12 * qMax(1.0, qAbs(sy2));
+    const bool markerChanged = !std::isfinite(d_legend_last_x_val)
+            || !std::isfinite(d_legend_last_y_val)
+            || qAbs(leg->xValue() - d_legend_last_x_val)
+                    > 1e-12 * qMax(1.0, qAbs(d_legend_last_x_val))
+            || qAbs(leg->yValue() - d_legend_last_y_val)
+                    > 1e-12 * qMax(1.0, qAbs(d_legend_last_y_val));
+
+    if (scalesSame && markerChanged) {
+        captureLegendRelativePos();
+        return;
+    }
+
+    if (!scalesSame || markerChanged) {
+        repositionPinnedLegend();
+        return;
+    }
+
+    const QwtScaleMap xm = d_plot->canvasMap(leg->xAxis());
+    const QwtScaleMap ym = d_plot->canvasMap(leg->yAxis());
+    const int curPx = qRound(xm.xTransform(leg->xValue()));
+    const int curPy = qRound(ym.xTransform(leg->yValue()));
+    const int wantPx = qRound(d_legend_rel_pos.x() * double(cw));
+    const int wantPy = qRound(d_legend_rel_pos.y() * double(ch));
+    if (qAbs(curPx - wantPx) > 1 || qAbs(curPy - wantPy) > 1)
+        repositionPinnedLegend();
 }

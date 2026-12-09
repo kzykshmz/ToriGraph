@@ -71,6 +71,10 @@
 #include "EmfPaintDevice.h"
 #include "MyParser.h"
 #include <algorithm>
+
+namespace {
+ApplicationWindow *findGraphAppWindow(const QObject *from);
+}
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -346,6 +350,43 @@ Graph::Graph(QWidget *parent, QString name, Qt::WindowFlags f) : QWidget(parent,
 
     connect(d_zoomer[0], SIGNAL(zoomed(const QwtDoubleRect &)), this,
             SLOT(zoomed(const QwtDoubleRect &)));
+    reinstallAxisEventFilters();
+}
+
+void Graph::reinstallAxisEventFilters()
+{
+    if (!d_plot)
+        return;
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        if (QwtScaleWidget *sw = d_plot->axisWidget(a)) {
+            sw->removeEventFilter(this);
+            sw->installEventFilter(this);
+        }
+    }
+}
+
+bool Graph::eventFilter(QObject *watched, QEvent *e)
+{
+    if (e && e->type() == QEvent::MouseButtonDblClick && d_plot && scalePicker) {
+        const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
+        if (me->button() == Qt::LeftButton) {
+            for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+                QwtScaleWidget *sw = d_plot->axisWidget(a);
+                if (sw && watched == sw) {
+                    const QRect ticksHit =
+                            scalePicker->scaleTicksRect(sw).adjusted(-3, -3, 3, 3);
+                    if (ticksHit.contains(me->pos()))
+                        d_last_axis_dblclick_region = AxisDblClickRegion::LineAndTicks;
+                    else if (!scalePicker->titleRect(sw).contains(me->pos()))
+                        d_last_axis_dblclick_region = AxisDblClickRegion::TickLabels;
+                    else
+                        d_last_axis_dblclick_region = AxisDblClickRegion::DefaultScale;
+                    break;
+                }
+            }
+        }
+    }
+    return QWidget::eventFilter(watched, e);
 }
 
 void Graph::notifyChanges()
@@ -916,6 +957,8 @@ bool Graph::zoomOn()
 
 void Graph::zoomed(const QwtDoubleRect &)
 {
+    if (!repositionAnchoredOutsideRightLegend())
+        repositionPinnedLegend();
     syncChildLinkedLayers();
     emit modifiedGraph();
 }
@@ -950,6 +993,8 @@ void Graph::zoomOut()
 
     updateSecondaryAxis(QwtPlot::xTop);
     updateSecondaryAxis(QwtPlot::yRight);
+    if (!repositionAnchoredOutsideRightLegend())
+        repositionPinnedLegend();
     syncChildLinkedLayers();
 }
 
@@ -1144,8 +1189,11 @@ void Graph::showTitleContextMenu()
     titleMenu.addAction(IconLoader::duotoneIcon(QStringLiteral("settings")), tr("&Properties..."),
                         this, SIGNAL(viewTitleDialog()));
     ModernUiTheme::upgradeMenuIcons(&titleMenu);
-    titleMenu.exec(ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
-                                               multiLayerParent()));
+    ApplicationWindow *aw = findGraphAppWindow(this);
+    titleMenu.exec((aw && aw->isOriginProUiStyle())
+                           ? QCursor::pos()
+                           : ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
+                                                         multiLayerParent()));
 }
 
 void Graph::cutTitle()
@@ -1249,8 +1297,11 @@ void Graph::showAxisTitleMenu(int axis)
     }
 
     ModernUiTheme::upgradeMenuIcons(&titleMenu);
-    titleMenu.exec(ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
-                                               multiLayerParent()));
+    ApplicationWindow *aw = findGraphAppWindow(this);
+    titleMenu.exec((aw && aw->isOriginProUiStyle())
+                           ? QCursor::pos()
+                           : ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
+                                                         multiLayerParent()));
 }
 
 void Graph::showAxisContextMenu(int axis)
@@ -1372,7 +1423,10 @@ void Graph::showAxisContextMenu(int axis)
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("settings")), tr("&Properties..."), this,
                    SLOT(showAxisDialog()));
     ModernUiTheme::upgradeMenuIcons(&menu);
-    menu.exec(ToriUx::menuPosOutsideGraph(&menu, globalClick, this, multiLayerParent()));
+    ApplicationWindow *aw = findGraphAppWindow(this);
+    menu.exec((aw && aw->isOriginProUiStyle())
+                      ? QCursor::pos()
+                      : ToriUx::menuPosOutsideGraph(&menu, globalClick, this, multiLayerParent()));
 }
 
 void Graph::showAxisDialog()
@@ -1386,6 +1440,7 @@ void Graph::showScaleDialog()
 {
     if (selectedAxis < 0 || selectedAxis >= QwtPlot::axisCnt)
         return;
+    clearLastAxisDblClickRegion();
     emit axisDblClicked(selectedAxis);
 }
 

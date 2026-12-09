@@ -32,10 +32,13 @@
 #define DATA_PICKER_TOOL_H
 
 #include "PlotToolInterface.h"
+#include <QPointer>
 #include <qwt_plot_marker.h>
 #include <qwt_plot_picker.h>
 
 class ApplicationWindow;
+class QFrame;
+class QLabel;
 class QwtPlotCurve;
 class QPoint;
 
@@ -61,6 +64,8 @@ public:
     //! coordinates, back to its table row (undoing stack offset / normalisation, X/Y swapped
     //! for horizontal bars). Returns false when nothing was written.
     bool movePointTo(double new_x_val, double new_y_val);
+    QString dataInfoText() const;
+    QWidget *infoPopupWidget() const;
 signals:
     /*! Emitted whenever a new message should be presented to the user.
      *
@@ -81,6 +86,12 @@ protected:
     virtual QwtText trackerText(const QwtDoublePoint &point) const;
 
 private:
+    QString resolveDisplayCurveName(QwtPlotCurve *curve) const;
+    void updateDataInfoPopup(QwtPlotCurve *curve, int pointIndex, const QString &xStr,
+                             const QString &yStr, int displayRow1Based,
+                             const QPoint *overrideCanvasPos = nullptr);
+    void hideDataInfoPopup();
+
     ApplicationWindow *d_app;
     QwtPlotMarker d_selection_marker;
     Mode d_mode;
@@ -88,6 +99,9 @@ private:
     int d_selected_point;
     MoveMode d_move_mode;
     QPoint d_move_target_pos;
+    QPointer<QFrame> d_info_popup;
+    QPointer<QLabel> d_info_label;
+    QString d_last_info_text;
 };
 
 #endif // ifndef DATA_PICKER_TOOL_H

@@ -51,6 +51,7 @@ class QRadioButton;
 class QSpinBox;
 class QDoubleSpinBox;
 class QTabWidget;
+class QTableWidget;
 class QWidget;
 class QStringList;
 class ColorButton;
@@ -82,14 +83,18 @@ public:
     Graph::AxisType currentSelectedAxisType();
 
 protected:
-    //! generate UI for the axes page
+    //! generate UI for the axes page (Tick Labels)
     void initAxesPage();
+    //! generate UI for the title page
+    void initTitlePage();
     //! generate UI for the scales page
     void initScalesPage();
     //! generate UI for the grid page
     void initGridPage();
-    //! generate UI for the general page
+    //! generate UI for the general page (Line & Ticks)
     void initFramePage();
+    //! generate UI for the special ticks page
+    void initSpecialTicksPage();
     //! generate UI for the reference lines page
     void initReferenceLinesPage();
     //! generate UI for the axis break page
@@ -130,7 +135,18 @@ protected:
     QLabel *labelGridZeroLines = nullptr;
     QListWidget *axesGridList;
     QWidget *axesPage, *frame;
+    QWidget *titlePage = nullptr;
+    QWidget *specialTicksPage = nullptr;
     QListWidget *axesTitlesList;
+    QListWidget *titleAxesList = nullptr;
+    QListWidget *lineTicksAxesList = nullptr;
+    QListWidget *specialTicksAxesList = nullptr;
+    QCheckBox *boxEnableSpecialTicks = nullptr;
+    QTableWidget *specialTicksTable = nullptr;
+    QPushButton *btnAddSpecialTick = nullptr;
+    QPushButton *btnRemoveSpecialTick = nullptr;
+    QPushButton *btnClearSpecialTicks = nullptr;
+    QDoubleSpinBox *boxSpecialTickRotation = nullptr;
     QGroupBox *boxShowLabels;
     QCheckBox *boxShowAxis;
 
@@ -141,6 +157,7 @@ protected:
     QPushButton *btnAxesFont;
     QCheckBox *boxBackbones, *boxShowFormula;
     ColorButton *boxAxisColor;
+    QCheckBox *boxAxisColorAuto = nullptr;
     QComboBox *boxMajorTicksType, *boxMinorTicksType, *boxFormat, *boxAxisType, *boxColName;
     QGroupBox *boxFramed;
     QLabel *label1, *label2, *label3, *boxScaleTypeLabel, *minorBoxLabel, *labelTable;
@@ -225,8 +242,12 @@ public slots:
     void changeAxesLinewidth(int);
     void drawAxesBackbones(bool);
     void showGeneralPage();
+    void showLineTicksPage() { showGeneralPage(); }
     void showAxesPage();
+    void showTitlePage();
     void showGridPage();
+    void showSpecialTicksPage();
+    void updateSpecialTicksPage(int row = -1);
     void showFormulaBox();
     void showAxisFormula(int axis);
 
@@ -319,6 +340,7 @@ protected:
         Graph::AxisType axisType = Graph::AxisType::Numeric;
         QColor axisColor;
         QColor axisNumColor;
+        bool autoColor = false;
         int majTicksType = 0;
         int minTicksType = 0;
         int baseline = 0;
@@ -349,16 +371,29 @@ protected:
         int typeAfter = 0;
     };
 
+    struct StagedSpecialTicksEdit
+    {
+        bool dirty = false;
+        bool enabled = false;
+        QVector<double> positions;
+        QStringList labels;
+        double rotation = 0.0;
+    };
+
     void clearAllDirtyState();
     void captureScaleRowFromUi(int row);
     void captureGridRowFromUi(int row);
     void captureAxisRowFromUi(int row);
+    void captureSpecialTicksRowFromUi(int row);
     void captureBreakRowFromUi(int row);
     void markScaleDirty();
     void markGridDirty();
     void markAxisDirty();
     void markFrameDirty();
+    void markSpecialTicksDirty();
     void markBreakDirty();
+    void syncAxisListsRow(int row, QListWidget *source = nullptr);
+    void updateDialogTitleForRow(int row);
     bool commitScaleRow(int row);
     //! Axis type and format info that committing row `row` will actually apply: a pending Axes-tab
     //! type/format with the origin commitAxisRow() fills in, otherwise the current ones. The scale
@@ -373,7 +408,8 @@ protected:
     bool commitAxisRow(int row);
     //! Writes the staged tick-number and axis-title fonts of \a row (see updatePlot()).
     bool commitAxisRowFonts(int row);
-    void commitFrameState();
+    bool commitFrameState();
+    bool commitSpecialTicksRow(int row);
     bool commitBreakRow(int row);
     void ensureAxisRowStaged(int row);
     void stageFramePreset(Graph::FramePreset preset);
@@ -401,11 +437,13 @@ protected:
     int d_prevScaleRow = -1;
     int d_prevGridRow = -1;
     int d_prevAxisRow = -1;
+    int d_prevSpecialTicksRow = -1;
     int d_prevBreakRow = -1;
     bool d_scalesTabDirty = false;
     bool d_gridTabDirty = false;
     bool d_axesTabDirty = false;
     bool d_frameTabDirty = false;
+    bool d_specialTicksTabDirty = false;
     bool d_refLinesTabDirty = false;
     bool d_axisBreakTabDirty = false;
     bool d_gridSharedDirty = false;
@@ -421,6 +459,7 @@ protected:
     StagedScaleEdit d_stagedScales[4];
     StagedGridEdit d_stagedGrids[2];
     StagedAxisEdit d_stagedAxes[4];
+    StagedSpecialTicksEdit d_stagedSpecialTicks[4];
     StagedBreakEdit d_stagedBreaks[4];
 
     //! Date/time Start/End texts updateScale() last showed for a row and the exact axis values

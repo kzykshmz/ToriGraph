@@ -827,6 +827,7 @@ QString Graph::saveToString(bool saveAsTemplate)
     if (d_plot->hasOwnTicksLinewidth())
         s += "TicksLineWidth\t" + QString::number(d_plot->ticksLinewidth()) + "\n";
     s += saveLabelsRotation();
+    syncLegendRelativePosBeforeScaleChange();
     s += saveMarkers();
 
     // Phase 5 lossless persistence tags
@@ -948,6 +949,13 @@ QString Graph::saveToString(bool saveAsTemplate)
         // <curve> lines keep integer line/symbol widths for older readers; exact fractional px ride here.
         if (!widthParts.isEmpty())
             legAnchorAttr += QString(" curveWidths=\"%1\"").arg(widthParts.join(";"));
+        legAnchorAttr += QString(" legendPinned=\"%1\"").arg(d_legend_frame_pinned ? 1 : 0);
+        if (d_legend_rel_pos_valid && std::isfinite(d_legend_rel_pos.x())
+            && std::isfinite(d_legend_rel_pos.y())) {
+            legAnchorAttr += QString(" legendRelX=\"%1\" legendRelY=\"%2\"")
+                                     .arg(QString::number(d_legend_rel_pos.x(), 'g', 17))
+                                     .arg(QString::number(d_legend_rel_pos.y(), 'g', 17));
+        }
 
         s += QString("<ToriBackbones draw=\"%1\" b0=\"%2\" b1=\"%3\" b2=\"%4\" b3=\"%5\" "
                      "legendCols=\"%6\" legendVisible=\"%7\" outsideRightMargin=\"%8\" "
@@ -1060,6 +1068,26 @@ QString Graph::saveToString(bool saveAsTemplate)
                      .arg(d_axis_title_auto[1] ? 1 : 0)
                      .arg(d_axis_title_auto[2] ? 1 : 0)
                      .arg(d_axis_title_auto[3] ? 1 : 0);
+        s += QString("<ToriAxisColorAuto c0=\"%1\" c1=\"%2\" c2=\"%3\" c3=\"%4\" "
+                     "m0=\"%5\" m1=\"%6\" m2=\"%7\" m3=\"%8\"/>\n")
+                     .arg(d_axis_color_auto[0] ? 1 : 0)
+                     .arg(d_axis_color_auto[1] ? 1 : 0)
+                     .arg(d_axis_color_auto[2] ? 1 : 0)
+                     .arg(d_axis_color_auto[3] ? 1 : 0)
+                     .arg(d_axis_color_manual[0] ? 1 : 0)
+                     .arg(d_axis_color_manual[1] ? 1 : 0)
+                     .arg(d_axis_color_manual[2] ? 1 : 0)
+                     .arg(d_axis_color_manual[3] ? 1 : 0);
+        s += QString("<ToriGroupSpec dep=\"%1\" cm=\"%2\" pal=\"%3\" li=\"%4\" si=\"%5\" "
+                     "fi=\"%6\" cp=\"%7\" zc=\"%8\"/>\n")
+                     .arg(d_group_spec.dependent ? 1 : 0)
+                     .arg(d_group_spec.colorMode)
+                     .arg(escAttr(d_group_spec.paletteName))
+                     .arg(d_group_spec.lineIncrement)
+                     .arg(d_group_spec.symbolIncrement)
+                     .arg(d_group_spec.fillIncrement)
+                     .arg(d_group_spec.pointCmapPreset)
+                     .arg(escAttr(d_group_spec.pointZColumn));
 
         for (const ReferenceLineSpec &rl : d_ref_lines) {
             s += QString("<ToriRefLine orient=\"%1\" value=\"%2\" stat=\"%3\" color=\"%4\" "
@@ -1762,8 +1790,12 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
             continue;
 
         const long dstKey = insertTextMarker(mrk);
-        if (txtMrkKeys[i] == g->legendMarkerID)
+        if (txtMrkKeys[i] == g->legendMarkerID) {
             legendMarkerID = dstKey;
+            d_legend_frame_pinned = g->d_legend_frame_pinned;
+            d_legend_rel_pos = g->d_legend_rel_pos;
+            d_legend_rel_pos_valid = g->d_legend_rel_pos_valid;
+        }
         if (Legend *dstMrk = textMarker(dstKey)) {
             const QString remapped = remapLegendCurveTokens(dstMrk->text(), srcToDstIdx);
             if (remapped != dstMrk->text())
@@ -1852,9 +1884,13 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     }
 
     d_axis_unit_format = g->axisUnitFormat();
-    for (int a = 0; a < 4; ++a)
+    for (int a = 0; a < 4; ++a) {
         d_axis_title_auto[a] = g->isAxisTitleAuto(a);
+        d_axis_color_auto[a] = g->isAxisColorAuto(a);
+        d_axis_color_manual[a] = g->isAxisColorManual(a);
+    }
     d_template_curve_styles = g->d_template_curve_styles;
+    d_group_spec = g->d_group_spec;
 
     d_legend_visible = g->d_legend_visible;
     if (Legend *leg = legend())
@@ -2061,6 +2097,17 @@ bool Graph::restorePhase5Tag(const QString &line)
         }
         if (attrs.contains("legendAnchor")) {
             d_plot->setProperty("_toriLegendAnchor", attrs.value("legendAnchor").toInt());
+        }
+        if (attrs.contains("legendPinned"))
+            d_legend_frame_pinned = (attrs.value("legendPinned").toInt() != 0);
+        if (attrs.contains("legendRelX") && attrs.contains("legendRelY")) {
+            bool okRx = false, okRy = false;
+            const double rx = attrs.value("legendRelX").toDouble(&okRx);
+            const double ry = attrs.value("legendRelY").toDouble(&okRy);
+            if (okRx && okRy && std::isfinite(rx) && std::isfinite(ry)) {
+                d_legend_rel_pos = QPointF(rx, ry);
+                d_legend_rel_pos_valid = true;
+            }
         }
         if (attrs.contains("legendVisible")) {
             d_legend_visible = (attrs.value("legendVisible").toInt() != 0);
@@ -2323,6 +2370,31 @@ bool Graph::restorePhase5Tag(const QString &line)
         }
         if (curves() > 0)
             refreshAutoAxisTitlesFromColumns();
+        return true;
+    }
+
+    if (s.startsWith("<ToriAxisColorAuto")) {
+        for (int a = 0; a < 4; ++a) {
+            const QString ck = QString("c%1").arg(a);
+            if (attrs.contains(ck))
+                d_axis_color_auto[a] = (attrs.value(ck).toInt() != 0);
+            const QString mk = QString("m%1").arg(a);
+            if (attrs.contains(mk))
+                d_axis_color_manual[a] = (attrs.value(mk).toInt() != 0);
+        }
+        syncAutoAxisColors();
+        return true;
+    }
+
+    if (s.startsWith("<ToriGroupSpec")) {
+        d_group_spec.dependent = (attrs.value("dep", "1").toInt() != 0);
+        d_group_spec.colorMode = attrs.value("cm", "0").toInt();
+        d_group_spec.paletteName = attrs.value("pal");
+        d_group_spec.lineIncrement = attrs.value("li", "0").toInt();
+        d_group_spec.symbolIncrement = attrs.value("si", "0").toInt();
+        d_group_spec.fillIncrement = attrs.value("fi", "0").toInt();
+        d_group_spec.pointCmapPreset = attrs.value("cp", "2").toInt();
+        d_group_spec.pointZColumn = attrs.value("zc");
         return true;
     }
 

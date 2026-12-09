@@ -43,6 +43,7 @@
 #include "ScaleDraw.h"
 #include "Table.h"
 #include "UxNavigation.h"
+#include <qwt_symbol.h>
 #include "core/column/Column.h"
 
 #include <QColorDialog>
@@ -57,7 +58,9 @@
 #include <QLayout>
 #include <QMessageBox>
 #include <QFontDialog>
+#include <QHeaderView>
 #include <QInputDialog>
+#include <QTableWidget>
 #include <QDate>
 #include <QEvent>
 #include <QList>
@@ -120,6 +123,20 @@ void registerAxesDialogTranslations()
     reg("Add Y=0 Line", "Y=0 の線を追加");
     reg("Add X=0 Line", "X=0 の線を追加");
     reg("Zero lines (use Reference Lines)", "ゼロ参照線 (参照線タブを使用)");
+    reg("Step (Interval)", "刻み幅 (間隔)");
+    reg("Major Ticks (Count)", "主目盛り (本数)");
+    reg("Tick Labels", "目盛りラベル");
+    reg("Line & Ticks", "線と目盛り");
+    reg("Special Ticks", "特殊な目盛りラベル");
+    reg("Use Custom Tick Positions & Labels", "カスタム目盛り位置とラベルを使用");
+    reg("Add Tick", "目盛りを追加");
+    reg("Remove Selected", "選択行を削除");
+    reg("Clear All", "すべて削除");
+    reg("Position", "位置");
+    reg("Label", "ラベル");
+    reg("Tick Label Rotation:", "目盛りラベルの回転:");
+    reg("Axis Line & Ticks (Per Axis)", "軸線と目盛り (軸ごと)");
+    reg("Break", "ブレーク");
 }
 
 // 軸題の配置コンボ(0 = 中央, 1 = 左, 2 = 右。TextDialog と同じ順)と、軸題の
@@ -592,9 +609,11 @@ AxesDialog::AxesDialog()
     setSizeGripEnabled(true);
 
     initScalesPage();
-    initGridPage();
     initAxesPage();
+    initTitlePage();
+    initGridPage();
     initFramePage();
+    initSpecialTicksPage();
     initReferenceLinesPage();
     initAxisBreakPage();
     updateSidebarListWidths();
@@ -639,7 +658,8 @@ AxesDialog::AxesDialog()
 
 void AxesDialog::updateSidebarListWidths()
 {
-    for (QListWidget *lw : { axesList, axesGridList, axesTitlesList, axisBreakAxesList }) {
+    for (QListWidget *lw : { axesList, axesGridList, axesTitlesList, titleAxesList,
+                            lineTicksAxesList, specialTicksAxesList, axisBreakAxesList }) {
         if (!lw)
             continue;
         QFontMetrics fm(lw->font());
@@ -672,7 +692,8 @@ void AxesDialog::changeEvent(QEvent *event)
             axesGridList->item(0)->setText(tr("Horizontal Grid (Left/Right Y)"));
             axesGridList->item(1)->setText(tr("Vertical Grid (Bottom/Top X)"));
         }
-        for (QListWidget *lw : { axesList, axesTitlesList, axisBreakAxesList }) {
+        for (QListWidget *lw : { axesList, axesTitlesList, titleAxesList, lineTicksAxesList,
+                                specialTicksAxesList, axisBreakAxesList }) {
             if (lw && lw->count() >= 4) {
                 lw->item(0)->setText(tr("Bottom"));
                 lw->item(1)->setText(tr("Left"));
@@ -734,11 +755,12 @@ void AxesDialog::initScalesPage()
     QVBoxLayout *stepWidgetLayout = new QVBoxLayout(stepWidget);
 
     btnStep = new QRadioButton(rightBox);
-    btnStep->setText(tr("Step"));
+    btnStep->setText(tr("Step (Interval)"));
     btnStep->setChecked(true);
     rightLayout->addWidget(btnStep, 0, 0);
 
     boxStep = new QLineEdit();
+    boxStep->setToolTip(tr("Interval between major ticks"));
     stepWidgetLayout->addWidget(boxStep);
     boxUnit = new QComboBox();
     boxUnit->hide();
@@ -747,10 +769,11 @@ void AxesDialog::initScalesPage()
     rightLayout->addWidget(stepWidget, 0, 1);
 
     btnMajor = new QRadioButton(rightBox);
-    btnMajor->setText(tr("Major Ticks"));
+    btnMajor->setText(tr("Major Ticks (Count)"));
     rightLayout->addWidget(btnMajor, 1, 0);
 
     boxMajorValue = new QSpinBox();
+    boxMajorValue->setToolTip(tr("Number of major ticks along the axis"));
     boxMajorValue->setDisabled(true);
     rightLayout->addWidget(boxMajorValue, 1, 1);
 
@@ -1104,7 +1127,13 @@ void AxesDialog::initAxesPage()
     titleStyleRow->addStretch();
     labelBoxLayout->addLayout(titleStyleRow);
 
-    connect(boxTitleColor, &ColorButton::changed, this, [this](const QColor &) { markAxisDirty(); });
+    connect(boxTitleColor, &ColorButton::changed, this, [this](const QColor &) {
+        if (boxAxisColorAuto) {
+            QSignalBlocker b(boxAxisColorAuto);
+            boxAxisColorAuto->setChecked(false);
+        }
+        markAxisDirty();
+    });
     connect(boxTitleAlignment, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) { markAxisDirty(); });
 
@@ -1277,12 +1306,21 @@ void AxesDialog::initAxesPage()
     boxFormat->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     boxFormat->setMinimumContentsLength(10);
 
+    // Tick Labels tab keeps Type / Font / Font Size / Tick-Label Format & Color.
+    // Axis Title (labelBox) moves to initTitlePage(); per-axis Show / Line / Ticks /
+    // Stand-off / Apply All moves to initFramePage() ("Line & Ticks").
+    leftBoxLayout->itemAtPosition(2, 0)->widget()->hide();
+    boxAxisColor->hide();
+    leftBoxLayout->itemAtPosition(3, 0)->widget()->hide();
+    boxMajorTicksType->hide();
+    leftBoxLayout->itemAtPosition(4, 0)->widget()->hide();
+    boxMinorTicksType->hide();
+    leftBoxLayout->itemAtPosition(5, 0)->widget()->hide();
+    boxBaseline->hide();
+
     QVBoxLayout *rightLayout = new QVBoxLayout();
     rightLayout->setSpacing(6);
-    rightLayout->addLayout(showAxisRow);
-    rightLayout->addWidget(labelBox);
     rightLayout->addLayout(bottomLayout);
-    rightLayout->addLayout(applyAllRow);
     rightLayout->addStretch(1);
 
     QHBoxLayout *mainLayout3 = new QHBoxLayout(axesInner);
@@ -1291,7 +1329,12 @@ void AxesDialog::initAxesPage()
     mainLayout3->addWidget(axesTitlesList);
     mainLayout3->addLayout(rightLayout, 1);
 
-    generalDialog.addTab(axesPage, tr("Axis"));
+    generalDialog.addTab(axesPage, tr("Tick Labels"));
+
+    // Dispose unused temporary wrappers cleanly by attaching them after reparenting in
+    // initTitlePage() / initFramePage() (their child widgets are reparented there).
+    delete showAxisRow;
+    delete applyAllRow;
 
     connect(buttonLabelFont, SIGNAL(clicked()), this, SLOT(customAxisLabelFont()));
     connect(axesTitlesList, SIGNAL(currentRowChanged(int)), this, SLOT(onAxesTitlesRowChanged(int)));
@@ -1300,9 +1343,20 @@ void AxesDialog::initAxesPage()
 
     // ColorButton opens its own chooser and only emits changed(QColor) (never clicked()), so
     // the axis and tick-label colours are staged from that signal, as the title colour is.
-    connect(boxAxisColor, &ColorButton::changed, this, [this](const QColor &) { markAxisDirty(); });
-    connect(boxAxisNumColor, &ColorButton::changed, this,
-            [this](const QColor &) { markAxisDirty(); });
+    connect(boxAxisColor, &ColorButton::changed, this, [this](const QColor &) {
+        if (boxAxisColorAuto) {
+            QSignalBlocker b(boxAxisColorAuto);
+            boxAxisColorAuto->setChecked(false);
+        }
+        markAxisDirty();
+    });
+    connect(boxAxisNumColor, &ColorButton::changed, this, [this](const QColor &) {
+        if (boxAxisColorAuto) {
+            QSignalBlocker b(boxAxisColorAuto);
+            boxAxisColorAuto->setChecked(false);
+        }
+        markAxisDirty();
+    });
     connect(boxShowFormula, SIGNAL(clicked()), this, SLOT(showFormulaBox()));
 
     connect(boxMajorTicksType, SIGNAL(activated(int)), this, SLOT(updateMajTicksType(int)));
@@ -1336,10 +1390,121 @@ void AxesDialog::initAxesPage()
             [this](const QString &) { markAxisDirty(); });
 }
 
+void AxesDialog::initTitlePage()
+{
+    QWidget *titleInner = nullptr;
+    titlePage = createScrollPage(titleInner);
+    titlePage->setObjectName(QStringLiteral("AxesDialogTitlePage"));
+
+    const QIcon axisItemIcon = IconLoader::duotoneIcon(QStringLiteral("axis-ticks-in"));
+    titleAxesList = new QListWidget();
+    titleAxesList->setObjectName(QStringLiteral("AxesDialogTitleTabAxesList"));
+    titleAxesList->setAccessibleName(tr("Axis"));
+    titleAxesList->addItem(new QListWidgetItem(axisItemIcon, tr("Bottom")));
+    titleAxesList->addItem(new QListWidgetItem(axisItemIcon, tr("Left")));
+    titleAxesList->addItem(new QListWidgetItem(axisItemIcon, tr("Top")));
+    titleAxesList->addItem(new QListWidgetItem(axisItemIcon, tr("Right")));
+    titleAxesList->setIconSize(QSize(24, 24));
+    titleAxesList->setSizePolicy(QSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding));
+    titleAxesList->setCurrentRow(-1);
+
+    QVBoxLayout *rightCol = new QVBoxLayout();
+    rightCol->setSpacing(6);
+    if (labelBox)
+        rightCol->addWidget(labelBox);
+    rightCol->addStretch(1);
+
+    QHBoxLayout *mainLayout = new QHBoxLayout(titleInner);
+    mainLayout->setContentsMargins(6, 6, 6, 6);
+    mainLayout->setSpacing(8);
+    mainLayout->addWidget(titleAxesList);
+    mainLayout->addLayout(rightCol, 1);
+
+    generalDialog.addTab(titlePage, tr("Title"));
+
+    connect(titleAxesList, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (!d_loadingUi && row >= 0 && axesTitlesList && axesTitlesList->currentRow() != row)
+            axesTitlesList->setCurrentRow(row);
+    });
+}
+
 void AxesDialog::initFramePage()
 {
     QWidget *frameInner = nullptr;
     frame = createScrollPage(frameInner);
+
+    const QIcon axisItemIcon = IconLoader::duotoneIcon(QStringLiteral("axis-ticks-in"));
+    lineTicksAxesList = new QListWidget();
+    lineTicksAxesList->setObjectName(QStringLiteral("AxesDialogLineTicksAxesList"));
+    lineTicksAxesList->setAccessibleName(tr("Axis"));
+    lineTicksAxesList->addItem(new QListWidgetItem(axisItemIcon, tr("Bottom")));
+    lineTicksAxesList->addItem(new QListWidgetItem(axisItemIcon, tr("Left")));
+    lineTicksAxesList->addItem(new QListWidgetItem(axisItemIcon, tr("Top")));
+    lineTicksAxesList->addItem(new QListWidgetItem(axisItemIcon, tr("Right")));
+    lineTicksAxesList->setIconSize(QSize(24, 24));
+    lineTicksAxesList->setSizePolicy(QSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding));
+    lineTicksAxesList->setCurrentRow(-1);
+
+    boxAxisColorAuto = new QCheckBox(tr("Auto (Match Curve Color)"));
+    boxAxisColorAuto->setObjectName(QStringLiteral("AxesDialogAxisColorAuto"));
+    boxAxisColorAuto->setToolTip(
+            tr("Automatically match axis line, ticks, numbers, and title to the first curve on "
+               "this axis."));
+    connect(boxAxisColorAuto, &QCheckBox::toggled, this, [this](bool checked) {
+        if (d_loadingUi || !d_graph)
+            return;
+        const int axis = Graph::mapToQwtAxis(
+                lineTicksAxesList ? qMax(0, lineTicksAxesList->currentRow()) : 0);
+        if (checked) {
+            // Preview first curve color in UI controls immediately while staging Auto mode.
+            for (int i = 0; i < d_graph->curves(); ++i) {
+                if (d_graph->curveType(i) == Graph::ErrorBars)
+                    continue;
+                const QwtPlotCurve *cv = d_graph->curve(i);
+                if (!cv)
+                    continue;
+                const bool match = (axis == QwtPlot::xBottom || axis == QwtPlot::xTop)
+                        ? (cv->xAxis() == axis)
+                        : (cv->yAxis() == axis);
+                if (match) {
+                    QColor col = cv->pen().color();
+                    if (!col.isValid() || col.alpha() == 0)
+                        col = cv->symbol().pen().color();
+                    if (col.isValid()) {
+                        QSignalBlocker b1(boxAxisColor);
+                        QSignalBlocker b2(boxAxisNumColor);
+                        boxAxisColor->setColor(col);
+                        boxAxisNumColor->setColor(col);
+                        if (boxTitleColor) {
+                            QSignalBlocker b3(boxTitleColor);
+                            boxTitleColor->setColor(col);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        markAxisDirty();
+    });
+
+    QGroupBox *perAxisBox = new QGroupBox(tr("Axis Line and Ticks (Per Axis)"));
+    QGridLayout *perAxisGl = new QGridLayout(perAxisBox);
+    perAxisGl->addWidget(boxShowAxis, 0, 0);
+    perAxisGl->addWidget(boxAxisBackbone, 0, 1, 1, 3);
+    perAxisGl->addWidget(new QLabel(tr("Color")), 1, 0);
+    boxAxisColor->setVisible(true);
+    perAxisGl->addWidget(boxAxisColor, 1, 1);
+    perAxisGl->addWidget(new QLabel(tr("Stand-off")), 1, 2);
+    boxBaseline->setVisible(true);
+    perAxisGl->addWidget(boxBaseline, 1, 3);
+    perAxisGl->addWidget(boxAxisColorAuto, 2, 0, 1, 4, Qt::AlignLeft);
+    perAxisGl->addWidget(new QLabel(tr("Major Ticks")), 3, 0);
+    boxMajorTicksType->setVisible(true);
+    perAxisGl->addWidget(boxMajorTicksType, 3, 1);
+    perAxisGl->addWidget(new QLabel(tr("Minor Ticks")), 3, 2);
+    boxMinorTicksType->setVisible(true);
+    perAxisGl->addWidget(boxMinorTicksType, 3, 3);
+    perAxisGl->addWidget(buttonApplyAllAxes, 4, 0, 1, 4, Qt::AlignLeft);
 
     boxFramed = new QGroupBox(tr("Canvas frame"));
     boxFramed->setCheckable(true);
@@ -1449,12 +1614,29 @@ void AxesDialog::initFramePage()
     presetsLayout->addLayout(userPresetBtns);
     presetsLayout->addStretch(1);
 
-    QHBoxLayout *mainLayout = new QHBoxLayout(frameInner);
-    mainLayout->addWidget(boxFramed);
-    mainLayout->addWidget(boxAxes);
-    mainLayout->addWidget(boxPresets);
+    QHBoxLayout *colsLayout = new QHBoxLayout();
+    colsLayout->addWidget(boxFramed);
+    colsLayout->addWidget(boxAxes);
+    colsLayout->addWidget(boxPresets);
 
-    generalDialog.addTab(frame, tr("Frame & Ticks"));
+    QVBoxLayout *rightFrameCol = new QVBoxLayout();
+    rightFrameCol->setSpacing(6);
+    rightFrameCol->addWidget(perAxisBox);
+    rightFrameCol->addLayout(colsLayout);
+    rightFrameCol->addStretch(1);
+
+    QHBoxLayout *mainLayout = new QHBoxLayout(frameInner);
+    mainLayout->setContentsMargins(6, 6, 6, 6);
+    mainLayout->setSpacing(8);
+    mainLayout->addWidget(lineTicksAxesList);
+    mainLayout->addLayout(rightFrameCol, 1);
+
+    generalDialog.addTab(frame, tr("Line & Ticks"));
+
+    connect(lineTicksAxesList, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (!d_loadingUi && row >= 0 && axesTitlesList && axesTitlesList->currentRow() != row)
+            axesTitlesList->setCurrentRow(row);
+    });
 
     // ColorButton only emits changed(QColor): a new frame colour alone must count as an edit.
     connect(boxFrameColor, &ColorButton::changed, this, [this](const QColor &) { markFrameDirty(); });
@@ -1486,6 +1668,116 @@ void AxesDialog::initFramePage()
                                                  && userFramePresetsList->item(row) != nullptr);
     });
     refreshUserFramePresetsList();
+}
+
+void AxesDialog::initSpecialTicksPage()
+{
+    QWidget *stInner = nullptr;
+    specialTicksPage = createScrollPage(stInner);
+    specialTicksPage->setObjectName(QStringLiteral("AxesDialogSpecialTicksPage"));
+
+    const QIcon scaleIcon = IconLoader::duotoneIcon(QStringLiteral("axis-scale"));
+    specialTicksAxesList = new QListWidget();
+    specialTicksAxesList->setObjectName(QStringLiteral("AxesDialogSpecialTicksAxesList"));
+    specialTicksAxesList->setAccessibleName(tr("Axis"));
+    specialTicksAxesList->addItem(new QListWidgetItem(scaleIcon, tr("Bottom")));
+    specialTicksAxesList->addItem(new QListWidgetItem(scaleIcon, tr("Left")));
+    specialTicksAxesList->addItem(new QListWidgetItem(scaleIcon, tr("Top")));
+    specialTicksAxesList->addItem(new QListWidgetItem(scaleIcon, tr("Right")));
+    specialTicksAxesList->setIconSize(QSize(24, 24));
+    specialTicksAxesList->setSizePolicy(QSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding));
+    specialTicksAxesList->setCurrentRow(-1);
+
+    QGroupBox *stGroup = new QGroupBox(tr("Special Ticks"));
+    QVBoxLayout *stLay = new QVBoxLayout(stGroup);
+
+    QHBoxLayout *topRow = new QHBoxLayout();
+    boxEnableSpecialTicks = new QCheckBox(tr("Use Custom Tick Positions and Labels"));
+    boxEnableSpecialTicks->setObjectName(QStringLiteral("AxesDialogEnableSpecialTicks"));
+    topRow->addWidget(boxEnableSpecialTicks);
+    topRow->addStretch(1);
+    topRow->addWidget(new QLabel(tr("Tick Label Rotation:")));
+    boxSpecialTickRotation = new QDoubleSpinBox();
+    boxSpecialTickRotation->setObjectName(QStringLiteral("AxesDialogSpecialTickRotation"));
+    boxSpecialTickRotation->setRange(-90.0, 90.0);
+    boxSpecialTickRotation->setSingleStep(15.0);
+    boxSpecialTickRotation->setSuffix(QString::fromUtf8("\xC2\xB0"));
+    topRow->addWidget(boxSpecialTickRotation);
+    stLay->addLayout(topRow);
+
+    specialTicksTable = new QTableWidget(0, 2);
+    specialTicksTable->setObjectName(QStringLiteral("AxesDialogSpecialTicksTable"));
+    specialTicksTable->setAccessibleName(tr("Special Ticks"));
+    specialTicksTable->setHorizontalHeaderLabels(QStringList() << tr("Position") << tr("Label"));
+    specialTicksTable->horizontalHeader()->setStretchLastSection(true);
+    specialTicksTable->setMinimumHeight(140);
+    stLay->addWidget(specialTicksTable, 1);
+
+    QHBoxLayout *btnRow = new QHBoxLayout();
+    btnAddSpecialTick = new QPushButton(tr("Add Tick"));
+    btnAddSpecialTick->setObjectName(QStringLiteral("AxesDialogAddSpecialTickBtn"));
+    btnRemoveSpecialTick = new QPushButton(tr("Remove Selected"));
+    btnRemoveSpecialTick->setObjectName(QStringLiteral("AxesDialogRemoveSpecialTickBtn"));
+    btnClearSpecialTicks = new QPushButton(tr("Clear All"));
+    btnClearSpecialTicks->setObjectName(QStringLiteral("AxesDialogClearSpecialTicksBtn"));
+    btnRow->addWidget(btnAddSpecialTick);
+    btnRow->addWidget(btnRemoveSpecialTick);
+    btnRow->addWidget(btnClearSpecialTicks);
+    btnRow->addStretch(1);
+    stLay->addLayout(btnRow);
+
+    QHBoxLayout *mainLayout = new QHBoxLayout(stInner);
+    mainLayout->setContentsMargins(6, 6, 6, 6);
+    mainLayout->setSpacing(8);
+    mainLayout->addWidget(specialTicksAxesList);
+    mainLayout->addWidget(stGroup, 1);
+
+    generalDialog.addTab(specialTicksPage, tr("Special Ticks"));
+
+    connect(specialTicksAxesList, SIGNAL(currentRowChanged(int)), this,
+            SLOT(updateSpecialTicksPage(int)));
+    connect(boxEnableSpecialTicks, &QCheckBox::toggled, this, [this](bool on) {
+        if (specialTicksTable)
+            specialTicksTable->setEnabled(on);
+        if (boxSpecialTickRotation)
+            boxSpecialTickRotation->setEnabled(on);
+        if (btnAddSpecialTick)
+            btnAddSpecialTick->setEnabled(on);
+        if (btnRemoveSpecialTick)
+            btnRemoveSpecialTick->setEnabled(on);
+        if (btnClearSpecialTicks)
+            btnClearSpecialTicks->setEnabled(on);
+        markSpecialTicksDirty();
+    });
+    connect(boxSpecialTickRotation, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
+            [this](double) { markSpecialTicksDirty(); });
+    connect(specialTicksTable, &QTableWidget::cellChanged, this,
+            [this](int, int) { markSpecialTicksDirty(); });
+    connect(btnAddSpecialTick, &QPushButton::clicked, this, [this]() {
+        if (!specialTicksTable)
+            return;
+        const int r = specialTicksTable->rowCount();
+        specialTicksTable->insertRow(r);
+        specialTicksTable->setItem(r, 0, new QTableWidgetItem(QStringLiteral("0")));
+        specialTicksTable->setItem(r, 1, new QTableWidgetItem(QString()));
+        specialTicksTable->setCurrentCell(r, 0);
+        markSpecialTicksDirty();
+    });
+    connect(btnRemoveSpecialTick, &QPushButton::clicked, this, [this]() {
+        if (!specialTicksTable)
+            return;
+        const int r = specialTicksTable->currentRow();
+        if (r >= 0) {
+            specialTicksTable->removeRow(r);
+            markSpecialTicksDirty();
+        }
+    });
+    connect(btnClearSpecialTicks, &QPushButton::clicked, this, [this]() {
+        if (!specialTicksTable)
+            return;
+        specialTicksTable->setRowCount(0);
+        markSpecialTicksDirty();
+    });
 }
 
 void AxesDialog::initReferenceLinesPage()
@@ -1728,7 +2020,7 @@ void AxesDialog::initAxisBreakPage()
     mainLayout->addWidget(axisBreakAxesList);
     mainLayout->addWidget(breakBox, 1);
 
-    generalDialog.addTab(axisBreakPage, tr("Axis Break"));
+    generalDialog.addTab(axisBreakPage, tr("Break"));
 
     connect(axisBreakAxesList, SIGNAL(currentRowChanged(int)), this, SLOT(updateAxisBreakPage(int)));
     connect(boxEnableAxisBreak, SIGNAL(toggled(bool)), boxBreakFrom, SLOT(setEnabled(bool)));
@@ -2368,6 +2660,10 @@ void AxesDialog::updateAxisColor(int)
     QSignalBlocker b2(boxAxisNumColor);
     boxAxisColor->setColor(d_graph->axisColor(a));
     boxAxisNumColor->setColor(d_graph->axisNumbersColor(a));
+    if (boxAxisColorAuto) {
+        QSignalBlocker bAutoCol(boxAxisColorAuto);
+        boxAxisColorAuto->setChecked(d_graph->isAxisColorAuto(a));
+    }
 }
 
 void AxesDialog::changeBaselineDist(int baseline)
@@ -2385,31 +2681,46 @@ bool AxesDialog::updatePlot()
     QPointer<AxesDialog> self(this);
     QPointer<QWidget> msgParent(parentWidget());
 
-    if (d_scalesTabDirty && axesList && axesList->currentRow() >= 0 && axesList->currentRow() < 4
-        && d_stagedScales[axesList->currentRow()].dirty) {
-        captureScaleRowFromUi(axesList->currentRow());
+    const int scaleCapRow = (d_prevScaleRow >= 0 && d_prevScaleRow < 4)
+            ? d_prevScaleRow
+            : (axesList ? axesList->currentRow() : -1);
+    if (d_scalesTabDirty && scaleCapRow >= 0 && scaleCapRow < 4
+        && d_stagedScales[scaleCapRow].dirty) {
+        captureScaleRowFromUi(scaleCapRow);
     }
     if (d_gridTabDirty && axesGridList && axesGridList->currentRow() >= 0
         && axesGridList->currentRow() < 2 && d_stagedGrids[axesGridList->currentRow()].dirty) {
         captureGridRowFromUi(axesGridList->currentRow());
     }
-    if (d_axesTabDirty && axesTitlesList && axesTitlesList->currentRow() >= 0
-        && axesTitlesList->currentRow() < 4 && d_stagedAxes[axesTitlesList->currentRow()].dirty) {
-        captureAxisRowFromUi(axesTitlesList->currentRow());
+    const int axisCapRow = (d_prevAxisRow >= 0 && d_prevAxisRow < 4)
+            ? d_prevAxisRow
+            : (axesTitlesList ? axesTitlesList->currentRow() : -1);
+    if (d_axesTabDirty && axisCapRow >= 0 && axisCapRow < 4 && d_stagedAxes[axisCapRow].dirty) {
+        captureAxisRowFromUi(axisCapRow);
     }
-    if (d_axisBreakTabDirty && axisBreakAxesList && axisBreakAxesList->currentRow() >= 0
-        && axisBreakAxesList->currentRow() < 4
-        && d_stagedBreaks[axisBreakAxesList->currentRow()].dirty) {
-        captureBreakRowFromUi(axisBreakAxesList->currentRow());
+    const int stCapRow = (d_prevSpecialTicksRow >= 0 && d_prevSpecialTicksRow < 4)
+            ? d_prevSpecialTicksRow
+            : (specialTicksAxesList ? specialTicksAxesList->currentRow() : -1);
+    if (d_specialTicksTabDirty && stCapRow >= 0 && stCapRow < 4
+        && d_stagedSpecialTicks[stCapRow].dirty) {
+        captureSpecialTicksRowFromUi(stCapRow);
+    }
+    const int brkCapRow = (d_prevBreakRow >= 0 && d_prevBreakRow < 4)
+            ? d_prevBreakRow
+            : (axisBreakAxesList ? axisBreakAxesList->currentRow() : -1);
+    if (d_axisBreakTabDirty && brkCapRow >= 0 && brkCapRow < 4
+        && d_stagedBreaks[brkCapRow].dirty) {
+        captureBreakRowFromUi(brkCapRow);
     }
 
     const bool anyDirty = d_scalesTabDirty || d_gridTabDirty || d_axesTabDirty || d_frameTabDirty
-            || d_refLinesTabDirty || d_axisBreakTabDirty;
+            || d_specialTicksTabDirty || d_refLinesTabDirty || d_axisBreakTabDirty;
 
     bool commitScales = d_scalesTabDirty;
     bool commitGrid = d_gridTabDirty;
     bool commitAxes = d_axesTabDirty;
     bool commitFrame = d_frameTabDirty;
+    bool commitSpecialTicks = d_specialTicksTabDirty;
     bool commitRefLines = d_refLinesTabDirty;
     bool commitBreak = d_axisBreakTabDirty;
 
@@ -2425,13 +2736,18 @@ bool AxesDialog::updatePlot()
             captureGridRowFromUi(r);
             d_stagedGrids[r].dirty = true;
             commitGrid = true;
-        } else if (cur == axesPage && axesTitlesList) {
+        } else if ((cur == axesPage || cur == titlePage) && axesTitlesList) {
             int r = qBound(0, axesTitlesList->currentRow(), 3);
             captureAxisRowFromUi(r);
             d_stagedAxes[r].dirty = true;
             commitAxes = true;
         } else if (cur == frame) {
             commitFrame = true;
+        } else if (cur == specialTicksPage && specialTicksAxesList) {
+            int r = qBound(0, specialTicksAxesList->currentRow(), 3);
+            captureSpecialTicksRowFromUi(r);
+            d_stagedSpecialTicks[r].dirty = true;
+            commitSpecialTicks = true;
         } else if (cur == refLinesPage) {
             commitRefLines = true;
         } else if (cur == axisBreakPage && axisBreakAxesList) {
@@ -2779,6 +3095,13 @@ bool AxesDialog::updatePlot()
         }
     }
 
+    if (commitSpecialTicks) {
+        for (int r = 0; r < 4; ++r) {
+            if (d_stagedSpecialTicks[r].dirty)
+                commitSpecialTicksRow(r);
+        }
+    }
+
     clearAllDirtyState();
     d_graph->replot();
     d_graph->notifyChanges();
@@ -2922,9 +3245,14 @@ void AxesDialog::refreshGraphState()
             updateScale();
     }
     showGridOptions(axesGridList->currentRow());
+    if (specialTicksAxesList)
+        updateSpecialTicksPage(specialTicksAxesList->currentRow() >= 0
+                                       ? specialTicksAxesList->currentRow()
+                                       : 0);
     if (axisBreakAxesList)
         updateAxisBreakPage(axisBreakAxesList->currentRow() >= 0 ? axisBreakAxesList->currentRow()
                                                                  : 0);
+    updateDialogTitleForRow(axesList && axesList->currentRow() >= 0 ? axesList->currentRow() : 0);
 
     d_loadingUi = prevLoading;
 }
@@ -2951,6 +3279,7 @@ void AxesDialog::updateScale()
         captureScaleRowFromUi(d_prevScaleRow);
     }
     d_prevScaleRow = axis;
+    syncAxisListsRow(axis, axesList);
 
     const bool prevLoading = d_loadingUi;
     d_loadingUi = true;
@@ -3328,6 +3657,47 @@ void AxesDialog::updateTickLabelsList(bool on)
     markAxisDirty();
 }
 
+void AxesDialog::syncAxisListsRow(int row, QListWidget *source)
+{
+    if (row < 0 || row >= 4)
+        return;
+    // Keep the three views sharing d_stagedAxes (Tick Labels / Title / Line & Ticks) in sync
+    // without mutating independent-model lists (Scale / Special Ticks / Break) behind signals.
+    for (QListWidget *lw : { axesTitlesList, titleAxesList, lineTicksAxesList }) {
+        if (!lw || lw == source || lw->currentRow() == row)
+            continue;
+        QSignalBlocker sb(lw);
+        lw->setCurrentRow(row);
+    }
+    updateDialogTitleForRow(row);
+}
+
+void AxesDialog::updateDialogTitleForRow(int row)
+{
+    if (!d_graph) {
+        setWindowTitle(tr("General Plot Options"));
+        return;
+    }
+    MultiLayer *ml = d_graph->multiLayerParent();
+    const int layerNum = ml ? qMax(1, ml->layersList().indexOf(d_graph.data()) + 1) : 1;
+    const int clampedRow = qBound(0, row, 3);
+    switch (clampedRow) {
+    case 1:
+        setWindowTitle(tr("Y Axis - Layer %1").arg(layerNum));
+        break;
+    case 2:
+        setWindowTitle(tr("Top X Axis - Layer %1").arg(layerNum));
+        break;
+    case 3:
+        setWindowTitle(tr("Right Y Axis - Layer %1").arg(layerNum));
+        break;
+    case 0:
+    default:
+        setWindowTitle(tr("X Axis - Layer %1").arg(layerNum));
+        break;
+    }
+}
+
 void AxesDialog::setCurrentScale(int axisPos)
 {
     int axis = -1;
@@ -3354,6 +3724,9 @@ void AxesDialog::setCurrentScale(int axisPos)
         axesTitlesList->setCurrentRow(axis);
         if (axisBreakAxesList)
             axisBreakAxesList->setCurrentRow(axis);
+        if (specialTicksAxesList)
+            specialTicksAxesList->setCurrentRow(axis);
+        syncAxisListsRow(axis);
     }
 }
 
@@ -3387,6 +3760,9 @@ void AxesDialog::setCurrentQwtAxis(int qwtAxis)
         axesTitlesList->setCurrentRow(row);
     if (axisBreakAxesList)
         axisBreakAxesList->setCurrentRow(row);
+    if (specialTicksAxesList)
+        specialTicksAxesList->setCurrentRow(row);
+    syncAxisListsRow(row);
 }
 
 void AxesDialog::showAxesPage()
@@ -3395,10 +3771,22 @@ void AxesDialog::showAxesPage()
         generalDialog.setCurrentWidget(axesPage);
 }
 
+void AxesDialog::showTitlePage()
+{
+    if (titlePage && generalDialog.currentWidget() != titlePage)
+        generalDialog.setCurrentWidget(titlePage);
+}
+
 void AxesDialog::showGridPage()
 {
     if (generalDialog.currentWidget() != (QWidget *)gridPage)
         generalDialog.setCurrentWidget(gridPage);
+}
+
+void AxesDialog::showSpecialTicksPage()
+{
+    if (specialTicksPage && generalDialog.currentWidget() != specialTicksPage)
+        generalDialog.setCurrentWidget(specialTicksPage);
 }
 
 void AxesDialog::setLabelsNumericFormat(int)
@@ -3535,6 +3923,7 @@ void AxesDialog::ensureAxisRowStaged(int row)
     st.axisType = axesType.value(axis, Graph::AxisType::Numeric);
     st.axisColor = d_graph->axisColor(axis);
     st.axisNumColor = d_graph->axisNumbersColor(axis);
+    st.autoColor = d_graph->isAxisColorAuto(axis);
     st.majTicksType = majTicks.value(axis, 0);
     st.minTicksType = minTicks.value(axis, 0);
     st.baseline = axesBaseline.value(axis, 0);
@@ -4253,6 +4642,7 @@ void AxesDialog::updateAxisBreakPage(int row)
         captureBreakRowFromUi(d_prevBreakRow);
     }
     d_prevBreakRow = row;
+    syncAxisListsRow(row, axisBreakAxesList);
 
     const bool prevLoading = d_loadingUi;
     d_loadingUi = true;
@@ -4349,19 +4739,28 @@ void AxesDialog::pageChanged(int page)
     int syncRow = -1;
     if (lastPage == scalesPage && axesList)
         syncRow = axesList->currentRow();
-    else if (lastPage == axesPage && axesTitlesList)
+    else if ((lastPage == axesPage || lastPage == titlePage || lastPage == frame) && axesTitlesList)
         syncRow = axesTitlesList->currentRow();
+    else if (lastPage == specialTicksPage && specialTicksAxesList)
+        syncRow = specialTicksAxesList->currentRow();
     else if (lastPage == axisBreakPage && axisBreakAxesList)
         syncRow = axisBreakAxesList->currentRow();
 
     if (syncRow >= 0) {
-        if (pageWidget == axesPage && axesTitlesList)
+        if ((pageWidget == axesPage || pageWidget == titlePage || pageWidget == frame)
+            && axesTitlesList) {
             axesTitlesList->setCurrentRow(syncRow);
-        else if (pageWidget == scalesPage && axesList)
+        } else if (pageWidget == scalesPage && axesList) {
             axesList->setCurrentRow(syncRow);
-        else if (pageWidget == axisBreakPage && axisBreakAxesList)
+        } else if (pageWidget == specialTicksPage && specialTicksAxesList) {
+            specialTicksAxesList->setCurrentRow(syncRow);
+        } else if (pageWidget == axisBreakPage && axisBreakAxesList) {
             axisBreakAxesList->setCurrentRow(syncRow);
+        }
+        syncAxisListsRow(syncRow);
     }
+    if (pageWidget == specialTicksPage)
+        updateSpecialTicksPage();
     if (pageWidget == axisBreakPage)
         updateAxisBreakPage();
     lastPage = pageWidget;
@@ -4371,7 +4770,8 @@ int AxesDialog::exec()
 {
     // 事前に選ばれた軸/タブ(setCurrentScale / setCurrentQwtAxis / showAxesPage など)は維持する。
     // 行が未選択(-1)のリストだけ先頭(Bottom / Horizontal Grid)にそろえる。
-    for (QListWidget *lw : { axesList, axesGridList, axesTitlesList, axisBreakAxesList }) {
+    for (QListWidget *lw : { axesList, axesGridList, axesTitlesList, titleAxesList,
+                            lineTicksAxesList, specialTicksAxesList, axisBreakAxesList }) {
         if (lw && lw->currentRow() < 0 && lw->count() > 0)
             lw->setCurrentRow(0);
     }
@@ -4577,6 +4977,7 @@ void AxesDialog::onAxesTitlesRowChanged(int row)
         captureAxisRowFromUi(d_prevAxisRow);
     }
     d_prevAxisRow = row;
+    syncAxisListsRow(row, axesTitlesList);
 
     const bool prevLoading = d_loadingUi;
     d_loadingUi = true;
@@ -4644,6 +5045,10 @@ void AxesDialog::onAxesTitlesRowChanged(int row)
         }
         boxAxisColor->setColor(st.axisColor);
         boxAxisNumColor->setColor(st.axisNumColor);
+        if (boxAxisColorAuto) {
+            QSignalBlocker bAutoCol(boxAxisColorAuto);
+            boxAxisColorAuto->setChecked(st.autoColor);
+        }
         boxMajorTicksType->setCurrentIndex(st.majTicksType);
         boxMinorTicksType->setCurrentIndex(st.minTicksType);
         boxBaseline->setValue(st.baseline);
@@ -4674,6 +5079,8 @@ void AxesDialog::onAxesTitlesRowChanged(int row)
         const bool labels = st.showLabels;
         boxTitle->setEnabled(ok);
         boxAxisColor->setEnabled(ok);
+        if (boxAxisColorAuto)
+            boxAxisColorAuto->setEnabled(ok);
         boxAxisNumColor->setEnabled(ok);
         btnAxesFont->setEnabled(ok);
         if (boxAxesFontSize)
@@ -4706,6 +5113,7 @@ void AxesDialog::clearAllDirtyState()
     d_gridTabDirty = false;
     d_axesTabDirty = false;
     d_frameTabDirty = false;
+    d_specialTicksTabDirty = false;
     d_refLinesTabDirty = false;
     d_refControlsEdited = false;
     d_axisBreakTabDirty = false;
@@ -4715,6 +5123,7 @@ void AxesDialog::clearAllDirtyState()
     for (int i = 0; i < 4; ++i) {
         d_stagedScales[i] = StagedScaleEdit();
         d_stagedAxes[i] = StagedAxisEdit();
+        d_stagedSpecialTicks[i] = StagedSpecialTicksEdit();
         d_stagedBreaks[i] = StagedBreakEdit();
     }
     for (int i = 0; i < 2; ++i)
@@ -4769,6 +5178,7 @@ void AxesDialog::captureAxisRowFromUi(int row)
     st.axisType = currentSelectedAxisType();
     st.axisColor = boxAxisColor->color();
     st.axisNumColor = boxAxisNumColor->color();
+    st.autoColor = boxAxisColorAuto ? boxAxisColorAuto->isChecked() : false;
     st.majTicksType = boxMajorTicksType->currentIndex();
     st.minTicksType = boxMinorTicksType->currentIndex();
     st.baseline = boxBaseline->value();
@@ -5099,6 +5509,18 @@ bool AxesDialog::commitAxisRow(int row)
                 != axisTitleAlignToIndex(st.titleAlign))
         setAxisTitleHAlign(d_graph.data(), axis, st.titleAlign);
 
+    if (st.autoColor) {
+        d_graph->setAxisColorAuto(axis, true);
+    } else {
+        const bool wasAuto = d_graph->isAxisColorAuto(axis);
+        d_graph->setAxisColorAuto(axis, false);
+        if (wasAuto || st.axisColor != d_graph->axisColor(axis)
+            || st.axisNumColor != d_graph->axisNumbersColor(axis)
+            || (st.titleColor.isValid() && st.titleColor != titleColorShownBefore)) {
+            d_graph->setAxisColorManual(axis, true);
+        }
+    }
+
     // The fonts are applied by commitAxisRowFonts() once every row is committed, with the plot
     // frame held where it is.
 
@@ -5148,10 +5570,10 @@ bool AxesDialog::commitAxisRowFonts(int row)
     return true;
 }
 
-void AxesDialog::commitFrameState()
+bool AxesDialog::commitFrameState()
 {
     if (!d_graph)
-        return;
+        return false;
     d_graph->setAxesLinewidth(boxAxesLinewidth->value());
     d_graph->changeTicksLength(boxMinorTicksLength->value(), boxMajorTicksLength->value());
     {
@@ -5165,6 +5587,117 @@ void AxesDialog::commitFrameState()
                              boxFrameColor->color());
     if (boxBackbones->isChecked() != d_graph->axesBackbones())
         d_graph->drawAxesBackbones(boxBackbones->isChecked());
+    return true;
+}
+
+void AxesDialog::updateSpecialTicksPage(int row)
+{
+    if (!d_graph || !specialTicksAxesList || !specialTicksTable || !boxEnableSpecialTicks)
+        return;
+    if (row < 0)
+        row = specialTicksAxesList->currentRow();
+    if (row < 0 || row >= 4)
+        row = 0;
+
+    if (!d_loadingUi && d_prevSpecialTicksRow >= 0 && d_prevSpecialTicksRow < 4
+        && d_prevSpecialTicksRow != row && d_stagedSpecialTicks[d_prevSpecialTicksRow].dirty) {
+        captureSpecialTicksRowFromUi(d_prevSpecialTicksRow);
+    }
+    d_prevSpecialTicksRow = row;
+    syncAxisListsRow(row, specialTicksAxesList);
+
+    const bool prevLoading = d_loadingUi;
+    d_loadingUi = true;
+
+    QSignalBlocker bEn(boxEnableSpecialTicks);
+    QSignalBlocker bRot(boxSpecialTickRotation);
+    QSignalBlocker bTbl(specialTicksTable);
+
+    bool enabled = false;
+    QVector<double> pos;
+    QStringList lbls;
+    double rot = 0.0;
+
+    if (d_stagedSpecialTicks[row].dirty) {
+        enabled = d_stagedSpecialTicks[row].enabled;
+        pos = d_stagedSpecialTicks[row].positions;
+        lbls = d_stagedSpecialTicks[row].labels;
+        rot = d_stagedSpecialTicks[row].rotation;
+    } else {
+        const int qwtAxis = Graph::mapToQwtAxis(row);
+        enabled = d_graph->hasCustomTickLabels(qwtAxis);
+        pos = d_graph->customTickPositions(qwtAxis);
+        lbls = d_graph->customTickLabels(qwtAxis);
+        rot = d_graph->customTickRotation(qwtAxis);
+    }
+
+    boxEnableSpecialTicks->setChecked(enabled);
+    if (boxSpecialTickRotation)
+        boxSpecialTickRotation->setValue(rot);
+    specialTicksTable->setRowCount(pos.size());
+    for (int i = 0; i < pos.size(); ++i) {
+        specialTicksTable->setItem(i, 0,
+                                   new QTableWidgetItem(formatLocaleScalar(pos.at(i), 12)));
+        specialTicksTable->setItem(i, 1, new QTableWidgetItem(lbls.value(i)));
+    }
+    specialTicksTable->setEnabled(enabled);
+    if (boxSpecialTickRotation)
+        boxSpecialTickRotation->setEnabled(enabled);
+    if (btnAddSpecialTick)
+        btnAddSpecialTick->setEnabled(enabled);
+    if (btnRemoveSpecialTick)
+        btnRemoveSpecialTick->setEnabled(enabled);
+    if (btnClearSpecialTicks)
+        btnClearSpecialTicks->setEnabled(enabled);
+
+    d_loadingUi = prevLoading;
+}
+
+void AxesDialog::captureSpecialTicksRowFromUi(int row)
+{
+    if (row < 0 || row >= 4 || !specialTicksTable || !boxEnableSpecialTicks)
+        return;
+    StagedSpecialTicksEdit &st = d_stagedSpecialTicks[row];
+    st.enabled = boxEnableSpecialTicks->isChecked();
+    st.rotation = boxSpecialTickRotation ? boxSpecialTickRotation->value() : 0.0;
+    st.positions.clear();
+    st.labels.clear();
+    for (int r = 0; r < specialTicksTable->rowCount(); ++r) {
+        const QTableWidgetItem *posItem = specialTicksTable->item(r, 0);
+        const QTableWidgetItem *lblItem = specialTicksTable->item(r, 1);
+        if (!posItem)
+            continue;
+        double v = 0.0;
+        if (evalAxisScalarExpr(posItem->text(), &v) && std::isfinite(v)) {
+            st.positions.append(v);
+            st.labels.append(lblItem ? lblItem->text() : QString());
+        }
+    }
+}
+
+void AxesDialog::markSpecialTicksDirty()
+{
+    if (d_loadingUi || !specialTicksAxesList)
+        return;
+    const int row = specialTicksAxesList->currentRow();
+    if (row < 0 || row >= 4)
+        return;
+    d_specialTicksTabDirty = true;
+    d_stagedSpecialTicks[row].dirty = true;
+    captureSpecialTicksRowFromUi(row);
+}
+
+bool AxesDialog::commitSpecialTicksRow(int row)
+{
+    if (!d_graph || row < 0 || row >= 4)
+        return false;
+    const StagedSpecialTicksEdit &st = d_stagedSpecialTicks[row];
+    const int qwtAxis = Graph::mapToQwtAxis(row);
+    if (!st.enabled || st.positions.isEmpty())
+        d_graph->setCustomTickLabels(qwtAxis, {}, {}, 0.0);
+    else
+        d_graph->setCustomTickLabels(qwtAxis, st.positions, st.labels, st.rotation);
+    return true;
 }
 
 bool AxesDialog::commitBreakRow(int row)
@@ -5200,8 +5733,10 @@ void AxesDialog::applyTickAndAxisStyleToAllAxes()
         return;
 
     int srcRow = 0;
-    if (generalDialog.currentWidget() == axesPage && axesTitlesList
-        && axesTitlesList->currentRow() >= 0 && axesTitlesList->currentRow() < 4) {
+    if ((generalDialog.currentWidget() == axesPage || generalDialog.currentWidget() == titlePage
+         || generalDialog.currentWidget() == frame)
+        && axesTitlesList && axesTitlesList->currentRow() >= 0
+        && axesTitlesList->currentRow() < 4) {
         srcRow = axesTitlesList->currentRow();
     } else if (generalDialog.currentWidget() == scalesPage && axesList
                && axesList->currentRow() >= 0 && axesList->currentRow() < 4) {

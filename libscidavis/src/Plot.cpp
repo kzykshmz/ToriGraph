@@ -2162,6 +2162,11 @@ void Plot::replot()
         }
     }
     updateLayout();
+    if (Graph *g = qobject_cast<Graph *>(parent())) {
+        g->syncAutoAxisColors();
+        g->syncPinnedLegendOnReplot();
+        g->reinstallAxisEventFilters();
+    }
     QwtPlot::replot();
     if (property("_outsideRightMargin").toInt() > 0)
         update();
@@ -2975,6 +2980,8 @@ void Plot::zoomAxisAroundPos(int axis, int pixelPos, double factor)
 
     const QwtScaleMap map = canvasMap(axis);
     Graph *g = qobject_cast<Graph *>(parent());
+    if (g)
+        g->syncLegendRelativePosBeforeScaleChange();
     const bool hasBreak = (g && g->axisBreak(axis).enabled);
     const Graph::AxisBreakSpec brk = hasBreak ? g->axisBreak(axis) : Graph::AxisBreakSpec();
     const bool isLog = hasBreak ? (brk.log10Before && brk.log10After) : isLog10ScaleEngine(se);
@@ -3081,7 +3088,8 @@ void Plot::zoomAxisAroundPos(int axis, int pixelPos, double factor)
         applyBreakIndicator(axis);
     if (g) {
         g->setAxisUserLocked(axis, true);
-        g->repositionAnchoredOutsideRightLegend();
+        if (!g->repositionAnchoredOutsideRightLegend())
+            g->repositionPinnedLegend();
     }
     syncMirrorAxisIfNeeded(axis);
 }
@@ -3105,6 +3113,8 @@ void Plot::panAxisByPixels(int axis, int startPixel, int endPixel)
 
     const QwtScaleMap map = canvasMap(axis);
     Graph *g = qobject_cast<Graph *>(parent());
+    if (g)
+        g->syncLegendRelativePosBeforeScaleChange();
     const bool hasBreak = (g && g->axisBreak(axis).enabled);
     const Graph::AxisBreakSpec brk = hasBreak ? g->axisBreak(axis) : Graph::AxisBreakSpec();
     const bool isLog = hasBreak ? (brk.log10Before && brk.log10After) : isLog10ScaleEngine(se);
@@ -3200,7 +3210,8 @@ void Plot::panAxisByPixels(int axis, int startPixel, int endPixel)
         applyBreakIndicator(axis);
     if (g) {
         g->setAxisUserLocked(axis, true);
-        g->repositionAnchoredOutsideRightLegend();
+        if (!g->repositionAnchoredOutsideRightLegend())
+            g->repositionPinnedLegend();
     }
     syncMirrorAxisIfNeeded(axis);
 }

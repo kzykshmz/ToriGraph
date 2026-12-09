@@ -153,8 +153,9 @@ protected:
     QSpinBox *boxAngle = nullptr;
     QDoubleSpinBox *boxFontSize = nullptr;
     int d_angle = 0;
-    //! The text given by setText(): only a changed text gets the m^2 / T_m conversion.
+    //! The Origin-escaped editable text given by setText() and the original raw stored text.
     QString d_initial_text;
+    QString d_initial_raw_text;
 };
 
 #endif // TEXTDLG_H

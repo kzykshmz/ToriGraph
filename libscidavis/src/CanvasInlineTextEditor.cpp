@@ -105,6 +105,129 @@ static void splitLegendRowToken(Graph *graph, const QString &rawLine, QString &o
 }
 } // namespace
 
+namespace {
+QChar originGreekChar(QChar ch)
+{
+    switch (ch.unicode()) {
+    case 'a': return QChar(0x03B1); // alpha
+    case 'b': return QChar(0x03B2); // beta
+    case 'c': return QChar(0x03C7); // chi
+    case 'd': return QChar(0x03B4); // delta
+    case 'e': return QChar(0x03B5); // epsilon
+    case 'f': return QChar(0x03C6); // phi
+    case 'g': return QChar(0x03B3); // gamma
+    case 'h': return QChar(0x03B7); // eta
+    case 'i': return QChar(0x03B9); // iota
+    case 'j': return QChar(0x03D1); // vartheta
+    case 'k': return QChar(0x03BA); // kappa
+    case 'l': return QChar(0x03BB); // lambda
+    case 'm': return QChar(0x03BC); // mu
+    case 'n': return QChar(0x03BD); // nu
+    case 'o': return QChar(0x03BF); // omicron
+    case 'p': return QChar(0x03C0); // pi
+    case 'q': return QChar(0x03B8); // theta
+    case 'r': return QChar(0x03C1); // rho
+    case 's': return QChar(0x03C3); // sigma
+    case 't': return QChar(0x03C4); // tau
+    case 'u': return QChar(0x03C5); // upsilon
+    case 'v': return QChar(0x03D6); // varpi
+    case 'w': return QChar(0x03C9); // omega
+    case 'x': return QChar(0x03BE); // xi
+    case 'y': return QChar(0x03C8); // psi
+    case 'z': return QChar(0x03B6); // zeta
+    case 'A': return QChar(0x0391);
+    case 'B': return QChar(0x0392);
+    case 'C': return QChar(0x03A7);
+    case 'D': return QChar(0x0394); // Delta
+    case 'E': return QChar(0x0395);
+    case 'F': return QChar(0x03A6); // Phi
+    case 'G': return QChar(0x0393); // Gamma
+    case 'H': return QChar(0x0397);
+    case 'I': return QChar(0x0399);
+    case 'J': return QChar(0x03D2);
+    case 'K': return QChar(0x039A);
+    case 'L': return QChar(0x039B); // Lambda
+    case 'M': return QChar(0x039C);
+    case 'N': return QChar(0x039D);
+    case 'O': return QChar(0x039F);
+    case 'P': return QChar(0x03A0); // Pi
+    case 'Q': return QChar(0x0398); // Theta
+    case 'R': return QChar(0x03A1);
+    case 'S': return QChar(0x03A3); // Sigma
+    case 'T': return QChar(0x03A4);
+    case 'U': return QChar(0x03A5);
+    case 'V': return QChar(0x03C2);
+    case 'W': return QChar(0x03A9); // Omega
+    case 'X': return QChar(0x039E); // Xi
+    case 'Y': return QChar(0x03A8); // Psi
+    case 'Z': return QChar(0x0396);
+    default: return ch;
+    }
+}
+
+QString resolveOriginColorSpec(const QString &spec)
+{
+    const QString s = spec.trimmed();
+    if (s.isEmpty())
+        return QString();
+    bool ok = false;
+    const int idx = s.toInt(&ok);
+    if (ok) {
+        static const char *const kPalette[] = {
+            "#000000", "#000000", "#FF0000", "#008000", "#0000FF", "#00FFFF",
+            "#FF00FF", "#FFFF00", "#808000", "#000080", "#800080", "#800000",
+            "#808080", "#008080", "#0000A0", "#FF8000", "#00FF00"
+        };
+        const int count = int(sizeof(kPalette) / sizeof(kPalette[0]));
+        if (idx >= 0 && idx < count)
+            return QString::fromLatin1(kPalette[idx]);
+        if (idx >= 1)
+            return QString::fromLatin1(kPalette[((idx - 1) % (count - 1)) + 1]);
+    }
+    if (QColor::isValidColor(s))
+        return QColor(s).name(QColor::HexRgb);
+    return QString();
+}
+
+int findMatchingParen(const QString &s, int openPos)
+{
+    int depth = 1;
+    int j = openPos + 1;
+    const int n = s.length();
+    while (j < n && depth > 0) {
+        if (s[j] == QLatin1Char('('))
+            ++depth;
+        else if (s[j] == QLatin1Char(')'))
+            --depth;
+        if (depth > 0)
+            ++j;
+    }
+    return (depth == 0 && j < n) ? j : -1;
+}
+
+QString convertGreekInner(const QString &inner)
+{
+    QString out;
+    out.reserve(inner.size());
+    const int n = inner.size();
+    int i = 0;
+    while (i < n) {
+        if (inner[i] == QLatin1Char('\\') && i + 2 < n && inner[i + 2] == QLatin1Char('(')) {
+            const int closeIdx = findMatchingParen(inner, i + 2);
+            if (closeIdx > i + 2) {
+                out += CanvasInlineTextEditor::normalizeOriginRichText(
+                        inner.mid(i, closeIdx - i + 1));
+                i = closeIdx + 1;
+                continue;
+            }
+        }
+        out.append(originGreekChar(inner[i]));
+        ++i;
+    }
+    return out;
+}
+} // namespace
+
 QString CanvasInlineTextEditor::normalizeOriginRichText(const QString &input)
 {
     QString out;
@@ -113,42 +236,178 @@ QString CanvasInlineTextEditor::normalizeOriginRichText(const QString &input)
     const int n = input.length();
     int i = 0;
     while (i < n) {
-        if (input[i] == QLatin1Char('\\') && i + 2 < n && input[i + 2] == QLatin1Char('(')) {
+        if (input[i] == QLatin1Char('\\') && i + 1 < n) {
             const QChar code = input[i + 1];
-            QString tag;
-            if (code == QLatin1Char('i'))
-                tag = QStringLiteral("i");
-            else if (code == QLatin1Char('b'))
-                tag = QStringLiteral("b");
-            else if (code == QLatin1Char('-'))
-                tag = QStringLiteral("sub");
-            else if (code == QLatin1Char('+'))
-                tag = QStringLiteral("sup");
 
-            if (!tag.isEmpty()) {
-                int depth = 1;
-                int j = i + 3;
-                while (j < n && depth > 0) {
-                    if (input[j] == QLatin1Char('('))
-                        ++depth;
-                    else if (input[j] == QLatin1Char(')'))
-                        --depth;
-                    if (depth > 0)
-                        ++j;
+            // \f:fontName(text)
+            if (code == QLatin1Char('f') && i + 2 < n && input[i + 2] == QLatin1Char(':')) {
+                const int openIdx = input.indexOf(QLatin1Char('('), i + 3);
+                if (openIdx > i + 3) {
+                    const int closeIdx = findMatchingParen(input, openIdx);
+                    if (closeIdx > openIdx) {
+                        QString fontName = input.mid(i + 3, openIdx - (i + 3)).trimmed();
+                        fontName.remove(QLatin1Char('"'));
+                        const QString inner = input.mid(openIdx + 1, closeIdx - openIdx - 1);
+                        if (!fontName.isEmpty()) {
+                            out += QStringLiteral("<font face=\"%1\">%2</font>")
+                                           .arg(fontName.toHtmlEscaped(),
+                                                normalizeOriginRichText(inner));
+                        } else {
+                            out += normalizeOriginRichText(inner);
+                        }
+                        i = closeIdx + 1;
+                        continue;
+                    }
                 }
-                if (depth == 0 && j < n) {
-                    const QString inner = input.mid(i + 3, j - (i + 3));
-                    out += QLatin1Char('<') + tag + QLatin1Char('>')
-                            + normalizeOriginRichText(inner) + QStringLiteral("</") + tag
-                            + QLatin1Char('>');
-                    i = j + 1;
-                    continue;
+            }
+
+            // \c<index>(text) or \c(color)(text) or \c(color, text) (preserve \c{k} curve tokens!)
+            if (code == QLatin1Char('c') && i + 2 < n && input[i + 2] != QLatin1Char('{')) {
+                if (input[i + 2] == QLatin1Char('(')) {
+                    const int close1 = findMatchingParen(input, i + 2);
+                    if (close1 > i + 2) {
+                        const QString arg1 = input.mid(i + 3, close1 - (i + 3));
+                        if (close1 + 1 < n && input[close1 + 1] == QLatin1Char('(')) {
+                            const int close2 = findMatchingParen(input, close1 + 1);
+                            if (close2 > close1 + 1) {
+                                const QString col = resolveOriginColorSpec(arg1);
+                                const QString inner = input.mid(close1 + 2, close2 - close1 - 2);
+                                if (!col.isEmpty()) {
+                                    out += QStringLiteral("<font color=\"%1\">%2</font>")
+                                                   .arg(col.toHtmlEscaped(),
+                                                        normalizeOriginRichText(inner));
+                                    i = close2 + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                        const int commaIdx = arg1.indexOf(QLatin1Char(','));
+                        if (commaIdx > 0) {
+                            const QString col = resolveOriginColorSpec(arg1.left(commaIdx));
+                            if (!col.isEmpty()) {
+                                const QString inner = arg1.mid(commaIdx + 1).trimmed();
+                                out += QStringLiteral("<font color=\"%1\">%2</font>")
+                                               .arg(col.toHtmlEscaped(),
+                                                    normalizeOriginRichText(inner));
+                                i = close1 + 1;
+                                continue;
+                            }
+                        }
+                    }
+                } else {
+                    int k = i + 2;
+                    while (k < n && input[k].isDigit())
+                        ++k;
+                    if (k > i + 2 && k < n && input[k] == QLatin1Char('(')) {
+                        const int closeIdx = findMatchingParen(input, k);
+                        if (closeIdx > k) {
+                            const QString col = resolveOriginColorSpec(input.mid(i + 2, k - (i + 2)));
+                            const QString inner = input.mid(k + 1, closeIdx - k - 1);
+                            if (!col.isEmpty()) {
+                                out += QStringLiteral("<font color=\"%1\">%2</font>")
+                                               .arg(col.toHtmlEscaped(),
+                                                    normalizeOriginRichText(inner));
+                                i = closeIdx + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (i + 2 < n && input[i + 2] == QLatin1Char('(')) {
+                const int closeIdx = findMatchingParen(input, i + 2);
+                if (closeIdx > i + 2) {
+                    const QString inner = input.mid(i + 3, closeIdx - (i + 3));
+                    if (code == QLatin1Char('g')) {
+                        out += convertGreekInner(inner);
+                        i = closeIdx + 1;
+                        continue;
+                    }
+                    QString tag;
+                    if (code == QLatin1Char('i'))
+                        tag = QStringLiteral("i");
+                    else if (code == QLatin1Char('b'))
+                        tag = QStringLiteral("b");
+                    else if (code == QLatin1Char('u'))
+                        tag = QStringLiteral("u");
+                    else if (code == QLatin1Char('-'))
+                        tag = QStringLiteral("sub");
+                    else if (code == QLatin1Char('+'))
+                        tag = QStringLiteral("sup");
+                    if (!tag.isEmpty()) {
+                        out += QLatin1Char('<') + tag + QLatin1Char('>')
+                                + normalizeOriginRichText(inner) + QStringLiteral("</") + tag
+                                + QLatin1Char('>');
+                        i = closeIdx + 1;
+                        continue;
+                    }
                 }
             }
         }
         out.append(input[i]);
         ++i;
     }
+    return out;
+}
+
+QString CanvasInlineTextEditor::htmlToOriginRichText(const QString &html)
+{
+    if (html.isEmpty() || !html.contains(QLatin1Char('<')))
+        return html;
+
+    QString out = html;
+    auto replaceTagPair = [&out](const QString &tag, const QString &escPrefix) {
+        const QRegularExpression rx(
+                QStringLiteral("<%1>(.*?)</%1>").arg(tag),
+                QRegularExpression::CaseInsensitiveOption
+                        | QRegularExpression::DotMatchesEverythingOption);
+        // Repeat from innermost outward to handle nested formatting tags cleanly.
+        const QRegularExpression innerRx(
+                QStringLiteral("<%1>((?:(?!</?%1>).)*)</%1>").arg(tag),
+                QRegularExpression::CaseInsensitiveOption
+                        | QRegularExpression::DotMatchesEverythingOption);
+        while (true) {
+            const QRegularExpressionMatch m = innerRx.match(out);
+            if (!m.hasMatch())
+                break;
+            out.replace(m.capturedStart(0), m.capturedLength(0),
+                        escPrefix + QLatin1Char('(') + m.captured(1) + QLatin1Char(')'));
+        }
+        Q_UNUSED(rx);
+    };
+
+    replaceTagPair(QStringLiteral("sup"), QStringLiteral("\\+"));
+    replaceTagPair(QStringLiteral("sub"), QStringLiteral("\\-"));
+    replaceTagPair(QStringLiteral("i"), QStringLiteral("\\i"));
+    replaceTagPair(QStringLiteral("b"), QStringLiteral("\\b"));
+    replaceTagPair(QStringLiteral("u"), QStringLiteral("\\u"));
+
+    static const QRegularExpression fontRx(
+            QStringLiteral("<font\\s+([^>]*)>((?:(?!</?font\\b).)*)</font>"),
+            QRegularExpression::CaseInsensitiveOption
+                    | QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression faceAttrRx(
+            QStringLiteral("face\\s*=\\s*[\"']([^\"']+)[\"']"),
+            QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression colorAttrRx(
+            QStringLiteral("color\\s*=\\s*[\"']([^\"']+)[\"']"),
+            QRegularExpression::CaseInsensitiveOption);
+    while (true) {
+        const QRegularExpressionMatch m = fontRx.match(out);
+        if (!m.hasMatch())
+            break;
+        const QString attrs = m.captured(1);
+        QString repl = m.captured(2);
+        const QRegularExpressionMatch fm = faceAttrRx.match(attrs);
+        const QRegularExpressionMatch cm = colorAttrRx.match(attrs);
+        if (cm.hasMatch())
+            repl = QStringLiteral("\\c(%1)(%2)").arg(cm.captured(1), repl);
+        if (fm.hasMatch())
+            repl = QStringLiteral("\\f:%1(%2)").arg(fm.captured(1), repl);
+        out.replace(m.capturedStart(0), m.capturedLength(0), repl);
+    }
+
     return out;
 }
 
@@ -312,7 +571,8 @@ CanvasInlineTextEditor *CanvasInlineTextEditor::openForAxisTitle(Graph *graph, i
     CanvasInlineTextEditor *ed =
             new CanvasInlineTextEditor(graph, TargetKind::AxisTitle, graph->window());
     ed->d_qwt_axis = qwtAxisId;
-    ed->d_initial_clean_text = graph->axisTitle(qwtAxisId);
+    ed->d_initial_stored_text = graph->axisTitle(qwtAxisId);
+    ed->d_initial_clean_text = htmlToOriginRichText(ed->d_initial_stored_text);
     ed->buildUi(false, ed->d_initial_clean_text);
     s_active = ed;
     ed->popupNearRect(anchorGlobalRect);
@@ -331,7 +591,8 @@ CanvasInlineTextEditor *CanvasInlineTextEditor::openForPlotTitle(Graph *graph,
 
     CanvasInlineTextEditor *ed =
             new CanvasInlineTextEditor(graph, TargetKind::PlotTitle, graph->window());
-    ed->d_initial_clean_text = graph->plotWidget()->title().text();
+    ed->d_initial_stored_text = graph->plotWidget()->title().text();
+    ed->d_initial_clean_text = htmlToOriginRichText(ed->d_initial_stored_text);
     ed->buildUi(false, ed->d_initial_clean_text);
     s_active = ed;
     ed->popupNearRect(anchorGlobalRect);
@@ -363,12 +624,14 @@ CanvasInlineTextEditor *CanvasInlineTextEditor::openForLegendOrText(Graph *graph
                                                                                  : 0;
         ed->d_legend_line_index = idx;
         const QString rawLine = (idx < lines.size()) ? lines[idx] : QString();
-        splitLegendRowToken(graph, rawLine, ed->d_preserved_prefix, ed->d_initial_clean_text,
+        splitLegendRowToken(graph, rawLine, ed->d_preserved_prefix, ed->d_initial_stored_text,
                             ed->d_had_placeholder, ed->d_original_placeholder_tail);
+        ed->d_initial_clean_text = htmlToOriginRichText(ed->d_initial_stored_text);
         ed->buildUi(false, ed->d_initial_clean_text);
     } else {
         ed->d_legend_line_index = -1;
-        ed->d_initial_clean_text = leg->text();
+        ed->d_initial_stored_text = leg->text();
+        ed->d_initial_clean_text = htmlToOriginRichText(ed->d_initial_stored_text);
         const bool multiLine = true;
         ed->buildUi(multiLine, ed->d_initial_clean_text);
     }
@@ -672,9 +935,10 @@ void CanvasInlineTextEditor::popupNearRect(const QRect &anchorGlobalRect)
 static bool hasRichTextMarkupInline(const QString &raw)
 {
     static const QRegularExpression rxHtml(
-            QStringLiteral("</?(?:i|b|u|sub|sup)>"),
+            QStringLiteral("</?(?:i|b|u|sub|sup|font\\b[^>]*)>"),
             QRegularExpression::CaseInsensitiveOption);
-    static const QRegularExpression rxOrigin(QStringLiteral("\\\\[ib\\-\\+]\\("));
+    static const QRegularExpression rxOrigin(
+            QStringLiteral("\\\\(?:[ibug\\-\\+]\\(|f:[^()]+\\(|c(?:\\d+|\\([^()]+\\))\\()"));
     return raw.contains(rxHtml) || raw.contains(rxOrigin)
             || CanvasInlineTextEditor::normalizeTypedRichText(raw) != raw;
 }
@@ -693,9 +957,10 @@ void CanvasInlineTextEditor::updateRichPreview()
     }
     QString esc = normalizeTypedRichText(raw).toHtmlEscaped();
     static const QRegularExpression rxAllowed(
-            QStringLiteral("&lt;(/?(?:i|b|u|sub|sup))&gt;"),
+            QStringLiteral("&lt;(/?(?:i|b|u|sub|sup)|/font|font\\s+(?:face|color)=&quot;[^&]+&quot;)&gt;"),
             QRegularExpression::CaseInsensitiveOption);
     esc.replace(rxAllowed, QStringLiteral("<\\1>"));
+    esc.replace(QStringLiteral("&quot;"), QStringLiteral("\""));
     esc.replace(QLatin1Char('\n'), QStringLiteral("<br/>"));
     d_preview_label->setText(esc);
     if (d_preview_label->isHidden()) {
@@ -818,9 +1083,9 @@ void CanvasInlineTextEditor::commitIfNeeded()
     // "Unchanged" is judged on what was typed, so a text that already holds a literal ^ or _
     // is left alone when it is only opened and closed; a confirmed edit gets the same
     // m^2 / T_m conversion as axis titles (audit item 25).
-    const bool unchanged = normalizeOriginRichText(rawEdited) == d_initial_clean_text
-            && rawEdited == d_initial_clean_text;
-    const QString normalized = normalizeTypedRichText(rawEdited);
+    const bool unchanged = (rawEdited == d_initial_clean_text);
+    const QString normalized =
+            unchanged ? d_initial_stored_text : normalizeTypedRichText(rawEdited);
     if (d_new_text && unchanged) {
         if (d_keep_new_text) {
             // Details... on a text placed just now: keep it as one "add" step.
@@ -880,7 +1145,7 @@ void CanvasInlineTextEditor::commitIfNeeded()
         }
         QStringList lines = splitLegendLinesPreservingEmpty(leg->text());
         if (d_legend_line_index >= 0 && d_legend_line_index < lines.size()) {
-            if (d_had_placeholder && normalized == d_initial_clean_text)
+            if (d_had_placeholder && normalized == d_initial_stored_text)
                 lines[d_legend_line_index] = d_preserved_prefix + d_original_placeholder_tail;
             else
                 lines[d_legend_line_index] = d_preserved_prefix + normalized;

@@ -1494,8 +1494,13 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
                    tr("Add Linked &Top-X / Right-Y Layer"), this, [this]() {
         const QString snap = captureUndoSnapshot();
         Graph *g = addLinkedLayer(activeGraph(), true, true, QString("x"), QString("y"));
-        if (g)
+        if (g) {
+            if (g->plotWidget()) {
+                g->plotWidget()->updateLayout();
+                g->plotWidget()->replot();
+            }
             setActiveGraph(g);
+        }
         refreshLayerButtonBadges();
         pushUndoSnapshot(tr("Add Linked Layer"), snap);
     });
@@ -2330,6 +2335,79 @@ void MultiLayer::showPageSetupDialog()
         pushUndoSnapshot(tr("Page Setup"), beforeSnap);
 }
 
+namespace {
+
+void configureOverlayAxisLayer(Graph *parentLayer, Graph *child, bool useTop, bool useRight,
+                             bool hideParentTopTicks, bool hideParentRightTicks)
+{
+    if (!parentLayer || !child)
+        return;
+
+    child->setIgnoreResizeEvents(true);
+    child->removeLegend();
+    child->setTitle(QString());
+    child->setFrame(0);
+    child->drawCanvasFrame(false, 0);
+    child->setBackgroundColor(QColor(255, 255, 255, 0));
+    child->setCanvasBackground(QColor(255, 255, 255, 0));
+
+    Plot *cPlot = child->plotWidget();
+    Plot *pPlot = parentLayer->plotWidget();
+    if (cPlot) {
+        cPlot->setAutoFillBackground(false);
+        cPlot->setAttribute(Qt::WA_TranslucentBackground, true);
+        if (cPlot->canvas())
+            cPlot->canvas()->setAutoFillBackground(false);
+        cPlot->setMargin(pPlot ? pPlot->margin() : 14);
+    }
+    child->setAttribute(Qt::WA_TranslucentBackground, true);
+
+    child->enableAxis(QwtPlot::xBottom, false);
+    child->enableAxis(QwtPlot::yLeft, false);
+    child->enableAxis(QwtPlot::xTop, useTop);
+    child->enableAxis(QwtPlot::yRight, useRight);
+
+    child->setAxisBackboneVisible(QwtPlot::xBottom, false);
+    child->setAxisBackboneVisible(QwtPlot::yLeft, false);
+    child->setAxisBackboneVisible(QwtPlot::xTop, useTop);
+    child->setAxisBackboneVisible(QwtPlot::yRight, useRight);
+
+    if (pPlot) {
+        if (hideParentTopTicks) {
+            pPlot->setMajorTicksType(QwtPlot::xTop, ScaleDraw::None);
+            pPlot->setMinorTicksType(QwtPlot::xTop, ScaleDraw::None);
+        }
+        if (hideParentRightTicks) {
+            pPlot->setMajorTicksType(QwtPlot::yRight, ScaleDraw::None);
+            pPlot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::None);
+        }
+    }
+
+    if (cPlot) {
+        if (QwtScaleDraw *sdTop = cPlot->axisScaleDraw(QwtPlot::xTop))
+            sdTop->enableComponent(QwtAbstractScaleDraw::Labels, useTop);
+        if (QwtScaleDraw *sdRight = cPlot->axisScaleDraw(QwtPlot::yRight))
+            sdRight->enableComponent(QwtAbstractScaleDraw::Labels, useRight);
+        cPlot->setMajorTicksType(QwtPlot::xTop, useTop ? ScaleDraw::In : ScaleDraw::None);
+        cPlot->setMinorTicksType(QwtPlot::xTop, useTop ? ScaleDraw::In : ScaleDraw::None);
+        cPlot->setMajorTicksType(QwtPlot::yRight, useRight ? ScaleDraw::In : ScaleDraw::None);
+        cPlot->setMinorTicksType(QwtPlot::yRight, useRight ? ScaleDraw::In : ScaleDraw::None);
+        if (QwtScaleWidget *swTop = cPlot->axisWidget(QwtPlot::xTop))
+            swTop->setSpacing(5);
+        if (QwtScaleWidget *swRight = cPlot->axisWidget(QwtPlot::yRight))
+            swRight->setSpacing(6);
+    }
+
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        child->setAxisTitleAuto(a, false);
+        child->setAxisTitle(a, QString());
+        child->setAxisFont(a, parentLayer->axisFont(a));
+        child->setAxisTitleFont(a, parentLayer->axisTitleFont(a));
+    }
+}
+
+} // namespace
+
 Graph *MultiLayer::addLinkedLayer(Graph *parentLayer, bool linkX, bool linkY,
                                   const QString &xFormula, const QString &yFormula)
 {
@@ -2343,75 +2421,9 @@ Graph *MultiLayer::addLinkedLayer(Graph *parentLayer, bool linkX, bool linkY,
     if (!child)
         return nullptr;
 
-    child->setIgnoreResizeEvents(true);
-    child->removeLegend();
-    child->setTitle("");
-    child->setFrame(0);
-    child->drawCanvasFrame(false, 0);
-    child->setBackgroundColor(QColor(255, 255, 255, 0));
-    child->setCanvasBackground(QColor(255, 255, 255, 0));
-
-    Plot *cPlot = child->plotWidget();
-    if (cPlot) {
-        cPlot->setAutoFillBackground(false);
-        cPlot->setAttribute(Qt::WA_TranslucentBackground, true);
-        if (cPlot->canvas())
-            cPlot->canvas()->setAutoFillBackground(false);
-        cPlot->setMargin(parentLayer->plotWidget() ? parentLayer->plotWidget()->margin() : 14);
-    }
-    child->setAttribute(Qt::WA_TranslucentBackground, true);
-
     const bool useTop = linkX;
     const bool useRight = linkY || !linkX;
-
-    child->enableAxis(QwtPlot::xBottom, false);
-    child->enableAxis(QwtPlot::yLeft, false);
-    child->enableAxis(QwtPlot::xTop, useTop);
-    child->enableAxis(QwtPlot::yRight, useRight);
-
-    child->setAxisBackboneVisible(QwtPlot::xBottom, false);
-    child->setAxisBackboneVisible(QwtPlot::yLeft, false);
-    child->setAxisBackboneVisible(QwtPlot::xTop, useTop);
-    child->setAxisBackboneVisible(QwtPlot::yRight, useRight);
-
-    if (Plot *parentPlot = parentLayer->plotWidget()) {
-        if (linkX) {
-            parentPlot->setMajorTicksType(QwtPlot::xTop, ScaleDraw::None);
-            parentPlot->setMinorTicksType(QwtPlot::xTop, ScaleDraw::None);
-        }
-        if (linkY) {
-            parentPlot->setMajorTicksType(QwtPlot::yRight, ScaleDraw::None);
-            parentPlot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::None);
-        }
-    }
-
-    if (cPlot) {
-        if (QwtScaleDraw *sdTop = cPlot->axisScaleDraw(QwtPlot::xTop))
-            sdTop->enableComponent(QwtAbstractScaleDraw::Labels, linkX);
-        if (QwtScaleDraw *sdRight = cPlot->axisScaleDraw(QwtPlot::yRight))
-            sdRight->enableComponent(QwtAbstractScaleDraw::Labels, linkY || !linkX);
-        cPlot->setMajorTicksType(QwtPlot::xTop, linkX ? ScaleDraw::In : ScaleDraw::None);
-        cPlot->setMinorTicksType(QwtPlot::xTop, linkX ? ScaleDraw::In : ScaleDraw::None);
-        cPlot->setMajorTicksType(QwtPlot::yRight,
-                                 (linkY || !linkX) ? ScaleDraw::In : ScaleDraw::None);
-        cPlot->setMinorTicksType(QwtPlot::yRight,
-                                 (linkY || !linkX) ? ScaleDraw::In : ScaleDraw::None);
-        if (QwtScaleWidget *swTop = cPlot->axisWidget(QwtPlot::xTop))
-            swTop->setSpacing(5);
-        if (QwtScaleWidget *swRight = cPlot->axisWidget(QwtPlot::yRight))
-            swRight->setSpacing(6);
-    }
-
-    for (int a = 0; a < QwtPlot::axisCnt; ++a)
-        child->setAxisTitleAuto(a, false);
-    child->setAxisTitle(QwtPlot::xBottom, QString());
-    child->setAxisTitle(QwtPlot::yLeft, QString());
-    child->setAxisTitle(QwtPlot::xTop, QString());
-    child->setAxisTitle(QwtPlot::yRight, QString());
-    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
-        child->setAxisFont(a, parentLayer->axisFont(a));
-        child->setAxisTitleFont(a, parentLayer->axisTitleFont(a));
-    }
+    configureOverlayAxisLayer(parentLayer, child, useTop, useRight, linkX, linkY);
 
     auto classifyMode = [](bool enabled, const QString &expr, const QString &ident1,
                            const QString &ident2) -> int {
@@ -2429,8 +2441,103 @@ Graph *MultiLayer::addLinkedLayer(Graph *parentLayer, bool linkX, bool linkY,
 
     child->setLinkedParentLayer(parentLayer, xMode, xFormula, yMode, yFormula);
     syncChildOverlayAndInsetGeometries();
+    if (Plot *cPlot = child->plotWidget()) {
+        cPlot->updateLayout();
+        cPlot->replot();
+    }
     installLayerEventFilters(child);
     setActiveGraph(parentLayer);
+    enforceLayerZOrder();
+    refreshLayerButtonBadges();
+    emit modifiedPlot();
+    return child;
+}
+
+Graph *MultiLayer::addAxisLayer(AxisLayerPreset preset, Graph *parentLayer)
+{
+    if (!parentLayer)
+        parentLayer = active_graph ? active_graph.data() : layer(1);
+
+    if (preset == AxisStandardBottomLeft || !parentLayer) {
+        const QRect refGeo = parentLayer
+                ? parentLayer->geometry()
+                : (canvas ? QRect(0, 0, canvas->width(), canvas->height())
+                          : QRect(0, 0, graph_width, graph_height));
+        Graph *child = addLayer(refGeo.x(), refGeo.y(), refGeo.width(), refGeo.height());
+        if (!child)
+            return nullptr;
+        child->enableAxis(QwtPlot::xBottom, true);
+        child->enableAxis(QwtPlot::yLeft, true);
+        child->setAxisBackboneVisible(QwtPlot::xBottom, true);
+        child->setAxisBackboneVisible(QwtPlot::yLeft, true);
+        if (Plot *cPlot = child->plotWidget()) {
+            if (QwtScaleDraw *sdB = cPlot->axisScaleDraw(QwtPlot::xBottom))
+                sdB->enableComponent(QwtAbstractScaleDraw::Labels, true);
+            if (QwtScaleDraw *sdL = cPlot->axisScaleDraw(QwtPlot::yLeft))
+                sdL->enableComponent(QwtAbstractScaleDraw::Labels, true);
+            cPlot->updateLayout();
+            cPlot->replot();
+        }
+        installLayerEventFilters(child);
+        setActiveGraph(child);
+        enforceLayerZOrder();
+        refreshLayerButtonBadges();
+        emit modifiedPlot();
+        return child;
+    }
+
+    if (preset == AxisLinkedTopX || preset == AxisLinkedRightY || preset == AxisLinkedTopRight) {
+        const bool linkX = (preset == AxisLinkedTopX || preset == AxisLinkedTopRight);
+        const bool linkY = (preset == AxisLinkedRightY || preset == AxisLinkedTopRight);
+        Graph *child = addLinkedLayer(parentLayer, linkX, linkY, QStringLiteral("x"),
+                                      QStringLiteral("y"));
+        if (child) {
+            setActiveGraph(child);
+            enforceLayerZOrder();
+            refreshLayerButtonBadges();
+            emit modifiedPlot();
+        }
+        return child;
+    }
+
+    const QRect pGeo = parentLayer->geometry();
+    Graph *child = addLayer(pGeo.x(), pGeo.y(), pGeo.width(), pGeo.height());
+    if (!child)
+        return nullptr;
+
+    const bool useTop = (preset == AxisIndependentTopX || preset == AxisIndependentTopRight);
+    const bool useRight = (preset == AxisIndependentRightY || preset == AxisIndependentTopRight);
+    configureOverlayAxisLayer(parentLayer, child, useTop, useRight, useTop, useRight);
+
+    Plot *pPlot = parentLayer->plotWidget();
+    Plot *cPlot = child->plotWidget();
+    if (pPlot && cPlot) {
+        pPlot->updateLayout();
+        const QRect pCanvas = pPlot->plotLayout()->canvasRect();
+        if (pCanvas.width() >= 20 && pCanvas.height() >= 20) {
+            const QRect targetInner = pCanvas.translated(parentLayer->pos());
+            for (int pass = 0; pass < 2; ++pass) {
+                cPlot->updateLayout();
+                const QRect cCanvas = cPlot->plotLayout()->canvasRect();
+                const int cL = qMax(0, cCanvas.left());
+                const int cT = qMax(0, cCanvas.top());
+                const int cR = qMax(0, cPlot->width() - (cCanvas.left() + cCanvas.width()));
+                const int cB = qMax(0, cPlot->height() - (cCanvas.top() + cCanvas.height()));
+                const QRect targetGeo(targetInner.left() - cL, targetInner.top() - cT,
+                                      qMax(40, targetInner.width() + cL + cR),
+                                      qMax(40, targetInner.height() + cT + cB));
+                if (child->geometry() != targetGeo) {
+                    child->setGeometry(targetGeo);
+                    cPlot->resize(targetGeo.size());
+                }
+            }
+        }
+        cPlot->updateLayout();
+        cPlot->replot();
+    }
+
+    installLayerEventFilters(child);
+    setActiveGraph(child);
     enforceLayerZOrder();
     refreshLayerButtonBadges();
     emit modifiedPlot();

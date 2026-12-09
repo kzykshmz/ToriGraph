@@ -53,6 +53,9 @@ public:
     void emphasizeFormatButton(const QString &openTag);
 
     static QString normalizeOriginRichText(const QString &input);
+    //! Converts stored HTML tags (<sup>, <sub>, <i>, <b>, <u>, <font>) back into Origin
+    //! escape notation (\+(), \-(), \i(), \b(), \u(), \f:font(), \c()()) for re-editing.
+    static QString htmlToOriginRichText(const QString &html);
     //! What a typed legend / title / note text is stored as when it is confirmed: Origin's
     //! \i( ) forms and the shorthand "m^2", "T_m" become tags, as they do in axis titles.
     static QString normalizeTypedRichText(const QString &input);
@@ -93,6 +96,7 @@ private:
     int d_legend_line_index = -1;
 
     QString d_initial_clean_text;
+    QString d_initial_stored_text;
     QString d_preserved_prefix;
     QString d_original_placeholder_tail;
     bool d_had_placeholder = false;

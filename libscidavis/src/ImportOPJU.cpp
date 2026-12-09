@@ -7,6 +7,7 @@
 #include "ImportOPJU.h"
 
 #include "ApplicationWindow.h"
+#include "CanvasInlineTextEditor.h"
 #include "ColorButton.h"
 #include "Folder.h"
 #include "Graph.h"
@@ -687,18 +688,7 @@ QString parseOriginRichText(const QString &raw)
     // Convert \l(k) curve symbol tags -> \c{k}
     static const QRegularExpression kLineTag(QStringLiteral("\\\\\\s*l\\s*\\(\\s*(\\d+)\\s*\\)"));
     out.replace(kLineTag, QStringLiteral("\\c{\\1}"));
-    // Convert basic Origin inline formatting tags: \b(...), \i(...), \u(...), \+(...), \-(...)
-    static const QRegularExpression kBold(QStringLiteral("\\\\b\\(([^\\(\\)]*)\\)"));
-    static const QRegularExpression kItalic(QStringLiteral("\\\\i\\(([^\\(\\)]*)\\)"));
-    static const QRegularExpression kUnder(QStringLiteral("\\\\u\\(([^\\(\\)]*)\\)"));
-    static const QRegularExpression kSup(QStringLiteral("\\\\\\+\\(([^\\(\\)]*)\\)"));
-    static const QRegularExpression kSub(QStringLiteral("\\\\\\-\\(([^\\(\\)]*)\\)"));
-    out.replace(kBold, QStringLiteral("<b>\\1</b>"));
-    out.replace(kItalic, QStringLiteral("<i>\\1</i>"));
-    out.replace(kUnder, QStringLiteral("<u>\\1</u>"));
-    out.replace(kSup, QStringLiteral("<sup>\\1</sup>"));
-    out.replace(kSub, QStringLiteral("<sub>\\1</sub>"));
-    return out;
+    return CanvasInlineTextEditor::normalizeOriginRichText(out);
 }
 
 // Parse Origin dataset reference like "[Book1]Sheet1!A", "T_Book1", or "Book1_A"

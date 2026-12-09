@@ -79,6 +79,7 @@
 #include "Folder.h"
 #include "FindDialog.h"
 #include "ScaleDraw.h"
+#include "ScalePicker.h"
 #include "ScriptingLangDialog.h"
 #include "TableStatistics.h"
 #include "Fit.h"
@@ -87,6 +88,7 @@
 #include "NonLinearFit.h"
 #include "SigmoidalFit.h"
 #include "FunctionCurve.h"
+#include "PlotCurve.h"
 #include "QwtPieCurve.h"
 #include "Spectrogram.h"
 #include "Differentiation.h"
@@ -97,6 +99,7 @@
 #include "CurveRangeDialog.h"
 #include "ColorButton.h"
 #include "QwtHistogram.h"
+#include <qwt_scale_widget.h>
 #include "BoxCurve.h"
 #include "QwtBarCurve.h"
 #include "OpenProjectDialog.h"
@@ -659,6 +662,7 @@ void ApplicationWindow::plotDoubleY()
             span = (std::abs(yMax) > 0.0) ? std::abs(yMax) * 0.1 : 1.0;
         g->setScale(QwtPlot::yRight, yMin - 0.05 * span, yMax + 0.05 * span);
     }
+    g->setAxisColorAuto(QwtPlot::yRight, true);
     g->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
     g->replot();
     // 凡例は 2 本とも左軸に載った広い範囲のデータ座標で置かれている。右の曲線を移して
@@ -3104,6 +3108,8 @@ void ApplicationWindow::showCurvesDialog()
         if (d_active_curves_dialog) {
             if (d_active_curves_dialog->property("targetMultiLayerPtr").value<QObject *>() == ml) {
                 d_active_curves_dialog->setGraph(g);
+                if (isOriginProUiStyle() || ml->isOriginProStyle())
+                    d_active_curves_dialog->setWindowTitle(tr("Layer Contents"));
                 d_active_curves_dialog->show();
                 d_active_curves_dialog->raise();
                 d_active_curves_dialog->activateWindow();
@@ -3116,6 +3122,8 @@ void ApplicationWindow::showCurvesDialog()
         crvDialog->setAttribute(Qt::WA_DeleteOnClose);
         crvDialog->setProperty("targetMultiLayerPtr",
                                QVariant::fromValue(static_cast<QObject *>(ml)));
+        if (isOriginProUiStyle() || ml->isOriginProStyle())
+            crvDialog->setWindowTitle(tr("Layer Contents"));
         crvDialog->setGraph(g);
         crvDialog->resize(d_add_curves_dialog_size);
         ToriUx::positionDialogBesideGraph(crvDialog, ml, this);
@@ -3195,7 +3203,10 @@ AxesDialog *ApplicationWindow::showAxisTitleDetailsDialog(Graph *g, int qwtAxis)
     if (ml)
         ad.setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
     ad.setGraph(g);
-    ad.showAxesPage();
+    if (isOriginProUiStyle())
+        ad.showTitlePage();
+    else
+        ad.showAxesPage();
     // C2-1: select the exact QwtPlot::Axis (not a QwtScaleDraw alignment) in every axis list.
     ad.setCurrentQwtAxis(qBound(0, qwtAxis, QwtPlot::axisCnt - 1));
     QPointer<AxesDialog> guard(&ad);
@@ -3295,13 +3306,6 @@ AxesDialog *ApplicationWindow::openAxesDialogConfigured(
     ad.setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
     ad.setGraph(g);
     ad.setCurrentScale(QwtScaleDraw::BottomScale);
-    if (ml->layers() > 1) {
-        const int layerIdx = ml->layersList().indexOf(g);
-        if (layerIdx >= 0) {
-            ad.setWindowTitle(ad.windowTitle()
-                              + tr(" - Layer %1").arg(layerIdx + 1));
-        }
-    }
     if (configure)
         configure(&ad);
     QPointer<AxesDialog> guard(&ad);
@@ -3347,7 +3351,20 @@ QDialog *ApplicationWindow::showScaleDialog()
 
 AxesDialog *ApplicationWindow::showScalePageFromAxisDialog(int axisPos)
 {
-    return openAxesDialogConfigured([axisPos](AxesDialog *gd) { gd->setCurrentScale(axisPos); });
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    const Graph::AxisDblClickRegion region =
+            g ? g->lastAxisDblClickRegion() : Graph::AxisDblClickRegion::DefaultScale;
+    if (g)
+        g->clearLastAxisDblClickRegion();
+    return openAxesDialogConfigured([axisPos, region, g](AxesDialog *gd) {
+        gd->setCurrentScale(axisPos);
+        if (region == Graph::AxisDblClickRegion::LineAndTicks)
+            gd->showLineTicksPage();
+        else if (region == Graph::AxisDblClickRegion::TickLabels
+                 || (g && g->scalePicker && g->scalePicker->labelsSelected()))
+            gd->showAxesPage();
+    });
 }
 
 AxesDialog *ApplicationWindow::showAxisPageFromAxisDialog(int axisPos)
@@ -4711,6 +4728,109 @@ void ApplicationWindow::autoArrangeLayers()
     emit modified();
 }
 
+namespace {
+
+bool addAxisLayerToActiveGraph(ApplicationWindow *app, MultiLayer::AxisLayerPreset preset,
+                               const QString &undoLabel, const QString &statusMsg)
+{
+    if (!app)
+        return false;
+    QWidget *w = app->activeWindow();
+    MultiLayer *ml = (w && w->inherits("MultiLayer")) ? static_cast<MultiLayer *>(w) : nullptr;
+    if (!ml)
+        return false;
+
+    const QString before = ml->captureUndoSnapshot();
+    Graph *child = ml->addAxisLayer(preset, ml->activeGraph());
+    if (!child)
+        return false;
+
+    if (preset == MultiLayer::AxisStandardBottomLeft) {
+        app->setPreferences(child);
+        child->enableAxis(QwtPlot::xBottom, true);
+        child->enableAxis(QwtPlot::yLeft, true);
+        child->setAxisBackboneVisible(QwtPlot::xBottom, true);
+        child->setAxisBackboneVisible(QwtPlot::yLeft, true);
+    }
+    ml->setActiveGraph(child);
+    ml->pushUndoSnapshot(undoLabel, before);
+    if (GraphInspectorDock *dock = app->graphInspectorDock()) {
+        if (dock->targetMultiLayer() == ml)
+            dock->setTargetMultiLayer(ml, true);
+    }
+    if (app->statusBar() && !statusMsg.isEmpty())
+        app->statusBar()->showMessage(statusMsg.arg(ml->name()), 3500);
+    return true;
+}
+
+bool cloneCurveBetweenGraphs(ApplicationWindow *app, Graph *src, int curveIdx, Graph *dst)
+{
+    if (!src || !dst || curveIdx < 0 || curveIdx >= src->curves())
+        return false;
+    QwtPlotCurve *srcCurve = src->curve(curveIdx);
+    if (!srcCurve)
+        return false;
+    const int cType = src->curveType(curveIdx);
+    if (cType == Graph::ErrorBars || cType == Graph::Pie || cType == Graph::Box)
+        return false;
+
+    QwtPlotCurve *dstCurve = nullptr;
+    if (DataCurve *dc = dynamic_cast<DataCurve *>(srcCurve)) {
+        if (!dc->table())
+            return false;
+        if (!dst->insertCurve(dc->table(), dc->xColumnName(), dc->yColumnName(), cType,
+                              dc->startRow(), dc->endRow()))
+            return false;
+        dstCurve = dst->curve(dst->curves() - 1);
+    } else if (FunctionCurve *srcFc = dynamic_cast<FunctionCurve *>(srcCurve)) {
+        const int n = srcFc->dataSize();
+        if (n <= 0)
+            return false;
+        auto *dstFc = new FunctionCurve(app, srcFc->functionType(), srcFc->title().text());
+        dstFc->copy(srcFc);
+        QVector<double> xv(n), yv(n);
+        for (int j = 0; j < n; ++j) {
+            xv[j] = srcFc->x(j);
+            yv[j] = srcFc->y(j);
+        }
+        dstFc->setData(xv.constData(), yv.constData(), n);
+        dst->insertPlotItem(dstFc, Graph::Function);
+        dstCurve = dstFc;
+    } else {
+        const int n = srcCurve->dataSize();
+        if (n <= 0)
+            return false;
+        const int safeType = (cType == Graph::Function) ? Graph::Line : cType;
+        PlotCurve *pc = new PlotCurve(srcCurve->title().text());
+        pc->setType(safeType);
+        QVector<double> xv(n), yv(n);
+        for (int j = 0; j < n; ++j) {
+            xv[j] = srcCurve->x(j);
+            yv[j] = srcCurve->y(j);
+        }
+        pc->setData(xv.constData(), yv.constData(), n);
+        dst->insertPlotItem(pc, safeType);
+        dstCurve = pc;
+    }
+
+    if (!dstCurve)
+        return false;
+    dstCurve->setAxis(srcCurve->xAxis(), srcCurve->yAxis());
+    dstCurve->setPen(srcCurve->pen());
+    dstCurve->setSymbol(srcCurve->symbol());
+    dstCurve->setBrush(srcCurve->brush());
+    dstCurve->setStyle(srcCurve->style());
+    if (PlotCurve *srcPc = dynamic_cast<PlotCurve *>(srcCurve)) {
+        if (PlotCurve *dstPc = dynamic_cast<PlotCurve *>(dstCurve)) {
+            dstPc->setSymbolSkip(srcPc->symbolSkip());
+            dstPc->copyStackTransform(srcPc);
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 void ApplicationWindow::addLayer()
 {
     if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
@@ -4719,41 +4839,148 @@ void ApplicationWindow::addLayer()
     QPointer<MultiLayer> plot = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
     if (!plot)
         return;
-    if (isNonInteractiveContext(this)) {
-        const QString before = plot->captureUndoSnapshot();
-        setPreferences(plot->addLayer());
-        plot->arrangeLayers(true, false);
-        plot->pushUndoSnapshot(tr("Add Layer"), before);
+    if (addAxisLayerToActiveGraph(this, MultiLayer::AxisStandardBottomLeft, tr("Add Layer"),
+                                  tr("Added standard layer to %1."))) {
         emit modified();
+    }
+}
+
+void ApplicationWindow::addLinkedTopXLayer()
+{
+    if (addAxisLayerToActiveGraph(this, MultiLayer::AxisLinkedTopX, tr("Add Linked Layer"),
+                                  tr("Added linked top-X axis layer to %1."))) {
+        emit modified();
+    }
+}
+
+void ApplicationWindow::addLinkedRightYLayer()
+{
+    if (addAxisLayerToActiveGraph(this, MultiLayer::AxisLinkedRightY, tr("Add Linked Layer"),
+                                  tr("Added linked right-Y axis layer to %1."))) {
+        emit modified();
+    }
+}
+
+void ApplicationWindow::addIndependentRightYLayer()
+{
+    if (addAxisLayerToActiveGraph(this, MultiLayer::AxisIndependentRightY, tr("Add Layer"),
+                                  tr("Added independent right-Y axis layer to %1."))) {
+        emit modified();
+    }
+}
+
+void ApplicationWindow::addIndependentTopXLayer()
+{
+    if (addAxisLayerToActiveGraph(this, MultiLayer::AxisIndependentTopX, tr("Add Layer"),
+                                  tr("Added independent top-X axis layer to %1."))) {
+        emit modified();
+    }
+}
+
+void ApplicationWindow::addIndependentTopRightLayer()
+{
+    if (addAxisLayerToActiveGraph(this, MultiLayer::AxisIndependentTopRight, tr("Add Layer"),
+                                  tr("Added independent top-X / right-Y axis layer to %1."))) {
+        emit modified();
+    }
+}
+
+void ApplicationWindow::extractToGraph()
+{
+    QWidget *w = d_workspace.activeSubWindow();
+    MultiLayer *ml = (w && w->inherits("MultiLayer")) ? static_cast<MultiLayer *>(w) : nullptr;
+    if (!ml)
+        return;
+    Graph *srcG = ml->activeGraph() ? ml->activeGraph() : ml->layer(1);
+    if (!srcG)
+        return;
+
+    MultiLayer *dstMl = new MultiLayer(QString(), &d_workspace, nullptr);
+    dstMl->setAttribute(Qt::WA_DeleteOnClose);
+    initMultilayerPlot(dstMl, generateUniqueName(defaultGraphBaseName()));
+    if (ml->canvasWidget() && dstMl->canvasWidget())
+        dstMl->canvasWidget()->resize(ml->canvasWidget()->size());
+    Graph *dstG = dstMl->addLayer(srcG->pos().x(), srcG->pos().y(), srcG->width(), srcG->height());
+    if (!dstG) {
+        dstMl->deleteLater();
         return;
     }
-    const int choice = QMessageBox::information(
-            this, tr("Guess best origin for the new layer?"),
-            tr("Do you want ToriGraph to guess the best position for the new layer?\n Warning: this "
-               "will rearrange existing layers!"),
-            tr("&Guess"), tr("&Top-left corner"), tr("&Cancel"), 1, 2);
-    if (!plot)
+    setPreferences(dstG);
+    dstG->copy(this, srcG);
+    if (srcG->plotWidget() && dstG->plotWidget()) {
+        for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+            if (const QwtScaleWidget *ssw = srcG->plotWidget()->axisWidget(a)) {
+                if (QwtScaleWidget *dsw = dstG->plotWidget()->axisWidget(a))
+                    dsw->setSpacing(ssw->spacing());
+            }
+        }
+    }
+    dstMl->resize(ml->size());
+    dstG->replot();
+    dstMl->refreshLayerButtonBadges();
+    dstMl->show();
+    d_workspace.setActiveSubWindow(dstMl);
+    if (statusBar())
+        statusBar()->showMessage(tr("Extracted active layer to new graph %1.").arg(dstMl->name()),
+                                 3500);
+    emit modified();
+}
+
+void ApplicationWindow::extractToLayers()
+{
+    QWidget *w = d_workspace.activeSubWindow();
+    MultiLayer *ml = (w && w->inherits("MultiLayer")) ? static_cast<MultiLayer *>(w) : nullptr;
+    if (!ml)
         return;
-    switch (choice) {
-    case 0: {
-        const QString before = plot->captureUndoSnapshot();
-        setPreferences(plot->addLayer());
-        plot->arrangeLayers(true, false);
-        plot->pushUndoSnapshot(tr("Add Layer"), before);
-        emit modified();
-    } break;
+    Graph *srcG = ml->activeGraph() ? ml->activeGraph() : ml->layer(1);
+    if (!srcG)
+        return;
 
-    case 1: {
-        const QString before = plot->captureUndoSnapshot();
-        const QSize cvSize = plot->canvasWidget() ? plot->canvasWidget()->size() : plot->size();
-        setPreferences(plot->addLayer(0, 0, cvSize.width(), cvSize.height()));
-        plot->pushUndoSnapshot(tr("Add Layer"), before);
-        emit modified();
-    } break;
-
-    case 2:
+    QList<int> curveIndices;
+    for (int i = 0; i < srcG->curves(); ++i) {
+        const int ct = srcG->curveType(i);
+        if (ct != Graph::ErrorBars && ct != Graph::Pie && ct != Graph::Box && srcG->curve(i))
+            curveIndices.append(i);
+    }
+    if (curveIndices.size() < 2) {
+        showUxHint(tr("At least two curves are required to extract to layers."));
         return;
     }
+
+    const QString before = ml->captureUndoSnapshot();
+    const QRect srcGeo = srcG->geometry();
+    QList<Graph *> createdLayers;
+    for (int k = 1; k < curveIndices.size(); ++k) {
+        Graph *dstG = ml->addLayer(srcGeo.x(), srcGeo.y(), srcGeo.width(), srcGeo.height());
+        if (!dstG)
+            continue;
+        setPreferences(dstG);
+        if (cloneCurveBetweenGraphs(this, srcG, curveIndices[k], dstG)) {
+            dstG->setAutoScale();
+            dstG->refreshAutoAxisTitlesFromColumns();
+            dstG->replot();
+            createdLayers.append(dstG);
+        }
+    }
+    for (int k = curveIndices.size() - 1; k >= 1; --k)
+        srcG->removeCurve(curveIndices[k]);
+    srcG->setAutoScale();
+    srcG->refreshAutoAxisTitlesFromColumns();
+    srcG->replot();
+
+    ml->arrangeLayers(true, false);
+    if (!createdLayers.isEmpty())
+        ml->setActiveGraph(createdLayers.first());
+    ml->refreshLayerButtonBadges();
+    ml->pushUndoSnapshot(tr("Extract to Layers"), before);
+    if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
+        d_graph_inspector_dock->setTargetMultiLayer(ml, true);
+    if (statusBar())
+        statusBar()->showMessage(tr("Extracted %1 curves to separate layers in %2.")
+                                         .arg(curveIndices.size())
+                                         .arg(ml->name()),
+                                 3500);
+    emit modified();
 }
 
 void ApplicationWindow::deleteLayer()
@@ -5278,7 +5505,8 @@ static void syncSingleRightAxisColor(Graph *g)
         }
     }
     if (rightCurveCount == 1 && rightCurveIdx >= 0)
-        g->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
+        g->setAxisColorAuto(QwtPlot::yRight, true);
+    g->syncAxisColorToCurve(QwtPlot::yRight, rightCurveIdx);
 }
 } // namespace
 

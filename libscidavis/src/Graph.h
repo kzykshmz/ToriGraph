@@ -36,6 +36,7 @@
 #include <QEvent>
 #include <QMap>
 #include <functional>
+#include <limits>
 
 #include <qwt_plot.h>
 #include <qwt_plot_marker.h>
@@ -463,6 +464,7 @@ public slots:
     void contextMenuEvent(QContextMenuEvent *);
     void closeEvent(QCloseEvent *e);
     bool focusNextPrevChild(bool next);
+    bool eventFilter(QObject *watched, QEvent *e) override;
     //@}
 
     //! Set axis scale
@@ -565,6 +567,15 @@ public slots:
     Legend *newLegend(const QString &text);
     void reconstructLegend();
     bool hasLegend() { return legendMarkerID >= 0; };
+    void setLegendFramePinned(bool pinned);
+    bool isLegendFramePinned() const { return d_legend_frame_pinned; }
+    QPointF legendRelativePos() const { return d_legend_rel_pos; }
+    bool hasValidLegendRelativePos() const { return d_legend_rel_pos_valid; }
+    void setLegendRelativePos(const QPointF &relPos);
+    void captureLegendRelativePos();
+    void syncLegendRelativePosBeforeScaleChange();
+    bool repositionPinnedLegend();
+    void syncPinnedLegendOnReplot();
 
     //! Creates a new legend text using the curves titles
     QString legendText();
@@ -1191,6 +1202,18 @@ public:
     bool isAxisUserLocked(int axis) const;
     void setAxisUserLocked(int axis, bool locked);
     void cancelInlineScaleEditor();
+
+    enum class AxisDblClickRegion {
+        DefaultScale = 0,
+        LineAndTicks = 1,
+        TickLabels = 2
+    };
+    AxisDblClickRegion lastAxisDblClickRegion() const { return d_last_axis_dblclick_region; }
+    void clearLastAxisDblClickRegion()
+    {
+        d_last_axis_dblclick_region = AxisDblClickRegion::DefaultScale;
+    }
+    void reinstallAxisEventFilters();
     //! Data-independent curve series styling persisted in .qpt templates (B1-4).
     struct TemplateCurveStyle {
         int curveType = LineSymbols;
@@ -1220,6 +1243,51 @@ public:
     bool applyTemplateCurveStyle(int curveIndex, int styleIndex = -1);
     void applyTemplateCurveStylesToAll();
 
+    bool isAxisColorAuto(int axis) const
+    {
+        return (axis >= 0 && axis < 4) ? d_axis_color_auto[axis] : false;
+    }
+    void setAxisColorAuto(int axis, bool on);
+    bool isAxisColorManual(int axis) const
+    {
+        return (axis >= 0 && axis < 4) ? d_axis_color_manual[axis] : false;
+    }
+    void setAxisColorManual(int axis, bool on)
+    {
+        if (axis >= 0 && axis < 4)
+            d_axis_color_manual[axis] = on;
+    }
+    void syncAutoAxisColors();
+
+    struct GroupPlotSpec {
+        bool dependent = true;
+        int colorMode = 0; // 0: Auto (Palette), 1: Single, 2: ByPointsIndex, 3: ByPointsColormap
+        QString paletteName;
+        int lineIncrement = 0;   // 0: None, 1: Cycle styles, 2: All solid
+        int symbolIncrement = 0; // 0: None, 1: Cycle shapes, 2: Hollow/Filled, 3: Shapes+Hollow
+        int fillIncrement = 0;   // 0: None, 1: Auto fill match, 2: Cycle pattern
+        int pointCmapPreset = 2; // Viridis
+        QString pointZColumn;
+    };
+    const GroupPlotSpec &groupPlotSpec() const { return d_group_spec; }
+    void setGroupPlotSpec(const GroupPlotSpec &spec) { d_group_spec = spec; }
+
+    struct CurveLabelSpec {
+        bool enabled = false;
+        int format = 0;
+        int fontSize = 9;
+        QColor color = Qt::black;
+    };
+    CurveLabelSpec curveLabelSpec(int curveIndex) const
+    {
+        return d_curve_label_specs.value(curveIndex);
+    }
+    void setCurveLabelSpec(int curveIndex, const CurveLabelSpec &spec)
+    {
+        if (curveIndex >= 0)
+            d_curve_label_specs.insert(curveIndex, spec);
+    }
+
     QString placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore = nullptr,
                               int marginPx = 12);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
@@ -1244,6 +1312,18 @@ public:
     bool hasCustomTickLabels(int axis) const
     {
         return (axis >= 0 && axis < 4) && !d_custom_tick_positions[axis].isEmpty();
+    }
+    QVector<double> customTickPositions(int axis) const
+    {
+        return (axis >= 0 && axis < 4) ? d_custom_tick_positions[axis] : QVector<double>();
+    }
+    QStringList customTickLabels(int axis) const
+    {
+        return (axis >= 0 && axis < 4) ? d_custom_tick_labels[axis] : QStringList();
+    }
+    double customTickRotation(int axis) const
+    {
+        return (axis >= 0 && axis < 4) ? d_custom_tick_rotation[axis] : 0.0;
     }
     void setupPolarPlot(const QVector<double> &thetaDeg, const QVector<double> &radius,
                         const QString &seriesLabel = QString(), bool thetaInRadians = false);
@@ -1454,9 +1534,24 @@ private:
         QwtPlotItem *item = nullptr;
     };
     QVector<ShadedBandSpec> d_shaded_bands;
+    bool d_legend_frame_pinned = true;
+    bool d_legend_rel_pos_valid = false;
+    QPointF d_legend_rel_pos = QPointF(-1.0, -1.0);
+    double d_legend_last_x_val = std::numeric_limits<double>::quiet_NaN();
+    double d_legend_last_y_val = std::numeric_limits<double>::quiet_NaN();
+    double d_legend_scale_x1 = std::numeric_limits<double>::quiet_NaN();
+    double d_legend_scale_x2 = std::numeric_limits<double>::quiet_NaN();
+    double d_legend_scale_y1 = std::numeric_limits<double>::quiet_NaN();
+    double d_legend_scale_y2 = std::numeric_limits<double>::quiet_NaN();
+    AxisDblClickRegion d_last_axis_dblclick_region = AxisDblClickRegion::DefaultScale;
     bool d_point_colorbar_active = false;
     int d_pending_linked_parent_idx = -1;
     bool d_axis_title_auto[4] = { true, true, true, true };
+    bool d_axis_color_auto[4] = { false, false, false, false };
+    bool d_axis_color_manual[4] = { false, false, false, false };
+    bool d_syncing_auto_axis_colors = false;
+    GroupPlotSpec d_group_spec;
+    QMap<int, CurveLabelSpec> d_curve_label_specs;
     Column::UnitFormat d_axis_unit_format = Column::UnitFormat::Paren;
     bool d_refreshing_auto_titles = false;
     mutable QMap<int, QString> d_last_auto_curve_labels;

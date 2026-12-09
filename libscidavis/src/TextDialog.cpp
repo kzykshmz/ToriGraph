@@ -29,6 +29,7 @@
 
 #include "TextDialog.h"
 #include "ApplicationWindow.h"
+#include "CanvasInlineTextEditor.h"
 #include "Graph.h"
 #include "PlotStyleLimits.h"
 
@@ -235,11 +236,13 @@ void TextDialog::apply()
     if (selectedFont.family().trimmed().isEmpty())
         selectedFont.setFamily(QStringLiteral("Arial"));
 
-    // A changed text gets the m^2 / T_m shorthand turned into super/subscripts, as the axis
-    // titles do; an untouched text (which may hold a literal ^ or _) is passed on as it is.
+    // A changed text converts Origin escapes (\+(), \-(), \g(), etc.) and m^2 / T_m shorthand
+    // into super/subscripts and rich HTML; an untouched text keeps its exact stored form.
     QString text = textEditBox->toPlainText();
-    if (text != d_initial_text)
-        text = Graph::convertTypedScriptShorthand(text);
+    if (text == d_initial_text)
+        text = d_initial_raw_text;
+    else
+        text = CanvasInlineTextEditor::normalizeTypedRichText(text);
 
     if (textType == TextDialog::AxisTitle) {
         emit changeAlignment(alignment());
@@ -355,13 +358,15 @@ int TextDialog::angle()
 
 void TextDialog::setText(const QString &t)
 {
-    d_initial_text = t;
+    d_initial_raw_text = t;
+    const QString editable = CanvasInlineTextEditor::htmlToOriginRichText(t);
+    d_initial_text = editable;
     QTextCursor cursor = textEditBox->textCursor();
     // select the whole (old) text
     cursor.movePosition(QTextCursor::Start);
     cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
     // replace old text
-    cursor.insertText(t);
+    cursor.insertText(editable);
     // select the whole (new) text
     cursor.movePosition(QTextCursor::Start);
     cursor.movePosition(QTextCursor::End, QTextCursor::KeepAnchor);
