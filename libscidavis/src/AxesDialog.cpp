@@ -42,6 +42,7 @@
 #include "PlotStyleLimits.h"
 #include "ScaleDraw.h"
 #include "Table.h"
+#include "UxNavigation.h"
 #include "core/column/Column.h"
 
 #include <QColorDialog>
@@ -710,8 +711,8 @@ void AxesDialog::initScalesPage()
 
     boxScaleTypeLabel = new QLabel(tr("Type"));
     boxScaleType = new QComboBox();
-    boxScaleType->addItem(tr("linear"));
-    boxScaleType->addItem(tr("logarithmic"));
+    boxScaleType->addItem(tr("Linear"));
+    boxScaleType->addItem(tr("Log10"));
     middleLayout->addWidget(boxScaleTypeLabel, 2, 0);
     middleLayout->addWidget(boxScaleType, 2, 1);
 
@@ -1035,24 +1036,22 @@ void AxesDialog::initAxesPage()
         if (newWidth > width)
             width = newWidth;
     }
-    axesTitlesList->setMaximumWidth(axesTitlesList->iconSize().width() + width + 50);
+    axesTitlesList->setMaximumWidth(axesTitlesList->iconSize().width() + width + 42);
     // resize the list to the maximum width
     axesTitlesList->resize(axesTitlesList->maximumWidth(), axesTitlesList->height());
 
-    QHBoxLayout *topLayout = new QHBoxLayout();
-
-    QVBoxLayout *showAxisCol = new QVBoxLayout();
+    QHBoxLayout *showAxisRow = new QHBoxLayout();
+    showAxisRow->setContentsMargins(0, 0, 0, 0);
+    showAxisRow->setSpacing(12);
     boxShowAxis = new QCheckBox(tr("Show"));
     boxShowAxis->setChecked(true);
-    showAxisCol->addWidget(boxShowAxis);
+    showAxisRow->addWidget(boxShowAxis);
     boxAxisBackbone = new QCheckBox(tr("Show Axis Line (Backbone)"));
     boxAxisBackbone->setChecked(true);
-    showAxisCol->addWidget(boxAxisBackbone);
-    showAxisCol->addStretch();
-    topLayout->addLayout(showAxisCol);
+    showAxisRow->addWidget(boxAxisBackbone);
+    showAxisRow->addStretch(1);
 
     labelBox = new QGroupBox(tr("Title"));
-    topLayout->addWidget(labelBox, 1);
 
     QVBoxLayout *labelBoxLayout = new QVBoxLayout(labelBox);
     labelBoxLayout->setSpacing(2);
@@ -1187,7 +1186,7 @@ void AxesDialog::initAxesPage()
     boxBaseline = new QSpinBox();
     boxBaseline->setRange(-500, 1000);
     boxBaseline->setSuffix(QStringLiteral(" px"));
-    leftBoxLayout->addWidget(boxBaseline);
+    leftBoxLayout->addWidget(boxBaseline, 5, 1);
 
     boxShowLabels = new QGroupBox(tr("Show Labels"));
     boxShowLabels->setCheckable(true);
@@ -1267,15 +1266,28 @@ void AxesDialog::initAxesPage()
     applyAllRow->addWidget(buttonApplyAllAxes);
     applyAllRow->addStretch();
 
+    boxAxisUnitFormat->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    boxAxisUnitFormat->setMinimumContentsLength(14);
+    boxAxisType->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    boxMajorTicksType->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    boxMinorTicksType->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    boxFormat->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    boxFormat->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    boxFormat->setMinimumContentsLength(10);
+
     QVBoxLayout *rightLayout = new QVBoxLayout();
-    rightLayout->addLayout(topLayout);
+    rightLayout->setSpacing(6);
+    rightLayout->addLayout(showAxisRow);
+    rightLayout->addWidget(labelBox);
     rightLayout->addLayout(bottomLayout);
     rightLayout->addLayout(applyAllRow);
     rightLayout->addStretch(1);
 
     QHBoxLayout *mainLayout3 = new QHBoxLayout(axesInner);
+    mainLayout3->setContentsMargins(6, 6, 6, 6);
+    mainLayout3->setSpacing(8);
     mainLayout3->addWidget(axesTitlesList);
-    mainLayout3->addLayout(rightLayout);
+    mainLayout3->addLayout(rightLayout, 1);
 
     generalDialog.addTab(axesPage, tr("Axis"));
 
@@ -1417,7 +1429,7 @@ void AxesDialog::initFramePage()
     mainLayout->addWidget(boxAxes);
     mainLayout->addWidget(boxPresets);
 
-    generalDialog.addTab(frame, tr("General"));
+    generalDialog.addTab(frame, tr("Frame & Ticks"));
 
     // ColorButton only emits changed(QColor): a new frame colour alone must count as an edit.
     connect(boxFrameColor, &ColorButton::changed, this, [this](const QColor &) { markFrameDirty(); });
@@ -1449,7 +1461,7 @@ void AxesDialog::initReferenceLinesPage()
 
     QHBoxLayout *listBtns = new QHBoxLayout();
     btnRefAdd = new QPushButton(tr("Add"));
-    btnRefUpdate = new QPushButton(tr("Apply"));
+    btnRefUpdate = new QPushButton(tr("Update"));
     btnRefRemove = new QPushButton(tr("Remove"));
     btnRefClear = new QPushButton(tr("Clear"));
     listBtns->addWidget(btnRefAdd);
@@ -4109,12 +4121,46 @@ int AxesDialog::exec()
             lw->setCurrentRow(0);
     }
 
-    // 小さい画面でも初期サイズが画面からはみ出さないようにする(各タブは内部スクロールで補う)。
+    // 十分な領域がある画面では内部 QScrollArea が不要なスクロールバーや右端切れを出さないように、
+    // 全タブの中身の sizeHint をもとに初期サイズを計算する。
     if (!isVisible()) {
+        ensurePolished();
+        QSize contentMax(0, 0);
+        for (int ti = 0; ti < generalDialog.count(); ++ti) {
+            if (auto *sa = qobject_cast<QScrollArea *>(generalDialog.widget(ti))) {
+                if (QWidget *inner = sa->widget()) {
+                    if (QLayout *il = inner->layout())
+                        il->activate();
+                    contentMax = contentMax.expandedTo(inner->sizeHint());
+                }
+            } else if (QWidget *pg = generalDialog.widget(ti)) {
+                contentMax = contentMax.expandedTo(pg->sizeHint());
+            }
+        }
+        const int tabBarH =
+                generalDialog.tabBar() ? generalDialog.tabBar()->sizeHint().height() : 28;
+        const QSize totalHint = layout() ? layout()->totalSizeHint() : sizeHint();
+        QSize desired = sizeHint();
+        if (contentMax.isValid() && !contentMax.isEmpty()) {
+            const QMargins outerM = layout() ? layout()->contentsMargins() : QMargins(11, 11, 11, 11);
+            const int btnRowH = buttonOk ? buttonOk->sizeHint().height() + 12 : 42;
+            desired.setWidth(qMax(desired.width(), contentMax.width() + outerM.left() + outerM.right() + 18));
+            desired.setHeight(qMax(desired.height(),
+                                   contentMax.height() + tabBarH + btnRowH + outerM.top() + outerM.bottom() + 20));
+        }
+        desired = desired.expandedTo(totalHint);
         if (QScreen *scr = QGuiApplication::primaryScreen()) {
             const QSize maxSize = scr->availableGeometry().size() * 9 / 10;
-            resize(sizeHint().boundedTo(maxSize));
+            desired = desired.boundedTo(maxSize);
         }
+        resize(desired);
+    }
+
+    if (MultiLayer *targetMl = qobject_cast<MultiLayer *>(
+                property("targetMultiLayerPtr").value<QObject *>())) {
+        ToriUx::positionDialogBesideGraph(this, targetMl, parentWidget());
+    } else if (d_graph) {
+        ToriUx::positionDialogBesideGraph(this, d_graph->multiLayerParent(), parentWidget());
     }
 
     // 標準のモーダル exec()。以前は show() だけ呼んで 0 を返す疑似非ブロッキングだった。

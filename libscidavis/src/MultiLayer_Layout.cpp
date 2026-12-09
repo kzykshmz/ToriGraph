@@ -81,6 +81,7 @@
 
 #include "MultiLayer.h"
 #include "ApplicationWindow.h"
+#include "UxNavigation.h"
 #ifdef Q_OS_WIN
 #include "OleServer.h"
 #include "EmfPaintDevice.h"
@@ -201,7 +202,9 @@ void syncMultiLayerPageHost(MultiLayer *ml, QWidget *mainWidget, QWidget *canvas
                             const QSize &basePagePx, double pageZoom, const QColor &pageBgColor)
 {
     Q_UNUSED(ml);
-    const QColor pageFill = pageBgColor.isValid() ? pageBgColor : QColor(Qt::white);
+    const QColor pageFill = (pageBgColor.isValid() && pageBgColor.alpha() > 0)
+            ? pageBgColor
+            : QColor(Qt::white);
     if (canvas) {
         QPalette cpal = canvas->palette();
         cpal.setColor(QPalette::Window, pageFill);
@@ -267,7 +270,7 @@ void syncMultiLayerPageHost(MultiLayer *ml, QWidget *mainWidget, QWidget *canvas
         const QSize effBase =
                 (basePagePx.isValid() && basePagePx.width() >= 50 && basePagePx.height() >= 50)
                 ? basePagePx
-                : QSize(520, 520);
+                : QSize(640, 640);
         const QSize targetCanvasSize(qMax(80, qRound(effBase.width() * pageZoom)),
                                      qMax(80, qRound(effBase.height() * pageZoom)));
         const int pad = 8;
@@ -601,6 +604,7 @@ QSize MultiLayer::arrangeLayers(bool userSize)
         int availH = (rect.height() - (nRows - 1) * rowsSpace - top_margin - bottom_margin
                       - sumMarginH)
                 / nRows;
+        const int minCanvasFloor = d_allow_page_growth_for_layout ? 80 : 50;
         d_frame_clamped = false;
         if (d_frame_mm.isValid()) {
             // A fixed frame size (グラフ操作改善 2): the frame keeps its size whatever the page,
@@ -615,7 +619,7 @@ QSize MultiLayer::arrangeLayers(bool userSize)
             d_frame_clamped = scale < 1.0 - 1e-6;
             l_canvas_width = qMax(50, qRound(fw * scale));
             l_canvas_height = qMax(50, qRound(fh * scale));
-            gridOverflows = (availW < 50 || availH < 50);
+            gridOverflows = (availW < minCanvasFloor || availH < minCanvasFloor);
         } else if (d_keep_aspect_ratio) {
             int fitW = availW;
             int fitH = qRound(fitW / aspect);
@@ -625,11 +629,11 @@ QSize MultiLayer::arrangeLayers(bool userSize)
             }
             l_canvas_width = qMax(50, fitW);
             l_canvas_height = qMax(50, fitH);
-            gridOverflows = (fitW < 50 || fitH < 50);
+            gridOverflows = (fitW < minCanvasFloor || fitH < minCanvasFloor);
         } else {
             l_canvas_width = qMax(50, availW);
             l_canvas_height = qMax(50, availH);
-            gridOverflows = (availW < 50 || availH < 50);
+            gridOverflows = (availW < minCanvasFloor || availH < minCanvasFloor);
         }
         // ページを広げてよいのは利用者が配置をはっきり求めたときだけ（LayoutPageGrowthScope:
         // graph.arrange_layers、レイヤー配置ダイアログ、グラフの結合、graph.add_layer の再配置）。
@@ -659,9 +663,9 @@ QSize MultiLayer::arrangeLayers(bool userSize)
                 l_canvas_width = qMax(l_canvas_width, w);
                 l_canvas_height = qMax(l_canvas_height, h);
             } else {
-                if (availW < 50)
+                if (availW < minCanvasFloor)
                     l_canvas_width = minSide;
-                if (availH < 50)
+                if (availH < minCanvasFloor)
                     l_canvas_height = minSide;
             }
         }
@@ -1425,10 +1429,12 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
         activateGraph(btn);
 
     QMenu menu(this);
+    menu.addAction(IconLoader::duotoneIcon(QStringLiteral("plot-line-symbol"), 18, false),
+                   tr("&Add/Remove Curves..."), this, [this]() { emit showCurvesDialog(); });
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-arrange"), 18, false),
-                   tr("Layer Properties..."), this, [this]() { emit showPlotDialog(-1); });
+                   tr("&Layer Properties..."), this, [this]() { emit showPlotDialog(-1); });
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
-                   tr("Link Axes Scales..."), this, [this]() {
+                   tr("Link Axes &Scales..."), this, [this]() {
         LayerDialog dlg(this);
         dlg.setMultiLayer(this);
         dlg.exec();
@@ -1436,7 +1442,7 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
     });
     menu.addSeparator();
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("plot-double-y"), 18, false),
-                   tr("Enable Right-Y Axis on Active Layer (Double-Y)"), this, [this]() {
+                   tr("Enable &Right-Y Axis on Active Layer (Double-Y)"), this, [this]() {
         Graph *g = activeGraph() ? activeGraph() : layer(1);
         if (!g || !g->plotWidget())
             return;
@@ -1465,7 +1471,7 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
         pushUndoSnapshot(tr("Enable Right-Y Axis"), snap);
     });
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
-                   tr("Add Linked Overlay Layer (Twin-Axis)"), this, [this]() {
+                   tr("Add Linked &Overlay Layer (Twin-Axis)"), this, [this]() {
         const QString snap = captureUndoSnapshot();
         Graph *g = addLinkedLayer(activeGraph(), true, false, QString("x"), QString("y"));
         if (g && g->plotWidget()) {
@@ -1484,7 +1490,7 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
         pushUndoSnapshot(tr("Add Linked Layer"), snap);
     });
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-linked"), 18, false),
-                   tr("Add Linked Top-X / Right-Y Layer"), this, [this]() {
+                   tr("Add Linked &Top-X / Right-Y Layer"), this, [this]() {
         const QString snap = captureUndoSnapshot();
         Graph *g = addLinkedLayer(activeGraph(), true, true, QString("x"), QString("y"));
         if (g)
@@ -1493,7 +1499,7 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
         pushUndoSnapshot(tr("Add Linked Layer"), snap);
     });
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("layer-inset"), 18, false),
-                   tr("Add Zoom Inset Layer"), this, [this]() {
+                   tr("Add &Zoom Inset Layer"), this, [this]() {
         const QString snap = captureUndoSnapshot();
         addInsetLayer(activeGraph());
         refreshLayerButtonBadges();
@@ -1517,7 +1523,7 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
     menu.addSeparator();
     QAction *actRemove = menu.addAction(
             IconLoader::duotoneIcon(QStringLiteral("delete"), 18, false),
-            tr("Remove Layer"), this, [this]() {
+            tr("Re&move Layer"), this, [this]() {
                 const QString snap = captureUndoSnapshot();
                 const int prevGraphs = graphs;
                 if (graphs > 1)
@@ -1529,7 +1535,8 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
                     pushUndoSnapshot(tr("Remove Layer"), snap);
             });
     actRemove->setEnabled(graphs > 0);
-    menu.exec(globalPos);
+    ModernUiTheme::upgradeMenuIcons(&menu);
+    menu.exec(ToriUx::menuPosOutsideGraph(&menu, globalPos, activeGraph(), this));
 }
 
 void MultiLayer::setPageViewMode(bool enabled)
@@ -3300,7 +3307,7 @@ void MultiLayer::applySquareCanvasFrame70Percent()
             : QSize(qMax(160, qRound(d_base_page_px.width() * d_page_zoom)),
                     qMax(160, qRound(d_base_page_px.height() * d_page_zoom)));
     if (pageSz.width() < 120 || pageSz.height() < 120)
-        pageSz = QSize(520, 520);
+        pageSz = QSize(640, 640);
 
     const int nRows = qMax(1, rows);
     const int nCols = qMax(1, cols);

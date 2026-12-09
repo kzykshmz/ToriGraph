@@ -54,6 +54,7 @@
 #include "PiecewiseAndRobustFit.h"
 #include "Plot.h"
 #include "PlotCurve.h"
+#include "PlotStyleLimits.h"
 #include "PolynomialFit.h"
 #include "QwtBarCurve.h"
 #include "QwtErrorPlotCurve.h"
@@ -2004,6 +2005,9 @@ QJsonObject serializeAxisInfo(Graph *g, int qwtAxis)
     ax[QStringLiteral("divide_by")] = safeJsonDouble(g->tickDivideFactor(qwtAxis));
     ax[QStringLiteral("prefix")] = g->tickPrefix(qwtAxis);
     ax[QStringLiteral("suffix")] = g->tickSuffix(qwtAxis);
+    ax[QStringLiteral("axes_linewidth")] = plt ? plt->axesLinewidth() : 0;
+    ax[QStringLiteral("ticks_linewidth")] = g->ticksLinewidth();
+    ax[QStringLiteral("has_own_ticks_linewidth")] = g->hasOwnTicksLinewidth();
 
     const Graph::AxisBreakSpec brk = g->axisBreak(qwtAxis);
     QJsonObject brkObj;
@@ -2076,6 +2080,10 @@ QJsonObject serializeGraphInfo(MultiLayer *ml)
         lObj[QStringLiteral("is_active")] = (g == ml->activeGraph());
         lObj[QStringLiteral("framed")] = g->framed();
         lObj[QStringLiteral("frame_width")] = g->canvasFrameWidth();
+        lObj[QStringLiteral("axes_linewidth")] =
+                g->plotWidget() ? g->plotWidget()->axesLinewidth() : 0;
+        lObj[QStringLiteral("ticks_linewidth")] = g->ticksLinewidth();
+        lObj[QStringLiteral("has_own_ticks_linewidth")] = g->hasOwnTicksLinewidth();
         lObj[QStringLiteral("antialiasing")] = g->antialiasing();
         lObj[QStringLiteral("is_ternary")] = g->isTernaryPlot();
         lObj[QStringLiteral("has_legend")] = (g->legend() != nullptr);
@@ -3029,6 +3037,27 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                     params.contains(QStringLiteral("suffix"))
                             ? optionalJsonString(params, QStringLiteral("suffix"))
                             : g->tickSuffix(ax));
+        }
+        const bool hasAxesLw = params.contains(QStringLiteral("axes_linewidth"))
+                && !params.value(QStringLiteral("axes_linewidth")).isNull();
+        const bool hasFrameLw = params.contains(QStringLiteral("frame_line_width"))
+                && !params.value(QStringLiteral("frame_line_width")).isNull();
+        if (hasAxesLw || hasFrameLw) {
+            const QString key = hasAxesLw ? QStringLiteral("axes_linewidth")
+                                          : QStringLiteral("frame_line_width");
+            const int minLw = int(std::ceil(PlotStyleLimits::kAxisLineWidthMin));
+            const int maxLw = int(PlotStyleLimits::kAxisLineWidthMax);
+            const int lw =
+                    parseBoundedInt(params, key, plt ? plt->axesLinewidth() : 2, minLw, maxLw);
+            g->setAxesLinewidth(lw);
+        }
+        if (params.contains(QStringLiteral("ticks_linewidth"))
+            && !params.value(QStringLiteral("ticks_linewidth")).isNull()) {
+            const int maxLw = int(PlotStyleLimits::kAxisLineWidthMax);
+            const int tw = parseBoundedInt(
+                    params, QStringLiteral("ticks_linewidth"),
+                    g->hasOwnTicksLinewidth() ? g->ticksLinewidth() : 0, 0, maxLw);
+            g->setTicksLinewidth(tw);
         }
         if (plt)
             plt->updateLayout();

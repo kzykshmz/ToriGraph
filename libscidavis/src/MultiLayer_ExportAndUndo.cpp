@@ -325,7 +325,7 @@ ExportPageMetrics computeExportPageMetrics(MultiLayer *ml)
         }
     }
     QWidget *cv = ml->canvasWidget();
-    const QRect cvRect = (cv && !cv->rect().isEmpty()) ? cv->rect() : QRect(0, 0, 520, 520);
+    const QRect cvRect = (cv && !cv->rect().isEmpty()) ? cv->rect() : QRect(0, 0, 640, 640);
     if (!m.layersRect.isEmpty()) {
         m.layersRect.adjust(-ml->leftMargin(), -ml->topMargin(), ml->rightMargin(),
                             ml->bottomMargin());
@@ -486,7 +486,8 @@ QImage MultiLayer::renderPageToImage(int effectiveDpi, bool transparent, QString
         return QImage();
     }
 
-    const QColor pageBg = d_page_bg_color.isValid() ? d_page_bg_color : QColor(Qt::white);
+    const QColor pageBg =
+            d_page_bg_color.isValid() ? d_page_bg_color : QColor(255, 255, 255, 0);
     const bool useAlphaFormat = transparent || (pageBg.alpha() < 255);
     // Paint onto Format_ARGB32 even for opaque exports so Qt5's Windows raster engine uses
     // grayscale font AA instead of ClearType LCD RGB subpixel fringes on publication images.
@@ -643,6 +644,19 @@ bool MultiLayer::exportImageChecked(const QString &fileName, int quality, bool t
 
     QImageWriter writer(fileName);
     const QString ext = QFileInfo(fileName).suffix().toLower();
+    const bool opaqueOnlyExt = (ext == QLatin1String("jpg") || ext == QLatin1String("jpeg")
+                                || ext == QLatin1String("bmp") || ext == QLatin1String("ppm")
+                                || ext == QLatin1String("xbm") || ext == QLatin1String("xpm"));
+    if (opaqueOnlyExt && image.hasAlphaChannel()) {
+        QImage flat(image.size(), QImage::Format_RGB32);
+        flat.fill(Qt::white);
+        QPainter fp(&flat);
+        fp.drawImage(0, 0, image);
+        fp.end();
+        flat.setDotsPerMeterX(image.dotsPerMeterX());
+        flat.setDotsPerMeterY(image.dotsPerMeterY());
+        image = std::move(flat);
+    }
     if (ext == QLatin1String("tif") || ext == QLatin1String("tiff"))
         writer.setCompression(1); // LZW
     const bool isPng = (ext == QLatin1String("png"));
@@ -913,7 +927,8 @@ void MultiLayer::exportPainter(QPainter &painter, bool keepAspect, QRect rect, Q
     painter.scale((double)size.width() / (double)qMax(1, rect.width()),
                   (double)size.height() / (double)qMax(1, rect.height()));
 
-    const QColor pageBg = d_page_bg_color.isValid() ? d_page_bg_color : QColor(Qt::white);
+    const QColor pageBg =
+            d_page_bg_color.isValid() ? d_page_bg_color : QColor(255, 255, 255, 0);
     if (pageBg.alpha() > 0)
         painter.fillRect(QRect(QPoint(0, 0), rect.size()), QBrush(pageBg));
 
@@ -1111,10 +1126,10 @@ bool MultiLayer::restorePhase5Tag(const QString &line)
         }
         d_page_unit = static_cast<PageUnit>(qBound(0, a.value("unit", "0").toInt(), 3));
         d_page_dpi = qBound(36, a.value("dpi", "300").toInt(), 2400);
-        d_page_width_val = qMax(1.0, a.value("w", "520").toDouble());
-        d_page_height_val = qMax(1.0, a.value("h", "520").toDouble());
-        const QColor bg(a.value("bg", "#ffffffff"));
-        setPageBackgroundColor(bg.isValid() ? bg : QColor(Qt::white));
+        d_page_width_val = qMax(1.0, a.value("w", "640").toDouble());
+        d_page_height_val = qMax(1.0, a.value("h", "640").toDouble());
+        const QColor bg(a.value("bg", "#00ffffff"));
+        setPageBackgroundColor(bg.isValid() ? bg : QColor(255, 255, 255, 0));
 
         const double screenPpi = 96.0;
         double pxW = d_page_width_val;
@@ -2630,10 +2645,10 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
     d_page_view_mode = false;
     d_page_zoom = 1.0;
     d_page_dpi = 300;
-    d_page_width_val = 520.0;
-    d_page_height_val = 520.0;
-    d_base_page_px = QSize(520, 520);
-    d_page_bg_color = QColor(Qt::white);
+    d_page_width_val = 640.0;
+    d_page_height_val = 640.0;
+    d_base_page_px = QSize(640, 640);
+    d_page_bg_color = QColor(255, 255, 255, 0);
     d_keep_aspect_ratio = false;
     d_target_aspect_ratio = 0.0;
     d_frame_mm = QSizeF();

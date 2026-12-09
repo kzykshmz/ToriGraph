@@ -1732,8 +1732,10 @@ bool Table::fillProjectMenu(QMenu *menu)
         self->adjustActionNames();
         if (auto *f = self->findChild<TableLangChangeFilter *>(
                     QStringLiteral("_tg_table_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu)
+            if (f->projectMenu
+                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Worksheet")) {
                 f->projectMenu->setTitle(Table::tr("&Table"));
+            }
             if (f->submenuSetAs)
                 f->submenuSetAs->setTitle(Table::tr("S&et Column(s) As"));
             if (f->submenuFill)
@@ -1990,8 +1992,10 @@ void Table::createActions()
         self->adjustActionNames();
         if (auto *f = self->findChild<TableLangChangeFilter *>(
                     QStringLiteral("_tg_table_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu)
+            if (f->projectMenu
+                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Worksheet")) {
                 f->projectMenu->setTitle(Table::tr("&Table"));
+            }
             if (f->submenuSetAs)
                 f->submenuSetAs->setTitle(Table::tr("S&et Column(s) As"));
             if (f->submenuFill)
@@ -2070,8 +2074,10 @@ void Table::addActionsToView()
         self->adjustActionNames();
         if (auto *f = self->findChild<TableLangChangeFilter *>(
                     QStringLiteral("_tg_table_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu)
+            if (f->projectMenu
+                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Worksheet")) {
                 f->projectMenu->setTitle(Table::tr("&Table"));
+            }
             if (f->submenuSetAs)
                 f->submenuSetAs->setTitle(Table::tr("S&et Column(s) As"));
             if (f->submenuFill)

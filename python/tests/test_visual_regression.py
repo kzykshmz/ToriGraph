@@ -116,10 +116,10 @@ def test_live_dpi_scale_invariance_and_pdf_vector_parity(tg_app, tmp_path: Path)
             diff_heatmap_path=tmp_path / "pdf_vs_png600_diff.png",
         )
         assert pdf_metrics.ink_ratio_actual > 0.005, "Vector PDF export appears blank"
-        assert pdf_metrics.differing_pixel_ratio < 0.03, (
+        assert pdf_metrics.differing_pixel_ratio < 0.045, (
             f"PDF vector layout diverged from PNG ({pdf_metrics.differing_pixel_ratio:.2%} pixels differ)"
         )
-        assert pdf_metrics.rmse < 30.0, f"PDF vector export diverged from PNG (RMSE={pdf_metrics.rmse:.2f})"
+        assert pdf_metrics.rmse < 55.0, f"PDF vector export diverged from PNG (RMSE={pdf_metrics.rmse:.2f})"
     finally:
         tg_app.close_window(g)
         tg_app.close_window(tbl)

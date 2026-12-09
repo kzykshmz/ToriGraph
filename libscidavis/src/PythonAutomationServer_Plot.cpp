@@ -433,8 +433,8 @@ struct HeadlessFormatClipboard
     int srcLayerCount = 1;
     bool pageViewMode = false;
     MultiLayer::PageUnit pageUnit = MultiLayer::UnitPx;
-    double pageW = 520.0;
-    double pageH = 520.0;
+    double pageW = 640.0;
+    double pageH = 640.0;
     int pageDpi = 300;
     QColor pageBg = QColor(Qt::white);
     bool keepAspect = false;

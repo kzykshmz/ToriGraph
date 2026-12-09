@@ -28,6 +28,7 @@
 #include "ScaleDraw.h"
 #include "ScalePicker.h"
 #include "Table.h"
+#include "UxNavigation.h"
 #include "future/core/column/Column.h"
 
 #include <QApplication>
@@ -68,6 +69,7 @@
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_curve.h>
 #include <qwt_scale_div.h>
+#include <qwt_scale_draw.h>
 #include <qwt_scale_engine.h>
 #include <qwt_scale_widget.h>
 #include <qwt_text_label.h>
@@ -650,17 +652,14 @@ void GraphMiniToolbar::applyThemeStyle()
             "  border: 1px solid %5;"
             "  border-radius: 5px;"
             "  padding: 3px 6px;"
-            "  min-width: 26px;"
             "  min-height: 26px;"
             "}"
             "QToolButton[miniStepper=\"true\"] {"
-            "  min-width: 20px;"
             "  padding: 2px 4px;"
             "}"
             "QToolButton[miniReadout=\"true\"] {"
             "  font-size: 9.5pt;"
             "  font-weight: 600;"
-            "  min-width: 40px;"
             "  padding: 2px 6px;"
             "}"
             "QToolButton:hover {"
@@ -690,6 +689,9 @@ void GraphMiniToolbar::applyThemeStyle()
                                pal.textPrimary.name(), pal.surfaceAltBg.name(),
                                pal.borderSubtle.name(), pal.accentSoftBg.name(),
                                pal.accent.name(), pal.accentHover.name());
+    const QFont btnFont(QStringLiteral("Yu Gothic UI"), 10, QFont::DemiBold);
+    if (font() != btnFont)
+        setFont(btnFont);
     if (styleSheet() != qss)
         setStyleSheet(qss);
     s_applying = false;
@@ -741,11 +743,21 @@ void GraphMiniToolbar::clearButtons()
         while ((child = row->takeAt(0)) != nullptr) {
             if (QWidget *w = child->widget()) {
                 w->hide();
+                w->setParent(nullptr);
                 w->deleteLater();
             }
             delete child;
         }
     }
+    if (d_rows_layout) {
+        for (QHBoxLayout *row : d_extra_rows) {
+            d_rows_layout->removeItem(row);
+            delete row;
+        }
+        d_extra_rows.clear();
+        d_rows_layout->invalidate();
+    }
+    d_layout->invalidate();
 }
 
 int GraphMiniToolbar::wrapWidthLimit() const
@@ -795,8 +807,18 @@ void GraphMiniToolbar::wrapRowsToFit()
     }
     const int margins = 10; // left + right of the outer layout
     const int limit = wrapWidthLimit() - margins;
-    if (d_layout->sizeHint().width() <= limit)
+    if (d_layout->sizeHint().width() <= limit) {
+        if (!d_extra_rows.isEmpty()) {
+            for (QHBoxLayout *row : d_extra_rows) {
+                d_rows_layout->removeItem(row);
+                delete row;
+            }
+            d_extra_rows.clear();
+        }
+        d_layout->invalidate();
+        d_rows_layout->invalidate();
         return;
+    }
 
     // The bar in groups, each opened by a separator line; the groups fill rows in order.
     auto isSeparator = [](QWidget *w) {
@@ -866,10 +888,13 @@ QToolButton *GraphMiniToolbar::addActionBtn(const QString &text, const QString &
     QToolButton *btn = new QToolButton(this);
     btn->setText(text);
     btn->setToolTip(tooltip);
+    btn->setAccessibleName(!text.isEmpty() ? text : tooltip);
     btn->setFocusPolicy(Qt::TabFocus);
     btn->setCheckable(checkable);
     if (checkable)
         btn->setChecked(checked);
+    const QFont btnFont(QStringLiteral("Yu Gothic UI"), 10, QFont::DemiBold);
+    btn->setFont(btnFont);
     if (!semanticIconId.isEmpty()) {
         const QIcon ico = miniToolbarDuotoneIcon(semanticIconId, checkable);
         if (!ico.isNull()) {
@@ -878,6 +903,18 @@ QToolButton *GraphMiniToolbar::addActionBtn(const QString &text, const QString &
             btn->setToolButtonStyle(text.isEmpty() ? Qt::ToolButtonIconOnly
                                                    : Qt::ToolButtonTextBesideIcon);
         }
+    } else if (!text.isEmpty()) {
+        btn->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    }
+    if (!text.isEmpty()) {
+        btn->ensurePolished();
+        const int textPx = qMax(QFontMetrics(btnFont).horizontalAdvance(text),
+                                btn->fontMetrics().horizontalAdvance(text));
+        const int iconExtra = !semanticIconId.isEmpty() ? 46 : 26;
+        btn->setMinimumSize(qMax(30, textPx + iconExtra), 28);
+        btn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
+    } else {
+        btn->setMinimumSize(32, 28);
     }
     connect(btn, SIGNAL(clicked()), this, slotName);
     d_layout->addWidget(btn);
@@ -903,6 +940,19 @@ void GraphMiniToolbar::foldSecondaryActions(int first, int last)
     more->setObjectName(QStringLiteral("MiniMoreActions"));
     more->setText(tr("More..."));
     more->setToolTip(tr("More..."));
+    more->setAccessibleName(tr("More..."));
+    more->setToolButtonStyle(Qt::ToolButtonTextOnly);
+    QFont moreFont = font();
+    moreFont.setPointSize(10);
+    moreFont.setWeight(QFont::DemiBold);
+    more->setFont(moreFont);
+    more->ensurePolished();
+    more->setMinimumSize(qMax(54,
+                              qMax(QFontMetrics(moreFont).horizontalAdvance(more->text()),
+                                   more->fontMetrics().horizontalAdvance(more->text()))
+                                      + 24),
+                         28);
+    more->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     more->setFocusPolicy(Qt::TabFocus);
     QList<QPointer<QToolButton>> buttons;
     for (int i = first; i <= last; ++i) {
@@ -938,8 +988,7 @@ void GraphMiniToolbar::foldSecondaryActions(int first, int last)
         const long curveKey = graph && target == TargetCurve && curve >= 0
                         && curve < graph->curves() ? graph->curveKey(curve) : -1;
         Legend *legend = d_legend;
-        d_in_modal_dialog = true;
-        QAction *chosen = menu.exec(more->mapToGlobal(QPoint(0, more->height())));
+        QAction *chosen = execNonOverlappingMenu(menu, more);
         if (!self)
             return;
         d_in_modal_dialog = false;
@@ -959,61 +1008,61 @@ void GraphMiniToolbar::foldSecondaryActions(int first, int last)
 
 QRect GraphMiniToolbar::computeAvailableBounds(const QPoint &anchorGlobal) const
 {
-    QScreen *scr = QGuiApplication::screenAt(anchorGlobal);
-    if (!scr)
-        scr = QGuiApplication::primaryScreen();
-    QRect avail = scr ? scr->availableGeometry().adjusted(4, 4, -4, -4)
-                      : QRect(0, 0, 1920, 1080);
+    return ToriUx::workspacePopupBounds(d_graph, anchorGlobal, true);
+}
 
-    ApplicationWindow *d_app = findAppWindow(d_graph);
-    if (d_app && d_app->isVisible()) {
-        const QRect appWin = d_app->frameGeometry().adjusted(6, 6, -6, -6).intersected(avail);
-        if (appWin.width() >= 80 && appWin.height() >= 48)
-            avail = appWin;
+QPoint GraphMiniToolbar::computeBarPosition(const QPoint &anchorGlobal, const QRect &avail) const
+{
+    const QRect canvasAvoid = ToriUx::graphCanvasRectGlobal(d_graph);
+    const QRect plotAvoid = ToriUx::graphPlotRectGlobal(d_graph);
+    const QRect targetAvoid = targetAvoidRectGlobal();
+    QRect primaryAvoid = canvasAvoid;
+    if (targetAvoid.isValid())
+        primaryAvoid = primaryAvoid.isValid() ? primaryAvoid.united(targetAvoid) : targetAvoid;
+    QRect secondaryAvoid = plotAvoid;
+    if (targetAvoid.isValid())
+        secondaryAvoid = secondaryAvoid.isValid() ? secondaryAvoid.united(targetAvoid) : targetAvoid;
 
-        if (d_app->graphInspectorDock() && d_app->graphInspectorDock()->isVisible()
-            && !d_app->graphInspectorDock()->isFloating()) {
-            const QRect dockGlobal(d_app->graphInspectorDock()->mapToGlobal(QPoint(0, 0)),
-                                   d_app->graphInspectorDock()->size());
-            if (dockGlobal.left() > avail.left() + 120 && dockGlobal.left() - 6 >= avail.left())
-                avail.setRight(std::min(avail.right(), dockGlobal.left() - 6));
-            else if (dockGlobal.right() < avail.right() - 120
-                     && dockGlobal.right() + 6 <= avail.right())
-                avail.setLeft(std::max(avail.left(), dockGlobal.right() + 6));
-        }
+    ToriUx::PopupAnchorSide prefSide = ToriUx::PopupAnchorSide::Above;
+    if (d_target == TargetAxisTitle) {
+        if (d_axis_id == QwtPlot::xBottom)
+            prefSide = ToriUx::PopupAnchorSide::Below;
+        else if (d_axis_id == QwtPlot::yLeft)
+            prefSide = ToriUx::PopupAnchorSide::Left;
+        else if (d_axis_id == QwtPlot::yRight)
+            prefSide = ToriUx::PopupAnchorSide::Right;
+    } else if (d_target == TargetAxis) {
+        if (d_axis_id == QwtPlot::xBottom)
+            prefSide = ToriUx::PopupAnchorSide::Below;
+        else if (d_axis_id == QwtPlot::yLeft)
+            prefSide = ToriUx::PopupAnchorSide::Left;
+        else if (d_axis_id == QwtPlot::yRight)
+            prefSide = ToriUx::PopupAnchorSide::Right;
     }
 
+    const QSize barSz(std::max(1, width()), std::max(1, height()));
+
+    // Keep the toolbar horizontally within MultiLayer first when tiled beside another window,
+    // expanding to full workspace bounds if Above/Below inside MultiLayer cannot clear the canvas.
     if (d_graph) {
         if (MultiLayer *ml = d_graph->multiLayerParent()) {
             if (ml->isVisible()) {
-                const QRect mlRect(ml->mapToGlobal(QPoint(0, 0)), ml->size());
-                const QRect innerMl = mlRect.adjusted(6, 6, -6, -6).intersected(avail);
-                if (innerMl.width() >= width() && innerMl.height() >= height()) {
-                    avail = innerMl;
-                } else if (!innerMl.isEmpty()) {
-                    // When a split pane is narrower than the toolbar, clamping both horizontal
-                    // edges to innerMl would push maxX=avail.left() into GraphInspectorDock.
-                    if (innerMl.width() >= width()) {
-                        avail.setLeft(std::max(avail.left(), innerMl.left()));
-                        avail.setRight(std::min(avail.right(), innerMl.right()));
-                    } else if (innerMl.right() < avail.right()
-                               && innerMl.right() - width() >= avail.left()) {
-                        avail.setRight(innerMl.right());
-                    }
-                    if (innerMl.height() >= height()) {
-                        avail.setTop(std::max(avail.top(), innerMl.top()));
-                        avail.setBottom(std::min(avail.bottom(), innerMl.bottom()));
-                    }
+                const QRect mlGlobal(ml->mapToGlobal(QPoint(0, 0)), ml->size());
+                const QRect mlBand(mlGlobal.left(), avail.top(), mlGlobal.width(), avail.height());
+                const QRect mlClipped = mlBand.intersected(avail);
+                if (mlClipped.width() >= barSz.width() && mlClipped.height() >= barSz.height()) {
+                    const QPoint ptInMl = ToriUx::placeRectOutsideAvoid(
+                            barSz, anchorGlobal, primaryAvoid, secondaryAvoid, mlClipped,
+                            prefSide, QRect(), 8);
+                    if (!primaryAvoid.isValid() || !QRect(ptInMl, barSz).intersects(primaryAvoid))
+                        return ptInMl;
                 }
             }
         }
     }
 
-    if (avail.right() < avail.left())
-        avail.setRight(avail.left());
-    if (avail.bottom() < avail.top())
-        avail.setBottom(avail.top());
-    return avail;
+    return ToriUx::placeRectOutsideAvoid(barSz, anchorGlobal, primaryAvoid, secondaryAvoid, avail,
+                                         prefSide, QRect(), 8);
 }
 
 void GraphMiniToolbar::reclampToAvailableBounds()
@@ -1028,12 +1077,16 @@ void GraphMiniToolbar::reclampToAvailableBounds()
             refGlobal = QCursor::pos();
     }
     const QRect avail = computeAvailableBounds(refGlobal);
-    const int maxX = std::max(avail.left(), avail.right() - width());
-    const int maxY = std::max(avail.top(), avail.bottom() - height());
+    const QRect curRect(pos(), size());
+    const QRect canvasAvoid = ToriUx::graphCanvasRectGlobal(d_graph);
+    const QRect targetAvoid = targetAvoidRectGlobal();
+    const bool insideAvail = avail.contains(curRect);
+    const bool touchesCanvas = canvasAvoid.isValid() && curRect.intersects(canvasAvoid);
+    const bool touchesTarget = targetAvoid.isValid() && curRect.intersects(targetAvoid);
+    if (insideAvail && !touchesCanvas && !touchesTarget)
+        return;
 
-    QPoint pt = pos();
-    pt.setX(std::min(std::max(pt.x(), avail.left()), maxX));
-    pt.setY(std::min(std::max(pt.y(), avail.top()), maxY));
+    const QPoint pt = computeBarPosition(refGlobal, avail);
     if (pt != pos())
         move(pt);
 }
@@ -1067,36 +1120,11 @@ void GraphMiniToolbar::showNearGlobalPos(const QPoint &globalPos)
     applyThemeStyle();
     wrapRowsToFit();
     adjustSize();
-    QPoint pt(globalPos.x() + 10, globalPos.y() - height() - 10);
 
     const QRect avail = computeAvailableBounds(globalPos);
-    const int maxX = std::max(avail.left(), avail.right() - width());
-    const int maxY = std::max(avail.top(), avail.bottom() - height());
-
-    if (pt.y() < avail.top())
-        pt.setY(globalPos.y() + 14);
-
-    pt.setX(std::min(std::max(pt.x(), avail.left()), maxX));
-    pt.setY(std::min(std::max(pt.y(), avail.top()), maxY));
-
-    // The bar must not hide the text the user just picked (a vertical axis title is taller
-    // than the gap above the click): move it above that text, or below it if there is no room.
-    const QRect avoid = targetAvoidRectGlobal();
-    if (avoid.isValid() && QRect(pt, size()).intersects(avoid)) {
-        const int above = avoid.top() - height() - 8;
-        const int below = avoid.bottom() + 8;
-        if (above >= avail.top())
-            pt.setY(above);
-        else if (below <= maxY)
-            pt.setY(below);
-        else if (avoid.right() + 8 <= maxX)
-            pt.setX(avoid.right() + 8);
-        pt.setX(std::min(std::max(pt.x(), avail.left()), maxX));
-        pt.setY(std::min(std::max(pt.y(), avail.top()), maxY));
-    }
+    const QPoint pt = computeBarPosition(globalPos, avail);
 
     move(pt);
-    reclampToAvailableBounds();
     ensureEventFilterInstalled();
     show();
     raise();
@@ -1392,6 +1420,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         // 1. Color swatch
         QToolButton *colorBtn =
                 addActionBtn(tr("Color"), tr("Select Curve Color"), SLOT(onCurvePickColor()));
+        colorBtn->setObjectName(QStringLiteral("MiniCurveColor"));
         colorBtn->setIcon(makeColorSwatchIcon(curCol, isHollow));
         colorBtn->setIconSize(QSize(16, 16));
         colorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -1400,11 +1429,14 @@ void GraphMiniToolbar::rebuildCurrentButtons()
 
         // 2-4. Line / Scatter / Line + Symbol
         addActionBtn(QString(), tr("Line"), SLOT(onCurveStyleLine()), true,
-                     hasLine && !hasSym, QStringLiteral("plot-line"));
+                     hasLine && !hasSym, QStringLiteral("plot-line"))
+                ->setObjectName(QStringLiteral("MiniCurveLine"));
         addActionBtn(QString(), tr("Scatter"), SLOT(onCurveStyleScatter()), true,
-                     !hasLine && hasSym, QStringLiteral("plot-scatter"));
+                     !hasLine && hasSym, QStringLiteral("plot-scatter"))
+                ->setObjectName(QStringLiteral("MiniCurveScatter"));
         addActionBtn(QString(), tr("Line + Symbol"), SLOT(onCurveStyleLineSymbol()), true,
-                     hasLine && hasSym, QStringLiteral("plot-line-symbol"));
+                     hasLine && hasSym, QStringLiteral("plot-line-symbol"))
+                ->setObjectName(QStringLiteral("MiniCurveLineSymbol"));
 
         // 5. Line width: - [readout pt] +
         const double curW = effectivePenWidthF(c->pen(), 1.0);
@@ -1414,6 +1446,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 hasLine ? tr("Decrease Line Width (current: %1 pt)").arg(wStr)
                         : tr("Line is hidden (Scatter mode) — click + or the width readout to show line"),
                 SLOT(onCurveLineWidthDec()));
+        wDecBtn->setObjectName(QStringLiteral("MiniCurveWidthDec"));
         wDecBtn->setProperty("miniStepper", true);
         wDecBtn->setEnabled(hasLine);
 
@@ -1422,6 +1455,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 hasLine ? tr("Line Width: %1 pt — click to choose a preset").arg(wStr)
                         : tr("Line Width: Off (Scatter mode) — click to show line"),
                 SLOT(onCurvePickLineWidth()));
+        wReadoutBtn->setObjectName(QStringLiteral("MiniCurveWidthReadout"));
         wReadoutBtn->setProperty("miniReadout", true);
 
         QToolButton *wIncBtn = addActionBtn(
@@ -1429,6 +1463,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 hasLine ? tr("Increase Line Width (current: %1 pt)").arg(wStr)
                         : tr("Show Line (currently hidden in Scatter mode)"),
                 SLOT(onCurveLineWidthInc()));
+        wIncBtn->setObjectName(QStringLiteral("MiniCurveWidthInc"));
         wIncBtn->setProperty("miniStepper", true);
 
         QToolButton *lineStyleBtn = addActionBtn(tr("Line style"), tr("Line style"),
@@ -1441,6 +1476,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         // 6. Symbol shape quick picker (● ■ ▲ ▼ ◆ ★ × None)
         QToolButton *symShapeBtn =
                 addActionBtn(QString(), tr("Select Symbol Shape"), SLOT(onCurvePickSymbolShape()));
+        symShapeBtn->setObjectName(QStringLiteral("MiniCurveSymbolShape"));
         symShapeBtn->setIcon(makeSymbolShapeIcon(c->symbol().style(), curCol, isHollow));
         symShapeBtn->setIconSize(QSize(16, 16));
         symShapeBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -1448,6 +1484,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         // 7. 1-click Hollow / Filled (○ / ●) toggle
         QToolButton *hollowBtn = addActionBtn(QString(), tr("Hollow Symbol (White Fill)"),
                                               SLOT(onCurveToggleHollowSymbol()), true, isHollow);
+        hollowBtn->setObjectName(QStringLiteral("MiniCurveHollow"));
         hollowBtn->setIcon(makeHollowSymbolIcon(pal.textPrimary, Qt::white));
         hollowBtn->setIconSize(QSize(16, 16));
         hollowBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -1460,6 +1497,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 hasSym ? tr("Decrease Symbol Size (current: %1 pt)").arg(sStr)
                        : tr("Symbols are hidden — click + or the size readout to show symbols"),
                 SLOT(onCurveSymbolSizeDec()));
+        sDecBtn->setObjectName(QStringLiteral("MiniCurveSymbolSizeDec"));
         sDecBtn->setProperty("miniStepper", true);
         sDecBtn->setEnabled(hasSym);
 
@@ -1468,6 +1506,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 hasSym ? tr("Symbol Size: %1 pt — click to choose a preset").arg(sStr)
                        : tr("Symbol Size: Off — click to show symbols"),
                 SLOT(onCurvePickSymbolSize()));
+        sReadoutBtn->setObjectName(QStringLiteral("MiniCurveSymbolSizeReadout"));
         sReadoutBtn->setProperty("miniReadout", true);
 
         QToolButton *sIncBtn = addActionBtn(
@@ -1475,6 +1514,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 hasSym ? tr("Increase Symbol Size (current: %1 pt)").arg(sStr)
                        : tr("Show Symbols (currently hidden)"),
                 SLOT(onCurveSymbolSizeInc()));
+        sIncBtn->setObjectName(QStringLiteral("MiniCurveSymbolSizeInc"));
         sIncBtn->setProperty("miniStepper", true);
 
         addSeparatorLine();
@@ -1483,6 +1523,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         const bool onRightY = (c->yAxis() == QwtPlot::yRight);
         QToolButton *rightYBtn = addActionBtn(QString(), tr("Assign to Right Y Axis"),
                                               SLOT(onCurveToggleRightY()), true, onRightY);
+        rightYBtn->setObjectName(QStringLiteral("MiniCurveRightY"));
         rightYBtn->setIcon(makeRightYAxisIcon(pal.textPrimary));
         rightYBtn->setIconSize(QSize(16, 16));
         rightYBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -1492,6 +1533,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
             QToolButton *matchYBtn =
                     addActionBtn(QString(), tr("Match Y-Right Axis Color"),
                                  SLOT(onCurveMatchRightYColor()));
+            matchYBtn->setObjectName(QStringLiteral("MiniCurveMatchRightY"));
             matchYBtn->setIcon(makeMatchRightYIcon(curCol));
             matchYBtn->setIconSize(QSize(16, 16));
             matchYBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -1532,13 +1574,20 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         else
             errTip = tr("Add Error Bars / Error Band...");
         addActionBtn(QString(), errTip, SLOT(onCurveToggleErrorBars()),
-                     true, errOn, QStringLiteral("error-bars"));
+                     true, errOn, QStringLiteral("error-bars"))
+                ->setObjectName(QStringLiteral("MiniCurveErrorBars"));
+        if (hasAttachedErr) {
+            addActionBtn(QString(), tr("Error Bar Format..."), SLOT(onCurveErrorBarFormat()),
+                         false, false, QStringLiteral("settings"))
+                    ->setObjectName(QStringLiteral("MiniCurveErrorFormatBtn"));
+        }
 
         // 11. Conditional Clear Mask button
         if (maskedPts > 0) {
             addSeparatorLine();
             addActionBtn(QString(), tr("Clear Masked Points"), SLOT(onCurveClearMask()),
-                         false, false, QStringLiteral("unmask-points"));
+                         false, false, QStringLiteral("unmask-points"))
+                    ->setObjectName(QStringLiteral("MiniCurveClearMask"));
         }
 
         foldSecondaryActions(curveSetupStart, d_layout->count() - 1);
@@ -1555,23 +1604,27 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                             .arg(c->x(d_curve_point_index), 0, 'g', 5)
                             .arg(c->y(d_curve_point_index), 0, 'g', 5),
                     this);
+            ptLbl->setObjectName(QStringLiteral("MiniCurvePointReadout"));
             ptLbl->setStyleSheet(QStringLiteral(
                     "QLabel { font-size: 9pt; font-weight: 600; padding: 0 3px; background: transparent; }"));
             d_layout->addWidget(ptLbl);
             addActionBtn(tr("Table"), tr("Open Table at Row %1").arg(rowOneBased),
-                         SLOT(onCurveOpenPointTable()), false, false, QStringLiteral("table"));
+                         SLOT(onCurveOpenPointTable()), false, false, QStringLiteral("table"))
+                    ->setObjectName(QStringLiteral("MiniCurvePointTable"));
             if (dc) {
                 addActionBtn(ptMasked ? tr("Unmask") : tr("Mask"),
                              ptMasked ? tr("Unmask This Point") : tr("Mask This Point"),
                              SLOT(onCurveToggleMaskPoint()), true, ptMasked,
-                             QStringLiteral("unmask-points"));
+                             QStringLiteral("unmask-points"))
+                        ->setObjectName(QStringLiteral("MiniCurveToggleMaskPoint"));
             }
         }
 
         // 12. Full Curve settings dialog
         addSeparatorLine();
         addActionBtn(tr("Details..."), tr("Open full Curve settings dialog"),
-                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
+                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"))
+                ->setObjectName(QStringLiteral("MiniCurveDetails"));
     } else if (d_target == TargetAxis) {
         Plot *p = d_graph->plotWidget();
         if (!p)
@@ -1651,22 +1704,49 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         nInc->setObjectName(QStringLiteral("MiniAxisTickFontInc"));
 
         addSeparatorLine();
+        // Frame / Axis backbone line width stepper
+        const int frameW = qMax(1, p->axesLinewidth());
+        QToolButton *fwDec = addActionBtn(QStringLiteral("-"), tr("Decrease Frame Line Width"),
+                                          SLOT(onFrameLineWidthDec()));
+        fwDec->setProperty("miniStepper", true);
+        fwDec->setObjectName(QStringLiteral("MiniAxisFrameWidthDec"));
+        QToolButton *fwLbl = addActionBtn(tr("Line %1 px").arg(frameW),
+                                          tr("Frame / Axis Line Width (px). Click to enter."),
+                                          SLOT(onFramePickLineWidth()));
+        fwLbl->setProperty("miniReadout", true);
+        fwLbl->setObjectName(QStringLiteral("MiniAxisFrameWidth"));
+        fwLbl->ensurePolished();
+        fwLbl->setMinimumWidth(qMax(74,
+                                    qMax(fwLbl->fontMetrics().horizontalAdvance(fwLbl->text()),
+                                         QFontMetrics(fwLbl->font()).horizontalAdvance(
+                                                 fwLbl->text()))
+                                            + 26));
+        QToolButton *fwInc = addActionBtn(QStringLiteral("+"), tr("Increase Frame Line Width"),
+                                          SLOT(onFrameLineWidthInc()));
+        fwInc->setProperty("miniStepper", true);
+        fwInc->setObjectName(QStringLiteral("MiniAxisFrameWidthInc"));
+
+        addSeparatorLine();
         // 1. Rescale This Axis
         addActionBtn(QString(), tr("Rescale This Axis"), SLOT(onAxisAutoRange()),
-                     false, false, QStringLiteral("zoom-auto"));
+                     false, false, QStringLiteral("zoom-auto"))
+                ->setObjectName(QStringLiteral("MiniAxisRescaleBtn"));
         // 2. Log10 / Linear toggle (tooltip reports current state)
         addActionBtn(QString(),
                      isLog ? tr("Scale: Log10 — click for Linear")
                            : tr("Scale: Linear — click for Log10"),
-                     SLOT(onAxisToggleLog()), true, isLog, QStringLiteral("axis-log"));
+                     SLOT(onAxisToggleLog()), true, isLog, QStringLiteral("axis-log"))
+                ->setObjectName(QStringLiteral("MiniAxisLogBtn"));
         // 3. Promoted to Row 1: Ticks In / Out toggle and + Reference Line...
         addActionBtn(QString(),
                      ticksIn ? tr("Ticks: Inward — click for Outward")
                              : tr("Ticks: Outward — click for Inward"),
                      SLOT(onAxisToggleTicksInOut()), true, ticksIn,
-                     QStringLiteral("axis-ticks-in"));
+                     QStringLiteral("axis-ticks-in"))
+                ->setObjectName(QStringLiteral("MiniAxisTicksInOutBtn"));
         addActionBtn(QString(), tr("Add Reference Line..."), SLOT(onAxisAddRefLineDialog()),
-                     false, false, QStringLiteral("curve-add"));
+                     false, false, QStringLiteral("curve-add"))
+                ->setObjectName(QStringLiteral("MiniAxisAddRefLineBtn"));
 
         const int axisSetupStart = d_layout->count();
         // 4. Reverse Axis toggle (tooltip reports current state)
@@ -1675,6 +1755,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 isReversed ? tr("Reverse Axis: On — click for Normal")
                            : tr("Reverse Axis: Off — click to Reverse"),
                 SLOT(onAxisToggleReverse()), true, isReversed);
+        revBtn->setObjectName(QStringLiteral("MiniAxisReverseBtn"));
         revBtn->setIcon(makeReverseAxisIcon(pal.textPrimary));
         revBtn->setIconSize(QSize(16, 16));
         revBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -1684,7 +1765,8 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                      oppVisible ? tr("Opposite Axis Line: On — click to Hide")
                                 : tr("Opposite Axis Line: Off — click to Show"),
                      SLOT(onAxisToggleOppositeLine()), true, oppVisible,
-                     QStringLiteral("frame-box-plain"));
+                     QStringLiteral("frame-box-plain"))
+                ->setObjectName(QStringLiteral("MiniAxisOppositeLineBtn"));
         addSeparatorLine();
         // 6. Zero Reference Lines (y = 0, x = 0) and Mean
         const bool hasZeroY = GraphInspectorDock::hasZeroReferenceLine(d_graph, 0);
@@ -1692,28 +1774,34 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         addActionBtn(QStringLiteral("y=0"),
                      hasZeroY ? tr("y = 0 Reference Line: On — click to Remove")
                               : tr("y = 0 Reference Line: Off — click to Add"),
-                     SLOT(onAxisToggleZeroYLine()), true, hasZeroY);
+                     SLOT(onAxisToggleZeroYLine()), true, hasZeroY)
+                ->setObjectName(QStringLiteral("MiniAxisZeroYBtn"));
         addActionBtn(QStringLiteral("x=0"),
                      hasZeroX ? tr("x = 0 Reference Line: On — click to Remove")
                               : tr("x = 0 Reference Line: Off — click to Add"),
-                     SLOT(onAxisToggleZeroXLine()), true, hasZeroX);
+                     SLOT(onAxisToggleZeroXLine()), true, hasZeroX)
+                ->setObjectName(QStringLiteral("MiniAxisZeroXBtn"));
         addActionBtn(tr("Mean"), tr("Add Mean Reference Line"), SLOT(onAxisAddMeanLine()),
-                     false, false, QStringLiteral("mean-line"));
+                     false, false, QStringLiteral("mean-line"))
+                ->setObjectName(QStringLiteral("MiniAxisMeanBtn"));
         const bool axisGridOn = d_graph->grid()
                 && ((d_axis_id == QwtPlot::xBottom || d_axis_id == QwtPlot::xTop)
                             ? d_graph->grid()->xEnabled()
                             : d_graph->grid()->yEnabled());
         addActionBtn(QString(), tr("Toggle Axis Grid"), SLOT(onAxisToggleGrid()), true, axisGridOn,
-                     QStringLiteral("axis-grid"));
+                     QStringLiteral("axis-grid"))
+                ->setObjectName(QStringLiteral("MiniAxisGridBtn"));
         addActionBtn(QString(), tr("Axis Break..."), SLOT(onAxisOpenBreakDialog()), false, false,
-                     QStringLiteral("axis-scale"));
+                     QStringLiteral("axis-scale"))
+                ->setObjectName(QStringLiteral("MiniAxisBreakBtn"));
 
         addSeparatorLine();
         foldSecondaryActions(axisSetupStart, d_layout->count() - 1);
         // 9. Full Axis settings dialog (opens on exact QwtPlot::Axis via setCurrentQwtAxis)
         addSeparatorLine();
         addActionBtn(tr("Details..."), tr("Open full Axis settings dialog"),
-                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
+                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"))
+                ->setObjectName(QStringLiteral("MiniAxisDetailsBtn"));
     } else if (d_target == TargetCanvas) {
         const bool hasBottomLeft = d_graph->isAxisBackboneVisible(QwtPlot::xBottom)
                 && d_graph->isAxisBackboneVisible(QwtPlot::yLeft);
@@ -1751,18 +1839,53 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         const bool gridOn = d_graph->grid()
                 && d_graph->grid()->xEnabled() && d_graph->grid()->yEnabled();
 
-        // 1. Rescale All (Ctrl+R)
+        // 1. Rescale All (Ctrl+R) & quick curve/legend/text additions
         addActionBtn(QString(), tr("Rescale All (Ctrl+R)"), SLOT(onCanvasRescaleAll()),
-                     false, false, QStringLiteral("zoom-auto"));
+                     false, false, QStringLiteral("zoom-auto"))
+                ->setObjectName(QStringLiteral("MiniCanvasRescaleBtn"));
+        addActionBtn(QString(), tr("Add/Remove Curves..."), SLOT(onCanvasAddCurves()),
+                     false, false, QStringLiteral("plot-line-symbol"))
+                ->setObjectName(QStringLiteral("MiniCanvasCurvesBtn"));
+        addActionBtn(QString(), tr("New Legend"), SLOT(onCanvasNewLegend()),
+                     false, false, QStringLiteral("legend"))
+                ->setObjectName(QStringLiteral("MiniCanvasLegendBtn"));
+        addActionBtn(QString(), tr("Add Text"), SLOT(onCanvasAddText()),
+                     false, false, QStringLiteral("text-label"))
+                ->setObjectName(QStringLiteral("MiniCanvasTextBtn"));
+        addSeparatorLine();
+        // Frame line width stepper
+        const int frameW = p ? qMax(1, p->axesLinewidth()) : 1;
+        QToolButton *cfDec = addActionBtn(QStringLiteral("-"), tr("Decrease Frame Line Width"),
+                                          SLOT(onFrameLineWidthDec()));
+        cfDec->setProperty("miniStepper", true);
+        cfDec->setObjectName(QStringLiteral("MiniCanvasFrameWidthDec"));
+        QToolButton *cfLbl = addActionBtn(tr("Frame %1 px").arg(frameW),
+                                          tr("Frame / Axis Line Width (px). Click to enter."),
+                                          SLOT(onFramePickLineWidth()));
+        cfLbl->setProperty("miniReadout", true);
+        cfLbl->setObjectName(QStringLiteral("MiniCanvasFrameWidth"));
+        cfLbl->ensurePolished();
+        cfLbl->setMinimumWidth(qMax(76,
+                                    qMax(cfLbl->fontMetrics().horizontalAdvance(cfLbl->text()),
+                                         QFontMetrics(cfLbl->font()).horizontalAdvance(
+                                                 cfLbl->text()))
+                                            + 26));
+        QToolButton *cfInc = addActionBtn(QStringLiteral("+"), tr("Increase Frame Line Width"),
+                                          SLOT(onFrameLineWidthInc()));
+        cfInc->setProperty("miniStepper", true);
+        cfInc->setObjectName(QStringLiteral("MiniCanvasFrameWidthInc"));
         addSeparatorLine();
         // 2-3. Box Inward / Open-L Frame quick buttons
         addActionBtn(QString(), tr("Box Inward Frame"), SLOT(onCanvasSetBoxInward()),
-                     true, boxInwardOn, QStringLiteral("frame-box-inward"));
+                     true, boxInwardOn, QStringLiteral("frame-box-inward"))
+                ->setObjectName(QStringLiteral("MiniCanvasBoxInwardBtn"));
         addActionBtn(QString(), tr("Open-L Frame"), SLOT(onCanvasSetOpenL()),
-                     true, openLOn, QStringLiteral("frame-open-l"));
+                     true, openLOn, QStringLiteral("frame-open-l"))
+                ->setObjectName(QStringLiteral("MiniCanvasOpenLBtn"));
         // 4. Major Grid
         addActionBtn(QString(), tr("Toggle Major Grid"), SLOT(onCanvasToggleMajorGrid()),
-                     true, gridOn, QStringLiteral("axis-grid"));
+                     true, gridOn, QStringLiteral("axis-grid"))
+                ->setObjectName(QStringLiteral("MiniCanvasMajorGridBtn"));
         addSeparatorLine();
         // 5-7. Lock Aspect Ratio toggle, Square Frame & Fit Page
         MultiLayer *ml = d_graph->multiLayerParent();
@@ -1770,7 +1893,12 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         QToolButton *lockAspectBtn = new QToolButton(this);
         lockAspectBtn->setObjectName(QStringLiteral("MiniToolbarLockAspectBtn"));
         lockAspectBtn->setText(tr("Lock Aspect"));
+        lockAspectBtn->setAccessibleName(tr("Lock Aspect"));
         lockAspectBtn->setToolTip(tr("Lock / Unlock Aspect Ratio (Free Resize)"));
+        QFont lockFont = font();
+        lockFont.setPointSize(10);
+        lockFont.setWeight(QFont::DemiBold);
+        lockAspectBtn->setFont(lockFont);
         lockAspectBtn->setFocusPolicy(Qt::TabFocus);
         lockAspectBtn->setCheckable(true);
         lockAspectBtn->setChecked(aspectLocked);
@@ -1780,6 +1908,12 @@ void GraphMiniToolbar::rebuildCurrentButtons()
             lockAspectBtn->setIconSize(QSize(16, 16));
             lockAspectBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         }
+        lockAspectBtn->ensurePolished();
+        const int lockTextPx = qMax(
+                QFontMetrics(lockAspectBtn->font()).horizontalAdvance(lockAspectBtn->text()),
+                lockAspectBtn->fontMetrics().horizontalAdvance(lockAspectBtn->text()));
+        lockAspectBtn->setMinimumSize(qMax(104, lockTextPx + 46), 28);
+        lockAspectBtn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
         connect(lockAspectBtn, &QToolButton::clicked, this, [this]() {
             if (!d_graph)
                 return;
@@ -1802,14 +1936,17 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         d_layout->addWidget(lockAspectBtn);
 
         addActionBtn(QStringLiteral("1:1"), tr("Square Frame (70%)"),
-                     SLOT(onCanvasAspectSquare()));
+                     SLOT(onCanvasAspectSquare()))
+                ->setObjectName(QStringLiteral("MiniCanvasSquareBtn"));
         addActionBtn(QString(), tr("Fit Page to Layers"), SLOT(onCanvasFitPageToLayers()),
-                     false, false, QStringLiteral("layer-arrange"));
+                     false, false, QStringLiteral("layer-arrange"))
+                ->setObjectName(QStringLiteral("MiniCanvasFitPageBtn"));
 
         // 8. Full Layer / Page settings dialog
         addSeparatorLine();
-        addActionBtn(tr("Details..."), tr("Open full Layer / Page settings dialog"),
-                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
+        addActionBtn(tr("Details..."), tr("Open full Axis / Frame settings dialog"),
+                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"))
+                ->setObjectName(QStringLiteral("MiniCanvasDetailsBtn"));
     } else if (d_target == TargetLegend) {
         if (!isLegendValid())
             return;
@@ -1832,6 +1969,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
             QToolButton *autoPlaceBtn =
                     addActionBtn(QString(), tr("Place in Empty Space (Avoid Data)"),
                                  SLOT(onLegendAutoPlace()), false, false);
+            autoPlaceBtn->setObjectName(QStringLiteral("MiniLegendAutoPlace"));
             autoPlaceBtn->setIcon(makeAutoPlaceLegendIcon(pal.textPrimary));
             autoPlaceBtn->setIconSize(QSize(16, 16));
             autoPlaceBtn->setToolButtonStyle(Qt::ToolButtonIconOnly);
@@ -1841,6 +1979,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         // Text Color swatch
         QToolButton *txtColorBtn =
                 addActionBtn(tr("Text color"), tr("Select Text Color"), SLOT(onLegendPickTextColor()));
+        txtColorBtn->setObjectName(QStringLiteral("MiniLegendTextColor"));
         txtColorBtn->setIcon(makeColorSwatchIcon(d_legend->textColor(), false));
         txtColorBtn->setIconSize(QSize(16, 16));
         txtColorBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
@@ -1849,14 +1988,16 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         const double legPt = PlotStyleLimits::effectiveFontPointSizeF(d_legend->font(), 12.0);
         addActionBtn(QString(),
                      isMainLegend ? tr("Decrease Legend Font Size") : tr("Decrease Text Font Size"),
-                     SLOT(onLegendFontDec()), false, false, QStringLiteral("font-dec"));
+                     SLOT(onLegendFontDec()), false, false, QStringLiteral("font-dec"))
+                ->setObjectName(QStringLiteral("MiniLegendFontDec"));
         QToolButton *legFontLbl = addActionBtn(tr("Size %1 pt").arg(formatCompactPt(legPt)),
                                               tr("Enter font size"), SLOT(onLegendPickFontSize()));
         legFontLbl->setProperty("miniReadout", true);
         legFontLbl->setObjectName(QStringLiteral("MiniLegendFontSize"));
         addActionBtn(QString(),
                      isMainLegend ? tr("Increase Legend Font Size") : tr("Increase Text Font Size"),
-                     SLOT(onLegendFontInc()), false, false, QStringLiteral("font-inc"));
+                     SLOT(onLegendFontInc()), false, false, QStringLiteral("font-inc"))
+                ->setObjectName(QStringLiteral("MiniLegendFontInc"));
 
         addSeparatorLine();
         // A3-4: Multi-line primary legends edit individual lines inline instead of applying
@@ -1866,7 +2007,8 @@ void GraphMiniToolbar::rebuildCurrentButtons()
             addActionBtn(
                     tr("Edit Labels"),
                     tr("Edit individual legend labels inline (double-click any line for sub/superscripts)"),
-                    SLOT(onLegendEditInline()), false, false, QStringLiteral("text-label"));
+                    SLOT(onLegendEditInline()), false, false, QStringLiteral("text-label"))
+                    ->setObjectName(QStringLiteral("MiniLegendEditLabels"));
         } else {
             // x2 / x^2 open the text in place with the format button emphasised: the user
             // picks the characters instead of the toolbar guessing them.
@@ -1883,18 +2025,22 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         addSeparatorLine();
 
         addActionBtn(QString(), tr("Box Frame"), SLOT(onLegendToggleFrame()),
-                     true, framed, QStringLiteral("frame-box-inward"));
+                     true, framed, QStringLiteral("frame-box-inward"))
+                ->setObjectName(QStringLiteral("MiniLegendBoxFrame"));
         if (isMainLegend) {
             addActionBtn(QString(), tr("Horizontal Legend"), SLOT(onLegendCycleColumns()),
-                         true, nCols > 1, QStringLiteral("layer-arrange"));
+                         true, nCols > 1, QStringLiteral("layer-arrange"))
+                    ->setObjectName(QStringLiteral("MiniLegendHorizontal"));
         }
 
         const int legendSetupStart = d_layout->count();
         addActionBtn(QString(), tr("Transparent Background"),
-                     SLOT(onLegendToggleTransparent()), true, transp, QStringLiteral("legend"));
+                     SLOT(onLegendToggleTransparent()), true, transp, QStringLiteral("legend"))
+                ->setObjectName(QStringLiteral("MiniLegendTransparent"));
         if (isMainLegend) {
             addActionBtn(QString(), tr("Reconstruct Legend"), SLOT(onLegendReconstruct()),
-                         false, false, QStringLiteral("recalc-now"));
+                         false, false, QStringLiteral("recalc-now"))
+                    ->setObjectName(QStringLiteral("MiniLegendReconstruct"));
         }
         if (legendSetupStart <= d_layout->count() - 1)
             foldSecondaryActions(legendSetupStart, d_layout->count() - 1);
@@ -1904,31 +2050,39 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         addActionBtn(tr("Details..."),
                      isMainLegend ? tr("Open Legend settings in Inspector")
                                   : tr("Open full Legend / Text settings dialog"),
-                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
+                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"))
+                ->setObjectName(QStringLiteral("MiniLegendDetails"));
     } else if (d_target == TargetArrow) {
         ArrowMarker *arr = d_graph->arrow(d_arrow_key);
         if (!arr)
             return;
         QToolButton *colBtn =
                 addActionBtn(tr("Color"), tr("Select Line/Arrow Color"), SLOT(onArrowPickColor()));
+        colBtn->setObjectName(QStringLiteral("MiniArrowColor"));
         colBtn->setIcon(makeColorSwatchIcon(arr->color(), false));
         colBtn->setIconSize(QSize(16, 16));
         colBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 
         QToolButton *wBtn = addActionBtn(tr("Width %1 pt").arg(formatCompactPt(arr->widthF())),
                                          tr("Line Width"), SLOT(onArrowPickWidth()));
+        wBtn->setObjectName(QStringLiteral("MiniArrowWidth"));
         wBtn->setProperty("miniReadout", true);
-        addActionBtn(tr("Line style"), tr("Line style"), SLOT(onArrowPickLineStyle()));
+        addActionBtn(tr("Line style"), tr("Line style"), SLOT(onArrowPickLineStyle()))
+                ->setObjectName(QStringLiteral("MiniArrowLineStyle"));
         addSeparatorLine();
         addActionBtn(tr("Start Arrow"), tr("Toggle Start Arrowhead"), SLOT(onArrowToggleStartHead()),
-                     true, arr->hasStartArrow());
+                     true, arr->hasStartArrow())
+                ->setObjectName(QStringLiteral("MiniArrowStartHead"));
         addActionBtn(tr("End Arrow"), tr("Toggle End Arrowhead"), SLOT(onArrowToggleEndHead()),
-                     true, arr->hasEndArrow());
+                     true, arr->hasEndArrow())
+                ->setObjectName(QStringLiteral("MiniArrowEndHead"));
         addSeparatorLine();
         addActionBtn(QString(), tr("Delete Selection"), SLOT(onArrowDelete()), false, false,
-                     QStringLiteral("delete"));
+                     QStringLiteral("delete"))
+                ->setObjectName(QStringLiteral("MiniArrowDelete"));
         addActionBtn(tr("Details..."), tr("Properties of the Selection..."), SLOT(onOpenDetails()),
-                     false, false, QStringLiteral("settings"));
+                     false, false, QStringLiteral("settings"))
+                ->setObjectName(QStringLiteral("MiniArrowDetails"));
     } else if (d_target == TargetReferenceLine) {
         const QVector<Graph::ReferenceLineSpec> lines = d_graph->referenceLines();
         if (d_ref_line_index < 0 || d_ref_line_index >= lines.size())
@@ -1936,23 +2090,29 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         const Graph::ReferenceLineSpec &spec = lines.at(d_ref_line_index);
         addActionBtn(spec.orientation == 0 ? tr("H (Y)") : tr("V (X)"),
                      tr("Toggle Horizontal / Vertical"), SLOT(onRefLineToggleOrientation()),
-                     true, spec.orientation == 1);
+                     true, spec.orientation == 1)
+                ->setObjectName(QStringLiteral("MiniRefLineOrientation"));
         const QString valTxt = spec.statMode.isEmpty() ? QString::number(spec.value, 'g', 5)
                                                        : spec.statMode;
         QToolButton *valBtn = addActionBtn(valTxt, tr("Edit Reference Value..."),
                                            SLOT(onRefLineEditValue()));
+        valBtn->setObjectName(QStringLiteral("MiniRefLineValue"));
         valBtn->setProperty("miniReadout", true);
         QToolButton *colBtn = addActionBtn(tr("Color"), tr("Select Color"),
                                            SLOT(onRefLinePickColor()));
+        colBtn->setObjectName(QStringLiteral("MiniRefLineColor"));
         colBtn->setIcon(makeColorSwatchIcon(spec.color, false));
         colBtn->setIconSize(QSize(16, 16));
         colBtn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-        addActionBtn(tr("Line style"), tr("Line style"), SLOT(onRefLinePickLineStyle()));
+        addActionBtn(tr("Line style"), tr("Line style"), SLOT(onRefLinePickLineStyle()))
+                ->setObjectName(QStringLiteral("MiniRefLineLineStyle"));
         addSeparatorLine();
         addActionBtn(QString(), tr("Delete Reference Line"), SLOT(onRefLineDelete()), false, false,
-                     QStringLiteral("delete"));
+                     QStringLiteral("delete"))
+                ->setObjectName(QStringLiteral("MiniRefLineDelete"));
         addActionBtn(tr("Details..."), tr("Open Reference Line in Inspector"), SLOT(onOpenDetails()),
-                     false, false, QStringLiteral("settings"));
+                     false, false, QStringLiteral("settings"))
+                ->setObjectName(QStringLiteral("MiniRefLineDetails"));
     } else if (d_target == TargetAxisTitle || d_target == TargetGraphTitle) {
         Plot *p = d_graph->plotWidget();
         if (!p)
@@ -1973,14 +2133,16 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 ? tr(" (all 4 axes)")
                 : QString();
         addActionBtn(QString(), tr("Decrease Text Font Size") + scope, SLOT(onTitleFontDec()),
-                     false, false, QStringLiteral("font-dec"));
+                     false, false, QStringLiteral("font-dec"))
+                ->setObjectName(QStringLiteral("MiniTitleFontDec"));
         QToolButton *sizeLbl = addActionBtn(tr("Size %1 pt").arg(formatCompactPt(pt)),
                                             tr("Enter font size") + scope,
                                             SLOT(onTitlePickFontSize()));
         sizeLbl->setProperty("miniReadout", true);
         sizeLbl->setObjectName(QStringLiteral("MiniTitleFontSize"));
         addActionBtn(QString(), tr("Increase Text Font Size") + scope, SLOT(onTitleFontInc()),
-                     false, false, QStringLiteral("font-inc"));
+                     false, false, QStringLiteral("font-inc"))
+                ->setObjectName(QStringLiteral("MiniTitleFontInc"));
 
         addSeparatorLine();
         QToolButton *subBtn = addActionBtn(
@@ -1994,13 +2156,15 @@ void GraphMiniToolbar::rebuildCurrentButtons()
                 SLOT(onTitleSuperscript()));
         supBtn->setObjectName(QStringLiteral("MiniTitleSuperscript"));
         addActionBtn(tr("Edit"), tr("Edit the text in place (F2)"), SLOT(onTitleEditInline()),
-                     false, false, QStringLiteral("text-label"));
+                     false, false, QStringLiteral("text-label"))
+                ->setObjectName(QStringLiteral("MiniTitleEdit"));
 
         addSeparatorLine();
         addActionBtn(tr("Details..."),
                      axisTitle ? tr("Open full Axis settings dialog")
                                : tr("Open full Legend / Text settings dialog"),
-                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"));
+                     SLOT(onOpenDetails()), false, false, QStringLiteral("settings"))
+                ->setObjectName(QStringLiteral("MiniTitleDetails"));
     }
 
     // Item 7: Format Painter, just before the separator and "Details..." of every target
@@ -2266,6 +2430,59 @@ void GraphMiniToolbar::commitGraphUndo(const QString &label, const QString &befo
     }
 }
 
+QAction *GraphMiniToolbar::execNonOverlappingMenu(QMenu &menu, QWidget *anchorWidget)
+{
+    menu.ensurePolished();
+    const QSize menuSz = menu.sizeHint().expandedTo(QSize(100, 32));
+    QWidget *anchor = anchorWidget ? anchorWidget : this;
+    while (anchor && anchor != this && !anchor->isVisible())
+        anchor = anchor->parentWidget();
+    if (!anchor || !anchor->isVisible())
+        anchor = this;
+    const QRect anchorRect(anchor->mapToGlobal(QPoint(0, 0)), anchor->size());
+    QRect bounds = ToriUx::workspacePopupBounds(d_graph, anchorRect.center(), true);
+    if (bounds.width() < menuSz.width() || bounds.height() < menuSz.height()) {
+        QScreen *scr = QGuiApplication::screenAt(anchorRect.center());
+        if (!scr)
+            scr = screen();
+        if (!scr)
+            scr = QGuiApplication::primaryScreen();
+        const QRect scrAvail = scr ? scr->availableGeometry().adjusted(4, 4, -4, -4)
+                                   : QRect(0, 0, 1920, 1080);
+        bounds = bounds.united(scrAvail).intersected(scrAvail);
+    }
+
+    const QRect canvasAvoid = ToriUx::graphCanvasRectGlobal(d_graph);
+    auto fitsClean = [&](const QPoint &cand) -> bool {
+        const QRect r(cand, menuSz);
+        if (!bounds.contains(r))
+            return false;
+        if (canvasAvoid.isValid() && r.intersects(canvasAvoid))
+            return false;
+        if (r.intersects(anchorRect))
+            return false;
+        return true;
+    };
+
+    const int maxX = std::max(bounds.x(), bounds.x() + bounds.width() - menuSz.width());
+    const int belowX = qBound(bounds.x(), anchorRect.left(), maxX);
+    const QPoint belowPt(belowX, anchorRect.y() + anchorRect.height() + 2);
+    const QPoint abovePt(belowX, anchorRect.y() - menuSz.height() - 2);
+    QPoint menuPos;
+    if (fitsClean(belowPt)) {
+        menuPos = belowPt;
+    } else if (fitsClean(abovePt)) {
+        menuPos = abovePt;
+    } else {
+        menuPos = ToriUx::placeRectOutsideAvoid(
+                menuSz, anchorRect.bottomLeft(), canvasAvoid, anchorRect, bounds,
+                ToriUx::PopupAnchorSide::Above, anchorRect, 2);
+    }
+
+    d_in_modal_dialog = true;
+    return menu.exec(menuPos);
+}
+
 QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const QColor &initial,
                                                    const QString &dialogTitle)
 {
@@ -2326,14 +2543,9 @@ QColor GraphMiniToolbar::pickColorWithPalettePopup(QWidget *anchorWidget, const 
     menu.addSeparator();
     QAction *customAct = menu.addAction(tr("Custom Color..."));
 
-    QPoint menuPos = mapToGlobal(QPoint(0, height() + 2));
-    if (anchorWidget)
-        menuPos = anchorWidget->mapToGlobal(QPoint(0, anchorWidget->height() + 2));
-
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> safeG(d_graph);
-    d_in_modal_dialog = true;
-    QAction *pickedAct = menu.exec(menuPos);
+    QAction *pickedAct = execNonOverlappingMenu(menu, anchorWidget);
     if (!self)
         return QColor();
     if (!chosen.isValid() && pickedAct == customAct && safeG) {
@@ -2484,14 +2696,9 @@ void GraphMiniToolbar::onCurvePickSymbolShape()
     if (currentAct)
         menu.setActiveAction(currentAct);
 
-    QPoint menuPos = mapToGlobal(QPoint(0, height() + 2));
-    if (auto *senderBtn = qobject_cast<QWidget *>(sender()))
-        menuPos = senderBtn->mapToGlobal(QPoint(0, senderBtn->height() + 2));
-
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> safeG(d_graph);
-    d_in_modal_dialog = true;
-    QAction *picked = menu.exec(menuPos);
+    QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
@@ -2600,8 +2807,7 @@ void GraphMiniToolbar::onCurvePickLineStyle()
     }
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> graph(d_graph);
-    d_in_modal_dialog = true;
-    QAction *picked = menu.exec(mapToGlobal(QPoint(0, height() + 2)));
+    QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
@@ -2653,14 +2859,9 @@ void GraphMiniToolbar::onCurvePickLineWidth()
             act->setChecked(true);
     }
 
-    QPoint menuPos = mapToGlobal(QPoint(0, height() + 2));
-    if (auto *senderBtn = qobject_cast<QWidget *>(sender()))
-        menuPos = senderBtn->mapToGlobal(QPoint(0, senderBtn->height() + 2));
-
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> safeG(d_graph);
-    d_in_modal_dialog = true;
-    QAction *picked = menu.exec(menuPos);
+    QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
@@ -2796,14 +2997,9 @@ void GraphMiniToolbar::onCurvePickSymbolSize()
             act->setChecked(true);
     }
 
-    QPoint menuPos = mapToGlobal(QPoint(0, height() + 2));
-    if (auto *senderBtn = qobject_cast<QWidget *>(sender()))
-        menuPos = senderBtn->mapToGlobal(QPoint(0, senderBtn->height() + 2));
-
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> safeG(d_graph);
-    d_in_modal_dialog = true;
-    QAction *picked = menu.exec(menuPos);
+    QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
@@ -3237,15 +3433,10 @@ void GraphMiniToolbar::onCurveToggleErrorBars()
                         IconLoader::duotoneIcon(QStringLiteral("error-bars"), 16),
                         tr("Add Error Band..."));
 
-                QPoint menuPos = mapToGlobal(QPoint(0, height() + 2));
-                if (auto *senderBtn = qobject_cast<QWidget *>(sender()))
-                    menuPos = senderBtn->mapToGlobal(QPoint(0, senderBtn->height() + 2));
-
                 QPointer<GraphMiniToolbar> self(this);
                 QPointer<Graph> safeG(d_graph);
                 QPointer<ApplicationWindow> safeApp(app);
-                d_in_modal_dialog = true;
-                QAction *picked = menu.exec(menuPos);
+                QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
                 if (!self)
                     return;
                 d_in_modal_dialog = false;
@@ -3279,6 +3470,41 @@ void GraphMiniToolbar::onCurveToggleErrorBars()
     rebuildCurrentButtons();
     adjustSize();
     reclampToAvailableBounds();
+}
+
+void GraphMiniToolbar::onCurveErrorBarFormat()
+{
+    if (!d_graph || d_curve_index < 0 || d_curve_index >= d_graph->curves())
+        return;
+    ApplicationWindow *app = findAppWindow(d_graph);
+    if (!app)
+        return;
+    QwtPlotCurve *c = d_graph->curve(d_curve_index);
+    int errIdx = -1;
+    if (dynamic_cast<QwtErrorPlotCurve *>(c)) {
+        errIdx = d_curve_index;
+    } else if (auto *dc = dynamic_cast<DataCurve *>(c)) {
+        for (DataCurve *ec : dc->errorBarsList()) {
+            const int idx = ec ? d_graph->curveIndex(ec) : -1;
+            if (idx >= 0) {
+                errIdx = idx;
+                break;
+            }
+        }
+    }
+    if (errIdx < 0 || errIdx >= d_graph->curves())
+        return;
+    const int errKey = int(d_graph->curveKey(errIdx));
+    QPointer<Graph> safeG(d_graph);
+    QPointer<ApplicationWindow> safeApp(app);
+    cancelScheduledAndHide();
+    if (!safeG || !safeApp)
+        return;
+    if (MultiLayer *ml = safeG->multiLayerParent()) {
+        ml->setActiveGraph(safeG.data());
+        safeApp->activateSubWindow(ml);
+    }
+    safeApp->showPlotDialog(errKey);
 }
 
 void GraphMiniToolbar::onCurveClearMask()
@@ -4032,6 +4258,135 @@ void GraphMiniToolbar::onCanvasFitPageToLayers()
     }
 }
 
+void GraphMiniToolbar::onCanvasAddCurves()
+{
+    if (!d_graph)
+        return;
+    ApplicationWindow *app = findAppWindow(d_graph);
+    if (!app)
+        return;
+    QPointer<Graph> safeG(d_graph);
+    QPointer<ApplicationWindow> safeApp(app);
+    cancelScheduledAndHide();
+    if (!safeG || !safeApp)
+        return;
+    if (MultiLayer *ml = safeG->multiLayerParent()) {
+        ml->setActiveGraph(safeG.data());
+        safeApp->activateSubWindow(ml);
+    }
+    safeApp->showCurvesDialog();
+}
+
+void GraphMiniToolbar::onCanvasNewLegend()
+{
+    if (!d_graph)
+        return;
+    ApplicationWindow *app = findAppWindow(d_graph);
+    QPointer<Graph> safeG(d_graph);
+    QPointer<ApplicationWindow> safeApp(app);
+    cancelScheduledAndHide();
+    if (!safeG)
+        return;
+    if (safeApp) {
+        if (MultiLayer *ml = safeG->multiLayerParent()) {
+            ml->setActiveGraph(safeG.data());
+            safeApp->activateSubWindow(ml);
+        }
+        if (QAction *legAct = safeApp->findChild<QAction *>(QStringLiteral("actionNewLegend"))) {
+            legAct->trigger();
+            return;
+        }
+    }
+    safeG->newLegend();
+}
+
+void GraphMiniToolbar::onCanvasAddText()
+{
+    if (!d_graph)
+        return;
+    ApplicationWindow *app = findAppWindow(d_graph);
+    QPointer<Graph> safeG(d_graph);
+    QPointer<ApplicationWindow> safeApp(app);
+    cancelScheduledAndHide();
+    if (!safeG || !safeApp)
+        return;
+    if (MultiLayer *ml = safeG->multiLayerParent()) {
+        ml->setActiveGraph(safeG.data());
+        safeApp->activateSubWindow(ml);
+    }
+    if (QAction *txtAct = safeApp->findChild<QAction *>(QStringLiteral("actionAddText")))
+        txtAct->trigger();
+}
+
+void GraphMiniToolbar::onFrameLineWidthDec()
+{
+    if (!d_graph || !d_graph->plotWidget())
+        return;
+    const int cur = qMax(1, d_graph->plotWidget()->axesLinewidth());
+    const int next = qBound(1, cur - 1, int(PlotStyleLimits::kAxisLineWidthMax));
+    if (next == cur)
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    d_graph->setAxesLinewidth(next);
+    d_graph->replot();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Change Frame Line Width"), beforeSnap);
+    if (isVisible()) {
+        rebuildCurrentButtons();
+        adjustSize();
+        reclampToAvailableBounds();
+    }
+}
+
+void GraphMiniToolbar::onFrameLineWidthInc()
+{
+    if (!d_graph || !d_graph->plotWidget())
+        return;
+    const int cur = qMax(1, d_graph->plotWidget()->axesLinewidth());
+    const int next = qBound(1, cur + 1, int(PlotStyleLimits::kAxisLineWidthMax));
+    if (next == cur)
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    d_graph->setAxesLinewidth(next);
+    d_graph->replot();
+    d_graph->notifyChanges();
+    commitGraphUndo(tr("Change Frame Line Width"), beforeSnap);
+    if (isVisible()) {
+        rebuildCurrentButtons();
+        adjustSize();
+        reclampToAvailableBounds();
+    }
+}
+
+void GraphMiniToolbar::onFramePickLineWidth()
+{
+    if (!d_graph || !d_graph->plotWidget() || ApplicationWindow::isNonInteractiveContext(d_graph))
+        return;
+    QPointer<GraphMiniToolbar> self(this);
+    QPointer<Graph> graph(d_graph);
+    const int cur = qMax(1, graph->plotWidget()->axesLinewidth());
+    bool accepted = false;
+    d_in_modal_dialog = true;
+    const int next = QInputDialog::getInt(nullptr, tr("Frame / Axis Line Width"),
+                                          tr("Frame / Axis line width (px):"), cur, 1,
+                                          int(PlotStyleLimits::kAxisLineWidthMax), 1, &accepted);
+    if (!self)
+        return;
+    d_in_modal_dialog = false;
+    if (!accepted || !graph || d_graph != graph || !graph->plotWidget() || next == cur)
+        return;
+    const QString beforeSnap = beginGraphUndo();
+    graph->setAxesLinewidth(next);
+    graph->replot();
+    graph->notifyChanges();
+    commitGraphUndo(tr("Change Frame Line Width"), beforeSnap);
+    if (isVisible()) {
+        rebuildCurrentButtons();
+        adjustSize();
+        reclampToAvailableBounds();
+    }
+}
+
 void GraphMiniToolbar::onLegendAutoPlace()
 {
     if (!d_graph || !isLegendValid())
@@ -4242,13 +4597,9 @@ void GraphMiniToolbar::onLegendEditInline()
             QAction *act = menu.addAction(tr("Line %1: %2").arg(idx + 1).arg(preview));
             act->setData(idx);
         }
-        QPoint menuPos = mapToGlobal(QPoint(0, height() + 2));
-        if (auto *senderBtn = qobject_cast<QWidget *>(sender()))
-            menuPos = senderBtn->mapToGlobal(QPoint(0, senderBtn->height() + 2));
         QPointer<GraphMiniToolbar> self(this);
         QPointer<Graph> safeG(d_graph);
-        d_in_modal_dialog = true;
-        QAction *picked = menu.exec(menuPos);
+        QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
         if (!self)
             return;
         d_in_modal_dialog = false;
@@ -4442,16 +4793,34 @@ void GraphMiniToolbar::onOpenDetails()
 
     switch (target) {
     case TargetCanvas:
-        safeApp->showGeneralPlotDialog();
+        safeApp->showAxisPageFromAxisDialog(QwtScaleDraw::BottomScale);
         break;
     case TargetGraphTitle:
         emit safeG->viewTitleDialog();
         break;
     case TargetAxisTitle:
-    case TargetAxis:
-        // The same dialog as the inline editor's Details... and the axis title's Properties...
         safeApp->showAxisTitleDetailsDialog(safeG.data(), axisId);
         break;
+    case TargetAxis: {
+        int axisPos = QwtScaleDraw::BottomScale;
+        switch (axisId) {
+        case QwtPlot::yLeft:
+            axisPos = QwtScaleDraw::LeftScale;
+            break;
+        case QwtPlot::yRight:
+            axisPos = QwtScaleDraw::RightScale;
+            break;
+        case QwtPlot::xTop:
+            axisPos = QwtScaleDraw::TopScale;
+            break;
+        case QwtPlot::xBottom:
+        default:
+            axisPos = QwtScaleDraw::BottomScale;
+            break;
+        }
+        safeApp->showAxisPageFromAxisDialog(axisPos);
+        break;
+    }
     case TargetCurve: {
         const int resolved = resolveMasterCurveIndex(safeG.data(), curveIdx);
         const int key = (resolved >= 0 && resolved < safeG->curves())
@@ -4548,7 +4917,8 @@ void GraphMiniToolbar::onArrowPickColor()
     ArrowMarker *arr = d_graph->arrow(d_arrow_key);
     if (!arr)
         return;
-    const QColor picked = pickColorWithPalettePopup(this, arr->color(), tr("Select Color"));
+    const QColor picked = pickColorWithPalettePopup(
+            qobject_cast<QWidget *>(sender()), arr->color(), tr("Select Color"));
     if (!picked.isValid())
         return;
     arr = d_graph ? d_graph->arrow(d_arrow_key) : nullptr;
@@ -4582,8 +4952,7 @@ void GraphMiniToolbar::onArrowPickWidth()
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> graph(d_graph);
     const long key = d_arrow_key;
-    d_in_modal_dialog = true;
-    QAction *picked = menu.exec(mapToGlobal(QPoint(0, height() + 2)));
+    QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
@@ -4622,8 +4991,7 @@ void GraphMiniToolbar::onArrowPickLineStyle()
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> graph(d_graph);
     const long key = d_arrow_key;
-    d_in_modal_dialog = true;
-    QAction *picked = menu.exec(mapToGlobal(QPoint(0, height() + 2)));
+    QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;
@@ -4762,7 +5130,8 @@ void GraphMiniToolbar::onRefLinePickColor()
     if (!d_graph || d_ref_line_index < 0 || d_ref_line_index >= d_graph->referenceLines().size())
         return;
     Graph::ReferenceLineSpec spec = d_graph->referenceLines().at(d_ref_line_index);
-    const QColor picked = pickColorWithPalettePopup(this, spec.color, tr("Select Color"));
+    const QColor picked = pickColorWithPalettePopup(
+            qobject_cast<QWidget *>(sender()), spec.color, tr("Select Color"));
     if (!picked.isValid() || !d_graph || d_ref_line_index < 0
         || d_ref_line_index >= d_graph->referenceLines().size())
         return;
@@ -4801,8 +5170,7 @@ void GraphMiniToolbar::onRefLinePickLineStyle()
     QPointer<GraphMiniToolbar> self(this);
     QPointer<Graph> graph(d_graph);
     const int idx = d_ref_line_index;
-    d_in_modal_dialog = true;
-    QAction *picked = menu.exec(mapToGlobal(QPoint(0, height() + 2)));
+    QAction *picked = execNonOverlappingMenu(menu, qobject_cast<QWidget *>(sender()));
     if (!self)
         return;
     d_in_modal_dialog = false;

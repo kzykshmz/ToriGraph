@@ -60,11 +60,33 @@ void OriginStyleUiManager::buildOriginMenus()
     makeMenu(d_menu_insert, QStringLiteral("OriginMenu_Insert"), tr("&Insert"));
     makeMenu(d_menu_analysis, QStringLiteral("OriginMenu_Analysis"), tr("&Analysis"));
     makeMenu(d_menu_statistics, QStringLiteral("OriginMenu_Statistics"), tr("S&tatistics"));
-    makeMenu(d_menu_gadgets, QStringLiteral("OriginMenu_Gadgets"), tr("Ga&dgets"));
+    makeMenu(d_menu_gadgets, QStringLiteral("OriginMenu_Gadgets"), tr("Gadget&s"));
     makeMenu(d_menu_tools, QStringLiteral("OriginMenu_Tools"), tr("Too&ls"));
     makeMenu(d_menu_preferences, QStringLiteral("OriginMenu_Preferences"), tr("P&references"));
     makeMenu(d_menu_window, QStringLiteral("OriginMenu_Window"), tr("&Window"));
     makeMenu(d_menu_help, QStringLiteral("OriginMenu_Help"), tr("&Help"));
+    makeMenu(d_menu_recalc, QStringLiteral("OriginMenu_Recalculation"), tr("&Recalculation"));
+
+    if (d_menu_recalc) {
+        auto syncOriginRecalcMenu = [this]() {
+            if (!d_app || !d_menu_recalc)
+                return;
+            d_app->syncRecalcMenuState();
+            d_menu_recalc->clear();
+            if (!d_app->recalcMenu)
+                return;
+            for (QAction *a : d_app->recalcMenu->actions()) {
+                if (a && a == d_app->actionManageDialogThemes)
+                    continue;
+                d_menu_recalc->addAction(a);
+            }
+            const QList<QAction *> acts = d_menu_recalc->actions();
+            if (!acts.isEmpty() && acts.last() && acts.last()->isSeparator())
+                d_menu_recalc->removeAction(acts.last());
+        };
+        connect(d_menu_recalc, &QMenu::aboutToShow, this, syncOriginRecalcMenu);
+        syncOriginRecalcMenu();
+    }
 
     // Persistent helper actions owned by OriginStyleUiManager
     d_act_import_opj = new QAction(IconLoader::duotoneIcon(QStringLiteral("import-opj"), 16, false),
@@ -163,7 +185,7 @@ void OriginStyleUiManager::buildOriginMenus()
             tbl->toggleComments();
     });
 
-    d_act_toggle_tabbar = new QAction(tr("Show/Hide Control Tabs"), this);
+    d_act_toggle_tabbar = new QAction(tr("Column Type && Format Panel"), this);
     d_act_toggle_tabbar->setObjectName(QStringLiteral("OriginActToggleControlTabs"));
     connect(d_act_toggle_tabbar, &QAction::triggered, this, [this]() {
         if (!d_app)
@@ -185,7 +207,19 @@ void OriginStyleUiManager::buildOriginMenus()
         }
     });
 
-    d_act_shortcuts = new QAction(tr("Keyboard Shortcuts..."), this);
+    d_act_options = new QAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 16, false),
+                                tr("&Options..."), this);
+    d_act_options->setObjectName(QStringLiteral("OriginActOptions"));
+    connect(d_act_options, &QAction::triggered, this, [this]() {
+        if (!d_app)
+            return;
+        if (d_app->actionShowConfigureDialog)
+            d_app->actionShowConfigureDialog->trigger();
+        else
+            d_app->showPreferencesDialog();
+    });
+
+    d_act_shortcuts = new QAction(tr("&Keyboard Shortcuts..."), this);
     d_act_shortcuts->setObjectName(QStringLiteral("OriginActKeyboardShortcuts"));
     connect(d_act_shortcuts, &QAction::triggered, this, [this]() {
         if (!d_app)
@@ -492,9 +526,9 @@ void OriginStyleUiManager::populateDataMenu(WindowKind kind)
             d_menu_data->addAction(d_act_normalize_cols);
         if (d_act_col_props)
             d_menu_data->addAction(d_act_col_props);
-        if (d_app->recalcMenu) {
+        if (d_menu_recalc) {
             d_menu_data->addSeparator();
-            d_menu_data->addMenu(d_app->recalcMenu);
+            d_menu_data->addMenu(d_menu_recalc);
         }
         if (d_app->actionConvertTable) {
             d_menu_data->addSeparator();
@@ -538,6 +572,8 @@ void OriginStyleUiManager::populateColumnMenu(Table *tbl)
 
     if (tbl && tbl->d_future_table) {
         tbl->d_future_table->createColumnMenu(d_menu_column);
+        if (QAction *dupAct = tbl->d_future_table->editColumnLabelsFormulaAction())
+            d_menu_column->removeAction(dupAct);
         d_menu_column->addSeparator();
     }
     if (d_act_col_props)
@@ -559,12 +595,10 @@ void OriginStyleUiManager::populateWorksheetMenu(Table *tbl)
 
     if (tbl && tbl->d_future_table) {
         tbl->d_future_table->fillProjectMenu(d_menu_worksheet);
+        if (QAction *reimpAct = tbl->d_future_table->reimportSourceAction())
+            reimpAct->setEnabled(tbl->hasImportSource());
         d_menu_worksheet->setTitle(tr("Wor&ksheet"));
         d_menu_worksheet->addSeparator();
-    }
-    if (d_app->actionReimportData) {
-        d_app->actionReimportData->setEnabled(tbl && tbl->hasImportSource());
-        d_menu_worksheet->addAction(d_app->actionReimportData);
     }
     if (d_app->actionApplyTableTemplate)
         d_menu_worksheet->addAction(d_app->actionApplyTableTemplate);
@@ -665,7 +699,7 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
     ModernUiTheme::upgradeMenuIcons(d_menu_matrix);
 }
 
-void OriginStyleUiManager::populateFormatMenu(WindowKind kind)
+void OriginStyleUiManager::populateFormatMenu(WindowKind kind, MyWidget *w)
 {
     if (!d_app || !d_menu_format)
         return;
@@ -699,14 +733,32 @@ void OriginStyleUiManager::populateFormatMenu(WindowKind kind)
             d_menu_format->addAction(d_app->actionShowAxisDialog);
         if (d_app->actionShowTitleDialog)
             d_menu_format->addAction(d_app->actionShowTitleDialog);
+        if (d_app->actionSurfaceFit3D) {
+            d_menu_format->addSeparator();
+            d_menu_format->addAction(d_app->actionSurfaceFit3D);
+        }
         return;
     }
 
     if (kind == WindowKind::Matrix) {
-        if (d_app->actionShowConfigureDialog)
-            d_menu_format->addAction(d_app->actionShowConfigureDialog);
-        if (d_app->actionShowPlotDialog)
-            d_menu_format->addAction(d_app->actionShowPlotDialog);
+        Matrix *mat = qobject_cast<Matrix *>(w ? w : d_app->activeWindow());
+        if (mat && mat->d_future_matrix) {
+            if (QAction *aDim = mat->d_future_matrix->dimensionsDialogAction())
+                d_menu_format->addAction(aDim);
+            if (QAction *aCoord = mat->d_future_matrix->editCoordinatesAction())
+                d_menu_format->addAction(aCoord);
+            if (QAction *aFmt = mat->d_future_matrix->editFormatAction())
+                d_menu_format->addAction(aFmt);
+            if (QAction *aTab = mat->d_future_matrix->toggleTabBarAction()) {
+                d_menu_format->addSeparator();
+                d_menu_format->addAction(aTab);
+            }
+        }
+        if (d_app->actionColorPaletteEditor) {
+            if (!d_menu_format->actions().isEmpty())
+                d_menu_format->addSeparator();
+            d_menu_format->addAction(d_app->actionColorPaletteEditor);
+        }
         return;
     }
 
@@ -811,6 +863,14 @@ void OriginStyleUiManager::populateAnalysisMenu(WindowKind kind)
         return;
     }
 
+    if (kind == WindowKind::Graph3D) {
+        if (d_app->actionSurfaceFit3D)
+            d_menu_analysis->addAction(d_app->actionSurfaceFit3D);
+        if (d_app->action2DPeakAnalysis)
+            d_menu_analysis->addAction(d_app->action2DPeakAnalysis);
+        return;
+    }
+
     if (d_app->materialsAnalysisMenu)
         d_menu_analysis->addMenu(d_app->materialsAnalysisMenu);
     if (d_app->curveMathMenu)
@@ -823,8 +883,8 @@ void OriginStyleUiManager::populateAnalysisMenu(WindowKind kind)
         d_menu_analysis->addMenu(d_app->advSignalMenu);
     if (d_app->translateMenu)
         d_menu_analysis->addMenu(d_app->translateMenu);
-    if (d_app->recalcMenu)
-        d_menu_analysis->addMenu(d_app->recalcMenu);
+    if (d_menu_recalc)
+        d_menu_analysis->addMenu(d_menu_recalc);
     d_menu_analysis->addSeparator();
     if (d_app->actionShowFitDialog)
         d_menu_analysis->addAction(d_app->actionShowFitDialog);
@@ -841,18 +901,21 @@ void OriginStyleUiManager::populateAnalysisMenu(WindowKind kind)
     }
 }
 
-void OriginStyleUiManager::populateStatisticsMenu()
+void OriginStyleUiManager::populateStatisticsMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_statistics)
         return;
     d_menu_statistics->clear();
 
-    if (d_app->actionShowColStatistics)
-        d_menu_statistics->addAction(d_app->actionShowColStatistics);
-    if (d_app->actionShowRowStatistics)
-        d_menu_statistics->addAction(d_app->actionShowRowStatistics);
+    if (kind == WindowKind::Table) {
+        if (d_app->actionShowColStatistics)
+            d_menu_statistics->addAction(d_app->actionShowColStatistics);
+        if (d_app->actionShowRowStatistics)
+            d_menu_statistics->addAction(d_app->actionShowRowStatistics);
+    }
     if (d_app->graphStatsMenu) {
-        d_menu_statistics->addSeparator();
+        if (!d_menu_statistics->actions().isEmpty())
+            d_menu_statistics->addSeparator();
         for (QAction *a : d_app->graphStatsMenu->actions())
             d_menu_statistics->addAction(a);
     }
@@ -875,7 +938,19 @@ void OriginStyleUiManager::populateToolsMenu(WindowKind kind)
         return;
     d_menu_tools->clear();
 
-    if (kind == WindowKind::Graph2D && d_app->plotDataMenu) {
+    if (kind == WindowKind::Note) {
+        if (d_app->actionNoteExecute)
+            d_menu_tools->addAction(d_app->actionNoteExecute);
+        if (d_app->actionNoteExecuteAll)
+            d_menu_tools->addAction(d_app->actionNoteExecuteAll);
+        if (d_app->actionNoteEvaluate)
+            d_menu_tools->addAction(d_app->actionNoteEvaluate);
+        if (d_app->actionSaveNote) {
+            d_menu_tools->addSeparator();
+            d_menu_tools->addAction(d_app->actionSaveNote);
+        }
+        d_menu_tools->addSeparator();
+    } else if (kind == WindowKind::Graph2D && d_app->plotDataMenu) {
         for (QAction *a : d_app->plotDataMenu->actions())
             d_menu_tools->addAction(a);
         d_menu_tools->addSeparator();
@@ -906,19 +981,23 @@ void OriginStyleUiManager::populatePreferencesMenu()
     qDeleteAll(d_menu_preferences->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
     d_menu_preferences->clear();
 
-    if (d_app->actionShowConfigureDialog)
+    if (d_act_options)
+        d_menu_preferences->addAction(d_act_options);
+    else if (d_app->actionShowConfigureDialog)
         d_menu_preferences->addAction(d_app->actionShowConfigureDialog);
     if (d_act_shortcuts)
         d_menu_preferences->addAction(d_act_shortcuts);
 
-    QMenu *settingsFiles = d_menu_preferences->addMenu(tr("Settings File"));
+    QMenu *settingsFiles = d_menu_preferences->addMenu(tr("Settings &File"));
     settingsFiles->setObjectName(QStringLiteral("OriginMenu_Preferences_SettingsFile"));
     settingsFiles->setFont(d_app->appFont);
     for (int i = 0; i < SettingsTransfer::ActCount; ++i)
         settingsFiles->addAction(SettingsTransfer::action(d_app, SettingsTransfer::ActionId(i)));
 
-    if (d_app->actionManageDialogThemes)
+    if (d_app->actionManageDialogThemes) {
+        d_app->actionManageDialogThemes->setVisible(true);
         d_menu_preferences->addAction(d_app->actionManageDialogThemes);
+    }
 
     d_menu_preferences->addSeparator();
     if (d_app->languageMenu)
@@ -1005,6 +1084,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     }
 
     const bool isTbl = (kind == WindowKind::Table);
+    const bool isGraph2D = (kind == WindowKind::Graph2D);
     if (d_act_copy_with_headers)
         d_act_copy_with_headers->setEnabled(isTbl);
     if (d_act_sort_table)
@@ -1021,6 +1101,36 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         d_act_toggle_tabbar->setEnabled(isTbl);
     if (d_act_table_dims)
         d_act_table_dims->setEnabled(isTbl);
+    if (d_app->actionReimportData) {
+        d_app->actionReimportData->setEnabled(isTbl && w
+                                              && static_cast<Table *>(w)->hasImportSource());
+    }
+
+    if (d_app->actionCopyGraphFormat)
+        d_app->actionCopyGraphFormat->setEnabled(isGraph2D);
+    if (d_app->actionPasteGraphFormat)
+        d_app->actionPasteGraphFormat->setEnabled(isGraph2D);
+    if (d_app->actionFormatPainter)
+        d_app->actionFormatPainter->setEnabled(isGraph2D);
+    if (d_app->pasteFormatSpecialMenu)
+        d_app->pasteFormatSpecialMenu->setEnabled(isGraph2D);
+    if (d_app->actionCopyGraphOle)
+        d_app->actionCopyGraphOle->setEnabled(isGraph2D);
+    if (d_app->actionBatchPlot)
+        d_app->actionBatchPlot->setEnabled(isGraph2D);
+    if (d_app->actionUnzoom)
+        d_app->actionUnzoom->setEnabled(isGraph2D);
+    if (d_app->actionCopyWindow)
+        d_app->actionCopyWindow->setEnabled(w != nullptr);
+    if (d_app->actionShowColStatistics)
+        d_app->actionShowColStatistics->setEnabled(isTbl);
+    if (d_app->actionShowRowStatistics)
+        d_app->actionShowRowStatistics->setEnabled(isTbl);
+    if (d_app->actionSaveNote)
+        d_app->actionSaveNote->setEnabled(kind == WindowKind::Note);
+    if (d_app->actionManageDialogThemes)
+        d_app->actionManageDialogThemes->setVisible(true);
+    syncOriginShortcutsForWindow(kind);
 
     if (d_menu_window) {
         d_menu_window->setEnabled(w != nullptr);
@@ -1051,8 +1161,9 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         populatePlotMenu(kind);
         populateColumnMenu(tbl);
         populateWorksheetMenu(tbl);
-        populateFormatMenu(kind);
+        populateFormatMenu(kind, w);
         populateAnalysisMenu(kind);
+        populateStatisticsMenu(kind);
         populateToolsMenu(kind);
         desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_data << d_menu_plot
                      << d_menu_column << d_menu_worksheet << d_menu_format << d_menu_analysis
@@ -1062,13 +1173,15 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     }
     case WindowKind::Graph2D: {
         populateGraphMenu(kind);
-        populateFormatMenu(kind);
+        populateFormatMenu(kind, w);
         populateDataMenu(kind);
         populateAnalysisMenu(kind);
+        populateStatisticsMenu(kind);
         populateToolsMenu(kind);
         desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_graph << d_menu_format
-                     << d_menu_insert << d_menu_data << d_menu_analysis << d_menu_gadgets
-                     << d_menu_tools << d_menu_preferences << d_menu_window << d_menu_help;
+                     << d_menu_insert << d_menu_data << d_menu_analysis << d_menu_statistics
+                     << d_menu_gadgets << d_menu_tools << d_menu_preferences << d_menu_window
+                     << d_menu_help;
         break;
     }
     case WindowKind::Matrix: {
@@ -1077,7 +1190,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         populateMatrixMenu(mat);
         populateAnalysisMenu(kind);
         populateToolsMenu(kind);
-        populateFormatMenu(kind);
+        populateFormatMenu(kind, w);
         desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_plot << d_menu_matrix
                      << d_menu_analysis << d_menu_tools << d_menu_format << d_menu_preferences
                      << d_menu_window << d_menu_help;
@@ -1085,7 +1198,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     }
     case WindowKind::Graph3D: {
         populateGraphMenu(kind);
-        populateFormatMenu(kind);
+        populateFormatMenu(kind, w);
         populateAnalysisMenu(kind);
         populateToolsMenu(kind);
         desiredMenus << d_menu_file << d_menu_edit << d_menu_view << d_menu_graph << d_menu_format
@@ -1155,7 +1268,7 @@ void OriginStyleUiManager::retranslateOriginMenus()
     if (d_menu_statistics)
         d_menu_statistics->setTitle(tr("S&tatistics"));
     if (d_menu_gadgets)
-        d_menu_gadgets->setTitle(tr("Ga&dgets"));
+        d_menu_gadgets->setTitle(tr("Gadget&s"));
     if (d_menu_tools)
         d_menu_tools->setTitle(tr("Too&ls"));
     if (d_menu_preferences)
@@ -1164,6 +1277,8 @@ void OriginStyleUiManager::retranslateOriginMenus()
         d_menu_window->setTitle(tr("&Window"));
     if (d_menu_help)
         d_menu_help->setTitle(tr("&Help"));
+    if (d_menu_recalc)
+        d_menu_recalc->setTitle(tr("&Recalculation"));
 
     if (d_act_import_opj)
         d_act_import_opj->setText(tr("Import Origin Project (.opj/.opju)..."));
@@ -1182,18 +1297,85 @@ void OriginStyleUiManager::retranslateOriginMenus()
     if (d_act_toggle_comments)
         d_act_toggle_comments->setText(tr("Show/Hide Comments"));
     if (d_act_toggle_tabbar)
-        d_act_toggle_tabbar->setText(tr("Show/Hide Control Tabs"));
+        d_act_toggle_tabbar->setText(tr("Column Type && Format Panel"));
     if (d_act_table_dims)
         d_act_table_dims->setText(tr("Worksheet Dimensions..."));
+    if (d_act_options)
+        d_act_options->setText(tr("&Options..."));
     if (d_act_shortcuts)
-        d_act_shortcuts->setText(tr("Keyboard Shortcuts..."));
+        d_act_shortcuts->setText(tr("&Keyboard Shortcuts..."));
 
     populateFileMenu();
     populateEditMenu();
     populateViewMenu();
     populateInsertMenu();
-    populateStatisticsMenu();
+    populateStatisticsMenu(d_last_menu_kind);
     populateGadgetsMenu();
     populatePreferencesMenu();
     populateHelpMenu();
+    if (d_active)
+        syncOriginShortcutsForWindow(d_last_menu_kind);
+}
+
+void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
+{
+    if (!d_app)
+        return;
+    // Ctrl+Q opens Set Column Values on a Worksheet in OriginPro instead of quitting the app.
+    if (d_app->actionCloseAllWindows)
+        d_app->actionCloseAllWindows->setShortcut(QKeySequence());
+    if (d_act_col_props)
+        d_act_col_props->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
+
+    // Ctrl+J copies the Graph page in OriginPro (Note still uses Ctrl+J when Note is active).
+    if (kind == WindowKind::Note) {
+        if (d_app->actionNoteExecute)
+            d_app->actionNoteExecute->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_J));
+        if (d_app->actionCopyPageImage)
+            d_app->actionCopyPageImage->setShortcut(QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C));
+    } else {
+        if (d_app->actionNoteExecute)
+            d_app->actionNoteExecute->setShortcut(QKeySequence());
+        if (d_app->actionCopyPageImage) {
+            d_app->actionCopyPageImage->setShortcuts({ QKeySequence(Qt::CTRL | Qt::Key_J),
+                                                       QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C) });
+        }
+    }
+
+    if (d_app->actionShowExplorer) {
+        d_app->actionShowExplorer->setShortcuts(
+                { QKeySequence(Qt::ALT | Qt::Key_1), QKeySequence(Qt::CTRL | Qt::Key_E) });
+    }
+    if (d_app->actionShowLog)
+        d_app->actionShowLog->setShortcut(QKeySequence(Qt::ALT | Qt::Key_2));
+#ifdef SCRIPTING_CONSOLE
+    if (d_app->actionShowConsole)
+        d_app->actionShowConsole->setShortcut(QKeySequence(Qt::ALT | Qt::Key_3));
+#endif
+    if (d_act_find_replace)
+        d_act_find_replace->setShortcut(QKeySequence::Find);
+}
+
+void OriginStyleUiManager::restoreClassicShortcuts()
+{
+    if (!d_app)
+        return;
+    if (d_act_find_replace)
+        d_act_find_replace->setShortcut(QKeySequence());
+    if (d_act_col_props)
+        d_act_col_props->setShortcut(QKeySequence());
+    if (d_app->actionCloseAllWindows)
+        d_app->actionCloseAllWindows->setShortcut(ApplicationWindow::tr("Ctrl+Q"));
+    if (d_app->actionNoteExecute)
+        d_app->actionNoteExecute->setShortcut(ApplicationWindow::tr("Ctrl+J"));
+    if (d_app->actionCopyPageImage)
+        d_app->actionCopyPageImage->setShortcut(ApplicationWindow::tr("Ctrl+Alt+C"));
+    if (d_app->actionShowExplorer)
+        d_app->actionShowExplorer->setShortcut(ApplicationWindow::tr("Ctrl+E"));
+    if (d_app->actionShowLog)
+        d_app->actionShowLog->setShortcut(QKeySequence());
+#ifdef SCRIPTING_CONSOLE
+    if (d_app->actionShowConsole)
+        d_app->actionShowConsole->setShortcut(QKeySequence());
+#endif
 }

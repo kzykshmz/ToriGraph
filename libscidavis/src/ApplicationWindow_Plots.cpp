@@ -63,6 +63,7 @@
 #include "ImportOPJU.h"
 #endif
 #include "AssociationsDialog.h"
+#include "UxNavigation.h"
 #include "RenameWindowDialog.h"
 #include "QwtErrorPlotCurve.h"
 #include "InterpolationDialog.h"
@@ -3033,6 +3034,7 @@ void ApplicationWindow::showCurvesDialog()
                                QVariant::fromValue(static_cast<QObject *>(ml)));
         crvDialog->setGraph(g);
         crvDialog->resize(d_add_curves_dialog_size);
+        ToriUx::positionDialogBesideGraph(crvDialog, ml, this);
         crvDialog->show();
     }
 }
@@ -3073,6 +3075,7 @@ void ApplicationWindow::showTitleDialog()
             ModalMultiLayerUndoHelper undoHelper(ml, tr("Edit Title"));
             TextDialog *td = new TextDialog(TextDialog::AxisTitle, this, Qt::Widget);
             td->setAttribute(Qt::WA_DeleteOnClose);
+            td->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
             connect(td, SIGNAL(changeFont(const QFont &)), g, SLOT(setTitleFont(const QFont &)));
             connect(td, SIGNAL(changeText(const QString &)), g, SLOT(setTitle(const QString &)));
             connect(td, SIGNAL(changeColor(const QColor &)), g,
@@ -3084,6 +3087,7 @@ void ApplicationWindow::showTitleDialog()
             td->setFont(t.font());
             td->setTextColor(t.color());
             td->setAlignment(t.renderFlags());
+            ToriUx::positionDialogBesideGraph(td, ml, this);
             td->exec();
             undoHelper.commitIfChanged();
         }
@@ -4124,6 +4128,7 @@ void ApplicationWindow::showTextDialog()
         ModalMultiLayerUndoHelper undoHelper(ml, undoLbl);
         TextDialog *td = new TextDialog(TextDialog::TextMarker, this, Qt::Widget);
         td->setAttribute(Qt::WA_DeleteOnClose);
+        td->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
         connect(td,
                 SIGNAL(values(const QString &, int, int, const QFont &, const QColor &,
                               const QColor &)),
@@ -4138,6 +4143,7 @@ void ApplicationWindow::showTextDialog()
         td->setBackgroundColor(m->backgroundColor());
         td->setBackgroundType(m->frameStyle());
         td->setAngle(m->angle());
+        ToriUx::positionDialogBesideGraph(td, ml, this);
         td->exec();
         undoHelper.commitIfChanged();
     }
@@ -4160,6 +4166,8 @@ void ApplicationWindow::showLineDialog()
         ModalMultiLayerUndoHelper undoHelper(ml, tr("Edit Annotation"));
         LineDialog *ld = new LineDialog(lm, this);
         ld->setAttribute(Qt::WA_DeleteOnClose);
+        ld->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
+        ToriUx::positionDialogBesideGraph(ld, ml, this);
         ld->exec();
         undoHelper.commitIfChanged();
     }

@@ -35,7 +35,11 @@
 #include <qwt_scale_widget.h>
 #include <qwt_text_label.h>
 
+#include <algorithm>
 #include <cmath>
+#include <limits>
+#include <QDockWidget>
+#include <QVector>
 
 #include <QCursor>
 #include <QAbstractButton>
@@ -602,8 +606,21 @@ protected:
         const QEvent::Type t = event->type();
         if ((t == QEvent::Polish || t == QEvent::Show) && watched->isWidgetType()) {
             QWidget *w = static_cast<QWidget *>(watched);
-            if (isScreenFitCandidate(w))
+            if (isScreenFitCandidate(w)) {
+                const QSize prevSz = w->size();
                 fitWindowToAvailableScreen(w);
+                if (t == QEvent::Show) {
+                    if (QDialog *dlg = qobject_cast<QDialog *>(w)) {
+                        if (!dlg->property("toriPositionedBesideGraph").toBool()
+                            || dlg->size() != prevSz) {
+                            QObject *mlObj =
+                                    dlg->property("targetMultiLayerPtr").value<QObject *>();
+                            if (MultiLayer *ml = qobject_cast<MultiLayer *>(mlObj))
+                                ToriUx::positionDialogBesideGraph(dlg, ml, dlg->parentWidget());
+                        }
+                    }
+                }
+            }
         }
         return QObject::eventFilter(watched, event);
     }
@@ -762,6 +779,409 @@ void installDialogScreenFit()
         return;
     s_filter = new DialogScreenFitFilter(qApp);
     qApp->installEventFilter(s_filter);
+}
+
+namespace {
+
+ApplicationWindow *findOwningAppWindowForPopup(QWidget *refWidget)
+{
+    for (QWidget *w = refWidget; w; w = w->parentWidget()) {
+        if (auto *aw = qobject_cast<ApplicationWindow *>(w))
+            return aw;
+    }
+    if (refWidget && refWidget->window()) {
+        if (auto *aw = qobject_cast<ApplicationWindow *>(refWidget->window()))
+            return aw;
+    }
+    if (auto *aw = qobject_cast<ApplicationWindow *>(QApplication::activeWindow()))
+        return aw;
+    for (QWidget *tlw : QApplication::topLevelWidgets()) {
+        if (auto *aw = qobject_cast<ApplicationWindow *>(tlw))
+            return aw;
+    }
+    return nullptr;
+}
+
+QRect globalWidgetRect(const QWidget *w)
+{
+    if (!w || !w->isVisible() || w->width() <= 0 || w->height() <= 0)
+        return QRect();
+    return QRect(w->mapToGlobal(QPoint(0, 0)), w->size());
+}
+
+QRect subtractHorizontalBand(const QRect &avail, const QRect &obstacle, int margin)
+{
+    if (!obstacle.isValid() || !avail.intersects(obstacle))
+        return avail;
+    QRect out = avail;
+    const int midAvail = avail.center().x();
+    const int midObs = obstacle.center().x();
+    if (midObs >= midAvail && obstacle.left() - margin > out.left() + 120)
+        out.setRight(std::min(out.right(), obstacle.left() - margin));
+    else if (midObs < midAvail && obstacle.right() + margin < out.right() - 120)
+        out.setLeft(std::max(out.left(), obstacle.right() + margin));
+    return out;
+}
+
+qint64 rectOverlapArea(const QRect &a, const QRect &b)
+{
+    if (!a.isValid() || !b.isValid())
+        return 0;
+    const QRect inter = a.intersected(b);
+    if (inter.isEmpty())
+        return 0;
+    return qint64(inter.width()) * qint64(inter.height());
+}
+
+qint64 pointDistSq(const QPoint &a, const QPoint &b)
+{
+    const qint64 dx = qint64(a.x()) - qint64(b.x());
+    const qint64 dy = qint64(a.y()) - qint64(b.y());
+    return dx * dx + dy * dy;
+}
+
+QPoint clampTopLeftInBounds(const QPoint &pt, const QSize &sz, const QRect &bounds)
+{
+    const int w = std::max(1, sz.width());
+    const int h = std::max(1, sz.height());
+    const int minX = bounds.x();
+    const int minY = bounds.y();
+    const int maxX = std::max(minX, bounds.x() + bounds.width() - w);
+    const int maxY = std::max(minY, bounds.y() + bounds.height() - h);
+    return QPoint(qBound(minX, pt.x(), maxX), qBound(minY, pt.y(), maxY));
+}
+
+QRect multiLayerCanvasUnion(MultiLayer *ml)
+{
+    if (!ml)
+        return QRect();
+    QRect out;
+    const QList<Graph *> layers = ml->layersList();
+    for (Graph *g : layers) {
+        const QRect r = graphCanvasRectGlobal(g);
+        if (r.isValid())
+            out = out.isValid() ? out.united(r) : r;
+    }
+    if (!out.isValid())
+        out = graphCanvasRectGlobal(ml->activeGraph());
+    if (!out.isValid())
+        out = globalWidgetRect(ml);
+    return out;
+}
+
+QRect multiLayerPlotUnion(MultiLayer *ml)
+{
+    if (!ml)
+        return QRect();
+    QRect out;
+    const QList<Graph *> layers = ml->layersList();
+    for (Graph *g : layers) {
+        const QRect r = graphPlotRectGlobal(g);
+        if (r.isValid())
+            out = out.isValid() ? out.united(r) : r;
+    }
+    if (!out.isValid())
+        out = graphPlotRectGlobal(ml->activeGraph());
+    if (!out.isValid())
+        out = globalWidgetRect(ml);
+    return out;
+}
+
+} // namespace
+
+QRect workspacePopupBounds(QWidget *refWidget, const QPoint &anchorGlobal, bool clampToAppWindow)
+{
+    QPoint probe = anchorGlobal;
+    if (probe.isNull() && refWidget && refWidget->isVisible())
+        probe = refWidget->mapToGlobal(refWidget->rect().center());
+    QScreen *scr = probe.isNull() ? nullptr : QGuiApplication::screenAt(probe);
+    if (!scr && refWidget)
+        scr = refWidget->screen();
+    if (!scr)
+        scr = QGuiApplication::primaryScreen();
+
+    QRect avail = scr ? scr->availableGeometry().adjusted(4, 4, -4, -4)
+                      : QRect(0, 0, 1920, 1080);
+
+    ApplicationWindow *appWin = findOwningAppWindowForPopup(refWidget);
+    if (clampToAppWindow && appWin && appWin->isVisible()) {
+        QRect appRect = appWin->frameGeometry().adjusted(6, 28, -6, -24).intersected(avail);
+        if (appRect.width() >= 120 && appRect.height() >= 80)
+            avail = appRect;
+
+        if (GraphInspectorDock *dock = appWin->graphInspectorDock()) {
+            if (dock->isVisible() && !dock->isFloating())
+                avail = subtractHorizontalBand(avail, globalWidgetRect(dock), 6);
+        }
+        if (QToolBar *sideRail =
+                    appWin->findChild<QToolBar *>(QStringLiteral("OriginLeftSideRail"))) {
+            if (sideRail->isVisible() && !sideRail->isFloating())
+                avail = subtractHorizontalBand(avail, globalWidgetRect(sideRail), 4);
+        }
+        if (QWidget *toolsTb =
+                    appWin->findChild<QWidget *>(QStringLiteral("OriginToolbar_Tools"))) {
+            if (toolsTb->isVisible())
+                avail = subtractHorizontalBand(avail, globalWidgetRect(toolsTb), 4);
+        }
+        if (QWidget *graphTb =
+                    appWin->findChild<QWidget *>(QStringLiteral("OriginToolbar_Graph"))) {
+            if (graphTb->isVisible())
+                avail = subtractHorizontalBand(avail, globalWidgetRect(graphTb), 4);
+        }
+    }
+
+    if (avail.width() < 40)
+        avail.setWidth(40);
+    if (avail.height() < 40)
+        avail.setHeight(40);
+    return avail;
+}
+
+QRect graphCanvasRectGlobal(Graph *g)
+{
+    if (!g || !g->plotWidget() || !g->plotWidget()->isVisible())
+        return QRect();
+    QWidget *c = g->plotWidget()->canvas();
+    if (!c || !c->isVisible() || c->width() <= 0 || c->height() <= 0)
+        return QRect();
+    return QRect(c->mapToGlobal(QPoint(0, 0)), c->size());
+}
+
+QRect graphPlotRectGlobal(Graph *g)
+{
+    if (!g || !g->plotWidget() || !g->plotWidget()->isVisible())
+        return QRect();
+    Plot *p = g->plotWidget();
+    if (p->width() <= 0 || p->height() <= 0)
+        return graphCanvasRectGlobal(g);
+    return QRect(p->mapToGlobal(QPoint(0, 0)), p->size());
+}
+
+QPoint placeRectOutsideAvoid(const QSize &popupSize, const QPoint &anchorGlobal,
+                              const QRect &primaryAvoidGlobal,
+                              const QRect &secondaryAvoidGlobal,
+                              const QRect &boundsGlobal, PopupAnchorSide preferredSide,
+                              const QRect &extraAvoidGlobal, int gap)
+{
+    const QSize sz(std::max(1, popupSize.width()), std::max(1, popupSize.height()));
+    const QRect bounds = boundsGlobal.isValid()
+            ? boundsGlobal
+            : workspacePopupBounds(nullptr, anchorGlobal, false);
+    const QPoint anchor = anchorGlobal.isNull()
+            ? (primaryAvoidGlobal.isValid() ? primaryAvoidGlobal.center() : bounds.center())
+            : anchorGlobal;
+
+    if (!primaryAvoidGlobal.isValid() && !secondaryAvoidGlobal.isValid()
+        && !extraAvoidGlobal.isValid()) {
+        return clampTopLeftInBounds(anchor, sz, bounds);
+    }
+
+    const QRect secAvoid =
+            secondaryAvoidGlobal.isValid() ? secondaryAvoidGlobal : primaryAvoidGlobal;
+    const QRect primAvoid =
+            primaryAvoidGlobal.isValid() ? primaryAvoidGlobal : secAvoid;
+
+    struct Candidate {
+        QPoint pt;
+        bool preferred = false;
+    };
+    QVector<Candidate> cands;
+    cands.reserve(32);
+
+    auto addCandidatesForBox = [&](const QRect &box, bool isPreferredBox) {
+        if (!box.isValid())
+            return;
+        const int boxRight = box.x() + box.width();
+        const int boxBottom = box.y() + box.height();
+        const int centeredX = anchor.x() - sz.width() / 2;
+        const int boxCenterX = box.center().x() - sz.width() / 2;
+        const int centeredY = anchor.y() - sz.height() / 2;
+        const int boxCenterY = box.center().y() - sz.height() / 2;
+
+        // Above
+        const int aboveY = box.y() - gap - sz.height();
+        const bool prefAbove = isPreferredBox && preferredSide == PopupAnchorSide::Above;
+        cands.append({ QPoint(anchor.x(), aboveY), prefAbove });
+        cands.append({ QPoint(centeredX, aboveY), prefAbove });
+        cands.append({ QPoint(boxCenterX, aboveY), prefAbove });
+        cands.append({ QPoint(box.x(), aboveY), prefAbove });
+        cands.append({ QPoint(boxRight - sz.width(), aboveY), prefAbove });
+
+        // Below
+        const int belowY = boxBottom + gap;
+        const bool prefBelow = isPreferredBox && preferredSide == PopupAnchorSide::Below;
+        cands.append({ QPoint(anchor.x(), belowY), prefBelow });
+        cands.append({ QPoint(centeredX, belowY), prefBelow });
+        cands.append({ QPoint(boxCenterX, belowY), prefBelow });
+        cands.append({ QPoint(box.x(), belowY), prefBelow });
+        cands.append({ QPoint(boxRight - sz.width(), belowY), prefBelow });
+
+        // Right
+        const int rightX = boxRight + gap;
+        const bool prefRight = isPreferredBox && preferredSide == PopupAnchorSide::Right;
+        cands.append({ QPoint(rightX, anchor.y()), prefRight });
+        cands.append({ QPoint(rightX, centeredY), prefRight });
+        cands.append({ QPoint(rightX, box.y()), prefRight });
+        cands.append({ QPoint(rightX, boxCenterY), prefRight });
+        cands.append({ QPoint(rightX, boxBottom - sz.height()), prefRight });
+
+        // Left
+        const int leftX = box.x() - gap - sz.width();
+        const bool prefLeft = isPreferredBox && preferredSide == PopupAnchorSide::Left;
+        cands.append({ QPoint(leftX, anchor.y()), prefLeft });
+        cands.append({ QPoint(leftX, centeredY), prefLeft });
+        cands.append({ QPoint(leftX, box.y()), prefLeft });
+        cands.append({ QPoint(leftX, boxCenterY), prefLeft });
+        cands.append({ QPoint(leftX, boxBottom - sz.height()), prefLeft });
+    };
+
+    addCandidatesForBox(secAvoid, true);
+    if (primAvoid != secAvoid)
+        addCandidatesForBox(primAvoid, false);
+    if (extraAvoidGlobal.isValid())
+        addCandidatesForBox(extraAvoidGlobal, false);
+
+    // Fallback screen/workspace corners in case the avoid rect spans nearly all bounds.
+    cands.append({ bounds.topLeft(), false });
+    cands.append({ QPoint(bounds.x() + bounds.width() - sz.width(), bounds.y()), false });
+    cands.append({ QPoint(bounds.x(), bounds.y() + bounds.height() - sz.height()), false });
+    cands.append({ QPoint(bounds.x() + bounds.width() - sz.width(),
+                          bounds.y() + bounds.height() - sz.height()),
+                   false });
+
+    QPoint bestPt = clampTopLeftInBounds(anchor, sz, bounds);
+    qint64 bestPrimary = std::numeric_limits<qint64>::max();
+    qint64 bestSecondary = std::numeric_limits<qint64>::max();
+    bool bestPreferred = false;
+    qint64 bestDist = std::numeric_limits<qint64>::max();
+
+    for (const Candidate &cand : cands) {
+        const QPoint pt = clampTopLeftInBounds(cand.pt, sz, bounds);
+        const QRect r(pt, sz);
+        const qint64 primArea = rectOverlapArea(r, primAvoid);
+        const qint64 secArea =
+                rectOverlapArea(r, secAvoid) + rectOverlapArea(r, extraAvoidGlobal);
+        const qint64 dist = pointDistSq(r.center(), anchor);
+
+        bool better = false;
+        if (primArea != bestPrimary) {
+            better = (primArea < bestPrimary);
+        } else if (primArea == 0 && secArea == 0 && cand.preferred != bestPreferred) {
+            better = cand.preferred;
+        } else if (secArea != bestSecondary) {
+            better = (secArea < bestSecondary);
+        } else if (cand.preferred != bestPreferred) {
+            better = cand.preferred;
+        } else if (dist != bestDist) {
+            better = (dist < bestDist);
+        }
+        if (better) {
+            bestPt = pt;
+            bestPrimary = primArea;
+            bestSecondary = secArea;
+            bestPreferred = cand.preferred;
+            bestDist = dist;
+        }
+    }
+    return bestPt;
+}
+
+QPoint menuPosOutsideGraph(QMenu *menu, const QPoint &clickGlobal, Graph *g, MultiLayer *ml,
+                           const QRect &anchorBtnRectGlobal)
+{
+    QWidget *ref = g ? static_cast<QWidget *>(g) : static_cast<QWidget *>(ml);
+    QScreen *scr = QGuiApplication::screenAt(clickGlobal);
+    if (!scr && ref)
+        scr = ref->screen();
+    if (!scr)
+        scr = QGuiApplication::primaryScreen();
+    const QRect bounds = scr ? scr->availableGeometry().adjusted(4, 4, -4, -4)
+                             : QRect(0, 0, 1920, 1080);
+
+    QSize menuSz(240, 260);
+    if (menu) {
+        menu->ensurePolished();
+        menuSz = menu->sizeHint();
+        if (!menuSz.isValid() || menuSz.isEmpty())
+            menuSz = QSize(240, 260);
+    }
+
+    QRect canvasAvoid = g ? graphCanvasRectGlobal(g) : QRect();
+    QRect plotAvoid = g ? graphPlotRectGlobal(g) : QRect();
+    if (!canvasAvoid.isValid() && ml) {
+        canvasAvoid = multiLayerCanvasUnion(ml);
+        plotAvoid = multiLayerPlotUnion(ml);
+    }
+
+    return placeRectOutsideAvoid(menuSz, clickGlobal, canvasAvoid, plotAvoid, bounds,
+                                 PopupAnchorSide::Nearest, anchorBtnRectGlobal, 8);
+}
+
+bool positionDialogBesideGraph(QDialog *dlg, MultiLayer *ml, QWidget *fallbackOwner)
+{
+    if (!dlg)
+        return false;
+    MultiLayer *targetMl = ml;
+    if (!targetMl) {
+        if (QObject *ptr = dlg->property("targetMultiLayerPtr").value<QObject *>())
+            targetMl = qobject_cast<MultiLayer *>(ptr);
+    }
+    if (!targetMl) {
+        if (ApplicationWindow *aw = findOwningAppWindowForPopup(fallbackOwner ? fallbackOwner : dlg))
+            targetMl = qobject_cast<MultiLayer *>(aw->activeWindow());
+    }
+    if (!targetMl || !targetMl->isVisible())
+        return false;
+
+    const QRect canvasAvoid = multiLayerCanvasUnion(targetMl);
+    const QRect plotAvoid = multiLayerPlotUnion(targetMl);
+    const QRect mlRect = globalWidgetRect(targetMl);
+    const QRect primaryAvoid = canvasAvoid.isValid() ? canvasAvoid : mlRect;
+    const QRect secondaryAvoid =
+            plotAvoid.isValid() ? plotAvoid.united(mlRect) : primaryAvoid;
+    if (!primaryAvoid.isValid())
+        return false;
+
+    QScreen *scr = targetMl->screen();
+    if (!scr)
+        scr = dlg->screen();
+    if (!scr)
+        scr = QGuiApplication::primaryScreen();
+    if (!scr)
+        return false;
+
+    const QRect scrAvail = scr->availableGeometry();
+    // Leave margin for native window borders & titlebar when computing position prior to show().
+    const int framePadX = (dlg->isVisible() && dlg->frameGeometry().width() > dlg->width())
+            ? (dlg->frameGeometry().width() - dlg->width()) / 2
+            : 8;
+    const int titlePadTop = (dlg->isVisible() && dlg->frameGeometry().height() > dlg->height())
+            ? std::max(8, dlg->geometry().y() - dlg->frameGeometry().y())
+            : 32;
+    const int framePadBottom = 10;
+    const QRect clientBounds =
+            scrAvail.adjusted(framePadX + 4, titlePadTop + 4, -(framePadX + 4), -framePadBottom);
+
+    QSize dlgSize = dlg->size();
+    if (!dlgSize.isValid() || dlgSize.width() <= 0 || dlgSize.height() <= 0)
+        dlgSize = dlg->sizeHint();
+    dlgSize = dlgSize.boundedTo(clientBounds.size());
+
+    QRect dockAvoid;
+    if (ApplicationWindow *aw = findOwningAppWindowForPopup(fallbackOwner ? fallbackOwner : targetMl)) {
+        if (GraphInspectorDock *dock = aw->graphInspectorDock()) {
+            if (dock->isVisible() && !dock->isFloating())
+                dockAvoid = globalWidgetRect(dock);
+        }
+    }
+
+    const QPoint pt = placeRectOutsideAvoid(dlgSize, primaryAvoid.center(), primaryAvoid,
+                                            secondaryAvoid, clientBounds, PopupAnchorSide::Right,
+                                            dockAvoid, 14);
+    dlg->setProperty("toriPositionedBesideGraph", true);
+    if (dlg->pos() != pt)
+        dlg->move(pt);
+    return true;
 }
 
 } // namespace ToriUx

@@ -66,6 +66,7 @@
 #include <QVBoxLayout>
 #include <QListWidget>
 #include <QFontMetrics>
+#include <cmath>
 
 namespace {
 void registerConfigDialogTranslationsOnce()
@@ -339,19 +340,29 @@ void ConfigDialog::initPlotsPage()
     optionsLayout->addWidget(lblAxesLineWidth, 5, 0);
     boxLineWidth = new QSpinBox();
     boxLineWidth->setObjectName(QStringLiteral("ConfigDefaultFrameLineWidth"));
-    boxLineWidth->setRange(0, 100);
-    boxLineWidth->setValue(app->axesLineWidth);
+    const int minFrameLw = int(std::ceil(PlotStyleLimits::kAxisLineWidthMin));
+    const int maxFrameLw = qMax(int(PlotStyleLimits::kAxisLineWidthMax), app->axesLineWidth);
+    boxLineWidth->setRange(minFrameLw, maxFrameLw);
+    boxLineWidth->setSuffix(QStringLiteral(" px"));
+    boxLineWidth->setValue(qMax(minFrameLw, app->axesLineWidth));
+    lblAxesLineWidth->setBuddy(boxLineWidth);
     optionsLayout->addWidget(boxLineWidth, 5, 1);
 
+    boxApplyFrameWidthToOpenGraphs = new QCheckBox();
+    boxApplyFrameWidthToOpenGraphs->setObjectName(
+            QStringLiteral("ConfigApplyFrameWidthToOpenGraphs"));
+    boxApplyFrameWidthToOpenGraphs->setChecked(false);
+    optionsLayout->addWidget(boxApplyFrameWidthToOpenGraphs, 6, 0, 1, 2);
+
     lblMargin = new QLabel();
-    optionsLayout->addWidget(lblMargin, 6, 0);
+    optionsLayout->addWidget(lblMargin, 7, 0);
     boxMargin = new QSpinBox();
     boxMargin->setRange(0, 1000);
     boxMargin->setSingleStep(5);
     boxMargin->setValue(app->defaultPlotMargin);
-    optionsLayout->addWidget(boxMargin, 6, 1);
+    optionsLayout->addWidget(boxMargin, 7, 1);
 
-    optionsLayout->setRowStretch(7, 1);
+    optionsLayout->setRowStretch(8, 1);
 
     boxResize = new QCheckBox();
     boxResize->setChecked(!app->autoResizeLayers);
@@ -402,8 +413,10 @@ void ConfigDialog::initPlotsPage()
     ticksLayout->addWidget(lblTicksLineWidth, 2, 0);
     boxTicksLineWidth = new QSpinBox();
     boxTicksLineWidth->setObjectName(QStringLiteral("ConfigDefaultTickLineWidth"));
-    boxTicksLineWidth->setRange(0, 100);
-    boxTicksLineWidth->setValue(app->ticksLineWidth);
+    boxTicksLineWidth->setRange(
+            0, qMax(int(PlotStyleLimits::kAxisLineWidthMax), app->ticksLineWidth));
+    boxTicksLineWidth->setSuffix(QStringLiteral(" px"));
+    boxTicksLineWidth->setValue(qMax(0, app->ticksLineWidth));
     lblTicksLineWidth->setBuddy(boxTicksLineWidth);
     ticksLayout->addWidget(boxTicksLineWidth, 2, 1);
 
@@ -953,6 +966,17 @@ void ConfigDialog::languageChange()
     boxTicksLineWidth->setToolTip(tr("Line width of the major and minor ticks of new layers. "
                                      "0 draws them as thick as the axes (frame) line"));
     boxLineWidth->setAccessibleName(tr("Axes linewidth"));
+    boxLineWidth->setToolTip(
+            tr("Default line width of the 4-edge graph frame (axis backbone) for new 2D graphs."));
+    if (boxApplyFrameWidthToOpenGraphs) {
+        boxApplyFrameWidthToOpenGraphs->setText(
+                tr("Apply frame and tick line widths to open graphs"));
+        boxApplyFrameWidthToOpenGraphs->setAccessibleName(
+                tr("Apply frame and tick line widths to open graphs"));
+        boxApplyFrameWidthToOpenGraphs->setToolTip(
+                tr("When checked, OK or Apply also updates the frame and tick line widths of "
+                   "currently open 2D graphs."));
+    }
 
     lblMargin->setText(tr("Margin"));
     labelFrameWidth->setText(tr("Frame width"));
@@ -1111,22 +1135,22 @@ void ConfigDialog::languageChange()
     lblSymbSize->setText(tr("Symbol size"));
 
     boxCurveStyle->clear();
-    boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-line")), tr(" Line"));
-    boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-scatter")), tr(" Scatter"));
+    boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-line")), tr("Line"));
+    boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-scatter")), tr("Scatter"));
     boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-line-symbol")),
-                           tr(" Line + Symbol"));
+                           tr("Line + Symbol"));
     boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-bars")),
-                           tr(" Vertical drop lines"));
-    boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-spline")), tr(" Spline"));
+                           tr("Vertical drop lines"));
+    boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-spline")), tr("Spline"));
     boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-line")),
-                           tr(" Vertical steps"));
+                           tr("Vertical steps"));
     boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-line")),
-                           tr(" Horizontal steps"));
-    boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-area")), tr(" Area"));
+                           tr("Horizontal steps"));
+    boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-area")), tr("Area"));
     boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-bars")),
-                           tr(" Vertical Bars"));
+                           tr("Vertical Bars"));
     boxCurveStyle->addItem(pageIcon(QStringLiteral("plot-hbar")),
-                           tr(" Horizontal Bars"));
+                           tr("Horizontal Bars"));
 
     int style = app->defaultCurveStyle;
     if (style == Graph::Line)
@@ -1277,6 +1301,25 @@ bool ConfigDialog::applySettings()
             ((MultiLayer *)w)->printCropmarks(boxPrintCropmarks->isChecked());
         }
     }
+    if (boxApplyFrameWidthToOpenGraphs && boxApplyFrameWidthToOpenGraphs->isChecked()) {
+        for (MyWidget *w : windows) {
+            MultiLayer *ml = qobject_cast<MultiLayer *>(w);
+            if (!ml)
+                continue;
+            bool updatedLayer = false;
+            const QList<Graph *> layers = ml->layersList();
+            for (Graph *g : layers) {
+                if (!g || g->isPiePlot() || g->isTernaryPlot() || g->isPolarPlot())
+                    continue;
+                g->setAxesLinewidth(app->axesLineWidth);
+                g->setTicksLinewidth(app->ticksLineWidth);
+                g->replot();
+                updatedLayer = true;
+            }
+            if (updatedLayer)
+                ml->notifyChanges();
+        }
+    }
     // general page: application tab (Main Font removed, C5-3)
     if (boxSearchUpdates) {
 #ifdef SEARCH_FOR_UPDATES
@@ -1365,6 +1408,7 @@ bool ConfigDialog::applySettings()
     app->peakCurvesColor = boxPeaksColor->color();
     app->fit_scale_errors = scaleErrorsBox->isChecked();
     app->d_2_linear_fit_points = linearFit2PointsBox->isChecked();
+    app->syncPlotDefaultsFromConfigDialog();
     app->saveSettings();
 
     // calculate a sensible width for the items list

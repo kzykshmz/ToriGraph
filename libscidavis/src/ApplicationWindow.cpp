@@ -1750,7 +1750,7 @@ QString ApplicationWindow::windowGeometryInfo(MyWidget *w)
         if (w->isMaximized() && (!sz.isValid() || sz.width() < 100 || sz.height() < 100)) {
             if (auto *ml = qobject_cast<MultiLayer *>(w)) {
                 Q_UNUSED(ml);
-                sz = QSize(520, 520);
+                sz = QSize(640, 640);
             } else {
                 sz = w->frameGeometry().size();
             }
@@ -6432,6 +6432,10 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
         return;
     }
 
+    // Close any open menu popups (e.g., Preferences -> UI Style) before switching bars/QSS.
+    while (QWidget *pop = QApplication::activePopupWidget())
+        pop->close();
+
     if (d_modern_ribbon && d_modern_ribbon->isFocusHudMode())
         d_modern_ribbon->setFocusHudMode(false);
 
@@ -6462,6 +6466,20 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
         getSettings().setValue(QStringLiteral("/General/UiStyle"), uiStyleName());
 
     MyWidget *aw = activeWindow();
+    if (!aw || aw->isHidden() || hiddenWindows.contains(aw) || outWindows.contains(aw)) {
+        const QList<QMdiSubWindow *> hist =
+                d_workspace.subWindowList(QMdiArea::ActivationHistoryOrder);
+        for (int i = hist.size() - 1; i >= 0; --i) {
+            MyWidget *cand = qobject_cast<MyWidget *>(hist.at(i));
+            if (!cand || cand->isHidden() || cand->status() == MyWidget::Hidden
+                || hiddenWindows.contains(cand) || outWindows.contains(cand))
+                continue;
+            if (current_folder && cand->folder() && cand->folder() != current_folder)
+                continue;
+            aw = cand;
+            break;
+        }
+    }
     QApplication *qa = qobject_cast<QApplication *>(qApp);
 
     if (style == UiStyle::OriginPro) {
@@ -6482,6 +6500,7 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
 
         if (!d_saved_origin_dock_state.isEmpty()) {
             restoreState(d_saved_origin_dock_state);
+            d_origin_ui->syncToolbarUserVisibilityFromWidgets();
         } else {
             // OriginPro default: left Project Explorer & bottom Results Log auto-hidden
             // (accessible via left side rail); right Object Manager visible.
@@ -6548,6 +6567,23 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
         if (aw && !aw->isHidden() && !hiddenWindows.contains(aw) && !outWindows.contains(aw)) {
             d_workspace.setActiveSubWindow(aw);
             aw->raise();
+        }
+        MyWidget *finalAw = activeWindow();
+        if (!finalAw && aw && !aw->isHidden() && !hiddenWindows.contains(aw)
+            && !outWindows.contains(aw))
+            finalAw = aw;
+        if (finalAw) {
+            d_origin_ui->updateForActiveWindow(finalAw);
+            if (d_graph_inspector_dock) {
+                if (MultiLayer *ml = qobject_cast<MultiLayer *>(finalAw))
+                    d_graph_inspector_dock->setTargetMultiLayer(ml, true);
+                else if (Table *tbl = qobject_cast<Table *>(finalAw))
+                    d_graph_inspector_dock->setTargetTable(tbl);
+            }
+            if (Folder *f = finalAw->folder())
+                f->setActiveWindow(finalAw);
+            updateStatusBarForWindow(d_status_info, finalAw);
+            syncExplorerSelectionToWindow(lv, finalAw);
         }
     } else {
         d_pending_origin_subwindow_arrange = false;

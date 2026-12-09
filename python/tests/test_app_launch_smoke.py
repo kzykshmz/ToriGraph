@@ -309,7 +309,15 @@ def exercise_session(session: tg.Session, out_dir: Path, report) -> Path:
         from PIL import Image
     except ImportError:
         return png
-    with Image.open(png) as img:
+    with Image.open(png) as raw_img:
+        if raw_img.mode in ("RGBA", "LA") or (
+            raw_img.mode == "P" and "transparency" in raw_img.info
+        ):
+            rgba = raw_img.convert("RGBA")
+            bg = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+            img = Image.alpha_composite(bg, rgba).convert("RGB")
+        else:
+            img = raw_img.convert("RGB")
         gray = img.convert("L")
         lo, hi = gray.getextrema()
         assert img.width >= 200 and img.height >= 150, f"PNG too small: {img.size}"

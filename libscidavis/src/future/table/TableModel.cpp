@@ -206,10 +206,20 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     case Qt::ForegroundRole: {
         if (!beyondData && col_ptr->isInvalid(row))
             return QVariant(QBrush(QColor(0xff, 0, 0))); // invalid -> red letters
-        else
-            return QVariant(QBrush(QColor(0, 0, 0)));
+        if (d_table) {
+            const QVariant fg = d_table->property("_tg_text_color");
+            if (fg.canConvert<QColor>() && fg.value<QColor>().isValid())
+                return QVariant(QBrush(fg.value<QColor>()));
+        }
+        return QVariant(QBrush(QColor(0, 0, 0)));
     }
     case Qt::BackgroundRole: {
+        if (d_table && row >= 0 && row < d_table->rowCount()
+            && col >= 0 && col < d_table->columnCount()) {
+            const QVariant bg = d_table->property("_tg_bg_color");
+            if (bg.canConvert<QColor>() && bg.value<QColor>().isValid())
+                return QVariant(QBrush(bg.value<QColor>()));
+        }
         if (isOriginProStyleActive(this) && row >= 0 && row < d_table->rowCount()
             && col >= 0 && col < d_table->columnCount()) {
             return QVariant(QBrush(QColor(Qt::white)));

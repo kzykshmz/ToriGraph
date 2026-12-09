@@ -1,6 +1,10 @@
 <!DOCTYPE RCC><RCC version="1.0">
 <qresource>
-     <file alias="appicon">icons/hicolor-32/scidavis.png</file>
+     <file alias="appicon">icons/hicolor-48/scidavis.png</file>
+     <file alias="appicon-16">icons/hicolor-16/scidavis.png</file>
+     <file alias="appicon-32">icons/hicolor-32/scidavis.png</file>
+     <file alias="appicon-48">icons/hicolor-48/scidavis.png</file>
+     <file alias="appicon-128">icons/hicolor-128/scidavis.png</file>
      <file alias="appsplash">icons/scidavis-splash.png</file>
      <file alias="applogo">../scidavis-logo.png</file>
 </qresource>

@@ -379,6 +379,8 @@ private:
     QToolButton *d_tab_btn_legend = nullptr;
     QScrollArea *d_prop_scroll = nullptr;
     QFrame *d_scroll_more_cue = nullptr;
+    QLabel *d_scroll_cue_lbl = nullptr;
+    QPushButton *d_details_btn = nullptr;
     QStackedWidget *d_prop_stack = nullptr;
     QVector<RichTextBarEntry> d_rich_bars;
 

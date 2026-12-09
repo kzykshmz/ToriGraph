@@ -41,6 +41,7 @@
 #include "ScalePicker.h"
 #include "MultiLayer.h"
 #include "ApplicationWindow.h"
+#include "UxNavigation.h"
 
 #include <QApplication>
 #include <QChildEvent>
@@ -732,7 +733,8 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 QMenu refMenu(plotWidget->canvas());
                 QAction *editAct = refMenu.addAction(tr("&Edit Reference Line..."));
                 QAction *delAct = refMenu.addAction(tr("&Delete Reference Line"));
-                QAction *picked = refMenu.exec(me->globalPos());
+                QAction *picked = refMenu.exec(ToriUx::menuPosOutsideGraph(
+                        &refMenu, me->globalPos(), g, g->multiLayerParent()));
                 if (picked == editAct)
                     g->editReferenceLineDialog(refHitIdx);
                 else if (picked == delAct)

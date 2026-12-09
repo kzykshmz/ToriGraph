@@ -108,6 +108,8 @@ public:
     void refreshExplorer();
     //! Adds the "Workbook" submenu for the worksheet \a w to a window context menu.
     void populateWindowMenu(QMenu *menu, MyWidget *w);
+    //! Populates the context menu for a workbook sheet tab or explorer item.
+    void buildSheetMenu(QMenu *menu, Table *t, bool fromTab);
     //! File > New > New Workbook.
     QAction *newWorkbookAction();
     //! Re-reads the translated texts (called from translateActionsStrings()).
@@ -150,7 +152,6 @@ private:
     void armPendingRefreshTimer();
     void refreshBar(Table *t, const Book &b);
     static void removeBar(Table *t);
-    void buildSheetMenu(QMenu *menu, Table *t, bool fromTab);
     void showRenameSheetDialog(Table *t);
     void showRenameBookDialog(const QString &book);
     QString nextSheetLabel(const Book &b) const;

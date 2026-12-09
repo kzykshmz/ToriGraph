@@ -255,8 +255,8 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     graphs = 0;
     cols = 1;
     rows = 1;
-    graph_width = 520;
-    graph_height = 520;
+    graph_width = 640;
+    graph_height = 640;
     colsSpace = 5;
     rowsSpace = 5;
     left_margin = 5;
@@ -276,9 +276,9 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     d_target_aspect_ratio = 1.0;
 
     defaultTextMarkerFrame = 1;
-    defaultTextMarkerFont = QFont("Arial", 12, QFont::Normal, false);
+    defaultTextMarkerFont = QFont("Arial", 18, QFont::Normal, false);
     defaultTextMarkerColor = QColor(Qt::black);
-    defaultTextMarkerBackground = QColor(Qt::white);
+    defaultTextMarkerBackground = QColor(255, 255, 255, 0);
 
     d_page_view_mode = false;
     d_page_zoom = 1.0;
@@ -287,7 +287,7 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     d_page_width_val = graph_width;
     d_page_height_val = graph_height;
     d_base_page_px = QSize(graph_width, graph_height);
-    d_page_bg_color = QColor(Qt::white);
+    d_page_bg_color = QColor(255, 255, 255, 0);
     d_origin_pro_style = (qApp && qApp->property("_tg_origin_pro_ui_style").toBool());
 
     d_undo_stack = new QUndoStack(this);
@@ -880,7 +880,9 @@ void MultiLayer::applyOriginProPageBackdrop()
         widget()->setPalette(wpal);
     }
     if (canvas) {
-        const QColor pageFill = d_page_bg_color.isValid() ? d_page_bg_color : QColor(Qt::white);
+        const QColor pageFill = (d_page_bg_color.isValid() && d_page_bg_color.alpha() > 0)
+                ? d_page_bg_color
+                : QColor(Qt::white);
         QPalette cpal = canvas->palette();
         cpal.setColor(QPalette::Window, pageFill);
         canvas->setPalette(cpal);
@@ -2207,6 +2209,43 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
             }
         }
     }
+    if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonRelease) {
+        for (Graph *g : layersList()) {
+            if (!g || !g->plotWidget() || g->plotWidget()->canvas() != object)
+                continue;
+            const auto *me = static_cast<const QMouseEvent *>(e);
+            if (e->type() == QEvent::MouseButtonPress) {
+                if (me->button() == Qt::LeftButton
+                    && !(me->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))) {
+                    object->setProperty("_tg_canvas_press_pos", me->pos());
+                } else {
+                    object->setProperty("_tg_canvas_press_pos", QVariant());
+                }
+            } else if (me->button() == Qt::LeftButton) {
+                const QVariant pv = object->property("_tg_canvas_press_pos");
+                object->setProperty("_tg_canvas_press_pos", QVariant());
+                if (pv.isValid() && (me->pos() - pv.toPoint()).manhattanLength() <= 5
+                    && !g->zoomOn() && !g->activeTool() && !g->rangeSelectorsEnabled()
+                    && !g->drawLineActive() && !g->drawTextActive() && !g->isPiePlot()
+                    && GraphMiniToolbar::isMiniToolbarEnabled()) {
+                    const QPoint gPos = me->globalPos();
+                    QPointer<Graph> gGuard(g);
+                    QTimer::singleShot(0, this, [gGuard, gPos]() {
+                        if (!gGuard || !gGuard->isVisible() || gGuard->markerSelected()
+                            || gGuard->zoomOn() || gGuard->activeTool()
+                            || gGuard->rangeSelectorsEnabled() || gGuard->drawLineActive()
+                            || gGuard->drawTextActive())
+                            return;
+                        if (gGuard->currentSelection().kind == Graph::GraphSelection::Layer) {
+                            if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
+                                bar->popupForCanvas(gGuard.data(), gPos);
+                        }
+                    });
+                }
+            }
+            break;
+        }
+    }
     return MyWidget::eventFilter(object, e);
 }
 
@@ -2417,7 +2456,7 @@ QString MultiLayer::pageSetupTagsString(bool includeWindowSize) const
                  .arg(d_page_dpi)
                  .arg(savedPageW, 0, 'g', 12)
                  .arg(savedPageH, 0, 'g', 12)
-                 .arg((d_page_bg_color.isValid() ? d_page_bg_color : QColor(Qt::white))
+                 .arg((d_page_bg_color.isValid() ? d_page_bg_color : QColor(255, 255, 255, 0))
                               .name(QColor::HexArgb));
     if (includeWindowSize) {
         QSize normSz = isMaximized() ? normalGeometry().size() : size();
@@ -2425,7 +2464,7 @@ QString MultiLayer::pageSetupTagsString(bool includeWindowSize) const
             normSz = (d_base_page_px.isValid() && d_base_page_px.width() >= 100
                       && d_base_page_px.height() >= 100)
                     ? d_base_page_px
-                    : QSize(520, 520);
+                    : QSize(640, 640);
         }
         if (normSz.width() >= 100 && normSz.height() >= 100) {
             s += QString("<ToriWinSize w=\"%1\" h=\"%2\"/>\n")

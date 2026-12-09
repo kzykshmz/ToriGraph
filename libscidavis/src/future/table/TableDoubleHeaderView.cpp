@@ -907,6 +907,8 @@ void TableDoubleHeaderView::beginInlineSubHeaderEdit(int logicalCol, int subRow)
     QWidget *parentVp = viewport() ? viewport() : static_cast<QWidget *>(this);
     QLineEdit *ed = new QLineEdit(parentVp);
     ed->setObjectName(QStringLiteral("TableSubHeaderInlineEditor"));
+    ed->setAccessibleName(tr("Column Header Metadata Editor"));
+    ed->setProperty("_tg_subrow", subRow);
     ed->setGeometry(editRect);
     ed->setFont(font());
     ed->setStyleSheet(QStringLiteral(
@@ -921,12 +923,7 @@ void TableDoubleHeaderView::beginInlineSubHeaderEdit(int logicalCol, int subRow)
     d_inline_had_multiline_comment = false;
     if (subRow == 0) {
         ed->setText(col->longName());
-        const QString lnTr = tr("Long Name");
-        const QString lnPlaceholder =
-                (d_origin_pro_style && lnTr == QString::fromUtf8("長い名前"))
-                ? QString::fromUtf8("ロングネーム")
-                : lnTr;
-        ed->setPlaceholderText(lnPlaceholder);
+        ed->setPlaceholderText(tr("Long Name"));
     } else if (subRow == 1) {
         ed->setText(stripOuterUnitBracketsForHeader(col->units()));
         ed->setPlaceholderText(tr("Units (e.g. MPa, %)"));
@@ -1152,19 +1149,40 @@ bool TableDoubleHeaderView::viewportEvent(QEvent *event)
         const int col = logicalIndexAt(he->pos());
         if (col >= 0) {
             const QString dragHint = tr("Drag column header to a graph to add a curve");
-            if (he->pos().y() >= topHeaderHeight() && d_show_comments && d_slave
-                && d_slave->model()) {
+            const int topH = topHeaderHeight();
+            if (he->pos().y() >= topH && d_show_comments && d_slave && d_slave->model()) {
+                QString subRowHint;
+                const int subAreaH = qMax(1, d_slave->height());
+                const int relY = qBound(0, he->pos().y() - topH, subAreaH - 1);
+                const int subRow = qBound(0, (relY * 4) / subAreaH, 3);
+                switch (subRow) {
+                case 0:
+                    subRowHint = tr("Double-click to edit Long Name");
+                    break;
+                case 1:
+                    subRowHint = tr("Double-click to edit Units");
+                    break;
+                case 2:
+                    subRowHint = tr("Double-click to edit Comments");
+                    break;
+                case 3:
+                default:
+                    subRowHint = tr("Double-click to edit F(x)= Formula");
+                    break;
+                }
                 QString tip =
                         d_slave->model()->headerData(col, Qt::Horizontal, Qt::ToolTipRole).toString();
-                if (!tip.isEmpty()) {
-                    if (Qt::mightBeRichText(tip))
-                        tip += QStringLiteral("<br/>") + dragHint.toHtmlEscaped();
-                    else
-                        tip += QLatin1Char('\n') + dragHint;
-                    QToolTip::showText(he->globalPos(), tip, this);
-                    return true;
+                if (tip.isEmpty()) {
+                    tip = subRowHint + QLatin1Char('\n') + dragHint;
+                } else if (Qt::mightBeRichText(tip)) {
+                    tip += QStringLiteral("<br/>") + subRowHint.toHtmlEscaped()
+                            + QStringLiteral("<br/>") + dragHint.toHtmlEscaped();
+                } else {
+                    tip += QLatin1Char('\n') + subRowHint + QLatin1Char('\n') + dragHint;
                 }
-            } else if (he->pos().y() < topHeaderHeight() && model()) {
+                QToolTip::showText(he->globalPos(), tip, this);
+                return true;
+            } else if (he->pos().y() < topH && model()) {
                 QString tip = model()->headerData(col, Qt::Horizontal, Qt::ToolTipRole).toString();
                 tip = tip.isEmpty() ? dragHint : (tip + QLatin1Char('\n') + dragHint);
                 QToolTip::showText(he->globalPos(), tip, this);

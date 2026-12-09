@@ -1,14 +1,24 @@
 #include "ole_test_common.h"
 
+#include "AxesDialog.h"
+#include "CanvasInlineTextEditor.h"
 #include "ConfigDialog.h"
 #include "GraphInspectorDock.h"
+#include "GraphMiniToolbar.h"
 #include "IconLoader.h"
 #include "ModernRibbonAndHud.h"
 #include "OriginStyleSideRail.h"
 #include "OriginStyleUiManager.h"
+#include "Plot.h"
 #include "PlotCurve.h"
+#include "PlotDialog.h"
 #include "PythonAutomationServer.h"
+#include "UxNavigation.h"
 #include "future/table/TableView.h"
+#include "future/table/future_Table.h"
+
+#include <qwt_plot_canvas.h>
+#include <qwt_scale_widget.h>
 
 #include <QAction>
 #include <QApplication>
@@ -21,6 +31,8 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QPushButton>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSet>
 #include <QSettings>
 #include <QTableView>
@@ -230,11 +242,11 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
         pump149();
         const QStringList gMenus = topLevelMenuObjectNames(w);
         const QStringList expectedGraph = {
-            "OriginMenu_File",     "OriginMenu_Edit",        "OriginMenu_View",
-            "OriginMenu_Graph",    "OriginMenu_Format",      "OriginMenu_Insert",
-            "OriginMenu_Data",     "OriginMenu_Analysis",    "OriginMenu_Gadgets",
-            "OriginMenu_Tools",    "OriginMenu_Preferences", "OriginMenu_Window",
-            "OriginMenu_Help"
+            "OriginMenu_File",       "OriginMenu_Edit",        "OriginMenu_View",
+            "OriginMenu_Graph",      "OriginMenu_Format",      "OriginMenu_Insert",
+            "OriginMenu_Data",       "OriginMenu_Analysis",    "OriginMenu_Statistics",
+            "OriginMenu_Gadgets",    "OriginMenu_Tools",       "OriginMenu_Preferences",
+            "OriginMenu_Window",     "OriginMenu_Help"
         };
         CHECK149(gMenus == expectedGraph,
                  "c: Graph2D menu order mismatch: " << gMenus.join(",").toStdString());
@@ -371,9 +383,494 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                     }
                 }
             }
-            if (GraphInspectorDock *insp = w->graphInspectorDock()) {
+                    if (GraphInspectorDock *insp = w->graphInspectorDock()) {
                 CHECK149(insp->objectTree() && insp->objectTree()->topLevelItemCount() >= 1,
                          "e: Object Manager tree empty for active Graph");
+            }
+        }
+
+        // 149g: Regression checks for Wave 1 fixes
+        {
+            // Tab bar reflects actual table name & supports right-click menu
+            if (QPushButton *tabBtn =
+                        tbl ? tbl->findChild<QPushButton *>(QStringLiteral("OriginSheetTabBtn"))
+                            : nullptr) {
+                CHECK149(tabBtn->text() == tbl->name(),
+                         "g: OriginSheetTabBtn text mismatch: " << tabBtn->text().toStdString());
+                CHECK149(tabBtn->contextMenuPolicy() == Qt::CustomContextMenu,
+                         "g: OriginSheetTabBtn missing CustomContextMenu");
+            }
+            if (QToolButton *prevBtn =
+                        tbl ? tbl->findChild<QToolButton *>(QStringLiteral("OriginSheetPrevBtn"))
+                            : nullptr) {
+                CHECK149(!prevBtn->isEnabled(),
+                         "g2: OriginSheetPrevBtn should be disabled on single-sheet table");
+            }
+            if (QToolButton *nextBtn =
+                        tbl ? tbl->findChild<QToolButton *>(QStringLiteral("OriginSheetNextBtn"))
+                            : nullptr) {
+                CHECK149(!nextBtn->isEnabled(),
+                         "g2: OriginSheetNextBtn should be disabled on single-sheet table");
+            }
+
+            // Status stats clear when 0 or 1 cell is selected
+            w->activateSubWindow(tbl);
+            pump149();
+            if (QToolButton *subBtn =
+                        w->findChild<QToolButton *>(QStringLiteral("OriginTbFmt_SubBtn"))) {
+                CHECK149(!subBtn->isEnabled(),
+                         "g2: OriginTbFmt_SubBtn should be disabled when no inline text editor is active on Table");
+            }
+            if (QToolButton *supBtn =
+                        w->findChild<QToolButton *>(QStringLiteral("OriginTbFmt_SupBtn"))) {
+                CHECK149(!supBtn->isEnabled(),
+                         "g2: OriginTbFmt_SupBtn should be disabled when no inline text editor is active on Table");
+            }
+            if (QToolButton *boldBtn =
+                        w->findChild<QToolButton *>(QStringLiteral("OriginTbFmt_BoldBtn"))) {
+                const bool wasBold = boldBtn->isChecked();
+                boldBtn->click();
+                QApplication::processEvents();
+                CHECK149(boldBtn->isChecked() != wasBold,
+                         "g2: Table Bold toggle did not update OriginTbFmt_BoldBtn");
+                if (tbl && tbl->d_future_table && tbl->d_future_table->undoStack()) {
+                    tbl->d_future_table->undoStack()->undo();
+                    QApplication::processEvents();
+                    CHECK149(boldBtn->isChecked() == wasBold,
+                             "g2: Table Bold Undo did not resync OriginTbFmt_BoldBtn");
+                }
+            }
+            if (QTableView *tv = tbl ? tbl->findChild<QTableView *>() : nullptr) {
+                if (QItemSelectionModel *sm = tv->selectionModel()) {
+                    sm->clearSelection();
+                    QApplication::processEvents();
+                    if (QLabel *statsLbl = w->statusBar()->findChild<QLabel *>(
+                                QStringLiteral("OriginStatusStatsLabel"))) {
+                        CHECK149(statsLbl->text().isEmpty(),
+                                 "g: status stats should clear with 0 cells selected: "
+                                         << statsLbl->text().toStdString());
+                    }
+                    if (QAbstractItemModel *m = tv->model()) {
+                        sm->select(m->index(0, 1), QItemSelectionModel::ClearAndSelect);
+                        QApplication::processEvents();
+                        if (QLabel *statsLbl = w->statusBar()->findChild<QLabel *>(
+                                    QStringLiteral("OriginStatusStatsLabel"))) {
+                            CHECK149(statsLbl->text().isEmpty(),
+                                     "g: status stats should clear with 1 cell selected: "
+                                             << statsLbl->text().toStdString());
+                        }
+                    }
+                }
+            }
+
+            // Preferences menu exposes Options... & Manage Dialog Themes, unique Ctrl+W, Ctrl+Q, Ctrl+J
+            QAction *actThemes =
+                    w->findChild<QAction *>(QStringLiteral("actionManageDialogThemes"));
+            if (QMenu *prefMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Preferences"))) {
+                bool hasOptions = false;
+                bool hasThemes = false;
+                for (QAction *a : prefMenu->actions()) {
+                    if (a && a->objectName() == QLatin1String("OriginActOptions"))
+                        hasOptions = true;
+                    if (a && actThemes && a == actThemes && a->isVisible())
+                        hasThemes = true;
+                }
+                CHECK149(hasOptions, "g: Preferences menu missing OriginActOptions");
+                CHECK149(hasThemes, "g: Preferences menu missing visible actionManageDialogThemes");
+            }
+
+            // Unique Ctrl+W shared by File and Window menus; Ctrl+Q routed to Column Properties
+            QAction *actCloseWin = w->findChild<QAction *>(QStringLiteral("actionCloseWindow"));
+            if (QMenu *winMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Window"))) {
+                int closeWindowMatches = 0;
+                for (QAction *a : winMenu->actions()) {
+                    if (a && a->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_W))
+                        ++closeWindowMatches;
+                }
+                CHECK149(closeWindowMatches == 1 && actCloseWin
+                                 && winMenu->actions().contains(actCloseWin),
+                         "g: Window menu should reuse actionCloseWindow for Ctrl+W");
+            }
+            QAction *actCloseAll =
+                    w->findChild<QAction *>(QStringLiteral("actionCloseAllWindows"));
+            CHECK149(actCloseAll && actCloseAll->shortcut().isEmpty(),
+                     "g: actionCloseAllWindows should not steal Ctrl+Q in Origin mode");
+            if (QAction *colPropsAct =
+                        w->findChild<QAction *>(QStringLiteral("OriginActColProperties"))) {
+                CHECK149(colPropsAct->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Q),
+                         "g: OriginActColProperties missing Ctrl+Q shortcut");
+            }
+
+            // Graph2D: Ctrl+J on CopyPageImage, Format Toolbar Axis/Layer/Curve guards, MiniToolbar Frame width
+            w->activateSubWindow(ml);
+            pump149();
+            if (QAction *actCopyImg =
+                        w->findChild<QAction *>(QStringLiteral("actionCopyPageImage"))) {
+                CHECK149(actCopyImg->shortcuts().contains(QKeySequence(Qt::CTRL | Qt::Key_J)),
+                         "g: Graph2D CopyPageImage missing Ctrl+J shortcut");
+            }
+            if (Graph *g = ml ? ml->activeGraph() : nullptr) {
+                QComboBox *fontCombo =
+                        w->findChild<QComboBox *>(QStringLiteral("OriginTbFmt_FontCombo"));
+                QComboBox *lsCombo =
+                        w->findChild<QComboBox *>(QStringLiteral("OriginTbFmt_LineStyleCombo"));
+                QComboBox *lwCombo =
+                        w->findChild<QComboBox *>(QStringLiteral("OriginTbFmt_LineWidthCombo"));
+
+                g->setCurrentSelection({ Graph::GraphSelection::Curve, 0, -1 });
+                QApplication::processEvents();
+                CHECK149(fontCombo && !fontCombo->isEnabled(),
+                         "g: FontCombo should be disabled when Curve is selected");
+
+                g->setCurrentSelection({ Graph::GraphSelection::Axis, QwtPlot::xBottom, -1 });
+                QApplication::processEvents();
+                CHECK149(lsCombo && !lsCombo->isEnabled(),
+                         "g: LineStyleCombo should be disabled when Axis is selected");
+                CHECK149(fontCombo && fontCombo->isEnabled(),
+                         "g: FontCombo should be enabled when Axis is selected");
+
+                g->setCurrentSelection({ Graph::GraphSelection::Layer, -1, -1 });
+                QApplication::processEvents();
+                if (lwCombo && g->plotWidget()) {
+                    const int lwBefore = g->plotWidget()->axesLinewidth();
+                    const int idx3 = lwCombo->findData(3.0);
+                    if (idx3 >= 0) {
+                        lwCombo->setCurrentIndex(idx3);
+                        QApplication::processEvents();
+                        CHECK149(g->plotWidget()->axesLinewidth() == 3,
+                                 "g: Format LineWidth on Layer did not set axesLinewidth to 3");
+                        if (ml->undoStack()) {
+                            ml->undoStack()->undo();
+                            QApplication::processEvents();
+                            g = ml->activeGraph();
+                            CHECK149(g && g->plotWidget()
+                                             && g->plotWidget()->axesLinewidth() == lwBefore,
+                                     "g: Layer axesLinewidth did not undo");
+                        }
+                    }
+                }
+
+                // GraphMiniToolbar Canvas frame line width + Undo
+                if (g) {
+                    if (GraphMiniToolbar *bar = GraphMiniToolbar::instance()) {
+                        qApp->setProperty("torigraph_noninteractive", false);
+                        const int lwBefore =
+                                g->plotWidget() ? g->plotWidget()->axesLinewidth() : 1;
+                        bar->popupForCanvas(g, g->mapToGlobal(g->rect().center()));
+                        pump149(250);
+                        if (QToolButton *incBtn = bar->findChild<QToolButton *>(
+                                    QStringLiteral("MiniCanvasFrameWidthInc"))) {
+                            incBtn->click();
+                            pump149(60);
+                            CHECK149(g->plotWidget()
+                                             && g->plotWidget()->axesLinewidth() == lwBefore + 1,
+                                     "g: MiniCanvasFrameWidthInc did not increment axesLinewidth");
+                            if (ml->undoStack()) {
+                                ml->undoStack()->undo();
+                                QApplication::processEvents();
+                                g = ml->activeGraph();
+                                CHECK149(g && g->plotWidget()
+                                                 && g->plotWidget()->axesLinewidth() == lwBefore,
+                                         "g: MiniCanvasFrameWidthInc did not undo");
+                            }
+                        } else {
+                            CHECK149(false, "g: MiniCanvasFrameWidthInc button missing on Canvas MiniToolbar");
+                        }
+                        bar->cancelScheduledAndHide();
+                        if (g && g->curves() > 0) {
+                            bar->popupForCurve(g, 0, g->mapToGlobal(g->rect().center()));
+                            pump149(250);
+                            CHECK149(bar->findChild<QToolButton *>(QStringLiteral("MiniCurveColor"))
+                                             != nullptr,
+                                     "g2: MiniCurveColor objectName missing on Curve MiniToolbar");
+                            bar->cancelScheduledAndHide();
+                        }
+                        // Q5-2: After a 2-row Axis/Curve bar wraps, subsequent 1-row Legend & Canvas
+                        // bars must keep full button widths without collapsing to QSS min-width.
+                        if (g) {
+                            bar->popupForAxis(g, QwtPlot::xBottom,
+                                              g->mapToGlobal(g->rect().center()));
+                            pump149(250);
+                            bar->cancelScheduledAndHide();
+                        }
+                        if (g && g->legend()) {
+                            bar->popupForLegend(g, g->legend(),
+                                                g->mapToGlobal(g->rect().center()));
+                            pump149(250);
+                            for (const char *legBtnName :
+                                 { "MiniLegendTextColor", "MiniLegendFontSize",
+                                   "MiniMoreActions", "MiniLegendDetails" }) {
+                                if (QToolButton *b = bar->findChild<QToolButton *>(
+                                            QString::fromLatin1(legBtnName))) {
+                                    const int needTextW =
+                                            b->fontMetrics().horizontalAdvance(b->text());
+                                    CHECK149(b->width() >= needTextW + 12,
+                                             "g3: Legend MiniToolbar button collapsed after 2-row wrap: "
+                                                     << legBtnName << " w=" << b->width()
+                                                     << " textW=" << needTextW);
+                                }
+                            }
+                            bar->cancelScheduledAndHide();
+                        }
+                        if (g) {
+                            bar->popupForCanvas(g, g->mapToGlobal(g->rect().center()));
+                            pump149(250);
+                            for (const char *canBtnName :
+                                 { "MiniCanvasFrameWidth", "MiniToolbarLockAspectBtn",
+                                   "MiniCanvasDetailsBtn" }) {
+                                if (QToolButton *b = bar->findChild<QToolButton *>(
+                                            QString::fromLatin1(canBtnName))) {
+                                    const int needTextW =
+                                            b->fontMetrics().horizontalAdvance(b->text());
+                                    CHECK149(b->width() >= needTextW + 12,
+                                             "g3: Canvas MiniToolbar button collapsed after 2-row wrap: "
+                                                     << canBtnName << " w=" << b->width()
+                                                     << " textW=" << needTextW);
+                                }
+                            }
+                            bar->cancelScheduledAndHide();
+                        }
+                        qApp->setProperty("torigraph_noninteractive", true);
+                    }
+                }
+            }
+
+            // Toolbar visibility stays hidden across subwindow switches
+            if (QToolBar *colTb =
+                        w->findChild<QToolBar *>(QStringLiteral("OriginToolbar_Column"))) {
+                colTb->hide();
+                QApplication::processEvents();
+                w->activateSubWindow(tbl);
+                pump149();
+                CHECK149(!colTb->isVisible(),
+                         "g: User-hidden OriginToolbar_Column popped back on activateSubWindow");
+                colTb->show();
+                QApplication::processEvents();
+            }
+
+            // Narrow 911x760 layout check: no menubar or OriginToolbar_Standard/Column/Format overflow
+            w->resize(911, 760);
+            for (MyWidget *targetWin : { static_cast<MyWidget *>(tbl), static_cast<MyWidget *>(ml) }) {
+                w->activateSubWindow(targetWin);
+                pump149(120);
+                if (QToolButton *mbExt = w->menuBar()->findChild<QToolButton *>(
+                            QStringLiteral("qt_menubar_ext_button"))) {
+                    CHECK149(!mbExt->isVisible(),
+                             "g: MenuBar overflow chevron visible at 911x760");
+                }
+                for (const char *tbName :
+                     { "OriginToolbar_Standard", "OriginToolbar_Column", "OriginToolbar_Format" }) {
+                    if (QToolBar *tb = w->findChild<QToolBar *>(QString::fromLatin1(tbName))) {
+                        QToolButton *ext =
+                                tb->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"));
+                        CHECK149(!ext || !ext->isVisible(),
+                                 "g: " << tbName << " overflow chevron visible at 911x760");
+                    }
+                }
+            }
+            w->resize(1400, 880);
+            pump149();
+
+            // 149h: Non-overlapping popups/menus/editors/dialogs + UX & shortcut parity regressions
+            {
+                w->activateSubWindow(ml);
+                pump149(100);
+                Graph *g = ml ? ml->activeGraph() : nullptr;
+                const QRect canvasRect = ToriUx::graphCanvasRectGlobal(g);
+                CHECK149(g && canvasRect.isValid() && !canvasRect.isEmpty(),
+                         "h: active Graph canvasRect invalid");
+
+                if (g && canvasRect.isValid()) {
+                    qApp->setProperty("torigraph_noninteractive", false);
+                    if (GraphMiniToolbar *bar = GraphMiniToolbar::instance()) {
+                        const QPoint centerG = canvasRect.center();
+
+                        if (g->curves() > 0) {
+                            bar->popupForCurve(g, 0, centerG);
+                            pump149(250);
+                            CHECK149(bar->isVisible()
+                                             && !bar->geometry().intersects(canvasRect),
+                                     "h: Curve MiniToolbar overlapped canvas rect");
+                            bar->cancelScheduledAndHide();
+                        }
+
+                        bar->popupForAxis(g, QwtPlot::xBottom, centerG);
+                        pump149(250);
+                        CHECK149(bar->isVisible() && !bar->geometry().intersects(canvasRect),
+                                 "h: Bottom Axis MiniToolbar overlapped canvas rect");
+                        bar->cancelScheduledAndHide();
+
+                        bar->popupForAxis(g, QwtPlot::yLeft, centerG);
+                        pump149(250);
+                        CHECK149(bar->isVisible() && !bar->geometry().intersects(canvasRect),
+                                 "h: Left Axis MiniToolbar overlapped canvas rect");
+                        bar->cancelScheduledAndHide();
+
+                        if (g->legend()) {
+                            bar->popupForLegend(g, g->legend(), centerG);
+                            pump149(250);
+                            CHECK149(bar->isVisible() && !bar->geometry().intersects(canvasRect),
+                                     "h: Legend MiniToolbar overlapped canvas rect");
+                            bar->cancelScheduledAndHide();
+                        }
+
+                        bar->popupForCanvas(g, centerG);
+                        pump149(250);
+                        CHECK149(bar->isVisible() && !bar->geometry().intersects(canvasRect),
+                                 "h: Canvas MiniToolbar overlapped canvas rect");
+                        CHECK149(bar->findChild<QToolButton *>(
+                                         QStringLiteral("MiniCanvasCurvesBtn"))
+                                         != nullptr,
+                                 "h: MiniCanvasCurvesBtn missing on Canvas MiniToolbar");
+                        CHECK149(bar->findChild<QToolButton *>(
+                                         QStringLiteral("MiniCanvasLegendBtn"))
+                                         != nullptr,
+                                 "h: MiniCanvasLegendBtn missing on Canvas MiniToolbar");
+                        CHECK149(bar->findChild<QToolButton *>(QStringLiteral("MiniCanvasTextBtn"))
+                                         != nullptr,
+                                 "h: MiniCanvasTextBtn missing on Canvas MiniToolbar");
+                        bar->cancelScheduledAndHide();
+                    }
+
+                    // Context menu non-overlap helper
+                    QMenu testCtx(w.w);
+                    for (int mi = 0; mi < 8; ++mi)
+                        testCtx.addAction(QStringLiteral("Action %1").arg(mi + 1));
+                    testCtx.ensurePolished();
+                    const QSize ctxSz = testCtx.sizeHint();
+                    const QPoint ctxPos =
+                            ToriUx::menuPosOutsideGraph(&testCtx, canvasRect.center(), g, ml);
+                    CHECK149(!QRect(ctxPos, ctxSz).intersects(canvasRect),
+                             "h: menuPosOutsideGraph overlapped canvas rect");
+
+                    // CanvasInlineTextEditor non-overlap for xBottom and yLeft axis titles
+                    if (g->plotWidget()) {
+                        if (QwtScaleWidget *bx = g->plotWidget()->axisWidget(QwtPlot::xBottom)) {
+                            const QRect bxG(bx->mapToGlobal(QPoint(0, 0)), bx->size());
+                            if (CanvasInlineTextEditor *ed =
+                                        CanvasInlineTextEditor::openForAxisTitle(
+                                                g, QwtPlot::xBottom, bxG)) {
+                                pump149(40);
+                                CHECK149(!ed->geometry().intersects(canvasRect),
+                                         "h: xBottom inline editor overlapped canvas");
+                                CanvasInlineTextEditor::cancelActiveForGraph(g);
+                            }
+                        }
+                        if (QwtScaleWidget *ly = g->plotWidget()->axisWidget(QwtPlot::yLeft)) {
+                            const QRect lyG(ly->mapToGlobal(QPoint(0, 0)), ly->size());
+                            if (CanvasInlineTextEditor *ed =
+                                        CanvasInlineTextEditor::openForAxisTitle(
+                                                g, QwtPlot::yLeft, lyG)) {
+                                pump149(40);
+                                CHECK149(!ed->geometry().intersects(canvasRect),
+                                         "h: yLeft inline editor overlapped canvas");
+                                CanvasInlineTextEditor::cancelActiveForGraph(g);
+                            }
+                        }
+                    }
+
+                    // PlotDialog compact width + beside-graph placement
+                    {
+                        PlotDialog *pd = new PlotDialog(true, w.w);
+                        pd->setAttribute(Qt::WA_DeleteOnClose);
+                        pd->setProperty("targetMultiLayerPtr",
+                                        QVariant::fromValue(static_cast<QObject *>(ml)));
+                        pd->setMultiLayer(ml);
+                        pd->showAll(true);
+                        pd->show();
+                        pump149(80);
+                        QScreen *scr = pd->screen() ? pd->screen() : QGuiApplication::primaryScreen();
+                        CHECK149(!scr || pd->width() <= scr->availableGeometry().width(),
+                                 "h: PlotDialog width exceeds screen (" << pd->width() << " px)");
+                        CHECK149(!scr || pd->height() <= scr->availableGeometry().height(),
+                                 "h: PlotDialog height exceeds screen (" << pd->height() << " px)");
+                        if (scr && scr->availableGeometry().width()
+                                           >= canvasRect.width() + pd->width() + 60) {
+                            CHECK149(!pd->geometry().intersects(canvasRect),
+                                     "h: PlotDialog overlapped canvas despite free screen space");
+                        }
+                        pd->close();
+                        pump149(40);
+                    }
+
+                    // AxesDialog beside-graph positioning helper
+                    {
+                        AxesDialog axDlg;
+                        axDlg.setProperty("targetMultiLayerPtr",
+                                          QVariant::fromValue(static_cast<QObject *>(ml)));
+                        axDlg.setGraph(g);
+                        axDlg.showAxesPage();
+                        axDlg.resize(axDlg.sizeHint());
+                        CHECK149(ToriUx::positionDialogBesideGraph(&axDlg, ml, w.w),
+                                 "h: positionDialogBesideGraph failed for AxesDialog");
+                        QScreen *scr = w->screen() ? w->screen() : QGuiApplication::primaryScreen();
+                        if (scr && scr->availableGeometry().width()
+                                           >= canvasRect.width() + axDlg.width() + 60) {
+                            CHECK149(!QRect(axDlg.pos(), axDlg.size()).intersects(canvasRect),
+                                     "h: AxesDialog overlapped canvas despite free screen space");
+                        }
+                    }
+                    qApp->setProperty("torigraph_noninteractive", true);
+                }
+
+                // Menu & shortcut parity checks ([M-6], [M-7], [M-8], [I-5])
+                if (QAction *findAct =
+                            w->findChild<QAction *>(QStringLiteral("OriginActFindReplace"))) {
+                    CHECK149(findAct->shortcut() == QKeySequence(QKeySequence::Find),
+                             "h: OriginActFindReplace missing Ctrl+F shortcut");
+                }
+                if (QMenu *recalc =
+                            w->findChild<QMenu *>(QStringLiteral("OriginMenu_Recalculation"))) {
+                    QAction *themesAct =
+                            w->findChild<QAction *>(QStringLiteral("actionManageDialogThemes"));
+                    CHECK149(!themesAct || !recalc->actions().contains(themesAct),
+                             "h: OriginMenu_Recalculation still contains actionManageDialogThemes");
+                } else {
+                    CHECK149(false, "h: OriginMenu_Recalculation missing");
+                }
+                if (OriginStyleSideRail *rail =
+                            w->findChild<OriginStyleSideRail *>(QStringLiteral("OriginLeftSideRail"))) {
+                    QToolButton *conBtn =
+                            rail->findChild<QToolButton *>(QStringLiteral("OriginRailConsoleBtn"));
+                    CHECK149(conBtn != nullptr, "h: OriginRailConsoleBtn missing");
+                    if (conBtn) {
+                        CHECK149(conBtn->toolTip().contains(QLatin1String("Alt+3")),
+                                 "h: OriginRailConsoleBtn tooltip missing Alt+3");
+                    }
+                }
+                w->activateSubWindow(tbl);
+                pump149(60);
+                if (QMenu *colMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Column"))) {
+                    int colPropCount = 0;
+                    QAction *dupColPropsAct = tbl->d_future_table
+                            ? tbl->d_future_table->editColumnLabelsFormulaAction()
+                            : nullptr;
+                    for (QAction *a : colMenu->actions()) {
+                        if (a && (a->objectName() == QLatin1String("OriginActColProperties")
+                                  || (dupColPropsAct && a == dupColPropsAct))) {
+                            ++colPropCount;
+                        }
+                    }
+                    CHECK149(colPropCount == 1,
+                             "h: OriginMenu_Column duplicate column properties count="
+                                     << colPropCount);
+                }
+                if (QMenu *wsMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Worksheet"))) {
+                    int reimportCount = 0;
+                    QAction *appReimpAct =
+                            w->findChild<QAction *>(QStringLiteral("actionReimportData"));
+                    QAction *tblReimpAct = tbl->d_future_table
+                            ? tbl->d_future_table->reimportSourceAction()
+                            : nullptr;
+                    for (QAction *a : wsMenu->actions()) {
+                        if (a && ((appReimpAct && a == appReimpAct)
+                                  || (tblReimpAct && a == tblReimpAct))) {
+                            ++reimportCount;
+                        }
+                    }
+                    CHECK149(reimportCount == 1,
+                             "h: OriginMenu_Worksheet duplicate reimport count=" << reimportCount);
+                }
             }
         }
 
@@ -404,6 +901,30 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                              == QLatin1String("torigraph")
                              && !w->isOriginProUiStyle(),
                      "f: app.set_ui_style('torigraph') failed");
+            QAction *actCloseAllAfter =
+                    w->findChild<QAction *>(QStringLiteral("actionCloseAllWindows"));
+            CHECK149(actCloseAllAfter
+                             && actCloseAllAfter->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Q),
+                     "f: Ctrl+Q not restored on actionCloseAllWindows after switching back to Ribbon");
+
+            // Open-window switch back to origin keeps active Worksheet menus & enabled Window menu
+            w->activateSubWindow(tbl);
+            pump149();
+            const QJsonObject r3 = rpc(
+                    QStringLiteral("app.set_ui_style"),
+                    QJsonObject { { "style", QStringLiteral("origin") }, { "persist", false } });
+            CHECK149(r3.value(QStringLiteral("result")).toObject().value(QStringLiteral("style")).toString()
+                             == QLatin1String("origin")
+                             && w->isOriginProUiStyle(),
+                     "f: app.set_ui_style('origin') with open Table failed");
+            const QStringList wsAfterSwitch = topLevelMenuObjectNames(w);
+            CHECK149(wsAfterSwitch == expectedWs,
+                     "f: Worksheet menus lost after set_ui_style('origin'): "
+                             << wsAfterSwitch.join(",").toStdString());
+            if (QMenu *winMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Window"))) {
+                CHECK149(winMenu->isEnabled(),
+                         "f: OriginMenu_Window disabled after set_ui_style('origin') with open Table");
+            }
         }
 
         // ConfigDialog switching

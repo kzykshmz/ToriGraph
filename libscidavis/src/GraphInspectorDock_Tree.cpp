@@ -1332,13 +1332,83 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
                 qobject_cast<Table *>(item->data(0, RoleTablePtr).value<QObject *>()));
         const int nodeType = item->data(0, RoleTableNodeType).toInt();
         const int colIdx = item->data(0, RolePrimaryId).toInt();
-        if (nodeType == 2 && safeSheet && colIdx >= 0 && colIdx < safeSheet->numCols()) {
+        if ((nodeType == 0 || nodeType == 1) && safeSheet) {
+            if (WorkbookManager *wm = WorkbookManager::instance(d_app)) {
+                QMenu bookMenu(d_object_tree);
+                wm->buildSheetMenu(&bookMenu, safeSheet.data(), false);
+                ModernUiTheme::upgradeMenuIcons(&bookMenu);
+                bookMenu.exec(d_object_tree->viewport()->mapToGlobal(pos));
+            }
+        } else if (nodeType == 2 && safeSheet && colIdx >= 0 && colIdx < safeSheet->numCols()) {
             QMenu tblMenu(d_object_tree);
-            QAction *actProps = tblMenu.addAction(tr("Column Properties..."));
-            if (tblMenu.exec(d_object_tree->viewport()->mapToGlobal(pos)) == actProps
-                && safeSheet && colIdx < safeSheet->numCols()) {
+            QAction *actProps = tblMenu.addAction(tr("Column Properties && F(x)=..."));
+            QAction *actTypeFmt = tblMenu.addAction(tr("Column Type && Format..."));
+            QMenu *setAsMenu = tblMenu.addMenu(tr("Set As"));
+            QAction *actX = setAsMenu->addAction(tr("Set as X"));
+            QAction *actY = setAsMenu->addAction(tr("Set as Y"));
+            QAction *actZ = setAsMenu->addAction(tr("Set as Z"));
+            QAction *actYErr = setAsMenu->addAction(tr("Set as Y Error"));
+            QAction *actXErr = setAsMenu->addAction(tr("Set as X Error"));
+            QAction *actNone = setAsMenu->addAction(tr("Disregard (None)"));
+            QMenu *plotMenu = tblMenu.addMenu(tr("&Plot"));
+            QAction *actPlotLP = plotMenu->addAction(tr("Line + S&ymbol"));
+            QAction *actPlotL = plotMenu->addAction(tr("&Line"));
+            QAction *actPlotP = plotMenu->addAction(tr("&Scatter"));
+            tblMenu.addSeparator();
+            QAction *actDel = tblMenu.addAction(
+                    IconLoader::duotoneIcon(QStringLiteral("delete"), 14),
+                    tr("Delete Column"));
+            ModernUiTheme::upgradeMenuIcons(&tblMenu);
+            QAction *picked = tblMenu.exec(d_object_tree->viewport()->mapToGlobal(pos));
+            if (!picked || !safeSheet || colIdx >= safeSheet->numCols())
+                return;
+            auto selectSingleCol = [&]() {
+                safeSheet->goToCell(0, colIdx);
+                if (safeSheet->d_future_table)
+                    safeSheet->d_future_table->setCurrentColumn(colIdx);
+                if (QTableView *tv = safeSheet->findChild<QTableView *>()) {
+                    if (QItemSelectionModel *sm = tv->selectionModel()) {
+                        sm->clearSelection();
+                        tv->selectColumn(colIdx);
+                    }
+                }
+            };
+            if (picked == actProps) {
                 safeSheet->goToCell(0, colIdx);
                 safeSheet->showColumnPropertiesDialog(colIdx);
+            } else if (picked == actTypeFmt) {
+                selectSingleCol();
+                if (safeSheet->d_future_table)
+                    safeSheet->d_future_table->editTypeAndFormatOfSelectedColumns();
+            } else if (picked == actX) {
+                safeSheet->setColPlotDesignation(colIdx, SciDAVis::X);
+                refreshObjectTree();
+            } else if (picked == actY) {
+                safeSheet->setColPlotDesignation(colIdx, SciDAVis::Y);
+                refreshObjectTree();
+            } else if (picked == actZ) {
+                safeSheet->setColPlotDesignation(colIdx, SciDAVis::Z);
+                refreshObjectTree();
+            } else if (picked == actYErr) {
+                safeSheet->setColPlotDesignation(colIdx, SciDAVis::yErr);
+                refreshObjectTree();
+            } else if (picked == actXErr) {
+                safeSheet->setColPlotDesignation(colIdx, SciDAVis::xErr);
+                refreshObjectTree();
+            } else if (picked == actNone) {
+                safeSheet->setColPlotDesignation(colIdx, SciDAVis::noDesignation);
+                refreshObjectTree();
+            } else if (picked == actPlotLP || picked == actPlotL || picked == actPlotP) {
+                selectSingleCol();
+                d_app->activateSubWindow(safeSheet.data());
+                const int style = (picked == actPlotLP) ? Graph::LineSymbols
+                                : (picked == actPlotL)  ? Graph::Line
+                                                        : Graph::Scatter;
+                d_app->selectPlotType(style);
+            } else if (picked == actDel) {
+                if (safeSheet->d_future_table)
+                    safeSheet->d_future_table->removeColumns(colIdx, 1);
+                refreshObjectTree();
             }
         }
         return;
@@ -1760,11 +1830,13 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
 
     if (!isGroupHeader
         && (kind == Graph::GraphSelection::Curve || kind == Graph::GraphSelection::ErrorBars
+            || kind == Graph::GraphSelection::Spectrogram
             || kind == Graph::GraphSelection::ReferenceLine
             || kind == Graph::GraphSelection::LegendBox
             || kind == Graph::GraphSelection::TextAnnotation
             || kind == Graph::GraphSelection::ArrowAnnotation
-            || kind == Graph::GraphSelection::ImageAnnotation)) {
+            || kind == Graph::GraphSelection::ImageAnnotation
+            || (kind == Graph::GraphSelection::Layer && d_target_ml && d_target_ml->layers() > 1))) {
         menu.addSeparator();
         QAction *actRem = menu.addAction(
                 IconLoader::duotoneIcon(QStringLiteral("delete"), 14),

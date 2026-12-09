@@ -36,6 +36,7 @@
 #include "PatternBox.h"
 #include "SymbolBox.h"
 #include "Table.h"
+#include "UxNavigation.h"
 #include "MyParser.h"
 #include "QwtHistogram.h"
 #include "VectorCurve.h"
@@ -974,6 +975,8 @@ void PlotDialog::initLayerPage()
 
     geomLayout->addWidget(new QLabel(tr("Frame Presets")), 3, 0);
     boxFramePreset = new QComboBox();
+    boxFramePreset->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    boxFramePreset->setMinimumContentsLength(10);
     boxFramePreset->addItem(tr("Current"), -1);
     boxFramePreset->addItem(tr("4-Sided Box [Inward Ticks]"), (int)Graph::FrameBoxInwardTicks);
     boxFramePreset->addItem(tr("4-Sided Box [Plain Top/Right]"), (int)Graph::FrameBoxPlainOpposite);
@@ -987,11 +990,15 @@ void PlotDialog::initLayerPage()
     QGridLayout *linkLayout = new QGridLayout(boxLink);
     linkLayout->addWidget(new QLabel(tr("Parent Layer")), 0, 0);
     boxLinkParentLayer = new QComboBox();
+    boxLinkParentLayer->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    boxLinkParentLayer->setMinimumContentsLength(8);
     boxLinkParentLayer->addItem(tr("None"), -1);
     linkLayout->addWidget(boxLinkParentLayer, 0, 1, 1, 2);
 
     linkLayout->addWidget(new QLabel(tr("X Link Mode")), 1, 0);
     boxLinkXMode = new QComboBox();
+    boxLinkXMode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    boxLinkXMode->setMinimumContentsLength(8);
     boxLinkXMode->addItem(tr("None"));
     boxLinkXMode->addItem(tr("Straight (1:1)"));
     boxLinkXMode->addItem(tr("Custom Formula"));
@@ -1001,6 +1008,8 @@ void PlotDialog::initLayerPage()
 
     linkLayout->addWidget(new QLabel(tr("Y Link Mode")), 2, 0);
     boxLinkYMode = new QComboBox();
+    boxLinkYMode->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    boxLinkYMode->setMinimumContentsLength(8);
     boxLinkYMode->addItem(tr("None"));
     boxLinkYMode->addItem(tr("Straight (1:1)"));
     boxLinkYMode->addItem(tr("Custom Formula"));
@@ -1010,14 +1019,18 @@ void PlotDialog::initLayerPage()
     linkLayout->setRowStretch(3, 1);
 
     QVBoxLayout *leftCol = new QVBoxLayout();
+    leftCol->setSpacing(6);
     leftCol->addWidget(boxBkg);
     leftCol->addWidget(box4);
 
     QVBoxLayout *rightCol = new QVBoxLayout();
+    rightCol->setSpacing(6);
     rightCol->addWidget(boxGeom);
     rightCol->addWidget(boxLink);
 
     QHBoxLayout *hl = new QHBoxLayout(layerPage);
+    hl->setContentsMargins(6, 6, 6, 6);
+    hl->setSpacing(6);
     hl->addLayout(leftCol, 1);
     hl->addLayout(rightCol, 1);
 
@@ -4843,6 +4856,8 @@ void PlotDialog::setVisible(bool visible)
     if (visible && !d_initialSizeFitted && !isVisible()) {
         d_initialSizeFitted = true;
         fitInitialSizeToContents();
+        if (d_ml)
+            ToriUx::positionDialogBesideGraph(this, d_ml.data(), parentWidget());
     }
     QDialog::setVisible(visible);
 }

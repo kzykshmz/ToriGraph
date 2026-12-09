@@ -186,6 +186,7 @@ private:
     QComboBox *boxScriptingLanguage;
     QCheckBox *boxAntialiasing, *boxAutoscale3DPlots, *boxTableComments;
     QCheckBox *boxDataInFront;
+    QCheckBox *boxApplyFrameWidthToOpenGraphs = nullptr;
     QGroupBox *groupBoxUpdates = nullptr;
     QCheckBox *boxUpdatePreRelease = nullptr;
     class UserAssistConfigGroup *d_userAssistGroup = nullptr;

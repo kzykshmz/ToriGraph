@@ -12,8 +12,10 @@
 #include <QPoint>
 #include <QPointer>
 
+class QAction;
 class QCoreApplication;
 class QHBoxLayout;
+class QMenu;
 class QVBoxLayout;
 class QTimer;
 class QToolButton;
@@ -107,6 +109,7 @@ private slots:
     void onCurveToggleRightY();
     void onCurveMatchRightYColor();
     void onCurveToggleErrorBars();
+    void onCurveErrorBarFormat();
     void onCurveClearMask();
 
     // Axis actions
@@ -151,6 +154,12 @@ private slots:
     void onCanvasRescaleAll();
     void onCanvasAspectSquare();
     void onCanvasFitPageToLayers();
+    void onCanvasAddCurves();
+    void onCanvasNewLegend();
+    void onCanvasAddText();
+    void onFrameLineWidthDec();
+    void onFrameLineWidthInc();
+    void onFramePickLineWidth();
 
     // Legend / Text annotation actions
     void onLegendAutoPlace();
@@ -218,7 +227,9 @@ private:
     //! invalid for other targets.
     QRect targetAvoidRectGlobal() const;
     QRect computeAvailableBounds(const QPoint &anchorGlobal) const;
+    QPoint computeBarPosition(const QPoint &anchorGlobal, const QRect &avail) const;
     void reclampToAvailableBounds();
+    QAction *execNonOverlappingMenu(QMenu &menu, QWidget *anchorWidget = nullptr);
     bool isLegendValid() const;
     void applyCurveLineSymbolMode(int mode);
     enum class FontPart { AxisTicks, AxisTitle, Legend, GraphTitle };

@@ -3616,7 +3616,7 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     QGridLayout *legGrid = new QGridLayout();
     legGrid->setContentsMargins(0, 0, 0, 0);
     legGrid->setHorizontalSpacing(6);
-    legGrid->setVerticalSpacing(4);
+    legGrid->setVerticalSpacing(2);
 
     // Frame modes:
     //  0 -> Borderless (Legend::None, transparent bg)

@@ -2129,18 +2129,18 @@ void applyArialToMatSciGraph(Graph *g)
         out.setStyleStrategy(f.styleStrategy());
         return out;
     };
-    const QFont titleFnt = normArial(g->axisTitleFont(QwtPlot::xBottom), 11);
-    const QFont tickFnt = normArial(g->axisFont(QwtPlot::xBottom), 10);
+    const QFont titleFnt = normArial(g->axisTitleFont(QwtPlot::xBottom), 22);
+    const QFont tickFnt = normArial(g->axisFont(QwtPlot::xBottom), 20);
     g->initFonts(titleFnt, tickFnt);
-    g->setTitleFont(normArial(titleFnt, 11));
+    g->setTitleFont(normArial(titleFnt, 22));
     for (int a = 0; a < QwtPlot::axisCnt; ++a) {
-        g->setAxisTitleFont(a, normArial(g->axisTitleFont(a), 11));
-        g->setAxisFont(a, normArial(g->axisFont(a), 10));
+        g->setAxisTitleFont(a, normArial(g->axisTitleFont(a), 22));
+        g->setAxisFont(a, normArial(g->axisFont(a), 20));
     }
     if (g->legend())
-        g->legend()->setFont(normArial(g->legend()->font(), 9));
+        g->legend()->setFont(normArial(g->legend()->font(), 18));
     g->setTextMarkerDefaults(g->textMarkerDefaultFrame(),
-                             normArial(g->defaultTextMarkerFont(), 9),
+                             normArial(g->defaultTextMarkerFont(), 18),
                              g->textMarkerDefaultColor(),
                              g->textMarkerDefaultBackground());
 }
@@ -2674,7 +2674,9 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
         return nullptr;
     const int basePt = (g->legend() && g->legend()->font().pointSize() > 0)
             ? g->legend()->font().pointSize()
-            : 9;
+            : ((g->defaultTextMarkerFont().pointSize() > 0)
+                       ? g->defaultTextMarkerFont().pointSize()
+                       : 18);
     QFont calloutFnt(QStringLiteral("Arial"), std::clamp(basePt, 8, 22), QFont::Normal);
     calloutFnt.setBold(false);
     box->setFrameStyle(Legend::Line);

@@ -60,6 +60,7 @@
 #include <QGridLayout>
 #include <QScrollArea>
 #include <QMenu>
+#include <QClipboard>
 #include <QApplication>
 #include <QDrag>
 #include <QMimeData>
@@ -94,6 +95,7 @@
 #include "IconLoader.h"
 #include "MultiLayer.h"
 #include "Table.h"
+#include "Workbook.h"
 
 #include <QTimer>
 
@@ -339,21 +341,23 @@ static void updateWorksheetQuickBarMetrics(QFrame *quickBar, QToolButton *btnX, 
             return 0;
         b->ensurePolished();
         st = effectiveStyle(b, st);
-        const int arrowW = (b && b->menu() && b->popupMode() == QToolButton::MenuButtonPopup)
-                ? 14
-                : ((b == btnTools && b->menu()) ? 12 : 0);
+        const bool hasSplitMenu =
+                (b->menu() && b->popupMode() == QToolButton::MenuButtonPopup);
+        const int arrowW = hasSplitMenu ? 28 : ((b == btnTools && b->menu()) ? 16 : 0);
         if (st == Qt::ToolButtonIconOnly)
-            return b->iconSize().width() + 10 + arrowW;
+            return b->iconSize().width() + 14 + (hasSplitMenu ? 16 : ((b == btnTools && b->menu()) ? 12 : 0));
         QFont bf = b->font();
         bf.setBold(true);
         if (bf.pointSizeF() > 0.0 && bf.pointSizeF() < 10.8)
             bf.setPointSizeF(10.8);
         const QFontMetrics fm(bf);
-        const int textW = fm.horizontalAdvance(b->text());
+        const int textW = qMax(fm.horizontalAdvance(b->text()),
+                               b->fontMetrics().horizontalAdvance(b->text()));
         const int iconW = (st == Qt::ToolButtonTextBesideIcon && !b->icon().isNull())
-                ? (b->iconSize().width() + 5)
+                ? (b->iconSize().width() + 6)
                 : 0;
-        return textW + iconW + 12 + arrowW;
+        const int computed = textW + iconW + 24 + arrowW;
+        return qMax(computed, b->sizeHint().width() + 4);
     };
 
     QToolButton *btnAddCol =
@@ -535,11 +539,17 @@ static void updateWorksheetQuickBarMetrics(QFrame *quickBar, QToolButton *btnX, 
         }
     }
 
-    const Qt::ToolButtonStyle colPropsStyle = (cfg.settings == Qt::ToolButtonIconOnly)
-            ? Qt::ToolButtonIconOnly
-            : Qt::ToolButtonTextOnly;
+    const Qt::ToolButtonStyle colPropsStyle = cfg.settings;
     if (btnColProps && btnColProps->toolButtonStyle() != effectiveStyle(btnColProps, colPropsStyle))
         btnColProps->setToolButtonStyle(effectiveStyle(btnColProps, colPropsStyle));
+    if (btnColProps) {
+        if (btnColProps->toolButtonStyle() == Qt::ToolButtonIconOnly) {
+            btnColProps->setMinimumWidth(0);
+        } else {
+            const int needW = qMax(80, calcBtnWidth(btnColProps, btnColProps->toolButtonStyle()));
+            btnColProps->setMinimumWidth(needW);
+        }
+    }
     if (btnAddCol && btnAddCol->toolButtonStyle() != effectiveStyle(btnAddCol, cfg.settings))
         btnAddCol->setToolButtonStyle(effectiveStyle(btnAddCol, cfg.settings));
     if (btnTools && btnTools->toolButtonStyle() != effectiveStyle(btnTools, cfg.settings))
@@ -1041,6 +1051,12 @@ void TableView::setOriginProStyle(bool enabled)
     if (d_corner_btn)
         d_corner_btn->update();
     if (d_view_widget && d_view_widget->viewport()) {
+        if (enabled) {
+            d_view_widget->viewport()->setToolTip(
+                    tr("Paste data from Excel (Ctrl+V) or drag and drop a CSV / Excel (.xlsx) file here"));
+        } else {
+            d_view_widget->viewport()->setToolTip(QString());
+        }
         QWidget *vp = d_view_widget->viewport();
         static const char *const kHintNames[] = {
             "ToriEmptyTableHintLabel",
@@ -1284,6 +1300,7 @@ void TableView::retranslateStrings()
         d_btn_quick_plot_lp->setIcon(
                 IconLoader::duotoneIcon(QStringLiteral("plot-line-symbol"), 16, false));
         d_btn_quick_plot_lp->setText(tr("Line+Sym"));
+        d_btn_quick_plot_lp->setAccessibleName(tr("Line+Sym"));
         d_btn_quick_plot_lp->setToolTip(
                 tr("Plot Line + Symbol graph (uses selected Y or all Y columns)"));
     }
@@ -1291,6 +1308,7 @@ void TableView::retranslateStrings()
         d_btn_quick_plot_scatter->setIcon(
                 IconLoader::duotoneIcon(QStringLiteral("plot-scatter"), 16, false));
         d_btn_quick_plot_scatter->setText(tr("Scatter"));
+        d_btn_quick_plot_scatter->setAccessibleName(tr("Scatter"));
         d_btn_quick_plot_scatter->setToolTip(
                 tr("Plot Scatter graph (uses selected Y or all Y columns)"));
     }
@@ -1298,6 +1316,7 @@ void TableView::retranslateStrings()
         d_btn_quick_plot_line->setIcon(
                 IconLoader::duotoneIcon(QStringLiteral("plot-line"), 16, false));
         d_btn_quick_plot_line->setText(tr("Line"));
+        d_btn_quick_plot_line->setAccessibleName(tr("Line"));
         d_btn_quick_plot_line->setToolTip(
                 tr("Plot Line graph (uses selected Y or all Y columns)"));
     }
@@ -1305,6 +1324,7 @@ void TableView::retranslateStrings()
         d_btn_quick_add_graph->setIcon(
                 IconLoader::duotoneIcon(QStringLiteral("new-graph"), 16, false));
         d_btn_quick_add_graph->setText(tr("Add to Graph"));
+        d_btn_quick_add_graph->setAccessibleName(tr("Add to Graph"));
         d_btn_quick_add_graph->setToolTip(
                 tr("Add selected Y column(s) (or all Y columns) to most recent graph"));
     }
@@ -1328,16 +1348,16 @@ void TableView::retranslateStrings()
     if (d_corner_btn)
         d_corner_btn->update();
     if (d_origin_sheet_prev_btn) {
-        d_origin_sheet_prev_btn->setToolTip(tr("Previous Column"));
-        d_origin_sheet_prev_btn->setAccessibleName(tr("Previous Column"));
+        d_origin_sheet_prev_btn->setToolTip(tr("Previous Sheet"));
+        d_origin_sheet_prev_btn->setAccessibleName(tr("Previous Sheet"));
     }
     if (d_origin_sheet_next_btn) {
-        d_origin_sheet_next_btn->setToolTip(tr("Next Column"));
-        d_origin_sheet_next_btn->setAccessibleName(tr("Next Column"));
+        d_origin_sheet_next_btn->setToolTip(tr("Next Sheet"));
+        d_origin_sheet_next_btn->setAccessibleName(tr("Next Sheet"));
     }
     if (d_origin_sheet_add_btn) {
-        d_origin_sheet_add_btn->setToolTip(tr("Append a new Y column to this worksheet"));
-        d_origin_sheet_add_btn->setAccessibleName(tr("Add Column"));
+        d_origin_sheet_add_btn->setToolTip(tr("Add New Sheet"));
+        d_origin_sheet_add_btn->setAccessibleName(tr("Add New Sheet"));
     }
     syncOriginWorksheetTabBar();
     if (d_quick_bar) {
@@ -1378,7 +1398,15 @@ void TableView::retranslateStrings()
                 IconLoader::duotoneIcon(QStringLiteral("settings"), 14, false));
         d_btn_quick_col_props->setIconSize(QSize(14, 14));
         d_btn_quick_col_props->setText(tr("Col Props"));
+        d_btn_quick_col_props->setAccessibleName(tr("Col Props"));
         d_btn_quick_col_props->setToolTip(tr("Toggle Column Type & Format Side Panel"));
+        if (d_btn_quick_col_props->toolButtonStyle() != Qt::ToolButtonIconOnly) {
+            const int needW = qMax(80,
+                                   d_btn_quick_col_props->fontMetrics().horizontalAdvance(
+                                           d_btn_quick_col_props->text())
+                                           + 42);
+            d_btn_quick_col_props->setMinimumWidth(needW);
+        }
     }
     if (d_quick_bar) {
         if (QToolButton *moreBtn = d_quick_bar->findChild<QToolButton *>(
@@ -1519,16 +1547,16 @@ void TableView::showComments(bool on)
     if (d_corner_btn)
         d_corner_btn->update();
     if (d_origin_sheet_prev_btn) {
-        d_origin_sheet_prev_btn->setToolTip(tr("Previous Column"));
-        d_origin_sheet_prev_btn->setAccessibleName(tr("Previous Column"));
+        d_origin_sheet_prev_btn->setToolTip(tr("Previous Sheet"));
+        d_origin_sheet_prev_btn->setAccessibleName(tr("Previous Sheet"));
     }
     if (d_origin_sheet_next_btn) {
-        d_origin_sheet_next_btn->setToolTip(tr("Next Column"));
-        d_origin_sheet_next_btn->setAccessibleName(tr("Next Column"));
+        d_origin_sheet_next_btn->setToolTip(tr("Next Sheet"));
+        d_origin_sheet_next_btn->setAccessibleName(tr("Next Sheet"));
     }
     if (d_origin_sheet_add_btn) {
-        d_origin_sheet_add_btn->setToolTip(tr("Append a new Y column to this worksheet"));
-        d_origin_sheet_add_btn->setAccessibleName(tr("Add Column"));
+        d_origin_sheet_add_btn->setToolTip(tr("Add New Sheet"));
+        d_origin_sheet_add_btn->setAccessibleName(tr("Add New Sheet"));
     }
     syncOriginWorksheetTabBar();
     update();
@@ -2806,7 +2834,24 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
         QPoint global_pos = cm_event->globalPos();
         if (watched == v_header)
             d_table->showTableViewRowContextMenu(global_pos);
-        else if (watched == d_horizontal_header) {
+        else if (d_corner_btn && watched == d_corner_btn) {
+            QMenu cornerMenu(d_corner_btn);
+            QAction *actToggleHdr = cornerMenu.addAction(tr("Show/Hide Header Rows"));
+            actToggleHdr->setCheckable(true);
+            actToggleHdr->setChecked(areCommentsShown());
+            QAction *actAutoFit = cornerMenu.addAction(tr("Auto &Column Width"));
+            cornerMenu.addSeparator();
+            QAction *actDims = cornerMenu.addAction(tr("Worksheet Dimensions..."));
+            QAction *picked = cornerMenu.exec(global_pos);
+            if (picked == actToggleHdr) {
+                toggleComments();
+            } else if (picked == actAutoFit) {
+                for (int c = 0; c < d_model->columnCount(); ++c)
+                    autoExpandColumnWidthForHeader(c, true);
+            } else if (picked == actDims) {
+                d_table->dimensionsDialog();
+            }
+        } else if (watched == d_horizontal_header) {
             int col = d_horizontal_header->logicalIndexAt(cm_event->pos());
             if (col >= 0 && col < d_model->columnCount()) {
                 if (!isColumnSelected(col, true)) {
@@ -2820,7 +2865,57 @@ bool TableView::eventFilter(QObject *watched, QEvent *event)
                 }
                 d_table->setCurrentColumn(col);
             }
-            d_table->showTableViewColumnContextMenu(global_pos);
+            const int topH = d_horizontal_header->topHeaderHeight();
+            if (d_horizontal_header->areCommentsShown() && col >= 0
+                && col < d_model->columnCount() && cm_event->pos().y() >= topH) {
+                const int lineH = qMax(1, d_horizontal_header->subRowLineHeight());
+                const int maxRows = qMax(1, d_horizontal_header->subRowCount());
+                const int subRow = qBound(0, (cm_event->pos().y() - topH - 2) / lineH,
+                                          maxRows - 1);
+                Column *colPtr = d_table->column(col);
+                QMenu metaMenu(d_horizontal_header);
+                QAction *actEdit = metaMenu.addAction(tr("&Edit Inline"));
+                QAction *actClear = metaMenu.addAction(tr("Clea&r"));
+                QAction *actCopy = metaMenu.addAction(tr("&Copy"));
+                metaMenu.addSeparator();
+                QAction *actFormula = metaMenu.addAction(tr("Set Column Values (F(x)=)..."));
+                QAction *actProps = metaMenu.addAction(tr("Column Properties..."));
+                QAction *picked = metaMenu.exec(global_pos);
+                if (picked == actEdit) {
+                    d_horizontal_header->beginInlineSubHeaderEdit(col, subRow);
+                } else if (picked == actClear && colPtr) {
+                    if (subRow == 0)
+                        colPtr->setLongName(QString());
+                    else if (subRow == 1)
+                        colPtr->setUnits(QString());
+                    else if (subRow == 2)
+                        colPtr->setComment(QString());
+                    else if (subRow == 3) {
+                        if (::Table *legacyTbl = qobject_cast<::Table *>(this))
+                            legacyTbl->setCommand(col, QString());
+                        else
+                            colPtr->clearFormulas();
+                    }
+                    d_horizontal_header->scheduleRefresh();
+                } else if (picked == actCopy && colPtr) {
+                    QString txt;
+                    if (subRow == 0)
+                        txt = colPtr->longName();
+                    else if (subRow == 1)
+                        txt = colPtr->units();
+                    else if (subRow == 2)
+                        txt = colPtr->comment();
+                    else if (subRow == 3)
+                        txt = colPtr->formula(0);
+                    if (QClipboard *cb = QApplication::clipboard())
+                        cb->setText(txt);
+                } else if (picked == actFormula || picked == actProps) {
+                    if (::Table *legacyTbl = qobject_cast<::Table *>(this))
+                        legacyTbl->showColumnPropertiesDialog(col);
+                }
+            } else {
+                d_table->showTableViewColumnContextMenu(global_pos);
+            }
         } else if (watched == d_view_widget)
             d_table->showTableViewContextMenu(global_pos);
         else
@@ -3125,16 +3220,19 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
     };
 
     d_btn_quick_plot_line = makePlotBtn("wsPlotBtn");
+    d_btn_quick_plot_line->setObjectName(QStringLiteral("WorksheetQuickPlotLineBtn"));
     connect(d_btn_quick_plot_line, &QToolButton::clicked, this,
             [this]() { triggerQuickPlot(Graph::Line); });
     plotLay->addWidget(d_btn_quick_plot_line);
 
     d_btn_quick_plot_lp = makePlotBtn("wsPlotBtn");
+    d_btn_quick_plot_lp->setObjectName(QStringLiteral("WorksheetQuickPlotLineSymbolBtn"));
     connect(d_btn_quick_plot_lp, &QToolButton::clicked, this,
             [this]() { triggerQuickPlot(Graph::LineSymbols); });
     plotLay->addWidget(d_btn_quick_plot_lp);
 
     d_btn_quick_plot_scatter = makePlotBtn("wsPlotBtn");
+    d_btn_quick_plot_scatter->setObjectName(QStringLiteral("WorksheetQuickPlotScatterBtn"));
     connect(d_btn_quick_plot_scatter, &QToolButton::clicked, this,
             [this]() { triggerQuickPlot(Graph::Scatter); });
     plotLay->addWidget(d_btn_quick_plot_scatter);
@@ -3238,6 +3336,8 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
     settingsLay->addWidget(btnTools);
 
     d_btn_quick_col_props = new QToolButton(settingsGroup);
+    d_btn_quick_col_props->setObjectName(QStringLiteral("WorksheetQuickColPropsBtn"));
+    d_btn_quick_col_props->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     d_btn_quick_col_props->setCheckable(true);
     d_btn_quick_col_props->setAutoRaise(false);
     d_btn_quick_col_props->setCursor(Qt::PointingHandCursor);
@@ -3427,12 +3527,9 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
     d_origin_sheet_prev_btn->setArrowType(Qt::LeftArrow);
     d_origin_sheet_prev_btn->setFixedSize(18, 19);
     d_origin_sheet_prev_btn->setFocusPolicy(Qt::NoFocus);
-    d_origin_sheet_prev_btn->setCursor(Qt::PointingHandCursor);
-    connect(d_origin_sheet_prev_btn, &QToolButton::clicked, this, [this]() {
-        goToPreviousColumn();
-        if (d_view_widget && d_view_widget->currentIndex().isValid())
-            d_view_widget->scrollTo(d_view_widget->currentIndex());
-    });
+    d_origin_sheet_prev_btn->setEnabled(false);
+    d_origin_sheet_prev_btn->setToolTip(tr("Previous Sheet"));
+    d_origin_sheet_prev_btn->setAccessibleName(tr("Previous Sheet"));
     lay->addWidget(d_origin_sheet_prev_btn);
 
     d_origin_sheet_next_btn = new QToolButton(d_origin_tab_bar);
@@ -3440,22 +3537,20 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
     d_origin_sheet_next_btn->setArrowType(Qt::RightArrow);
     d_origin_sheet_next_btn->setFixedSize(18, 19);
     d_origin_sheet_next_btn->setFocusPolicy(Qt::NoFocus);
-    d_origin_sheet_next_btn->setCursor(Qt::PointingHandCursor);
-    connect(d_origin_sheet_next_btn, &QToolButton::clicked, this, [this]() {
-        goToNextColumn();
-        if (d_view_widget && d_view_widget->currentIndex().isValid())
-            d_view_widget->scrollTo(d_view_widget->currentIndex());
-    });
+    d_origin_sheet_next_btn->setEnabled(false);
+    d_origin_sheet_next_btn->setToolTip(tr("Next Sheet"));
+    d_origin_sheet_next_btn->setAccessibleName(tr("Next Sheet"));
     lay->addWidget(d_origin_sheet_next_btn);
 
     lay->addSpacing(3);
 
-    d_origin_sheet_tab_btn = new QPushButton(QStringLiteral("Sheet1"), d_origin_tab_bar);
+    d_origin_sheet_tab_btn = new QPushButton(QString(), d_origin_tab_bar);
     d_origin_sheet_tab_btn->setObjectName(QStringLiteral("OriginSheetTabBtn"));
     d_origin_sheet_tab_btn->setCheckable(true);
     d_origin_sheet_tab_btn->setChecked(true);
     d_origin_sheet_tab_btn->setFocusPolicy(Qt::NoFocus);
     d_origin_sheet_tab_btn->setCursor(Qt::PointingHandCursor);
+    d_origin_sheet_tab_btn->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(d_origin_sheet_tab_btn, &QPushButton::clicked, this, [this]() {
         if (d_origin_sheet_tab_btn && !d_origin_sheet_tab_btn->isChecked()) {
             QSignalBlocker sb(d_origin_sheet_tab_btn);
@@ -3464,6 +3559,22 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
         if (d_view_widget)
             d_view_widget->setFocus();
     });
+    connect(d_origin_sheet_tab_btn, &QWidget::customContextMenuRequested, this,
+            [this](const QPoint &pos) {
+                if (!d_origin_sheet_tab_btn || ApplicationWindow::isNonInteractiveContext(this))
+                    return;
+                ApplicationWindow *app = findOwningAppWindow(this);
+                ::Table *tbl = qobject_cast<::Table *>(this);
+                if (!app || !tbl)
+                    return;
+                if (WorkbookManager *wm = WorkbookManager::instance(app)) {
+                    QPointer<QMenu> menu = new QMenu(d_origin_sheet_tab_btn);
+                    wm->buildSheetMenu(menu, tbl, true);
+                    menu->exec(d_origin_sheet_tab_btn->mapToGlobal(pos));
+                    if (menu)
+                        delete menu.data();
+                }
+            });
     lay->addWidget(d_origin_sheet_tab_btn);
 
     lay->addSpacing(2);
@@ -3474,17 +3585,26 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
     d_origin_sheet_add_btn->setFixedSize(20, 19);
     d_origin_sheet_add_btn->setFocusPolicy(Qt::NoFocus);
     d_origin_sheet_add_btn->setCursor(Qt::PointingHandCursor);
+    d_origin_sheet_add_btn->setToolTip(tr("Add New Sheet"));
+    d_origin_sheet_add_btn->setAccessibleName(tr("Add New Sheet"));
     connect(d_origin_sheet_add_btn, &QToolButton::clicked, this, [this]() {
-        if (d_table) {
-            d_table->addColumn();
-            const int newCol = d_table->columnCount() - 1;
-            if (newCol >= 0) {
-                autoExpandColumnWidthForHeader(newCol, false);
-                goToCell(0, newCol);
+        ApplicationWindow *app = findOwningAppWindow(this);
+        ::Table *tbl = qobject_cast<::Table *>(this);
+        if (app && tbl) {
+            if (WorkbookManager *wm = WorkbookManager::instance(app)) {
+                QString bkName = wm->bookOf(tbl);
+                if (bkName.isEmpty()) {
+                    bkName = tbl->name();
+                    wm->createBookFromTables(bkName, QList<::Table *>() << tbl, tbl);
+                    bkName = wm->bookOf(tbl);
+                }
+                if (!bkName.isEmpty())
+                    wm->addSheet(bkName, QString(), -1, true);
+                return;
             }
-            if (d_horizontal_header)
-                d_horizontal_header->refresh();
         }
+        if (d_table)
+            d_table->addColumn();
     });
     lay->addWidget(d_origin_sheet_add_btn);
     lay->addStretch(1);
@@ -3497,18 +3617,27 @@ void TableView::syncOriginWorksheetTabBar()
 {
     if (!d_origin_sheet_tab_btn)
         return;
-    // Match OriginPro convention, status bar ([Book1]Sheet1!), and Object Manager (Sheet1).
-    const QString sheetName = QStringLiteral("Sheet1");
+    ApplicationWindow *app = findOwningAppWindow(this);
+    ::Table *tbl = qobject_cast<::Table *>(this);
+    WorkbookManager *wm = app ? WorkbookManager::existing(app) : nullptr;
+    const bool inWorkbook = (wm && tbl && !wm->bookOf(tbl).isEmpty());
+    if (d_origin_tab_bar)
+        d_origin_tab_bar->setVisible(d_origin_pro_style && !inWorkbook);
+
+    QString sheetName;
+    if (wm && tbl)
+        sheetName = wm->sheetDisplayLabel(tbl);
+    if (sheetName.isEmpty() && tbl)
+        sheetName = tbl->name();
+    if (sheetName.isEmpty())
+        sheetName = QStringLiteral("Sheet1");
     d_origin_sheet_tab_btn->setText(sheetName);
     d_origin_sheet_tab_btn->setAccessibleName(sheetName);
 }
 
 QString TableView::originLongNameHeaderLabel() const
 {
-    const QString lnTr = TableCommentsHeaderView::tr("Long Name");
-    if (d_origin_pro_style && lnTr == QString::fromUtf8("長い名前"))
-        return QString::fromUtf8("ロングネーム");
-    return lnTr;
+    return TableCommentsHeaderView::tr("Long Name");
 }
 
 void TableView::syncQuickBarState()

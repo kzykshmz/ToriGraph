@@ -47,9 +47,13 @@ public:
                                        const QString &coordText);
     void updateAutoRecalcIndicator();
     void retranslateUi();
+    void syncToolbarUserVisibilityFromWidgets();
 
     QList<QToolBar *> originToolBars() const;
     OriginStyleSideRail *sideRail() const { return d_side_rail; }
+
+private slots:
+    void onGraphCursorInfo(const QString &txt);
 
 private:
     enum class WindowKind { None = 0, Table, Graph2D, Matrix, Graph3D, Note };
@@ -77,14 +81,17 @@ private:
     void populateWorksheetMenu(Table *tbl);
     void populateGraphMenu(WindowKind kind);
     void populateMatrixMenu(Matrix *mat);
-    void populateFormatMenu(WindowKind kind);
+    void populateFormatMenu(WindowKind kind, MyWidget *w = nullptr);
     void populateInsertMenu();
     void populateAnalysisMenu(WindowKind kind);
-    void populateStatisticsMenu();
+    void populateStatisticsMenu(WindowKind kind = WindowKind::Table);
     void populateGadgetsMenu();
     void populateToolsMenu(WindowKind kind);
     void populatePreferencesMenu();
     void populateHelpMenu();
+
+    void syncOriginShortcutsForWindow(WindowKind kind);
+    void restoreClassicShortcuts();
 
     // OriginStyleToolbars.cpp
     void buildOriginToolbars();
@@ -115,6 +122,7 @@ private:
     bool d_built = false;
     bool d_active = false;
     bool d_syncing_format = false;
+    bool d_programmatic_tb_vis = false;
     bool d_stats_refresh_pending = false;
     WindowKind d_last_menu_kind = WindowKind::None;
     bool d_has_built_menus_once = false;
@@ -203,6 +211,7 @@ private:
     QPointer<QMenu> d_menu_preferences;
     QPointer<QMenu> d_menu_window;
     QPointer<QMenu> d_menu_help;
+    QPointer<QMenu> d_menu_recalc;
 
     // Persistent helper actions owned by OriginStyleUiManager
     QAction *d_act_import_opj = nullptr;
@@ -215,6 +224,7 @@ private:
     QAction *d_act_toggle_comments = nullptr;
     QAction *d_act_toggle_tabbar = nullptr;
     QAction *d_act_table_dims = nullptr;
+    QAction *d_act_options = nullptr;
     QAction *d_act_shortcuts = nullptr;
 
     QPointer<MyWidget> d_bound_window;

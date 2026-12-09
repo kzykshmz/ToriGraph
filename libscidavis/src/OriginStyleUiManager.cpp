@@ -24,6 +24,7 @@
 #include "future/table/future_Table.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QHBoxLayout>
 #include <QItemSelection>
 #include <QItemSelectionModel>
@@ -39,6 +40,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <QUndoStack>
 #include <QVector>
 
 #include <algorithm>
@@ -49,80 +51,8 @@ namespace {
 
 void registerOriginUiTranslations()
 {
-    static std::once_flag s_once;
-    std::call_once(s_once, []() {
-        auto reg = [](const char *en, const char *ja) {
-            ToriGraphFullJapaneseTranslator::registerExtraTranslation(QString::fromUtf8(en),
-                                                                      QString::fromUtf8(ja));
-        };
-        reg("OriginPro Style", "OriginProスタイル");
-        reg("ToriGraph UI (Ribbon)", "ToriGraph UI (リボン)");
-        reg("Side Rail", "サイドレール");
-        reg("Origin Left Side Rail", "Origin 左サイドレール");
-        reg("Project Explorer", "プロジェクトエクスプローラ");
-        reg("Results Log", "結果ログ");
-        reg("Python Console", "Pythonコンソール");
-        reg("Toggle Project Explorer (Alt+1)", "プロジェクトエクスプローラの表示切替 (Alt+1)");
-        reg("Toggle Results Log (Alt+2)", "結果ログの表示切替 (Alt+2)");
-        reg("Toggle Python Console", "Pythonコンソールの表示切替");
-        reg("Standard", "標準");
-        reg("Column", "列");
-        reg("Format", "フォーマット");
-        reg("Tools", "ツール");
-        reg("2D Graphs", "2Dグラフ");
-        reg("Graph", "グラフ");
-        reg("Standard Toolbar", "標準ツールバー");
-        reg("Column Toolbar", "列ツールバー");
-        reg("Format Toolbar", "フォーマットツールバー");
-        reg("Tools Toolbar", "ツールバー");
-        reg("2D Graphs Toolbar", "2Dグラフツールバー");
-        reg("Graph Toolbar", "グラフツールバー");
-        reg("Switch to ToriGraph Ribbon UI", "ToriGraph UI (リボン) に切替");
-        reg("Set as X", "X列に設定");
-        reg("Set as Y", "Y列に設定");
-        reg("Set as Z", "Z列に設定");
-        reg("Set as Y Error", "Yエラーバーに設定");
-        reg("Set as X Error", "Xエラーバーに設定");
-        reg("Set as Label", "ラベルに設定");
-        reg("Disregard (None)", "役割を解除");
-        reg("Add New Columns", "新しい列を追加");
-        reg("Set Column Values (F(x)=)", "列の値を設定 (F(x)=)");
-        reg("Sort Ascending", "昇順に並べ替え");
-        reg("Sort Descending", "降順に並べ替え");
-        reg("Column Statistics", "列の統計");
-        reg("Font Family", "フォント");
-        reg("Font Size", "フォントサイズ");
-        reg("Bold", "太字");
-        reg("Italic", "斜体");
-        reg("Underline", "下線");
-        reg("Subscript", "下付き");
-        reg("Superscript", "上付き");
-        reg("Insert Greek Symbol", "ギリシャ文字を挿入");
-        reg("Line / Text Color", "線・文字の色");
-        reg("Fill / Background Color", "塗りつぶし・背景色");
-        reg("Line Width", "線幅");
-        reg("Line Style", "線種");
-        reg("Symbol Shape", "シンボル形状");
-        reg("Symbol Size", "シンボルサイズ");
-        reg("ISIJ 85mm", "ISIJ 85mm");
-        reg("28pt Slide", "28pt スライド");
-        reg("Object Manager", "オブジェクトマネージャ");
-        reg("&Column", "列(&C)");
-        reg("&Worksheet", "ワークシート(&K)");
-        reg("&Plot", "作図(&P)");
-        reg("&Graph", "グラフ操作(&G)");
-        reg("F&ormat", "フォーマット(&O)");
-        reg("&Insert", "挿入(&I)");
-        reg("S&tatistics", "統計(&T)");
-        reg("Ga&dgets", "ガジェット(&S)");
-        reg("P&references", "環境設定(&R)");
-        reg("&Window", "ウィンドウ(&W)");
-        reg("&Data", "データ(&D)");
-        reg("Keyboard Shortcuts...", "キーボードショートカット...");
-        reg("UI Style", "UIスタイル");
-        reg("AU: ON", "AU: ON");
-        reg("AU: OFF", "AU: OFF");
-    });
+    // All OriginStyleUiManager strings live in ja_dictionary.tsv (with OriginStyleUiManager
+    // context where needed) to avoid context-free registerExtraTranslation collisions.
 }
 
 } // namespace
@@ -356,10 +286,12 @@ void OriginStyleUiManager::activate(MyWidget *activeWindow)
         }
     }
 
+    d_programmatic_tb_vis = true;
     for (QToolBar *tb : originToolBars()) {
         if (tb)
             tb->setVisible(d_toolbar_user_visible.value(tb, true));
     }
+    d_programmatic_tb_vis = false;
 
     updateStatusBarVisibility(true);
     updateForActiveWindow(activeWindow ? activeWindow : d_app->activeWindow());
@@ -371,16 +303,19 @@ void OriginStyleUiManager::deactivate()
         return;
     d_active = false;
     disconnectActiveWindowSignals();
+    restoreClassicShortcuts();
 
     if (!d_built)
         return;
 
+    d_programmatic_tb_vis = true;
     for (QToolBar *tb : originToolBars()) {
         if (tb) {
             d_toolbar_user_visible.insert(tb, tb->isVisible());
             tb->hide();
         }
     }
+    d_programmatic_tb_vis = false;
     if (d_side_rail) {
         d_side_rail->setRailActive(false);
         d_side_rail->hide();
@@ -453,11 +388,19 @@ void OriginStyleUiManager::connectActiveWindowSignals(MyWidget *w)
                         updateStatusBarTargetText(d_bound_window.data());
                     }
                 });
-        d_active_conns << connect(ml, &MultiLayer::modifiedPlot, this, [this]() {
-            if (d_active) {
-                syncFormatToolbarFromSelection();
-                updateStatusBarTargetText(d_bound_window.data());
+        d_active_conns << connect(ml, &MultiLayer::modifiedPlot, this, [this, ml]() {
+            if (!d_active)
+                return;
+            if (ml && d_bound_window.data() == ml) {
+                for (Graph *g : ml->layersList()) {
+                    if (g) {
+                        connect(g, &Graph::cursorInfo, this,
+                                &OriginStyleUiManager::onGraphCursorInfo, Qt::UniqueConnection);
+                    }
+                }
             }
+            syncFormatToolbarFromSelection();
+            updateStatusBarTargetText(d_bound_window.data());
         });
         d_active_conns << connect(ml, &MultiLayer::pageZoomChanged, this, [this, ml](double z) {
             if (d_active && d_status_coord && d_bound_window.data() == ml)
@@ -466,10 +409,9 @@ void OriginStyleUiManager::connectActiveWindowSignals(MyWidget *w)
         for (Graph *g : ml->layersList()) {
             if (!g)
                 continue;
-            d_active_conns << connect(g, &Graph::cursorInfo, this, [this](const QString &txt) {
-                if (d_active && d_status_coord)
-                    d_status_coord->setText(txt);
-            });
+            d_active_conns << connect(g, &Graph::cursorInfo, this,
+                                      &OriginStyleUiManager::onGraphCursorInfo,
+                                      Qt::UniqueConnection);
         }
     } else if (Table *tbl = qobject_cast<Table *>(w)) {
         QPointer<Table> tblGuard(tbl);
@@ -483,7 +425,30 @@ void OriginStyleUiManager::connectActiveWindowSignals(MyWidget *w)
                                       if (d_active && tblGuard && d_bound_window.data() == tblGuard)
                                           scheduleWorksheetRefresh(tblGuard.data());
                                   });
+        d_active_conns << connect(tbl, &MyWidget::modifiedWindow, this,
+                                  [this, tblGuard](MyWidget *) {
+                                      if (d_active && tblGuard && d_bound_window.data() == tblGuard)
+                                          syncFormatToolbarFromSelection();
+                                  });
+        d_active_conns << connect(qApp, &QApplication::focusChanged, this,
+                                  [this, tblGuard](QWidget *oldW, QWidget *nowW) {
+                                      if (!d_active || !tblGuard || d_bound_window.data() != tblGuard)
+                                          return;
+                                      if ((oldW && tblGuard->isAncestorOf(oldW))
+                                          || (nowW && tblGuard->isAncestorOf(nowW))) {
+                                          syncFormatToolbarFromSelection();
+                                      }
+                                  });
         if (tbl->d_future_table) {
+            if (QUndoStack *stack = tbl->d_future_table->undoStack()) {
+                d_active_conns << connect(stack, &QUndoStack::indexChanged, this,
+                                          [this, tblGuard](int) {
+                                              if (d_active && tblGuard
+                                                  && d_bound_window.data() == tblGuard) {
+                                                  syncFormatToolbarFromSelection();
+                                              }
+                                          });
+            }
             auto refreshSlot = [this, tblGuard]() {
                 if (d_active && tblGuard && d_bound_window.data() == tblGuard)
                     scheduleWorksheetRefresh(tblGuard.data());
@@ -611,33 +576,7 @@ void OriginStyleUiManager::refreshWorksheetSelectionInfo(Table *tbl)
     QTableView *tv = tbl->findChild<QTableView *>();
     QItemSelectionModel *sm = tv ? tv->selectionModel() : nullptr;
     if (!sm || !sm->hasSelection()) {
-        int numCount = 0;
-        double sum = 0.0;
-        double mean = 0.0;
-        double m2 = 0.0;
-        const int nCols = tbl->numCols();
-        if (curCol >= 0 && curCol < nCols) {
-            const Column *colPtr = tbl->column(curCol);
-            if (colPtr && colPtr->rowCount() > 0)
-                accumulateColumn(colPtr, 0, colPtr->rowCount() - 1, numCount, sum, mean, m2);
-        }
-        if (numCount == 0) {
-            for (int c = 0; c < nCols; ++c) {
-                const Column *colPtr = tbl->column(c);
-                if (!colPtr || colPtr->columnMode() != SciDAVis::ColumnMode::Numeric
-                    || colPtr->rowCount() <= 0)
-                    continue;
-                accumulateColumn(colPtr, 0, colPtr->rowCount() - 1, numCount, sum, mean, m2);
-                if (numCount > 0)
-                    break;
-            }
-        }
-        if (numCount > 0) {
-            const double sd = (numCount > 1) ? std::sqrt(qMax(0.0, m2 / (numCount - 1))) : 0.0;
-            updateWorksheetSelectionStats(numCount, mean, sum, sd, coordText);
-        } else {
-            updateWorksheetSelectionStats(0, 0.0, 0.0, 0.0, coordText);
-        }
+        updateWorksheetSelectionStats(0, 0.0, 0.0, 0.0, coordText);
         return;
     }
 
@@ -684,7 +623,8 @@ void OriginStyleUiManager::refreshWorksheetSelectionInfo(Table *tbl)
         }
     }
 
-    if (totalSelectedCells < 1 || numCount == 0) {
+    const bool hasColumnSelection = !sm->selectedColumns().isEmpty();
+    if (totalSelectedCells < 1 || numCount == 0 || (totalSelectedCells < 2 && !hasColumnSelection)) {
         updateWorksheetSelectionStats(0, 0.0, 0.0, 0.0, coordText);
         return;
     }
@@ -764,4 +704,18 @@ QList<QToolBar *> OriginStyleUiManager::originToolBars() const
             list.append(tb);
     }
     return list;
+}
+
+void OriginStyleUiManager::syncToolbarUserVisibilityFromWidgets()
+{
+    for (QToolBar *tb : originToolBars()) {
+        if (tb)
+            d_toolbar_user_visible.insert(tb, tb->isVisible());
+    }
+}
+
+void OriginStyleUiManager::onGraphCursorInfo(const QString &txt)
+{
+    if (d_active && d_status_coord)
+        d_status_coord->setText(txt);
 }

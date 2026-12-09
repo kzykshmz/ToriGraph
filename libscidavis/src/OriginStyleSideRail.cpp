@@ -194,7 +194,7 @@ void OriginStyleSideRail::retranslateUi()
     if (d_btn_console) {
         d_btn_console->setText(tr("Python Console"));
         d_btn_console->setAccessibleName(tr("Python Console"));
-        d_btn_console->setToolTip(tr("Toggle Python Console"));
+        d_btn_console->setToolTip(tr("Toggle Python Console (Alt+3)"));
         d_btn_console->updateGeometry();
     }
 }
@@ -225,10 +225,13 @@ void OriginStyleSideRail::syncDockStates()
 
 void OriginStyleSideRail::setRailActive(bool active)
 {
+    // Alt+1 and Alt+2 are owned by ApplicationWindow::actionShowExplorer / actionShowLog
+    // when OriginPro mode is active, avoiding Qt ambiguous-shortcut overloads.
+    Q_UNUSED(active);
     if (d_btn_explorer)
-        d_btn_explorer->setShortcut(active ? QKeySequence(Qt::ALT | Qt::Key_1) : QKeySequence());
+        d_btn_explorer->setShortcut(QKeySequence());
     if (d_btn_log)
-        d_btn_log->setShortcut(active ? QKeySequence(Qt::ALT | Qt::Key_2) : QKeySequence());
+        d_btn_log->setShortcut(QKeySequence());
 }
 
 void OriginStyleSideRail::changeEvent(QEvent *event)

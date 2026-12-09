@@ -524,6 +524,7 @@ public slots:
     void setPreferences(Graph *g);
     void setGraphDefaultSettings(bool autoscale, bool scaleFonts, bool resizeLayers,
                                  bool antialiasing);
+    void syncPlotDefaultsFromConfigDialog();
     void setLegendDefaultSettings(int frame, const QFont &font, const QColor &textCol,
                                   const QColor &backgroundCol);
     void setArrowDefaultSettings(const QPen &pen, int headLength, int headAngle, bool fillHead);
@@ -988,12 +989,7 @@ public slots:
     void showWindowContextMenu();
     void showWindowTitleBarMenu();
     QMenu *showCurveContextMenuImpl(int);
-    void showCurveContextMenu(int curveKey)
-    {
-        auto m = showCurveContextMenuImpl(curveKey);
-        if (m)
-            m->exec(QCursor::pos());
-    }
+    void showCurveContextMenu(int curveKey);
     void showCurvePlotDialog();
     void showCurveWorksheet();
     void showCurveWorksheet(Graph *g, int curveIndex);
@@ -1011,12 +1007,7 @@ public slots:
 
     void showMoreWindows();
     QMenu *showMarkerPopupMenuImpl();
-    void showMarkerPopupMenu()
-    {
-        auto m = showMarkerPopupMenuImpl();
-        if (m)
-            m->exec(QCursor::pos());
-    }
+    void showMarkerPopupMenu();
     void showPlotWizard();
     void showFitPolynomDialog();
     void showIntegrationDialog();
@@ -1755,11 +1746,11 @@ private:
         bool valid = false;
         bool pageViewMode = false;
         int pageUnit = 0;
-        double pageWidth = 520.0;
-        double pageHeight = 520.0;
+        double pageWidth = 640.0;
+        double pageHeight = 640.0;
         int pageDpi = 300;
         double pageZoom = 1.0;
-        QColor pageBg = QColor(Qt::white);
+        QColor pageBg = QColor(255, 255, 255, 0);
         bool keepAspectRatio = true;
         double targetAspectRatio = 1.0;
         bool panelLabelsEnabled = false;
@@ -1777,12 +1768,12 @@ private:
         QFont legendFont;
         int legendFrameStyle = 1;
         QColor legendTextColor = QColor(Qt::black);
-        QColor legendBackground = QColor(Qt::white);
-        int axesLineWidth = 2;
+        QColor legendBackground = QColor(255, 255, 255, 0);
+        int axesLineWidth = 1;
         int majTicksStyle = 1;
         int minTicksStyle = 1;
-        int majTicksLength = 6;
-        int minTicksLength = 3;
+        int majTicksLength = 4;
+        int minTicksLength = 2;
         int ticksLineWidth = 0; // 0 = 枠線と同じ
     };
 
@@ -1812,6 +1803,7 @@ private:
     QRect d_last_table_geometry;
     SavedGraphSettings d_restored_graph_settings;
     SavedGraphSettings d_exit_graph_settings;
+    bool d_config_plot_defaults_updated = false;
 
     // ---- Beginner navigation, menus and UI state (implemented in ApplicationWindowUx.cpp) ----
 public:

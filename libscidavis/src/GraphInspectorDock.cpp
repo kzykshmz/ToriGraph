@@ -1243,7 +1243,7 @@ QSize GraphInspectorDock::sizeHint() const
     QSize s = QDockWidget::sizeHint();
     if (!d_collapsed_rail) {
         if (d_origin_object_mgr_mode)
-            s.setWidth(d_origin_inspector_expanded ? qBound(240, s.width(), 320) : 225);
+            s.setWidth(d_origin_inspector_expanded ? qBound(280, s.width(), 340) : 225);
         else
             s.setWidth(qBound(320, s.width(), 440));
     }
@@ -1255,7 +1255,7 @@ void GraphInspectorDock::updateDockWidthForMode(bool forceResize)
     if (d_collapsed_rail || isFloating() || !d_app)
         return;
     if (d_origin_object_mgr_mode) {
-        const int targetW = d_origin_inspector_expanded ? 300 : 225;
+        const int targetW = d_origin_inspector_expanded ? 320 : 225;
         setMinimumWidth(195);
         setMaximumWidth(440);
         if (forceResize || width() != targetW) {
@@ -1285,8 +1285,8 @@ void GraphInspectorDock::applyCollapsedGeometry()
     }
 
     if (d_collapsed_rail) {
-        // Always keep a visible clickable vertical rail wide enough for 46px buttons + margins.
-        const int targetW = 52;
+        // Always keep a visible clickable vertical rail wide enough for 58px buttons + margins.
+        const int targetW = 64;
         setMinimumWidth(targetW);
         setMaximumWidth(targetW);
         resize(targetW, height());
@@ -1854,10 +1854,13 @@ void GraphInspectorDock::buildUi()
             QStringLiteral("OriginObjectMgrInspectorToggleBtn"));
     d_origin_inspector_toggle_btn->setCheckable(true);
     d_origin_inspector_toggle_btn->setChecked(false);
-    d_origin_inspector_toggle_btn->setFixedSize(22, 22);
+    d_origin_inspector_toggle_btn->setFixedHeight(22);
+    d_origin_inspector_toggle_btn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     d_origin_inspector_toggle_btn->setIcon(
             IconLoader::duotoneIcon(QStringLiteral("settings"), 14));
     d_origin_inspector_toggle_btn->setIconSize(QSize(14, 14));
+    d_origin_inspector_toggle_btn->setStyleSheet(QStringLiteral(
+            "QPushButton#OriginObjectMgrInspectorToggleBtn { padding: 1px 6px; font-size: 8.5pt; }"));
     d_origin_inspector_toggle_btn->setCursor(Qt::PointingHandCursor);
     connect(d_origin_inspector_toggle_btn, &QPushButton::toggled, this, [this](bool checked) {
         d_origin_inspector_expanded = checked;
@@ -1994,23 +1997,23 @@ void GraphInspectorDock::buildUi()
             QHBoxLayout *cueLay = new QHBoxLayout(d_scroll_more_cue);
             cueLay->setContentsMargins(6, 2, 6, 2);
             cueLay->setSpacing(4);
-            QLabel *cueLbl = new QLabel(
+            d_scroll_cue_lbl = new QLabel(
                     QString::fromUtf8("\xE2\x96\xBE ") + tr("More below"), d_scroll_more_cue);
-            cueLbl->setStyleSheet(
+            d_scroll_cue_lbl->setStyleSheet(
                     QStringLiteral("font-size: 8.5pt; color: #475569; background: transparent;"));
-            cueLay->addWidget(cueLbl);
+            cueLay->addWidget(d_scroll_cue_lbl);
         }
         d_scroll_more_cue->hide();
         detailsLay->addWidget(d_scroll_more_cue);
 
         detailsLay->addStretch(1);
-        QPushButton *detailsBtn = new QPushButton(tr("Details..."), detailsRow);
-        detailsBtn->setObjectName(QStringLiteral("InspectorDetailsButton"));
-        detailsBtn->setToolTip(tr("Open the dialog with every setting for this section"));
-        detailsBtn->setCursor(Qt::PointingHandCursor);
-        detailsLay->addWidget(detailsBtn);
+        d_details_btn = new QPushButton(tr("Details..."), detailsRow);
+        d_details_btn->setObjectName(QStringLiteral("InspectorDetailsButton"));
+        d_details_btn->setToolTip(tr("Open the dialog with every setting for this section"));
+        d_details_btn->setCursor(Qt::PointingHandCursor);
+        detailsLay->addWidget(d_details_btn);
         botLayout->addWidget(detailsRow, 0);
-        connect(detailsBtn, &QPushButton::clicked, this, [this]() { openDetailsDialogForPage(); });
+        connect(d_details_btn, &QPushButton::clicked, this, [this]() { openDetailsDialogForPage(); });
     }
     d_splitter->addWidget(bottomPane);
     d_splitter->setStretchFactor(0, 18);
@@ -2040,7 +2043,7 @@ void GraphInspectorDock::buildUi()
         b->setAutoRaise(true);
         if (!iconId.isEmpty()) {
             b->setObjectName(QStringLiteral("InspectorRailTabBtn"));
-            b->setFixedSize(46, 40);
+            b->setFixedSize(58, 40);
             b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
             b->setIcon(IconLoader::duotoneIcon(iconId, 16));
             b->setIconSize(QSize(16, 16));
@@ -2652,10 +2655,17 @@ void GraphInspectorDock::retranslateUi()
     if (d_header_title_lbl)
         d_header_title_lbl->setText(dockTitle);
     if (d_origin_inspector_toggle_btn) {
-        d_origin_inspector_toggle_btn->setText(QString());
+        d_origin_inspector_toggle_btn->setText(tr("Props"));
         d_origin_inspector_toggle_btn->setToolTip(
                 tr("Show or hide the live Property Inspector"));
         d_origin_inspector_toggle_btn->setAccessibleName(tr("Toggle Properties Inspector"));
+    }
+    if (d_scroll_cue_lbl)
+        d_scroll_cue_lbl->setText(QString::fromUtf8("\xE2\x96\xBE ") + tr("More below"));
+    if (d_details_btn) {
+        d_details_btn->setText(tr("Details..."));
+        d_details_btn->setToolTip(tr("Open the dialog with every setting for this section"));
+        d_details_btn->setAccessibleName(tr("Details..."));
     }
     if (d_btn_pin)
         d_btn_pin->setToolTip(tr("Pin Inspector Open (Prevent Auto-Collapse)"));

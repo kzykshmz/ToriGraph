@@ -297,8 +297,8 @@ int runSuite123TransparentGraphBackgroundDefault(ApplicationWindow *mw)
         }
 
         // ---- 123b: screen -----------------------------------------------------------------------
-        CHECK123(ml->pageBackgroundColor() == QColor(Qt::white),
-                 "123b: the page colour of a new graph is no longer white: "
+        CHECK123(ml->pageBackgroundColor() == QColor(255, 255, 255, 0),
+                 "123b: the page colour of a new graph is no longer transparent white: "
                          << col123(ml->pageBackgroundColor()));
         ml->resize(640, 560);
         QCoreApplication::processEvents();

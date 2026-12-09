@@ -392,7 +392,7 @@
 &Rename	名前の変更(&R)
 &Rename Window	ウィンドウ名の変更(&R)
 &Rescale to Show All	全範囲に自動スケール(&R)
-&Rescale to show all	全体表示可能にリサイズ(&R)
+&Rescale to show all	全範囲に自動スケール(&A)
 &Reset	リセット(&R)
 &Reset to Full Range	全データ範囲にリセット(&R)
 &Residual Plot	残差プロット(&R)
@@ -434,7 +434,7 @@
 &Split View (Table + Graph)	分割表示 (表 + グラフ)(&S)
 &Stacked Histogram	積み上げヒストグラム(&S)
 &Stacked Layers	スタックレイヤー(&S)
-&Style Presets	スタイルプリセット(&S)
+St&yle Presets	スタイルプリセット(&Y)
 &Surface...	曲面設定(&S)...
 &Tabbed Workspace	タブ表示ワークスペース(&T)
 &Table	ワークシート(&T)
@@ -904,7 +904,7 @@ Apply 1-column ISIJ / Metallurgy journal style (85 mm, 600 DPI, inward ticks, Ar
 Apply 2D Gaussian, median, Sobel/Laplacian filter or polynomial plane leveling to a matrix	行列データに2Dガウシアン・メディアン・Sobel/ラプラシアンフィルタまたは平面傾き補正を適用します
 Apply 70% Square Canvas Frame	70%正方形枠を適用
 Apply 70% Square Inner Canvas Frame	内側キャンバスを70%正方形枠に整える
-Apply Color &Palette	カラーパレット適用(&P)
+Apply &Color Palette	カラーパレットを適用(&C)
 Apply Color Palette	カラーパレット適用
 Apply Compact Journal Preset	コンパクト論文プリセットを適用
 Apply Frame Preset	枠プリセットを適用
@@ -1394,7 +1394,7 @@ ColStats	列統計量
 Collapse Inspector	インスペクタを折りたたむ
 Collapse to Icon Rail (Ctrl+Shift+I)	アイコンレールへ折りたたむ (Ctrl+Shift+I)
 Color	色
-Color &Palette Editor...	カラーパレットエディタ(&P)...
+Color Palette &Editor...	カラーパレットエディタ(&E)...
 Color &Palette...	カラーパレット(&P)...
 Color Bar Scale	カラーバースケール
 Color Ma&p	カラーマップ(&P)
@@ -1403,7 +1403,6 @@ Color Map Preset	カラーマップ・プリセット
 Color Map Preset:	カラーマップ・プリセット:
 Color Name Error	色名エラー
 Color Palette	カラーパレット
-Color Palette &Editor...	カラーパレットエディタ(&E)...
 Color Palette Editor	カラーパレットエディタ
 Color Palette Editor...	カラーパレットエディタ...
 Color Palette Preset / Custom Palettes	カラーパレットプリセット / カスタムパレット
@@ -1508,7 +1507,7 @@ Copied %1 as 300 DPI PNG (%2 x %3 px) to clipboard.	%1 を 300 DPI PNG 画像 (%
 Copied graph format from %1.	%1 からグラフ書式をコピーしました。
 Copied page image (300 DPI PNG) to clipboard.	ページ画像 (300 DPI PNG) をクリップボードにコピーしました。
 Copy	コピー
-Copy For&mat	書式をコピー(&M)
+C&opy Format	書式をコピー(&O)
 Copy Editable OLE Graph Object for PowerPoint	PowerPoint 用の編集可能な OLE グラフオブジェクトをコピー
 Copy Editable OLE Graph Object for PowerPoint / Word	PowerPoint / Word 用の編集可能な OLE グラフオブジェクトをコピー
 Copy Format	書式のコピー
@@ -2177,11 +2176,11 @@ First-Order Linear Rational Function	1次有理関数
 Fit	フィット実行
 Fit &Boltzmann (Sigmoidal)	ボルツマン (シグモイド) フィット(&B)
 Fit &Gaussian	ガウスフィット(&G)
-Fit &Layers to Page	描画枠をページいっぱいに広げる(&L)
+Fit Layers to Page (&D)	レイヤーをページに合わせる(&D)
 Fit &Linear	線形フィット(&L)
 Fit &Multi-Peak	マルチピークフィット(&M)
 Fit &Multi-peak	マルチピークフィット(&M)
-Fit &Page to Layers	ページの大きさを図に合わせる(&P)
+Fit Page to Layers (&K)	ページをレイヤーに合わせる(&K)
 Fit &Polynomial ...	多項式フィット(&P)...
 Fit &Wizard...	フィットウィザード(&W)...
 Fit >>	フィット設定 >>
@@ -2348,7 +2347,7 @@ Gradient Generator	グラデーション生成
 Gram-Charlier Edgeworth Series Peak	Gram-Charlier (Edgeworth) 級数ピーク
 Graph	グラフ
 Graph %1 / %2, layer %3 / %4	グラフ %1 / %2, レイヤー %3 / %4
-Graph &Aspect Ratio	描画枠の縦横比(&A)
+Graph Aspect &Ratio	グラフ縦横比(&R)
 Graph Aspect Ratio	描画枠の縦横比
 Graph Digitizer	グラフ画像デジタイザ
 Graph Image Digitizer	グラフ画像デジタイザ
@@ -3373,7 +3372,7 @@ Page	ページ
 Page & Layer	ページ・レイヤー
 Page & Layer Properties	ページ・レイヤー設定
 Page && Layer	ページ・レイヤー
-Page &Setup...	ページ設定(&S)...
+Page Set&up...	ページ設定(&U)...
 Page / Layer	ページ / レイヤー
 Page Background	ページ背景色
 Page Dimensions	ページ寸法
@@ -3435,7 +3434,7 @@ Passing-Bablok Fit	パッシング・バブロック回帰
 P&aste Selection	貼り付け(&A)
 Past&e	貼り付け(&E)
 Paste	貼り付け
-Paste F&ormat	書式を貼り付け(&O)
+Paste Format (&V)	書式を貼り付け(&V)
 Paste Annotation	注釈の貼り付け
 Paste Clipboard	クリップボードから貼り付け
 Paste Copied Visual Style onto Active Graph	コピーした視覚スタイルをアクティブグラフに貼り付け
@@ -3950,7 +3949,7 @@ Rescale Axes	全軸の範囲を自動調整
 Rescale Axis	軸範囲を自動調整
 Rescale This Axis	この軸の範囲を自動調整
 Rescale to Show All	全体表示に自動スケール
-Rescale to show all	全体表示可能にリサイズ
+Rescale to show all	全範囲に自動スケール
 Rese&t	リセット(&T)
 Reset	リセット
 Reset (0%, 0%)	リセット (0%, 0%)
@@ -4294,6 +4293,7 @@ Sigma_X	標準偏差_X (σ_X)
 Sigma_Y	標準偏差_Y (σ_Y)
 Sigmoidal / Growth	シグモイド・成長曲線
 Signal &Processing	信号処理(&P)
+&Signal Processing	信号処理(&S)
 Signal A	信号 A
 Signal B	信号 B
 Signal Decimation / Resampling	信号の間引き・再サンプリング
@@ -5620,7 +5620,7 @@ Curve fractured before reaching the %1% offset yield line.	%1% オフセット�
 Measured	実測値
 Linear fit	線形フィット
 Modern Ribbon	モダンリボン
-Paste Format &Special	形式を選択して書式貼り付け(&S)
+Paste Format Spec&ial	形式を選択して書式を貼り付け(&I)
 Paste &Fonts Only	フォントのみ貼り付け(&F)
 Paste &Colors && Symbols Only	色・シンボルのみ貼り付け(&C)
 Paste &Axis Scales Only	軸スケールのみ貼り付け(&A)
@@ -7017,7 +7017,7 @@ RD / TD (Rolled sheet)	RD / TD (圧延材)
 RD direction:	RD の向き:
 Re-&import from Source	元ファイルから再読込(&I)
 Re-import	再読み込み
-Re-import &Source Data	元データを再インポート(&S)
+Re-import So&urce Data	元データの再インポート(&U)
 Re-import Source Data	元データを再インポート
 Re-import from Source	元ファイルから再読込
 Re-imported from %1	元ファイルから再読込しました: %1
@@ -7879,7 +7879,7 @@ Stop the recording before replaying one.	記録を止めてから再生してく
 The replay stopped after %1 of %2 events.\n%3	再生は %2 件中 %1 件で止まりました。\n%3
 Replayed %1 events.	%1 件の操作を再生しました。
 Format Painter	書式ブラシ
-Format Pa&inter	書式のコピー/貼り付け(&I)
+Format Painter (&J)	書式ブラシ(&J)
 Format Painter: copy the format of the selected curve, graph or text, then click the target to paste it (double-click: paste several times, Esc: stop)	書式ブラシ: 選んだ曲線・グラフ・文字の書式を取り、次にクリックしたものへ写します (ダブルクリックで続けて写す、Esc で終了)
 Format Painter stays on: click each target, press Esc to finish.	書式ブラシを続けます。写す先を順にクリックし、Esc で終えます。
 Select a curve, a graph or a text first to copy its format.	先に書式を取る曲線・グラフ・文字を選んでください。
@@ -8200,10 +8200,10 @@ Zoom: %1%	ズーム: %1%
 %1 (Layer %2)	%1 (レイヤー %2)
 %1 (%2 × %3)	%1 (%2 × %3)
 Ready	準備完了
-AU: ON	AU: ON
-AU: OFF	AU: OFF
-AU: ON *	AU: ON *
-AU: OFF *	AU: OFF *
+AU: ON	自動: ON
+AU: OFF	自動: OFF
+AU: ON *	自動: ON *
+AU: OFF *	自動: OFF *
 Active Window Indicator	アクティブウィンドウ表示
 Worksheet Selection Statistics	ワークシート選択統計
 Cursor or Cell Coordinate	カーソルまたはセル座標
@@ -8263,3 +8263,88 @@ UI	UI	OriginStyleUiManager
 28pt	28pt	OriginStyleUiManager
 ISIJ 85mm Preset	ISIJ 85mm 様式適用	OriginStyleUiManager
 28pt Slide Preset	28pt スライド様式適用	OriginStyleUiManager
+Default line width of the 4-edge graph frame (axis backbone) for new 2D graphs.	新しい 2D グラフの 4 辺の枠線 (軸線) の既定の太さ (px) を設定します。	ConfigDialog
+Apply frame and tick line widths to open graphs	枠線と目盛り線の太さを開いているグラフにも適用	ConfigDialog
+When checked, OK or Apply also updates the frame and tick line widths of currently open 2D graphs.	オンにすると、OK または適用時に現在開いている 2D グラフの枠線と目盛り線の太さも更新します。	ConfigDialog
+&Options...	オプション(&O)...	OriginStyleUiManager
+&Keyboard Shortcuts...	キーボードショートカット(&K)...	OriginStyleUiManager
+Settings &File	設定ファイル(&F)	OriginStyleUiManager
+&UI Style	UIスタイル(&U)
+&Graph	グラフ(&G)	OriginStyleUiManager
+F&ormat	フォーマット(&O)	OriginStyleUiManager
+S&tatistics	統計(&T)	OriginStyleUiManager
+Gadget&s	ガジェット(&S)	OriginStyleUiManager
+Format	フォーマット	OriginStyleUiManager
+Previous Column	前の列
+Next Column	次の列
+Worksheet Tab Bar	ワークシートタブバー
+Add New Sheet	新規シートを追加
+Show/Hide Header Rows	ヘッダー行の表示/非表示
+&Edit Inline	インライン編集(&E)
+Column Header Metadata Editor	列ヘッダーメタデータエディタ
+&Add/Remove Curves...	曲線の追加/削除(&A)...
+&Layer Properties...	レイヤープロパティ(&L)...
+Link Axes &Scales...	軸スケールのリンク(&S)...
+Enable &Right-Y Axis on Active Layer (Double-Y)	右Y軸を有効化 (2軸Y)(&R)
+Add Linked &Overlay Layer (Twin-Axis)	リンク重ね合わせレイヤーを追加(&O)
+Add Linked &Top-X / Right-Y Layer	リンク上X・右Yレイヤーを追加(&T)
+Re&move Layer	レイヤーを削除(&M)
+Line %1 px	線幅 %1 px	GraphMiniToolbar
+Frame %1 px	枠幅 %1 px	GraphMiniToolbar
+Decrease Frame Line Width	枠線・軸線の太さを細くする	GraphMiniToolbar
+Increase Frame Line Width	枠線・軸線の太さを太くする	GraphMiniToolbar
+Frame / Axis Line Width (px). Click to enter.	枠線 / 軸線の太さ (px)。クリックして入力。	GraphMiniToolbar
+Frame / Axis Line Width	枠線 / 軸線の太さ	GraphMiniToolbar
+Frame / Axis line width (px):	枠線 / 軸線の太さ (px):	GraphMiniToolbar
+Change Frame Line Width	枠線の太さを変更	GraphMiniToolbar
+Open full Axis / Frame settings dialog	軸・枠線の詳細設定ダイアログを開く	GraphMiniToolbar
+Set As	役割を設定	GraphInspectorDock
+Delete Column	列を削除	GraphInspectorDock
+Set Column Values (F(x)=)...	列値の設定 (F(x)=)...
+Toggle Python Console (F9)	Pythonコンソールの表示切替 (F9)
+Previous Sheet	前のシート
+Next Sheet	次のシート
+Area	面グラフ	ConfigDialog
+Differen&tiate Gadget...	微分ガジェット (ROI)(&T)...
+&Recalculation	再計算(&R)	OriginStyleUiManager
+Toggle Python Console (Alt+3)	Pythonコンソールの表示切替 (Alt+3)
+Ribbon	リボン	OriginStyleUiManager
+ISIJ	ISIJ	OriginStyleUiManager
+ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)	ISIJ 85mm 様式適用 (85mm, 10/9/8pt, 600 DPI)
+Slide	スライド	OriginStyleUiManager
+Lab Slide Preset (18pt @ 140%, 83.3mm)	発表スライド様式適用 (18pt @ 140%, 83.3mm)
+Cell Text Color	セル文字色	OriginStyleUiManager
+Axis Line Color	軸線の色	OriginStyleUiManager
+Curve / Symbol Edge Color	曲線・シンボル枠線の色	OriginStyleUiManager
+Line / Arrow Color	線・矢印の色	OriginStyleUiManager
+Axis / Frame Color (All 4 Axes)	軸・枠線の色 (全4軸)	OriginStyleUiManager
+Table Background Color	ワークシート背景色	OriginStyleUiManager
+Legend / Text Background Color	凡例・テキスト背景色	OriginStyleUiManager
+Curve / Symbol Fill Color	曲線・シンボル塗りつぶし色	OriginStyleUiManager
+Canvas Background Color	プロット背景色	OriginStyleUiManager
+Column Type && Format Panel	列の型・書式パネル
+Curve Fitting...	曲線フィット...
+Error Bar Format...	エラーバーの書式...
+Double-click to edit Long Name	ダブルクリックで「長い名前」を編集
+Double-click to edit Units	ダブルクリックで「単位」を編集
+Double-click to edit Comments	ダブルクリックで「コメント」を編集
+Double-click to edit F(x)= Formula	ダブルクリックで数式 F(x)= を編集
+Paste data from Excel (Ctrl+V) or drag and drop a CSV / Excel (.xlsx) file here	Excel からデータを貼り付け (Ctrl+V)、または CSV / Excel (.xlsx) ファイルをここにドロップ
+Frame & Ticks	枠線・目盛り	AxesDialog
+Log10	Log10	AxesDialog
+Update	更新	AxesDialog
+Props	詳細	GraphInspectorDock
+Width %1 pt	線幅 %1 pt
+Symbol %1 pt	シンボル %1 pt
+Dash dot	一点鎖線
+DashDotDot	二点鎖線
+Add to "%1"	"%1" に追加
+Add to "%1" (Right Y)	"%1" に追加 (右Y軸)
+Insert column reference col("...")	列参照 col("...") を挿入
+No X column is assigned in "%1". Set column "%2" as X and plot now?	"%1" に X 列が指定されていません。"%2" を X 列に設定してプロットしますか？
+Multiple comma-separated expressions are not allowed.	カンマ区切りの複数式は指定できません。
+Position of the top-left corner of the layer frame on the page (mm at 100% zoom on a page sized in mm, cm or inches; pixels of the page as shown on a pixel page).	ページ上のレイヤー枠左上の位置です (mm/cm/inch 設定時は 100% ズーム時の mm、px 設定時は表示ピクセル数)。
+Width and height of the layer frame (the plot area enclosed by the axes). Tick labels and axis titles are added outside it.	レイヤー枠 (軸で囲まれたプロット領域) の幅と高さです。目盛り数字と軸タイトルはその外側に配置されます。
+Width / height of the layer frame.	レイヤー枠の幅 / 高さ (縦横比)。
+Use ToriGraph Modern Ribbon Interface	ToriGraph モダンリボン UI を使用
+Use OriginPro-Compatible Menu and 4-Edge Toolbar Interface	OriginPro 互換メニュー・4辺ツールバー UI を使用

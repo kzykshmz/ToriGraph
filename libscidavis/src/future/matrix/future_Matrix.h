@@ -272,6 +272,10 @@ public slots:
     void importImageDialog();
     //! Duplicate the matrix inside its folder
     void duplicate();
+    QAction *dimensionsDialogAction() const { return action_dimensions_dialog; }
+    QAction *editCoordinatesAction() const { return action_edit_coordinates; }
+    QAction *editFormatAction() const { return action_edit_format; }
+    QAction *toggleTabBarAction() const { return action_toggle_tabbar; }
 #ifdef LEGACY_CODE_0_2_x
     void recalculateSelectedCells();
 #endif

@@ -3451,6 +3451,10 @@ int runSuite46OleAntialiasingAndSubpixelSmoothnessGate(ApplicationWindow *mw)
     g->replot();
     QApplication::processEvents();
 
+    // New graphs default to a transparent page (alpha == 0); Suite 46's magenta-sentinel
+    // gate specifically checks opaque edge-to-edge EMF border fill.
+    ml->setPageBackgroundColor(Qt::white);
+
     // 1. Render OLE payload (EMF+ Dual + 300-DPI CF_DIB)
     OleRenderedGraph rg = SciDAVisEmf::renderMultiLayer(ml);
     CHECK_COND(!rg.emfBytes.isEmpty() && !rg.dibBytes.isEmpty(), "Suite 46 renderMultiLayer returned empty bytes");

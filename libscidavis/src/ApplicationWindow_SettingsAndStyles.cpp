@@ -1850,10 +1850,10 @@ void ApplicationWindow::initFonts()
     tableHeaderFont = appFont;
     sanitizeUiTableFont(tableTextFont);
     sanitizeUiTableFont(tableHeaderFont);
-    plotAxesFont = QFont("Arial", 14, QFont::Normal);
-    plotNumbersFont = QFont("Arial", 12);
-    plotLegendFont = QFont("Arial", 10);
-    plotTitleFont = QFont("Arial", 14, QFont::Normal);
+    plotAxesFont = QFont("Arial", 22, QFont::Normal);
+    plotNumbersFont = QFont("Arial", 20);
+    plotLegendFont = QFont("Arial", 18);
+    plotTitleFont = QFont("Arial", 22, QFont::Normal);
 
     plot3DAxesFont = QFont("Arial", 12, QFont::Normal);
     plot3DNumbersFont = QFont("Arial", 10);
@@ -2538,6 +2538,8 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     const bool migrateNonBoldGraphFonts = toriStyleVersion < 6;
     // v7: 目盛りの既定長さを 主 9 / 副 5 px から 主 6 / 副 3 px に変更した。
     const bool migrateTickLengthDefaults = toriStyleVersion < 7;
+    // v8: 枠線 1 px、目盛り 4 / 2 px、文字サイズ 22 / 20 / 18 pt、背景透明。
+    const bool migrateV8Defaults = toriStyleVersion < 8;
     if (migratePhase8DockAndWorksheet) {
         d_show_table_comments = true;
         if (restoreWindowLayout) {
@@ -2591,7 +2593,9 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     canvasFrameWidth = settings.value("/CanvasFrameWidth", 0).toInt();
     defaultPlotMargin = migrateToriGraphStyle ? 14 : settings.value("/Margin", 14).toInt();
     drawBackbones = migrateToriGraphStyle ? true : settings.value("/AxesBackbones", true).toBool();
-    axesLineWidth = migrateToriGraphStyle ? 2 : settings.value("/AxesLineWidth", 2).toInt();
+    axesLineWidth = (migrateToriGraphStyle || migrateV8Defaults)
+            ? 1
+            : settings.value("/AxesLineWidth", 1).toInt();
     autoscale2DPlots = settings.value("/Autoscale", true).toBool();
     autoScaleFonts = migrateToriGraphStyle ? false : settings.value("/AutoScaleFonts", false).toBool();
     autoResizeLayers = migrateToriGraphStyle ? true : settings.value("/AutoResizeLayers", true).toBool();
@@ -2620,6 +2624,12 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         plotLegendFont.setBold(false);
         plotTitleFont.setBold(false);
     }
+    if (migrateV8Defaults) {
+        plotAxesFont.setPointSizeF(22.0);
+        plotNumbersFont.setPointSizeF(20.0);
+        plotLegendFont.setPointSizeF(18.0);
+        plotTitleFont.setPointSizeF(22.0);
+    }
     settings.endGroup(); // General
 
     settings.beginGroup("/Curves");
@@ -2634,12 +2644,12 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
                                           : settings.value("/MajTicksStyle", ScaleDraw::In).toInt();
     minTicksStyle = migrateToriGraphStyle ? int(ScaleDraw::In)
                                           : settings.value("/MinTicksStyle", ScaleDraw::In).toInt();
-    minTicksLength = (migrateToriGraphStyle || migrateTickLengthDefaults)
-            ? 3
-            : settings.value("/MinTicksLength", 3).toInt();
-    majTicksLength = (migrateToriGraphStyle || migrateTickLengthDefaults)
-            ? 6
-            : settings.value("/MajTicksLength", 6).toInt();
+    minTicksLength = (migrateToriGraphStyle || migrateTickLengthDefaults || migrateV8Defaults)
+            ? 2
+            : settings.value("/MinTicksLength", 2).toInt();
+    majTicksLength = (migrateToriGraphStyle || migrateTickLengthDefaults || migrateV8Defaults)
+            ? 4
+            : settings.value("/MajTicksLength", 4).toInt();
     ticksLineWidth = qMax(0, settings.value("/LineWidth", 0).toInt());
     settings.endGroup(); // Ticks
 
@@ -2658,9 +2668,13 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
             settings.value("/TextColor", "#ff000000").toString())); // default color Qt::black
     legendBackground = QColor(COLORVALUE(
             settings.value("/BackgroundColor", "#ffffffff").toString())); // default color Qt::white
-    legendBackground.setAlpha(migrateToriGraphStyle
-                                      ? 255
-                                      : settings.value("/Transparency", 255).toInt()); // opaque white by default
+    int legAlpha = migrateToriGraphStyle ? 0 : settings.value("/Transparency", 0).toInt();
+    if (migrateV8Defaults && legAlpha == 255
+        && legendBackground.red() == 255 && legendBackground.green() == 255
+        && legendBackground.blue() == 255) {
+        legAlpha = 0;
+    }
+    legendBackground.setAlpha(legAlpha); // transparent by default
     settings.endGroup(); // Legend
 
     settings.beginGroup("/Arrows");
@@ -2696,12 +2710,15 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         SavedGraphSettings &s = d_restored_graph_settings;
         s.pageViewMode = settings.value("/PageViewMode", false).toBool();
         s.pageUnit = qBound(0, settings.value("/PageUnit", 0).toInt(), 3);
-        s.pageWidth = settings.value("/PageWidth", 520.0).toDouble();
-        s.pageHeight = settings.value("/PageHeight", 520.0).toDouble();
+        s.pageWidth = settings.value("/PageWidth", 640.0).toDouble();
+        s.pageHeight = settings.value("/PageHeight", 640.0).toDouble();
         s.pageDpi = qBound(72, settings.value("/PageDpi", 300).toInt(), 2400);
         s.pageZoom = qBound(0.25, settings.value("/PageZoom", 1.0).toDouble(), 4.0);
-        const QColor parsedBg(settings.value("/PageBgColor", QStringLiteral("#ffffffff")).toString());
-        s.pageBg = parsedBg.isValid() ? parsedBg : QColor(Qt::white);
+        const QColor parsedBg(
+                settings.value("/PageBgColor", QStringLiteral("#00ffffff")).toString());
+        s.pageBg = parsedBg.isValid() ? parsedBg : QColor(255, 255, 255, 0);
+        if (migrateV8Defaults && s.pageBg == QColor(Qt::white))
+            s.pageBg = QColor(255, 255, 255, 0);
         s.keepAspectRatio = settings.value("/KeepAspectRatio", true).toBool();
         const double savedRatio = settings.value("/TargetAspectRatio", 1.0).toDouble();
         s.targetAspectRatio = (savedRatio > 0.05 && savedRatio <= 20.0) ? savedRatio : 1.0;
@@ -2717,6 +2734,7 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         s.gridMinorY = settings.value("/GridMinorY", false).toBool();
     }
     d_exit_graph_settings = d_restored_graph_settings;
+    d_config_plot_defaults_updated = false;
     settings.endGroup(); // LastGraphSettings
     settings.endGroup();
     /* ----------------- end group 2D Plots --------------------------- */
@@ -2989,7 +3007,8 @@ void ApplicationWindow::saveSettings()
     /* ----------------- end group Tables ---------- */
 
     /* ----------------- group 2D Plots ------------ */
-    const bool useExitVisual = d_exit_graph_settings.valid && d_exit_graph_settings.hasVisualStyle;
+    const bool useExitVisual = !d_config_plot_defaults_updated && d_exit_graph_settings.valid
+            && d_exit_graph_settings.hasVisualStyle;
     const QFont &saveAxesFont = useExitVisual ? d_exit_graph_settings.axesFont : plotAxesFont;
     const QFont &saveNumbersFont =
             useExitVisual ? d_exit_graph_settings.numbersFont : plotNumbersFont;
@@ -3114,7 +3133,7 @@ void ApplicationWindow::saveSettings()
     }
     settings.endGroup(); // LastGraphSettings
 
-    settings.setValue("/ToriGraphStyleVersion", 7);
+    settings.setValue("/ToriGraphStyleVersion", 8);
     settings.endGroup();
     /* ----------------- end group 2D Plots -------- */
 
@@ -3470,7 +3489,8 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
     s.pageHeight = ml->pageHeightPhysical();
     s.pageDpi = qBound(72, ml->pageDpi(), 2400);
     s.pageZoom = qBound(0.25, ml->pageZoom(), 4.0);
-    s.pageBg = ml->pageBackgroundColor().isValid() ? ml->pageBackgroundColor() : QColor(Qt::white);
+    s.pageBg = ml->pageBackgroundColor().isValid() ? ml->pageBackgroundColor()
+                                                   : QColor(255, 255, 255, 0);
     s.keepAspectRatio = ml->keepAspectRatio();
     s.targetAspectRatio = (ml->targetAspectRatio() > 0.05 && ml->targetAspectRatio() <= 20.0)
             ? ml->targetAspectRatio()
@@ -3480,7 +3500,7 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
     s.panelLabelPattern = ml->panelLabelPattern();
     s.panelLabelFontPt = ml->panelLabelFontPt();
 
-    s.hasVisualStyle = true;
+    s.hasVisualStyle = !d_config_plot_defaults_updated;
     s.axesFont = plotAxesFont;
     s.numbersFont = plotNumbersFont;
     s.legendFont = plotLegendFont;
@@ -3494,27 +3514,31 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
     s.minTicksLength = minTicksLength;
     s.ticksLineWidth = ticksLineWidth;
 
-    auto adoptFontIfValid = [](QFont &dst, const QFont &src) {
-        if ((src.pointSizeF() > 0.0 || src.pointSize() > 0) && !src.family().trimmed().isEmpty())
-            dst = src;
-    };
-    adoptFontIfValid(s.axesFont, g->axisTitleFont(QwtPlot::xBottom));
-    adoptFontIfValid(s.numbersFont, g->axisFont(QwtPlot::xBottom));
-    if (Legend *leg = g->legend()) {
-        adoptFontIfValid(s.legendFont, leg->font());
-        s.legendFrameStyle = leg->frameStyle();
-        s.legendTextColor = leg->textColor();
-        s.legendBackground = leg->backgroundColor();
-    }
-    if (Plot *pl = g->plotWidget()) {
-        s.axesLineWidth = qMax(1, pl->axesLinewidth());
-        if (const ScaleDraw *sd = dynamic_cast<const ScaleDraw *>(pl->axisScaleDraw(QwtPlot::xBottom))) {
-            s.majTicksStyle = sd->majorTicksStyle();
-            s.minTicksStyle = sd->minorTicksStyle();
+    if (!d_config_plot_defaults_updated) {
+        auto adoptFontIfValid = [](QFont &dst, const QFont &src) {
+            if ((src.pointSizeF() > 0.0 || src.pointSize() > 0)
+                && !src.family().trimmed().isEmpty())
+                dst = src;
+        };
+        adoptFontIfValid(s.axesFont, g->axisTitleFont(QwtPlot::xBottom));
+        adoptFontIfValid(s.numbersFont, g->axisFont(QwtPlot::xBottom));
+        if (Legend *leg = g->legend()) {
+            adoptFontIfValid(s.legendFont, leg->font());
+            s.legendFrameStyle = leg->frameStyle();
+            s.legendTextColor = leg->textColor();
+            s.legendBackground = leg->backgroundColor();
         }
-        s.majTicksLength = qMax(1, g->majorTickLength());
-        s.minTicksLength = qMax(1, g->minorTickLength());
-        s.ticksLineWidth = pl->hasOwnTicksLinewidth() ? pl->ticksLinewidth() : 0;
+        if (Plot *pl = g->plotWidget()) {
+            s.axesLineWidth = qMax(1, pl->axesLinewidth());
+            if (const ScaleDraw *sd =
+                        dynamic_cast<const ScaleDraw *>(pl->axisScaleDraw(QwtPlot::xBottom))) {
+                s.majTicksStyle = sd->majorTicksStyle();
+                s.minTicksStyle = sd->minorTicksStyle();
+            }
+            s.majTicksLength = qMax(1, g->majorTickLength());
+            s.minTicksLength = qMax(1, g->minorTickLength());
+            s.ticksLineWidth = pl->hasOwnTicksLinewidth() ? pl->ticksLinewidth() : 0;
+        }
     }
     if (g->property("_toriBracketUnitFmt").toBool())
         s.unitFormat = 2;
@@ -3531,6 +3555,24 @@ void ApplicationWindow::captureLastGraphSettingsForExit(MultiLayer *ml)
     }
 
     d_exit_graph_settings = s;
+}
+
+void ApplicationWindow::syncPlotDefaultsFromConfigDialog()
+{
+    d_config_plot_defaults_updated = true;
+    d_exit_graph_settings.hasVisualStyle = false;
+    d_exit_graph_settings.axesFont = plotAxesFont;
+    d_exit_graph_settings.numbersFont = plotNumbersFont;
+    d_exit_graph_settings.legendFont = plotLegendFont;
+    d_exit_graph_settings.legendFrameStyle = legendFrameStyle;
+    d_exit_graph_settings.legendTextColor = legendTextColor;
+    d_exit_graph_settings.legendBackground = legendBackground;
+    d_exit_graph_settings.axesLineWidth = axesLineWidth;
+    d_exit_graph_settings.majTicksStyle = majTicksStyle;
+    d_exit_graph_settings.minTicksStyle = minTicksStyle;
+    d_exit_graph_settings.majTicksLength = majTicksLength;
+    d_exit_graph_settings.minTicksLength = minTicksLength;
+    d_exit_graph_settings.ticksLineWidth = ticksLineWidth;
 }
 
 void ApplicationWindow::captureLastTableGeometry(Table *t, bool allowHiddenGeometry)
@@ -4061,10 +4103,10 @@ struct CopiedGraphFormatClipboard
     bool valid = false;
     bool pageViewMode = false;
     MultiLayer::PageUnit pageUnit = MultiLayer::UnitPx;
-    double pageWidthPhysical = 520.0;
-    double pageHeightPhysical = 520.0;
+    double pageWidthPhysical = 640.0;
+    double pageHeightPhysical = 640.0;
     int pageDpi = 300;
-    QColor pageBackgroundColor = QColor(Qt::white);
+    QColor pageBackgroundColor = QColor(255, 255, 255, 0);
 
     bool keepAspectRatio = false;
     double targetAspectRatio = 0.0;

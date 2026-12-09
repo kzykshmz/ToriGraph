@@ -209,10 +209,25 @@ struct EdgeProbe122
     }
 };
 
+QImage flattenOnWhite122(const QImage &src)
+{
+    if (src.isNull())
+        return src;
+    if (!src.hasAlphaChannel())
+        return src.format() == QImage::Format_RGB32 ? src
+                                                    : src.convertToFormat(QImage::Format_RGB32);
+    QImage out(src.size(), QImage::Format_RGB32);
+    out.fill(Qt::white);
+    QPainter p(&out);
+    p.drawImage(0, 0, src);
+    p.end();
+    return out;
+}
+
 EdgeProbe122 probeEdge122(const QImage &src, Side122 side)
 {
     EdgeProbe122 p;
-    const QImage img = src.convertToFormat(QImage::Format_RGB32);
+    const QImage img = flattenOnWhite122(src);
     const Frame122 f = findFrame122(img);
     p.frameOk = f.ok;
     if (!f.ok)
@@ -417,7 +432,7 @@ QImage pageImage122(MultiLayer *ml)
     const QString fn = tmp.filePath(QStringLiteral("page122.png"));
     if (!tmp.isValid() || !ml->exportImageChecked(fn, -1, false, 96))
         return QImage();
-    return QImage(fn).convertToFormat(QImage::Format_RGB32);
+    return flattenOnWhite122(QImage(fn));
 }
 
 void checkEdgeVariant122(ApplicationWindow *w, Variant122 v, bool on)
@@ -491,7 +506,7 @@ void checkEdgeVariant122(ApplicationWindow *w, Variant122 v, bool on)
         }
         if (v == Variant122::ErrorBars) {
             // The error bars are still drawn (blue pixels above the middle symbol).
-            const QImage img = im.img.convertToFormat(QImage::Format_RGB32);
+            const QImage img = flattenOnWhite122(im.img);
             const Frame122 f = findFrame122(img);
             int blue = 0;
             for (int y = f.t1 + 2; y < f.yc() - 9 * f.unit(); ++y) {

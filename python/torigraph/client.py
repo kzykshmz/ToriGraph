@@ -2317,6 +2317,21 @@ class GraphProxy:
     def apply_square_frame(self) -> Dict[str, Any]:
         return self.session.call("graph.apply_square_frame", graph=self.name)
 
+    def set_frame_linewidth(
+        self,
+        axes_linewidth: Optional[int] = None,
+        *,
+        ticks_linewidth: Optional[int] = None,
+        layer: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Set the 4-edge graph frame (axis backbone) and/or tick line widths (px)."""
+        return self.set_axis(
+            axis="x",
+            layer=layer,
+            axes_linewidth=axes_linewidth,
+            ticks_linewidth=ticks_linewidth,
+        )
+
     def set_panel_labels(
         self,
         enabled: bool = True,
@@ -2489,6 +2504,8 @@ class GraphProxy:
         suffix: Optional[str] = None,
         inverted: Optional[bool] = None,
         enabled: Optional[bool] = None,
+        axes_linewidth: Optional[int] = None,
+        ticks_linewidth: Optional[int] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
         return self.session.call(
@@ -2521,6 +2538,8 @@ class GraphProxy:
             suffix=suffix,
             inverted=inverted,
             enabled=enabled,
+            axes_linewidth=axes_linewidth,
+            ticks_linewidth=ticks_linewidth,
             **kwargs,
         )
 

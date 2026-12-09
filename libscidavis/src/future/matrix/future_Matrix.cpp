@@ -740,8 +740,10 @@ void Matrix::createActions()
         self->translateActionsStrings();
         if (auto *f = self->findChild<MatrixLangChangeFilter *>(
                     QStringLiteral("_tg_matrix_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu)
+            if (f->projectMenu
+                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Matrix")) {
                 f->projectMenu->setTitle(Matrix::tr("&Matrix"));
+            }
         }
     });
 }
@@ -788,8 +790,10 @@ void Matrix::addActionsToView()
         self->translateActionsStrings();
         if (auto *f = self->findChild<MatrixLangChangeFilter *>(
                     QStringLiteral("_tg_matrix_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu)
+            if (f->projectMenu
+                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Matrix")) {
                 f->projectMenu->setTitle(Matrix::tr("&Matrix"));
+            }
         }
     });
     if (d_view) {
@@ -900,8 +904,10 @@ bool Matrix::fillProjectMenu(QMenu *menu)
         self->translateActionsStrings();
         if (auto *f = self->findChild<MatrixLangChangeFilter *>(
                     QStringLiteral("_tg_matrix_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu)
+            if (f->projectMenu
+                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Matrix")) {
                 f->projectMenu->setTitle(Matrix::tr("&Matrix"));
+            }
         }
     });
     flt->projectMenu = menu;

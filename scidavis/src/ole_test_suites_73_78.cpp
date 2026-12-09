@@ -3551,6 +3551,33 @@ int runSuite77Nov22NightReviewRegressions(ApplicationWindow *mw)
         // (3) Outside-Right Legend (_outsideRightMargin > 0) + TextAnnotation & LegendBox arrow nudging
         // ---------------------------------------------------------------------
         ml->setPageZoom(1.0);
+        if (w77g->width() < 1280 || w77g->height() < 960) {
+            w77g->resize(1280, 960);
+            QApplication::processEvents();
+        }
+        if (ml->pageUnit() != MultiLayer::UnitPx || !ml->canvasWidget()
+            || ml->canvasWidget()->width() < 640 || ml->canvasWidget()->height() < 640) {
+            ml->setPageSizePhysical(640.0, 640.0, MultiLayer::UnitPx, 300);
+            ml->resize(700, 720);
+            if (QWidget *p = ml->parentWidget()) {
+                if (p->inherits("QMdiSubWindow"))
+                    p->resize(700, 720);
+            }
+        }
+        for (int k = 0; k < 5; ++k)
+            QApplication::processEvents();
+        ml->clearFrameSizeMm();
+        ml->arrangeLayers(false, false);
+        for (int k = 0; k < 3; ++k)
+            QApplication::processEvents();
+        if (Plot *p = g->plotWidget()) {
+            p->updateLayout();
+            p->replot();
+        }
+        QApplication::processEvents();
+        CHECK_COND(ml->canvasWidget() && ml->canvasWidget()->width() >= 600,
+                   "77g: expected canvasWidget()->width() >= 600 before LegendOutsideRight, got "
+                           << (ml->canvasWidget() ? ml->canvasWidget()->width() : -1));
         g->placeLegendAnchor(Graph::LegendOutsideRight);
         plt->updateLayout();
         plt->replot();

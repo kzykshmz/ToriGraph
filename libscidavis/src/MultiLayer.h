@@ -561,10 +561,10 @@ private:
     double d_page_zoom = 1.0;
     PageUnit d_page_unit = UnitPx;
     int d_page_dpi = 300;
-    double d_page_width_val = 520.0;
-    double d_page_height_val = 520.0;
-    QSize d_base_page_px = QSize(520, 520);
-    QColor d_page_bg_color = QColor(Qt::white);
+    double d_page_width_val = 640.0;
+    double d_page_height_val = 640.0;
+    QSize d_base_page_px = QSize(640, 640);
+    QColor d_page_bg_color = QColor(255, 255, 255, 0);
     QString d_applied_style_preset_id;
     QStringList d_last_preset_warnings;
     QString d_last_layout_notice;

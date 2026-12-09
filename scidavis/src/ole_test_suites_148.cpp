@@ -1,13 +1,17 @@
 #include "ole_test_common.h"
+#include "PlotStyleLimits.h"
 
 #include <QElapsedTimer>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QUndoStack>
 
 #include <algorithm>
+#include <cmath>
 #include <iostream>
 
 // =============================================================================
@@ -193,11 +197,14 @@ int runSuite148TickAndFrameLineWidth(ApplicationWindow * /*mw*/)
 
     QSettings &st = ApplicationWindow::getSettings();
 
-    // ---- 148f (first half): fresh / old settings are migrated to 6 / 3 ----------------------
+    // ---- 148f (first half): fresh / old settings are migrated to v8 defaults ----------------
     st.setValue("/2DPlots/ToriGraphStyleVersion", 6);
+    st.setValue("/2DPlots/General/AxesLineWidth", 2);
     st.setValue("/2DPlots/Ticks/MajTicksLength", 9);
     st.setValue("/2DPlots/Ticks/MinTicksLength", 5);
     st.remove("/2DPlots/Ticks/LineWidth");
+    st.setValue("/2DPlots/Legend/BackgroundColor", QStringLiteral("#ffffffff"));
+    st.setValue("/2DPlots/Legend/Transparency", 255);
     st.sync();
 
     QTemporaryDir tmp;
@@ -205,10 +212,22 @@ int runSuite148TickAndFrameLineWidth(ApplicationWindow * /*mw*/)
     const QString prj = tmp.filePath(QStringLiteral("tickwidth_148.sciprj"));
 
     ApplicationWindow *w = newWindow148();
-    CHECK148(w->majTicksLength == 6 && w->minTicksLength == 3,
-             "148f: old 9/5 settings not migrated: " << w->majTicksLength << "/"
-                                                     << w->minTicksLength);
+    CHECK148(w->axesLineWidth == 1,
+             "148f: old 2px frame width not migrated to 1: " << w->axesLineWidth);
+    CHECK148(w->majTicksLength == 4 && w->minTicksLength == 2,
+             "148f: old 9/5 settings not migrated to 4/2: " << w->majTicksLength << "/"
+                                                            << w->minTicksLength);
     CHECK148(w->ticksLineWidth == 0, "148f: default tick line width " << w->ticksLineWidth);
+    CHECK148(qRound(w->plotAxesFont.pointSizeF()) == 22
+                     && qRound(w->plotNumbersFont.pointSizeF()) == 20
+                     && qRound(w->plotLegendFont.pointSizeF()) == 18
+                     && qRound(w->plotTitleFont.pointSizeF()) == 22,
+             "148f: v8 fonts not migrated: " << w->plotAxesFont.pointSizeF() << "/"
+                                             << w->plotNumbersFont.pointSizeF() << "/"
+                                             << w->plotLegendFont.pointSizeF() << "/"
+                                             << w->plotTitleFont.pointSizeF());
+    CHECK148(w->legendBackground.alpha() == 0,
+             "148f: v8 legendBackground alpha not 0: " << w->legendBackground.alpha());
 
     MultiLayer *mlA = makeGraph148(w, QStringLiteral("TickWidthA148"));
     MultiLayer *mlB = makeGraph148(w, QStringLiteral("TickWidthB148"));
@@ -221,11 +240,18 @@ int runSuite148TickAndFrameLineWidth(ApplicationWindow * /*mw*/)
         Plot *plot = g->plotWidget();
 
         // ---- 148a ------------------------------------------------------------------------
-        CHECK148(g->majorTickLength() == 6 && g->minorTickLength() == 3,
+        CHECK148(g->majorTickLength() == 4 && g->minorTickLength() == 2,
                  "148a: new graph ticks " << g->majorTickLength() << "/" << g->minorTickLength());
+        CHECK148(plot->axesLinewidth() == 1,
+                 "148a: new graph frame width " << plot->axesLinewidth());
         CHECK148(!g->hasOwnTicksLinewidth() && g->ticksLinewidth() == plot->axesLinewidth(),
                  "148a: tick width " << g->ticksLinewidth() << " does not follow the frame "
                                      << plot->axesLinewidth());
+        CHECK148(mlA->pageBackgroundColor() == QColor(255, 255, 255, 0),
+                 "148a: new graph page background not transparent: alpha="
+                         << mlA->pageBackgroundColor().alpha());
+        CHECK148(g->legend() && g->legend()->backgroundColor().alpha() == 0,
+                 "148a: new graph legend background not transparent");
 
         // ---- 148b ------------------------------------------------------------------------
         g->setAxesLinewidth(4);
@@ -365,25 +391,335 @@ int runSuite148TickAndFrameLineWidth(ApplicationWindow * /*mw*/)
         deleteWindow148(rd);
     }
 
-    // ---- 148f (second half): values saved after the migration are kept ------------------
+    // ---- 148f (second half): v7 -> v8 migration & v8 user-value preservation -------------
     st.setValue("/2DPlots/ToriGraphStyleVersion", 7);
+    st.setValue("/2DPlots/General/AxesLineWidth", 2);
+    st.setValue("/2DPlots/General/Fonts",
+                QStringList() << "Arial" << "14" << "50" << "0"
+                              << "Arial" << "12" << "50" << "0"
+                              << "Arial" << "10" << "50" << "0"
+                              << "Arial" << "14" << "50" << "0");
+    st.setValue("/2DPlots/Ticks/MajTicksLength", 6);
+    st.setValue("/2DPlots/Ticks/MinTicksLength", 3);
+    st.setValue("/2DPlots/Legend/BackgroundColor", QStringLiteral("#ffffffff"));
+    st.setValue("/2DPlots/Legend/Transparency", 255);
+    st.setValue("/2DPlots/LastGraphSettings/HasSettings", true);
+    st.setValue("/2DPlots/LastGraphSettings/PageBgColor", QStringLiteral("#ffffffff"));
+    st.sync();
+    {
+        ApplicationWindow *wMig = newWindow148();
+        CHECK148(wMig->axesLineWidth == 1 && wMig->majTicksLength == 4 && wMig->minTicksLength == 2,
+                 "148f: v7->v8 migration failed: lw=" << wMig->axesLineWidth
+                                                      << " ticks=" << wMig->majTicksLength << "/"
+                                                      << wMig->minTicksLength);
+        CHECK148(qRound(wMig->plotAxesFont.pointSizeF()) == 22
+                         && qRound(wMig->plotNumbersFont.pointSizeF()) == 20
+                         && qRound(wMig->plotLegendFont.pointSizeF()) == 18
+                         && qRound(wMig->plotTitleFont.pointSizeF()) == 22,
+                 "148f: v7->v8 font migration failed");
+        CHECK148(wMig->legendBackground.alpha() == 0,
+                 "148f: v7->v8 legend transparency migration failed: "
+                         << wMig->legendBackground.alpha());
+        MultiLayer *mlMig = makeGraph148(wMig, QStringLiteral("MigV8_148"));
+        CHECK148(mlMig && mlMig->pageBackgroundColor() == QColor(255, 255, 255, 0),
+                 "148f: v7->v8 pageBg migration failed: alpha="
+                         << (mlMig ? mlMig->pageBackgroundColor().alpha() : -1));
+        deleteWindow148(wMig);
+    }
+
+    st.setValue("/2DPlots/ToriGraphStyleVersion", 8);
+    st.setValue("/2DPlots/General/AxesLineWidth", 3);
+    st.setValue("/2DPlots/General/Fonts",
+                QStringList() << "Arial" << "15" << "50" << "0"
+                              << "Arial" << "13" << "50" << "0"
+                              << "Arial" << "11" << "50" << "0"
+                              << "Arial" << "16" << "50" << "0");
     st.setValue("/2DPlots/Ticks/MajTicksLength", 9);
     st.setValue("/2DPlots/Ticks/MinTicksLength", 5);
     st.setValue("/2DPlots/Ticks/LineWidth", 1);
+    st.setValue("/2DPlots/Legend/Transparency", 255);
+    st.setValue("/2DPlots/LastGraphSettings/HasSettings", true);
+    st.setValue("/2DPlots/LastGraphSettings/PageBgColor", QStringLiteral("#ffffffff"));
     st.sync();
     {
         ApplicationWindow *w2 = newWindow148();
+        CHECK148(w2->axesLineWidth == 3,
+                 "148f: v8 frame width reset: " << w2->axesLineWidth);
         CHECK148(w2->majTicksLength == 9 && w2->minTicksLength == 5,
-                 "148f: lengths chosen after the migration were reset: " << w2->majTicksLength
-                                                                         << "/"
-                                                                         << w2->minTicksLength);
+                 "148f: lengths chosen after v8 migration were reset: " << w2->majTicksLength
+                                                                        << "/"
+                                                                        << w2->minTicksLength);
+        CHECK148(qRound(w2->plotAxesFont.pointSizeF()) == 15
+                         && qRound(w2->plotNumbersFont.pointSizeF()) == 13
+                         && qRound(w2->plotLegendFont.pointSizeF()) == 11
+                         && qRound(w2->plotTitleFont.pointSizeF()) == 16,
+                 "148f: v8 custom font sizes reset");
+        CHECK148(w2->legendBackground.alpha() == 255,
+                 "148f: v8 legend alpha reset: " << w2->legendBackground.alpha());
         CHECK148(w2->ticksLineWidth == 1, "148f: /Ticks/LineWidth not read: " << w2->ticksLineWidth);
         MultiLayer *mlC = makeGraph148(w2, QStringLiteral("TickWidthC148"));
         Graph *gc = mlC ? mlC->activeGraph() : nullptr;
         CHECK148(gc && gc->hasOwnTicksLinewidth() && gc->ticksLinewidth() == 1,
                  "148f: new graph did not get the default tick width: "
                          << (gc ? gc->ticksLinewidth() : -1));
+        CHECK148(mlC && mlC->pageBackgroundColor() == QColor(Qt::white),
+                 "148f: v8 explicit opaque white pageBg reset");
         deleteWindow148(w2);
+    }
+
+    // ---- 148h: ConfigDialog frame line width display, new-graph application & persistence ----
+    st.setValue("/2DPlots/ToriGraphStyleVersion", 8);
+    st.setValue("/2DPlots/General/AxesLineWidth", 1);
+    st.setValue("/2DPlots/Ticks/MajTicksLength", 4);
+    st.setValue("/2DPlots/Ticks/MinTicksLength", 2);
+    st.setValue("/2DPlots/Ticks/LineWidth", 0);
+    st.setValue("/2DPlots/Legend/Transparency", 0);
+    st.setValue("/2DPlots/LastGraphSettings/HasSettings", false);
+    st.sync();
+    {
+        ApplicationWindow *w3 = newWindow148();
+        CHECK148(w3->axesLineWidth == 1 && w3->ticksLineWidth == 0,
+                 "148h: initial line widths " << w3->axesLineWidth << "/" << w3->ticksLineWidth);
+        MultiLayer *mlExisting = makeGraph148(w3, QStringLiteral("CfgExisting148"));
+        Graph *gExisting = mlExisting ? mlExisting->activeGraph() : nullptr;
+        CHECK148(mlExisting && gExisting, "148h: existing graph not created");
+        if (mlExisting && gExisting) {
+            gExisting->setAxesLinewidth(5);
+            w3->activateSubWindow(mlExisting);
+
+            ConfigDialog dlg(w3);
+            auto *frameBox =
+                    dlg.findChild<QSpinBox *>(QStringLiteral("ConfigDefaultFrameLineWidth"));
+            auto *tickBox =
+                    dlg.findChild<QSpinBox *>(QStringLiteral("ConfigDefaultTickLineWidth"));
+            auto *applyOpenChk = dlg.findChild<QCheckBox *>(
+                    QStringLiteral("ConfigApplyFrameWidthToOpenGraphs"));
+            CHECK148(frameBox && tickBox && applyOpenChk,
+                     "148h: ConfigDialog frame/tick controls missing");
+            if (frameBox && tickBox && applyOpenChk) {
+                CHECK148(frameBox->value() == w3->axesLineWidth,
+                         "148h: ConfigDefaultFrameLineWidth value " << frameBox->value()
+                                                                    << " != " << w3->axesLineWidth);
+                CHECK148(frameBox->minimum() == int(std::ceil(PlotStyleLimits::kAxisLineWidthMin))
+                                 && frameBox->maximum() >= int(PlotStyleLimits::kAxisLineWidthMax),
+                         "148h: unexpected frame spin range " << frameBox->minimum() << ".."
+                                                              << frameBox->maximum());
+                CHECK148(frameBox->suffix() == QStringLiteral(" px")
+                                 && frameBox->text().endsWith(QStringLiteral(" px")),
+                         "148h: frame spin missing ' px' suffix: " << frameBox->text().toStdString());
+                CHECK148(tickBox->suffix() == QStringLiteral(" px"),
+                         "148h: tick spin missing ' px' suffix: "
+                                 << tickBox->suffix().toStdString());
+                CHECK148(!applyOpenChk->isChecked(),
+                         "148h: ConfigApplyFrameWidthToOpenGraphs should default to unchecked");
+
+                frameBox->setValue(4);
+                dlg.apply();
+                pump148(40);
+
+                CHECK148(w3->axesLineWidth == 4,
+                         "148h: app->axesLineWidth not updated to 4: " << w3->axesLineWidth);
+                CHECK148(gExisting->plotWidget()->axesLinewidth() == 5,
+                         "148h: existing graph was modified while checkbox was unchecked: "
+                                 << gExisting->plotWidget()->axesLinewidth());
+
+                MultiLayer *mlNew = makeGraph148(w3, QStringLiteral("CfgNew148"));
+                Graph *gNew = mlNew ? mlNew->activeGraph() : nullptr;
+                CHECK148(gNew && gNew->plotWidget()->axesLinewidth() == 4,
+                         "148h: newly created graph did not get width 4: "
+                                 << (gNew ? gNew->plotWidget()->axesLinewidth() : -1));
+
+                // Save settings while the existing graph (width 5) is active: must not clobber 4.
+                w3->activateSubWindow(mlExisting);
+                w3->saveSettings();
+                st.sync();
+            }
+        }
+        deleteWindow148(w3);
+
+        ApplicationWindow *w4 = newWindow148();
+        CHECK148(w4->axesLineWidth == 4,
+                 "148h: AxesLineWidth clobbered after saveSettings/reload: " << w4->axesLineWidth);
+        MultiLayer *mlOpen = makeGraph148(w4, QStringLiteral("CfgOpen148"));
+        Graph *gOpen = mlOpen ? mlOpen->activeGraph() : nullptr;
+        CHECK148(mlOpen && gOpen && gOpen->plotWidget()->axesLinewidth() == 4,
+                 "148h: reloaded new graph did not inherit width 4: "
+                         << (gOpen ? gOpen->plotWidget()->axesLinewidth() : -1));
+
+        // ---- 148i: Apply frame & tick line widths to open graphs immediately ----------------
+        if (mlOpen && gOpen) {
+            mlOpen->show();
+            mlOpen->resize(520, 480);
+            setAllTicks148(gOpen, ScaleDraw::In);
+            gOpen->setAxesLinewidth(1);
+            gOpen->setTicksLinewidth(0);
+            pump148();
+
+            const CanvasProbe148 beforeOpen = probeCanvas148(gOpen);
+            CHECK148(beforeOpen.frame > 0,
+                     "148i: could not probe initial canvas frame (" << beforeOpen.frame << ")");
+
+            ConfigDialog dlg2(w4);
+            auto *frameBox2 =
+                    dlg2.findChild<QSpinBox *>(QStringLiteral("ConfigDefaultFrameLineWidth"));
+            auto *tickBox2 =
+                    dlg2.findChild<QSpinBox *>(QStringLiteral("ConfigDefaultTickLineWidth"));
+            auto *applyOpenChk2 = dlg2.findChild<QCheckBox *>(
+                    QStringLiteral("ConfigApplyFrameWidthToOpenGraphs"));
+            CHECK148(frameBox2 && tickBox2 && applyOpenChk2,
+                     "148i: ConfigDialog controls missing");
+            if (frameBox2 && tickBox2 && applyOpenChk2) {
+                frameBox2->setValue(6);
+                tickBox2->setValue(3);
+                applyOpenChk2->setChecked(true);
+                dlg2.accept();
+                pump148(120);
+
+                CHECK148(w4->axesLineWidth == 6 && w4->ticksLineWidth == 3,
+                         "148i: app line widths not updated: " << w4->axesLineWidth << "/"
+                                                               << w4->ticksLineWidth);
+                CHECK148(gOpen->plotWidget()->axesLinewidth() == 6,
+                         "148i: open graph frame width not updated to 6: "
+                                 << gOpen->plotWidget()->axesLinewidth());
+                CHECK148(gOpen->hasOwnTicksLinewidth() && gOpen->ticksLinewidth() == 3,
+                         "148i: open graph tick width not updated to 3: "
+                                 << gOpen->ticksLinewidth());
+                const CanvasProbe148 afterOpen = probeCanvas148(gOpen);
+                CHECK148(afterOpen.frame >= beforeOpen.frame + 3,
+                         "148i: open graph rendered frame did not thicken: 1 px -> "
+                                 << beforeOpen.frame << " px, 6 px -> " << afterOpen.frame
+                                 << " px");
+            }
+        }
+        deleteWindow148(w4);
+    }
+
+    // ---- 148j: JSON-RPC graph.get_info & graph.set_axis axes_linewidth / ticks_linewidth ---
+    {
+        st.setValue("/2DPlots/ToriGraphStyleVersion", 8);
+        st.setValue("/2DPlots/General/AxesLineWidth", 1);
+        st.setValue("/2DPlots/Ticks/LineWidth", 0);
+        st.setValue("/2DPlots/LastGraphSettings/HasSettings", false);
+        st.sync();
+        ApplicationWindow *w5 = newWindow148();
+        MultiLayer *mlRpc = makeGraph148(w5, QStringLiteral("RpcFrame148"));
+        Graph *gRpc = mlRpc ? mlRpc->activeGraph() : nullptr;
+        PythonAutomationServer srv(w5);
+        CHECK148(mlRpc && gRpc, "148j: RPC test graph not created");
+        if (mlRpc && gRpc) {
+            auto callRpc148 = [&srv](const QString &method, const QJsonObject &params) {
+                static int reqId = 14800;
+                QJsonObject req;
+                req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+                req[QStringLiteral("id")] = ++reqId;
+                req[QStringLiteral("method")] = method;
+                req[QStringLiteral("params")] = params;
+                return srv.handleRpcRequest(req);
+            };
+
+            QJsonObject pInfo;
+            pInfo[QStringLiteral("graph")] = mlRpc->name();
+            const QJsonObject rInfo = callRpc148(QStringLiteral("graph.get_info"), pInfo);
+            const QJsonArray layers =
+                    rInfo.value(QStringLiteral("result")).toObject().value(QStringLiteral("layers")).toArray();
+            const QJsonObject l0 = layers.isEmpty() ? QJsonObject() : layers.at(0).toObject();
+            const QJsonObject xAx =
+                    l0.value(QStringLiteral("axes")).toObject().value(QStringLiteral("x")).toObject();
+            CHECK148(l0.value(QStringLiteral("axes_linewidth")).toInt(-1) == 1
+                             && l0.value(QStringLiteral("ticks_linewidth")).toInt(-1) == 1
+                             && !l0.value(QStringLiteral("has_own_ticks_linewidth")).toBool(true)
+                             && xAx.value(QStringLiteral("axes_linewidth")).toInt(-1) == 1,
+                     "148j: graph.get_info missing axes_linewidth/ticks_linewidth");
+
+            QJsonObject pSet;
+            pSet[QStringLiteral("graph")] = mlRpc->name();
+            pSet[QStringLiteral("axis")] = QStringLiteral("x");
+            pSet[QStringLiteral("axes_linewidth")] = 4;
+            const QJsonObject rSet = callRpc148(QStringLiteral("graph.set_axis"), pSet);
+            const QJsonObject resSet = rSet.value(QStringLiteral("result")).toObject();
+            CHECK148(resSet.value(QStringLiteral("ok")).toBool(false)
+                             && resSet.value(QStringLiteral("axes_linewidth")).toInt(-1) == 4
+                             && resSet.value(QStringLiteral("ticks_linewidth")).toInt(-1) == 4
+                             && gRpc->plotWidget()->axesLinewidth() == 4
+                             && !gRpc->hasOwnTicksLinewidth(),
+                     "148j: graph.set_axis axes_linewidth=4 failed");
+
+            if (QUndoStack *us = mlRpc->undoStack()) {
+                us->undo();
+                pump148(40);
+                gRpc = mlRpc->activeGraph();
+                CHECK148(gRpc && gRpc->plotWidget() && gRpc->plotWidget()->axesLinewidth() == 1,
+                         "148j: undo did not restore axes_linewidth: "
+                                 << (gRpc && gRpc->plotWidget()
+                                             ? gRpc->plotWidget()->axesLinewidth()
+                                             : -1));
+                us->redo();
+                pump148(40);
+                gRpc = mlRpc->activeGraph();
+                CHECK148(gRpc && gRpc->plotWidget() && gRpc->plotWidget()->axesLinewidth() == 4,
+                         "148j: redo did not reapply axes_linewidth: "
+                                 << (gRpc && gRpc->plotWidget()
+                                             ? gRpc->plotWidget()->axesLinewidth()
+                                             : -1));
+            }
+
+            QJsonObject pTick;
+            pTick[QStringLiteral("graph")] = mlRpc->name();
+            pTick[QStringLiteral("axis")] = QStringLiteral("x");
+            pTick[QStringLiteral("ticks_linewidth")] = 2;
+            const QJsonObject rTick = callRpc148(QStringLiteral("graph.set_axis"), pTick);
+            const QJsonObject resTick = rTick.value(QStringLiteral("result")).toObject();
+            gRpc = mlRpc->activeGraph();
+            CHECK148(resTick.value(QStringLiteral("ticks_linewidth")).toInt(-1) == 2
+                             && resTick.value(QStringLiteral("has_own_ticks_linewidth")).toBool(false)
+                             && gRpc && gRpc->hasOwnTicksLinewidth()
+                             && gRpc->ticksLinewidth() == 2,
+                     "148j: graph.set_axis ticks_linewidth=2 failed");
+
+            pTick[QStringLiteral("ticks_linewidth")] = 0;
+            const QJsonObject rTickReset = callRpc148(QStringLiteral("graph.set_axis"), pTick);
+            const QJsonObject resReset = rTickReset.value(QStringLiteral("result")).toObject();
+            gRpc = mlRpc->activeGraph();
+            CHECK148(resReset.value(QStringLiteral("ticks_linewidth")).toInt(-1) == 4
+                             && !resReset.value(QStringLiteral("has_own_ticks_linewidth")).toBool(true)
+                             && gRpc && !gRpc->hasOwnTicksLinewidth(),
+                     "148j: graph.set_axis ticks_linewidth=0 did not follow frame");
+
+            QJsonObject pBad;
+            pBad[QStringLiteral("graph")] = mlRpc->name();
+            pBad[QStringLiteral("axis")] = QStringLiteral("x");
+            pBad[QStringLiteral("axes_linewidth")] = 0;
+            const QJsonObject rBad = callRpc148(QStringLiteral("graph.set_axis"), pBad);
+            CHECK148(rBad.contains(QStringLiteral("error")),
+                     "148j: out-of-range axes_linewidth=0 did not return RPC error");
+
+            // ---- 148k: on-screen white paper vs transparent PNG export ----------------------
+            mlRpc->show();
+            mlRpc->resize(520, 480);
+            pump148();
+            CHECK148(mlRpc->pageBackgroundColor() == QColor(255, 255, 255, 0),
+                     "148k: pageBackgroundColor not transparent");
+            if (QWidget *cw = mlRpc->canvasWidget()) {
+                const QImage screenImg =
+                        cw->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+                const QColor px = screenImg.pixelColor(1, 1);
+                CHECK148(px.red() == 255 && px.green() == 255 && px.blue() == 255
+                                 && px.alpha() == 255,
+                         "148k: on-screen canvas paper not white: rgba=("
+                                 << px.red() << "," << px.green() << "," << px.blue() << ","
+                                 << px.alpha() << ")");
+            }
+            const QString pngPath = tmp.filePath(QStringLiteral("transparent_148k.png"));
+            QString pngErr;
+            CHECK148(mlRpc->exportImageChecked(pngPath, -1, false, 96, &pngErr),
+                     "148k: PNG export failed: " << pngErr.toStdString());
+            const QImage pngImg(pngPath);
+            CHECK148(!pngImg.isNull() && pngImg.hasAlphaChannel()
+                             && pngImg.pixelColor(0, 0).alpha() == 0,
+                     "148k: exported PNG corner pixel not transparent (alpha="
+                             << (pngImg.isNull() ? -1 : pngImg.pixelColor(0, 0).alpha()) << ")");
+        }
+        deleteWindow148(w5);
     }
 
     if (g148Failures == 0)

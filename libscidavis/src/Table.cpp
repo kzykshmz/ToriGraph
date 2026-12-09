@@ -499,16 +499,26 @@ void Table::handleRowChange()
 
 void Table::setBackgroundColor(const QColor &col)
 {
-    QPalette palette;
+    QPalette palette = d_view_widget->palette();
     palette.setColor(QPalette::Window, col);
+    palette.setColor(QPalette::Base, col);
     d_view_widget->setPalette(palette);
+    if (d_future_table)
+        d_future_table->setProperty("_tg_bg_color", col.isValid() ? QVariant(col) : QVariant());
+    if (d_view_widget && d_view_widget->viewport())
+        d_view_widget->viewport()->update();
 }
 
 void Table::setTextColor(const QColor &col)
 {
-    QPalette palette;
+    QPalette palette = d_view_widget->palette();
     palette.setColor(QPalette::WindowText, col);
+    palette.setColor(QPalette::Text, col);
     d_view_widget->setPalette(palette);
+    if (d_future_table)
+        d_future_table->setProperty("_tg_text_color", col.isValid() ? QVariant(col) : QVariant());
+    if (d_view_widget && d_view_widget->viewport())
+        d_view_widget->viewport()->update();
 }
 
 void Table::setTextFont(const QFont &fnt)

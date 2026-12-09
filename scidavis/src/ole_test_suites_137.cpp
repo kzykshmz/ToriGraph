@@ -203,9 +203,10 @@ int runSuite137GuiUxRankA(ApplicationWindow *)
             CHECK137(dock->currentInspectorPage() == GraphInspectorDock::PageTabCurve,
                      "A-4: point selection did not switch to Curve tab");
 
-            // A-5: On-screen background stays Qt::white; copyAllLayers & PPTX export use alpha=0
-            CHECK137(ml->pageBackgroundColor() == QColor(Qt::white),
-                     "A-5: screen pageBackgroundColor() must remain Qt::white");
+            // A-5: Default page background is transparent; copyAllLayers & PPTX export keep alpha=0
+            const QColor expectedDefaultBg(255, 255, 255, 0);
+            CHECK137(ml->pageBackgroundColor() == expectedDefaultBg,
+                     "A-5: default pageBackgroundColor() must be transparent (255,255,255,0)");
             ml->copyAllLayers();
             const QImage clipImg = QApplication::clipboard()->image();
             CHECK137(!clipImg.isNull() && clipImg.hasAlphaChannel(),
@@ -215,8 +216,8 @@ int runSuite137GuiUxRankA(ApplicationWindow *)
                          "A-5: copyAllLayers corner pixel should be transparent (alpha=0), got "
                                  << clipImg.pixelColor(0, 0).alpha());
             }
-            CHECK137(ml->pageBackgroundColor() == QColor(Qt::white),
-                     "A-5: screen pageBackgroundColor() mutated after copyAllLayers");
+            CHECK137(ml->pageBackgroundColor() == expectedDefaultBg,
+                     "A-5: pageBackgroundColor() mutated after copyAllLayers");
 
             QTemporaryDir tmp137;
             if (tmp137.isValid()) {
@@ -226,8 +227,8 @@ int runSuite137GuiUxRankA(ApplicationWindow *)
                 const auto res = ToriGraphPptx::exportGraphs(w, { ml }, dopt, pptxOut);
                 CHECK137(res.ok && QFileInfo(pptxOut).size() > 1000,
                          "A-5: PptxExport::exportGraphs failed: " << res.error.toStdString());
-                CHECK137(ml->pageBackgroundColor() == QColor(Qt::white),
-                         "A-5: screen pageBackgroundColor() mutated after PptxExport");
+                CHECK137(ml->pageBackgroundColor() == expectedDefaultBg,
+                         "A-5: pageBackgroundColor() mutated after PptxExport");
             }
 
             // A-6: Overall Auto-adjust button in Inspector

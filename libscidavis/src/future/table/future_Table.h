@@ -238,6 +238,8 @@ public:
     static void initActionManager();
     static int defaultColumnWidth() { return default_column_width; }
     static void setDefaultColumnWidth(int width) { default_column_width = width; }
+    QAction *reimportSourceAction() const { return action_reimport_source; }
+    QAction *editColumnLabelsFormulaAction() const { return action_edit_column_labels_formula; }
 
 private:
     static ActionManager *action_manager;

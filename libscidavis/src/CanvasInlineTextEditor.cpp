@@ -11,6 +11,7 @@
 #include "Legend.h"
 #include "MultiLayer.h"
 #include "Plot.h"
+#include "UxNavigation.h"
 
 #include <QApplication>
 #include <QCloseEvent>
@@ -626,21 +627,37 @@ void CanvasInlineTextEditor::popupNearRect(const QRect &anchorGlobalRect)
     const QSize sz = sizeHint().expandedTo(QSize(356, height()));
     resize(sz);
 
-    QPoint pt = anchorGlobalRect.topLeft() - QPoint(0, sz.height() + 4);
     QScreen *scr = QGuiApplication::screenAt(anchorGlobalRect.center());
+    if (!scr && d_graph)
+        scr = d_graph->screen();
     if (!scr)
         scr = QGuiApplication::primaryScreen();
-    if (scr) {
-        const QRect avail = scr->availableGeometry();
-        if (pt.y() < avail.top() + 4)
-            pt.setY(anchorGlobalRect.bottom() + 4);
-        if (pt.y() + sz.height() > avail.bottom() - 4)
-            pt.setY(qMax(avail.top() + 4, avail.bottom() - sz.height() - 4));
-        if (pt.x() + sz.width() > avail.right() - 4)
-            pt.setX(qMax(avail.left() + 4, avail.right() - sz.width() - 4));
-        if (pt.x() < avail.left() + 4)
-            pt.setX(avail.left() + 4);
+    const QRect avail = scr ? scr->availableGeometry().adjusted(4, 4, -4, -4)
+                            : QRect(0, 0, 1920, 1080);
+
+    ToriUx::PopupAnchorSide pref = ToriUx::PopupAnchorSide::Above;
+    if (d_kind == TargetKind::AxisTitle) {
+        switch (d_qwt_axis) {
+        case QwtPlot::xBottom:
+            pref = ToriUx::PopupAnchorSide::Below;
+            break;
+        case QwtPlot::yLeft:
+            pref = ToriUx::PopupAnchorSide::Left;
+            break;
+        case QwtPlot::yRight:
+            pref = ToriUx::PopupAnchorSide::Right;
+            break;
+        default:
+            pref = ToriUx::PopupAnchorSide::Above;
+            break;
+        }
+    } else if (d_kind == TargetKind::LegendItem || d_kind == TargetKind::TextAnnotation) {
+        pref = ToriUx::PopupAnchorSide::Nearest;
     }
+
+    const QRect canvasAvoid = ToriUx::graphCanvasRectGlobal(d_graph);
+    const QPoint pt = ToriUx::placeRectOutsideAvoid(
+            sz, anchorGlobalRect.center(), canvasAvoid, anchorGlobalRect, avail, pref, QRect(), 6);
 
     move(pt);
     show();

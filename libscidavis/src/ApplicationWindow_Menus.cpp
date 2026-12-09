@@ -93,6 +93,7 @@
 #include "Differentiation.h"
 #include "SmoothFilter.h"
 #include "FFTFilter.h"
+#include "UxNavigation.h"
 #include "Convolution.h"
 #include "Correlation.h"
 #include "CurveRangeDialog.h"
@@ -272,7 +273,12 @@ using namespace ApplicationWindowInternal;
 
 void ApplicationWindow::initToolBars()
 {
-    setWindowIcon(QIcon(":/appicon"));
+    QIcon appIcon;
+    appIcon.addFile(QStringLiteral(":/appicon-16"), QSize(16, 16));
+    appIcon.addFile(QStringLiteral(":/appicon-32"), QSize(32, 32));
+    appIcon.addFile(QStringLiteral(":/appicon-48"), QSize(48, 48));
+    appIcon.addFile(QStringLiteral(":/appicon-128"), QSize(128, 128));
+    setWindowIcon(appIcon);
     QPixmap openIcon, saveIcon;
 
     file_tools = new QToolBar(tr("File"), this);
@@ -813,7 +819,7 @@ void ApplicationWindow::insertTranslatedStrings()
     windowsMenu->setTitle(tr("&Windows"));
     help->setTitle(tr("&Help"));
     if (colorPaletteMenu) {
-        colorPaletteMenu->setTitle(tr("Apply Color &Palette"));
+        colorPaletteMenu->setTitle(tr("Apply &Color Palette"));
         for (QAction *palAct : colorPaletteMenu->actions()) {
             if (!palAct || palAct->isSeparator())
                 continue;
@@ -823,19 +829,19 @@ void ApplicationWindow::insertTranslatedStrings()
         }
     }
     if (aspectRatioMenu)
-        aspectRatioMenu->setTitle(tr("Graph &Aspect Ratio"));
+        aspectRatioMenu->setTitle(tr("Graph Aspect &Ratio"));
     if (framePresetsMenu)
         framePresetsMenu->setTitle(tr("&Frame Presets"));
     if (stylePresetsMenu)
-        stylePresetsMenu->setTitle(tr("&Style Presets"));
+        stylePresetsMenu->setTitle(tr("St&yle Presets"));
     if (pasteFormatSpecialMenu)
-        pasteFormatSpecialMenu->setTitle(tr("Paste Format &Special"));
+        pasteFormatSpecialMenu->setTitle(tr("Paste Format Spec&ial"));
     if (d_btn_style_presets_popup)
         d_btn_style_presets_popup->setToolTip(tr("1-Click Publication & Slide Style Presets"));
     if (languageMenu)
         languageMenu->setTitle(tr("&Language (言語)"));
     if (uiStyleMenu)
-        uiStyleMenu->setTitle(tr("UI Style"));
+        uiStyleMenu->setTitle(tr("&UI Style"));
 
     type->setTitle(tr("&New"));
     recent->setTitle(tr("&Recent Projects"));
@@ -1061,7 +1067,7 @@ void ApplicationWindow::initMainMenu()
     edit->addSeparator();
     pasteFormatSpecialMenu = new QMenu(this);
     pasteFormatSpecialMenu->setFont(appFont);
-    pasteFormatSpecialMenu->setTitle(tr("Paste Format &Special"));
+    pasteFormatSpecialMenu->setTitle(tr("Paste Format Spec&ial"));
     if (actionPasteFormatFonts)
         pasteFormatSpecialMenu->addAction(actionPasteFormatFonts);
     if (actionPasteFormatColors)
@@ -1148,7 +1154,7 @@ void ApplicationWindow::initMainMenu()
     uiStyleMenu = new QMenu(this);
     uiStyleMenu->setObjectName(QStringLiteral("menuUiStyle"));
     uiStyleMenu->setFont(appFont);
-    uiStyleMenu->setTitle(tr("UI Style"));
+    uiStyleMenu->setTitle(tr("&UI Style"));
     if (actionUiStyleToriGraph)
         uiStyleMenu->addAction(actionUiStyleToriGraph);
     if (actionUiStyleOriginPro)
@@ -1157,7 +1163,7 @@ void ApplicationWindow::initMainMenu()
 
     colorPaletteMenu = new QMenu(this);
     colorPaletteMenu->setFont(appFont);
-    colorPaletteMenu->setTitle(tr("Apply Color &Palette"));
+    colorPaletteMenu->setTitle(tr("Apply &Color Palette"));
     Graph::registerPaletteTranslations();
     static const char *const presetPalettes[] = {
         QT_TR_NOOP("ToriGraph Standard"), // default for new curves
@@ -1182,7 +1188,7 @@ void ApplicationWindow::initMainMenu()
 
     aspectRatioMenu = new QMenu(this);
     aspectRatioMenu->setFont(appFont);
-    aspectRatioMenu->setTitle(tr("Graph &Aspect Ratio"));
+    aspectRatioMenu->setTitle(tr("Graph Aspect &Ratio"));
     aspectRatioMenu->addAction(actionAspect1_1);
     aspectRatioMenu->addAction(actionAspect4_3);
     aspectRatioMenu->addAction(actionAspect16_9);
@@ -1201,7 +1207,7 @@ void ApplicationWindow::initMainMenu()
 
     stylePresetsMenu = new QMenu(this);
     stylePresetsMenu->setFont(appFont);
-    stylePresetsMenu->setTitle(tr("&Style Presets"));
+    stylePresetsMenu->setTitle(tr("St&yle Presets"));
     connect(stylePresetsMenu, &QMenu::aboutToShow, this,
             &ApplicationWindow::rebuildStylePresetsMenu);
     rebuildStylePresetsMenu();
@@ -1390,7 +1396,7 @@ void ApplicationWindow::initMainMenu()
     peaksBaselineMenu = calcul->addMenu(tr("&Peaks and Baseline"));
     peaksBaselineMenu->setFont(appFont);
 
-    advSignalMenu = calcul->addMenu(tr("Signal &Processing"));
+    advSignalMenu = calcul->addMenu(tr("&Signal Processing"));
     advSignalMenu->setFont(appFont);
 
     graphStatsMenu = calcul->addMenu(tr("S&tatistics"));
@@ -1768,7 +1774,8 @@ void ApplicationWindow::customMenu(MyWidget *w)
 #endif
     scriptingMenu->addAction(actionRestartScripting);
     if (actionManageDialogThemes)
-        actionManageDialogThemes->setVisible(showsLegacyUi() || showsAdvancedDomainFeatures());
+        actionManageDialogThemes->setVisible(showsLegacyUi() || showsAdvancedDomainFeatures()
+                                             || isOriginProUiStyle());
 #ifdef DYNAMIC_MANUAL_PATH
     if (actionChooseHelpFolder)
         actionChooseHelpFolder->setVisible(showsLegacyUi());
@@ -2737,8 +2744,8 @@ void ApplicationWindow::windowsMenuAboutToShow()
     windowsMenu->addSeparator();
     windowsMenu->addAction(actionResizeActiveWindow);
     windowsMenu->addAction(tr("&Hide Window"), this, SLOT(hideActiveWindow()));
-    windowsMenu->addAction(IconLoader::load("close"), tr("Close &Window"), this,
-                           SLOT(closeActiveWindow()), Qt::CTRL + Qt::Key_W);
+    if (actionCloseWindow)
+        windowsMenu->addAction(actionCloseWindow);
 
     if (n > 0 && n < 10) {
         windowsMenu->addSeparator();
@@ -3145,6 +3152,26 @@ QMenu *ApplicationWindow::showWindowPopupMenuImpl(QTreeWidgetItem *it)
     return nullptr;
 }
 
+void ApplicationWindow::showCurveContextMenu(int curveKey)
+{
+    auto m = showCurveContextMenuImpl(curveKey);
+    if (!m)
+        return;
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    m->exec(ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml));
+}
+
+void ApplicationWindow::showMarkerPopupMenu()
+{
+    auto m = showMarkerPopupMenuImpl();
+    if (!m)
+        return;
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    m->exec(ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml));
+}
+
 void ApplicationWindow::showGraphContextMenu()
 {
     if (isNonInteractiveContext(this))
@@ -3155,7 +3182,7 @@ void ApplicationWindow::showGraphContextMenu()
     QMenu cm(this);
     buildGraphContextMenu(cm, plot, false);
     ModernUiTheme::upgradeMenuIcons(&cm);
-    cm.exec(QCursor::pos());
+    cm.exec(ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot));
 }
 
 void ApplicationWindow::showLayerButtonContextMenu()
@@ -3168,7 +3195,7 @@ void ApplicationWindow::showLayerButtonContextMenu()
     QMenu cm(this);
     buildGraphContextMenu(cm, plot, true);
     ModernUiTheme::upgradeMenuIcons(&cm);
-    cm.exec(QCursor::pos());
+    cm.exec(ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot));
 }
 
 void ApplicationWindow::showWindowContextMenu()
@@ -3180,9 +3207,11 @@ void ApplicationWindow::showWindowContextMenu()
         return;
 
     QMenu cm(this);
+    QPoint execPos = QCursor::pos();
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
         buildGraphContextMenu(cm, ml, false);
         ModernUiTheme::upgradeMenuIcons(&cm);
+        execPos = ToriUx::menuPosOutsideGraph(&cm, execPos, ml->activeGraph(), ml);
     } else if (w->inherits("Graph3D")) {
         Graph3D *g = (Graph3D *)w;
         if (!g->hasData()) {
@@ -3211,6 +3240,10 @@ void ApplicationWindow::showWindowContextMenu()
         cm.addAction(actionPrint);
         cm.addSeparator();
         cm.addAction(actionCloseWindow);
+        cm.ensurePolished();
+        const QRect g3dRect(g->mapToGlobal(QPoint(0, 0)), g->size());
+        const QRect bounds = ToriUx::workspacePopupBounds(g, execPos, false);
+        execPos = ToriUx::placeRectOutsideAvoid(cm.sizeHint(), execPos, g3dRect, g3dRect, bounds);
     } else if (w->inherits("Matrix")) {
         Matrix *t = (Matrix *)w;
         cm.addAction(IconLoader::load("cut"), tr("Cu&t"), t, SLOT(cutSelection()));
@@ -3228,7 +3261,7 @@ void ApplicationWindow::showWindowContextMenu()
         }
         cm.addAction(IconLoader::load("clear"), tr("Clea&r"), t, SLOT(clearSelection()));
     }
-    cm.exec(QCursor::pos());
+    cm.exec(execPos);
 }
 
 void ApplicationWindow::showWindowTitleBarMenu()
@@ -4167,7 +4200,7 @@ void ApplicationWindow::createActions()
             new QAction(IconLoader::load("plot-scatter"), tr("&Ternary Plot (A-B-C)"), this);
     connect(actionPlotTernary, SIGNAL(triggered()), this, SLOT(plotTernary()));
 
-    actionColorPaletteEditor = new QAction(tr("Color &Palette Editor..."), this);
+    actionColorPaletteEditor = new QAction(tr("Color Palette &Editor..."), this);
     connect(actionColorPaletteEditor, SIGNAL(triggered()), this,
             SLOT(showColorPaletteEditorDialog()));
 
@@ -4483,13 +4516,13 @@ void ApplicationWindow::createActions()
     connect(actionManageDialogThemes, SIGNAL(triggered()), this, SLOT(showManageDialogThemes()));
 
     // Phase 4: OriginPro Page / Layer / Frame / Mini-Toolbar UX
-    actionPageSetup = new QAction(tr("Page &Setup..."), this);
+    actionPageSetup = new QAction(tr("Page Set&up..."), this);
     connect(actionPageSetup, SIGNAL(triggered()), this, SLOT(showPageSetupDialog()));
 
-    actionFitPageToLayers = new QAction(tr("Fit &Page to Layers"), this);
+    actionFitPageToLayers = new QAction(tr("Fit Page to Layers (&K)"), this);
     connect(actionFitPageToLayers, SIGNAL(triggered()), this, SLOT(fitPageToLayers()));
 
-    actionFitLayersToPage = new QAction(tr("Fit &Layers to Page"), this);
+    actionFitLayersToPage = new QAction(tr("Fit Layers to Page (&D)"), this);
     connect(actionFitLayersToPage, SIGNAL(triggered()), this, SLOT(fitLayersToPage()));
 
     actionTogglePageView = new QAction(tr("Toggle Page &View"), this);
@@ -4535,7 +4568,7 @@ void ApplicationWindow::createActions()
     addAction(actionToggleGraphInspector);
 
     // Phase 4: Additional Gadgets
-    actionGadgetDifferentiate = new QAction(tr("&Differentiate Gadget..."), this);
+    actionGadgetDifferentiate = new QAction(tr("Differen&tiate Gadget..."), this);
     connect(actionGadgetDifferentiate, SIGNAL(triggered()), this,
             SLOT(attachDifferentiateGadget()));
 
@@ -4586,18 +4619,18 @@ void ApplicationWindow::createActions()
     connect(actionGraphDigitizer, SIGNAL(triggered()), this, SLOT(showGraphDigitizerDialog()));
 
     // Phase 5: OriginPro Format Copy/Paste, Batch Plotting, Style Presets, Delta Cursor, Waterfall & Analysis
-    actionCopyGraphFormat = new QAction(IconLoader::load("format-copy"), tr("Copy For&mat"), this);
+    actionCopyGraphFormat = new QAction(IconLoader::load("format-copy"), tr("C&opy Format"), this);
     actionCopyGraphFormat->setShortcut(tr("Ctrl+Shift+C"));
     actionCopyGraphFormat->setToolTip(tr("Copy graph format (fonts, axes, ticks, page size, curve widths, reference lines)"));
     connect(actionCopyGraphFormat, SIGNAL(triggered()), this, SLOT(copyGraphFormat()));
 
-    actionPasteGraphFormat = new QAction(IconLoader::load("format-paste"), tr("Paste F&ormat"), this);
+    actionPasteGraphFormat = new QAction(IconLoader::load("format-paste"), tr("Paste Format (&V)"), this);
     actionPasteGraphFormat->setShortcut(tr("Ctrl+Shift+V"));
     actionPasteGraphFormat->setToolTip(tr("Paste copied graph style (fonts, colors, symbols, frame & ticks) onto active graph"));
     connect(actionPasteGraphFormat, SIGNAL(triggered()), this, SLOT(pasteGraphFormat()));
 
     // Item 7: Format Painter (checked while it waits for the click on the target)
-    actionFormatPainter = new QAction(IconLoader::load("format-copy"), tr("Format Pa&inter"), this);
+    actionFormatPainter = new QAction(IconLoader::load("format-copy"), tr("Format Painter (&J)"), this);
     actionFormatPainter->setCheckable(true);
     actionFormatPainter->setToolTip(tr("Format Painter: copy the format of the selected curve, graph or "
                                        "text, then click the target to paste it (double-click: paste "
@@ -4655,7 +4688,7 @@ void ApplicationWindow::createActions()
             SLOT(applyTemplateToActiveTable()));
 
     actionReimportData =
-            new QAction(IconLoader::load("import-csv"), tr("Re-import &Source Data"), this);
+            new QAction(IconLoader::load("import-csv"), tr("Re-import So&urce Data"), this);
     connect(actionReimportData, SIGNAL(triggered()), this, SLOT(reimportActiveTable()));
 
     actionQuickLinearFit =
@@ -5816,11 +5849,11 @@ void ApplicationWindow::translateActionsStrings()
         actionSaveNote->setText(tr("&Save Note As..."));
 
     if (actionPageSetup)
-        actionPageSetup->setText(tr("Page &Setup..."));
+        actionPageSetup->setText(tr("Page Set&up..."));
     if (actionFitPageToLayers)
-        actionFitPageToLayers->setText(tr("Fit &Page to Layers"));
+        actionFitPageToLayers->setText(tr("Fit Page to Layers (&K)"));
     if (actionFitLayersToPage)
-        actionFitLayersToPage->setText(tr("Fit &Layers to Page"));
+        actionFitLayersToPage->setText(tr("Fit Layers to Page (&D)"));
     if (actionTogglePageView)
         actionTogglePageView->setText(tr("Toggle Page &View"));
     if (actionAddLinkedLayer)
@@ -5839,7 +5872,7 @@ void ApplicationWindow::translateActionsStrings()
         actionToggleMiniToolbar->setText(tr("Toggle Graph Mini-Tool&bar"));
 
     if (actionGadgetDifferentiate)
-        actionGadgetDifferentiate->setText(tr("&Differentiate Gadget..."));
+        actionGadgetDifferentiate->setText(tr("Differen&tiate Gadget..."));
     if (actionGadgetIntersect)
         actionGadgetIntersect->setText(tr("&Intersect Gadget..."));
     if (actionGadgetIntegrate2D)
@@ -5871,13 +5904,13 @@ void ApplicationWindow::translateActionsStrings()
         actionGraphDigitizer->setText(tr("&Digitizer (Extract Data from Image)..."));
 
     if (actionCopyGraphFormat) {
-        actionCopyGraphFormat->setText(tr("Copy For&mat"));
+        actionCopyGraphFormat->setText(tr("C&opy Format"));
         actionCopyGraphFormat->setShortcut(tr("Ctrl+Shift+C"));
         actionCopyGraphFormat->setToolTip(
                 tr("Copy graph format (fonts, axes, ticks, page size, curve widths, reference lines)"));
     }
     if (actionFormatPainter) {
-        actionFormatPainter->setText(tr("Format Pa&inter"));
+        actionFormatPainter->setText(tr("Format Painter (&J)"));
         actionFormatPainter->setToolTip(tr("Format Painter: copy the format of the selected curve, "
                                            "graph or text, then click the target to paste it "
                                            "(double-click: paste several times, Esc: stop)"));
@@ -5885,7 +5918,7 @@ void ApplicationWindow::translateActionsStrings()
     if (d_undo_history_dock)
         d_undo_history_dock->retranslateUi();
     if (actionPasteGraphFormat) {
-        actionPasteGraphFormat->setText(tr("Paste F&ormat"));
+        actionPasteGraphFormat->setText(tr("Paste Format (&V)"));
         actionPasteGraphFormat->setShortcut(tr("Ctrl+Shift+V"));
         actionPasteGraphFormat->setToolTip(tr("Paste copied graph format onto active graph"));
     }
@@ -5936,7 +5969,7 @@ void ApplicationWindow::translateActionsStrings()
     if (actionApplyTableTemplate)
         actionApplyTableTemplate->setText(tr("Plot Table Using &Template..."));
     if (actionReimportData)
-        actionReimportData->setText(tr("Re-import &Source Data"));
+        actionReimportData->setText(tr("Re-import So&urce Data"));
     if (actionQuickLinearFit)
         actionQuickLinearFit->setText(tr("Quick &Linear Fit (No Dialog)"));
     if (actionGadgetDeltaCursor) {

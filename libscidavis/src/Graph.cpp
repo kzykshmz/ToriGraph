@@ -1,5 +1,6 @@
 #include "OleServer.h"
 #include "MultiLayer.h"
+#include "UxNavigation.h"
 /***************************************************************************
     File                 : Graph.cpp
     Project              : SciDAVis
@@ -64,6 +65,7 @@
 #include "core/Project.h"
 #include "core/column/Column.h"
 #include "MultiLayer.h"
+#include "UxNavigation.h"
 #include "RecalcEngine.h"
 #include "EmfPaintDevice.h"
 #include "MyParser.h"
@@ -247,13 +249,13 @@ Graph::Graph(QWidget *parent, QString name, Qt::WindowFlags f) : QWidget(parent,
     defaultArrowHeadAngle = 45;
     defaultArrowHeadFill = true;
 
-    defaultMarkerFont = QFont("Arial", 14, QFont::Normal, false);
+    defaultMarkerFont = QFont("Arial", 18, QFont::Normal, false);
     defaultMarkerFont.setHintingPreference(QFont::PreferNoHinting);
-    auxMrkFont = QFont("Arial", 12, QFont::Normal, false);
+    auxMrkFont = QFont("Arial", 18, QFont::Normal, false);
     auxMrkFont.setHintingPreference(QFont::PreferNoHinting);
     defaultMarkerFrame = 1;
     defaultTextMarkerColor = QColor(Qt::black);
-    defaultTextMarkerBackground = QColor(255, 255, 255, 255);
+    defaultTextMarkerBackground = QColor(255, 255, 255, 0);
     for (int i = 0; i < 4; ++i)
         d_axis_backbone[i] = true;
     d_axis_unit_format = Column::UnitFormat::ISIJSlash;
@@ -271,14 +273,14 @@ Graph::Graph(QWidget *parent, QString name, Qt::WindowFlags f) : QWidget(parent,
     // without the setting opens with it off (ApplicationWindow::openGraph), as drawn before.
     d_plot->setDataInFront(true);
     {
-        QFont initTitleFnt("Arial", 18, QFont::Normal, false);
+        QFont initTitleFnt("Arial", 22, QFont::Normal, false);
         initTitleFnt.setHintingPreference(QFont::PreferNoHinting);
-        QFont initNumFnt("Arial", 16, QFont::Normal, false);
+        QFont initNumFnt("Arial", 20, QFont::Normal, false);
         initNumFnt.setHintingPreference(QFont::PreferNoHinting);
         initFonts(initTitleFnt, initNumFnt);
 
         QwtText t = d_plot->title();
-        QFont plotTitleFnt("Arial", 18, QFont::Normal, false);
+        QFont plotTitleFnt("Arial", 22, QFont::Normal, false);
         plotTitleFnt.setHintingPreference(QFont::PreferNoHinting);
         t.setFont(plotTitleFnt);
         d_plot->setTitle(t);
@@ -825,13 +827,34 @@ void Graph::contextMenuEvent(QContextMenuEvent *e)
         && d_selection.primaryId >= 0 && d_plot && d_plot->marker(d_selection.primaryId)) {
         selectedMarker = d_selection.primaryId;
     }
-    if (selectedMarker >= 0) {
-        emit showMarkerPopupMenu();
-        e->accept();
-        return;
+    QPoint pos = (d_plot && d_plot->canvas()) ? d_plot->canvas()->mapFrom(d_plot, e->pos())
+                                              : e->pos();
+    if (selectedMarker >= 0 && d_plot) {
+        bool hitSelectedMarker = false;
+        QwtPlotMarker *selMrk = d_plot->marker(selectedMarker);
+        if (auto *leg = dynamic_cast<Legend *>(selMrk)) {
+            hitSelectedMarker = leg->isVisible() && leg->rect().contains(pos);
+        } else if (auto *img = dynamic_cast<ImageMarker *>(selMrk)) {
+            hitSelectedMarker = img->isVisible() && img->rect().contains(pos);
+        } else if (auto *arr = dynamic_cast<ArrowMarker *>(selMrk)) {
+            if (arr->isVisible()) {
+                constexpr double kPi = 3.141592653589793238462643;
+                const int tol = qMax(
+                        6,
+                        arr->width()
+                                + int(std::floor(arr->headLength()
+                                                 * std::tan(kPi * arr->headAngle() / 180.0) + 0.5)));
+                hitSelectedMarker = (arr->dist(pos.x(), pos.y()) <= tol);
+            }
+        }
+        if (hitSelectedMarker) {
+            emit showMarkerPopupMenu();
+            e->accept();
+            return;
+        }
+        deselectMarker();
     }
 
-    QPoint pos = d_plot->canvas()->mapFrom(d_plot, e->pos());
     int dist, point;
     long curve = d_plot->closestCurve(pos.x(), pos.y(), dist, point);
     QwtPlotCurve *c = d_plot->curve(curve);
@@ -1113,7 +1136,8 @@ void Graph::showTitleContextMenu()
     titleMenu.addAction(IconLoader::duotoneIcon(QStringLiteral("settings")), tr("&Properties..."),
                         this, SIGNAL(viewTitleDialog()));
     ModernUiTheme::upgradeMenuIcons(&titleMenu);
-    titleMenu.exec(QCursor::pos());
+    titleMenu.exec(ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
+                                               multiLayerParent()));
 }
 
 void Graph::cutTitle()
@@ -1217,7 +1241,8 @@ void Graph::showAxisTitleMenu(int axis)
     }
 
     ModernUiTheme::upgradeMenuIcons(&titleMenu);
-    titleMenu.exec(QCursor::pos());
+    titleMenu.exec(ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
+                                               multiLayerParent()));
 }
 
 void Graph::showAxisContextMenu(int axis)
@@ -1339,7 +1364,7 @@ void Graph::showAxisContextMenu(int axis)
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("settings")), tr("&Properties..."), this,
                    SLOT(showAxisDialog()));
     ModernUiTheme::upgradeMenuIcons(&menu);
-    menu.exec(globalClick);
+    menu.exec(ToriUx::menuPosOutsideGraph(&menu, globalClick, this, multiLayerParent()));
 }
 
 void Graph::showAxisDialog()
