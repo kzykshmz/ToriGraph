@@ -830,8 +830,10 @@ void ApplicationWindow::insertTranslatedStrings()
     }
     if (aspectRatioMenu)
         aspectRatioMenu->setTitle(tr("Graph Aspect &Ratio"));
-    if (framePresetsMenu)
+    if (framePresetsMenu) {
         framePresetsMenu->setTitle(tr("&Frame Presets"));
+        rebuildFramePresetsMenu();
+    }
     if (stylePresetsMenu)
         stylePresetsMenu->setTitle(tr("St&yle Presets"));
     if (pasteFormatSpecialMenu)
@@ -1200,10 +1202,9 @@ void ApplicationWindow::initMainMenu()
     framePresetsMenu = new QMenu(this);
     framePresetsMenu->setFont(appFont);
     framePresetsMenu->setTitle(tr("&Frame Presets"));
-    framePresetsMenu->addAction(actionFrameBoxInward);
-    framePresetsMenu->addAction(actionFrameBoxPlain);
-    framePresetsMenu->addAction(actionFrameOpenL);
-    framePresetsMenu->addAction(actionFrameZeroCrossed);
+    connect(framePresetsMenu, &QMenu::aboutToShow, this,
+            &ApplicationWindow::rebuildFramePresetsMenu);
+    rebuildFramePresetsMenu();
 
     stylePresetsMenu = new QMenu(this);
     stylePresetsMenu->setFont(appFont);
@@ -6465,6 +6466,37 @@ QMenu *ApplicationWindow::showWindowMenuImpl(MyWidget *widget)
 
     ModernUiTheme::upgradeMenuIcons(cm);
     return cm;
+}
+
+void ApplicationWindow::rebuildFramePresetsMenu()
+{
+    if (!framePresetsMenu)
+        return;
+    framePresetsMenu->clear();
+    if (actionFrameBoxInward)
+        framePresetsMenu->addAction(actionFrameBoxInward);
+    if (actionFrameBoxPlain)
+        framePresetsMenu->addAction(actionFrameBoxPlain);
+    if (actionFrameOpenL)
+        framePresetsMenu->addAction(actionFrameOpenL);
+    if (actionFrameZeroCrossed)
+        framePresetsMenu->addAction(actionFrameZeroCrossed);
+
+    const QVector<Graph::UserFramePreset> userPresets = Graph::listUserFramePresets();
+    if (!userPresets.isEmpty()) {
+        framePresetsMenu->addSeparator();
+        for (const Graph::UserFramePreset &p : userPresets) {
+            const QString presetId = p.id;
+            QAction *act = framePresetsMenu->addAction(
+                    p.name, this,
+                    [this, presetId]() { applyUserFramePresetById(presetId); });
+            act->setData(presetId);
+        }
+    }
+    framePresetsMenu->addSeparator();
+    QAction *addAct = framePresetsMenu->addAction(tr("Add &Current as Frame Preset..."), this,
+                                                  SLOT(saveCurrentAsUserFramePreset()));
+    addAct->setObjectName(QStringLiteral("actionAddUserFramePreset"));
 }
 
 void ApplicationWindow::rebuildStylePresetsMenu()

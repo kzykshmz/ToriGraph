@@ -346,8 +346,8 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
     d_wheel_undo_timer->setInterval(300);
     connect(d_wheel_undo_timer, &QTimer::timeout, this, [this]() { flushPendingWheelUndo(); });
 
-    minTickLength = 3;
-    majTickLength = 6;
+    minTickLength = 2;
+    majTickLength = 4;
 
     QFont defaultTickFont("Arial", 12, QFont::Normal, false);
     defaultTickFont.setHintingPreference(QFont::PreferNoHinting);
@@ -394,7 +394,7 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
             scale->setFont(defaultTickFont);
             scale->setMargin(0);
             scale->setSpacing(kDefaultAxisSpacing);
-            scale->setPenWidth(2);
+            scale->setPenWidth(1);
 
             // the axis title color & Arial font must be initialized...
             QwtText title = scale->title();

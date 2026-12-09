@@ -57,6 +57,7 @@
 #include <QLayout>
 #include <QMessageBox>
 #include <QFontDialog>
+#include <QInputDialog>
 #include <QDate>
 #include <QEvent>
 #include <QList>
@@ -1422,6 +1423,29 @@ void AxesDialog::initFramePage()
     presetsLayout->addWidget(btnPresetBoxPlain);
     presetsLayout->addWidget(btnPresetOpenL);
     presetsLayout->addWidget(btnPresetZeroCrossed);
+
+    QLabel *lblUserPresets = new QLabel(tr("User Presets"));
+    lblUserPresets->setObjectName(QStringLiteral("AxesDialogUserFramePresetsLabel"));
+    presetsLayout->addWidget(lblUserPresets);
+
+    userFramePresetsList = new QListWidget();
+    userFramePresetsList->setObjectName(QStringLiteral("AxesDialogUserFramePresetsList"));
+    userFramePresetsList->setAccessibleName(tr("User axis frame presets"));
+    userFramePresetsList->setMinimumHeight(82);
+    userFramePresetsList->setMaximumHeight(124);
+    presetsLayout->addWidget(userFramePresetsList);
+
+    QHBoxLayout *userPresetBtns = new QHBoxLayout();
+    btnAddUserFramePreset = new QPushButton(tr("Add Current..."));
+    btnAddUserFramePreset->setObjectName(QStringLiteral("AxesDialogAddFramePresetBtn"));
+    btnAddUserFramePreset->setAccessibleName(tr("Add current axis frame settings as a preset"));
+    btnDeleteUserFramePreset = new QPushButton(tr("Remove"));
+    btnDeleteUserFramePreset->setObjectName(QStringLiteral("AxesDialogDeleteFramePresetBtn"));
+    btnDeleteUserFramePreset->setAccessibleName(tr("Remove selected user frame preset"));
+    btnDeleteUserFramePreset->setEnabled(false);
+    userPresetBtns->addWidget(btnAddUserFramePreset);
+    userPresetBtns->addWidget(btnDeleteUserFramePreset);
+    presetsLayout->addLayout(userPresetBtns);
     presetsLayout->addStretch(1);
 
     QHBoxLayout *mainLayout = new QHBoxLayout(frameInner);
@@ -1447,6 +1471,20 @@ void AxesDialog::initFramePage()
     connect(btnPresetBoxPlain, SIGNAL(clicked()), this, SLOT(applyPresetBoxPlain()));
     connect(btnPresetOpenL, SIGNAL(clicked()), this, SLOT(applyPresetOpenL()));
     connect(btnPresetZeroCrossed, SIGNAL(clicked()), this, SLOT(applyPresetZeroCrossed()));
+    connect(btnAddUserFramePreset, &QPushButton::clicked, this,
+            &AxesDialog::addCurrentUserFramePreset);
+    connect(btnDeleteUserFramePreset, &QPushButton::clicked, this,
+            &AxesDialog::deleteSelectedUserFramePreset);
+    connect(userFramePresetsList, &QListWidget::itemClicked, this,
+            &AxesDialog::applySelectedUserFramePreset);
+    connect(userFramePresetsList, &QListWidget::itemActivated, this,
+            &AxesDialog::applySelectedUserFramePreset);
+    connect(userFramePresetsList, &QListWidget::currentRowChanged, this, [this](int row) {
+        if (btnDeleteUserFramePreset)
+            btnDeleteUserFramePreset->setEnabled(row >= 0 && userFramePresetsList
+                                                 && userFramePresetsList->item(row) != nullptr);
+    });
+    refreshUserFramePresetsList();
 }
 
 void AxesDialog::initReferenceLinesPage()
@@ -2783,6 +2821,7 @@ void AxesDialog::setGraph(Graph *g)
 
     refreshGraphState();
     refreshReferenceLinesList();
+    refreshUserFramePresetsList();
     clearAllDirtyState();
 }
 
@@ -3762,6 +3801,221 @@ void AxesDialog::applyPresetOpenL()
 void AxesDialog::applyPresetZeroCrossed()
 {
     stageFramePreset(Graph::FrameZeroCrossed);
+}
+
+void AxesDialog::refreshUserFramePresetsList()
+{
+    if (!userFramePresetsList)
+        return;
+    const QString prevId = userFramePresetsList->currentItem()
+            ? userFramePresetsList->currentItem()->data(Qt::UserRole).toString()
+            : QString();
+    QSignalBlocker b(userFramePresetsList);
+    userFramePresetsList->clear();
+    const QVector<Graph::UserFramePreset> presets = Graph::listUserFramePresets();
+    int restoreRow = -1;
+    for (int i = 0; i < presets.size(); ++i) {
+        const Graph::UserFramePreset &p = presets.at(i);
+        auto *it = new QListWidgetItem(p.name, userFramePresetsList);
+        it->setData(Qt::UserRole, p.id);
+        it->setToolTip(
+                QStringLiteral("%1 | %2 px | %3/%4 px")
+                        .arg(p.name)
+                        .arg(p.axesLineWidth)
+                        .arg(p.majorTicksLength)
+                        .arg(p.minorTicksLength));
+        if (!prevId.isEmpty() && p.id == prevId)
+            restoreRow = i;
+    }
+    if (restoreRow >= 0)
+        userFramePresetsList->setCurrentRow(restoreRow);
+    if (btnDeleteUserFramePreset)
+        btnDeleteUserFramePreset->setEnabled(userFramePresetsList->currentRow() >= 0);
+}
+
+Graph::UserFramePreset AxesDialog::buildUserFramePresetFromUi(const QString &name)
+{
+    Graph::UserFramePreset p;
+    p.name = name.trimmed();
+    if (boxFramed)
+        p.canvasFrameOn = boxFramed->isChecked();
+    if (boxFrameColor)
+        p.canvasFrameColor = boxFrameColor->color();
+    if (boxFrameWidth)
+        p.canvasFrameWidth = boxFrameWidth->value();
+    if (boxBackbones)
+        p.drawBackbones = boxBackbones->isChecked();
+    if (boxAxesLinewidth)
+        p.axesLineWidth = qMax(1, boxAxesLinewidth->value());
+    if (boxMajorTicksLength)
+        p.majorTicksLength = qMax(0, boxMajorTicksLength->value());
+    if (boxMinorTicksLength)
+        p.minorTicksLength = qMax(0, boxMinorTicksLength->value());
+    if (boxTicksLinewidth)
+        p.ticksLineWidth = qMax(0, boxTicksLinewidth->value());
+
+    const int curAxisRow = (axesTitlesList && axesTitlesList->currentRow() >= 0)
+            ? axesTitlesList->currentRow()
+            : -1;
+    if (curAxisRow >= 0 && curAxisRow < 4)
+        captureAxisRowFromUi(curAxisRow);
+    for (int r = 0; r < 4; ++r) {
+        ensureAxisRowStaged(r);
+        const int a = Graph::mapToQwtAxis(r);
+        p.axes[a].showAxis = d_stagedAxes[r].showAxis;
+        p.axes[a].showBackbone = d_stagedAxes[r].showBackbone;
+        p.axes[a].showLabels = d_stagedAxes[r].showLabels;
+        p.axes[a].majTicksType = d_stagedAxes[r].majTicksType;
+        p.axes[a].minTicksType = d_stagedAxes[r].minTicksType;
+    }
+
+    if (d_gridSharedDirty) {
+        p.zeroLineX = d_stagedGridXZero;
+        p.zeroLineY = d_stagedGridYZero;
+    } else if (d_graph && d_graph->plotWidget() && d_graph->plotWidget()->grid()) {
+        p.zeroLineX = d_graph->plotWidget()->grid()->xZeroLineEnabled();
+        p.zeroLineY = d_graph->plotWidget()->grid()->yZeroLineEnabled();
+    }
+    return p;
+}
+
+bool AxesDialog::addUserFramePresetWithName(const QString &name)
+{
+    const QString trimmed = name.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+    const Graph::UserFramePreset spec = buildUserFramePresetFromUi(trimmed);
+    QString err;
+    if (!Graph::saveUserFramePreset(spec, &err)) {
+        if (!ApplicationWindow::isNonInteractiveContext(this))
+            QMessageBox::warning(this, tr("Add Frame Preset"), err);
+        return false;
+    }
+    refreshUserFramePresetsList();
+    if (userFramePresetsList) {
+        for (int i = 0; i < userFramePresetsList->count(); ++i) {
+            if (userFramePresetsList->item(i)->text().compare(trimmed, Qt::CaseInsensitive) == 0) {
+                userFramePresetsList->setCurrentRow(i);
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+void AxesDialog::addCurrentUserFramePreset()
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("Add Frame Preset"), tr("Preset name:"),
+                                               QLineEdit::Normal, QString(), &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    addUserFramePresetWithName(name);
+}
+
+void AxesDialog::deleteSelectedUserFramePreset()
+{
+    if (!userFramePresetsList || !userFramePresetsList->currentItem())
+        return;
+    const QString id = userFramePresetsList->currentItem()->data(Qt::UserRole).toString();
+    if (id.isEmpty())
+        return;
+    Graph::deleteUserFramePreset(id);
+    refreshUserFramePresetsList();
+}
+
+void AxesDialog::stageUserFramePreset(const Graph::UserFramePreset &preset)
+{
+    if (!d_graph)
+        return;
+
+    const bool prevLoading = d_loadingUi;
+    d_loadingUi = true;
+    if (boxFramed) {
+        QSignalBlocker b(boxFramed);
+        boxFramed->setChecked(preset.canvasFrameOn);
+    }
+    if (boxFrameColor) {
+        QSignalBlocker b(boxFrameColor);
+        boxFrameColor->setColor(preset.canvasFrameColor.isValid() ? preset.canvasFrameColor
+                                                                  : QColor(Qt::black));
+    }
+    if (boxFrameWidth) {
+        QSignalBlocker b(boxFrameWidth);
+        boxFrameWidth->setMaximum(qMax(boxFrameWidth->maximum(), preset.canvasFrameWidth));
+        boxFrameWidth->setValue(preset.canvasFrameOn ? qMax(1, preset.canvasFrameWidth) : 0);
+    }
+    if (boxBackbones) {
+        QSignalBlocker b(boxBackbones);
+        boxBackbones->setChecked(preset.drawBackbones);
+    }
+    if (boxAxesLinewidth) {
+        QSignalBlocker b(boxAxesLinewidth);
+        boxAxesLinewidth->setMaximum(qMax(boxAxesLinewidth->maximum(), preset.axesLineWidth));
+        boxAxesLinewidth->setValue(qMax(1, preset.axesLineWidth));
+    }
+    if (boxMajorTicksLength) {
+        QSignalBlocker b(boxMajorTicksLength);
+        boxMajorTicksLength->setValue(qMax(0, preset.majorTicksLength));
+    }
+    if (boxMinorTicksLength) {
+        QSignalBlocker b(boxMinorTicksLength);
+        boxMinorTicksLength->setValue(qMax(0, preset.minorTicksLength));
+    }
+    if (boxTicksLinewidth) {
+        QSignalBlocker b(boxTicksLinewidth);
+        boxTicksLinewidth->setMaximum(qMax(boxTicksLinewidth->maximum(), preset.ticksLineWidth));
+        boxTicksLinewidth->setValue(qMax(0, preset.ticksLineWidth));
+    }
+
+    for (int r = 0; r < 4; ++r) {
+        ensureAxisRowStaged(r);
+        const int a = Graph::mapToQwtAxis(r);
+        d_stagedAxes[r].showAxis = preset.axes[a].showAxis;
+        d_stagedAxes[r].showBackbone = preset.axes[a].showBackbone;
+        d_stagedAxes[r].showLabels = preset.axes[a].showLabels;
+        d_stagedAxes[r].majTicksType = preset.axes[a].majTicksType;
+        d_stagedAxes[r].minTicksType = preset.axes[a].minTicksType;
+        d_stagedAxes[r].dirty = true;
+    }
+
+    d_stagedFramePreset = -1;
+    d_axesTabDirty = true;
+    d_frameTabDirty = true;
+
+    if (!d_gridSharedDirty) {
+        d_stagedGridXAxisIdx = boxGridXAxis ? boxGridXAxis->currentIndex() : 0;
+        d_stagedGridYAxisIdx = boxGridYAxis ? boxGridYAxis->currentIndex() : 0;
+    }
+    d_stagedGridXZero = preset.zeroLineX;
+    d_stagedGridYZero = preset.zeroLineY;
+    d_gridSharedDirty = true;
+    d_gridTabDirty = true;
+    if (boxXLine) {
+        QSignalBlocker b(boxXLine);
+        boxXLine->setChecked(preset.zeroLineX);
+    }
+    if (boxYLine) {
+        QSignalBlocker b(boxYLine);
+        boxYLine->setChecked(preset.zeroLineY);
+    }
+    updateLegacyZeroLineVisibility();
+
+    const int curRow = (axesTitlesList && axesTitlesList->currentRow() >= 0)
+            ? axesTitlesList->currentRow()
+            : 0;
+    onAxesTitlesRowChanged(curRow);
+    d_loadingUi = prevLoading;
+}
+
+void AxesDialog::applySelectedUserFramePreset(QListWidgetItem *item)
+{
+    if (!item)
+        return;
+    const QString id = item->data(Qt::UserRole).toString();
+    Graph::UserFramePreset preset;
+    if (Graph::findUserFramePreset(id, &preset))
+        stageUserFramePreset(preset);
 }
 
 Graph::ReferenceLineSpec AxesDialog::buildRefLineSpecFromUi() const

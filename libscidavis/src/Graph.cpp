@@ -59,6 +59,7 @@
 #include "RangeSelectorTool.h"
 #include "PlotCurve.h"
 #include "ApplicationWindow.h"
+#include "PlotStyleLimits.h"
 #include "I18nJapanese.h"
 #include "IconLoader.h"
 #include "ModernUiTheme.h"
@@ -80,8 +81,15 @@
 #include <QClipboard>
 #include <QScopedValueRollback>
 #include <QCursor>
+#include <QDir>
 #include <QFile>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QUuid>
 #include <QMessageBox>
 #include <QPainterPath>
 #include <QPixmap>
@@ -2054,7 +2062,7 @@ public:
                 richScaleY = double(devDpiY) / double(scrDpiY);
         }
 
-        const int majTickLen = pl ? qMax(0, pl->majorTickLength()) : 6;
+        const int majTickLen = pl ? qMax(0, pl->majorTickLength()) : 4;
         const double tickInsetX = (double(majTickLen) + 6.0) * sx;
         const double tickInsetY = (double(majTickLen) + 6.0) * sy;
 
@@ -2577,6 +2585,328 @@ void Graph::applyFramePreset(FramePreset preset)
     }
 
     scalePicker->refresh();
+    d_plot->replot();
+    emit modifiedGraph();
+}
+
+namespace {
+
+QJsonObject userFramePresetToJson(const Graph::UserFramePreset &p)
+{
+    QJsonObject o;
+    o[QStringLiteral("id")] = p.id;
+    o[QStringLiteral("name")] = p.name;
+    o[QStringLiteral("canvas_frame_on")] = p.canvasFrameOn;
+    o[QStringLiteral("canvas_frame_color")] =
+            (p.canvasFrameColor.isValid() ? p.canvasFrameColor : QColor(Qt::black))
+                    .name(QColor::HexArgb);
+    o[QStringLiteral("canvas_frame_width")] = p.canvasFrameWidth;
+    o[QStringLiteral("draw_backbones")] = p.drawBackbones;
+    o[QStringLiteral("axes_line_width")] = p.axesLineWidth;
+    o[QStringLiteral("major_ticks_length")] = p.majorTicksLength;
+    o[QStringLiteral("minor_ticks_length")] = p.minorTicksLength;
+    o[QStringLiteral("ticks_line_width")] = p.ticksLineWidth;
+    o[QStringLiteral("zero_line_x")] = p.zeroLineX;
+    o[QStringLiteral("zero_line_y")] = p.zeroLineY;
+    QJsonArray axesArr;
+    for (int a = 0; a < 4; ++a) {
+        QJsonObject axObj;
+        axObj[QStringLiteral("axis")] = a;
+        axObj[QStringLiteral("show_axis")] = p.axes[a].showAxis;
+        axObj[QStringLiteral("show_backbone")] = p.axes[a].showBackbone;
+        axObj[QStringLiteral("show_labels")] = p.axes[a].showLabels;
+        axObj[QStringLiteral("maj_ticks_type")] = p.axes[a].majTicksType;
+        axObj[QStringLiteral("min_ticks_type")] = p.axes[a].minTicksType;
+        axesArr.append(axObj);
+    }
+    o[QStringLiteral("axes")] = axesArr;
+    return o;
+}
+
+Graph::UserFramePreset userFramePresetFromJson(const QJsonObject &o)
+{
+    Graph::UserFramePreset p;
+    p.id = o.value(QStringLiteral("id")).toString().trimmed();
+    p.name = o.value(QStringLiteral("name")).toString().trimmed();
+    p.canvasFrameOn = o.value(QStringLiteral("canvas_frame_on")).toBool(false);
+    const QColor fc(o.value(QStringLiteral("canvas_frame_color")).toString(QStringLiteral("#ff000000")));
+    p.canvasFrameColor = fc.isValid() ? fc : QColor(Qt::black);
+    p.canvasFrameWidth = qBound(0, o.value(QStringLiteral("canvas_frame_width")).toInt(0),
+                                int(PlotStyleLimits::kAxisLineWidthMax));
+    p.drawBackbones = o.value(QStringLiteral("draw_backbones")).toBool(true);
+    p.axesLineWidth = qBound(1, o.value(QStringLiteral("axes_line_width")).toInt(1),
+                             int(PlotStyleLimits::kAxisLineWidthMax));
+    p.majorTicksLength = qBound(0, o.value(QStringLiteral("major_ticks_length")).toInt(4), 1000);
+    p.minorTicksLength = qBound(0, o.value(QStringLiteral("minor_ticks_length")).toInt(2), 1000);
+    p.ticksLineWidth = qBound(0, o.value(QStringLiteral("ticks_line_width")).toInt(0),
+                              int(PlotStyleLimits::kAxisLineWidthMax));
+    p.zeroLineX = o.value(QStringLiteral("zero_line_x")).toBool(false);
+    p.zeroLineY = o.value(QStringLiteral("zero_line_y")).toBool(false);
+    const QJsonArray axesArr = o.value(QStringLiteral("axes")).toArray();
+    for (int i = 0; i < axesArr.size() && i < 4; ++i) {
+        const QJsonObject axObj = axesArr.at(i).toObject();
+        const int a = qBound(0, axObj.value(QStringLiteral("axis")).toInt(i), 3);
+        p.axes[a].showAxis = axObj.value(QStringLiteral("show_axis")).toBool(true);
+        p.axes[a].showBackbone = axObj.value(QStringLiteral("show_backbone")).toBool(true);
+        p.axes[a].showLabels = axObj.value(QStringLiteral("show_labels"))
+                                         .toBool(a == QwtPlot::yLeft || a == QwtPlot::xBottom);
+        p.axes[a].majTicksType = qBound(0, axObj.value(QStringLiteral("maj_ticks_type")).toInt(ScaleDraw::In), 3);
+        p.axes[a].minTicksType = qBound(0, axObj.value(QStringLiteral("min_ticks_type")).toInt(ScaleDraw::In), 3);
+    }
+    return p;
+}
+
+bool writeUserFramePresetsJson(const QVector<Graph::UserFramePreset> &presets, QString *errOut)
+{
+    const QString path = Graph::userFramePresetsFilePath();
+    const QFileInfo fi(path);
+    QDir().mkpath(fi.absolutePath());
+
+    QJsonArray arr;
+    for (const Graph::UserFramePreset &p : presets)
+        arr.append(userFramePresetToJson(p));
+
+    QJsonObject root;
+    root[QStringLiteral("version")] = 1;
+    root[QStringLiteral("presets")] = arr;
+
+    QSaveFile sf(path);
+    if (!sf.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        if (errOut)
+            *errOut = sf.errorString();
+        return false;
+    }
+    sf.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    if (!sf.commit()) {
+        if (errOut)
+            *errOut = sf.errorString();
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+QString Graph::userFramePresetsFilePath()
+{
+    const QByteArray overrideIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    if (!overrideIni.isEmpty()) {
+        const QFileInfo settingsFile(QString::fromLocal8Bit(overrideIni));
+        return settingsFile.absoluteFilePath() + QStringLiteral(".axis_frame_presets.json");
+    }
+    const QSettings &st = ApplicationWindow::getSettings();
+    if (st.format() == QSettings::IniFormat && !st.fileName().isEmpty()) {
+        const QFileInfo settingsFile(st.fileName());
+        return settingsFile.absoluteFilePath() + QStringLiteral(".axis_frame_presets.json");
+    }
+    QString base = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+    if (base.isEmpty())
+        base = QDir::homePath() + QStringLiteral("/.torigraph");
+    return QDir(base).filePath(QStringLiteral("axis_frame_presets.json"));
+}
+
+QVector<Graph::UserFramePreset> Graph::listUserFramePresets()
+{
+    QVector<UserFramePreset> out;
+    QFile f(userFramePresetsFilePath());
+    if (!f.exists() || !f.open(QIODevice::ReadOnly))
+        return out;
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject())
+        return out;
+    const QJsonArray arr = doc.object().value(QStringLiteral("presets")).toArray();
+    for (const QJsonValue &v : arr) {
+        if (!v.isObject())
+            continue;
+        UserFramePreset p = userFramePresetFromJson(v.toObject());
+        if (!p.id.isEmpty() && !p.name.isEmpty())
+            out.append(p);
+    }
+    return out;
+}
+
+bool Graph::findUserFramePreset(const QString &idOrName, UserFramePreset *out)
+{
+    const QString key = idOrName.trimmed();
+    if (key.isEmpty())
+        return false;
+    const QVector<UserFramePreset> all = listUserFramePresets();
+    for (const UserFramePreset &p : all) {
+        if (p.id.compare(key, Qt::CaseInsensitive) == 0
+            || p.name.compare(key, Qt::CaseInsensitive) == 0) {
+            if (out)
+                *out = p;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Graph::saveUserFramePreset(const UserFramePreset &inPreset, QString *errOut)
+{
+    UserFramePreset p = inPreset;
+    p.name = p.name.trimmed();
+    if (p.name.isEmpty()) {
+        if (errOut)
+            *errOut = QObject::tr("Preset name cannot be empty.");
+        return false;
+    }
+    p.id = p.id.trimmed();
+    if (p.id.isEmpty()) {
+        p.id = QStringLiteral("frame_")
+                + QUuid::createUuid().toString(QUuid::WithoutBraces).left(8);
+    }
+    p.canvasFrameWidth = qBound(0, p.canvasFrameWidth, int(PlotStyleLimits::kAxisLineWidthMax));
+    p.axesLineWidth = qBound(1, p.axesLineWidth, int(PlotStyleLimits::kAxisLineWidthMax));
+    p.majorTicksLength = qBound(0, p.majorTicksLength, 1000);
+    p.minorTicksLength = qBound(0, p.minorTicksLength, 1000);
+    p.ticksLineWidth = qBound(0, p.ticksLineWidth, int(PlotStyleLimits::kAxisLineWidthMax));
+    if (!p.canvasFrameColor.isValid())
+        p.canvasFrameColor = QColor(Qt::black);
+    for (int a = 0; a < 4; ++a) {
+        p.axes[a].majTicksType = qBound(0, p.axes[a].majTicksType, 3);
+        p.axes[a].minTicksType = qBound(0, p.axes[a].minTicksType, 3);
+    }
+
+    QVector<UserFramePreset> all = listUserFramePresets();
+    bool replaced = false;
+    for (int i = 0; i < all.size(); ++i) {
+        if (all[i].id.compare(p.id, Qt::CaseInsensitive) == 0
+            || all[i].name.compare(p.name, Qt::CaseInsensitive) == 0) {
+            p.id = all[i].id;
+            all[i] = p;
+            replaced = true;
+            break;
+        }
+    }
+    if (!replaced)
+        all.append(p);
+    return writeUserFramePresetsJson(all, errOut);
+}
+
+bool Graph::deleteUserFramePreset(const QString &id, QString *errOut)
+{
+    const QString key = id.trimmed();
+    if (key.isEmpty())
+        return false;
+    QVector<UserFramePreset> all = listUserFramePresets();
+    int removed = 0;
+    for (int i = all.size() - 1; i >= 0; --i) {
+        if (all[i].id.compare(key, Qt::CaseInsensitive) == 0
+            || all[i].name.compare(key, Qt::CaseInsensitive) == 0) {
+            all.removeAt(i);
+            ++removed;
+        }
+    }
+    if (removed == 0)
+        return false;
+    return writeUserFramePresetsJson(all, errOut);
+}
+
+Graph::UserFramePreset Graph::captureFramePresetFromGraph(Graph *g, const QString &name)
+{
+    UserFramePreset p;
+    p.name = name.trimmed();
+    if (!g || !g->plotWidget())
+        return p;
+
+    Plot *plt = g->plotWidget();
+    p.canvasFrameOn = g->framed();
+    p.canvasFrameColor = g->canvasFrameColor();
+    p.canvasFrameWidth = g->canvasFrameWidth();
+    p.drawBackbones = g->axesBackbones();
+    p.axesLineWidth = qMax(1, plt->axesLinewidth());
+    p.majorTicksLength = qMax(0, g->majorTickLength());
+    p.minorTicksLength = qMax(0, g->minorTickLength());
+    p.ticksLineWidth = g->hasOwnTicksLinewidth() ? g->ticksLinewidth() : 0;
+
+    const QList<int> majTypes = plt->getMajorTicksType();
+    const QList<int> minTypes = plt->getMinorTicksType();
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        p.axes[a].showAxis = plt->axisEnabled(a);
+        p.axes[a].showBackbone = g->isAxisBackboneVisible(a);
+        const QwtScaleDraw *sd = plt->axisScaleDraw(a);
+        p.axes[a].showLabels = sd && sd->hasComponent(QwtAbstractScaleDraw::Labels);
+        p.axes[a].majTicksType = majTypes.value(a, ScaleDraw::In);
+        p.axes[a].minTicksType = minTypes.value(a, ScaleDraw::In);
+    }
+    if (plt->grid()) {
+        p.zeroLineX = plt->grid()->xZeroLineEnabled();
+        p.zeroLineY = plt->grid()->yZeroLineEnabled();
+    }
+    return p;
+}
+
+void Graph::applyUserFramePreset(const UserFramePreset &preset)
+{
+    if (isPoleFigurePlot() || isTernaryPlot() || isPolarPlot() || isPiePlot())
+        return;
+
+    const bool rightIsColorBar = hasColorScaleOnAxis(QwtPlot::yRight);
+    const bool topIsColorBar = hasColorScaleOnAxis(QwtPlot::xTop);
+
+    if (d_plot->grid()) {
+        d_plot->grid()->enableZeroLineX(preset.zeroLineX);
+        d_plot->grid()->enableZeroLineY(preset.zeroLineY);
+    }
+
+    drawCanvasFrame(preset.canvasFrameOn,
+                    preset.canvasFrameOn ? qMax(1, preset.canvasFrameWidth) : 0,
+                    preset.canvasFrameColor.isValid() ? preset.canvasFrameColor : QColor(Qt::black));
+    drawAxesBackbones(preset.drawBackbones);
+    setAxesLinewidth(qMax(1, preset.axesLineWidth));
+    setTicksLinewidth(qMax(0, preset.ticksLineWidth));
+    setTicksLength(qMax(0, preset.minorTicksLength), qMax(0, preset.majorTicksLength));
+
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        const UserFramePresetAxis &ax = preset.axes[a];
+        if ((a == QwtPlot::yRight && rightIsColorBar) || (a == QwtPlot::xTop && topIsColorBar)) {
+            enableAxis(a, true);
+            setAxisBackboneVisible(a, ax.showBackbone);
+            continue;
+        }
+        enableAxis(a, ax.showAxis);
+        setAxisBackboneVisible(a, ax.showBackbone);
+        if (QwtScaleDraw *sd = d_plot->axisScaleDraw(a))
+            sd->enableComponent(QwtAbstractScaleDraw::Labels, ax.showLabels);
+        d_plot->setMajorTicksType(a, ax.majTicksType);
+        d_plot->setMinorTicksType(a, ax.minTicksType);
+    }
+
+    if (preset.axes[QwtPlot::xTop].showAxis)
+        updateSecondaryAxis(QwtPlot::xTop);
+    if (preset.axes[QwtPlot::yRight].showAxis)
+        updateSecondaryAxis(QwtPlot::yRight);
+
+    if (rightIsColorBar) {
+        enableAxis(QwtPlot::yRight, true);
+        if (QwtScaleDraw *sd = d_plot->axisScaleDraw(QwtPlot::yRight)) {
+            sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
+            sd->enableComponent(QwtAbstractScaleDraw::Ticks, true);
+        }
+        d_plot->setMajorTicksType(QwtPlot::yRight, ScaleDraw::Out);
+        d_plot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::None);
+        if (QwtScaleWidget *sw = d_plot->axisWidget(QwtPlot::yRight)) {
+            if (ScaleDraw *s = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(QwtPlot::yRight)))
+                s->setColorBarBorder(true, sw->colorBarWidth(), qMax(1, sw->penWidth()));
+        }
+    }
+    if (topIsColorBar) {
+        enableAxis(QwtPlot::xTop, true);
+        if (QwtScaleDraw *sd = d_plot->axisScaleDraw(QwtPlot::xTop)) {
+            sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
+            sd->enableComponent(QwtAbstractScaleDraw::Ticks, true);
+        }
+        d_plot->setMajorTicksType(QwtPlot::xTop, ScaleDraw::Out);
+        d_plot->setMinorTicksType(QwtPlot::xTop, ScaleDraw::None);
+        if (QwtScaleWidget *sw = d_plot->axisWidget(QwtPlot::xTop)) {
+            if (ScaleDraw *s = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(QwtPlot::xTop)))
+                s->setColorBarBorder(true, sw->colorBarWidth(), qMax(1, sw->penWidth()));
+        }
+    }
+
+    if (scalePicker)
+        scalePicker->refresh();
     d_plot->replot();
     emit modifiedGraph();
 }

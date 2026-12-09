@@ -863,6 +863,9 @@ public slots:
     void applyFrameBoxPlain();
     void applyFrameOpenL();
     void applyFrameZeroCrossed();
+    void rebuildFramePresetsMenu();
+    void applyUserFramePresetById(const QString &presetId);
+    void saveCurrentAsUserFramePreset();
     void toggleGraphMiniToolbar(bool enabled);
     void syncGraphPageAndToolbarMenuState();
 

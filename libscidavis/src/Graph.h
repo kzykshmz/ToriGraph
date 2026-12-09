@@ -1029,6 +1029,30 @@ public:
         FrameZeroCrossed = 3
     };
 
+    struct UserFramePresetAxis {
+        bool showAxis = true;
+        bool showBackbone = true;
+        bool showLabels = true;
+        int majTicksType = 3; // ScaleDraw::In
+        int minTicksType = 3; // ScaleDraw::In
+    };
+
+    struct UserFramePreset {
+        QString id;
+        QString name;
+        bool canvasFrameOn = false;
+        QColor canvasFrameColor = Qt::black;
+        int canvasFrameWidth = 0;
+        bool drawBackbones = true;
+        int axesLineWidth = 1;
+        int majorTicksLength = 4;
+        int minorTicksLength = 2;
+        int ticksLineWidth = 0; // 0 = Same as frame line
+        UserFramePresetAxis axes[4]; // Indexed by QwtPlot::Axis (0=yLeft, 1=yRight, 2=xBottom, 3=xTop)
+        bool zeroLineX = false;
+        bool zeroLineY = false;
+    };
+
     struct ReferenceLineSpec {
         int orientation = 0; // 0 = Horizontal (Y), 1 = Vertical (X)
         double value = 0.0;
@@ -1043,6 +1067,13 @@ public:
     };
 
     void applyFramePreset(FramePreset preset);
+    static QString userFramePresetsFilePath();
+    static QVector<UserFramePreset> listUserFramePresets();
+    static bool findUserFramePreset(const QString &idOrName, UserFramePreset *out);
+    static bool saveUserFramePreset(const UserFramePreset &preset, QString *errOut = nullptr);
+    static bool deleteUserFramePreset(const QString &id, QString *errOut = nullptr);
+    static UserFramePreset captureFramePresetFromGraph(Graph *g, const QString &name);
+    void applyUserFramePreset(const UserFramePreset &preset);
     void setAxisBackboneVisible(int axis, bool visible);
     bool isAxisBackboneVisible(int axis) const;
     bool hasColorScaleOnAxis(int axis) const;

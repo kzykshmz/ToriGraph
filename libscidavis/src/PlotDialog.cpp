@@ -975,13 +975,10 @@ void PlotDialog::initLayerPage()
 
     geomLayout->addWidget(new QLabel(tr("Frame Presets")), 3, 0);
     boxFramePreset = new QComboBox();
+    boxFramePreset->setObjectName(QStringLiteral("PlotDialogFramePresetCombo"));
     boxFramePreset->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
     boxFramePreset->setMinimumContentsLength(10);
-    boxFramePreset->addItem(tr("Current"), -1);
-    boxFramePreset->addItem(tr("4-Sided Box [Inward Ticks]"), (int)Graph::FrameBoxInwardTicks);
-    boxFramePreset->addItem(tr("4-Sided Box [Plain Top/Right]"), (int)Graph::FrameBoxPlainOpposite);
-    boxFramePreset->addItem(tr("Open L-Frame"), (int)Graph::FrameOpenL);
-    boxFramePreset->addItem(tr("Zero-Crossed"), (int)Graph::FrameZeroCrossed);
+    refreshFramePresetCombo();
     geomLayout->addWidget(boxFramePreset, 3, 1, 1, 2);
     geomLayout->setRowStretch(4, 1);
     initLayerFrameControls();
@@ -2562,6 +2559,7 @@ void PlotDialog::setActiveLayer(LayerItem *item)
                                boxLayerH->value());
     d_layerAspectLoaded = boxAspectRatio->value();
     d_layerKeepLoaded = boxKeepAspect->isChecked();
+    refreshFramePresetCombo();
     boxFramePreset->setCurrentIndex(0);
 
     int parentIdx = -1;
@@ -3325,7 +3323,13 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
         if (!frameEdited && std::fabs(aspect - d_layerAspectLoaded) > 1e-9)
             d_ml->setTargetAspectRatio(aspect);
 
-        int presetVal = boxFramePreset->currentData().toInt();
+        const int presetVal = boxFramePreset->currentData().toInt();
+        bool hasUserPreset = false;
+        Graph::UserFramePreset userPreset;
+        if (presetVal == -2) {
+            const QString userId = boxFramePreset->currentData(Qt::UserRole + 1).toString();
+            hasUserPreset = Graph::findUserFramePreset(userId, &userPreset);
+        }
         QWidgetList allPlots = d_ml->graphPtrs();
 
         LayerItem *selLayerIt = (targetItem && targetItem->type() == LayerItem::LayerTreeItem)
@@ -3351,6 +3355,8 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
             g->setDataInFront(boxDataInFront->isChecked(), false);
             if (presetVal >= 0)
                 g->applyFramePreset(static_cast<Graph::FramePreset>(presetVal));
+            else if (hasUserPreset)
+                g->applyUserFramePreset(userPreset);
             g->replot();
         };
 
@@ -4849,6 +4855,25 @@ void PlotDialog::initLayerFrameControls()
         QScopedValueRollback<bool> linking(d_linkingFrameSize, true);
         boxAspectRatio->setValue(double(boxLayerW->value()) / double(boxLayerH->value()));
     });
+}
+
+void PlotDialog::refreshFramePresetCombo()
+{
+    if (!boxFramePreset)
+        return;
+    QSignalBlocker b(boxFramePreset);
+    boxFramePreset->clear();
+    boxFramePreset->addItem(tr("Current"), -1);
+    boxFramePreset->addItem(tr("4-Sided Box [Inward Ticks]"), (int)Graph::FrameBoxInwardTicks);
+    boxFramePreset->addItem(tr("4-Sided Box [Plain Top/Right]"), (int)Graph::FrameBoxPlainOpposite);
+    boxFramePreset->addItem(tr("Open L-Frame"), (int)Graph::FrameOpenL);
+    boxFramePreset->addItem(tr("Zero-Crossed"), (int)Graph::FrameZeroCrossed);
+    const QVector<Graph::UserFramePreset> userPresets = Graph::listUserFramePresets();
+    for (const Graph::UserFramePreset &p : userPresets) {
+        boxFramePreset->addItem(p.name, -2);
+        const int idx = boxFramePreset->count() - 1;
+        boxFramePreset->setItemData(idx, p.id, Qt::UserRole + 1);
+    }
 }
 
 void PlotDialog::setVisible(bool visible)

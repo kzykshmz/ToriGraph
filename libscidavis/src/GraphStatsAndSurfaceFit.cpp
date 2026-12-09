@@ -6978,6 +6978,11 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
                 g->legend()->setText(g->legendText());
             g->setScale(QwtPlot::xBottom, xLo, xHi);
             g->setScale(QwtPlot::yLeft, wLo, wHi);
+            g->drawCanvasFrame(false, 0);
+            g->drawAxesBackbones(true);
+            g->setAxesLinewidth(1);
+            g->setTicksLinewidth(0);
+            g->setTicksLength(2, 4);
             applyArialGraphFonts(g);
 
             // Linked Top-X Stress/Strength axis (exp(x) or gamma + exp(x)) & Right-Y P_f (%) axis
@@ -7011,6 +7016,11 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
                 }
                 cPlot->setMajorTicksType(QwtPlot::yRight, ScaleDraw::In);
                 cPlot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::In);
+                linked->drawCanvasFrame(false, 0);
+                linked->drawAxesBackbones(true);
+                linked->setAxesLinewidth(1);
+                linked->setTicksLinewidth(0);
+                linked->setTicksLength(2, 4);
                 applyArialGraphFonts(linked);
                 syncWeibullProbRightAxis(g, linked);
 

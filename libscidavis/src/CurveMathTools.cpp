@@ -2143,6 +2143,13 @@ void applyArialToMatSciGraph(Graph *g)
                              normArial(g->defaultTextMarkerFont(), 18),
                              g->textMarkerDefaultColor(),
                              g->textMarkerDefaultBackground());
+    if (!g->isPoleFigurePlot() && !g->isTernaryPlot() && !g->isPolarPlot() && !g->isPiePlot()) {
+        g->drawCanvasFrame(false, 0);
+        g->drawAxesBackbones(true);
+        g->setAxesLinewidth(1);
+        g->setTicksLinewidth(0);
+        g->setTicksLength(2, 4);
+    }
 }
 
 double matSciClipSegmentLengthInRect(double x0, double y0, double x1, double y1, const QRectF &r,

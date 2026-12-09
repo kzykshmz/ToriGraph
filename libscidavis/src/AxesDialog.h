@@ -76,6 +76,9 @@ public:
 
     void setGraph(Graph *g);
 
+    bool addUserFramePresetWithName(const QString &name);
+    void refreshUserFramePresetsList();
+
     Graph::AxisType currentSelectedAxisType();
 
 protected:
@@ -153,6 +156,9 @@ protected:
     QComboBox *boxAxisUnitFormat;
     QCheckBox *boxAxisBackbone;
     QPushButton *btnPresetBoxInward, *btnPresetBoxPlain, *btnPresetOpenL, *btnPresetZeroCrossed;
+    QListWidget *userFramePresetsList = nullptr;
+    QPushButton *btnAddUserFramePreset = nullptr;
+    QPushButton *btnDeleteUserFramePreset = nullptr;
     QWidget *refLinesPage;
     QListWidget *refLinesList;
     QComboBox *refOrientBox, *refStatBox, *refStyleBox;
@@ -230,6 +236,9 @@ public slots:
     void applyPresetBoxPlain();
     void applyPresetOpenL();
     void applyPresetZeroCrossed();
+    void addCurrentUserFramePreset();
+    void deleteSelectedUserFramePreset();
+    void applySelectedUserFramePreset(QListWidgetItem *item);
     void refreshReferenceLinesList();
     void selectReferenceLine(int row);
     void refStatModeChanged(int index);
@@ -368,6 +377,8 @@ protected:
     bool commitBreakRow(int row);
     void ensureAxisRowStaged(int row);
     void stageFramePreset(Graph::FramePreset preset);
+    void stageUserFramePreset(const Graph::UserFramePreset &preset);
+    Graph::UserFramePreset buildUserFramePresetFromUi(const QString &name);
     QString previewAutoAxisTitle(int qwtAxis, Column::UnitFormat fmt) const;
     Graph::ReferenceLineSpec buildRefLineSpecFromUi() const;
     QString formatRefLineListLabel(const Graph::ReferenceLineSpec &sp) const;

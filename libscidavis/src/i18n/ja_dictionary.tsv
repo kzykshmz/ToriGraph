@@ -8348,3 +8348,14 @@ Width and height of the layer frame (the plot area enclosed by the axes). Tick l
 Width / height of the layer frame.	レイヤー枠の幅 / 高さ (縦横比)。
 Use ToriGraph Modern Ribbon Interface	ToriGraph モダンリボン UI を使用
 Use OriginPro-Compatible Menu and 4-Edge Toolbar Interface	OriginPro 互換メニュー・4辺ツールバー UI を使用
+User Presets	ユーザープリセット	AxesDialog
+User axis frame presets	ユーザー軸フレームプリセット	AxesDialog
+Add Current...	現在設定を追加...	AxesDialog
+Add current axis frame settings as a preset	現在の軸フレーム設定をプリセットに追加	AxesDialog
+Remove selected user frame preset	選択したユーザープリセットを削除	AxesDialog
+Add Frame Preset	軸フレームプリセットを追加
+Preset name:	プリセット名:
+Preset name cannot be empty.	プリセット名は空にできません。
+Add &Current as Frame Preset...	現在の設定をフレームプリセットに追加(&C)...	ApplicationWindow
+Apply Axis Frame Preset	軸フレームプリセットの適用	ApplicationWindow
+Saved axis frame preset "%1".	軸フレームプリセット「%1」を保存しました。	ApplicationWindow

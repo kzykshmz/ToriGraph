@@ -1,13 +1,22 @@
 #include "ole_test_common.h"
+#include "AxesDialog.h"
+#include "CurveMathTools.h"
+#include "PlotDialog.h"
 #include "PlotStyleLimits.h"
 
+#include <QComboBox>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QListWidget>
+#include <QMdiArea>
+#include <QMenu>
 #include <QSettings>
 #include <QSpinBox>
 #include <QTemporaryDir>
+#include <QTreeWidget>
 #include <QUndoStack>
 
 #include <algorithm>
@@ -718,6 +727,213 @@ int runSuite148TickAndFrameLineWidth(ApplicationWindow * /*mw*/)
                              && pngImg.pixelColor(0, 0).alpha() == 0,
                      "148k: exported PNG corner pixel not transparent (alpha="
                              << (pngImg.isNull() ? -1 : pngImg.pixelColor(0, 0).alpha()) << ")");
+        }
+
+        // ---- 148l: Unified 1px/4px/2px axis defaults across Plot, style presets, and samples --
+        {
+            std::unique_ptr<Plot> barePlot(new Plot());
+            CHECK148(barePlot->axesLinewidth() == 1 && barePlot->majorTickLength() == 4
+                             && barePlot->minorTickLength() == 2 && !barePlot->hasOwnTicksLinewidth(),
+                     "148l: bare Plot constructor defaults: lw="
+                             << barePlot->axesLinewidth() << " ticks=" << barePlot->majorTickLength()
+                             << "/" << barePlot->minorTickLength());
+
+            if (mlRpc) {
+                if (auto *mdi = w5->findChild<QMdiArea *>())
+                    mdi->setActiveSubWindow(mlRpc);
+                pump148(30);
+                w5->addZoomInsetLayer();
+                for (const char *pid : { "isij_85mm", "slide_28pt", "lab_slide_83mm",
+                                         "journal_2col_175mm" }) {
+                    CHECK148(mlRpc->applyStylePresetById(QString::fromLatin1(pid)),
+                             "148l: preset missing: " << pid);
+                    for (Graph *lg : mlRpc->layersList()) {
+                        if (!lg || !lg->plotWidget())
+                            continue;
+                        CHECK148(lg->plotWidget()->axesLinewidth() == 1
+                                         && lg->majorTickLength() == 4
+                                         && lg->minorTickLength() == 2
+                                         && !lg->hasOwnTicksLinewidth() && !lg->framed()
+                                         && lg->axesBackbones(),
+                                 "148l: preset " << pid << " axis settings drifted: lw="
+                                                 << lg->plotWidget()->axesLinewidth()
+                                                 << " ticks=" << lg->majorTickLength() << "/"
+                                                 << lg->minorTickLength()
+                                                 << " ownTick=" << lg->hasOwnTicksLinewidth()
+                                                 << " framed=" << lg->framed());
+                    }
+                }
+            }
+
+            for (const char *sKey : { "intro_simple_xy", "tensile_alznmg", "weibull_ceramics",
+                                      "tds_hydrogen_3rates", "xrd_aged_alloy" }) {
+                MultiLayer *sml = CurveMathTools::loadSampleDataset(
+                        w5, QString::fromLatin1(sKey), true);
+                CHECK148(sml && !sml->layersList().isEmpty(),
+                         "148l: sample project failed: " << sKey);
+                if (sml) {
+                    for (Graph *lg : sml->layersList()) {
+                        if (!lg || !lg->plotWidget())
+                            continue;
+                        CHECK148(lg->plotWidget()->axesLinewidth() == 1
+                                         && lg->majorTickLength() == 4
+                                         && lg->minorTickLength() == 2
+                                         && !lg->hasOwnTicksLinewidth() && !lg->framed()
+                                         && lg->axesBackbones(),
+                                 "148l: sample " << sKey << " axis defaults mismatch: lw="
+                                                 << lg->plotWidget()->axesLinewidth()
+                                                 << " ticks=" << lg->majorTickLength() << "/"
+                                                 << lg->minorTickLength()
+                                                 << " ownTick=" << lg->hasOwnTicksLinewidth()
+                                                 << " framed=" << lg->framed());
+                    }
+                }
+            }
+        }
+
+        // ---- 148m: Per-user axis frame presets (JSON, AxesDialog, menu, PlotDialog) ----------
+        {
+            QFile::remove(Graph::userFramePresetsFilePath());
+            MultiLayer *mlUser = makeGraph148(w5, QStringLiteral("UserFrame148"));
+            Graph *gu = mlUser ? mlUser->activeGraph() : nullptr;
+            CHECK148(mlUser && gu, "148m: failed to create test graph");
+            if (mlUser && gu) {
+                gu->applyFramePreset(Graph::FrameBoxPlainOpposite);
+                gu->setAxesLinewidth(3);
+                gu->setTicksLength(5, 9);
+                gu->setTicksLinewidth(2);
+
+                const QString presetName = QStringLiteral("Lab Test 3px Frame");
+                AxesDialog axDlg;
+                axDlg.setGraph(gu);
+                CHECK148(axDlg.addUserFramePresetWithName(presetName),
+                         "148m: AxesDialog::addUserFramePresetWithName failed");
+
+                auto *list = axDlg.findChild<QListWidget *>(
+                        QStringLiteral("AxesDialogUserFramePresetsList"));
+                CHECK148(list && list->count() == 1 && list->item(0)->text() == presetName,
+                         "148m: user preset missing from AxesDialog list");
+
+                Graph::UserFramePreset saved;
+                CHECK148(Graph::findUserFramePreset(presetName, &saved)
+                                 && saved.axesLineWidth == 3 && saved.majorTicksLength == 9
+                                 && saved.minorTicksLength == 5 && saved.ticksLineWidth == 2,
+                         "148m: saved user frame preset JSON values mismatch");
+
+                // Mutate graph to Open L 1px, then re-apply via AxesDialog list + Undo
+                gu->applyFramePreset(Graph::FrameOpenL);
+                gu->setAxesLinewidth(1);
+                gu->setTicksLength(2, 4);
+                gu->setTicksLinewidth(0);
+
+                AxesDialog axDlg2;
+                axDlg2.setGraph(gu);
+                auto *list2 = axDlg2.findChild<QListWidget *>(
+                        QStringLiteral("AxesDialogUserFramePresetsList"));
+                CHECK148(list2 && list2->count() == 1, "148m: persisted user preset not reloaded");
+                if (list2 && list2->count() == 1) {
+                    QListWidgetItem *it = list2->item(0);
+                    list2->setCurrentItem(it);
+                    emit list2->itemClicked(it);
+                    CHECK148(axDlg2.updatePlot(), "148m: AxesDialog updatePlot failed");
+                    CHECK148(gu->plotWidget()->axesLinewidth() == 3 && gu->majorTickLength() == 9
+                                     && gu->minorTickLength() == 5 && gu->ticksLinewidth() == 2,
+                             "148m: AxesDialog user preset not applied to graph");
+                    if (mlUser->undoStack() && mlUser->undoStack()->canUndo()) {
+                        mlUser->undoStack()->undo();
+                        pump148(30);
+                        gu = mlUser->activeGraph();
+                        CHECK148(gu && gu->plotWidget()->axesLinewidth() == 1
+                                         && gu->majorTickLength() == 4,
+                                 "148m: AxesDialog user preset Undo failed");
+                    }
+                }
+
+                // Apply via ApplicationWindow Format -> Frame Presets menu
+                gu = mlUser->activeGraph();
+                gu->applyFramePreset(Graph::FrameOpenL);
+                gu->setAxesLinewidth(1);
+                gu->setTicksLength(2, 4);
+                w5->show();
+                mlUser->show();
+                if (auto *mdi = w5->findChild<QMdiArea *>())
+                    mdi->setActiveSubWindow(mlUser);
+                pump148(40);
+                // Find the menu containing actionAddUserFramePreset
+                QAction *addMenuAct =
+                        w5->findChild<QAction *>(QStringLiteral("actionAddUserFramePreset"));
+                CHECK148(addMenuAct != nullptr, "148m: actionAddUserFramePreset missing");
+                QMenu *parentMenu = nullptr;
+                for (QMenu *m : w5->findChildren<QMenu *>()) {
+                    if (m && m->actions().contains(addMenuAct)) {
+                        parentMenu = m;
+                        break;
+                    }
+                }
+                CHECK148(parentMenu != nullptr, "148m: framePresetsMenu not found");
+                if (parentMenu) {
+                    emit parentMenu->aboutToShow();
+                    QAction *userAct = nullptr;
+                    for (QAction *a : parentMenu->actions()) {
+                        if (a && a->text() == presetName) {
+                            userAct = a;
+                            break;
+                        }
+                    }
+                    CHECK148(userAct != nullptr, "148m: user preset missing in framePresetsMenu");
+                    if (userAct) {
+                        userAct->trigger();
+                        pump148(30);
+                        gu = mlUser->activeGraph();
+                        CHECK148(gu && gu->plotWidget()->axesLinewidth() == 3
+                                         && gu->majorTickLength() == 9,
+                                 "148m: framePresetsMenu trigger did not apply user preset");
+                    }
+                }
+
+                // Apply via PlotDialog Frame Presets combo
+                gu = mlUser->activeGraph();
+                gu->applyFramePreset(Graph::FrameOpenL);
+                gu->setAxesLinewidth(1);
+                gu->setTicksLength(2, 4);
+                PlotDialog pd(true, w5);
+                pd.setMultiLayer(mlUser);
+                pd.show();
+                pump148(40);
+                if (QTreeWidget *tree = pd.findChild<QTreeWidget *>()) {
+                    tree->expandAll();
+                    QList<QTreeWidgetItem *> allItems =
+                            tree->findItems(QString(), Qt::MatchContains | Qt::MatchRecursive);
+                    for (QTreeWidgetItem *ti : allItems) {
+                        if (ti && ti->type() == LayerItem::LayerTreeItem) {
+                            tree->setCurrentItem(ti);
+                            break;
+                        }
+                    }
+                    pump148(20);
+                }
+                auto *combo = pd.findChild<QComboBox *>(
+                        QStringLiteral("PlotDialogFramePresetCombo"));
+                CHECK148(combo && combo->findText(presetName) >= 0,
+                         "148m: user preset missing in PlotDialogFramePresetCombo");
+                if (combo) {
+                    combo->setCurrentIndex(combo->findText(presetName));
+                    bool okPd = false;
+                    QMetaObject::invokeMethod(&pd, "acceptParams", Qt::DirectConnection,
+                                              Q_RETURN_ARG(bool, okPd));
+                    pump148(60);
+                    gu = mlUser->activeGraph();
+                    CHECK148(okPd && gu && gu->plotWidget()->axesLinewidth() == 3
+                                     && gu->majorTickLength() == 9,
+                             "148m: PlotDialogFramePresetCombo did not apply user preset");
+                }
+
+                CHECK148(Graph::deleteUserFramePreset(saved.id),
+                         "148m: Graph::deleteUserFramePreset failed");
+                CHECK148(Graph::listUserFramePresets().isEmpty(),
+                         "148m: user preset still present after delete");
+            }
+            QFile::remove(Graph::userFramePresetsFilePath());
         }
         deleteWindow148(w5);
     }

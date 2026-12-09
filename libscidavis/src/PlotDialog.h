@@ -367,6 +367,7 @@ private:
     bool d_initialSizeFitted = false;
     void initLayerFrameControls();
     void fitInitialSizeToContents();
+    void refreshFramePresetCombo();
     QComboBox *boxFramePreset;
     QComboBox *boxLinkParentLayer, *boxLinkXMode, *boxLinkYMode;
     QLineEdit *editLinkXFormula, *editLinkYFormula;

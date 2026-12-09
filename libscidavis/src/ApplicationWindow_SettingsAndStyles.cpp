@@ -2589,10 +2589,12 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     settings.beginGroup("/General");
     titleOn = migrateToriGraphStyle ? false : settings.value("/Title", false).toBool();
     allAxesOn = migrateToriGraphStyle ? true : settings.value("/AllAxes", true).toBool();
-    canvasFrameOn = settings.value("/CanvasFrame", false).toBool();
-    canvasFrameWidth = settings.value("/CanvasFrameWidth", 0).toInt();
+    canvasFrameOn = migrateV8Defaults ? false : settings.value("/CanvasFrame", false).toBool();
+    canvasFrameWidth = migrateV8Defaults ? 0 : settings.value("/CanvasFrameWidth", 0).toInt();
     defaultPlotMargin = migrateToriGraphStyle ? 14 : settings.value("/Margin", 14).toInt();
-    drawBackbones = migrateToriGraphStyle ? true : settings.value("/AxesBackbones", true).toBool();
+    drawBackbones = (migrateToriGraphStyle || migrateV8Defaults)
+            ? true
+            : settings.value("/AxesBackbones", true).toBool();
     axesLineWidth = (migrateToriGraphStyle || migrateV8Defaults)
             ? 1
             : settings.value("/AxesLineWidth", 1).toInt();
@@ -2650,7 +2652,7 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     majTicksLength = (migrateToriGraphStyle || migrateTickLengthDefaults || migrateV8Defaults)
             ? 4
             : settings.value("/MajTicksLength", 4).toInt();
-    ticksLineWidth = qMax(0, settings.value("/LineWidth", 0).toInt());
+    ticksLineWidth = migrateV8Defaults ? 0 : qMax(0, settings.value("/LineWidth", 0).toInt());
     settings.endGroup(); // Ticks
 
     settings.beginGroup("/Legend");
@@ -3967,6 +3969,47 @@ void ApplicationWindow::applyFrameZeroCrossed()
     if (ml)
         ml->pushUndoSnapshot(tr("Apply Frame Preset"), before);
     emit modified();
+}
+
+void ApplicationWindow::applyUserFramePresetById(const QString &presetId)
+{
+    Graph *g = activeGraphForAnalysis(this, d_workspace, btnPointer, false);
+    if (!g)
+        return;
+    Graph::UserFramePreset preset;
+    if (!Graph::findUserFramePreset(presetId, &preset))
+        return;
+    MultiLayer *ml = g->multiLayerParent();
+    const QString before = ml ? ml->captureUndoSnapshot() : QString();
+    g->applyUserFramePreset(preset);
+    if (ml)
+        ml->pushUndoSnapshot(tr("Apply Axis Frame Preset"), before);
+    if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
+        d_graph_inspector_dock->setTargetMultiLayer(ml, true);
+    updateUndoRedoActionsForActiveWindow();
+    emit modified();
+}
+
+void ApplicationWindow::saveCurrentAsUserFramePreset()
+{
+    Graph *g = activeGraphForAnalysis(this, d_workspace, btnPointer, false);
+    if (!g)
+        return;
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("Add Frame Preset"), tr("Preset name:"),
+                                               QLineEdit::Normal, QString(), &ok);
+    if (!ok || name.trimmed().isEmpty())
+        return;
+    const Graph::UserFramePreset spec = Graph::captureFramePresetFromGraph(g, name.trimmed());
+    QString err;
+    if (!Graph::saveUserFramePreset(spec, &err)) {
+        if (!isNonInteractiveContext(this))
+            QMessageBox::warning(this, tr("Add Frame Preset"), err);
+        return;
+    }
+    rebuildFramePresetsMenu();
+    if (statusBar())
+        statusBar()->showMessage(tr("Saved axis frame preset \"%1\".").arg(spec.name), 3000);
 }
 
 void ApplicationWindow::toggleGraphMiniToolbar(bool enabled)

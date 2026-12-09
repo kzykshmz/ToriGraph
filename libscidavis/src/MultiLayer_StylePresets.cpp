@@ -413,6 +413,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 gr->drawCanvasFrame(false, 0);
                 gr->drawAxesBackbones(false);
             } else if (!gr->isTernaryPlot() && !gr->isPolarPlot() && !gr->isPiePlot()) {
+                gr->drawCanvasFrame(false, 0);
                 gr->applyFramePreset(framePreset);
                 for (int k = 0; k < graphsList.count(); ++k) {
                     Graph *ch = qobject_cast<Graph *>(graphsList.at(k));
@@ -450,9 +451,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
 
         gr->setTicksLinewidth(0); // プリセットでは目盛線を枠線と同じ太さにする
         if (isInset) {
-            gr->setAxesLinewidth(isSlidePreset ? 2 : 1);
-            gr->setTicksLength(isSlidePreset ? 3 : 2,
-                               isSlidePreset ? 6 : 4);
+            gr->setAxesLinewidth(1);
+            gr->setTicksLength(2, 4);
         } else {
             gr->setAxesLinewidth(axisLw);
             gr->changeTicksLength(minTickLen, majTickLen);
@@ -2119,9 +2119,9 @@ QVector<MultiLayer::GraphStylePresetSpec> MultiLayer::defaultBuiltInStylePresets
     isij.targetDpi = 600;
     isij.marginPx = 6;
     isij.framePreset = static_cast<int>(Graph::FrameBoxInwardTicks);
-    isij.axisLineWidth = 2;
-    isij.minorTickLen = 4;
-    isij.majorTickLen = 8;
+    isij.axisLineWidth = 1;
+    isij.minorTickLen = 2;
+    isij.majorTickLen = 4;
     isij.fontFamily = QStringLiteral("Arial");
     isij.axisTitlePt = 11.0;
     isij.tickLabelPt = 10.0;
@@ -2144,9 +2144,9 @@ QVector<MultiLayer::GraphStylePresetSpec> MultiLayer::defaultBuiltInStylePresets
     slide.targetDpi = 300;
     slide.marginPx = 10;
     slide.framePreset = static_cast<int>(Graph::FrameBoxInwardTicks);
-    slide.axisLineWidth = 3;
-    slide.minorTickLen = 6;
-    slide.majorTickLen = 12;
+    slide.axisLineWidth = 1;
+    slide.minorTickLen = 2;
+    slide.majorTickLen = 4;
     slide.fontFamily = QStringLiteral("Arial");
     slide.axisTitlePt = 28.0;
     slide.tickLabelPt = 28.0;
@@ -2175,9 +2175,9 @@ QVector<MultiLayer::GraphStylePresetSpec> MultiLayer::defaultBuiltInStylePresets
     lab.targetDpi = 600;
     lab.marginPx = 6;
     lab.framePreset = static_cast<int>(Graph::FrameBoxInwardTicks);
-    lab.axisLineWidth = 2;
-    lab.minorTickLen = 4;
-    lab.majorTickLen = 8;
+    lab.axisLineWidth = 1;
+    lab.minorTickLen = 2;
+    lab.majorTickLen = 4;
     lab.fontFamily = QStringLiteral("Arial");
     lab.axisTitlePt = 12.9;
     lab.tickLabelPt = 12.9;
@@ -2202,9 +2202,9 @@ QVector<MultiLayer::GraphStylePresetSpec> MultiLayer::defaultBuiltInStylePresets
     twoCol.targetDpi = 600;
     twoCol.marginPx = 6;
     twoCol.framePreset = static_cast<int>(Graph::FrameBoxInwardTicks);
-    twoCol.axisLineWidth = 2;
-    twoCol.minorTickLen = 4;
-    twoCol.majorTickLen = 8;
+    twoCol.axisLineWidth = 1;
+    twoCol.minorTickLen = 2;
+    twoCol.majorTickLen = 4;
     twoCol.fontFamily = QStringLiteral("Arial");
     twoCol.axisTitlePt = 11.0;
     twoCol.tickLabelPt = 10.0;

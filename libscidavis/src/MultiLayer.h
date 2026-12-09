@@ -109,9 +109,9 @@ public:
         int targetDpi = 600;
         int marginPx = 6;
         int framePreset = 0; // Graph::FramePreset
-        int axisLineWidth = 2;
-        int minorTickLen = 4;
-        int majorTickLen = 8;
+        int axisLineWidth = 1;
+        int minorTickLen = 2;
+        int majorTickLen = 4;
         QString fontFamily = QStringLiteral("Arial");
         double axisTitlePt = 11.0;
         double tickLabelPt = 10.0;
