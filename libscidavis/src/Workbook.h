@@ -153,6 +153,8 @@ private:
     void scheduleRefresh(const QString &book);
     void armPendingRefreshTimer();
     void refreshBar(Table *t, const Book &b);
+    void syncBookWindowTitles(const Book &b);
+    void syncActiveUiForBook(const Book *b) const;
     static void removeBar(Table *t);
     void showRenameSheetDialog(Table *t);
     void showRenameBookDialog(const QString &book);
@@ -182,6 +184,7 @@ private:
     bool d_create_book_cache_active = false;
     bool d_refresh_timer_armed = false;
     bool d_batch_updating = false;
+    bool d_updating_titles = false;
     bool d_switching = false;
     bool d_shutdown = false;
 };

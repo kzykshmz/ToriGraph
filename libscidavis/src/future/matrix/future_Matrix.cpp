@@ -33,6 +33,7 @@
 #include "core/future_Folder.h"
 #include "matrixcommands.h"
 #include "table/AsciiTableImportFilter.h"
+#include "table/future_Table.h"
 #include "lib/ActionManager.h"
 #include "lib/XmlStreamReader.h"
 #include "IconLoader.h"
@@ -1243,6 +1244,7 @@ void Matrix::save(QXmlStreamWriter *writer) const
     writeBasicAttributes(writer);
     writer->writeAttribute("columns", QString::number(cols));
     writer->writeAttribute("rows", QString::number(rows));
+    writer->writeAttribute("formula_log_base", "10");
     writeCommentElement(writer);
     writer->writeStartElement("formula");
     writer->writeCharacters(formula());
@@ -1295,6 +1297,10 @@ bool Matrix::load(XmlStreamReader *reader)
 
         if (!readBasicAttributes(reader))
             return false;
+
+        const bool migrateLegacyLog =
+                (reader->attributes().value("formula_log_base") != QLatin1String("10")
+                 && property("_tg_formula_log_base").toString() != QLatin1String("10"));
 
         // read dimensions
         bool ok1, ok2;
@@ -1354,6 +1360,11 @@ bool Matrix::load(XmlStreamReader *reader)
             }
         }
         d_matrix_private->blockChangeSignals(false);
+        if (migrateLegacyLog && !formula().isEmpty()) {
+            const QString newF = future::Table::migrateLegacyLogToLn(formula());
+            if (newF != formula())
+                setFormula(newF);
+        }
         if (!reader->hasError() && rowCount() > 0 && columnCount() > 0)
             emit dataChanged(0, 0, rowCount() - 1, columnCount() - 1);
     } else // no matrix element

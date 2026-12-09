@@ -242,12 +242,12 @@ QString WorkbookManager::sheetDisplayLabel(const Table *t) const
     const Book *b = bookFor(t);
     if (!b || !t)
         return QString();
+    const QString custom = t->property("_tg_sheet_label").toString().trimmed();
+    if (!custom.isEmpty())
+        return custom;
     const QString tName = const_cast<Table *>(t)->name();
     QString lbl = sheetLabel(b->prefix, tName);
     if (lbl == b->name || lbl == b->prefix) {
-        const QString custom = t->property("_tg_sheet_label").toString().trimmed();
-        if (!custom.isEmpty())
-            return custom;
         if (qApp && qApp->property("_tg_origin_pro_ui_style").toBool())
             return QStringLiteral("Sheet1");
     }
@@ -437,6 +437,12 @@ void WorkbookManager::watch(Table *t)
         if (const Book *b = bookFor(t))
             scheduleRefresh(b->name);
     });
+    connect(t, &QWidget::windowTitleChanged, this, [this, t]() {
+        if (d_shutdown || d_updating_titles)
+            return;
+        if (const Book *b = bookFor(t))
+            syncBookWindowTitles(*b);
+    });
     d_user_hidden[t] = d_app ? d_app->hidden(t) : false;
     d_last_geometry[t] = t->geometry();
     d_last_maximized[t] = t->isMaximized();
@@ -460,6 +466,7 @@ void WorkbookManager::unwatch(Table *t)
     d_last_geometry.remove(t);
     d_last_maximized.remove(t);
     removeBar(t);
+    t->setCaptionPolicy(t->captionPolicy());
 }
 
 void WorkbookManager::switchAdjacentSheet(Table *t, int delta)
@@ -570,7 +577,29 @@ QString WorkbookManager::createBook(const QString &name, int sheetCount, QString
         return QString();
     }
     sheetCount = std::max(1, std::min(sheetCount, 255));
-    const QString bookName = uniqueBookName(name.isEmpty() ? QStringLiteral("Book") : name);
+    QString bookName;
+    if (name.isEmpty()) {
+        const QString base =
+                sanitizeName(d_app ? d_app->defaultTableBaseName() : QStringLiteral("Book"));
+        const QString effBase = base.isEmpty() ? QStringLiteral("Book") : base;
+        auto nameOrPrefixUsed = [this](const QString &cand) {
+            for (const Book &bk : d_books) {
+                if (bk.name.compare(cand, Qt::CaseInsensitive) == 0
+                    || bk.prefix.compare(cand, Qt::CaseInsensitive) == 0)
+                    return true;
+            }
+            return d_app && d_app->alreadyUsedName(cand);
+        };
+        for (int i = 1;; ++i) {
+            const QString cand = effBase + QString::number(i);
+            if (!nameOrPrefixUsed(cand)) {
+                bookName = cand;
+                break;
+            }
+        }
+    } else {
+        bookName = uniqueBookName(name);
+    }
     Book nb;
     nb.name = bookName;
     nb.prefix = bookName;
@@ -866,7 +895,7 @@ Table *WorkbookManager::duplicateSheet(Table *t, QString *err)
     }
     const QString bookName = b->name;
     const int idx = b->sheets.indexOf(t);
-    const QString srcLabel = sheetLabel(b->prefix, t->name());
+    const QString srcLabel = sheetDisplayLabel(t);
     const QString baseLabel = srcLabel.isEmpty() ? QStringLiteral("Sheet_Copy")
                                                  : (srcLabel + QStringLiteral("_Copy"));
     QPointer<Table> srcPtr(t);
@@ -1091,6 +1120,7 @@ bool WorkbookManager::renameSheet(Table *t, const QString &label, QString *err)
                             .arg(newName));
         return false;
     }
+    t->setProperty("_tg_sheet_label", QVariant());
     refreshBars(bookName);
     return true;
 }
@@ -1552,6 +1582,40 @@ void WorkbookManager::armPendingRefreshTimer()
     });
 }
 
+void WorkbookManager::syncBookWindowTitles(const Book &b)
+{
+    if (d_shutdown || d_updating_titles)
+        return;
+    d_updating_titles = true;
+    for (Table *s : b.sheets) {
+        if (!s)
+            continue;
+        QString targetTitle = b.name;
+        if (s->captionPolicy() == MyWidget::Label && !s->windowLabel().isEmpty())
+            targetTitle = s->windowLabel();
+        else if (s->captionPolicy() == MyWidget::Both && !s->windowLabel().isEmpty())
+            targetTitle = b.name + QStringLiteral(" - ") + s->windowLabel();
+        if (s->windowTitle() != targetTitle)
+            s->setWindowTitle(targetTitle);
+    }
+    d_updating_titles = false;
+}
+
+void WorkbookManager::syncActiveUiForBook(const Book *b) const
+{
+    if (!d_app || d_shutdown || d_batch_updating || !b)
+        return;
+    QMdiSubWindow *act = d_app->activeWindow();
+    if (!act)
+        return;
+    for (Table *s : b->sheets) {
+        if (s == act) {
+            d_app->windowActivated(act);
+            return;
+        }
+    }
+}
+
 void WorkbookManager::refreshBars(const QString &book)
 {
     if (d_batch_updating || d_shutdown)
@@ -1565,10 +1629,12 @@ void WorkbookManager::refreshBars(const QString &book)
         return;
     }
     const Book copy = *b;
+    syncBookWindowTitles(copy);
     for (Table *t : copy.sheets) {
         if (t && (isShown(t) || t == copy.current))
             refreshBar(t, copy);
     }
+    syncActiveUiForBook(&copy);
 }
 
 void WorkbookManager::refreshBar(Table *t, const Book &b)
@@ -1706,7 +1772,7 @@ void WorkbookManager::refreshBar(Table *t, const Book &b)
     int cur = 0;
     for (int i = 0; i < b.sheets.size(); ++i) {
         Table *s = b.sheets.at(i);
-        const QString label = sheetLabel(b.prefix, s->name());
+        const QString label = sheetDisplayLabel(s);
         if (i >= tabs->count())
             tabs->addTab(label);
         else if (tabs->tabText(i) != label)
@@ -1740,7 +1806,7 @@ void WorkbookManager::showRenameSheetDialog(Table *t)
         return;
     QPointer<Table> safe(t);
     bool ok = false;
-    const QString cur = sheetLabel(b->prefix, t->name());
+    const QString cur = sheetDisplayLabel(t);
     const QString text = QInputDialog::getText(
             d_app, wbTr("Rename Sheet"),
             wbTr("Sheet name (letters, digits, _ or -).\nGraphs and column formulas that name "

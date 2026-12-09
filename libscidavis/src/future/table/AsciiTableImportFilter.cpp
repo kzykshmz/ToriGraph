@@ -34,6 +34,9 @@
 #include "core/column/Column.h"
 #include "core/datatypes/Double2StringFilter.h"
 #include "core/datatypes/String2DoubleFilter.h"
+#include "core/datatypes/DateTime2StringFilter.h"
+#include "core/datatypes/String2DateTimeFilter.h"
+#include "core/datatypes/NumericDateTimeBaseFilter.h"
 
 #include <QCoreApplication>
 #include <QFile>
@@ -4458,9 +4461,101 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         if (useText[c]) {
             if (!strVecs[static_cast<size_t>(c)])
                 strVecs[static_cast<size_t>(c)].reset(new QStringList());
-            col = new Column(shortName, std::move(strVecs[static_cast<size_t>(c)]),
-                             IntervalAttribute<bool>());
-            colIsNumeric[c] = false;
+
+            const QStringList &rawCells = *strVecs[static_cast<size_t>(c)];
+            bool tryDateTime = convertToNumeric && !rawCells.isEmpty();
+            bool sawDateOnly = false;
+            bool sawDateTime = false;
+            bool sawTimeOnly = false;
+            bool sawFraction = false;
+            int nonEmptyCount = 0;
+            if (tryDateTime) {
+                static const QRegularExpression kIsoDateTimeRx(QStringLiteral(
+                        "^\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}[T ]\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,](\\d+))?)?(?:Z|[+-]\\d{2}:?\\d{2})?$"));
+                static const QRegularExpression kIsoDateRx(
+                        QStringLiteral("^\\d{4}[-/]\\d{1,2}[-/]\\d{1,2}$"));
+                static const QRegularExpression kIsoTimeRx(
+                        QStringLiteral("^\\d{1,2}:\\d{2}:\\d{2}(?:[.,](\\d+))?$"));
+                for (const QString &rawCell : rawCells) {
+                    const QString trimmed = rawCell.trimmed();
+                    if (trimmed.isEmpty())
+                        continue;
+                    ++nonEmptyCount;
+                    const QRegularExpressionMatch mdt = kIsoDateTimeRx.match(trimmed);
+                    if (mdt.hasMatch()) {
+                        sawDateTime = true;
+                        if (!mdt.captured(1).isEmpty())
+                            sawFraction = true;
+                        continue;
+                    }
+                    if (kIsoDateRx.match(trimmed).hasMatch()) {
+                        sawDateOnly = true;
+                        continue;
+                    }
+                    const QRegularExpressionMatch mt = kIsoTimeRx.match(trimmed);
+                    if (mt.hasMatch()) {
+                        sawTimeOnly = true;
+                        if (!mt.captured(1).isEmpty())
+                            sawFraction = true;
+                        continue;
+                    }
+                    tryDateTime = false;
+                    break;
+                }
+                if (nonEmptyCount == 0)
+                    tryDateTime = false;
+            }
+
+            if (tryDateTime) {
+                QString dtFmt = QStringLiteral("yyyy-MM-dd hh:mm:ss");
+                if (sawDateTime || (sawDateOnly && sawTimeOnly)) {
+                    dtFmt = sawFraction ? QStringLiteral("yyyy-MM-dd hh:mm:ss.zzz")
+                                        : QStringLiteral("yyyy-MM-dd hh:mm:ss");
+                } else if (sawDateOnly) {
+                    dtFmt = QStringLiteral("yyyy-MM-dd");
+                } else if (sawTimeOnly) {
+                    dtFmt = sawFraction ? QStringLiteral("hh:mm:ss.zzz")
+                                        : QStringLiteral("hh:mm:ss");
+                }
+                String2DateTimeFilter dtParser(dtFmt);
+                auto dtVec = std::unique_ptr<QList<QDateTime>>(new QList<QDateTime>());
+                dtVec->reserve(rawCells.size());
+                IntervalAttribute<bool> dtInvalid;
+                bool allParsed = true;
+                for (int r = 0; r < rawCells.size(); ++r) {
+                    const QString trimmed = rawCells.at(r).trimmed();
+                    if (trimmed.isEmpty()) {
+                        dtVec->append(QDateTime());
+                        dtInvalid.setValue(r, true);
+                        continue;
+                    }
+                    const QDateTime wall = dtParser.wallClockFromText(trimmed);
+                    const QDateTime localDt =
+                            wall.isValid() ? NumericDateTimeBaseFilter::localWallClock(wall)
+                                           : QDateTime();
+                    if (!localDt.isValid()) {
+                        allParsed = false;
+                        break;
+                    }
+                    dtVec->append(localDt);
+                }
+                if (allParsed) {
+                    col = new Column(shortName, std::move(dtVec), dtInvalid);
+                    if (auto *dtOut = qobject_cast<DateTime2StringFilter *>(col->outputFilter()))
+                        dtOut->setFormat(dtFmt);
+                    if (auto *dtIn = qobject_cast<String2DateTimeFilter *>(col->inputFilter()))
+                        dtIn->setFormat(dtFmt);
+                    invalidAttrs[c] = dtInvalid;
+                    strayNonNumCount[c] = 0;
+                    colIsNumeric[c] = true;
+                }
+            }
+
+            if (!col) {
+                col = new Column(shortName, std::move(strVecs[static_cast<size_t>(c)]),
+                                 IntervalAttribute<bool>());
+                colIsNumeric[c] = false;
+            }
         } else {
             col = new Column(shortName, std::move(numVecs[static_cast<size_t>(c)]),
                              invalidAttrs[c]);

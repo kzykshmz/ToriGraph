@@ -467,7 +467,7 @@ int runSuite150OriginGuiFixesWave1(ApplicationWindow * /*mw*/)
             t->setCell(r, 3, double((r + 1) * 5.0));
         }
 
-        // S-11: ErrDialog for Y1 (col 1) must NOT pick col 2 (which is X2!)
+        // S-11: ErrDialog for Y1 (col 1) must NOT pick col 2 (X2) or col 3 (Y2), and must leave blank (-1)
         QList<MyWidget *> tbls{ t };
         ErrDialog ed(w);
         ed.setCurveNames(QStringList{ QStringLiteral("G150Tbl_2") });
@@ -477,8 +477,8 @@ int runSuite150OriginGuiFixesWave1(ApplicationWindow * /*mw*/)
         CHECK150(edCombos.size() >= 3, "g: S-11 ErrDialog has 3 combos");
         if (edCombos.size() >= 3) {
             const int chosenIdx = edCombos.at(2)->currentIndex();
-            CHECK150(chosenIdx != 2,
-                     "g: S-11 ErrDialog must not preselect curve 2's X column (idx=2)");
+            CHECK150(chosenIdx == -1,
+                     "g: S-11 ErrDialog must leave error column blank (-1) when only X/Y columns exist");
         }
 
         // S-09: Running fitLinear while worksheet is active plots selected Y column & fits instead of no-op

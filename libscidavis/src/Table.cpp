@@ -487,6 +487,8 @@ void Table::handleColumnsRemoved(int first, int count)
     }
     for (const QString &cn : names)
         emit removedCol(cn);
+    if (d_auto_recalc_formulas && !d_in_auto_recalc && !isUndoRedoReplaying() && numCols() > 0)
+        scheduleOrRunDependentRecalc(-1, 0);
 }
 
 void Table::handleRowChange()
@@ -876,6 +878,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
     Column *col_ptr = column(col);
     if (!col_ptr || !scriptEnv)
         return false;
+    QList<Interval<int>> evalIntervals;
     const bool ok = [&]() -> bool {
 
     if (only_selected_rows && selectedRowCount(false) < 2)
@@ -895,6 +898,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                 Interval<int>::subtractIntervalFromList(&formula_intervals, i);
         }
     }
+    evalIntervals = formula_intervals;
 
     foreach (Interval<int> interval, formula_intervals) {
         QString formula = col_ptr->formula(interval.start());
@@ -1029,6 +1033,46 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
     }
     return true;
     }();
+    if (!ok) {
+        const int tableRows = numRows();
+        for (const Interval<int> &iv : evalIntervals) {
+            int startRow = qMax(0, iv.start());
+            int endRow = iv.end();
+            if (tableRows > 0 && endRow >= tableRows)
+                endRow = tableRows - 1;
+            if (startRow > endRow)
+                continue;
+            if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
+                int r = startRow;
+                while (r <= endRow) {
+                    if (col_ptr->isInvalid(r)) {
+                        ++r;
+                        continue;
+                    }
+                    int rEnd = r;
+                    while (rEnd + 1 <= endRow && !col_ptr->isInvalid(rEnd + 1))
+                        ++rEnd;
+                    col_ptr->setInvalid(Interval<int>(r, rEnd), true);
+                    r = rEnd + 1;
+                }
+            } else if (auto *strCol = col_ptr->asStringColumn()) {
+                bool anyNonEmpty = false;
+                for (int r = startRow; r <= endRow; ++r) {
+                    if (!strCol->textAt(r).isEmpty()) {
+                        anyNonEmpty = true;
+                        break;
+                    }
+                }
+                if (anyNonEmpty) {
+                    QStringList blanks;
+                    blanks.reserve(endRow - startRow + 1);
+                    for (int r = startRow; r <= endRow; ++r)
+                        blanks << QString();
+                    strCol->replaceTexts(startRow, blanks);
+                }
+            }
+        }
+    }
     if (!ok && errorOut && errorOut->isEmpty())
         *errorOut = tr("The formula could not be evaluated.");
     // a successful manual or automatic recalculation clears the error mark of the column
@@ -1264,14 +1308,16 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
 {
     static const QRegularExpression kRef(QStringLiteral(
             "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_|wcol)\\s*\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
-    static const QRegularExpression kCapitalCell(QStringLiteral(
-            "(?<![A-Za-z0-9_])Cell\\s*\\(\\s*[^,()]+\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*\\)"));
+    static const QRegularExpression kTwoArgCell(QStringLiteral(
+            "(?<![A-Za-z0-9_])(cell|Cell)\\s*\\(\\s*([^,()]+)\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*\\)"));
     bool allResolved = true;
     selfWithoutRow = false;
     QRegularExpressionMatchIterator it = kRef.globalMatch(formula);
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
         const QString fn = m.captured(1);
+        if (fn == QLatin1String("cell") && m.capturedStart(3) < 0)
+            continue; // cell(row, col) with unquoted row arg is handled by kTwoArgCell
         const bool hasRowArg = (m.captured(4) == QLatin1String(","));
         int afterClose = m.capturedEnd(0);
         while (afterClose < formula.size() && formula.at(afterClose).isSpace())
@@ -1320,16 +1366,19 @@ static bool collectSameTableRefs(Table *tbl, int ownCol, const QString &formula,
         }
         refs.insert(idx);
     }
-    QRegularExpressionMatchIterator itCell = kCapitalCell.globalMatch(formula);
+    QRegularExpressionMatchIterator itCell = kTwoArgCell.globalMatch(formula);
     while (itCell.hasNext()) {
         const QRegularExpressionMatch m = itCell.next();
+        if (m.captured(1) == QLatin1String("cell")
+            && m.captured(2).trimmed().startsWith(QLatin1Char('"')))
+            continue;
         int idx = -1;
-        if (m.capturedStart(2) >= 0) {
-            QString decoded = m.captured(2);
+        if (m.capturedStart(4) >= 0) {
+            QString decoded = m.captured(4);
             decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
             idx = resolveFormulaColIndex(tbl, decoded);
         } else {
-            const QString arg = m.captured(1).trimmed();
+            const QString arg = m.captured(3).trimmed();
             bool isNum = false;
             const int n = arg.toInt(&isNum);
             if (isNum)
@@ -1364,8 +1413,8 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
 {
     static const QRegularExpression kColRef(QStringLiteral(
             "(?<![A-Za-z0-9_])(col|column|column_|cell|cell_|wcol)\\s*\\(\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
-    static const QRegularExpression kCapitalCell(QStringLiteral(
-            "(?<![A-Za-z0-9_])Cell\\s*\\(\\s*[^,()]+\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*\\)"));
+    static const QRegularExpression kTwoArgCell(QStringLiteral(
+            "(?<![A-Za-z0-9_])(cell|Cell)\\s*\\(\\s*([^,()]+)\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*\\)"));
     static const QRegularExpression kTableColRef(QStringLiteral(
             "(?<![A-Za-z0-9_])(tablecol|column__)\\s*\\(\\s*\"((?:[^\"\\\\]|\\\\.)*)\"\\s*,\\s*(\"((?:[^\"\\\\]|\\\\.)*)\"|[^,()]*)\\s*(,|\\))"));
 
@@ -1374,6 +1423,8 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
     while (it.hasNext()) {
         const QRegularExpressionMatch m = it.next();
         const QString fn = m.captured(1);
+        if (fn == QLatin1String("cell") && m.capturedStart(3) < 0)
+            continue; // cell(row, col) with unquoted row arg is handled by kTwoArgCell
         const bool hasRowArg = (m.captured(4) == QLatin1String(","));
         int afterClose = m.capturedEnd(0);
         while (afterClose < formula.size() && formula.at(afterClose).isSpace())
@@ -1389,6 +1440,20 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
                 QString decoded = raw;
                 decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
                 idx = resolveFormulaColIndex(ownerTbl, decoded);
+                if (idx < 0 && raw.contains(QLatin1Char('/'))) {
+                    const QStringList parts = splitUnescapedFormulaPath(raw);
+                    if (parts.size() >= 2) {
+                        const QString &tablePart = parts.at(parts.size() - 2);
+                        if (tablePart != ownerTbl->name()) {
+                            targetTbl = tablesByName.value(tablePart, nullptr);
+                            if (!targetTbl) {
+                                allResolved = false;
+                                continue;
+                            }
+                        }
+                        idx = resolveFormulaColIndex(targetTbl, parts.last());
+                    }
+                }
             } else {
                 const QStringList parts = splitUnescapedFormulaPath(raw);
                 if (parts.size() == 1) {
@@ -1427,16 +1492,19 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         refs.insert(qMakePair(targetTbl, idx));
     }
 
-    QRegularExpressionMatchIterator itCell = kCapitalCell.globalMatch(formula);
+    QRegularExpressionMatchIterator itCell = kTwoArgCell.globalMatch(formula);
     while (itCell.hasNext()) {
         const QRegularExpressionMatch m = itCell.next();
+        if (m.captured(1) == QLatin1String("cell")
+            && m.captured(2).trimmed().startsWith(QLatin1Char('"')))
+            continue;
         int idx = -1;
-        if (m.capturedStart(2) >= 0) {
-            QString decoded = m.captured(2);
+        if (m.capturedStart(4) >= 0) {
+            QString decoded = m.captured(4);
             decoded.replace(QLatin1String("\\\""), QLatin1String("\""));
             idx = resolveFormulaColIndex(ownerTbl, decoded);
         } else {
-            const QString arg = m.captured(1).trimmed();
+            const QString arg = m.captured(3).trimmed();
             bool isNum = false;
             const int n = arg.toInt(&isNum);
             if (isNum)
@@ -2082,6 +2150,7 @@ QString Table::saveToString(const QString &geometry)
     QString xml;
     if (d_future_table) {
         d_future_table->setAutoRecalcFormulas(d_auto_recalc_formulas);
+        d_future_table->setProperty("_tg_sheet_label", property("_tg_sheet_label"));
         QXmlStreamWriter writer(&xml);
         d_future_table->save(&writer);
     }
@@ -2108,6 +2177,7 @@ void Table::saveToDevice(QIODevice *device, const QString &geometry)
     QString tmp_string;
     if (d_future_table) {
         d_future_table->setAutoRecalcFormulas(d_auto_recalc_formulas);
+        d_future_table->setProperty("_tg_sheet_label", property("_tg_sheet_label"));
         QXmlStreamWriter xml(&tmp_string);
         if (tmp_file.open())
             xml.setDevice(&tmp_file);
@@ -4688,6 +4758,7 @@ QString Table::saveAsTemplate(const QString &geometryInfo)
     s += lnLine + "\n";
     s += unLine + "\n";
     s += QStringLiteral("AutoRecalc\t%1\n").arg(d_auto_recalc_formulas ? 1 : 0);
+    s += QStringLiteral("FormulaLogBase\t10\n");
     s += "</table>\n";
     return s;
 }
@@ -4698,6 +4769,14 @@ void Table::restore(const QStringList &list_in)
         return;
     const bool prevAutoRecalc = d_auto_recalc_formulas;
     d_auto_recalc_formulas = false;
+
+    bool hasModernLogBase = list_in.contains(QStringLiteral("FormulaLogBase\t10"));
+    if (!hasModernLogBase) {
+        if (ApplicationWindow *aw = owningApplicationWindowForTable(this)) {
+            if (aw->property("_tg_loading_formula_log_base").toInt() == 10)
+                hasModernLogBase = true;
+        }
+    }
 
     // TODO: obsolete, remove in 0.3.0, only needed for template loading
     QStringList temp_list;
@@ -4723,6 +4802,10 @@ void Table::restore(const QStringList &list_in)
         temp_list = (*iterator++).split("\t");
         if (!temp_list.isEmpty() && temp_list[0] == "com") {
             temp_list.removeFirst();
+            if (!hasModernLogBase) {
+                for (QString &cmd : temp_list)
+                    cmd = future::Table::migrateLegacyFormula(cmd);
+            }
             setCommands(temp_list);
         } else if (!temp_list.isEmpty() && temp_list[0] == "<com>") {
             QStringList commands;
@@ -4737,7 +4820,8 @@ void Table::restore(const QStringList &list_in)
                 if (!formula.isEmpty())
                     formula.truncate(formula.length() - 1);
                 if (okCol && col >= 0 && col < commands.size())
-                    commands[col] = formula;
+                    commands[col] = hasModernLogBase ? formula
+                                                     : future::Table::migrateLegacyFormula(formula);
                 if (iterator != list_in.end())
                     iterator++;
             }
@@ -6296,14 +6380,14 @@ void Table::importASCII(const QString &fname, const QString &sep, int ignoredLin
                 continue;
             dst->clearFormulas();
             dst->clearMasks();
-            if (src->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                if (dst->columnMode() != SciDAVis::ColumnMode::Numeric)
-                    dst->setColumnMode(SciDAVis::ColumnMode::Numeric);
-                dst->copy(src);
-            } else if (src->columnMode() == dst->columnMode()) {
-                dst->copy(src);
-            } else {
-                dst->asStringColumn()->copy(src);
+            if (src->columnMode() != dst->columnMode())
+                dst->setColumnMode(src->columnMode());
+            dst->copy(src);
+            if (src->columnMode() == SciDAVis::ColumnMode::DateTime) {
+                if (auto *srcDT2S = dynamic_cast<DateTime2StringFilter *>(src->outputFilter())) {
+                    if (auto *dstDT2S = dynamic_cast<DateTime2StringFilter *>(dst->outputFilter()))
+                        dstDT2S->setFormat(srcDT2S->format());
+                }
             }
             if (renameCols)
                 targetNames[i] = src->name();

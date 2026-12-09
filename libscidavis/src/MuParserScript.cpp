@@ -173,6 +173,7 @@ MuParserScript::MuParserScript(ScriptingEnv *environment, const QString &code, Q
             m_parser.DefineFun(i->name, i->fun2);
         else if (i->numargs == 3 && i->fun3 != NULL)
             m_parser.DefineFun(i->name, i->fun3);
+    m_parser.DefineFun(_T("round"), MuParserScripting::round_var_fn);
 
     // tell parser about table/matrix access functions
     if (Context && Context->inherits("Table")) {
@@ -1228,8 +1229,6 @@ QString formatMuParserError(const mu::ParserError &e)
 bool MuParserScript::translateLegacyFunctions(QString &input)
 {
     QRegExp legacyFunction("(\\W|^)(col|tablecol|cell|Cell)\\s*\\(");
-    const bool originCellOrder = QCoreApplication::instance()
-            && QCoreApplication::instance()->property("_tg_origin_pro_ui_style").toBool();
 
     int searchFrom = 0;
     while (searchFrom < input.size()) {
@@ -1315,9 +1314,15 @@ bool MuParserScript::translateLegacyFunctions(QString &input)
             QString columnArgument;
             bool numericColumn = false;
             if (arguments.at(0).startsWith("\"")) {
+                QString unquoted = arguments.at(0).mid(1, arguments.at(0).size() - 2);
+                unquoted.replace("\\\"", "\"");
+                unquoted.replace("\\\\", "\\");
                 columnArgument = arguments.at(0);
-                columnArgument.replace("\\", "\\\\");
-                columnArgument.replace("/", "\\/");
+                if (!unquoted.contains(QLatin1Char('/'))
+                    || (table && table->d_future_table->column(unquoted, false))) {
+                    columnArgument.replace("\\", "\\\\");
+                    columnArgument.replace("/", "\\/");
+                }
             } else if (table && table->d_future_table->column(arguments.at(0), false)) {
                 columnArgument = "\"" + arguments.at(0) + "\"";
                 columnArgument.replace("\\", "\\\\");
@@ -1377,14 +1382,17 @@ bool MuParserScript::translateLegacyFunctions(QString &input)
                 if (!translateLegacyFunctions(rowArgument))
                     return false;
                 replacement = QString("cell(") + arguments.at(0) + "," + rowArgument + ")";
-            } else if (isCapitalCell || originCellOrder) {
-                // Origin Cell(row, col) / Origin-mode cell(row, col)
+            } else {
+                // Unified Origin-compatible Cell(row, col) / cell(row, col) across all modes (A-43)
                 QString rowArgument = arguments.at(0);
                 if (!translateLegacyFunctions(rowArgument))
                     return false;
                 const QString colRaw = arguments.at(1);
                 if (colRaw.startsWith("\"")) {
-                    replacement = QString("cell(") + colRaw + "," + rowArgument + ")";
+                    QString esc = colRaw;
+                    esc.replace("\\", "\\\\");
+                    esc.replace("/", "\\/");
+                    replacement = QString("cell(") + esc + "," + rowArgument + ")";
                 } else if (table && table->d_future_table->column(colRaw, false)) {
                     QString esc = colRaw;
                     esc.replace("\\", "\\\\");
@@ -1396,15 +1404,6 @@ bool MuParserScript::translateLegacyFunctions(QString &input)
                         return false;
                     replacement = QString("cell_(") + colArgument + "," + rowArgument + ")";
                 }
-            } else {
-                // Legacy SciDAVis cell(column, row)
-                QString columnArgument = arguments.at(0);
-                if (!translateLegacyFunctions(columnArgument))
-                    return false;
-                QString rowArgument = arguments.at(1);
-                if (!translateLegacyFunctions(rowArgument))
-                    return false;
-                replacement = QString("cell_(") + columnArgument + "," + rowArgument + ")";
             }
         }
 

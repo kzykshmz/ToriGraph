@@ -39,6 +39,8 @@
 
 #include <muParser.h>
 #include "math.h"
+#include <algorithm>
+#include <cmath>
 #include <gsl/gsl_sf.h>
 #include <gsl/gsl_errno.h>
 
@@ -83,6 +85,48 @@ public:
         QString description;
     };
     static const mathFunction math_functions[];
+    static double round_var_fn(const double *args, int count)
+    {
+        if (count < 1)
+            throw mu::ParserError(mu::ecTOO_FEW_PARAMS, _T("round"));
+        if (count > 2)
+            throw mu::ParserError(mu::ecTOO_MANY_PARAMS, _T("round"));
+        const double x = args[0];
+        if (count == 1)
+            return std::round(x);
+        const double nRaw = args[1];
+        if (std::isnan(x) || std::isnan(nRaw))
+            return NAN;
+        if (!std::isfinite(x))
+            return x;
+        const int digits = static_cast<int>(std::clamp(std::round(nRaw), -15.0, 15.0));
+        if (digits == 0)
+            return std::round(x);
+        if (digits > 0) {
+            const double scale = std::pow(10.0, digits);
+            return std::round(x * scale) / scale;
+        }
+        const double scale = std::pow(10.0, -digits);
+        return std::round(x / scale) * scale;
+    }
+    static double prec_fn(double x, double p)
+    {
+        if (!std::isfinite(x) || x == 0.0)
+            return x;
+        if (!std::isfinite(p))
+            return NAN;
+        const int sig = static_cast<int>(std::round(p));
+        if (sig < 1)
+            return NAN;
+        const int exp10 = static_cast<int>(std::floor(std::log10(std::abs(x))));
+        const int shift = sig - 1 - exp10;
+        if (shift >= 0) {
+            const double scale = std::pow(10.0, std::min(shift, 300));
+            return std::round(x * scale) / scale;
+        }
+        const double scale = std::pow(10.0, std::min(-shift, 300));
+        return std::round(x / scale) * scale;
+    }
 
 private:
 #define SPECIAL(fname, arg)                                                                        \

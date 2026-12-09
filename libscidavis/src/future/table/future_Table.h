@@ -107,6 +107,13 @@ public:
     static QString originColumnLetter(int zeroBasedIndex);
     //! Rewrites legacy natural-log `log(` calls to `ln(` when loading pre-Origin-log projects.
     static QString migrateLegacyLogToLn(const QString &formula);
+    //! Rewrites legacy lowercase `cell(col, row)` (unquoted first arg) to Origin `cell(row, col)`.
+    static QString migrateLegacyCellArgs(const QString &formula);
+    //! Applies both legacy log->ln and legacy cell(col, row)->cell(row, col) migrations.
+    static QString migrateLegacyFormula(const QString &formula)
+    {
+        return migrateLegacyCellArgs(migrateLegacyLogToLn(formula));
+    }
     //! Return a new context menu.
     /**
      * The caller takes ownership of the menu.
@@ -447,6 +454,8 @@ private:
     void connectActions();
     void addActionsToView();
     void translateActionsStrings();
+    void rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
+                                       const QSet<int> &removedOldColIndices, int oldColCount);
     QMenu *d_plot_menu;
     static bool d_default_comment_visibility;
 

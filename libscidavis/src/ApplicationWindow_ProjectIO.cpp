@@ -103,6 +103,8 @@
 #include "core/Project.h"
 #include "core/column/Column.h"
 #include "core/datatypes/Double2StringFilter.h"
+#include "core/datatypes/DateTime2StringFilter.h"
+#include "core/datatypes/String2DateTimeFilter.h"
 #include "lib/XmlStreamReader.h"
 #include "table/future_Table.h"
 #include "table/AsciiTableImportFilter.h"
@@ -160,6 +162,8 @@
 #include <QImageReader>
 #include <QImageWriter>
 #include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QShortcut>
 #include <QDockWidget>
 #include <QTextStream>
@@ -253,6 +257,123 @@ using namespace Qwt3D;
 using namespace ApplicationWindowInternal;
 
 namespace {
+
+struct ScopedLoadingLogBase
+{
+    ApplicationWindow *app;
+    QVariant prev;
+    explicit ScopedLoadingLogBase(ApplicationWindow *a, int logBase) : app(a)
+    {
+        if (app) {
+            prev = app->property("_tg_loading_formula_log_base");
+            app->setProperty("_tg_loading_formula_log_base", logBase);
+        }
+    }
+    ~ScopedLoadingLogBase()
+    {
+        if (app)
+            app->setProperty("_tg_loading_formula_log_base", prev);
+    }
+};
+
+static bool headerHasFormulaLogBase10(const QString &headerLine)
+{
+    return headerLine.contains(QLatin1String("formula_log_base=\"10\""))
+            || headerLine.contains(QLatin1String("formula_log_base=10"));
+}
+
+static bool isModernFormulaLogBase10(const ApplicationWindow *app)
+{
+    return app && app->property("_tg_loading_formula_log_base").toInt() == 10;
+}
+
+static QString unescapeToriTagAttr(QString v)
+{
+    v.replace(QLatin1String("&#10;"), QLatin1String("\n"));
+    v.replace(QLatin1String("&quot;"), QLatin1String("\""));
+    v.replace(QLatin1String("&lt;"), QLatin1String("<"));
+    v.replace(QLatin1String("&gt;"), QLatin1String(">"));
+    v.replace(QLatin1String("&amp;"), QLatin1String("&"));
+    return v;
+}
+
+static QString escapeToriTagAttr(QString v)
+{
+    v.replace(QLatin1Char('&'), QLatin1String("&amp;"));
+    v.replace(QLatin1Char('"'), QLatin1String("&quot;"));
+    v.replace(QLatin1Char('<'), QLatin1String("&lt;"));
+    v.replace(QLatin1Char('>'), QLatin1String("&gt;"));
+    v.replace(QLatin1Char('\n'), QLatin1String("&#10;"));
+    return v;
+}
+
+static QString migrateLegacyRecalcLinksTag(const QString &trimmedLine)
+{
+    if (!trimmedLine.startsWith(QLatin1String("<ToriRecalcLinks")))
+        return trimmedLine;
+    static const QRegularExpression xmlAttrRe(QStringLiteral("\\sxml=\"([^\"]*)\""));
+    const QRegularExpressionMatch m = xmlAttrRe.match(trimmedLine);
+    if (!m.hasMatch())
+        return trimmedLine;
+    const QString innerXml = unescapeToriTagAttr(m.captured(1));
+    if (!innerXml.contains(QLatin1String("log")))
+        return trimmedLine;
+
+    QString rewritten;
+    QXmlStreamReader xr(innerXml);
+    QXmlStreamWriter xw(&rewritten);
+    bool changed = false;
+    while (!xr.atEnd()) {
+        const auto tok = xr.readNext();
+        if (xr.hasError())
+            return trimmedLine;
+        switch (tok) {
+        case QXmlStreamReader::StartDocument:
+            break;
+        case QXmlStreamReader::EndDocument:
+            break;
+        case QXmlStreamReader::StartElement:
+            xw.writeStartElement(xr.name().toString());
+            xw.writeAttributes(xr.attributes());
+            if (xr.name() == QLatin1String("Params")) {
+                const QString rawJson = xr.readElementText();
+                QString updatedJson = rawJson;
+                QJsonParseError perr;
+                const QJsonDocument doc = QJsonDocument::fromJson(rawJson.toUtf8(), &perr);
+                if (perr.error == QJsonParseError::NoError && doc.isObject()) {
+                    QJsonObject obj = doc.object();
+                    const auto it = obj.find(QStringLiteral("formula"));
+                    if (it != obj.end() && it->isString()) {
+                        const QString oldF = it->toString();
+                        const QString newF = future::Table::migrateLegacyLogToLn(oldF);
+                        if (newF != oldF) {
+                            obj.insert(QStringLiteral("formula"), newF);
+                            updatedJson = QString::fromUtf8(
+                                    QJsonDocument(obj).toJson(QJsonDocument::Compact));
+                            changed = true;
+                        }
+                    }
+                }
+                xw.writeCharacters(updatedJson);
+                xw.writeEndElement();
+            }
+            break;
+        case QXmlStreamReader::EndElement:
+            xw.writeEndElement();
+            break;
+        case QXmlStreamReader::Characters:
+            xw.writeCharacters(xr.text().toString());
+            break;
+        default:
+            break;
+        }
+    }
+    if (!changed)
+        return trimmedLine;
+    QString out = trimmedLine;
+    out.replace(m.capturedStart(1), m.capturedLength(1), escapeToriTagAttr(rewritten));
+    return out;
+}
 
 //! Flush a QFile's buffers and ask the OS to commit them to the storage device.
 static bool flushAndCommitFile(QFile &f)
@@ -933,6 +1054,14 @@ ApplicationWindow *ApplicationWindow::open(const QString &fn, const QStringList 
                     dstOut->setNumDigits(srcOut->numDigits());
                 }
             }
+            if (auto *srcDT = dynamic_cast<DateTime2StringFilter *>(src->outputFilter())) {
+                if (auto *dstDT = dynamic_cast<DateTime2StringFilter *>(dst->outputFilter()))
+                    dstDT->setFormat(srcDT->format());
+            }
+            if (auto *srcSDT = dynamic_cast<String2DateTimeFilter *>(src->inputFilter())) {
+                if (auto *dstSDT = dynamic_cast<String2DateTimeFilter *>(dst->inputFilter()))
+                    dstSDT->setFormat(srcSDT->format());
+            }
             cols << dst;
         }
         Table *t = newTable(generateUniqueName(baseTitle, !isOriginProUiStyle()), fn, cols);
@@ -1518,6 +1647,8 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
     } else
         d_file_version = ((vl[0]).toInt() << 16) + ((vl[1]).toInt() << 8) + (vl[2]).toInt();
 
+    ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(s) ? 10 : 0);
+
     QString effectiveProjectName = fn;
     if (isBackupTilde) {
         const QString stripped = fn.left(fn.size() - 1);
@@ -1824,7 +1955,10 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
                     }
                     openGraph(this, plot, list);
                 } else if (s.trimmed().startsWith("<Tori")) {
-                    plot->restorePhase5Tag(s.trimmed());
+                    const QString tag = isModernFormulaLogBase10(this)
+                            ? s.trimmed()
+                            : migrateLegacyRecalcLinksTag(s.trimmed());
+                    plot->restorePhase5Tag(tag);
                 }
             }
             if (s != "</multiLayer>")
@@ -1997,10 +2131,11 @@ void ApplicationWindow::openTemplate()
             }
             QTextStream t(&f);
             t.setCodec(QTextCodec::codecForName("UTF-8"));
+            const QString headerLine = t.readLine();
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-            QStringList l = t.readLine().split(QRegExp("\\s"), Qt::SkipEmptyParts);
+            QStringList l = headerLine.split(QRegExp("\\s"), Qt::SkipEmptyParts);
 #else
-            QStringList l = t.readLine().split(QRegExp("\\s"), QString::SkipEmptyParts);
+            QStringList l = headerLine.split(QRegExp("\\s"), QString::SkipEmptyParts);
 #endif
             if (l.size() < 2) {
                 f.close();
@@ -2037,6 +2172,8 @@ void ApplicationWindow::openTemplate()
                 d_file_version = ((vl[0]).toInt() << 16) + ((vl[1]).toInt() << 8) + (vl[2]).toInt();
 
             QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
+            ScopedLoadingLogBase logBaseGuard(
+                    this, headerHasFormulaLogBase10(headerLine) ? 10 : 0);
 
             MyWidget *w = 0;
             QString templateType;
@@ -2122,6 +2259,15 @@ void ApplicationWindow::openTemplate()
                         while (!t.atEnd())
                             lst << t.readLine();
                         w->restore(lst);
+                        if (!isModernFormulaLogBase10(this)
+                            && !lst.contains(QStringLiteral("FormulaLogBase\t10"))) {
+                            if (Matrix *mat = qobject_cast<Matrix *>(w)) {
+                                const QString oldF = mat->formula();
+                                const QString newF = future::Table::migrateLegacyLogToLn(oldF);
+                                if (newF != oldF)
+                                    mat->setFormula(newF);
+                            }
+                        }
                         restoreWindowGeometry(this, w, geometry);
                     }
                 }
@@ -2164,7 +2310,7 @@ QByteArray ApplicationWindow::saveProjectToByteArray()
         return {};
     QTextStream t(&buf);
     t.setCodec(QTextCodec::codecForName("UTF-8"));
-    t << SciDAVis::schemaVersion() + " project file\n";
+    t << SciDAVis::schemaVersion() + " project file formula_log_base=\"10\"\n";
     t << "<scripting-lang>\t" + QString(scriptEnv->objectName()) + "\n";
     t << "<windows>\t" + QString::number(projectFolder()->windowCount(true)) + "\n";
     t.flush();
@@ -2183,7 +2329,7 @@ QByteArray ApplicationWindow::saveWindowsToByteArray(const QList<MyWidget *> &wi
         return {};
     QTextStream t(&buf);
     t.setCodec(QTextCodec::codecForName("UTF-8"));
-    t << SciDAVis::schemaVersion() + " project file\n";
+    t << SciDAVis::schemaVersion() + " project file formula_log_base=\"10\"\n";
     t << "<scripting-lang>\t" + QString(scriptEnv->objectName()) + "\n";
     t << "<windows>\t" + QString::number(windows.count()) + "\n";
     t.flush();
@@ -2469,7 +2615,7 @@ void ApplicationWindow::saveAsTemplate()
             return;
         }
         QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
-        QString text = SciDAVis::schemaVersion() + " template file\n";
+        QString text = SciDAVis::schemaVersion() + " template file formula_log_base=\"10\"\n";
         text += w->saveAsTemplate(windowGeometryInfo(w));
         QTextStream t(&f);
         t.setCodec(QTextCodec::codecForName("UTF-8"));
@@ -2955,26 +3101,6 @@ static QString remapRenamedColPrefixRef(ApplicationWindow *app, const QStringLis
     return ref;
 }
 
-static QString unescapeToriTagAttr(QString v)
-{
-    v.replace(QLatin1String("&#10;"), QLatin1String("\n"));
-    v.replace(QLatin1String("&quot;"), QLatin1String("\""));
-    v.replace(QLatin1String("&lt;"), QLatin1String("<"));
-    v.replace(QLatin1String("&gt;"), QLatin1String(">"));
-    v.replace(QLatin1String("&amp;"), QLatin1String("&"));
-    return v;
-}
-
-static QString escapeToriTagAttr(QString v)
-{
-    v.replace(QLatin1Char('&'), QLatin1String("&amp;"));
-    v.replace(QLatin1Char('"'), QLatin1String("&quot;"));
-    v.replace(QLatin1Char('<'), QLatin1String("&lt;"));
-    v.replace(QLatin1Char('>'), QLatin1String("&gt;"));
-    v.replace(QLatin1Char('\n'), QLatin1String("&#10;"));
-    return v;
-}
-
 // Curve tags written after the curves (custom label, colour map, error band) name their columns
 // as "<table>_<column>"; a table renamed while loading (appendProject name clash,
 // sanitizeLoadedWindowName) must be renamed there too, as the curve lines are, or the tag no
@@ -3178,13 +3304,20 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
             } else if (fields[0] == "ColWidth" && fields.size() >= 2) {
                 w->setColumnsWidth(fields[1].toInt());
             } else if (fields[0] == "Formula" && fields.size() >= 2) {
-                w->setFormula(fields[1]);
+                const QString rawF = fields[1];
+                w->setFormula((!isModernFormulaLogBase10(app)
+                               && !flist.contains(QStringLiteral("FormulaLogBase\t10")))
+                                      ? future::Table::migrateLegacyLogToLn(rawF)
+                                      : rawF);
             } else if (fields[0] == "<formula>") {
                 QString formula;
                 for (line++; line != flist.end() && *line != "</formula>"; line++)
                     formula += *line + "\n";
                 if (!formula.isEmpty())
                     formula.truncate(formula.length() - 1);
+                if (!isModernFormulaLogBase10(app)
+                    && !flist.contains(QStringLiteral("FormulaLogBase\t10")))
+                    formula = future::Table::migrateLegacyLogToLn(formula);
                 w->setFormula(formula);
                 if (line == flist.end())
                     break;
@@ -3257,6 +3390,8 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
         Matrix *w = app->newMatrix(tempCap, 1, 1);
         {
             ScopedMatrixRenameBlock renameBlocker(w);
+            if (isModernFormulaLogBase10(app) && w->d_future_matrix)
+                w->d_future_matrix->setProperty("_tg_formula_log_base", QStringLiteral("10"));
             if (w->d_future_matrix->load(&reader) == false) {
                 QString msg_text = reader.errorString();
                 if (!isNonInteractiveContext(this))
@@ -3376,10 +3511,15 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                 w->setColWidths(fields);
             } else if (fields[0] == "com") { // legacy code
                 QStringList parts = line->split(QLatin1Char('\t'));
-                for (int pi = 1; pi < parts.size(); ++pi)
-                    parts[pi] = future::Table::migrateLegacyLogToLn(parts.at(pi));
+                if (!isModernFormulaLogBase10(app)
+                    && !flist.contains(QStringLiteral("FormulaLogBase\t10"))) {
+                    for (int pi = 1; pi < parts.size(); ++pi)
+                        parts[pi] = future::Table::migrateLegacyFormula(parts.at(pi));
+                }
                 w->setCommands(parts.join(QLatin1Char('\t')));
             } else if (fields[0] == "<com>") {
+                const bool migrateLegacy = !isModernFormulaLogBase10(app)
+                        && !flist.contains(QStringLiteral("FormulaLogBase\t10"));
                 for (line++; line != flist.end() && *line != "</com>"; line++) {
                     int col = (*line).mid(9, (*line).length() - 11).toInt();
                     QString formula;
@@ -3387,7 +3527,9 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
                         formula += *line + "\n";
                     if (!formula.isEmpty())
                         formula.truncate(formula.length() - 1);
-                    w->setCommand(col, future::Table::migrateLegacyLogToLn(formula));
+                    w->setCommand(col,
+                                  migrateLegacy ? future::Table::migrateLegacyFormula(formula)
+                                                : formula);
                     if (line == flist.end())
                         break;
                 }
@@ -3517,6 +3659,8 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
         // those renames are recorded (renamedTables, explorer item below) instead of reaching
         // every graph, graph undo snapshot and formula of the project once per table.
         std::optional<Table::RenamePropagationBlocker> renameBlocker(std::in_place, w);
+        if (isModernFormulaLogBase10(app) && w->d_future_table)
+            w->d_future_table->setProperty("_tg_formula_log_base", QStringLiteral("10"));
         if (w->d_future_table->load(&reader) == false) {
             QString msg_text = reader.errorString();
             if (!isNonInteractiveContext(this))
@@ -3538,6 +3682,13 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
         w->setObjectName(w->name());
         app->renameListViewItem(tempCap, w->name());
         w->setCaptionPolicy(w->captionPolicy());
+        if (w->d_future_table) {
+            const QVariant sheetLabel = w->d_future_table->property("_tg_sheet_label");
+            if (sheetLabel.isValid() && !sheetLabel.toString().isEmpty()) {
+                w->setProperty("_tg_sheet_label", sheetLabel);
+                w->syncOriginWorksheetTabBar();
+            }
+        }
         if (!xmlName.isEmpty() && w->name() != xmlName)
             app->renamedTables << xmlName << w->name();
 
@@ -3666,7 +3817,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         if (ag && trimmedLine.startsWith(QLatin1String("<Tori"))) {
             if (trimmedLine.startsWith(QLatin1String("<ToriAutoscaleFonts")))
                 hasToriAutoscaleFonts = true;
-            ag->restorePhase5Tag(remapToriTagColumnRefs(app, app->renamedTables, trimmedLine));
+            const QString tag = isModernFormulaLogBase10(app)
+                    ? trimmedLine
+                    : migrateLegacyRecalcLinksTag(trimmedLine);
+            ag->restorePhase5Tag(remapToriTagColumnRefs(app, app->renamedTables, tag));
             continue;
         }
         if (s.startsWith(QLatin1String("ggeometry\t"))) {
@@ -4046,7 +4200,29 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             }
             j--;
 
+            if (!isModernFormulaLogBase10(app)) {
+                for (int fi = 1; fi < func_spec.size(); ++fi)
+                    func_spec[fi] = future::Table::migrateLegacyLogToLn(func_spec.at(fi));
+            }
+
             bool fnLoaded = ag->insertFunctionCurve(app, func_spec, curve[2].toInt(), d_file_version);
+            if (fnLoaded && !isModernFormulaLogBase10(app)) {
+                if (auto *fc = dynamic_cast<FunctionCurve *>(ag->curve(curveID))) {
+                    QStringList fList = fc->formulas();
+                    bool fcChanged = false;
+                    for (QString &f : fList) {
+                        const QString newF = future::Table::migrateLegacyLogToLn(f);
+                        if (newF != f) {
+                            f = newF;
+                            fcChanged = true;
+                        }
+                    }
+                    if (fcChanged) {
+                        fc->setFormulas(fList);
+                        fc->loadData(curve[2].toInt());
+                    }
+                }
+            }
             if (fnLoaded && !sampledX.isEmpty()) {
                 // A formula that gives no number at all (the global fit curves of older files
                 // carry the bare expression without their parameter values, so every point is
@@ -4246,6 +4422,10 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         } else if (s.startsWith(QLatin1String("AxesFormulas\t"))) {
             QStringList fList = s.split("\t");
             fList.removeAll(fList.first());
+            if (!isModernFormulaLogBase10(app)) {
+                for (QString &f : fList)
+                    f = future::Table::migrateLegacyLogToLn(f);
+            }
             ag->setAxesFormulas(fList);
         } else if (s.startsWith("<AxisFormula ")) {
             int pos = s.mid(18, s.length() - 20).toInt();
@@ -4253,6 +4433,8 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             for (j++; j < (int)list.count() && list[j] != "</AxisFormula>"; j++)
                 formula += list[j] + "\n";
             formula.truncate(formula.length() - 1);
+            if (!isModernFormulaLogBase10(app))
+                formula = future::Table::migrateLegacyLogToLn(formula);
             ag->setAxisFormula(pos, formula);
         } else if (s.startsWith(QLatin1String("LabelsFormat\t"))) {
             QStringList fList = s.split("\t");
@@ -4460,8 +4642,11 @@ Graph3D *ApplicationWindow::openSurfacePlot(ApplicationWindow *app, const QStrin
         else if (fList[1].startsWith("matrix<", Qt::CaseSensitive)
                  && fList[1].endsWith(">", Qt::CaseInsensitive))
             plot = app->openMatrixPlot3D(caption, fList[1], xl, xr, yl, yr, zl, zr);
-        else
+        else {
+            if (!isModernFormulaLogBase10(app) && !lst.contains(QStringLiteral("FormulaLogBase\t10")))
+                fList[1] = future::Table::migrateLegacyLogToLn(fList[1]);
             plot = app->newPlot3D(caption, fList[1], xl, xr, yl, yr, zl, zr);
+        }
     }
 
     if (!plot)
@@ -5238,6 +5423,8 @@ void ApplicationWindow::appendProject(const QString &fn)
         else
             d_file_version = ((lst[0]).toInt() << 16) + ((lst[1]).toInt() << 8) + (lst[2]).toInt();
 
+        ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(s) ? 10 : 0);
+
         t.readLine();
         if (d_file_version < 73)
             t.readLine();
@@ -5691,7 +5878,7 @@ bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
 
     QTextStream t(&f);
     t.setCodec(QTextCodec::codecForName("UTF-8"));
-    t << SciDAVis::schemaVersion() + " project file\n";
+    t << SciDAVis::schemaVersion() + " project file formula_log_base=\"10\"\n";
     t << "<scripting-lang>\t" + QString(scriptEnv->objectName()) + "\n";
     t << "<windows>\t" + QString::number(folder->windowCount(true)) + "\n";
     t.flush();
@@ -5830,7 +6017,8 @@ MultiLayer *ApplicationWindow::openMultiLayerFromTemplateFile(const QString &fn,
 #else
     const auto skipEmpty = QString::SkipEmptyParts;
 #endif
-    const QStringList l = t.readLine().split(QRegularExpression(QStringLiteral("\\s+")), skipEmpty);
+    const QString headerLine = t.readLine();
+    const QStringList l = headerLine.split(QRegularExpression(QStringLiteral("\\s+")), skipEmpty);
     if (l.size() < 2 || (l[0] != "SciDAVis" && l[0] != "ToriGraph" && l[0] != "QtiPlot")) {
         if (errOut)
             *errOut = tr("Not a valid ToriGraph template file.");
@@ -5854,6 +6042,7 @@ MultiLayer *ApplicationWindow::openMultiLayerFromTemplateFile(const QString &fn,
         d_file_version = (vl[0].toInt() << 16) + (vl[1].toInt() << 8) + vl[2].toInt();
     }
 
+    ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(headerLine) ? 10 : 0);
     QString templateType;
     t >> templateType;
     if (templateType != "<multiLayer>") {

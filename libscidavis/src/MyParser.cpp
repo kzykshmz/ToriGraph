@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "MyParser.h"
+#include "MuParserScripting.h"
 #include <QObject>
 
 MyParser::MyParser() : Parser()
@@ -50,6 +51,8 @@ MyParser::MyParser() : Parser()
     DefineFun(_T("gammaln"), gammaln);
     DefineFun(_T("hazard"), hazard);
     DefineFun(_T("log"), [](double x) -> double { return std::log10(x); });
+    DefineFun(_T("prec"), MuParserScripting::prec_fn);
+    DefineFun(_T("round"), MuParserScripting::round_var_fn);
 }
 
 QStringList MyParser::functionsList()
