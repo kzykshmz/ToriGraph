@@ -2423,7 +2423,10 @@ QString Graph::resolvedAutoAxisTitle(int axis, Column::UnitFormat fmt) const
                 ? formatAxisBaseAndUnits(axisSym, sharedUnits, kUnitFormatBracket)
                 : QString();
 
+        const bool firstHasEmptyLongName =
+                cols.isEmpty() || !cols.first() || cols.first()->longName().trimmed().isEmpty();
         if (!curPlain.isEmpty() && !isAxisPlaceholderTitle(curPlain)
+            && (!firstHasEmptyLongName || !isSingleColumnHijackCandidate(cols, curPlain))
             && curPlain != genericParen && curPlain != genericSlash
             && curPlain != genericBracket) {
             return curPlain;
@@ -2728,7 +2731,11 @@ void Graph::refreshAutoAxisTitlesFromColumns()
             QString curPlain = unwrapNoWrapAxisTitle(axisTitle(a)).trimmed();
             if (curPlain.startsWith("<b>") && curPlain.endsWith("</b>") && curPlain.length() >= 7)
                 curPlain = curPlain.mid(3, curPlain.length() - 7).trimmed();
+            const bool firstAxisHasEmptyLongName = axisCols[a].isEmpty() || !axisCols[a].first()
+                    || axisCols[a].first()->longName().trimmed().isEmpty();
             const bool shouldClearHijack = isAxisPlaceholderTitle(curPlain)
+                    || (axisCols[a].size() >= 2 && firstAxisHasEmptyLongName
+                        && isSingleColumnHijackCandidate(axisCols[a], curPlain))
                     || (a < axisType.size() && axisType[a] == AxisType::Txt
                         && isSingleColumnHijackCandidate(allGraphCols, curPlain))
                     || ((a == QwtPlot::yRight || a == QwtPlot::xTop) && axisCols[a].isEmpty()
