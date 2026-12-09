@@ -8,6 +8,7 @@
 #include "OriginGadgets.h"
 
 #include "ApplicationWindow.h"
+#include "CurveMathTools.h"
 #include "Fit.h"
 #include "FunctionCurve.h"
 #include "Graph.h"
@@ -20,6 +21,7 @@
 #include "QwtErrorPlotCurve.h"
 #include "Spectrogram.h"
 #include "Table.h"
+#include "Workbook.h"
 #include "core/column/Column.h"
 
 #include <qwt_plot.h>
@@ -702,7 +704,7 @@ public:
         if (!p)
             return;
         adjustSize();
-        const int x = std::max(4, p->width() - width() - 8);
+        const int x = std::max(4, std::min(p->width() - width() - 4, p->width() - width() - 8));
         const int y = 8;
         move(x, y);
         raise();
@@ -725,7 +727,9 @@ protected:
 
 static void drawReadoutBox(QPainter *painter, const QRect &canvasRect, const QPoint &anchorPos,
                            const QString &text, const QColor &borderColor, const QColor &bgColor,
-                           bool preferRightOfAnchor = true)
+                           bool preferRightOfAnchor = true,
+                           const QVector<QRect> &avoidRects = QVector<QRect>(),
+                           const QRect &roiPxRect = QRect())
 {
     if (!painter || text.isEmpty())
         return;
@@ -747,20 +751,57 @@ static void drawReadoutBox(QPainter *painter, const QRect &canvasRect, const QPo
     const int boxW = maxW + 2 * padX;
     const int boxH = static_cast<int>(lines.size()) * lineH + 2 * padY - 2;
 
-    int bx = preferRightOfAnchor ? (anchorPos.x() + 8) : (anchorPos.x() - boxW - 8);
-    int by = anchorPos.y();
-    if (bx + boxW > canvasRect.right() - 4)
-        bx = anchorPos.x() - boxW - 8;
-    if (bx < canvasRect.left() + 4)
-        bx = canvasRect.left() + 4;
-    if (bx + boxW > canvasRect.right() - 4)
-        bx = std::max(canvasRect.left() + 2, canvasRect.right() - boxW - 4);
-    if (by + boxH > canvasRect.bottom() - 4)
-        by = canvasRect.bottom() - boxH - 4;
-    if (by < canvasRect.top() + 4)
-        by = canvasRect.top() + 4;
+    auto clampBox = [&](int bx, int by) -> QRect {
+        if (bx + boxW > canvasRect.right() - 4)
+            bx = canvasRect.right() - boxW - 4;
+        if (bx < canvasRect.left() + 4)
+            bx = canvasRect.left() + 4;
+        if (by + boxH > canvasRect.bottom() - 4)
+            by = canvasRect.bottom() - boxH - 4;
+        if (by < canvasRect.top() + 4)
+            by = canvasRect.top() + 4;
+        return QRect(bx, by, boxW, boxH);
+    };
 
-    const QRect boxRect(bx, by, boxW, boxH);
+    QVector<QPoint> candidates;
+    candidates << QPoint(preferRightOfAnchor ? (anchorPos.x() + 8) : (anchorPos.x() - boxW - 8),
+                         anchorPos.y())
+               << QPoint(preferRightOfAnchor ? (anchorPos.x() - boxW - 8) : (anchorPos.x() + 8),
+                         anchorPos.y());
+    if (!roiPxRect.isEmpty()) {
+        candidates << QPoint(roiPxRect.right() + 8, roiPxRect.top())
+                   << QPoint(roiPxRect.left() - boxW - 8, roiPxRect.top())
+                   << QPoint(roiPxRect.left(), std::max(canvasRect.top() + 4, roiPxRect.top() - boxH - 6))
+                   << QPoint(roiPxRect.right() - boxW, roiPxRect.bottom() + 8)
+                   << QPoint(roiPxRect.left(), roiPxRect.bottom() + 8);
+    }
+    candidates << QPoint(canvasRect.left() + 8, canvasRect.top() + 8)
+               << QPoint(canvasRect.right() - boxW - 8, canvasRect.bottom() - boxH - 8)
+               << QPoint(canvasRect.left() + 8, canvasRect.bottom() - boxH - 8)
+               << QPoint(canvasRect.right() - boxW - 8, canvasRect.top() + 52);
+
+    QRect boxRect = clampBox(candidates.first().x(), candidates.first().y());
+    if (!avoidRects.isEmpty()) {
+        qint64 bestPenalty = std::numeric_limits<qint64>::max();
+        for (int ci = 0; ci < candidates.size(); ++ci) {
+            const QRect cand = clampBox(candidates[ci].x(), candidates[ci].y());
+            qint64 penalty = ci;
+            for (const QRect &ar : avoidRects) {
+                const QRect inter = cand.intersected(ar.adjusted(-4, -4, 4, 4));
+                if (!inter.isEmpty())
+                    penalty += qint64(inter.width()) * qint64(inter.height()) * 100 + 5000;
+            }
+            if (!roiPxRect.isEmpty()) {
+                const QRect roiInter = cand.intersected(roiPxRect);
+                if (!roiInter.isEmpty())
+                    penalty += qint64(roiInter.width()) * qint64(roiInter.height()) * 5;
+            }
+            if (penalty < bestPenalty) {
+                bestPenalty = penalty;
+                boxRect = cand;
+            }
+        }
+    }
     painter->setRenderHint(QPainter::Antialiasing, true);
     painter->setPen(QPen(borderColor, 1.3));
     painter->setBrush(bgColor);
@@ -1233,10 +1274,28 @@ public:
             painter->drawPolygon(pkDia);
         }
 
-        // 3. Top-right live readout box above/inside ROI
+        // 3. Smart-placed semi-transparent readout box avoiding floating bar, legend & badge
+        QVector<QRect> avoidRects;
+        if (d_owner->d_floating_bar && !d_owner->d_floating_bar->isHidden())
+            avoidRects.append(d_owner->d_floating_bar->geometry());
+        if (d_owner->d_graph_guard) {
+            ::Legend *leg = d_owner->d_graph_guard->legend();
+            if (leg && leg->isVisible())
+                avoidRects.append(leg->rect());
+            if (Plot *pw = d_owner->d_graph_guard->plotWidget()) {
+                if (QWidget *cv = pw->canvas()) {
+                    if (auto *badge = cv->findChild<QPushButton *>(
+                                QStringLiteral("ToriGraphRecalcLockBadge"),
+                                Qt::FindDirectChildrenOnly)) {
+                        if (!badge->isHidden())
+                            avoidRects.append(badge->geometry());
+                    }
+                }
+            }
+        }
         const QPoint anchor(pxRect.right(), std::max(canvasRect.top() + 4, pxRect.top() - 4));
         drawReadoutBox(painter, canvasRect, anchor, d_owner->d_summary_text, QColor(190, 130, 10),
-                       QColor(255, 253, 235, 238), false);
+                       QColor(255, 253, 235, 205), false, avoidRects, pxRect);
 
         painter->restore();
     }
@@ -1649,7 +1708,7 @@ void RoiGadgetTool::keepFittedCurveOnGraph()
 
     if (!d_summary_text.isEmpty()) {
         if (Legend *mrk = d_graph_guard->newLegend(d_summary_text)) {
-            const int fontPt = qMax(9, d_graph_guard->legendFont().pointSize());
+            const int fontPt = qBound(8, d_graph_guard->legendFont().pointSize(), 11);
             QFont calloutFont(QStringLiteral("Arial"), fontPt, QFont::Normal);
             calloutFont.setHintingPreference(QFont::PreferNoHinting);
             mrk->setFont(calloutFont);
@@ -1681,6 +1740,7 @@ void RoiGadgetTool::keepFittedCurveOnGraph()
                 }
             }
             mrk->setOriginCoord(calloutX, calloutY);
+            CurveMathTools::placeCalloutAutoAvoid(d_graph_guard.data(), mrk, 14, true, true);
         }
     }
 
@@ -2361,7 +2421,7 @@ void RoiGadgetTool::recalculate()
             d_primary_metric = r2;
             d_secondary_metric = c1;
             modelLabel = tr("Linear");
-            paramLine = QString("%1 = %2 ± %3, %4 = %5 ± %6")
+            paramLine = QString("%1 = %2 ± %3\n%4 = %5 ± %6")
                                 .arg(tr("Slope"))
                                 .arg(c1, 0, 'g', 5)
                                 .arg(se1, 0, 'g', 3)
@@ -2417,7 +2477,7 @@ void RoiGadgetTool::recalculate()
             d_primary_metric = r2;
             d_secondary_metric = c2;
             modelLabel = tr("Polynomial (Order 2)");
-            paramLine = QString("c2 = %1 ± %2, c1 = %3 ± %4")
+            paramLine = QString("c2 = %1 ± %2\nc1 = %3 ± %4")
                                 .arg(c2, 0, 'g', 4)
                                 .arg(se2, 0, 'g', 3)
                                 .arg(c1, 0, 'g', 4)
@@ -2454,7 +2514,7 @@ void RoiGadgetTool::recalculate()
             d_primary_metric = r2;
             d_secondary_metric = p[2]; // xc
             modelLabel = tr("Gauss");
-            paramLine = QString("xc = %1 ± %2, FWHM = %3 ± %4")
+            paramLine = QString("xc = %1 ± %2\nFWHM = %3 ± %4")
                                 .arg(p[2], 0, 'g', 5)
                                 .arg(seXc, 0, 'g', 3)
                                 .arg(fwhm, 0, 'g', 4)
@@ -2492,7 +2552,7 @@ void RoiGadgetTool::recalculate()
             d_primary_metric = r2;
             d_secondary_metric = p[2]; // xc
             modelLabel = tr("Lorentz");
-            paramLine = QString("xc = %1 ± %2, FWHM = %3 ± %4")
+            paramLine = QString("xc = %1 ± %2\nFWHM = %3 ± %4")
                                 .arg(p[2], 0, 'g', 5)
                                 .arg(seXc, 0, 'g', 3)
                                 .arg(p[3], 0, 'g', 4)
@@ -2530,7 +2590,7 @@ void RoiGadgetTool::recalculate()
             d_primary_metric = r2;
             d_secondary_metric = p[2]; // t1
             modelLabel = tr("Exponential Decay (ExpDec1)");
-            paramLine = QString("t1 = %1 ± %2, A = %3 ± %4")
+            paramLine = QString("t1 = %1 ± %2\nA = %3 ± %4")
                                 .arg(p[2], 0, 'g', 5)
                                 .arg(seT1, 0, 'g', 3)
                                 .arg(p[1], 0, 'g', 4)
@@ -3442,6 +3502,49 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
     else if (d_app->table(baseName))
         baseName = d_app->generateUniqueName(baseName);
 
+    auto finalizeOutputTable = [&](Table *outTbl, const QString &sheetLabel) -> Table * {
+        if (!outTbl)
+            return nullptr;
+        if (d_app && d_graph_guard) {
+            if (d_app->isOriginProUiStyle()) {
+                Table *srcTbl = nullptr;
+                QwtPlotItem *curveItem = !d_curve_title.isEmpty()
+                        ? d_graph_guard->curve(d_curve_title)
+                        : d_graph_guard->curve(0);
+                if (DataCurve *dc = dynamic_cast<DataCurve *>(curveItem))
+                    srcTbl = dc->table();
+                if (!srcTbl && d_graph_guard->curves() > 0) {
+                    if (DataCurve *dc = dynamic_cast<DataCurve *>(d_graph_guard->curve(0)))
+                        srcTbl = dc->table();
+                }
+                if (srcTbl) {
+                    if (WorkbookManager *wm = WorkbookManager::instance(d_app)) {
+                        QString bkName = wm->bookOf(srcTbl);
+                        if (bkName.isEmpty()) {
+                            bkName = wm->createBookFromTables(srcTbl->name(),
+                                                              QList<Table *>() << srcTbl, srcTbl);
+                        }
+                        if (!bkName.isEmpty()) {
+                            wm->attachTable(bkName, outTbl, -1);
+                            if (!sheetLabel.isEmpty())
+                                wm->renameSheet(outTbl, sheetLabel);
+                            wm->setCurrentSheet(srcTbl, false);
+                        }
+                    }
+                }
+            }
+            if (MultiLayer *ml = d_graph_guard->multiLayerParent()) {
+                d_app->activateSubWindow(ml);
+                ml->setActiveGraph(d_graph_guard.data());
+            }
+            if (Plot *pw = d_graph_guard->plotWidget()) {
+                if (QWidget *cv = pw->canvas())
+                    cv->setFocus(Qt::OtherFocusReason);
+            }
+        }
+        return outTbl;
+    };
+
     if (d_mode == Differentiate && !d_diff_rows.isEmpty()) {
         const int rows = d_diff_rows.size();
         Table *t = d_app->newTable(rows, 4, baseName, tr("ROI Differentiate Output"));
@@ -3466,7 +3569,7 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
             t->setCell(r, 2, dr.dydx);
             t->setCell(r, 3, dr.d2ydx2);
         }
-        return t;
+        return finalizeOutputTable(t, baseName);
     }
 
     if (d_mode == Intersect) {
@@ -3493,7 +3596,7 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
             t->setCell(r, 2, ir.x);
             t->setCell(r, 3, ir.y);
         }
-        return t;
+        return finalizeOutputTable(t, baseName);
     }
 
     if (d_mode == QuickPeaks && !d_detected_peaks.isEmpty()) {
@@ -3520,7 +3623,7 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
             t->setCell(r, 3, pk.fwhm);
             t->setCell(r, 4, pk.area);
         }
-        return t;
+        return finalizeOutputTable(t, baseName);
     }
 
     if (d_mode == FFT && !d_fft_spectrum_pts.isEmpty()) {
@@ -3538,7 +3641,7 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
             t->setCell(r, 0, d_fft_spectrum_pts[r].x());
             t->setCell(r, 1, d_fft_spectrum_pts[r].y());
         }
-        return t;
+        return finalizeOutputTable(t, baseName);
     }
 
     const int rows = std::max(1, d_output_metrics.size());
@@ -3554,7 +3657,7 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
         t->setText(r, 0, d_output_metrics[r].first);
         t->setCell(r, 1, d_output_metrics[r].second);
     }
-    return t;
+    return finalizeOutputTable(t, baseName);
 }
 
 int RoiGadgetTool::applyClusterMask(bool mask)
@@ -3879,7 +3982,7 @@ void RoiGadgetTool::updateFloatingBar()
         bar->btnCommit->setText(QCoreApplication::translate("OriginGadgets", "Keep Fit"));
         bar->btnCommit->setToolTip(QCoreApplication::translate(
                 "OriginGadgets",
-                "Keep the fit curve on the graph (it disappears when the gadget is closed)"));
+                "Keep the fit curve permanently on the graph even after the gadget is closed"));
         bar->btnCommit->setVisible(true);
     } else if (d_mode == MaskRegion || d_mode == Cluster) {
         bar->btnCommit->setText(QCoreApplication::translate("OriginGadgets", "Mask"));

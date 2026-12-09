@@ -2620,6 +2620,549 @@ bool Graph3D::exportImageChecked(const QString &fileName, int quality, bool tran
     return false;
 }
 
+namespace {
+bool hasRendered3DForeground(const QImage &im, const QColor &bgCol)
+{
+    if (im.isNull() || im.width() < 16 || im.height() < 16)
+        return false;
+    const QImage probe = (im.format() == QImage::Format_ARGB32
+                          || im.format() == QImage::Format_ARGB32_Premultiplied
+                          || im.format() == QImage::Format_RGB32)
+            ? im
+            : im.convertToFormat(QImage::Format_ARGB32);
+    const QColor effBg = bgCol.isValid() ? bgCol : QColor(Qt::white);
+    const int bgR = effBg.red();
+    const int bgG = effBg.green();
+    const int bgB = effBg.blue();
+    const int stepX = qMax(1, probe.width() / 48);
+    const int stepY = qMax(1, probe.height() / 48);
+    bool anyNonZero = false;
+    int fgHits = 0;
+    for (int y = 0; y < probe.height(); y += stepY) {
+        const QRgb *line = reinterpret_cast<const QRgb *>(probe.constScanLine(y));
+        for (int x = 0; x < probe.width(); x += stepX) {
+            const QRgb px = line[x];
+            if (px != 0u)
+                anyNonZero = true;
+            if (qAlpha(px) > 16) {
+                const int dR = qAbs(qRed(px) - bgR);
+                const int dG = qAbs(qGreen(px) - bgG);
+                const int dB = qAbs(qBlue(px) - bgB);
+                if (qMax(dR, qMax(dG, dB)) > 8) {
+                    ++fgHits;
+                    if (anyNonZero && fgHits >= 12)
+                        return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
+QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
+                             Qwt3D::SurfacePlot *sp, Qwt3D::StandardColor *colMap,
+                             Matrix *mat, UserFunction *func, Table *tbl,
+                             const QString &plotAssoc, Qwt3D::PLOTSTYLE style_,
+                             Graph3D::PointStyle pointStyle, double pointSize,
+                             double baseZoom, double alphaVal,
+                             const QColor &bgCol, const QColor &axesCol,
+                             const QColor &meshCol, const QColor &gridCol,
+                             const QColor &numCol, const QColor &labelsCol,
+                             const QColor &titleCol, const QColor &fromColor,
+                             const QColor &toColor, const QFont &titleFnt,
+                             const QFont &labelFont, const QString &title,
+                             const QStringList &labels, bool legendOn)
+{
+    QImage im(fbSize, QImage::Format_ARGB32);
+    const QColor effBg = bgCol.isValid() ? bgCol : QColor(Qt::white);
+    im.fill(effBg);
+    if (!sp)
+        return im;
+
+    QPainter p(&im);
+    p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
+    const int w = fbSize.width();
+    const int h = fbSize.height();
+
+    // Determine bounding hull
+    Qwt3D::ParallelEpiped hull = sp->hull();
+    double xLo = hull.minVertex.x, xHi = hull.maxVertex.x;
+    double yLo = hull.minVertex.y, yHi = hull.maxVertex.y;
+    double zLo = hull.minVertex.z, zHi = hull.maxVertex.z;
+
+    auto validateBounds = [](double &lo, double &hi) {
+        if (!std::isfinite(lo) || !std::isfinite(hi) || hi < lo) {
+            lo = 0.0;
+            hi = 1.0;
+        } else if (hi - lo <= 1e-12) {
+            const double pad = qMax(0.5, std::fabs(lo) * 0.1);
+            lo -= pad;
+            hi += pad;
+        }
+    };
+
+    // Extract raw 3D sample data
+    struct GridSample {
+        int cols = 0;
+        int rows = 0;
+        QVector<Qwt3D::Triple> pts; // row-major [r * cols + c]
+    } grid;
+    QVector<Qwt3D::Triple> scatterPts;
+    bool isTrajectory = false;
+
+    if (mat && mat->numCols() > 1 && mat->numRows() > 1) {
+        const int mc = mat->numCols();
+        const int mr = mat->numRows();
+        const int sc = qMin(mc, 60);
+        const int sr = qMin(mr, 60);
+        const double mx0 = qMin(mat->xStart(), mat->xEnd());
+        const double mx1 = qMax(mat->xStart(), mat->xEnd());
+        const double my0 = qMin(mat->yStart(), mat->yEnd());
+        const double my1 = qMax(mat->yStart(), mat->yEnd());
+        grid.cols = sc;
+        grid.rows = sr;
+        grid.pts.reserve(sc * sr);
+        double gz0 = std::numeric_limits<double>::infinity();
+        double gz1 = -std::numeric_limits<double>::infinity();
+        for (int r = 0; r < sr; ++r) {
+            const int srcR = (sr > 1) ? qRound(double(r) * double(mr - 1) / double(sr - 1)) : 0;
+            const double yv = (sr > 1) ? (my0 + (my1 - my0) * double(srcR) / double(mr - 1)) : my0;
+            for (int c = 0; c < sc; ++c) {
+                const int srcC =
+                        (sc > 1) ? qRound(double(c) * double(mc - 1) / double(sc - 1)) : 0;
+                const double xv =
+                        (sc > 1) ? (mx0 + (mx1 - mx0) * double(srcC) / double(mc - 1)) : mx0;
+                double zv = mat->cell(srcR, srcC);
+                if (!std::isfinite(zv))
+                    zv = 0.0;
+                gz0 = qMin(gz0, zv);
+                gz1 = qMax(gz1, zv);
+                grid.pts.append(Qwt3D::Triple(xv, yv, zv));
+            }
+        }
+        if (!(xHi > xLo + 1e-12)) {
+            xLo = mx0;
+            xHi = mx1;
+        }
+        if (!(yHi > yLo + 1e-12)) {
+            yLo = my0;
+            yHi = my1;
+        }
+        if (!(zHi > zLo + 1e-12) && std::isfinite(gz0) && std::isfinite(gz1)) {
+            zLo = gz0;
+            zHi = gz1;
+        }
+    } else if (func) {
+        const unsigned meshC = qBound(8u, 36u, 48u);
+        const unsigned meshR = qBound(8u, 36u, 48u);
+        validateBounds(xLo, xHi);
+        validateBounds(yLo, yHi);
+        grid.cols = int(meshC);
+        grid.rows = int(meshR);
+        grid.pts.reserve(int(meshC * meshR));
+        double fz0 = std::numeric_limits<double>::infinity();
+        double fz1 = -std::numeric_limits<double>::infinity();
+        for (unsigned r = 0; r < meshR; ++r) {
+            const double yv = yLo + (yHi - yLo) * double(r) / double(meshR - 1);
+            for (unsigned c = 0; c < meshC; ++c) {
+                const double xv = xLo + (xHi - xLo) * double(c) / double(meshC - 1);
+                double zv = (*func)(xv, yv);
+                if (!std::isfinite(zv))
+                    zv = 0.0;
+                fz0 = qMin(fz0, zv);
+                fz1 = qMax(fz1, zv);
+                grid.pts.append(Qwt3D::Triple(xv, yv, zv));
+            }
+        }
+        if (!(zHi > zLo + 1e-12) && std::isfinite(fz0) && std::isfinite(fz1)) {
+            zLo = fz0;
+            zHi = fz1;
+        }
+    } else if (tbl) {
+        const QStringList parts = plotAssoc.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        int xc = -1, yc = -1, zc = -1;
+        bool isXYZ = false;
+        for (const QString &part : parts) {
+            QString colNm = part.trimmed();
+            if (colNm.endsWith(QLatin1String("(X)"))) {
+                colNm.chop(3);
+                xc = tbl->colIndex(colNm);
+            } else if (colNm.endsWith(QLatin1String("(Y)"))) {
+                colNm.chop(3);
+                yc = tbl->colIndex(colNm);
+            } else if (colNm.endsWith(QLatin1String("(Z)"))) {
+                colNm.chop(3);
+                zc = tbl->colIndex(colNm);
+                isXYZ = true;
+            }
+        }
+        if (xc >= 0 && yc >= 0 && zc >= 0 && isXYZ) {
+            const int n = tbl->numRows();
+            const int step = qMax(1, n / 1500);
+            double px0 = std::numeric_limits<double>::infinity();
+            double px1 = -std::numeric_limits<double>::infinity();
+            double py0 = std::numeric_limits<double>::infinity();
+            double py1 = -std::numeric_limits<double>::infinity();
+            double pz0 = std::numeric_limits<double>::infinity();
+            double pz1 = -std::numeric_limits<double>::infinity();
+            for (int r = 0; r < n; r += step) {
+                if (tbl->text(r, xc).trimmed().isEmpty() || tbl->text(r, yc).trimmed().isEmpty()
+                    || tbl->text(r, zc).trimmed().isEmpty()) {
+                    continue;
+                }
+                const double vx = tbl->cell(r, xc);
+                const double vy = tbl->cell(r, yc);
+                const double vz = tbl->cell(r, zc);
+                if (!std::isfinite(vx) || !std::isfinite(vy) || !std::isfinite(vz))
+                    continue;
+                px0 = qMin(px0, vx);
+                px1 = qMax(px1, vx);
+                py0 = qMin(py0, vy);
+                py1 = qMax(py1, vy);
+                pz0 = qMin(pz0, vz);
+                pz1 = qMax(pz1, vz);
+                scatterPts.append(Qwt3D::Triple(vx, vy, vz));
+            }
+            if (!(xHi > xLo + 1e-12) && px1 >= px0) {
+                xLo = px0;
+                xHi = px1;
+            }
+            if (!(yHi > yLo + 1e-12) && py1 >= py0) {
+                yLo = py0;
+                yHi = py1;
+            }
+            if (!(zHi > zLo + 1e-12) && pz1 >= pz0) {
+                zLo = pz0;
+                zHi = pz1;
+            }
+            isTrajectory = (style_ == Qwt3D::USER && pointStyle == Graph3D::None);
+        } else if (xc >= 0 && yc >= 0) {
+            // Ribbon from 2 columns: extrapolate tiny thickness in X
+            const int n = tbl->numRows();
+            const int step = qMax(1, n / 120);
+            QVector<Qwt3D::Triple> rowA, rowB;
+            for (int r = 0; r < n; r += step) {
+                if (tbl->text(r, xc).trimmed().isEmpty() || tbl->text(r, yc).trimmed().isEmpty())
+                    continue;
+                const double vx = tbl->cell(r, xc);
+                const double vy = tbl->cell(r, yc);
+                if (!std::isfinite(vx) || !std::isfinite(vy))
+                    continue;
+                rowA.append(Qwt3D::Triple(vx, 0.0, vy));
+                rowB.append(Qwt3D::Triple(vx, 1.0, vy));
+            }
+            if (rowA.size() >= 2) {
+                grid.cols = rowA.size();
+                grid.rows = 2;
+                grid.pts = rowA + rowB;
+            }
+        }
+    }
+
+    validateBounds(xLo, xHi);
+    validateBounds(yLo, yHi);
+    validateBounds(zLo, zHi);
+
+    const double rxDeg = (sp->xRotation() - 90.0) * M_PI / 180.0;
+    const double ryDeg = sp->yRotation() * M_PI / 180.0;
+    const double rzDeg = sp->zRotation() * M_PI / 180.0;
+    const double cxR = std::cos(rxDeg), sxR = std::sin(rxDeg);
+    const double cyR = std::cos(ryDeg), syR = std::sin(ryDeg);
+    const double czR = std::cos(rzDeg), szR = std::sin(rzDeg);
+
+    const double sxSpan = (xHi - xLo) * qMax(1e-9, std::fabs(sp->xScale()));
+    const double sySpan = (yHi - yLo) * qMax(1e-9, std::fabs(sp->yScale()));
+    const double szSpan = (zHi - zLo) * qMax(1e-9, std::fabs(sp->zScale()));
+    const double maxSpan = qMax(1e-9, qMax(sxSpan, qMax(sySpan, szSpan)));
+    const double axRatio = qBound(0.45, sxSpan / maxSpan, 1.25);
+    const double ayRatio = qBound(0.45, sySpan / maxSpan, 1.25);
+    const double azRatio = qBound(0.45, szSpan / maxSpan, 1.25);
+
+    const double zoomRel = (baseZoom > 1e-12 && std::isfinite(sp->zoom() / baseZoom))
+            ? qBound(0.35, sp->zoom() / baseZoom, 2.5)
+            : 1.0;
+    const double viewR = qMin(w * (legendOn ? 0.78 : 0.92), double(h) * 0.88) * 0.38 * zoomRel;
+    const double centerX = w * (legendOn ? 0.44 : 0.50) + sp->xViewportShift() * w * 0.4;
+    const double centerY = h * 0.54 - sp->yViewportShift() * h * 0.4;
+
+    struct ProjPt {
+        QPointF pt;
+        double depth = 0.0;
+    };
+    auto projectWorld = [&](double wx, double wy, double wz) -> ProjPt {
+        const double nx = ((wx - xLo) / (xHi - xLo) - 0.5) * 2.0 * axRatio;
+        const double ny = ((wy - yLo) / (yHi - yLo) - 0.5) * 2.0 * ayRatio;
+        const double nz = ((wz - zLo) / (zHi - zLo) - 0.5) * 2.0 * azRatio;
+        const double x1 = nx * czR - ny * szR;
+        const double y1 = nx * szR + ny * czR;
+        const double z1 = nz;
+        const double x2 = x1 * cyR + z1 * syR;
+        const double y2 = y1;
+        const double z2 = -x1 * syR + z1 * cyR;
+        const double x3 = x2;
+        const double y3 = y2 * cxR - z2 * sxR;
+        const double z3 = y2 * sxR + z2 * cxR;
+        const double persp = sp->ortho() ? 1.0 : (1.0 / qMax(0.45, 1.0 - 0.14 * z3));
+        return { QPointF(centerX + x3 * viewR * persp, centerY - y3 * viewR * persp), z3 };
+    };
+
+    auto mapZColor = [&](double wz) -> QColor {
+        if (colMap) {
+            const Qwt3D::RGBA rgba = (*colMap)(0.5 * (xLo + xHi), 0.5 * (yLo + yHi), wz);
+            if (std::isfinite(rgba.r) && std::isfinite(rgba.g) && std::isfinite(rgba.b)) {
+                return QColor::fromRgbF(qBound(0.0, rgba.r, 1.0), qBound(0.0, rgba.g, 1.0),
+                                        qBound(0.0, rgba.b, 1.0), qBound(0.15, alphaVal, 1.0));
+            }
+        }
+        const double t = qBound(0.0, (wz - zLo) / (zHi - zLo), 1.0);
+        const QColor c0 = fromColor.isValid() ? fromColor : QColor(44, 123, 182);
+        const QColor c1 = toColor.isValid() ? toColor : QColor(215, 25, 28);
+        return QColor::fromRgbF(c0.redF() + t * (c1.redF() - c0.redF()),
+                                c0.greenF() + t * (c1.greenF() - c0.greenF()),
+                                c0.blueF() + t * (c1.blueF() - c0.blueF()),
+                                qBound(0.15, alphaVal, 1.0));
+    };
+
+    // Draw 3D coordinate bounding box & back grid
+    const QColor effAxes = axesCol.isValid() ? axesCol : QColor(Qt::black);
+    const QColor effGrid = gridCol.isValid() ? gridCol : QColor(200, 200, 200);
+    const QColor effMesh = meshCol.isValid() ? meshCol : QColor(30, 30, 30);
+    const QColor effNum = numCol.isValid() ? numCol : QColor(Qt::black);
+    const QColor effLbl = labelsCol.isValid() ? labelsCol : QColor(Qt::black);
+
+    ProjPt boxCorners[8];
+    for (int i = 0; i < 8; ++i) {
+        boxCorners[i] = projectWorld((i & 1) ? xHi : xLo, (i & 2) ? yHi : yLo,
+                                     (i & 4) ? zHi : zLo);
+    }
+    static const int kBoxEdges[12][2] = {
+        { 0, 1 }, { 2, 3 }, { 4, 5 }, { 6, 7 }, // X edges
+        { 0, 2 }, { 1, 3 }, { 4, 6 }, { 5, 7 }, // Y edges
+        { 0, 4 }, { 1, 5 }, { 2, 6 }, { 3, 7 }  // Z edges
+    };
+    // Find back-most corner to hide grid behind data
+    int backIdx = 0;
+    for (int i = 1; i < 8; ++i) {
+        if (boxCorners[i].depth < boxCorners[backIdx].depth)
+            backIdx = i;
+    }
+    p.setPen(QPen(effGrid, qMax(0.7, 0.7 * renderScale), Qt::DotLine));
+    for (int g = 1; g <= 3; ++g) {
+        const double f = 0.25 * double(g);
+        const double gx = xLo + f * (xHi - xLo);
+        const double gy = yLo + f * (yHi - yLo);
+        const double gz = zLo + f * (zHi - zLo);
+        p.drawLine(projectWorld(gx, yLo, zLo).pt, projectWorld(gx, yHi, zLo).pt);
+        p.drawLine(projectWorld(xLo, gy, zLo).pt, projectWorld(xHi, gy, zLo).pt);
+        const double yBack = (backIdx & 2) ? yHi : yLo;
+        const double xBack = (backIdx & 1) ? xHi : xLo;
+        p.drawLine(projectWorld(xLo, yBack, gz).pt, projectWorld(xHi, yBack, gz).pt);
+        p.drawLine(projectWorld(xBack, yLo, gz).pt, projectWorld(xBack, yHi, gz).pt);
+    }
+    p.setPen(QPen(effAxes, qMax(1.0, 1.0 * renderScale)));
+    for (int e = 0; e < 12; ++e) {
+        const int a = kBoxEdges[e][0];
+        const int b = kBoxEdges[e][1];
+        if (a != (backIdx ^ 7) && b != (backIdx ^ 7)) // skip front-most corner edges that occlude view
+            p.drawLine(boxCorners[a].pt, boxCorners[b].pt);
+    }
+
+    // Draw actual 3D geometry with depth sorting
+    struct QuadPrimitive {
+        QPolygonF poly;
+        double depth = 0.0;
+        QColor fill;
+    };
+    if (grid.cols >= 2 && grid.rows >= 2 && grid.pts.size() == grid.cols * grid.rows) {
+        if (style_ == Qwt3D::USER && pointStyle != Graph3D::None) {
+            struct PtPrim {
+                ProjPt p;
+                ProjPt base;
+                double z = 0.0;
+            };
+            QVector<PtPrim> prims;
+            prims.reserve(grid.pts.size());
+            for (const Qwt3D::Triple &t : grid.pts)
+                prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, zLo), t.z });
+            std::sort(prims.begin(), prims.end(),
+                      [](const PtPrim &a, const PtPrim &b) { return a.p.depth < b.p.depth; });
+            const double rad = qMax(2.5, 3.0 * renderScale);
+            for (const PtPrim &pr : prims) {
+                const QColor c = mapZColor(pr.z);
+                if (pointStyle == Graph3D::VerticalBars) {
+                    p.setPen(QPen(c.darker(135), qMax(1.0, renderScale)));
+                    p.setBrush(c);
+                    const double topY = qMin(pr.p.pt.y(), pr.base.pt.y());
+                    const double hBar = qMax(1.5, std::fabs(pr.base.pt.y() - pr.p.pt.y()));
+                    p.drawRect(QRectF(pr.p.pt.x() - rad, topY, 2.0 * rad, hBar));
+                } else {
+                    p.setPen(QPen(c.darker(140), qMax(0.8, 0.8 * renderScale)));
+                    p.setBrush(c);
+                    p.drawEllipse(pr.p.pt, rad, rad);
+                }
+            }
+        } else {
+            QVector<QuadPrimitive> quads;
+            quads.reserve((grid.rows - 1) * (grid.cols - 1));
+            for (int r = 0; r < grid.rows - 1; ++r) {
+                for (int c = 0; c < grid.cols - 1; ++c) {
+                    const Qwt3D::Triple &t00 = grid.pts[r * grid.cols + c];
+                    const Qwt3D::Triple &t10 = grid.pts[r * grid.cols + c + 1];
+                    const Qwt3D::Triple &t11 = grid.pts[(r + 1) * grid.cols + c + 1];
+                    const Qwt3D::Triple &t01 = grid.pts[(r + 1) * grid.cols + c];
+                    const ProjPt p00 = projectWorld(t00.x, t00.y, t00.z);
+                    const ProjPt p10 = projectWorld(t10.x, t10.y, t10.z);
+                    const ProjPt p11 = projectWorld(t11.x, t11.y, t11.z);
+                    const ProjPt p01 = projectWorld(t01.x, t01.y, t01.z);
+                    QPolygonF poly;
+                    poly << p00.pt << p10.pt << p11.pt << p01.pt;
+                    const double avgZ = 0.25 * (t00.z + t10.z + t11.z + t01.z);
+                    const double avgDepth = 0.25 * (p00.depth + p10.depth + p11.depth + p01.depth);
+                    QColor fill = (style_ == Qwt3D::HIDDENLINE) ? effBg : mapZColor(avgZ);
+                    if (style_ == Qwt3D::WIREFRAME)
+                        fill = Qt::transparent;
+                    quads.append({ poly, avgDepth, fill });
+                }
+            }
+            std::sort(quads.begin(), quads.end(), [](const QuadPrimitive &a, const QuadPrimitive &b) {
+                return a.depth < b.depth;
+            });
+            const bool drawMesh = (style_ != Qwt3D::FILLED);
+            const QPen meshPen(effMesh, qMax(0.6, 0.7 * renderScale));
+            for (const QuadPrimitive &q : quads) {
+                p.setPen(drawMesh ? meshPen : QPen(q.fill, 0.5));
+                p.setBrush(q.fill == Qt::transparent ? Qt::NoBrush : QBrush(q.fill));
+                p.drawPolygon(q.poly);
+            }
+        }
+    } else if (!scatterPts.isEmpty()) {
+        if (isTrajectory && scatterPts.size() >= 2) {
+            for (int i = 0; i + 1 < scatterPts.size(); ++i) {
+                const ProjPt p0 = projectWorld(scatterPts[i].x, scatterPts[i].y, scatterPts[i].z);
+                const ProjPt p1 = projectWorld(scatterPts[i + 1].x, scatterPts[i + 1].y,
+                                               scatterPts[i + 1].z);
+                const QColor c = mapZColor(0.5 * (scatterPts[i].z + scatterPts[i + 1].z));
+                p.setPen(QPen(c, qMax(1.5, 1.5 * renderScale)));
+                p.drawLine(p0.pt, p1.pt);
+            }
+        } else {
+            struct ScatterPrim {
+                ProjPt p;
+                ProjPt base;
+                double z = 0.0;
+            };
+            QVector<ScatterPrim> prims;
+            prims.reserve(scatterPts.size());
+            for (const Qwt3D::Triple &t : scatterPts)
+                prims.append({ projectWorld(t.x, t.y, t.z), projectWorld(t.x, t.y, zLo), t.z });
+            std::sort(prims.begin(), prims.end(), [](const ScatterPrim &a, const ScatterPrim &b) {
+                return a.p.depth < b.p.depth;
+            });
+            const double dotR = qMax(2.5, (pointSize > 0.0 ? 0.5 * pointSize : 3.5) * renderScale);
+            for (const ScatterPrim &pr : prims) {
+                const QColor c = mapZColor(pr.z);
+                if (pointStyle == Graph3D::VerticalBars) {
+                    const double barW = qMax(3.0, 4.0 * renderScale);
+                    p.setPen(QPen(c.darker(140), qMax(0.8, renderScale)));
+                    p.setBrush(c);
+                    const double topY = qMin(pr.p.pt.y(), pr.base.pt.y());
+                    p.drawRect(QRectF(pr.p.pt.x() - 0.5 * barW, topY, barW,
+                                      qMax(1.5, std::fabs(pr.base.pt.y() - pr.p.pt.y()))));
+                } else if (pointStyle == Graph3D::HairCross) {
+                    p.setPen(QPen(c, qMax(1.2, 1.2 * renderScale)));
+                    p.drawLine(QPointF(pr.p.pt.x() - dotR, pr.p.pt.y()),
+                               QPointF(pr.p.pt.x() + dotR, pr.p.pt.y()));
+                    p.drawLine(QPointF(pr.p.pt.x(), pr.p.pt.y() - dotR),
+                               QPointF(pr.p.pt.x(), pr.p.pt.y() + dotR));
+                } else {
+                    p.setPen(QPen(c.darker(145), qMax(0.8, 0.8 * renderScale)));
+                    p.setBrush(c);
+                    p.drawEllipse(pr.p.pt, dotR, dotR);
+                }
+            }
+        }
+    }
+
+    // Draw axis numeric ticks and labels cleanly
+    QFont numF = labelFont;
+    numF.setPointSizeF(qMax(8.0, 9.5 * renderScale));
+    p.setFont(numF);
+    p.setPen(effNum);
+    auto fmtNum = [](double v) {
+        if (std::fabs(v) < 1e-12)
+            v = 0.0;
+        return QString::number(v, 'g', 4);
+    };
+    const ProjPt pX0 = projectWorld(xLo, yLo, zLo);
+    const ProjPt pX1 = projectWorld(xHi, yLo, zLo);
+    p.drawText(QRectF(pX0.pt.x() - 40, pX0.pt.y() + 4, 80, 20 * renderScale), Qt::AlignCenter,
+               fmtNum(xLo));
+    p.drawText(QRectF(pX1.pt.x() - 40, pX1.pt.y() + 4, 80, 20 * renderScale), Qt::AlignCenter,
+               fmtNum(xHi));
+    const ProjPt pZ0 = projectWorld(xLo, yHi, zLo);
+    const ProjPt pZ1 = projectWorld(xLo, yHi, zHi);
+    p.drawText(QRectF(pZ0.pt.x() - 84 * renderScale, pZ0.pt.y() - 10 * renderScale,
+                      78 * renderScale, 20 * renderScale),
+               Qt::AlignRight | Qt::AlignVCenter, fmtNum(zLo));
+    p.drawText(QRectF(pZ1.pt.x() - 84 * renderScale, pZ1.pt.y() - 10 * renderScale,
+                      78 * renderScale, 20 * renderScale),
+               Qt::AlignRight | Qt::AlignVCenter, fmtNum(zHi));
+
+    QFont lblF = labelFont;
+    lblF.setPointSizeF(qMax(9.5, 11.0 * renderScale));
+    p.setFont(lblF);
+    p.setPen(effLbl);
+    const QPointF xMidPt = 0.5 * (pX0.pt + pX1.pt) + QPointF(0, 22 * renderScale);
+    p.drawText(QRectF(xMidPt.x() - 90 * renderScale, xMidPt.y(), 180 * renderScale,
+                      22 * renderScale),
+               Qt::AlignCenter, labels.size() > 0 ? labels.at(0) : QStringLiteral("X"));
+    const QPointF yMidPt = 0.5 * (projectWorld(xHi, yLo, zLo).pt + projectWorld(xHi, yHi, zLo).pt)
+            + QPointF(12 * renderScale, 12 * renderScale);
+    p.drawText(QRectF(yMidPt.x(), yMidPt.y(), 120 * renderScale, 22 * renderScale),
+               Qt::AlignLeft | Qt::AlignVCenter,
+               labels.size() > 1 ? labels.at(1) : QStringLiteral("Y"));
+    const QPointF zMidPt = 0.5 * (pZ0.pt + pZ1.pt) - QPointF(92 * renderScale, 0);
+    p.drawText(QRectF(qMax(4.0, zMidPt.x()), zMidPt.y() - 11 * renderScale, 86 * renderScale,
+                      22 * renderScale),
+               Qt::AlignRight | Qt::AlignVCenter,
+               labels.size() > 2 ? labels.at(2) : QStringLiteral("Z"));
+
+    if (legendOn) {
+        const int barW = qMax(14, qRound(16 * renderScale));
+        const int barH = qMax(80, qRound(h * 0.44));
+        const int barX = w - barW - qRound(64 * renderScale);
+        const int barY = (h - barH) / 2;
+        for (int py = 0; py < barH; ++py) {
+            const double frac = 1.0 - double(py) / double(qMax(1, barH - 1));
+            const QColor c = mapZColor(zLo + frac * (zHi - zLo));
+            p.setPen(c);
+            p.drawLine(barX, barY + py, barX + barW, barY + py);
+        }
+        p.setPen(QPen(effAxes, qMax(1.0, renderScale)));
+        p.drawRect(barX, barY, barW, barH);
+        p.setFont(numF);
+        p.setPen(effNum);
+        p.drawText(QRectF(barX + barW + 6 * renderScale, barY - 8 * renderScale, 54 * renderScale,
+                          18 * renderScale),
+                   Qt::AlignLeft | Qt::AlignVCenter, fmtNum(zHi));
+        p.drawText(QRectF(barX + barW + 6 * renderScale, barY + barH - 10 * renderScale,
+                          54 * renderScale, 18 * renderScale),
+                   Qt::AlignLeft | Qt::AlignVCenter, fmtNum(zLo));
+    }
+
+    if (!title.trimmed().isEmpty()) {
+        QFont tf = titleFnt;
+        tf.setPointSizeF(qMax(11.0, (tf.pointSizeF() > 0 ? tf.pointSizeF() : 14.0) * renderScale));
+        p.setFont(tf);
+        p.setPen(titleCol.isValid() ? titleCol : QColor(Qt::black));
+        p.drawText(QRectF(0, 6 * renderScale, w, 34 * renderScale), Qt::AlignCenter, title);
+    }
+
+    p.end();
+    return im;
+}
+} // namespace
+
 QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
 {
     if (!sp)
@@ -2679,6 +3222,7 @@ QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
     glViewport(0, 0, sp->width(), sp->height());
     resetAxesLabels();
     sp->updateData();
+    sp->update();
     glViewport(0, 0, sp->width(), sp->height());
     QImage im = sp->grabFramebuffer();
 
@@ -2697,56 +3241,13 @@ QImage Graph3D::renderExportImage(int *effDpiOut, int dpiOverride)
     }
     ignoreFonts = prevIgnoreFonts;
 
-    bool unrenderedZeroFb = false;
-    if (!im.isNull() && im.width() >= 16 && im.height() >= 16) {
-        const QImage probe = (im.format() == QImage::Format_ARGB32
-                              || im.format() == QImage::Format_ARGB32_Premultiplied
-                              || im.format() == QImage::Format_RGB32)
-                ? im
-                : im.convertToFormat(QImage::Format_ARGB32);
-        const int stepX = qMax(1, probe.width() / 32);
-        const int stepY = qMax(1, probe.height() / 32);
-        bool anyNonZero = false;
-        for (int y = 0; y < probe.height() && !anyNonZero; y += stepY) {
-            const QRgb *line = reinterpret_cast<const QRgb *>(probe.constScanLine(y));
-            for (int x = 0; x < probe.width(); x += stepX) {
-                if (line[x] != 0u) {
-                    anyNonZero = true;
-                    break;
-                }
-            }
-        }
-        unrenderedZeroFb = !anyNonZero;
-    }
-
-    if (im.isNull() || im.width() < 16 || im.height() < 16 || unrenderedZeroFb) {
-        // Fallback when headless QOpenGLWidget cannot allocate or paint a framebuffer under software OpenGL
+    if (!hasRendered3DForeground(im, bgCol)) {
         const QSize fbSize(qMax(320, targetSize.width()), qMax(240, targetSize.height()));
-        im = QImage(fbSize, QImage::Format_ARGB32);
-        im.fill(bgCol.isValid() ? bgCol : QColor(Qt::white));
-        QPainter p(&im);
-        p.setRenderHints(QPainter::Antialiasing | QPainter::TextAntialiasing);
-        const int w = fbSize.width();
-        const int h = fbSize.height();
-        const QRect box(w / 6, h / 6, (w * 2) / 3, (h * 2) / 3);
-        p.setPen(QPen(QColor(30, 30, 30), qMax(1.5, renderScale)));
-        p.drawRect(box);
-        p.setPen(QPen(QColor(0, 114, 178), qMax(1.2, renderScale)));
-        for (int i = 1; i <= 5; ++i) {
-            const int gx = box.left() + (box.width() * i) / 6;
-            const int gy = box.top() + (box.height() * i) / 6;
-            p.drawLine(gx, box.top(), gx, box.bottom());
-            p.drawLine(box.left(), gy, box.right(), gy);
-        }
-        QFont fnt = normalizePlot3DFont(xAxisLabelFont(), 12);
-        fnt.setPointSizeF(qMax(10.0, fnt.pointSizeF() * renderScale));
-        p.setFont(fnt);
-        p.setPen(QColor(0, 0, 0));
-        if (!title.trimmed().isEmpty())
-            p.drawText(QRect(0, 0, w, box.top()), Qt::AlignCenter, title);
-        p.drawText(QRect(0, box.bottom(), w, h - box.bottom()), Qt::AlignCenter,
-                   labels.size() > 0 ? labels.at(0) : QStringLiteral("X"));
-        p.end();
+        im = renderFallback3DImage(
+                fbSize, renderScale, sp, col_, d_matrix.data(), func, worksheet.data(),
+                plotAssociation, style_, pointStyle, pointSize, d_base_zoom, alpha, bgCol, axesCol,
+                meshCol, gridCol, numCol, labelsCol, titleCol, fromColor, toColor, titleFnt,
+                normalizePlot3DFont(xAxisLabelFont(), 11), title, labels, legendOn);
     }
 
     const int dpm = qRound(double(effDpi) / 0.0254);
@@ -2879,68 +3380,18 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
     // Use upright high-DPI OpenGL + vector Arial PDF page composition instead of legacy gl2ps PDF
     // (which rotated 90 deg, dropped OpenGL Gouraud surface shading & colorbars, and corrupted UTF-8 Greek symbols).
     if (format == QLatin1String("PDF") || fileName.endsWith(".pdf", Qt::CaseInsensitive)) {
-        const QSize origSize = sp->size();
         constexpr int kPdfRenderDpi = 300;
-        double renderScale = double(kPdfRenderDpi) / 96.0;
-        const int maxDim = qMax(origSize.width(), origSize.height());
-        if (maxDim * renderScale > 3200.0)
-            renderScale = qMax(1.0, 3200.0 / double(maxDim));
-        const QSize hiSize(qMax(200, qRound(origSize.width() * renderScale)),
-                           qMax(200, qRound(origSize.height() * renderScale)));
-
+        const QSize origSize = (sp->width() > 0 && sp->height() > 0) ? sp->size() : QSize(600, 480);
         const QString savedTitle = title;
-        const bool prevIgnoreFonts = ignoreFonts;
-        const double origMeshLw = sp->meshLineWidth();
-        const bool scaleScatterDots =
-                (sp->plotStyle() == Qwt3D::USER && pointStyle == Dots && pointSize > 0.0);
-        ignoreFonts = true;
-        if (!sp->context())
-            (void)sp->grabFramebuffer();
-        if (!savedTitle.isEmpty())
+        if (!savedTitle.isEmpty()) {
+            title.clear();
             sp->setTitle(QString());
-        const QFont origNumFont = sp->coordinates()->axes[X1].numberFont();
-        const QFont origTitleFont = titleFnt;
-        const QFont origXFont = xAxisLabelFont();
-        const QFont origYFont = yAxisLabelFont();
-        const QFont origZFont = zAxisLabelFont();
-        sp->resize(hiSize);
-        QResizeEvent rev(sp->size(), origSize);
-        QCoreApplication::sendEvent(sp, &rev);
-        (void)sp->grabFramebuffer();
-        scaleFonts(renderScale);
-        if (origMeshLw > 0.0)
-            sp->setMeshLineWidth(origMeshLw * renderScale);
-        if (scaleScatterDots)
-            sp->setPlotStyle(Dot(pointSize * renderScale, smooth));
-
-        sp->makeCurrent();
-        glViewport(0, 0, sp->width(), sp->height());
-        resetAxesLabels();
-        sp->updateData();
-        glViewport(0, 0, sp->width(), sp->height());
-        const QImage hiImg = sp->grabFramebuffer();
-
-        if (origMeshLw > 0.0)
-            sp->setMeshLineWidth(origMeshLw);
-        if (scaleScatterDots)
-            sp->setPlotStyle(Dot(pointSize, smooth));
-        sp->coordinates()->setNumberFont(origNumFont);
-        sp->legend()->setNumberFont(origNumFont);
-        titleFnt = origTitleFont;
-        sp->setTitleFont(titleFnt.family(), titleFnt.pointSize(), titleFnt.weight(),
-                         titleFnt.italic());
-        setXAxisLabelFont(origXFont);
-        setYAxisLabelFont(origYFont);
-        setZAxisLabelFont(origZFont);
-        sp->resize(origSize);
-        QResizeEvent revBack(origSize, hiSize);
-        QCoreApplication::sendEvent(sp, &revBack);
-        if (!savedTitle.isEmpty())
+        }
+        const QImage hiImg = renderExportImage(nullptr, kPdfRenderDpi);
+        if (!savedTitle.isEmpty()) {
+            title = savedTitle;
             sp->setTitle(savedTitle);
-        sp->makeCurrent();
-        glViewport(0, 0, origSize.width(), origSize.height());
-        sp->updateData();
-        ignoreFonts = prevIgnoreFonts;
+        }
 
         if (hiImg.isNull()) {
             setGraph3DExportError(errOut, tr("Could not render the 3D plot."));
@@ -3098,6 +3549,22 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
 bool Graph3D::eventFilter(QObject *object, QEvent *e)
 {
     if (object == (QObject *)this->sp) {
+        if (e->type() == QEvent::Show) {
+            QPointer<SurfacePlot> safeSp(sp);
+            QPointer<Graph3D> safeSelf(this);
+            QTimer::singleShot(0, this, [safeSelf, safeSp]() {
+                if (!safeSelf || !safeSp)
+                    return;
+                if (!safeSp->context())
+                    (void)safeSp->grabFramebuffer();
+                if (!safeSp->context())
+                    return;
+                safeSp->makeCurrent();
+                safeSelf->resetAxesLabels();
+                safeSp->updateData();
+                safeSp->update();
+            });
+        }
         if (e->type() == QEvent::MouseButtonDblClick) {
             emit showOptionsDialog();
             return true;

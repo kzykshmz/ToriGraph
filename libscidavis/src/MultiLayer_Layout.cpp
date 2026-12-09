@@ -2650,15 +2650,8 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             }
         };
 
-        const int selIdx = sourceLayer->selectedCurveIndex();
-        if (selIdx >= 0 && selIdx < sourceLayer->curves()
-            && sourceLayer->curveType(selIdx) != Graph::ErrorBars) {
-            scanCurve(selIdx);
-        }
-        if (!hasY) {
-            for (int k = 0; k < sourceLayer->curves(); ++k)
-                scanCurve(k);
-        }
+        for (int k = 0; k < sourceLayer->curves(); ++k)
+            scanCurve(k);
         return hasY;
     };
     const int primaryYAxis = hasLeftY ? QwtPlot::yLeft : (hasRightY ? QwtPlot::yRight : -1);
@@ -2806,50 +2799,154 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     int ih = qMax(40, qRound(initialNormGeo.height() * srcGeo.height()));
     int ix = srcGeo.x() + qRound(initialNormGeo.x() * srcGeo.width());
     int iy = srcGeo.y() + qRound(initialNormGeo.y() * srcGeo.height());
+    QRect pCanvasBound;
     if (srcPlot) {
         srcPlot->updateLayout();
         const QRect pCanvas = srcPlot->plotLayout()->canvasRect().translated(srcGeo.topLeft());
+        pCanvasBound = pCanvas;
         if (pCanvas.width() > 60 && pCanvas.height() > 60) {
-            iw = qBound(60, qRound(0.42 * pCanvas.width()), qMax(60, pCanvas.width() - 12));
-            ih = qBound(50, qRound(0.42 * pCanvas.height()), qMax(50, pCanvas.height() - 12));
-            const int xRight = qMax(pCanvas.left() + 6, pCanvas.right() - iw - 10);
-            const int xLeft = pCanvas.left() + 10;
-            const int yTop = qBound(pCanvas.top() + 6, pCanvas.top() + 10,
+            const int minW = hasRightY ? qMin(qMax(60, pCanvas.width() - 12), 195)
+                                       : qMin(qMax(60, pCanvas.width() - 12), 130);
+            const int minH = hasRightY ? qMin(qMax(50, pCanvas.height() - 12), 135)
+                                       : qMin(qMax(50, pCanvas.height() - 12), 95);
+            const double wFrac = hasRightY ? 0.48 : 0.42;
+            const double hFrac = hasRightY ? 0.45 : 0.42;
+            iw = qBound(minW, qRound(wFrac * pCanvas.width()), qMax(minW, pCanvas.width() - 12));
+            ih = qBound(minH, qRound(hFrac * pCanvas.height()), qMax(minH, pCanvas.height() - 12));
+            const int xLeft = pCanvas.left() + 8;
+            const int xRight = qMax(xLeft, pCanvas.right() - iw - 8);
+            const int yTop = qBound(pCanvas.top() + 6, pCanvas.top() + 8,
                                     qMax(pCanvas.top() + 6, pCanvas.bottom() - ih - 6));
-            const int yBottom = qMax(pCanvas.top() + 6, pCanvas.bottom() - ih - 10);
+            const int yBottom = qMax(yTop, pCanvas.bottom() - ih - 8);
             ix = xRight;
             iy = yTop;
 
-            QRect legendRect;
+            const QPoint cvOff = srcPlot->canvas()
+                    ? srcPlot->canvas()->mapTo(sourceLayer, QPoint(0, 0)) + srcGeo.topLeft()
+                    : pCanvas.topLeft();
+
+            QVector<QRect> avoidLegendAndMarkers;
             if (Legend *srcLeg = sourceLayer->legend(); srcLeg && srcLeg->isVisible()) {
-                const QPoint cvOff = srcPlot->canvas()
-                        ? srcPlot->canvas()->mapTo(sourceLayer, QPoint(0, 0)) + srcGeo.topLeft()
-                        : srcGeo.topLeft();
-                legendRect = srcLeg->rect().translated(cvOff);
+                avoidLegendAndMarkers.append(srcLeg->rect().translated(cvOff));
             }
-            if (!legendRect.isEmpty()) {
-                const QPoint corners[4] = {
-                    QPoint(xRight, yTop),
-                    QPoint(xRight, yBottom),
-                    QPoint(xLeft, yTop),
-                    QPoint(xLeft, yBottom),
-                };
-                qint64 bestOverlap = std::numeric_limits<qint64>::max();
-                for (int c = 0; c < 4; ++c) {
-                    const QRect cand(corners[c].x(), corners[c].y(), iw, ih);
-                    const QRect inter = cand.intersected(legendRect);
-                    const qint64 area = inter.isEmpty()
-                            ? 0
-                            : qint64(inter.width()) * qint64(inter.height());
-                    if (area < bestOverlap) {
-                        bestOverlap = area;
-                        ix = corners[c].x();
-                        iy = corners[c].y();
-                        if (area == 0)
-                            break;
-                    }
+            for (int mk : sourceLayer->textMarkerKeys()) {
+                if (Legend *tm = sourceLayer->textMarker(mk); tm && tm->isVisible())
+                    avoidLegendAndMarkers.append(tm->rect().translated(cvOff));
+            }
+            QVector<QRect> avoidInsets;
+            for (auto it = d_inset_specs.constBegin(); it != d_inset_specs.constEnd(); ++it) {
+                if (it.value().sourceLayer == sourceLayer && it.key() && it.key()->isVisible())
+                    avoidInsets.append(it.key()->geometry());
+            }
+            QRect roiRectPx;
+            if (!effectiveRoi.isNull()
+                && (qAbs(effectiveRoi.width()) > 1e-15 || qAbs(effectiveRoi.height()) > 1e-15)) {
+                const QwtScaleMap xm = srcPlot->canvasMap(QwtPlot::xBottom);
+                const QwtScaleMap ym = srcPlot->canvasMap(QwtPlot::yLeft);
+                const double rx0 = xm.xTransform(effectiveRoi.left()) + cvOff.x();
+                const double rx1 = xm.xTransform(effectiveRoi.right()) + cvOff.x();
+                const double ry0 = ym.xTransform(effectiveRoi.top()) + cvOff.y();
+                const double ry1 = ym.xTransform(effectiveRoi.bottom()) + cvOff.y();
+                if (std::isfinite(rx0) && std::isfinite(rx1) && std::isfinite(ry0)
+                    && std::isfinite(ry1)) {
+                    roiRectPx = QRect(QPoint(qRound(qMin(rx0, rx1)), qRound(qMin(ry0, ry1))),
+                                      QPoint(qRound(qMax(rx0, rx1)), qRound(qMax(ry0, ry1))))
+                                        .normalized();
                 }
             }
+
+            QVector<QPointF> dataSamples;
+            for (int k = 0; k < sourceLayer->curves(); ++k) {
+                QwtPlotCurve *qc = sourceLayer->curve(k);
+                if (!qc || !qc->isVisible() || qc->dataSize() <= 0)
+                    continue;
+                const QwtScaleMap xm = srcPlot->canvasMap(qc->xAxis());
+                const QwtScaleMap ym = srcPlot->canvasMap(qc->yAxis());
+                const int n = qc->dataSize();
+                const int stride = qMax(1, n / 120);
+                QPointF prevPt;
+                bool hasPrev = false;
+                for (int i = 0; i < n; i += stride) {
+                    const double px = xm.xTransform(qc->x(i)) + cvOff.x();
+                    const double py = ym.xTransform(qc->y(i)) + cvOff.y();
+                    if (!std::isfinite(px) || !std::isfinite(py)) {
+                        hasPrev = false;
+                        continue;
+                    }
+                    const QPointF cur(px, py);
+                    dataSamples.append(cur);
+                    if (hasPrev && qc->style() != QwtPlotCurve::NoCurve) {
+                        const double segLen = std::hypot(cur.x() - prevPt.x(), cur.y() - prevPt.y());
+                        const int steps = qMin(16, int(segLen / 16.0));
+                        for (int s = 1; s < steps; ++s) {
+                            const double t = double(s) / double(steps);
+                            dataSamples.append(QPointF(prevPt.x() + t * (cur.x() - prevPt.x()),
+                                                       prevPt.y() + t * (cur.y() - prevPt.y())));
+                        }
+                    }
+                    prevPt = cur;
+                    hasPrev = true;
+                }
+            }
+
+            QVector<QPoint> candidates;
+            candidates << QPoint(xRight, yTop) << QPoint(xLeft, yTop) << QPoint(xRight, yBottom)
+                       << QPoint(xLeft, yBottom)
+                       << QPoint((xLeft + xRight) / 2, yTop)
+                       << QPoint((xLeft + xRight) / 2, yBottom)
+                       << QPoint(xLeft, (yTop + yBottom) / 2)
+                       << QPoint(xRight, (yTop + yBottom) / 2);
+            const int gxCount = 5;
+            const int gyCount = 5;
+            for (int gy = 0; gy < gyCount; ++gy) {
+                for (int gx = 0; gx < gxCount; ++gx) {
+                    const int cx = xLeft
+                            + qRound((double(gx) / double(qMax(1, gxCount - 1)))
+                                     * double(qMax(0, xRight - xLeft)));
+                    const int cy = yTop
+                            + qRound((double(gy) / double(qMax(1, gyCount - 1)))
+                                     * double(qMax(0, yBottom - yTop)));
+                    candidates.append(QPoint(cx, cy));
+                }
+            }
+
+            qint64 bestScore = std::numeric_limits<qint64>::max();
+            for (int ci = 0; ci < candidates.size(); ++ci) {
+                const QPoint cPos = candidates[ci];
+                const QRect cand(cPos.x(), cPos.y(), iw, ih);
+                qint64 score = 0;
+                for (const QRect &ar : avoidLegendAndMarkers) {
+                    const QRect inter = cand.intersected(ar.adjusted(-4, -4, 4, 4));
+                    if (!inter.isEmpty())
+                        score += qint64(inter.width()) * qint64(inter.height()) * 400;
+                }
+                for (const QRect &ir : avoidInsets) {
+                    const QRect inter = cand.intersected(ir.adjusted(-4, -4, 4, 4));
+                    if (!inter.isEmpty())
+                        score += qint64(inter.width()) * qint64(inter.height()) * 500;
+                }
+                if (!roiRectPx.isEmpty()) {
+                    const QRect inter = cand.intersected(roiRectPx);
+                    if (!inter.isEmpty())
+                        score += qint64(inter.width()) * qint64(inter.height()) * 25;
+                }
+                const QRectF hitZone(cand.adjusted(-4, -4, 4, 4));
+                qint64 curveHits = 0;
+                for (const QPointF &pt : dataSamples) {
+                    if (hitZone.contains(pt))
+                        ++curveHits;
+                }
+                score += curveHits * 2500;
+                score += qint64(ci); // deterministic tie-breaker preferring classic corners first
+                if (score < bestScore) {
+                    bestScore = score;
+                    ix = cPos.x();
+                    iy = cPos.y();
+                    if (score == 0)
+                        break;
+                }
+            }
+
             if (srcGeo.width() >= 20 && srcGeo.height() >= 20) {
                 initialNormGeo = QRectF(double(ix - srcGeo.x()) / double(srcGeo.width()),
                                         double(iy - srcGeo.y()) / double(srcGeo.height()),
@@ -2988,7 +3085,9 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
 
     inset->removeLegend();
     const int srcTickPt = sourceLayer->axisFont(QwtPlot::yLeft).pointSize();
-    const int insetTickPt = (srcTickPt >= 20) ? qBound(12, srcTickPt / 2, 16) : 8;
+    const int insetTickPt = hasRightY
+            ? qBound(7, (srcTickPt >= 16) ? (srcTickPt / 2) : 7, 10)
+            : ((srcTickPt >= 20) ? qBound(9, srcTickPt / 2, 12) : 8);
     QFont insetFont("Arial", insetTickPt, QFont::Normal, false);
     insetFont.setHintingPreference(QFont::PreferNoHinting);
     for (int a = 0; a < QwtPlot::axisCnt; ++a) {
@@ -2998,7 +3097,8 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
         inset->setAxisTitleFont(a, insetFont);
     }
     inset->applyFramePreset(Graph::FrameBoxInwardTicks);
-    inset->setTicksLength(2, 4);
+    inset->setMargin(2);
+    inset->setTicksLength(2, 3);
     inset->setAxesLinewidth(1);
     if (hasRightY) {
         inset->enableAxis(QwtPlot::yRight, true);
@@ -3026,6 +3126,12 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             && srcPlot->axisScaleEngine(QwtPlot::xBottom)->testAttribute(QwtScaleEngine::Inverted);
     const bool yInv = srcPlot && srcPlot->axisScaleEngine(QwtPlot::yLeft)
             && srcPlot->axisScaleEngine(QwtPlot::yLeft)->testAttribute(QwtScaleEngine::Inverted);
+    const QList<Graph::AxisType> srcAxisTypes = sourceLayer->axesType();
+    const bool xWideTickFormat = (QwtPlot::xBottom < srcAxisTypes.size())
+            && (srcAxisTypes[QwtPlot::xBottom] == Graph::AxisType::Date
+                || srcAxisTypes[QwtPlot::xBottom] == Graph::AxisType::Time
+                || srcAxisTypes[QwtPlot::xBottom] == Graph::AxisType::DateTime
+                || srcAxisTypes[QwtPlot::xBottom] == Graph::AxisType::Txt);
 
     if (!effectiveRoi.isNull()
         && (qAbs(effectiveRoi.width()) > 1e-15 || qAbs(effectiveRoi.height()) > 1e-15)) {
@@ -3033,16 +3139,17 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
         const double xLo = qMin(effectiveRoi.left(), effectiveRoi.right());
         const double xHi = qMax(effectiveRoi.left(), effectiveRoi.right());
         if (qAbs(effectiveRoi.width()) > 1e-15) {
-            const int inXMaj = (iw < 105) ? 2 : 3;
+            const int inXMaj = (xWideTickFormat || iw < 160 || hasRightY) ? 2 : 3;
             inset->setScale(QwtPlot::xBottom, xLo, xHi, 0.0, inXMaj, 1, xScaleType, xInv);
             inset->setScale(QwtPlot::xTop, xLo, xHi, 0.0, inXMaj, 1, xScaleType, xInv);
         }
+        const int inYMaj = (ih < 120) ? 2 : 3;
         if (qAbs(effectiveRoi.height()) > 1e-15) {
             const double yLo = qMin(effectiveRoi.top(), effectiveRoi.bottom());
             const double yHi = qMax(effectiveRoi.top(), effectiveRoi.bottom());
-            inset->setScale(QwtPlot::yLeft, yLo, yHi, 0.0, 3, 1, yScaleType, yInv);
+            inset->setScale(QwtPlot::yLeft, yLo, yHi, 0.0, inYMaj, 1, yScaleType, yInv);
             if (!hasRightY)
-                inset->setScale(QwtPlot::yRight, yLo, yHi, 0.0, 3, 1, yScaleType, yInv);
+                inset->setScale(QwtPlot::yRight, yLo, yHi, 0.0, inYMaj, 1, yScaleType, yInv);
         }
         if (hasRightY) {
             const int yRScaleType = (srcPlot
@@ -3072,7 +3179,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             } else {
                 fallbackAxisSubRange(QwtPlot::yRight, 0.30, 0.70, zYR0, zYR1);
             }
-            inset->setScale(QwtPlot::yRight, zYR0, zYR1, 0.0, 3, 1, yRScaleType, yRInv);
+            inset->setScale(QwtPlot::yRight, zYR0, zYR1, 0.0, inYMaj, 1, yRScaleType, yRInv);
         }
     } else {
         inset->setAutoScale();
@@ -3082,8 +3189,36 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     if (inset->plotWidget()) {
         inset->plotWidget()->resize(QSize(iw, ih));
         inset->plotWidget()->updateLayout();
+        const QRect innerCv = inset->plotWidget()->plotLayout()->canvasRect();
+        const int targetMinCvW = 95;
+        const int targetMinCvH = 65;
+        if (!pCanvasBound.isEmpty()
+            && (innerCv.width() < targetMinCvW || innerCv.height() < targetMinCvH)) {
+            const int needW = qMax(0, targetMinCvW - innerCv.width());
+            const int needH = qMax(0, targetMinCvH - innerCv.height());
+            const int newW = qMin(qMax(iw, pCanvasBound.width() - 12), iw + needW);
+            const int newH = qMin(qMax(ih, pCanvasBound.height() - 12), ih + needH);
+            if (newW != iw || newH != ih) {
+                iw = newW;
+                ih = newH;
+                ix = qBound(pCanvasBound.left() + 6, ix,
+                            qMax(pCanvasBound.left() + 6, pCanvasBound.right() - iw - 6));
+                iy = qBound(pCanvasBound.top() + 6, iy,
+                            qMax(pCanvasBound.top() + 6, pCanvasBound.bottom() - ih - 6));
+                inset->setGeometry(ix, iy, iw, ih);
+                inset->plotWidget()->resize(QSize(iw, ih));
+                inset->plotWidget()->updateLayout();
+                if (srcGeo.width() >= 20 && srcGeo.height() >= 20) {
+                    initialNormGeo = QRectF(double(ix - srcGeo.x()) / double(srcGeo.width()),
+                                            double(iy - srcGeo.y()) / double(srcGeo.height()),
+                                            double(iw) / double(srcGeo.width()),
+                                            double(ih) / double(srcGeo.height()));
+                }
+            }
+        }
         inset->plotWidget()->replot();
     }
+    d_inset_specs[inset].normGeo = initialNormGeo;
     d_inset_specs[inset].zoomDataRect = effectiveRoi.normalized();
     d_syncing_inset_geometries = prevSync;
 

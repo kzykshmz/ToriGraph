@@ -2021,7 +2021,9 @@ MultiLayer *ApplicationWindow::multilayerPlot(Table *w, const QStringList &colLi
 
 MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
 { // used when plotting from the panel menu
-    Table *w = qobject_cast<Table *>(d_workspace.activeSubWindow());
+    Table *w = qobject_cast<Table *>(activeWindow());
+    if (!w)
+        w = qobject_cast<Table *>(d_workspace.activeSubWindow());
     if (!w)
         return 0;
     if (!validFor2DPlot(w, style))
@@ -2100,13 +2102,80 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
         }
     }
     g->applyPendingNewGraphStylePreset(); // E1: apply the new-graph preset now
+    if (g->layers() >= 2) {
+        const int effCols = qMax(1, c);
+        const int effRows = qMax(1, qMax(r, (g->layers() + effCols - 1) / effCols));
+        const int targetW = (effCols >= 2) ? qBound(960, effCols * 500 + 80, 1440) : 700;
+        const int targetH = (effRows >= 2) ? qBound(760, effRows * 360 + 90, 1500) : 540;
+        double curW = g->pageWidthPhysical();
+        double curH = g->pageHeightPhysical();
+        switch (g->pageUnit()) {
+        case MultiLayer::UnitMm:
+            curW *= 96.0 / 25.4;
+            curH *= 96.0 / 25.4;
+            break;
+        case MultiLayer::UnitCm:
+            curW *= 96.0 / 2.54;
+            curH *= 96.0 / 2.54;
+            break;
+        case MultiLayer::UnitInch:
+            curW *= 96.0;
+            curH *= 96.0;
+            break;
+        case MultiLayer::UnitPx:
+        default:
+            break;
+        }
+        if (curW < targetW || curH < targetH) {
+            const double nextW = qMax(curW, double(targetW));
+            const double nextH = qMax(curH, double(targetH));
+            if (g->pageUnit() == MultiLayer::UnitMm) {
+                g->setPageSizePhysical(nextW * 25.4 / 96.0, nextH * 25.4 / 96.0,
+                                       MultiLayer::UnitMm, g->pageDpi());
+            } else {
+                g->setPageSizePhysical(nextW, nextH, MultiLayer::UnitPx, 96);
+            }
+        }
+
+        const double maxTickPt = (effRows >= 3) ? 10.0 : 12.0;
+        const QWidgetList panelGraphs = g->graphPtrs();
+        QVector<bool> savedAutoScale(panelGraphs.size(), false);
+        for (int li = 0; li < panelGraphs.size(); ++li) {
+            Graph *ag = static_cast<Graph *>(panelGraphs.at(li));
+            if (!ag)
+                continue;
+            savedAutoScale[li] = ag->autoscaleFonts();
+            ag->setAutoscaleFonts(false);
+        }
+        {
+            LayoutPageGrowthScope growthGuard(g);
+            g->arrangeLayers(false, false);
+        }
+        for (int li = 0; li < panelGraphs.size(); ++li) {
+            Graph *ag = static_cast<Graph *>(panelGraphs.at(li));
+            if (!ag)
+                continue;
+            const QFont tickF = ag->axisFont(QwtPlot::xBottom);
+            double tickPt = tickF.pointSizeF();
+            if (tickPt <= 0.0)
+                tickPt = (tickF.pointSize() > 0) ? double(tickF.pointSize()) : 10.0;
+            if (tickPt > maxTickPt)
+                ag->scaleFonts(qBound(0.42, maxTickPt / tickPt, 0.90));
+            ag->setAutoscaleFonts(savedAutoScale[li]);
+            if (ag->legend())
+                ag->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
+        }
+    }
     if (isOriginProUiStyle()) {
         arrangeOriginProSubWindow(g, true, true);
         g->setProperty("_tg_origin_framed", true);
     }
+    if (g->layers() >= 2 && g->fitPageZoomFactor() < 1.0)
+        g->fitPageZoomToViewport();
     if (w)
         ToriUx::dismissPlotThisDataBar(w);
     customMenu(g);
+    activateSubWindow(g);
     emit modified();
     return g;
 }
@@ -4090,7 +4159,7 @@ void ApplicationWindow::showImageDialog()
         id->setAttribute(Qt::WA_DeleteOnClose);
         connect(id, SIGNAL(setGeometry(int, int, int, int)), g,
                 SLOT(updateImageMarker(int, int, int, int)));
-        id->setWindowIcon(QPixmap(":/appicon"));
+        id->setWindowIcon(QApplication::windowIcon().isNull() ? QIcon(QStringLiteral(":/appicon")) : QApplication::windowIcon());
         id->setOrigin(im->origin());
         id->setSize(im->size());
         id->exec();
@@ -4134,7 +4203,7 @@ void ApplicationWindow::showPlotGeometryDialog()
         id->setAttribute(Qt::WA_DeleteOnClose);
         connect(id, SIGNAL(setGeometry(int, int, int, int)), plot,
                 SLOT(setGraphGeometry(int, int, int, int)));
-        id->setWindowIcon(QPixmap(":/appicon"));
+        id->setWindowIcon(QApplication::windowIcon().isNull() ? QIcon(QStringLiteral(":/appicon")) : QApplication::windowIcon());
         id->setWindowTitle(tr("Layer Geometry"));
         id->setOrigin(g->pos());
         id->setSize(g->plotWidget()->size());
@@ -4169,7 +4238,7 @@ void ApplicationWindow::showTextDialog()
                 SLOT(updateTextMarker(const QString &, int, int, const QFont &, const QColor &,
                                       const QColor &)));
 
-        td->setWindowIcon(QPixmap(":/appicon"));
+        td->setWindowIcon(QApplication::windowIcon().isNull() ? QIcon(QStringLiteral(":/appicon")) : QApplication::windowIcon());
         td->setText(m->text());
         td->setFont(m->font());
         td->setTextColor(m->textColor());
@@ -4638,7 +4707,7 @@ void ApplicationWindow::autoArrangeLayers()
     plot->setMargins(5, 5, 5, 5);
     plot->setSpacing(5, 5);
     plot->arrangeLayers(true, false);
-    plot->pushUndoSnapshot(tr("Arrange Layers"), before);
+    plot->pushUndoSnapshot(tr("Automatic Layout"), before);
     emit modified();
 }
 
@@ -4852,7 +4921,9 @@ Graph3D *ApplicationWindow::openMatrixPlot3D(const QString &caption, const QStri
 
 void ApplicationWindow::plot3DMatrix(int style)
 {
-    Matrix *mat = qobject_cast<Matrix *>(d_workspace.activeSubWindow());
+    Matrix *mat = qobject_cast<Matrix *>(activeWindow());
+    if (!mat)
+        mat = qobject_cast<Matrix *>(d_workspace.activeSubWindow());
     if (!mat)
         return;
 
@@ -6498,22 +6569,27 @@ bool ApplicationWindow::handleColumnMimeDrop(const QMimeData *mimeData, MultiLay
     return true;
 }
 
-void ApplicationWindow::plotStackedBars()
+static Table *resolvePlotSourceTable(ApplicationWindow *app, QMdiArea &workspace)
 {
-    Table *t = qobject_cast<Table *>(d_workspace.activeSubWindow());
-    if (!t) {
-        for (MyWidget *w : (current_folder ? current_folder->windowsList() : windowsList())) {
-            if (Table *cand = qobject_cast<Table *>(w)) {
+    Table *t = app ? qobject_cast<Table *>(app->activeWindow()) : nullptr;
+    if (!t)
+        t = qobject_cast<Table *>(workspace.activeSubWindow());
+    if (!t && app) {
+        for (MyWidget *w : app->windowsList()) {
+            Table *cand = qobject_cast<Table *>(w);
+            if (cand && !cand->isHidden()) {
                 t = cand;
                 break;
             }
         }
     }
-    if (!t) {
-        showUxHint(tr("Please open or select a worksheet before creating a stacked bar chart."));
-        return;
-    }
+    return t;
+}
 
+static QStringList resolvePlotYColumns(Table *t)
+{
+    if (!t)
+        return {};
     QStringList yCols = t->selectedYColumns();
     if (yCols.isEmpty())
         yCols = t->YColumns();
@@ -6523,34 +6599,495 @@ void ApplicationWindow::plotStackedBars()
                 yCols << t->colName(c);
         }
     }
-    if (yCols.isEmpty()) {
-        showUxHint(tr("The worksheet '%1' has no Y columns to plot.").arg(t->name()));
+    return yCols;
+}
+
+static void resolveSelectedRowRange(Table *t, int &startRow, int &endRow)
+{
+    startRow = (t && t->selectedRowCount(false) >= 2) ? t->firstSelectedRow(false) : 0;
+    endRow = (t && t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false)
+                                                   : (t ? qMax(0, t->numRows() - 1) : 0);
+    if (startRow < 0 || endRow < startRow) {
+        startRow = 0;
+        endRow = t ? qMax(0, t->numRows() - 1) : 0;
+    }
+}
+
+static void runPlotStackedBars(ApplicationWindow *app, QMdiArea &workspace,
+                               GraphInspectorDock *dock, bool horizontal, bool percent100)
+{
+    if (!app)
+        return;
+    Table *t = resolvePlotSourceTable(app, workspace);
+    if (!t) {
+        app->showUxHint(ApplicationWindow::tr(
+                "Please open or select a worksheet before creating a stacked bar chart."));
         return;
     }
 
-    int startRow = (t->selectedRowCount(false) >= 2) ? t->firstSelectedRow(false) : 0;
-    int endRow = (t->selectedRowCount(false) >= 2) ? t->lastSelectedRow(false) : (t->numRows() - 1);
-    if (startRow < 0 || endRow < startRow) {
-        startRow = 0;
-        endRow = qMax(0, t->numRows() - 1);
+    const QStringList yCols = resolvePlotYColumns(t);
+    if (yCols.isEmpty()) {
+        app->showUxHint(
+                ApplicationWindow::tr("The worksheet '%1' has no Y columns to plot.").arg(t->name()));
+        return;
     }
 
-    MultiLayer *ml = multilayerPlot(t, yCols, Graph::VerticalBars, startRow, endRow);
+    int startRow = 0, endRow = 0;
+    resolveSelectedRowRange(t, startRow, endRow);
+
+    const int style = horizontal ? Graph::HorizontalBars : Graph::VerticalBars;
+    MultiLayer *ml = app->multilayerPlot(t, yCols, style, startRow, endRow);
     if (!ml)
         return;
     if (Graph *ag = ml->activeGraph()) {
+        bool allNonNeg = true;
         for (int ci = 0; ci < ag->curves(); ++ci) {
             if (QwtBarCurve *bc = dynamic_cast<QwtBarCurve *>(ag->curve(ci))) {
-                bc->setStacked(true);
+                bc->setStackMode(percent100 ? QwtBarCurve::StackPercent100
+                                            : QwtBarCurve::StackCumulative);
                 ag->setBarsGap(ci, 30, 0);
+                for (int pi = 0; pi < bc->dataSize(); ++pi) {
+                    const double v = horizontal ? bc->x(pi) : bc->y(pi);
+                    if (std::isfinite(v) && v < 0.0)
+                        allNonNeg = false;
+                }
             }
         }
         ag->setAutoScale();
+        if (percent100 && allNonNeg) {
+            const int valAxis = horizontal ? QwtPlot::xBottom : QwtPlot::yLeft;
+            ag->setScale(valAxis, 0.0, 100.0);
+        }
+        if (ag->legend())
+            ag->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
         ag->replot();
         emit ml->modifiedPlot();
     }
     if (ml->undoStack())
         ml->undoStack()->clear();
+    app->activateSubWindow(ml);
+    if (dock && dock->targetMultiLayer() == ml)
+        dock->setTargetMultiLayer(ml, true);
+    app->updateUndoRedoActionsForActiveWindow();
+    emit app->modified();
+}
+
+void ApplicationWindow::plotStackedBars()
+{
+    runPlotStackedBars(this, d_workspace, d_graph_inspector_dock, false, false);
+}
+
+void ApplicationWindow::plotStackedBars100()
+{
+    runPlotStackedBars(this, d_workspace, d_graph_inspector_dock, false, true);
+}
+
+void ApplicationWindow::plotStackedHorizontalBars()
+{
+    runPlotStackedBars(this, d_workspace, d_graph_inspector_dock, true, false);
+}
+
+void ApplicationWindow::plotStackedHorizontalBars100()
+{
+    runPlotStackedBars(this, d_workspace, d_graph_inspector_dock, true, true);
+}
+
+void ApplicationWindow::plotStackedArea()
+{
+    Table *t = resolvePlotSourceTable(this, d_workspace);
+    if (!t) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
+        return;
+    }
+
+    const QStringList yCols = resolvePlotYColumns(t);
+    if (yCols.isEmpty()) {
+        showUxHint(tr("The worksheet '%1' has no Y columns to plot.").arg(t->name()));
+        return;
+    }
+
+    int startRow = 0, endRow = 0;
+    resolveSelectedRowRange(t, startRow, endRow);
+
+    if (yCols.size() == 1) {
+        MultiLayer *ml = multilayerPlot(t, yCols, Graph::Area, startRow, endRow);
+        if (ml && ml->undoStack())
+            ml->undoStack()->clear();
+        updateUndoRedoActionsForActiveWindow();
+        return;
+    }
+
+    const int nRows = qMax(0, endRow - startRow + 1);
+    const int xIdx = t->colX(t->colIndex(yCols.first()));
+    Column *srcX = (xIdx >= 0) ? t->column(xIdx) : nullptr;
+    const bool isTextX = srcX && srcX->columnMode() == SciDAVis::ColumnMode::Text;
+
+    QList<Column *> stCols;
+    auto *colX = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
+    colX->setPlotDesignation(SciDAVis::X);
+    QStringList catLabels;
+    for (int r = 0; r < nRows; ++r) {
+        const int srcRow = startRow + r;
+        double xv = double(r + 1);
+        if (srcX && !isTextX && !srcX->isInvalid(srcRow)) {
+            const double cand = srcX->valueAt(srcRow);
+            if (std::isfinite(cand))
+                xv = cand;
+        } else if (isTextX) {
+            const QString txt = srcX->isInvalid(srcRow) ? QString() : srcX->textAt(srcRow).trimmed();
+            catLabels.append(txt.isEmpty() ? QString::number(r + 1) : txt);
+        }
+        colX->setValueAt(r, xv);
+    }
+    stCols << colX;
+
+    const int K = yCols.size();
+    QVector<Column *> cumCols(K, nullptr);
+    QStringList cumNames;
+    for (int k = 0; k < K; ++k) {
+        const int yi = t->colIndex(yCols[k]);
+        QString lbl = (yi >= 0) ? t->colLabel(yi) : yCols[k];
+        if (lbl.isEmpty())
+            lbl = yCols[k];
+        cumCols[k] = new Column(lbl, SciDAVis::ColumnMode::Numeric);
+        cumCols[k]->setPlotDesignation(SciDAVis::Y);
+        cumCols[k]->setComment(lbl);
+        stCols << cumCols[k];
+    }
+
+    for (int r = 0; r < nRows; ++r) {
+        const int srcRow = startRow + r;
+        double running = 0.0;
+        for (int k = 0; k < K; ++k) {
+            const int yi = t->colIndex(yCols[k]);
+            double val = 0.0;
+            if (yi >= 0 && t->column(yi) && !t->column(yi)->isInvalid(srcRow)
+                && !t->column(yi)->isMasked(srcRow)) {
+                const double cand = t->cell(srcRow, yi);
+                if (std::isfinite(cand))
+                    val = cand;
+            }
+            running += val;
+            cumCols[k]->setValueAt(r, running);
+        }
+    }
+
+    Table *stTbl = newHiddenTable(generateUniqueName(QStringLiteral("StackedArea")),
+                                  QStringLiteral("StackedArea"), stCols);
+    if (!stTbl) {
+        qDeleteAll(stCols);
+        return;
+    }
+
+    QStringList orderedCols;
+    for (int k = K - 1; k >= 0; --k)
+        orderedCols << stTbl->colName(k + 1);
+
+    MultiLayer *ml = multilayerPlot(stTbl, orderedCols, Graph::Area, 0, qMax(0, nRows - 1));
+    if (!ml)
+        return;
+    if (Graph *ag = ml->activeGraph()) {
+        const QList<QColor> &okabe = Graph::okabeItoColors();
+        for (int ci = 0; ci < ag->curves(); ++ci) {
+            if (QwtPlotCurve *pc = ag->curve(ci)) {
+                const int origIdx = K - 1 - ci;
+                QColor fillCol = okabe.at((origIdx >= 0 ? origIdx : ci) % okabe.size());
+                QColor fillAlpha = fillCol;
+                fillAlpha.setAlpha(220);
+                QPen linePen(fillCol.darker(135), 1.5, Qt::SolidLine);
+                pc->setPen(linePen);
+                pc->setBrush(QBrush(fillAlpha, Qt::SolidPattern));
+                if (origIdx >= 0 && origIdx < yCols.size()) {
+                    const int yi = t->colIndex(yCols[origIdx]);
+                    if (yi >= 0 && t->column(yi)) {
+                        const QString ln = t->column(yi)->longName().trimmed();
+                        if (!ln.isEmpty())
+                            pc->setTitle(ln);
+                    }
+                }
+            }
+        }
+        if (isTextX && !catLabels.isEmpty()) {
+            ag->setCategoryLabels(QwtPlot::xBottom, catLabels);
+        } else if (srcX) {
+            ag->setXAxisTitle(srcX->formattedAxisTitle());
+        }
+        ag->setAutoScale();
+        if (ag->legend()) {
+            ag->reconstructLegend();
+            ag->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+        }
+        ag->replot();
+        emit ml->modifiedPlot();
+    }
+    ToriUx::dismissPlotThisDataBar(t);
+    if (ml->undoStack())
+        ml->undoStack()->clear();
+    activateSubWindow(ml);
+    if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
+        d_graph_inspector_dock->setTargetMultiLayer(ml, true);
+    updateUndoRedoActionsForActiveWindow();
+    emit modified();
+}
+
+void ApplicationWindow::plotBubble()
+{
+    Table *t = resolvePlotSourceTable(this, d_workspace);
+    if (!t) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
+        return;
+    }
+
+    QStringList numNonX;
+    for (const QString &cn : t->selectedColumns()) {
+        const int idx = t->colIndex(cn);
+        if (idx >= 0 && t->colPlotDesignation(idx) != SciDAVis::X && t->column(idx)
+            && t->column(idx)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            numNonX << cn;
+        }
+    }
+    if (numNonX.size() < 2) {
+        numNonX.clear();
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (t->colPlotDesignation(c) != SciDAVis::X && t->column(c)
+                && t->column(c)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+                numNonX << t->colName(c);
+            }
+        }
+    }
+    if (numNonX.size() < 2) {
+        showUxHint(tr("The worksheet '%1' has no Y columns to plot.").arg(t->name()));
+        return;
+    }
+
+    const int yIdx = t->colIndex(numNonX.first());
+    const int xIdx = (yIdx >= 0) ? t->colX(yIdx) : t->firstXCol();
+    const QString xCol = (xIdx >= 0) ? t->colName(xIdx) : QString();
+    const QString yCol = numNonX.at(0);
+    const QString sizeCol = numNonX.at(1);
+    const QString zCol = (numNonX.size() >= 3) ? numNonX.at(2) : sizeCol;
+
+    MultiLayer *ml = ExtraPlotTypes::plotColorMappedScatter(this, t, xCol, yCol, zCol, sizeCol);
+    if (!ml)
+        return;
+    if (Graph *ag = ml->activeGraph()) {
+        if (ag->curves() > 0) {
+            if (DataCurve *dc = dynamic_cast<DataCurve *>(ag->curve(0))) {
+                DataCurve::PointColorMap pm = dc->pointColorMap();
+                pm.sizeMinPx = 6.0;
+                pm.sizeMaxPx = 28.0;
+                dc->setPointColorMap(pm);
+            }
+        }
+        ag->setAutoScale();
+        if (ag->legend())
+            ag->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+        ag->replot();
+        emit ml->modifiedPlot();
+    }
+    if (ml->undoStack())
+        ml->undoStack()->clear();
+    activateSubWindow(ml);
+    if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
+        d_graph_inspector_dock->setTargetMultiLayer(ml, true);
+    updateUndoRedoActionsForActiveWindow();
+    emit modified();
+}
+
+void ApplicationWindow::plotScatterMatrix()
+{
+    Table *t = resolvePlotSourceTable(this, d_workspace);
+    if (!t) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
+        return;
+    }
+
+    QStringList cols;
+    for (const QString &cn : t->selectedColumns()) {
+        const int idx = t->colIndex(cn);
+        if (idx >= 0 && t->column(idx)
+            && t->column(idx)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            cols << cn;
+        }
+    }
+    if (cols.size() < 2) {
+        cols.clear();
+        for (int c = 0; c < t->numCols(); ++c) {
+            if (t->column(c) && t->column(c)->columnMode() == SciDAVis::ColumnMode::Numeric)
+                cols << t->colName(c);
+        }
+    }
+    if (cols.size() < 2) {
+        showUxHint(tr("The worksheet '%1' has no Y columns to plot.").arg(t->name()));
+        return;
+    }
+    if (cols.size() > 6)
+        cols = cols.mid(0, 6);
+
+    int startRow = 0, endRow = 0;
+    resolveSelectedRowRange(t, startRow, endRow);
+    const int K = cols.size();
+
+    MultiLayer *ml = new MultiLayer("", &d_workspace, 0);
+    ml->setAttribute(Qt::WA_DeleteOnClose);
+    initMultilayerPlot(ml, generateUniqueName(defaultGraphBaseName()));
+
+    for (int r = 0; r < K; ++r) {
+        for (int c = 0; c < K; ++c) {
+            Graph *ag = ml->addLayer();
+            if (!ag)
+                continue;
+            setPreferences(ag);
+            if (r == c) {
+                ag->insertCurvesList(t, QStringList() << cols[r], Graph::Histogram, 1, 3,
+                                     startRow, endRow);
+            } else {
+                ag->insertCurve(t, cols[c], cols[r], Graph::Scatter, startRow, endRow);
+            }
+            polishGraph(ag, (r == c) ? Graph::Histogram : Graph::Scatter);
+            ag->scaleFonts(qBound(0.60, 1.0 - 0.08 * double(K - 2), 0.90));
+            const int xIdx = t->colIndex(cols[c]);
+            const int yIdx = t->colIndex(cols[r]);
+            const QString xLbl = (xIdx >= 0) ? t->column(xIdx)->formattedAxisTitle() : cols[c];
+            const QString yLbl = (yIdx >= 0) ? t->column(yIdx)->formattedAxisTitle() : cols[r];
+            ag->setXAxisTitle((r == K - 1) ? xLbl : QString());
+            ag->setYAxisTitle((c == 0) ? yLbl : QString());
+            ag->setAutoScale();
+            ag->replot();
+        }
+    }
+
+    ml->setRows(K);
+    ml->setCols(K);
+    const int sidePx = qBound(760, K * 230, 1440);
+    ml->setPageSizePhysical(sidePx, sidePx, MultiLayer::UnitPx, 96);
+    ml->applyPendingNewGraphStylePreset();
+    ml->setPageSizePhysical(sidePx, sidePx, MultiLayer::UnitPx, 96);
+    {
+        LayoutPageGrowthScope growthGuard(ml);
+        ml->arrangeLayers(false, false);
+    }
+    if (isOriginProUiStyle()) {
+        arrangeOriginProSubWindow(ml, true, true);
+        ml->setProperty("_tg_origin_framed", true);
+    }
+    if (ml->fitPageZoomFactor() < 1.0)
+        ml->fitPageZoomToViewport();
+    ToriUx::dismissPlotThisDataBar(t);
+    customMenu(ml);
+    if (ml->undoStack())
+        ml->undoStack()->clear();
+    activateSubWindow(ml);
+    if (d_graph_inspector_dock)
+        d_graph_inspector_dock->setTargetMultiLayer(ml, true);
+    updateUndoRedoActionsForActiveWindow();
+    emit modified();
+}
+
+void ApplicationWindow::plotGroupedBox()
+{
+    Table *t = resolvePlotSourceTable(this, d_workspace);
+    if (!t) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
+        return;
+    }
+
+    QStringList yCols = resolvePlotYColumns(t);
+    if (yCols.isEmpty()) {
+        showUxHint(tr("The worksheet '%1' has no Y columns to plot.").arg(t->name()));
+        return;
+    }
+
+    int startRow = 0, endRow = 0;
+    resolveSelectedRowRange(t, startRow, endRow);
+
+    Table *plotTable = t;
+    QStringList boxCols = yCols;
+    int plotStart = startRow;
+    int plotEnd = endRow;
+
+    if (yCols.size() == 1) {
+        const int yIdx = t->colIndex(yCols.first());
+        int grpIdx = (yIdx >= 0) ? t->colX(yIdx) : t->firstXCol();
+        if (grpIdx < 0 || grpIdx == yIdx) {
+            for (int c = 0; c < t->numCols(); ++c) {
+                if (c != yIdx && t->column(c)
+                    && t->column(c)->columnMode() == SciDAVis::ColumnMode::Text) {
+                    grpIdx = c;
+                    break;
+                }
+            }
+        }
+        if (grpIdx >= 0 && grpIdx != yIdx && t->column(grpIdx) && t->column(yIdx)) {
+            QStringList groupOrder;
+            QHash<QString, QVector<double>> groupedVals;
+            for (int r = startRow; r <= endRow; ++r) {
+                if (t->column(grpIdx)->isInvalid(r) || t->column(yIdx)->isInvalid(r)
+                    || t->column(yIdx)->isMasked(r)) {
+                    continue;
+                }
+                const QString gKey = t->text(r, grpIdx).trimmed();
+                const double val = t->cell(r, yIdx);
+                if (gKey.isEmpty() || !std::isfinite(val))
+                    continue;
+                if (!groupedVals.contains(gKey))
+                    groupOrder << gKey;
+                groupedVals[gKey].append(val);
+            }
+            if (groupOrder.size() >= 2 && groupOrder.size() <= 16) {
+                int maxLen = 0;
+                for (const QString &gk : groupOrder)
+                    maxLen = qMax(maxLen, groupedVals.value(gk).size());
+                QList<Column *> gCols;
+                for (const QString &gk : groupOrder) {
+                    auto *col = new Column(gk, SciDAVis::ColumnMode::Numeric);
+                    col->setPlotDesignation(SciDAVis::Y);
+                    const QVector<double> &vals = groupedVals.value(gk);
+                    for (int r = 0; r < vals.size(); ++r)
+                        col->setValueAt(r, vals[r]);
+                    gCols << col;
+                }
+                if (Table *gt = newHiddenTable(generateUniqueName(QStringLiteral("GroupedBox")),
+                                               QStringLiteral("GroupedBox"), gCols)) {
+                    plotTable = gt;
+                    boxCols.clear();
+                    for (int c = 0; c < gt->numCols(); ++c)
+                        boxCols << gt->colName(c);
+                    plotStart = 0;
+                    plotEnd = qMax(0, maxLen - 1);
+                } else {
+                    qDeleteAll(gCols);
+                }
+            }
+        }
+    }
+
+    MultiLayer *ml = multilayerPlot(plotTable, boxCols, Graph::Box, plotStart, plotEnd);
+    if (!ml)
+        return;
+    if (Graph *ag = ml->activeGraph()) {
+        const QList<QColor> &okabe = Graph::okabeItoColors();
+        for (int ci = 0; ci < ag->curves(); ++ci) {
+            if (BoxCurve *bc = dynamic_cast<BoxCurve *>(ag->curve(ci))) {
+                const QColor fillCol = okabe.at(ci % okabe.size());
+                QColor fillAlpha = fillCol;
+                fillAlpha.setAlpha(180);
+                bc->setPen(QPen(fillCol.darker(145), 1.5, Qt::SolidLine));
+                bc->setBrush(QBrush(fillAlpha, Qt::SolidPattern));
+                bc->setWhiskersRange(BoxCurve::Tukey15IQR, 1.5);
+                bc->setShowDataPoints(true);
+            }
+        }
+        ag->setAutoScale();
+        if (ag->legend())
+            ag->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
+        ag->replot();
+        emit ml->modifiedPlot();
+    }
+    ToriUx::dismissPlotThisDataBar(t);
+    if (ml->undoStack())
+        ml->undoStack()->clear();
+    activateSubWindow(ml);
     if (d_graph_inspector_dock && d_graph_inspector_dock->targetMultiLayer() == ml)
         d_graph_inspector_dock->setTargetMultiLayer(ml, true);
     updateUndoRedoActionsForActiveWindow();

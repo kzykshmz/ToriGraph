@@ -1047,6 +1047,18 @@ void Graph::addLegendItem(const QString &colName)
                     if (strippedYCol.startsWith(prefix) && strippedYCol.length() > prefix.length())
                         strippedYCol = strippedYCol.mid(prefix.length());
 
+                    // B-109: assign readable longName on hidden filter result columns instead of "2"
+                    if (dc->table()->isHidden() && strippedYCol == QLatin1String("2")) {
+                        const int yIdx = dc->table()->colIndex(dc->yColumnName());
+                        Column *yCol = (yIdx >= 0) ? dc->table()->column(yIdx) : nullptr;
+                        if (yCol && yCol->longName().trimmed().isEmpty()) {
+                            const QString winLbl = dc->table()->windowLabel().trimmed();
+                            const QString desc = winLbl.isEmpty() ? dc->table()->name() : winLbl;
+                            if (!desc.isEmpty())
+                                yCol->setLongName(desc);
+                        }
+                    }
+
                     if (colName == dc->yColumnName() || strippedArg == strippedYCol
                         || colName == dc->title().text()) {
                         const QString richLabel = resolvedAutoCurveLabel(n_curves - 1);
@@ -1100,6 +1112,8 @@ void Graph::addLegendItem(const QString &colName)
             mrk->setText(text);
         }
     }
+    if (n_curves > 0)
+        emit modifiedGraph();
 }
 
 void Graph::reconstructLegend()
@@ -2864,12 +2878,31 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
     const int mT = isPiePlot() ? 4 : (framelessLeg ? qMax(3, majLen - 2) : qMax(m, majLen + 4));
     const int mB = framelessLeg ? qMax(3, majLen - 1) : qMax(m, majLen + 4);
 
+    QRect recalcBadgeRect;
+    if (QWidget *cv = d_plot->canvas()) {
+        if (auto *badge = cv->findChild<QPushButton *>(QStringLiteral("ToriGraphRecalcLockBadge"),
+                                                       Qt::FindDirectChildrenOnly)) {
+            if (!badge->isHidden() && !badge->geometry().isEmpty())
+                recalcBadgeRect = badge->geometry();
+        }
+    }
+
     auto originForInsideAnchor = [&](LegendAnchor a) -> QPoint {
-        const int xLeft = mL;
+        int xLeft = mL;
         const int xRight = qMax(2, cw - effLegW - mR);
         const int xCenter = qMax(2, (cw - effLegW) / 2);
-        const int yTop = mT;
+        int yTop = mT;
         const int yBottom = qMax(2, ch - legH - mB);
+        if (a == LegendTopLeft && !recalcBadgeRect.isEmpty()) {
+            const QRect tlCand(xLeft, yTop, effLegW, legH);
+            if (tlCand.intersects(recalcBadgeRect.adjusted(-4, -4, 4, 4))) {
+                const int shiftedY = recalcBadgeRect.bottom() + 6;
+                if (shiftedY + legH <= ch - mB)
+                    yTop = shiftedY;
+                else if (recalcBadgeRect.right() + 6 + effLegW <= cw - mR)
+                    xLeft = recalcBadgeRect.right() + 6;
+            }
+        }
         switch (a) {
         case LegendTopRight:
             return QPoint(xRight, yTop);
@@ -3206,6 +3239,11 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
     auto evaluateCollisionScore = [&](const QRectF &candRect) -> double {
         const QRectF box = candRect.adjusted(-4.0, -4.0, 4.0, 4.0);
         double cost = stdGeomCost(box);
+        if (!recalcBadgeRect.isEmpty()) {
+            const QRectF badgeInter = box.intersected(QRectF(recalcBadgeRect));
+            if (!badgeInter.isEmpty())
+                cost += badgeInter.width() * badgeInter.height() * 50.0 + 500.0;
+        }
 
         for (int li = 0; li < layersToScore.size(); ++li) {
             Graph *lg = layersToScore[li];

@@ -988,14 +988,8 @@ void MultiLayer::print()
     QPrinter printer;
     printer.setColorMode(QPrinter::Color);
     printer.setFullPage(true);
-    QRect canvasRect = canvas->rect();
-    double aspect = double(canvasRect.width()) / double(qMax(1, canvasRect.height()));
-    if (aspect < 1)
-        printer.setPageOrientation(QPageLayout::Portrait);
-    else
-        printer.setPageOrientation(QPageLayout::Landscape);
 
-    QPrintDialog printDialog(&printer);
+    QPrintDialog printDialog(&printer, this);
     if (printDialog.exec() == QDialog::Accepted) {
         ScopedUnzoomForExport unzoomGuard(this);
         QPainter paint(&printer);
@@ -1006,75 +1000,69 @@ void MultiLayer::print()
 
 void MultiLayer::printAllLayers(QPainter *painter)
 {
-    if (!painter)
+    if (!painter || !painter->device())
         return;
     ScopedUnzoomForExport unzoomGuard(this); // also reached from "Print All Plots"
 
-    QPrinter *printer = (QPrinter *)painter->device();
-    QRect canvasRect = canvas->rect();
-    QRect pageRect = printer->pageLayout().fullRectPixels(printer->resolution());
-    QRect cr = canvasRect; // cropmarks rectangle
+    QPrinter *printer = dynamic_cast<QPrinter *>(painter->device());
+    const int deviceDpi = printer ? qMax(72, printer->resolution())
+                                  : qMax(72, painter->device()->logicalDpiX());
+    const QRect pageRect = printer
+            ? (printer->fullPage() ? printer->pageLayout().fullRectPixels(deviceDpi)
+                                   : printer->pageLayout().paintRectPixels(deviceDpi))
+            : QRect(0, 0, painter->device()->width(), painter->device()->height());
+
+    const ExportPageMetrics metrics = computeExportPageMetrics(this);
+    const QRect srcRect = metrics.srcRect.isEmpty() ? canvas->rect() : metrics.srcRect;
+
+    double scale = 1.0;
+    if (d_scale_on_print) {
+        const int margin = (!printer || printer->fullPage()) ? qRound((1.0 / 2.54) * deviceDpi) : 0;
+        const double availW = qMax(1.0, double(pageRect.width() - 2 * margin));
+        const double availH = qMax(1.0, double(pageRect.height() - 2 * margin));
+        scale = qMin(availW / double(qMax(1, srcRect.width())),
+                     availH / double(qMax(1, srcRect.height())));
+    } else {
+        const double physWMm = metrics.hasPhysicalPage
+                ? metrics.physWMm
+                : (double(srcRect.width()) * 25.4 / 96.0);
+        const double physHMm = metrics.hasPhysicalPage
+                ? metrics.physHMm
+                : (double(srcRect.height()) * 25.4 / 96.0);
+        const double physWPx = qMax(1.0, physWMm * double(deviceDpi) / 25.4);
+        const double physHPx = qMax(1.0, physHMm * double(deviceDpi) / 25.4);
+        scale = qMin(physWPx / double(qMax(1, srcRect.width())),
+                     physHPx / double(qMax(1, srcRect.height())));
+    }
+
+    const int drawW = qMax(1, qRound(double(srcRect.width()) * scale));
+    const int drawH = qMax(1, qRound(double(srcRect.height()) * scale));
+    const int originX = pageRect.left() + (pageRect.width() - drawW) / 2;
+    const int originY = pageRect.top() + (pageRect.height() - drawH) / 2;
 
     const QList<Graph *> ordered = orderedLayersForRender();
-    if (d_scale_on_print) {
-        int margin = (int)((1 / 2.54) * printer->logicalDpiY()); // 1 cm margins
-        double scaleFactorX = (double)(pageRect.width() - 2 * margin) / (double)qMax(1, canvasRect.width());
-        double scaleFactorY =
-                (double)(pageRect.height() - 2 * margin) / (double)qMax(1, canvasRect.height());
-
-        if (d_print_cropmarks) {
-            cr.moveTo(QPoint(margin + int(cr.x() * scaleFactorX),
-                             margin + int(cr.y() * scaleFactorY)));
-            cr.setWidth(int(cr.width() * scaleFactorX));
-            cr.setHeight(int(cr.height() * scaleFactorY));
-        }
-
-        for (Graph *gr : ordered) {
-            if (!gr || !gr->plotWidget())
-                continue;
-            Plot *myPlot = gr->plotWidget();
-
-            QPoint pos = gr->pos();
-            pos = QPoint(margin + int(pos.x() * scaleFactorX),
-                         margin + int(pos.y() * scaleFactorY));
-
-            int width = int(myPlot->frameGeometry().width() * scaleFactorX);
-            int height = int(myPlot->frameGeometry().height() * scaleFactorY);
-
-            gr->print(painter, QRect(pos, QSize(width, height)));
-        }
-
-        painter->save();
-        painter->setClipping(false);
-        painter->translate(margin, margin);
-        painter->scale(scaleFactorX, scaleFactorY);
-        drawInsetConnectors(painter, QPoint(0, 0));
-        drawPanelLabels(painter, QPoint(0, 0));
-        painter->restore();
-    } else {
-        int x_margin = (pageRect.width() - canvasRect.width()) / 2;
-        int y_margin = (pageRect.height() - canvasRect.height()) / 2;
-
-        if (d_print_cropmarks)
-            cr.moveTo(x_margin, y_margin);
-
-        for (Graph *gr : ordered) {
-            if (!gr || !gr->plotWidget())
-                continue;
-            Plot *myPlot = (Plot *)gr->plotWidget();
-
-            QPoint pos = gr->pos();
-            pos = QPoint(x_margin + pos.x(), y_margin + pos.y());
-            gr->print(painter, QRect(pos, myPlot->size()));
-        }
-
-        painter->save();
-        painter->setClipping(false);
-        drawInsetConnectors(painter, QPoint(x_margin, y_margin));
-        drawPanelLabels(painter, QPoint(x_margin, y_margin));
-        painter->restore();
+    for (Graph *gr : ordered) {
+        if (!gr || !gr->plotWidget())
+            continue;
+        Plot *myPlot = gr->plotWidget();
+        const QPoint relPos = gr->pos() - srcRect.topLeft();
+        const QPoint dstPos(originX + qRound(double(relPos.x()) * scale),
+                            originY + qRound(double(relPos.y()) * scale));
+        const int width = qMax(1, qRound(double(myPlot->frameGeometry().width()) * scale));
+        const int height = qMax(1, qRound(double(myPlot->frameGeometry().height()) * scale));
+        gr->print(painter, QRect(dstPos, QSize(width, height)));
     }
+
+    painter->save();
+    painter->setClipping(false);
+    painter->translate(originX, originY);
+    painter->scale(scale, scale);
+    drawInsetConnectors(painter, -srcRect.topLeft());
+    drawPanelLabels(painter, -srcRect.topLeft());
+    painter->restore();
+
     if (d_print_cropmarks) {
+        QRect cr(originX, originY, drawW, drawH);
         cr.adjust(-1, -1, 2, 2);
         painter->save();
         painter->setPen(QPen(QColor(Qt::black), 0.5, Qt::DashLine));

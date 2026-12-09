@@ -30,6 +30,8 @@
 #define BARCURVE_H
 
 #include "PlotCurve.h"
+#include <QRectF>
+#include <QVector>
 #include <qwt_plot.h>
 
 //! Bar curve
@@ -37,6 +39,12 @@ class QwtBarCurve : public DataCurve
 {
 public:
     enum BarStyle { Vertical = 0, Horizontal = 1 };
+    enum StackMode {
+        StackNone = 0,
+        StackPrecomputed = 1,
+        StackCumulative = 2,
+        StackPercent100 = 3
+    };
     QwtBarCurve(BarStyle style, Table *t, const QString &xColName, const QString &name,
                 int startRow, int endRow);
 
@@ -44,7 +52,7 @@ public:
 
     virtual QwtDoubleRect boundingRect() const;
 
-    BarStyle orientation() { return bar_style; };
+    BarStyle orientation() const { return bar_style; };
 
     void setGap(int gap);
     int gap() const { return bar_gap; };
@@ -52,8 +60,14 @@ public:
     void setOffset(int offset);
     int offset() const { return bar_offset; };
 
-    void setStacked(bool on) { d_stacked = on; if (on) bar_offset = 0; }
-    bool isStacked() const { return d_stacked; }
+    void setStacked(bool on);
+    bool isStacked() const { return d_stacked || d_stack_mode != StackNone; }
+
+    void setStackMode(StackMode mode);
+    StackMode stackMode() const { return d_stack_mode; }
+
+    QVector<QRectF> barRects(const QwtScaleMap &xMap, const QwtScaleMap &yMap,
+                             bool applyBreaks = true) const;
 
     double dataOffset();
 
@@ -61,9 +75,14 @@ private:
     virtual void draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
                       int to) const;
 
+    bool stackedValueRange(int idx, double &baseValOut, double &topValOut) const;
+    QVector<QRectF> collectBarRects(const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
+                                    int to, bool applyBreaks) const;
+
     int bar_gap, bar_offset;
     BarStyle bar_style;
     bool d_stacked = false;
+    StackMode d_stack_mode = StackNone;
 };
 
 #endif

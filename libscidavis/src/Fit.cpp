@@ -4898,13 +4898,13 @@ Legend *Fit::insertFitSummaryBoxOnGraph()
 
     Legend *mrk = d_graph->newLegend(text);
     if (mrk) {
-        const int fontPt = qMax(9, d_graph->legendFont().pointSize());
+        const int fontPt = qBound(8, d_graph->legendFont().pointSize(), 11);
         QFont calloutFont(QStringLiteral("Arial"), fontPt, QFont::Normal);
         calloutFont.setHintingPreference(QFont::PreferNoHinting);
         mrk->setFont(calloutFont);
         mrk->setFrameStyle(Legend::Line);
         mrk->setBackgroundColor(QColor(255, 255, 255, 235));
-        CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, false, true);
+        CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, true, true);
     }
     d_graph->replot();
     return mrk;

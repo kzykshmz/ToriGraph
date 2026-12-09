@@ -42,6 +42,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QHash>
 #include <QLabel>
@@ -53,6 +54,8 @@
 #include <QRadioButton>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScreen>
+#include <QScrollArea>
 #include <QSet>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -1855,6 +1858,16 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
     QPointer<MyWidget> safeActive(active);
 
     auto *top = new QVBoxLayout(dlg);
+    auto *scroll = new QScrollArea(dlg);
+    scroll->setObjectName(QStringLiteral("pptxScrollArea"));
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setFocusPolicy(Qt::NoFocus);
+    auto *scrollBody = new QWidget(scroll);
+    auto *bodyLayout = new QVBoxLayout(scrollBody);
+    bodyLayout->setContentsMargins(0, 0, 0, 0);
+    scroll->setWidget(scrollBody);
+    top->addWidget(scroll, 1);
 
     // --- graphs ---
     auto *gbGraphs = new QGroupBox(T("Graphs to send"), dlg);
@@ -1913,7 +1926,7 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
     vg->addWidget(rbAll);
     vg->addLayout(selHeaderRow);
     vg->addWidget(list);
-    top->addWidget(gbGraphs);
+    bodyLayout->addWidget(gbGraphs);
 
     // --- layout ---
     auto *gbLayout = new QGroupBox(T("Slide layout"), dlg);
@@ -1943,7 +1956,7 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
     lblExistingSizeNote->setStyleSheet(QStringLiteral("color: #64748B; font-size: 8.5pt;"));
     lblExistingSizeNote->setVisible(false);
     fl->addRow(QString(), lblExistingSizeNote);
-    top->addWidget(gbLayout);
+    bodyLayout->addWidget(gbLayout);
 
     // --- size on the slide (auto-linked to the target graph's preset or lab preset checkbox) ---
     MultiLayer::GraphStylePresetSpec lab;
@@ -2121,7 +2134,7 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
                      [syncScaleFromTarget](QListWidgetItem *) { syncScaleFromTarget(false); });
     QObject::connect(list, &QListWidget::itemSelectionChanged, dlg,
                      [syncScaleFromTarget]() { syncScaleFromTarget(false); });
-    top->addWidget(gbScale);
+    bodyLayout->addWidget(gbScale);
 
     // --- file ---
     auto *gbFile = new QGroupBox(T("File"), dlg);
@@ -2141,7 +2154,8 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
                             gbFile);
     note->setWordWrap(true);
     vf->addWidget(note);
-    top->addWidget(gbFile);
+    bodyLayout->addWidget(gbFile);
+    bodyLayout->addStretch(1);
     QObject::connect(btnBrowse, &QPushButton::clicked, dlg, [dlg, edPath]() {
         const QString f = QFileDialog::getSaveFileName(
                 dlg, sendToPowerPointLabel(), QDir::fromNativeSeparators(edPath->text()),
@@ -2281,6 +2295,15 @@ QDialog *createSendDialog(ApplicationWindow *app, QWidget *parent)
     });
     QObject::connect(bb, &QDialogButtonBox::rejected, dlg, &QDialog::reject);
     top->addWidget(bb);
+    dlg->adjustSize();
+    if (QScreen *scr = QGuiApplication::primaryScreen()) {
+        const QRect avail = scr->availableGeometry();
+        const int maxW = qMax(480, qRound(avail.width() * 0.85));
+        const int maxH = qMax(360, qRound(avail.height() * 0.85));
+        const QSize sh = dlg->sizeHint();
+        dlg->resize(qMin(maxW, qMax(sh.width() + 28, 520)),
+                    qMin(maxH, qMax(sh.height() + 12, 460)));
+    }
     return dlg;
 }
 

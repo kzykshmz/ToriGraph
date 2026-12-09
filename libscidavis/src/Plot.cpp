@@ -574,46 +574,81 @@ void drawErrorBarHalo(QPainter *painter, const QwtScaleMap &xMap, const QwtScale
 QVector<QRectF> barRectsForHalo(QwtBarCurve *bc, const QwtScaleMap &xMap,
                                 const QwtScaleMap &yMap)
 {
+    return bc ? bc->barRects(xMap, yMap, false) : QVector<QRectF>();
+}
+
+QVector<QRectF> histogramBarRects(const QwtHistogram *hc, const QwtScaleMap &xMap,
+                                  const QwtScaleMap &yMap)
+{
     QVector<QRectF> rects;
-    const int n = bc ? bc->dataSize() : 0;
+    const int n = hc ? hc->dataSize() : 0;
     if (n <= 0)
         return rects;
-    const bool vertical = (bc->type() != Graph::HorizontalBars);
-    const QwtScaleMap &posMap = vertical ? xMap : yMap;
-    const QwtScaleMap &valMap = vertical ? yMap : xMap;
-    double step = 0.0;
-    for (int i = 0; i + 1 < n; ++i) {
-        const double a = vertical ? bc->x(i) : bc->y(i);
-        const double b = vertical ? bc->x(i + 1) : bc->y(i + 1);
-        const double d = std::fabs(posMap.xTransform(b) - posMap.xTransform(a));
-        if (d > 1e-6 && (step <= 1e-6 || d < step))
-            step = d;
-    }
-    if (step <= 1e-6)
-        step = qMax(8.0,
-                    std::fabs(posMap.xTransform(posMap.s2()) - posMap.xTransform(posMap.s1()))
-                            / 5.0);
-    const double width = qMax(2.0, step * (1.0 - bc->gap() * 0.01));
-    const double half = (0.5 - bc->offset() * 0.01) * width;
-    const bool isLog = valMap.transformation()
-            && valMap.transformation()->type() == QwtScaleTransformation::Log10;
-    const double v1 = valMap.xTransform(valMap.s1());
-    const double v2 = valMap.xTransform(valMap.s2());
-    const double vMin = qMin(v1, v2);
-    const double vMax = qMax(v1, v2);
-    const double baseVal = isLog ? qMax(1e-100, qMin(valMap.s1(), valMap.s2())) : 0.0;
-    const double base = qBound(vMin, valMap.xTransform(baseVal), vMax);
+
+    const bool isLogX = xMap.transformation()
+            && xMap.transformation()->type() == QwtScaleTransformation::Log10;
+    const bool isLogY = yMap.transformation()
+            && yMap.transformation()->type() == QwtScaleTransformation::Log10;
+    const double xLogFloor = isLogX ? qMax(1e-100, qMin(xMap.s1(), xMap.s2())) : 0.0;
+    const double pyS1 = yMap.xTransform(yMap.s1());
+    const double pyS2 = yMap.xTransform(yMap.s2());
+    const double pyMin = qMin(pyS1, pyS2);
+    const double pyMax = qMax(pyS1, pyS2);
+    const double baseVal = isLogY ? qMax(1e-100, qMin(yMap.s1(), yMap.s2())) : hc->baseline();
+    const double ref = isLogY ? qBound(pyMin, yMap.xTransform(baseVal), pyMax)
+                              : yMap.xTransform(baseVal);
+    if (!std::isfinite(ref))
+        return rects;
+
+    const double sc = hc->renderPenScale();
+    const double halfBin = 0.5 * hc->binWidthForDrawing();
+    const double fallbackDx = qMax(6.0 * sc, std::fabs(xMap.pDist()) / 10.0);
+
     for (int i = 0; i < n; ++i) {
-        const double p = posMap.xTransform(vertical ? bc->x(i) : bc->y(i));
-        const double v = valMap.xTransform(vertical ? bc->y(i) : bc->x(i));
-        if (!std::isfinite(p) || !std::isfinite(v))
+        const double vy = hc->y(i);
+        if (!std::isfinite(vy) || (isLogY && vy <= 0.0))
             continue;
-        const double lo = qMin(qBound(vMin, v, vMax), base);
-        const double hi = qMax(qBound(vMin, v, vMax), base);
-        if (vertical)
-            rects.append(QRectF(p - half, lo, width, qMax(0.5, hi - lo)));
-        else
-            rects.append(QRectF(lo, p - half, qMax(0.5, hi - lo), width));
+        const double rawPy1 = yMap.xTransform(vy);
+        if (!std::isfinite(rawPy1))
+            continue;
+        const double py1 = isLogY ? qBound(pyMin, rawPy1, pyMax) : rawPy1;
+
+        double pxLeft = 0.0;
+        double binDx = 0.0;
+        if (halfBin > 0.0) {
+            double xLeftVal = hc->x(i) - halfBin;
+            double xRightVal = hc->x(i) + halfBin;
+            if (isLogX) {
+                if (xRightVal <= 0.0)
+                    continue;
+                if (xLeftVal <= 0.0)
+                    xLeftVal = qMax(1e-100, qMin(xLogFloor, 0.5 * xRightVal));
+            }
+            const double pxA = xMap.xTransform(xLeftVal);
+            const double pxB = xMap.xTransform(xRightVal);
+            if (!std::isfinite(pxA) || !std::isfinite(pxB))
+                continue;
+            pxLeft = qMin(pxA, pxB);
+            binDx = std::fabs(pxB - pxA);
+        } else {
+            const double vx = hc->x(i);
+            if (!std::isfinite(vx) || (isLogX && vx <= 0.0))
+                continue;
+            const double pxC = xMap.xTransform(vx);
+            if (!std::isfinite(pxC))
+                continue;
+            binDx = fallbackDx;
+            pxLeft = pxC - 0.5 * binDx;
+        }
+        if (binDx <= 1e-6)
+            binDx = fallbackDx;
+
+        const double bar_width = qMax(1.0, binDx * (1.0 - hc->gap() * 0.01));
+        const double half_width = 0.5 * (binDx - bar_width);
+        const double xOffset = 0.01 * hc->offset() * bar_width;
+        const double top = qMin(py1, ref);
+        const double h = std::fabs(ref - py1);
+        rects.append(QRectF(pxLeft + half_width + xOffset, top, bar_width, qMax(1.0, h)));
     }
     return rects;
 }
@@ -2378,7 +2413,7 @@ int Plot::closestCurveInteractive(const QPoint &pos, int &distOut, int &nearestV
     int vDist = 99999;
     int vPoint = -1;
     const int vKey = closestDataPoint(pos, vDist, vPoint);
-    if (vKey >= 0 && vDist < 10) {
+    if (vKey >= 0 && vDist < 10 && !dynamic_cast<const QwtBarCurve *>(d_curves.value(vKey))) {
         distOut = vDist;
         nearestVertexOut = vPoint;
         return vKey;
@@ -2388,11 +2423,21 @@ int Plot::closestCurveInteractive(const QPoint &pos, int &distOut, int &nearestV
     for (int axis = 0; axis < QwtPlot::axisCnt; axis++)
         map[axis] = canvasMap(axis);
 
-    double bestD2 = (vKey >= 0) ? qwtSqr(double(vDist)) : 1.0e30;
-    int bestKey = vKey;
-    nearestVertexOut = vPoint;
+    double bestD2 = (vKey >= 0 && !dynamic_cast<const QwtBarCurve *>(d_curves.value(vKey)))
+            ? qwtSqr(double(vDist))
+            : 1.0e30;
+    int bestKey = (vKey >= 0 && !dynamic_cast<const QwtBarCurve *>(d_curves.value(vKey))) ? vKey : -1;
+    nearestVertexOut = (bestKey >= 0) ? vPoint : -1;
     const double pxClick = double(pos.x());
     const double pyClick = double(pos.y());
+
+    auto rectDistSq = [pxClick, pyClick](const QRectF &r) -> double {
+        const double dxR = (pxClick < r.left()) ? (r.left() - pxClick)
+                                                : ((pxClick > r.right()) ? (pxClick - r.right()) : 0.0);
+        const double dyR = (pyClick < r.top()) ? (r.top() - pyClick)
+                                               : ((pyClick > r.bottom()) ? (pyClick - r.bottom()) : 0.0);
+        return dxR * dxR + dyR * dyR;
+    };
 
     for (auto iter = d_curves.constBegin(); iter != d_curves.constEnd(); ++iter) {
         const QwtPlotItem *item = iter.value();
@@ -2415,6 +2460,39 @@ int Plot::closestCurveInteractive(const QPoint &pos, int &distOut, int &nearestV
         const QwtScaleMap &xMap = map[qc->xAxis()];
         const QwtScaleMap &yMap = map[qc->yAxis()];
         const int n = qc->dataSize();
+
+        if (const auto *bc = dynamic_cast<const QwtBarCurve *>(item)) {
+            const auto *hc = dynamic_cast<const QwtHistogram *>(item);
+            const QVector<QRectF> rects = hc ? histogramBarRects(hc, xMap, yMap)
+                                             : bc->barRects(xMap, yMap, true);
+            if (!rects.isEmpty()) {
+                double curveBestD2 = 1.0e30;
+                for (const QRectF &r : rects)
+                    curveBestD2 = qMin(curveBestD2, rectDistSq(r));
+                if (curveBestD2 < bestD2) {
+                    int nearestIdx = 0;
+                    double minPtD2 = 1.0e30;
+                    for (int i = 0; i < n; ++i) {
+                        if (hasMasks && dc->isPointMaskedFast(i, xCol, yCol))
+                            continue;
+                        const double sx = xMap.xTransform(qc->x(i));
+                        const double sy = yMap.xTransform(qc->y(i));
+                        if (!std::isfinite(sx) || !std::isfinite(sy))
+                            continue;
+                        const double pd2 = qwtSqr(pxClick - sx) + qwtSqr(pyClick - sy);
+                        if (pd2 < minPtD2) {
+                            minPtD2 = pd2;
+                            nearestIdx = i;
+                        }
+                    }
+                    bestD2 = curveBestD2;
+                    bestKey = iter.key();
+                    nearestVertexOut = nearestIdx;
+                }
+            }
+            continue;
+        }
+
         if (n < 2)
             continue;
 
