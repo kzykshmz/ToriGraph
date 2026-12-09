@@ -3039,12 +3039,17 @@ void XFunctionDialogFrame::addToLayout(QVBoxLayout *parentLayout, QWidget *setti
     if (!parentLayout || !d_dlg)
         return;
 
+    d_dlg->setMinimumWidth(qMax(d_dlg->minimumWidth(), 560));
+
     // 1. Top bar: Dialog Theme + Recalculation Mode
     QHBoxLayout *topBar = new QHBoxLayout();
     topBar->addWidget(new QLabel(tr("Dialog Theme:"), d_dlg));
     d_theme_combo = new QComboBox(d_dlg);
     d_theme_combo->setObjectName(QStringLiteral("xfThemeCombo_") + d_tool_id);
     d_theme_combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    d_theme_combo->setMinimumContentsLength(16);
+    d_theme_combo->setMinimumWidth(195);
+    d_theme_combo->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
     topBar->addWidget(d_theme_combo, 1);
 
     QPushButton *btnSaveTheme = new QPushButton(tr("Save..."), d_dlg);

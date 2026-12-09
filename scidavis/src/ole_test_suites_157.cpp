@@ -245,13 +245,21 @@ int runSuite157AnalysisRecalcParity(ApplicationWindow * /*mw*/)
             t->column(1)->setValueAt(r, 2.5 * x + 1.0);
         }
 
-        // LinearFitXDialog from Table
+        // LinearFitXDialog from Table + check theme combo width not clipped in EN/JA (#289)
         {
             LinearFitXDialog dlg(w, nullptr, t, w);
+            dlg.show();
+            pump157();
             auto *toEd = dlg.findChild<QLineEdit *>(QStringLiteral("xfToEdit_LinearFit"));
             CHECK157(toEd && toEd->text() == QLatin1String("14.8059"),
                      "157b C-59: LinearFitXDialog ToX displayed '"
                              << (toEd ? toEd->text().toStdString() : "") << "'");
+            auto *themeCb = dlg.findChild<QComboBox *>(QStringLiteral("xfThemeCombo_LinearFit"));
+            CHECK157(themeCb && themeCb->width() >= 190
+                             && themeCb->fontMetrics().horizontalAdvance(themeCb->currentText()) + 55
+                                     <= themeCb->width(),
+                     "157b A-10: xfThemeCombo_LinearFit width (" << (themeCb ? themeCb->width() : 0)
+                                                                 << ") must fit '<Dialog Default>'");
             dlg.accept();
         }
         CHECK157(RecalcManager::lastAnalysisToolId() == QLatin1String("LinearFit"),
