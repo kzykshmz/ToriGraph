@@ -49,8 +49,8 @@ protected:
 
 private:
     struct PanelEntry {
-        QDockWidget *dock = nullptr;
-        QToolButton *railBtn = nullptr;
+        QPointer<QDockWidget> dock;
+        QPointer<QToolButton> railBtn;
         Qt::DockWidgetArea pinnedArea = Qt::LeftDockWidgetArea;
         int overlayWidth = 280;
         bool pinned = false;
@@ -71,9 +71,9 @@ private:
     bool isWidgetInsidePanelOrPopup(int idx, QWidget *w) const;
 
     QPointer<ApplicationWindow> d_app;
-    QToolButton *d_btn_explorer = nullptr;
-    QToolButton *d_btn_log = nullptr;
-    QToolButton *d_btn_console = nullptr;
+    QPointer<QToolButton> d_btn_explorer;
+    QPointer<QToolButton> d_btn_log;
+    QPointer<QToolButton> d_btn_console;
     PanelEntry d_panels[PanelCount];
     bool d_syncing = false;
     bool d_active = false;

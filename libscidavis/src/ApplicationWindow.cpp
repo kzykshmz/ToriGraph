@@ -5636,6 +5636,8 @@ ApplicationWindow::~ApplicationWindow()
     }
 
     if (d_origin_ui) {
+        if (OriginStyleSideRail *rail = d_origin_ui->sideRail())
+            rail->setRailActive(false);
         delete d_origin_ui;
         d_origin_ui.clear();
     }

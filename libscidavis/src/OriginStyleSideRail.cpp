@@ -150,7 +150,7 @@ OriginStyleSideRail::OriginStyleSideRail(ApplicationWindow *app, QWidget *parent
         for (int i = 0; i < PanelCount; ++i) {
             PanelEntry &pe = d_panels[i];
             if (pe.railBtn) {
-                connect(pe.railBtn, &QToolButton::clicked, this, [this, i](bool checked) {
+                connect(pe.railBtn.data(), &QToolButton::clicked, this, [this, i](bool checked) {
                     if (d_syncing || !d_app)
                         return;
                     if (!d_panels[i].dock) {
@@ -166,9 +166,9 @@ OriginStyleSideRail::OriginStyleSideRail(ApplicationWindow *app, QWidget *parent
                 });
             }
             if (pe.dock) {
-                connect(pe.dock, &QDockWidget::visibilityChanged, this,
+                connect(pe.dock.data(), &QDockWidget::visibilityChanged, this,
                         [this, i](bool visible) { onDockVisibilityChanged(i, visible); });
-                connect(pe.dock, &QDockWidget::windowTitleChanged, this,
+                connect(pe.dock.data(), &QDockWidget::windowTitleChanged, this,
                         [this, i](const QString &) { updateTitleBarTexts(i); });
             }
         }
@@ -180,10 +180,15 @@ OriginStyleSideRail::OriginStyleSideRail(ApplicationWindow *app, QWidget *parent
 
 OriginStyleSideRail::~OriginStyleSideRail()
 {
-    if (d_app_filter_installed && qApp) {
+    d_active = false;
+    if (d_app)
+        d_app->removeEventFilter(this);
+    if (qApp) {
         qApp->removeEventFilter(this);
-        d_app_filter_installed = false;
+        disconnect(qApp, &QApplication::focusChanged, this,
+                   &OriginStyleSideRail::onFocusChanged);
     }
+    d_app_filter_installed = false;
 }
 
 void OriginStyleSideRail::retranslateUi()
@@ -222,7 +227,7 @@ void OriginStyleSideRail::syncDockStates()
         const PanelEntry &pe = d_panels[i];
         if (!pe.railBtn)
             continue;
-        QSignalBlocker b(pe.railBtn);
+        QSignalBlocker b(pe.railBtn.data());
         pe.railBtn->setChecked(pe.dock ? pe.dock->isVisible() : false);
     }
     d_syncing = false;
@@ -255,7 +260,7 @@ void OriginStyleSideRail::ensureTitleBar(int idx)
         return;
     }
 
-    QWidget *hdr = new QWidget(pe.dock);
+    QWidget *hdr = new QWidget(pe.dock.data());
     const QString hdrObjName = QStringLiteral("OriginPanelTitleBar_%1").arg(pe.dock->objectName());
     hdr->setObjectName(hdrObjName);
     hdr->setFixedHeight(26);
@@ -411,8 +416,8 @@ void OriginStyleSideRail::openPanel(PanelIndex idx)
                 d_panels[j].dock->hide();
             }
         }
-        if (d_app->dockWidgetArea(pe.dock) != Qt::NoDockWidgetArea)
-            d_app->removeDockWidget(pe.dock);
+        if (d_app->dockWidgetArea(pe.dock.data()) != Qt::NoDockWidgetArea)
+            d_app->removeDockWidget(pe.dock.data());
         if (pe.dock->parentWidget() != d_app)
             pe.dock->setParent(d_app);
         pe.dock->setFloating(false);
@@ -422,8 +427,8 @@ void OriginStyleSideRail::openPanel(PanelIndex idx)
         pe.dock->raise();
     } else {
         pe.overlayOpen = false;
-        if (d_app->dockWidgetArea(pe.dock) == Qt::NoDockWidgetArea)
-            d_app->addDockWidget(pe.pinnedArea, pe.dock);
+        if (d_app->dockWidgetArea(pe.dock.data()) == Qt::NoDockWidgetArea)
+            d_app->addDockWidget(pe.pinnedArea, pe.dock.data());
         pe.dock->setFloating(false);
         pe.dock->setVisible(true);
         pe.dock->raise();
@@ -494,11 +499,11 @@ void OriginStyleSideRail::setPanelPinned(PanelIndex idx, bool pinned)
         pe.overlayOpen = false;
         const bool wasVisible = pe.dock->isVisible();
         pe.dock->setFloating(false);
-        d_app->addDockWidget(pe.pinnedArea, pe.dock);
+        d_app->addDockWidget(pe.pinnedArea, pe.dock.data());
         if (pe.pinnedArea == Qt::LeftDockWidgetArea || pe.pinnedArea == Qt::RightDockWidgetArea)
-            d_app->resizeDocks({ pe.dock }, { pe.overlayWidth }, Qt::Horizontal);
+            d_app->resizeDocks({ pe.dock.data() }, { pe.overlayWidth }, Qt::Horizontal);
         else
-            d_app->resizeDocks({ pe.dock }, { 220 }, Qt::Vertical);
+            d_app->resizeDocks({ pe.dock.data() }, { 220 }, Qt::Vertical);
         pe.dock->setVisible(true);
         pe.dock->raise();
         if (idx == PanelExplorer)
@@ -512,7 +517,7 @@ void OriginStyleSideRail::setPanelPinned(PanelIndex idx, bool pinned)
         }
     } else {
         const bool wasVisible = pe.dock->isVisible();
-        d_app->removeDockWidget(pe.dock);
+        d_app->removeDockWidget(pe.dock.data());
         if (pe.dock->parentWidget() != d_app)
             pe.dock->setParent(d_app);
         pe.dock->setFloating(false);
@@ -680,15 +685,15 @@ void OriginStyleSideRail::setRailActive(bool active)
                 continue;
             ensureTitleBar(i);
             const bool dockedAndShown = pe.dock->isVisible()
-                    && (d_app->dockWidgetArea(pe.dock) != Qt::NoDockWidgetArea);
+                    && (d_app->dockWidgetArea(pe.dock.data()) != Qt::NoDockWidgetArea);
             if (dockedAndShown) {
                 pe.pinned = true;
                 pe.overlayOpen = false;
             } else {
                 pe.pinned = false;
                 pe.overlayOpen = false;
-                if (d_app->dockWidgetArea(pe.dock) != Qt::NoDockWidgetArea)
-                    d_app->removeDockWidget(pe.dock);
+                if (d_app->dockWidgetArea(pe.dock.data()) != Qt::NoDockWidgetArea)
+                    d_app->removeDockWidget(pe.dock.data());
                 if (pe.dock->parentWidget() != d_app)
                     pe.dock->setParent(d_app);
                 pe.dock->setFloating(false);
@@ -697,13 +702,14 @@ void OriginStyleSideRail::setRailActive(bool active)
             updateTitleBarTexts(i);
         }
     } else {
-        if (d_app_filter_installed && qApp) {
-            qApp->removeEventFilter(this);
+        if (d_app)
             d_app->removeEventFilter(this);
+        if (qApp) {
+            qApp->removeEventFilter(this);
             disconnect(qApp, &QApplication::focusChanged, this,
                        &OriginStyleSideRail::onFocusChanged);
-            d_app_filter_installed = false;
         }
+        d_app_filter_installed = false;
         removeTitleBars();
         for (int i = 0; i < PanelCount; ++i) {
             PanelEntry &pe = d_panels[i];
@@ -712,8 +718,8 @@ void OriginStyleSideRail::setRailActive(bool active)
             const bool wasVisible = pe.dock->isVisible();
             pe.overlayOpen = false;
             pe.pinned = false;
-            if (d_app->dockWidgetArea(pe.dock) == Qt::NoDockWidgetArea)
-                d_app->addDockWidget(pe.pinnedArea, pe.dock);
+            if (d_app->dockWidgetArea(pe.dock.data()) == Qt::NoDockWidgetArea)
+                d_app->addDockWidget(pe.pinnedArea, pe.dock.data());
             pe.dock->setVisible(wasVisible);
         }
     }
