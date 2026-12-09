@@ -2892,20 +2892,17 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     };
 
     auto mapZColor = [&](double wz) -> QColor {
-        if (colMap) {
-            const Qwt3D::RGBA rgba = (*colMap)(0.5 * (xLo + xHi), 0.5 * (yLo + yHi), wz);
+        const Qwt3D::Color *activeColor = colMap ? colMap : (sp ? sp->dataColor() : nullptr);
+        if (activeColor && (hull.maxVertex.z > hull.minVertex.z + 1e-12)) {
+            const Qwt3D::RGBA rgba = (*activeColor)(0.5 * (xLo + xHi), 0.5 * (yLo + yHi), wz);
             if (std::isfinite(rgba.r) && std::isfinite(rgba.g) && std::isfinite(rgba.b)) {
                 return QColor::fromRgbF(qBound(0.0, rgba.r, 1.0), qBound(0.0, rgba.g, 1.0),
                                         qBound(0.0, rgba.b, 1.0), qBound(0.15, alphaVal, 1.0));
             }
         }
         const double t = qBound(0.0, (wz - zLo) / (zHi - zLo), 1.0);
-        const QColor c0 = fromColor.isValid() ? fromColor : QColor(44, 123, 182);
-        const QColor c1 = toColor.isValid() ? toColor : QColor(215, 25, 28);
-        return QColor::fromRgbF(c0.redF() + t * (c1.redF() - c0.redF()),
-                                c0.greenF() + t * (c1.greenF() - c0.greenF()),
-                                c0.blueF() + t * (c1.blueF() - c0.blueF()),
-                                qBound(0.15, alphaVal, 1.0));
+        // Match Qwt3D::StandardColor default polarity: low Z = blue, high Z = red
+        return QColor::fromRgbF(t, 0.25 * t, 1.0 - t, qBound(0.15, alphaVal, 1.0));
     };
 
     // Draw 3D coordinate bounding box & back grid
@@ -3123,6 +3120,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
             p.setPen(c);
             p.drawLine(barX, barY + py, barX + barW, barY + py);
         }
+        p.setBrush(Qt::NoBrush);
         p.setPen(QPen(effAxes, qMax(1.0, renderScale)));
         p.drawRect(barX, barY, barW, barH);
         p.setFont(numF);
