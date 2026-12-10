@@ -603,7 +603,6 @@ struct TempAnalysisSnapshot {
     int initialCurves = 0;
     int initialTextMarkers = 0;
     int initialWindows = 0;
-    int initialLogLen = 0;
 
     static TempAnalysisSnapshot capture(ApplicationWindow *a, MultiLayer *m, Table *t)
     {
@@ -616,10 +615,8 @@ struct TempAnalysisSnapshot {
             s.initialCurves = s.g->curves();
             s.initialTextMarkers = s.g->textMarkerKeys().size();
         }
-        if (a) {
+        if (a)
             s.initialWindows = a->windowsList().size();
-            s.initialLogLen = a->logInfo.size();
-        }
         return s;
     }
 
@@ -632,8 +629,6 @@ struct TempAnalysisSnapshot {
         if (g->textMarkerKeys().size() > initialTextMarkers)
             return true;
         if (app->windowsList().size() > initialWindows)
-            return true;
-        if (app->logInfo.size() > initialLogLen)
             return true;
         return false;
     }
@@ -814,11 +809,9 @@ void ApplicationWindow::showFitDialog()
     Graph *g = (plot && !plot->isEmpty()) ? plot->activeGraph() : nullptr;
     Table *srcTbl = qobject_cast<Table *>(aw);
     if (!g && !srcTbl) {
-        for (MyWidget *mw : windowsList()) {
-            if (auto *t = qobject_cast<Table *>(mw)) {
-                srcTbl = t;
-                break;
-            }
+        if (QStatusBar *sb = statusBar()) {
+            sb->showMessage(tr("No active graph or worksheet is selected. Please select a data source in Nonlinear Curve Fit."),
+                            6000);
         }
     }
 

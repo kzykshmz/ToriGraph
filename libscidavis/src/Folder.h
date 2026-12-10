@@ -242,6 +242,7 @@ public slots:
     bool isRenaming() { return state() == QAbstractItemView::EditingState; };
 
 protected:
+    bool event(QEvent *e) override;
     void startDrag(Qt::DropActions supportedActions = Qt::MoveAction) override;
 
     void dropEvent(QDropEvent *e) override;

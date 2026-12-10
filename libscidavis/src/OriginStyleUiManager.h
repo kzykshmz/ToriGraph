@@ -99,6 +99,7 @@ private:
     void populateHelpMenu();
 
     void syncOriginShortcutsForWindow(WindowKind kind);
+    void syncCtrlJFocusRouting();
     void restoreClassicShortcuts();
     void showCustomizeToolbarsDialog();
     void resetOriginToolbarsToDefaults();
@@ -260,6 +261,7 @@ private:
     QAction *d_act_shortcuts = nullptr;
     QHash<QAction *, QString> d_classic_base_tips;
     bool d_event_filter_installed = false;
+    bool d_ctrl_j_focus_hooked = false;
 
     QPointer<MyWidget> d_bound_window;
     QList<QMetaObject::Connection> d_active_conns;

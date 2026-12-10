@@ -312,6 +312,18 @@ void FolderListView::dropEvent(QDropEvent *e)
         e->ignore();
 }
 
+bool FolderListView::event(QEvent *e)
+{
+    if (e && e->type() == QEvent::ShortcutOverride && !isRenaming() && currentItem()) {
+        auto *ke = static_cast<QKeyEvent *>(e);
+        if (ke->key() == Qt::Key_F7 && ke->modifiers() == Qt::NoModifier) {
+            e->accept();
+            return true;
+        }
+    }
+    return QTreeWidget::event(e);
+}
+
 void FolderListView::keyPressEvent(QKeyEvent *e)
 {
     if (isRenaming()) {

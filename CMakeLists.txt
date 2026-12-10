@@ -13,7 +13,7 @@ if( POLICY CMP0141 )
 endif()
 
 project( scidavis
-  VERSION 3.0.1
+  VERSION 1.0.0
   DESCRIPTION "ToriGraph is a free application for Scientific Data Analysis and Visualization."
   HOMEPAGE_URL "https://github.com/kzykshmz/ToriGraph"
   LANGUAGES CXX C)
@@ -27,7 +27,7 @@ include(GNUInstallDirs)
 # Update TORIGRAPH_RELEASE_DATE (ISO 8601) together with VERSION when tagging.
 # ---------------------------------------------------------------------------
 set( TORIGRAPH_VERSION "${PROJECT_VERSION}" )
-set( TORIGRAPH_RELEASE_DATE "2026-12-01" )
+set( TORIGRAPH_RELEASE_DATE "2026-12-10" )
 set( TORIGRAPH_EXTRA_VERSION "" )
 math( EXPR TORIGRAPH_VERSION_NO
   "(${PROJECT_VERSION_MAJOR} << 16) | (${PROJECT_VERSION_MINOR} << 8) | ${PROJECT_VERSION_PATCH}" )

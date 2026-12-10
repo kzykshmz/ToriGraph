@@ -139,8 +139,50 @@ void ScriptEdit::customEvent(QEvent *e)
     }
 }
 
+bool ScriptEdit::event(QEvent *e)
+{
+    if (e && e->type() == QEvent::ShortcutOverride
+        && (!parent() || !parent()->inherits("Note"))) {
+        auto *ke = static_cast<QKeyEvent *>(e);
+        const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
+        if (mods == Qt::ControlModifier && ke->key() == Qt::Key_J) {
+            e->accept();
+            return true;
+        }
+        if (mods == (Qt::ControlModifier | Qt::ShiftModifier) && ke->key() == Qt::Key_J) {
+            e->accept();
+            return true;
+        }
+        if (mods == Qt::ControlModifier
+            && (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)) {
+            e->accept();
+            return true;
+        }
+    }
+    return QTextEdit::event(e);
+}
+
 void ScriptEdit::keyPressEvent(QKeyEvent *e)
 {
+    if (e && (!parent() || !parent()->inherits("Note"))) {
+        const Qt::KeyboardModifiers mods = e->modifiers() & ~Qt::KeypadModifier;
+        if (mods == Qt::ControlModifier && e->key() == Qt::Key_J) {
+            execute();
+            e->accept();
+            return;
+        }
+        if (mods == (Qt::ControlModifier | Qt::ShiftModifier) && e->key() == Qt::Key_J) {
+            executeAll();
+            e->accept();
+            return;
+        }
+        if (mods == Qt::ControlModifier
+            && (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter)) {
+            evaluate();
+            e->accept();
+            return;
+        }
+    }
     QTextEdit::keyPressEvent(e);
     if (e->key() == Qt::Key_Return)
         updateIndentation();

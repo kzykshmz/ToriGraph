@@ -193,6 +193,11 @@ public:
     bool selectRecentModel(const QString &modelName);
 
 private:
+    void initXFunctionHeaderBar(QVBoxLayout *mainLayout);
+    void refreshThemeCombo();
+    QVariantMap captureFitThemeSettings() const;
+    void applyFitThemeSettings(const QVariantMap &settings);
+    int selectedRecalcModeInt() const;
     void clearPreviewCurve();
     void refreshRecentModelsBox();
     void setRangeBoundsExact(double lo, double hi);
@@ -268,6 +273,9 @@ private:
     QPushButton *btnBootstrapCI = nullptr;
     QPushButton *btnSelectRange = nullptr;
     QWidget *customEditPane = nullptr;
+    QFrame *d_xf_header_bar = nullptr;
+    QComboBox *d_theme_combo = nullptr;
+    QComboBox *d_recalc_combo = nullptr;
 };
 
 #endif // FITDIALOG_H

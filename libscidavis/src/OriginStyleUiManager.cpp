@@ -117,8 +117,7 @@ void OriginStyleUiManager::ensureUiBuilt()
 
     d_side_rail = new OriginStyleSideRail(d_app, d_app);
     d_app->addToolBar(Qt::LeftToolBarArea, d_side_rail);
-    if (!d_app->centralWorkspaceRowLayout())
-        d_app->addToolBarBreak(Qt::LeftToolBarArea);
+    d_app->addToolBarBreak(Qt::LeftToolBarArea);
     d_side_rail->hide();
 
     buildOriginToolbars();
@@ -283,21 +282,6 @@ void OriginStyleUiManager::activate(MyWidget *activeWindow)
         d_side_rail->setVisible(true);
         d_side_rail->setRailActive(true);
         d_side_rail->syncDockStates();
-    }
-
-    if (QHBoxLayout *rowLayout = d_app->centralWorkspaceRowLayout()) {
-        if (d_tb_tools) {
-            if (d_app->toolBarArea(d_tb_tools) != Qt::NoToolBarArea)
-                d_app->removeToolBar(d_tb_tools);
-            if (rowLayout->indexOf(d_tb_tools) < 0)
-                rowLayout->insertWidget(0, d_tb_tools);
-        }
-        if (d_tb_graph) {
-            if (d_app->toolBarArea(d_tb_graph) != Qt::NoToolBarArea)
-                d_app->removeToolBar(d_tb_graph);
-            if (rowLayout->indexOf(d_tb_graph) < 0)
-                rowLayout->addWidget(d_tb_graph);
-        }
     }
 
     d_programmatic_tb_vis = true;

@@ -1403,13 +1403,25 @@ void GuiEventRecorder::toggleRecordingFromMenu(ApplicationWindow *app)
 
 void GuiEventRecorder::replayFromMenu(ApplicationWindow *app)
 {
+    QPointer<ApplicationWindow> appGuard(app);
+    auto liveApp = [&appGuard]() -> ApplicationWindow * {
+        if (appGuard)
+            return appGuard.data();
+        if (ApplicationWindow *aw = qobject_cast<ApplicationWindow *>(QApplication::activeWindow()))
+            return aw;
+        for (QWidget *tlw : QApplication::topLevelWidgets()) {
+            if (auto *aw = qobject_cast<ApplicationWindow *>(tlw))
+                return aw;
+        }
+        return nullptr;
+    };
     if (instance()->isRecording()) {
-        QMessageBox::information(app, tr("Replay Recording"),
+        QMessageBox::information(appGuard.data(), tr("Replay Recording"),
                                  tr("Stop the recording before replaying one."));
         return;
     }
     const QString path = QFileDialog::getOpenFileName(
-            app, tr("Replay Recording"),
+            appGuard.data(), tr("Replay Recording"),
             QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation),
             tr("Operation recordings (*.json)"));
     if (path.isEmpty())
@@ -1417,18 +1429,19 @@ void GuiEventRecorder::replayFromMenu(ApplicationWindow *app)
     QString err;
     const QJsonObject rec = loadFromFile(path, &err);
     if (rec.isEmpty()) {
-        QMessageBox::warning(app, tr("Replay Recording"), err);
+        QMessageBox::warning(appGuard.data(), tr("Replay Recording"), err);
         return;
     }
-    const GuiReplayResult res = replay(app, rec);
+    const GuiReplayResult res = replay(appGuard.data(), rec);
+    ApplicationWindow *curApp = liveApp();
     if (!res.ok) {
-        QMessageBox::warning(app, tr("Replay Recording"),
+        QMessageBox::warning(curApp, tr("Replay Recording"),
                              tr("The replay stopped after %1 of %2 events.\n%3")
                                      .arg(res.played)
                                      .arg(res.total)
                                      .arg(res.error));
         return;
     }
-    if (app->statusBar())
-        app->statusBar()->showMessage(tr("Replayed %1 events.").arg(res.played), 6000);
+    if (curApp && curApp->statusBar())
+        curApp->statusBar()->showMessage(tr("Replayed %1 events.").arg(res.played), 6000);
 }

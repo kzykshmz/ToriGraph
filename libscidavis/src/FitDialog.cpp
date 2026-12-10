@@ -64,6 +64,7 @@
 #include <QRadioButton>
 #include <QFileDialog>
 #include <QGroupBox>
+#include <QInputDialog>
 #include <QLibrary>
 #include <QLocale>
 #include <QDoubleSpinBox>
@@ -382,6 +383,7 @@ FitDialog::FitDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
     QVBoxLayout *vl = new QVBoxLayout();
     vl->setContentsMargins(8, 8, 8, 8);
     vl->setSpacing(4);
+    initXFunctionHeaderBar(vl);
     vl->addWidget(tw);
     setLayout(vl);
 
@@ -639,6 +641,7 @@ void FitDialog::initFitPage()
     fitBodyLayout->addWidget(gbBands);
 
     QScrollArea *fitScroll = new QScrollArea();
+    fitScroll->setFocusPolicy(Qt::NoFocus);
     fitScroll->setFrameShape(QFrame::NoFrame);
     fitScroll->setWidgetResizable(true);
     fitScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -862,6 +865,7 @@ void FitDialog::initEditPage()
     editBodyLayout->addWidget(customEditPane);
 
     QScrollArea *editScroll = new QScrollArea();
+    editScroll->setFocusPolicy(Qt::NoFocus);
     editScroll->setFrameShape(QFrame::NoFrame);
     editScroll->setWidgetResizable(true);
     editScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -998,6 +1002,7 @@ void FitDialog::initAdvancedPage()
     advBodyLayout->addStretch();
 
     QScrollArea *advScroll = new QScrollArea();
+    advScroll->setFocusPolicy(Qt::NoFocus);
     advScroll->setFrameShape(QFrame::NoFrame);
     advScroll->setWidgetResizable(true);
     advScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
@@ -1507,16 +1512,12 @@ void FitDialog::onInputTableChanged(int idx)
         const QString colName = tbl->colName(c);
         inputXColBox->addItem(colName);
         inputYColBox->addItem(colName);
-        if (xIdx < 0 && tbl->colPlotDesignation(c) == SciDAVis::X)
-            xIdx = c;
         if (yIdx < 0 && tbl->colPlotDesignation(c) == SciDAVis::Y
             && (selectedNames.isEmpty() || selectedNames.contains(tbl->name() + "_" + colName)
                 || selectedNames.contains(colName))) {
             yIdx = c;
         }
     }
-    if (xIdx < 0 && inputXColBox->count() > 0)
-        xIdx = 0;
     if (yIdx < 0) {
         for (int c = 0; c < tbl->numCols(); ++c) {
             if (tbl->colPlotDesignation(c) == SciDAVis::Y) {
@@ -1526,9 +1527,24 @@ void FitDialog::onInputTableChanged(int idx)
         }
     }
     if (yIdx < 0 && inputYColBox->count() > 1)
-        yIdx = (xIdx == 0) ? 1 : 0;
+        yIdx = 1;
     else if (yIdx < 0 && inputYColBox->count() > 0)
         yIdx = 0;
+
+    // A-05: Select the paired X column immediately preceding Y (tbl->colX(yIdx)) before
+    // falling back to the first X column in the worksheet.
+    if (yIdx >= 0)
+        xIdx = tbl->colX(yIdx);
+    if (xIdx < 0) {
+        for (int c = 0; c < tbl->numCols(); ++c) {
+            if (tbl->colPlotDesignation(c) == SciDAVis::X) {
+                xIdx = c;
+                break;
+            }
+        }
+    }
+    if (xIdx < 0 && inputXColBox->count() > 0)
+        xIdx = 0;
 
     if (xIdx >= 0)
         inputXColBox->setCurrentIndex(xIdx);
@@ -2837,6 +2853,13 @@ bool FitDialog::performFit(int maxIterationsOverride)
     }
 
     if (!isStepIter && app) {
+        const QVariantMap themeSnapshot = captureFitThemeSettings();
+        RecalcManager::recordLastAnalysisTool(QStringLiteral("NLFit"), themeSnapshot);
+        const auto chosenRecalc =
+                static_cast<RecalcManager::RecalcMode>(selectedRecalcModeInt());
+        if (chosenRecalc != RecalcManager::Disabled)
+            RecalcManager::instance(app)->setRecalcMode(chosenRecalc);
+
         Table *srcTbl = d_graph ? RecalcManager::sourceTableForCurve(d_graph, curve)
                                 : d_source_table.data();
         Table *outSheet = nullptr;
@@ -2857,7 +2880,13 @@ bool FitDialog::performFit(int maxIterationsOverride)
                 }
             }
             if (!outCurveTitle.isEmpty()) {
-                if (auto *pf = dynamic_cast<PolynomialFit *>(d_fitter)) {
+                if (chosenRecalc == RecalcManager::Disabled) {
+                    if (outSheet) {
+                        RecalcManager::instance(app)->markStaticResultTable(
+                                srcTbl, outSheet,
+                                builtInFuncName.isEmpty() ? boxName->text() : builtInFuncName);
+                    }
+                } else if (auto *pf = dynamic_cast<PolynomialFit *>(d_fitter)) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("order"), polynomOrderBox->value());
                     lp.insert(QStringLiteral("xFrom"), start);
@@ -2899,6 +2928,156 @@ bool FitDialog::performFit(int maxIterationsOverride)
         }
     }
     return true;
+}
+
+void FitDialog::initXFunctionHeaderBar(QVBoxLayout *mainLayout)
+{
+    if (!mainLayout)
+        return;
+
+    d_xf_header_bar = new QFrame(this);
+    d_xf_header_bar->setObjectName(QStringLiteral("FitXFuncHeaderBar"));
+    d_xf_header_bar->setAccessibleName(tr("X-Function Dialog Header"));
+    d_xf_header_bar->setFrameShape(QFrame::StyledPanel);
+
+    QHBoxLayout *row = new QHBoxLayout(d_xf_header_bar);
+    row->setContentsMargins(6, 4, 6, 4);
+    row->setSpacing(6);
+
+    QLabel *lblTheme = new QLabel(tr("Dialog Theme:"), d_xf_header_bar);
+    d_theme_combo = new QComboBox(d_xf_header_bar);
+    d_theme_combo->setObjectName(QStringLiteral("xfThemeCombo_NLFit"));
+    d_theme_combo->setAccessibleName(tr("Dialog Theme"));
+    d_theme_combo->setMinimumWidth(190);
+
+    QPushButton *btnSave = new QPushButton(tr("Save..."), d_xf_header_bar);
+    btnSave->setObjectName(QStringLiteral("xfSaveThemeBtn_NLFit"));
+    btnSave->setAccessibleName(tr("Save Dialog Theme"));
+    btnSave->setAutoDefault(false);
+
+    QPushButton *btnManage = new QPushButton(tr("Manage..."), d_xf_header_bar);
+    btnManage->setObjectName(QStringLiteral("xfManageThemeBtn_NLFit"));
+    btnManage->setAccessibleName(tr("Manage Dialog Themes"));
+    btnManage->setAutoDefault(false);
+
+    QLabel *lblRecalc = new QLabel(tr("Recalculate:"), d_xf_header_bar);
+    d_recalc_combo = new QComboBox(d_xf_header_bar);
+    d_recalc_combo->setObjectName(QStringLiteral("xfRecalcCombo_NLFit"));
+    d_recalc_combo->setAccessibleName(tr("Recalculate"));
+    d_recalc_combo->addItem(tr("Auto"), static_cast<int>(RecalcManager::Auto));
+    d_recalc_combo->addItem(tr("Manual"), static_cast<int>(RecalcManager::Manual));
+    d_recalc_combo->addItem(tr("None"), static_cast<int>(RecalcManager::Disabled));
+
+    if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent())) {
+        if (RecalcManager *rm = RecalcManager::existing(app)) {
+            const int rIdx = d_recalc_combo->findData(static_cast<int>(rm->recalcMode()));
+            if (rIdx >= 0)
+                d_recalc_combo->setCurrentIndex(rIdx);
+        }
+    }
+
+    row->addWidget(lblTheme);
+    row->addWidget(d_theme_combo, 1);
+    row->addWidget(btnSave);
+    row->addWidget(btnManage);
+    row->addSpacing(12);
+    row->addWidget(lblRecalc);
+    row->addWidget(d_recalc_combo);
+
+    refreshThemeCombo();
+    connect(d_theme_combo, qOverload<int>(&QComboBox::activated), this, [this](int idx) {
+        if (!d_theme_combo || idx <= 0)
+            return;
+        const QString name = d_theme_combo->itemData(idx).toString();
+        const QVariantMap s = DialogThemeManager::loadTheme(QStringLiteral("NLFit"), name);
+        if (!s.isEmpty())
+            applyFitThemeSettings(s);
+    });
+    connect(btnSave, &QPushButton::clicked, this, [this]() {
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("Save Dialog Theme"),
+                                                   tr("Theme name:"), QLineEdit::Normal,
+                                                   QString(), &ok);
+        if (!ok || name.trimmed().isEmpty())
+            return;
+        DialogThemeManager::saveTheme(QStringLiteral("NLFit"), name.trimmed(),
+                                      captureFitThemeSettings());
+        refreshThemeCombo();
+        const int idx = d_theme_combo->findData(name.trimmed());
+        if (idx >= 0)
+            d_theme_combo->setCurrentIndex(idx);
+    });
+    connect(btnManage, &QPushButton::clicked, this, [this]() {
+        DialogThemeManager::showManageThemesDialog(this, QStringLiteral("NLFit"));
+        refreshThemeCombo();
+    });
+
+    mainLayout->addWidget(d_xf_header_bar);
+}
+
+void FitDialog::refreshThemeCombo()
+{
+    if (!d_theme_combo)
+        return;
+    QSignalBlocker blk(d_theme_combo);
+    d_theme_combo->clear();
+    d_theme_combo->addItem(tr("<Dialog Default>"), QString());
+    for (const QString &name : DialogThemeManager::themeNames(QStringLiteral("NLFit")))
+        d_theme_combo->addItem(name, name);
+}
+
+int FitDialog::selectedRecalcModeInt() const
+{
+    if (!d_recalc_combo)
+        return static_cast<int>(RecalcManager::Auto);
+    return d_recalc_combo->currentData().toInt();
+}
+
+QVariantMap FitDialog::captureFitThemeSettings() const
+{
+    QVariantMap m;
+    m.insert(QStringLiteral("recalcMode"), selectedRecalcModeInt());
+    if (categoryBox)
+        m.insert(QStringLiteral("categoryRow"), categoryBox->currentRow());
+    if (funcBox && funcBox->currentItem())
+        m.insert(QStringLiteral("functionName"), funcBox->currentItem()->text());
+    if (boxAlgorithm)
+        m.insert(QStringLiteral("algorithm"), boxAlgorithm->currentIndex());
+    if (boxPoints)
+        m.insert(QStringLiteral("points"), boxPoints->value());
+    if (boxTolerance)
+        m.insert(QStringLiteral("tolerance"), boxTolerance->text());
+    if (scaleErrorsBox)
+        m.insert(QStringLiteral("scaleErrors"), scaleErrorsBox->isChecked());
+    return m;
+}
+
+void FitDialog::applyFitThemeSettings(const QVariantMap &settings)
+{
+    if (settings.contains(QStringLiteral("recalcMode")) && d_recalc_combo) {
+        const int idx = d_recalc_combo->findData(settings.value(QStringLiteral("recalcMode")).toInt());
+        if (idx >= 0)
+            d_recalc_combo->setCurrentIndex(idx);
+    }
+    if (settings.contains(QStringLiteral("categoryRow")) && categoryBox) {
+        const int row = settings.value(QStringLiteral("categoryRow")).toInt();
+        if (row >= 0 && row < categoryBox->count())
+            categoryBox->setCurrentRow(row);
+    }
+    const QString fn = settings.value(QStringLiteral("functionName")).toString();
+    if (!fn.isEmpty())
+        jumpToModel(fn);
+    if (settings.contains(QStringLiteral("algorithm")) && boxAlgorithm) {
+        const int alg = settings.value(QStringLiteral("algorithm")).toInt();
+        if (alg >= 0 && alg < boxAlgorithm->count())
+            boxAlgorithm->setCurrentIndex(alg);
+    }
+    if (settings.contains(QStringLiteral("points")) && boxPoints)
+        boxPoints->setValue(settings.value(QStringLiteral("points")).toInt());
+    if (settings.contains(QStringLiteral("tolerance")) && boxTolerance)
+        boxTolerance->setText(settings.value(QStringLiteral("tolerance")).toString());
+    if (settings.contains(QStringLiteral("scaleErrors")) && scaleErrorsBox)
+        scaleErrorsBox->setChecked(settings.value(QStringLiteral("scaleErrors")).toBool());
 }
 
 void FitDialog::fitBuiltInFunction(const QString &function, double *initVal)

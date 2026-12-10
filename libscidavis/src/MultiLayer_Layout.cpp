@@ -1601,7 +1601,9 @@ void MultiLayer::openLayerButtonContextMenu(LayerButton *btn, const QPoint &glob
             });
     actRemove->setEnabled(graphs > 0);
     ModernUiTheme::upgradeMenuIcons(&menu);
-    menu.exec(ToriUx::menuPosOutsideGraph(&menu, globalPos, activeGraph(), this));
+    const QRect btnRectGlobal =
+            btn ? QRect(btn->mapToGlobal(QPoint(0, 0)), btn->size()) : QRect();
+    menu.exec(ToriUx::menuPosOutsideGraph(&menu, globalPos, activeGraph(), this, btnRectGlobal));
 }
 
 void MultiLayer::setPageViewMode(bool enabled)

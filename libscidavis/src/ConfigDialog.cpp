@@ -648,10 +648,14 @@ void ConfigDialog::initAppPage()
     topBoxLayout->setRowStretch(6, 1);
 
     groupBoxUpdates = new QGroupBox();
+    groupBoxUpdates->setObjectName(QStringLiteral("ConfigUpdatesGroup"));
+    groupBoxUpdates->setAccessibleName(tr("Software Updates"));
     QVBoxLayout *updatesLayout = new QVBoxLayout(groupBoxUpdates);
     updatesLayout->setSpacing(6);
 
     boxSearchUpdates = new QCheckBox();
+    boxSearchUpdates->setObjectName(QStringLiteral("ConfigAutoCheckUpdatesCheck"));
+    boxSearchUpdates->setAccessibleName(tr("Automatically check for updates on startup"));
 #ifdef SEARCH_FOR_UPDATES
     boxSearchUpdates->setChecked(app->autoSearchUpdates);
 #else
@@ -661,6 +665,8 @@ void ConfigDialog::initAppPage()
     updatesLayout->addWidget(boxSearchUpdates);
 
     boxUpdatePreRelease = new QCheckBox();
+    boxUpdatePreRelease->setObjectName(QStringLiteral("ConfigUpdatePreReleaseCheck"));
+    boxUpdatePreRelease->setAccessibleName(tr("Include pre-release / beta versions"));
     boxUpdatePreRelease->setChecked(ApplicationWindow::getSettings()
                                             .value("AutoUpdate/IncludePreReleases", false)
                                             .toBool());
@@ -668,6 +674,8 @@ void ConfigDialog::initAppPage()
 
     QHBoxLayout *updateBtnRow = new QHBoxLayout();
     btnCheckUpdatesNow = new QPushButton();
+    btnCheckUpdatesNow->setObjectName(QStringLiteral("ConfigCheckUpdatesNowBtn"));
+    btnCheckUpdatesNow->setAccessibleName(tr("Check for Updates Now..."));
     btnCheckUpdatesNow->setIcon(IconLoader::duotoneIcon(QStringLiteral("update-check"), 20));
     updateBtnRow->addWidget(btnCheckUpdatesNow);
     updateBtnRow->addStretch(1);
@@ -1077,7 +1085,7 @@ void ConfigDialog::languageChange()
     if (boxUiStyle) {
         const QSignalBlocker blockUi(boxUiStyle);
         boxUiStyle->clear();
-        boxUiStyle->addItem(tr("OriginPro Style"), QStringLiteral("origin"));
+        boxUiStyle->addItem(tr("GUI 1.0.0"), QStringLiteral("origin"));
         boxUiStyle->addItem(tr("ToriGraph UI (Ribbon)"), QStringLiteral("torigraph"));
         const QString curStyle = app ? app->uiStyleName() : QStringLiteral("origin");
         const int idx = boxUiStyle->findData(curStyle);
@@ -1093,14 +1101,22 @@ void ConfigDialog::languageChange()
                "time ToriGraph starts after an unexpected exit.");
     boxSave->setToolTip(recoveryHelp);
     boxMinutes->setToolTip(recoveryHelp);
-    if (groupBoxUpdates)
+    if (groupBoxUpdates) {
         groupBoxUpdates->setTitle(tr("Software Updates"));
-    if (boxSearchUpdates)
+        groupBoxUpdates->setAccessibleName(tr("Software Updates"));
+    }
+    if (boxSearchUpdates) {
         boxSearchUpdates->setText(tr("Automatically check for updates on startup"));
-    if (boxUpdatePreRelease)
+        boxSearchUpdates->setAccessibleName(tr("Automatically check for updates on startup"));
+    }
+    if (boxUpdatePreRelease) {
         boxUpdatePreRelease->setText(tr("Include pre-release / beta versions"));
-    if (btnCheckUpdatesNow)
+        boxUpdatePreRelease->setAccessibleName(tr("Include pre-release / beta versions"));
+    }
+    if (btnCheckUpdatesNow) {
         btnCheckUpdatesNow->setText(tr("Check for Updates Now..."));
+        btnCheckUpdatesNow->setAccessibleName(tr("Check for Updates Now..."));
+    }
     boxMinutes->setSuffix(tr(" minutes"));
     lblScriptingLanguage->setText(tr("Default scripting language"));
     if (app) {

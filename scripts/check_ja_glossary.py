@@ -216,6 +216,7 @@ RULES: List[Rule] = [
     Rule("workbook", r"(?<!ワーク)ブック", "ワークブック",
          "Workbook → ワークブック", en_only=r"\bWorkbook\b", en_except=r"Excel",
          runtime_safe=False),
+    Rule("tsumiage", "積上げ", "積み上げ", "積上げ → 積み上げ", runtime_safe=True),
 ]
 
 
@@ -360,6 +361,40 @@ def check_action_and_shortcut_consistency(entries: List[Entry]) -> List[str]:
     # Check OriginStyleToolbars uses cleanActionLabelForToolbarTip(act, fallbackTip)
     if "cleanActionLabelForToolbarTip(" not in origin_tb_src:
         problems.append("OriginStyleToolbars.cpp: QAction text ベースのツールチップ統一ヘルパが見つかりません")
+
+    # 3b. A-12: OriginStyleMenus::setOriginKey must derive tooltip from act->text()
+    m_sig = re.search(r'auto\s+setOriginKey\s*=\s*\[[^\]]*\]\s*\(([^)]*)\)', origin_menus_src)
+    if not m_sig or m_sig.group(1).count(",") > 1 or "baseTip" in m_sig.group(1):
+        problems.append("OriginStyleMenus.cpp: setOriginKey がハードコードされた第3引数 baseTip を受け取っています (A-12)")
+
+    # 3c. A-12: Even when English cores differ, an action's JA tooltip must not drop to
+    # raw English or use a conflicting Japanese translation for the same action.
+    for var in sorted(set(action_texts) & set(action_tips)):
+        for t in action_texts[var]:
+            t_core = _strip_en_mnemonic(t).rstrip(".").lower()
+            t_ja = _lookup_ja(entries, t)
+            if not t_ja:
+                continue
+            for tip in action_tips[var]:
+                tip_core = _strip_en_mnemonic(tip).rstrip(".").lower()
+                if tip_core == t_core:
+                    continue
+                tip_ja = _lookup_ja(entries, tip)
+                if not tip_ja:
+                    problems.append(
+                        f"action {var}: ツールチップ {tip!r} の日本語訳が辞書にありません (メニュー名: {t!r} → {t_ja!r})"
+                    )
+                    continue
+                # Flag inconsistent glossary terms across text vs tooltip (e.g. Color Palette vs Color Manager)
+                for term_a, term_b in (("カラーパレット", "カラーマネージャ"),
+                                       ("単一", "ASCII"),
+                                       ("直接再インポート", "元データの再インポート")):
+                    if (term_a in t_ja and term_b in tip_ja and term_a not in tip_ja) or (
+                        term_b in t_ja and term_a in tip_ja and term_b not in tip_ja
+                    ):
+                        problems.append(
+                            f"action {var}: メニュー名 {t!r}({t_ja!r}) とツールチップ {tip!r}({tip_ja!r}) の訳語が食い違っています"
+                        )
 
     # 4. Same shortcut on actions with matching English core must not yield different JA
     by_sc: Dict[str, List[Tuple[str, str, str]]] = {}

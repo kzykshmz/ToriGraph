@@ -313,6 +313,38 @@ int scoreWindowsAsset(const QString &assetName)
     return score;
 }
 
+int scoreChecksumsAsset(const QString &assetName, const QString &targetAssetName)
+{
+    const QString lower = assetName.trimmed().toLower();
+    if (lower.isEmpty())
+        return -1000;
+    const QString targetLower = QFileInfo(targetAssetName).fileName().trimmed().toLower();
+    if (!targetLower.isEmpty() && lower == targetLower + QStringLiteral(".sha256"))
+        return 110;
+    if (lower == QStringLiteral("sha256sums.txt") || lower == QStringLiteral("sha256sums"))
+        return 100;
+    if (lower == QStringLiteral("checksums.txt") || lower == QStringLiteral("sha256.txt"))
+        return 80;
+    if (lower.contains(QStringLiteral("sha256"))
+        && (lower.endsWith(QStringLiteral(".txt")) || lower.endsWith(QStringLiteral(".sha256"))
+            || lower.endsWith(QStringLiteral(".sha256sum")))) {
+        return 60;
+    }
+    if (lower.endsWith(QStringLiteral(".sha256")) || lower.endsWith(QStringLiteral(".sha256sum")))
+        return 40;
+    return -1000;
+}
+
+QString extractAssetDownloadUrl(const QJsonObject &aobj)
+{
+    QString dlUrl = aobj.value(QStringLiteral("browser_download_url")).toString().trimmed();
+    if (dlUrl.isEmpty())
+        dlUrl = aobj.value(QStringLiteral("download_url")).toString().trimmed();
+    if (dlUrl.isEmpty())
+        dlUrl = aobj.value(QStringLiteral("url")).toString().trimmed();
+    return dlUrl;
+}
+
 QString extractSha256FromRelease(const QJsonObject &chosenAsset,
                                  const QJsonObject &relObj,
                                  const QString &assetName,
@@ -1645,6 +1677,10 @@ AutoUpdater::AutoUpdater(ApplicationWindow *app, QObject *parent)
             d_activeTimedOut = true;
             d_activeCheckReply->abort();
         }
+        if (d_activeChecksumReply && d_activeChecksumReply->isRunning()) {
+            d_activeTimedOut = true;
+            d_activeChecksumReply->abort();
+        }
     });
 }
 
@@ -2027,11 +2063,7 @@ bool AutoUpdater::parseGitHubReleaseJson(const QByteArray &jsonBytes,
 
     if (bestAssetScore > 0) {
         info.assetName = bestAssetObj.value(QStringLiteral("name")).toString().trimmed();
-        QString dlUrl = bestAssetObj.value(QStringLiteral("browser_download_url")).toString().trimmed();
-        if (dlUrl.isEmpty())
-            dlUrl = bestAssetObj.value(QStringLiteral("download_url")).toString().trimmed();
-        if (dlUrl.isEmpty())
-            dlUrl = bestAssetObj.value(QStringLiteral("url")).toString().trimmed();
+        const QString dlUrl = extractAssetDownloadUrl(bestAssetObj);
         if (!dlUrl.isEmpty()) {
             const QUrl candAssetUrl = parseFlexibleUrl(dlUrl);
             if (!isAllowedUpdateUrl(candAssetUrl)) {
@@ -2060,11 +2092,86 @@ bool AutoUpdater::parseGitHubReleaseJson(const QByteArray &jsonBytes,
         info.assetSize = selectedRel.value(QStringLiteral("asset_size")).toVariant().toLongLong();
     }
 
+    // Locate companion checksum manifest asset (e.g. SHA256SUMS.txt or <asset>.sha256)
+    QJsonObject bestChecksumObj;
+    int bestChecksumScore = -1000;
+    for (const QJsonValue &aval : assets) {
+        if (!aval.isObject())
+            continue;
+        const QJsonObject aobj = aval.toObject();
+        const QString name = aobj.value(QStringLiteral("name")).toString().trimmed();
+        const int sc = scoreChecksumsAsset(name, info.assetName);
+        if (sc > bestChecksumScore) {
+            bestChecksumScore = sc;
+            bestChecksumObj = aobj;
+        }
+    }
+    if (bestChecksumScore > 0) {
+        const QString csUrlStr = extractAssetDownloadUrl(bestChecksumObj);
+        if (!csUrlStr.isEmpty()) {
+            const QUrl candCsUrl = parseFlexibleUrl(csUrlStr);
+            if (isAllowedUpdateUrl(candCsUrl)) {
+                info.checksumAssetUrl = candCsUrl;
+                info.checksumAssetName =
+                        bestChecksumObj.value(QStringLiteral("name")).toString().trimmed();
+            }
+        }
+    }
+
     info.expectedSha256 = extractSha256FromRelease(
             bestAssetObj, selectedRel, info.assetName, info.bodyMarkdown, allAssetNames);
 
     *outInfo = info;
     return true;
+}
+
+QString AutoUpdater::extractSha256FromChecksumsText(const QString &checksumsText,
+                                                    const QString &assetName)
+{
+    const QString text = checksumsText.trimmed();
+    if (text.isEmpty())
+        return QString();
+
+    static const QRegularExpression hex64Re(QStringLiteral("\\b([0-9a-fA-F]{64})\\b"));
+    const QString targetBase = QFileInfo(assetName.trimmed()).fileName();
+    const QStringList lines = text.split(QLatin1Char('\n'));
+
+    if (!targetBase.isEmpty()) {
+        for (const QString &rawLine : lines) {
+            const QString line = rawLine.trimmed();
+            if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+                continue;
+            const QRegularExpressionMatch m = hex64Re.match(line);
+            if (!m.hasMatch())
+                continue;
+            if (line.contains(targetBase, Qt::CaseInsensitive))
+                return m.captured(1).toLower();
+        }
+    }
+
+    // Single-entry sidecar (.sha256 file with only a bare hash) fallback
+    QString singleDigest;
+    int digestCount = 0;
+    bool hasFilenameToken = false;
+    for (const QString &rawLine : lines) {
+        const QString line = rawLine.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')))
+            continue;
+        const QRegularExpressionMatch m = hex64Re.match(line);
+        if (!m.hasMatch())
+            continue;
+        ++digestCount;
+        singleDigest = m.captured(1).toLower();
+        QString rem = line;
+        rem.remove(m.capturedStart(1), m.capturedLength(1));
+        rem.remove(QRegularExpression(QStringLiteral("^[\\s*:=()\\-]+|[\\s*:=()\\-]+$")));
+        if (!rem.isEmpty())
+            hasFilenameToken = true;
+    }
+    if (digestCount == 1 && (!hasFilenameToken || targetBase.isEmpty()))
+        return singleDigest;
+
+    return QString();
 }
 
 QString AutoUpdater::computeFileSha256(const QString &filePath)
@@ -3375,6 +3482,14 @@ void AutoUpdater::cancelActiveCheck()
             r->abort();
         r->deleteLater();
     }
+    if (d_activeChecksumReply) {
+        QNetworkReply *r = d_activeChecksumReply;
+        d_activeChecksumReply = nullptr;
+        r->disconnect(this);
+        if (r->isRunning())
+            r->abort();
+        r->deleteLater();
+    }
 }
 
 void AutoUpdater::checkForUpdates(bool silentIfUpToDate)
@@ -3383,7 +3498,7 @@ void AutoUpdater::checkForUpdates(bool silentIfUpToDate)
     if (silentIfUpToDate && isHeadlessOrEmbeddedProcess(d_app))
         return;
 
-    if (d_activeCheckReply)
+    if (d_activeCheckReply || d_activeChecksumReply)
         return;
 
     const QUrl targetUrl = feedUrl();
@@ -3461,6 +3576,54 @@ void AutoUpdater::checkForUpdates(bool silentIfUpToDate)
         ReleaseInfo info;
         QString parseErr;
         const bool ok = parseGitHubReleaseJson(payload, &info, &parseErr, allowPre);
+        if (ok && info.expectedSha256.isEmpty() && info.checksumAssetUrl.isValid()
+            && isAllowedUrlForUpdater(info.checksumAssetUrl, d_app)) {
+            configureNetworkManagerForUrl(d_nam, info.checksumAssetUrl);
+            const QNetworkRequest csReq = buildGitHubRequest(info.checksumAssetUrl, false);
+            d_activeChecksumReply = d_nam.get(csReq);
+            if (d_checkTimeoutTimer)
+                d_checkTimeoutTimer->start(kLiveCheckTimeoutMs);
+            d_activeTimedOut = false;
+
+            auto csBlocked = std::make_shared<bool>(false);
+            QNetworkReply *csReply = d_activeChecksumReply;
+            const QPointer<ApplicationWindow> csAppGuard(d_app);
+            connect(csReply, &QNetworkReply::redirected, this,
+                    [this, csReply, csBlocked, csAppGuard](const QUrl &newUrl) {
+                if (!isAllowedUrlForUpdater(newUrl, csAppGuard.data())
+                    && d_activeChecksumReply == csReply) {
+                    *csBlocked = true;
+                    d_activeChecksumReply->abort();
+                }
+            });
+            connect(csReply, &QNetworkReply::finished, this,
+                    [this, info, silent, csBlocked]() mutable {
+                if (d_checkTimeoutTimer)
+                    d_checkTimeoutTimer->stop();
+                QNetworkReply *r = d_activeChecksumReply;
+                d_activeChecksumReply = nullptr;
+                if (!r) {
+                    handleCheckResult(true, info, QString(), silent);
+                    return;
+                }
+                const QUrl csFinalUrl = r->url();
+                const int csStatus =
+                        r->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const QNetworkReply::NetworkError csErr = r->error();
+                const QByteArray csPayload = r->readAll();
+                r->deleteLater();
+
+                if (!*csBlocked && !d_activeTimedOut && isAllowedUrlForUpdater(csFinalUrl, d_app)
+                    && csErr == QNetworkReply::NoError && csStatus == 200) {
+                    const QString extracted = extractSha256FromChecksumsText(
+                            QString::fromUtf8(csPayload), info.assetName);
+                    if (!extracted.isEmpty())
+                        info.expectedSha256 = extracted;
+                }
+                handleCheckResult(true, info, QString(), silent);
+            });
+            return;
+        }
         handleCheckResult(ok, info, parseErr, silent);
     });
 }
@@ -3598,6 +3761,54 @@ QJsonObject AutoUpdater::checkFeedBlocking(const QUrl &overrideUrl, int timeoutM
     QString parseErr;
     if (!parseGitHubReleaseJson(payload, &info, &parseErr, allowPre))
         return makeResult(false, ReleaseInfo(), parseErr);
+
+    if (info.expectedSha256.isEmpty() && info.checksumAssetUrl.isValid()
+        && isAllowedUpdateUrl(info.checksumAssetUrl)) {
+        QNetworkAccessManager csNam;
+        configureNetworkManagerForUrl(csNam, info.checksumAssetUrl);
+        const QNetworkRequest csReq = buildGitHubRequest(info.checksumAssetUrl, false);
+
+        QEventLoop csLoop;
+        QTimer csTimer;
+        csTimer.setSingleShot(true);
+        bool csTimedOut = false;
+        bool csBlocked = false;
+
+        QNetworkReply *csReply = csNam.get(csReq);
+        QObject::connect(csReply, &QNetworkReply::redirected, &csLoop, [&](const QUrl &newUrl) {
+            if (!AutoUpdater::isAllowedUpdateUrl(newUrl)) {
+                csBlocked = true;
+                if (csReply->isRunning())
+                    csReply->abort();
+                csLoop.quit();
+            }
+        });
+        QObject::connect(csReply, &QNetworkReply::finished, &csLoop, &QEventLoop::quit);
+        QObject::connect(&csTimer, &QTimer::timeout, &csLoop, [&]() {
+            csTimedOut = true;
+            if (csReply->isRunning())
+                csReply->abort();
+            csLoop.quit();
+        });
+        csTimer.start(qBound(500, timeoutMs, 8000));
+        csLoop.exec(QEventLoop::ExcludeUserInputEvents);
+        csTimer.stop();
+
+        const QUrl csFinalUrl = csReply->url();
+        const int csStatus =
+                csReply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QNetworkReply::NetworkError csErr = csReply->error();
+        const QByteArray csPayload = csReply->readAll();
+        delete csReply;
+
+        if (!csBlocked && !csTimedOut && isAllowedUpdateUrl(csFinalUrl)
+            && csErr == QNetworkReply::NoError && csStatus == 200) {
+            const QString extracted = extractSha256FromChecksumsText(
+                    QString::fromUtf8(csPayload), info.assetName);
+            if (!extracted.isEmpty())
+                info.expectedSha256 = extracted;
+        }
+    }
 
     return makeResult(true, info, QString());
 }

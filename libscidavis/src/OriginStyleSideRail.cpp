@@ -194,7 +194,7 @@ OriginStyleSideRail::~OriginStyleSideRail()
 void OriginStyleSideRail::retranslateUi()
 {
     setWindowTitle(tr("Side Rail"));
-    setAccessibleName(tr("Origin Left Side Rail"));
+    setAccessibleName(tr("Left Side Rail"));
 
     if (d_btn_explorer) {
         d_btn_explorer->setText(tr("Project Explorer"));

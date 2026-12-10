@@ -4270,7 +4270,7 @@ class Session:
         return self.call("app.get_ui_style")
 
     def set_ui_style(self, style: str, *, persist: bool = False) -> Dict[str, Any]:
-        """Switch GUI style live between 'torigraph' (Ribbon) and 'origin' (OriginPro Style)."""
+        """Switch GUI style live between 'torigraph' (Ribbon) and 'origin' / 'gui_1_0_0' (GUI 1.0.0)."""
         return self.call("app.set_ui_style", style=style, persist=bool(persist))
 
     def check_updates(

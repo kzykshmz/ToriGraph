@@ -2962,8 +2962,8 @@ void ModernRibbonBar::buildAllTabs()
 
         QToolButton *btnOriginUi = addRibbonButton(
                 gSettings, QStringLiteral("origin-ui-style"),
-                [this]() { return tr("OriginPro Style"); },
-                [this]() { return tr("Switch to OriginPro-Compatible Menu and 4-Edge Toolbar UI"); },
+                [this]() { return tr("GUI 1.0.0"); },
+                [this]() { return tr("Switch to Classic Menu and 4-Edge Toolbar UI (GUI 1.0.0)"); },
                 [this]() {
                     if (d_app)
                         d_app->setUiStyle(ApplicationWindow::UiStyle::OriginPro, true);

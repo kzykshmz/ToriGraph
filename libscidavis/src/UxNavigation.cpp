@@ -1132,6 +1132,24 @@ QPoint menuPosOutsideGraph(QMenu *menu, const QPoint &clickGlobal, Graph *g, Mul
             menuSz = QSize(240, 260);
     }
 
+    ApplicationWindow *aw = findOwningAppWindowForPopup(ref ? ref : static_cast<QWidget *>(menu));
+    const bool originMode = aw
+            ? aw->isOriginProUiStyle()
+            : (qApp && qApp->property("_tg_origin_pro_ui_style").toBool());
+    if (originMode) {
+        // A-08: In GUI 1.0.0, context menus open near the cursor or anchor button without
+        // jumping across the workspace; if anchored to a layer button [1], drop cleanly
+        // below (or above) the button so the button itself remains uncovered.
+        if (anchorBtnRectGlobal.isValid()) {
+            const int belowY = anchorBtnRectGlobal.bottom() + 2;
+            const int candY = (belowY + menuSz.height() <= bounds.bottom() + 1)
+                    ? belowY
+                    : (anchorBtnRectGlobal.top() - menuSz.height() - 2);
+            return clampTopLeftInBounds(QPoint(anchorBtnRectGlobal.left(), candY), menuSz, bounds);
+        }
+        return clampTopLeftInBounds(clickGlobal, menuSz, bounds);
+    }
+
     QRect canvasAvoid = g ? graphCanvasRectGlobal(g) : QRect();
     QRect plotAvoid = g ? graphPlotRectGlobal(g) : QRect();
     if (!canvasAvoid.isValid() && ml) {

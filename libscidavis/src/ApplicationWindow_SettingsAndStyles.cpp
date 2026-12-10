@@ -404,7 +404,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Subfolders Only", "サブフォルダ");
         add("Subfolders", "サブフォルダ");
         add("Tabbed View", "タブ表示");
-        add("Tabbed Workspace &View", "タブ表示モード (Origin風)(&V)");
+        add("Tabbed Workspace &View", "タブ表示モード (&V)");
 
         // File & Edit actions
         add("New &Project", "新規プロジェクト(&P)");
@@ -1173,7 +1173,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Auto-Rescale Axes (Individual Autoscale)",
             "軸の自動再スケール");
         add("Reverse Curve Order (Top-to-Bottom)",
-            "曲線の積上げ順序を反転 (上から下へ)");
+            "曲線の積み上げ順序を反転 (上から下へ)");
         add("Live Preview on Canvas", "キャンバス上でライブプレビュー");
         add("Reset (0%, 0%)", "リセット (0%, 0%)");
         add("User Anchors (Linear)", "ユーザーアンカー点 (線形補間)");
@@ -1206,7 +1206,7 @@ void registerApplicationWindowJapaneseStrings()
         add("Change Line Pen Style", "線種を変更");
         add("Change Symbol Shape", "シンボル形状を変更");
         add("Assign Curve to Right-Y", "曲線を右Y軸に割当");
-        add("Apply Y-Offset Stack", "Yオフセット積上げを適用");
+        add("Apply Y-Offset Stack", "Yオフセット積み上げを適用");
         add("Place Legend", "凡例の配置を変更");
         add("Change Legend Frame", "凡例枠を変更");
         add("Edit Annotation Text", "注釈テキストを編集");
@@ -1303,9 +1303,9 @@ void registerApplicationWindowJapaneseStrings()
         add("B/W (Filled / Hollow)", "白黒(塗り／白抜き)");
         add("Cool -> Warm Step", "寒色→暖色ステップ");
         add("Origin Default", "Origin既定");
-        add("Non-Destructive Y-Offset Stack", "非破壊 Yオフセット積上げ");
+        add("Non-Destructive Y-Offset Stack", "非破壊 Yオフセット積み上げ");
         add("Vertical Gap:", "縦オフセット間隔:");
-        add("Stack Curves", "積上げ適用");
+        add("Stack Curves", "積み上げ適用");
         add("1-Click Legend Placement", "凡例のワンクリック配置");
         add("Legend Frame & Typography (Arial)", "凡例枠・フォント設定 (Arial)");
         add("Frame:", "枠スタイル:");
@@ -2263,10 +2263,19 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     const QString envUiStyle = qEnvironmentVariable("TORIGRAPH_UI_STYLE").trimmed().toLower();
     const QString cfgUiStyle =
             settings.value("/UiStyle", QStringLiteral("origin")).toString().trimmed().toLower();
+    auto isGui100Token = [](const QString &tok) {
+        return tok == QLatin1String("origin") || tok == QLatin1String("originpro")
+                || tok == QLatin1String("origin_pro") || tok == QLatin1String("gui_1_0_0")
+                || tok == QLatin1String("gui100") || tok == QLatin1String("1.0.0");
+    };
+    if (cfgUiStyle == QLatin1String("torigraph") || cfgUiStyle == QLatin1String("ribbon")
+        || cfgUiStyle == QLatin1String("modern")) {
+        d_persisted_ui_style = QStringLiteral("torigraph");
+    } else {
+        d_persisted_ui_style = QStringLiteral("origin");
+    }
     const QString desiredUiStyle = envUiStyle.isEmpty() ? cfgUiStyle : envUiStyle;
-    if (desiredUiStyle == QLatin1String("origin")
-        || desiredUiStyle == QLatin1String("originpro")
-        || desiredUiStyle == QLatin1String("origin_pro")) {
+    if (isGui100Token(desiredUiStyle)) {
         d_pending_startup_ui_style = desiredUiStyle;
     } else {
         d_pending_startup_ui_style.clear();
@@ -2903,7 +2912,8 @@ void ApplicationWindow::saveSettings()
         }
     }
     if (qEnvironmentVariableIsEmpty("TORIGRAPH_UI_STYLE"))
-        settings.setValue("/UiStyle", uiStyleName());
+        settings.setValue("/UiStyle",
+                          d_persisted_ui_style.isEmpty() ? uiStyleName() : d_persisted_ui_style);
     settings.setValue("/RecentProjects", recentProjects);
     settings.setValue("/Style", appStyle);
     settings.setValue("/AutoSave", autoSave);
