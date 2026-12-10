@@ -984,6 +984,22 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
         CHECK166(QCoreApplication::translate("PlotDialog", "Offset X / Y (px)")
                          == QString::fromUtf8("オフセット X / Y (px)"),
                  "g: PlotDialog 'Offset X / Y (px)' JA translation mismatch");
+
+        // Switch to JA Ribbon and check InspectorSchemeCycleShapes has zero clipping across tabs
+        w->setUiStyleByName(QStringLiteral("torigraph"), false);
+        w->activateSubWindow(ml);
+        if (auto *dock = w->graphInspectorDock()) {
+            dock->show();
+            dock->raise();
+        }
+        pump166(30);
+        if (auto *chkCycle = w->findChild<QCheckBox *>(QStringLiteral("InspectorSchemeCycleShapes"))) {
+            const int txtW = chkCycle->fontMetrics().horizontalAdvance(chkCycle->text());
+            const int availW = qMax(chkCycle->width(), 198) - 24;
+            CHECK166(txtW <= availW,
+                     "g: InspectorSchemeCycleShapes JA text too wide (" << txtW << "px > "
+                                                                        << availW << "px)");
+        }
     }
 
     if (g166Failures == 0) {

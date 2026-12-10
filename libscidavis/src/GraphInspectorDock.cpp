@@ -354,7 +354,7 @@ static void registerInspectorExtraTranslations()
         reg("Color Right-Y axis backbone, ticks, and title to match this curve",
             "右Y軸の軸線・目盛り・軸タイトル色をこの曲線の色に合わせます");
         reg("Match Right-Y Axis Color", "右Y軸の色を曲線に合わせる");
-        reg("Cycle Symbol Shapes (● ■ ▲ ▼ ◆)", "シンボル形状を順に切替 (● ■ ▲ ▼ ◆)");
+        reg("Cycle Symbol Shapes (● ■ ▲ ▼ ◆)", "シンボル形状を順に切替");
         reg("Paired Filled / Hollow (● ○ ■ □)", "塗り・白抜きペア切替 (● ○ ■ □)");
         reg("Error Bar Style", "エラーバー外観");
         reg("More below", "下に続きあり");
