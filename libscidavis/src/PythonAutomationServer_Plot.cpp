@@ -844,6 +844,31 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             insObj[QStringLiteral("zoom_data_rect")] = rectFToJsonArray(im.zoomDataRect);
             insObj[QStringLiteral("show_connectors")] = im.showConnectors;
             lObj[QStringLiteral("inset_spec")] = insObj;
+            Graph *srcG = ml->insetSourceLayer(g);
+            if (!srcG && im.sourceIdx >= 0 && im.sourceIdx < layers.size())
+                srcG = layers[im.sourceIdx];
+            if (srcG && srcG != g) {
+                QRect srcCanvasInMl = srcG->geometry();
+                if (Plot *srcPlt = srcG->plotWidget()) {
+                    srcPlt->updateLayout();
+                    const QRect scr = srcPlt->plotLayout()->canvasRect();
+                    if (scr.width() >= 20 && scr.height() >= 20)
+                        srcCanvasInMl = scr.translated(srcG->geometry().topLeft() + srcPlt->pos());
+                }
+                if (layerRectPx.left() < srcCanvasInMl.left() - 1
+                    || layerRectPx.top() < srcCanvasInMl.top() - 1
+                    || layerRectPx.right() > srcCanvasInMl.right() + 1
+                    || layerRectPx.bottom() > srcCanvasInMl.bottom() + 1) {
+                    QJsonObject det;
+                    det[QStringLiteral("inset_bbox_px")] = rectToJsonArray(layerRectPx);
+                    det[QStringLiteral("parent_canvas_bbox_px")] = rectToJsonArray(srcCanvasInMl);
+                    pushWarning(
+                            QStringLiteral("INSET_OUTSIDE_CANVAS"), QStringLiteral("warning"), li,
+                            QStringLiteral("Inset layer %1 protrudes outside parent layer plot canvas.")
+                                    .arg(li),
+                            det);
+                }
+            }
         } else {
             lObj[QStringLiteral("inset_spec")] = QJsonValue::Null;
         }
@@ -1297,6 +1322,24 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             .arg(li)
                             .arg(legendOverlapSamples),
                     det);
+        }
+        if (legVis && legLocalRect.isValid() && !isNonCartesian && plt
+            && plt->property("_outsideRightMargin").toInt() <= 0
+            && localCanvas.width() >= 20 && localCanvas.height() >= 20) {
+            if (legLocalRect.left() < -1 || legLocalRect.top() < -1
+                || legLocalRect.right() > localCanvas.width() + 1
+                || legLocalRect.bottom() > localCanvas.height() + 1) {
+                QJsonObject det;
+                det[QStringLiteral("legend_bbox_px")] = rectToJsonArray(legInMl);
+                det[QStringLiteral("canvas_bbox_px")] = rectToJsonArray(canvasInMl);
+                pushWarning(
+                        QStringLiteral("LEGEND_CLIPPED"), QStringLiteral("warning"), li,
+                        QStringLiteral("Legend on layer %1 extends outside the plot canvas (%2x%3).")
+                                .arg(li)
+                                .arg(legLocalRect.width())
+                                .arg(legLocalRect.height()),
+                        det);
+            }
         }
 
         const QVector<Graph::ReferenceLineSpec> refSpecs = g->referenceLines();

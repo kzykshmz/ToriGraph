@@ -1503,7 +1503,52 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 Legend *legAfter = g->legend();
                 const bool legVisAfter = g->isLegendVisible() && legAfter
                         && !legAfter->text().trimmed().isEmpty();
-                const QRect legRectAfter = legVisAfter ? legAfter->rect() : QRect();
+                QRect legRectAfter = legVisAfter ? legAfter->rect() : QRect();
+                if (legVisAfter && legRectAfter.isValid()
+                    && plt->property("_outsideRightMargin").toInt() <= 0
+                    && chkCanvasRect.width() >= 60 && chkCanvasRect.height() >= 40
+                    && (legRectAfter.left() < -1 || legRectAfter.top() < -1
+                        || legRectAfter.right() > chkCanvasRect.width() + 1
+                        || legRectAfter.bottom() > chkCanvasRect.height() + 1)) {
+                    QFont lf = legAfter->font();
+                    double curPt = (lf.pointSizeF() > 0.0) ? lf.pointSizeF()
+                                                           : double(qMax(6, lf.pointSize()));
+                    const double floorPt = (curPt >= 16.0 && chkCanvasRect.width() > 380)
+                            ? 16.0
+                            : 5.5;
+                    const int maxAllowedW = qMax(40, chkCanvasRect.width() - 8);
+                    bool shrunkClippedLeg = false;
+                    while (legAfter->rect().width() > maxAllowedW && curPt > floorPt + 0.05) {
+                        curPt = qMax(floorPt, curPt - ((curPt > 14.0) ? 1.0 : 0.5));
+                        lf.setPointSizeF(curPt);
+                        lf.setHintingPreference(QFont::PreferNoHinting);
+                        legAfter->setFont(lf);
+                        shrunkClippedLeg = true;
+                    }
+                    if (shrunkClippedLeg) {
+                        double sc = 0.0;
+                        g->placeLegendAnchor(Graph::LegendAutoAvoidData, &sc, 6);
+                    }
+                    const QRect lrNow = legAfter->rect();
+                    int nx = lrNow.left();
+                    int ny = lrNow.top();
+                    if (lrNow.right() > chkCanvasRect.width() - 3)
+                        nx = qMax(3, chkCanvasRect.width() - lrNow.width() - 3);
+                    if (nx < 3)
+                        nx = 3;
+                    if (lrNow.bottom() > chkCanvasRect.height() - 3)
+                        ny = qMax(3, chkCanvasRect.height() - lrNow.height() - 3);
+                    if (ny < 3)
+                        ny = 3;
+                    if (nx != lrNow.left() || ny != lrNow.top())
+                        legAfter->setOrigin(QPoint(nx, ny));
+                    g->replot();
+                    plt->updateLayout();
+                    legRectAfter = legAfter->rect();
+                    actionsTaken.append(
+                            QStringLiteral("Fitted clipped legend inside canvas on layer %1")
+                                    .arg(li));
+                }
                 if (!calloutOverlaps) {
                     QVector<QRect> seenCallouts;
                     for (int tid : g->textMarkerKeys()) {

@@ -318,7 +318,9 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
 
         // 149e: Live interactive controls (Worksheet, Column role, 2D Graph plot, Format + Undo, Object Manager)
         w->activateSubWindow(tbl);
-        pump149();
+        for (int waitIdx = 0; waitIdx < 10 && w->activeWindow() != tbl; ++waitIdx)
+            pump149(30);
+        pump149(80);
         if (tbl) {
             QFrame *qb = tbl->findChild<QFrame *>(QStringLiteral("WorksheetQuickBar"));
             CHECK149(!qb || !qb->isVisible(),
@@ -330,12 +332,22 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                          "e: Object Manager tree empty for active Table");
             }
             if (QTableView *tv = tbl->findChild<QTableView *>()) {
-                tv->selectColumn(2);
-                QApplication::processEvents();
+                tv->setFocus();
+                pump149(40);
+                if (QItemSelectionModel *sm = tv->selectionModel()) {
+                    if (QAbstractItemModel *m = tv->model()) {
+                        sm->select(QItemSelection(m->index(0, 2),
+                                                  m->index(qMax(0, m->rowCount() - 1), 2)),
+                                   QItemSelectionModel::ClearAndSelect
+                                           | QItemSelectionModel::Columns);
+                        sm->setCurrentIndex(m->index(0, 2), QItemSelectionModel::NoUpdate);
+                    }
+                }
+                pump149(40);
                 if (QToolButton *setXBtn =
                             w->findChild<QToolButton *>(QStringLiteral("OriginTbCol_SetXBtn"))) {
                     setXBtn->click();
-                    QApplication::processEvents();
+                    pump149(40);
                     CHECK149(tbl->colPlotDesignation(2) == SciDAVis::X,
                              "e: OriginTbCol_SetXBtn did not set col 2 to X");
                     // Restore to Y for plotting

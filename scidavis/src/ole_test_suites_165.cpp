@@ -1204,6 +1204,218 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                          << logTickCol << ")");
     }
 
+    // -------------------------------------------------------------------------
+    // 165p: Zoom Inset stays inside parent pCanvas & reload-deterministic across
+    //       isij_85mm / lab_slide_83mm presets; long legend fits without clipping;
+    //       graph.inspect emits INSET_OUTSIDE_CANVAS & LEGEND_CLIPPED when violated.
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_P_InsetLeg", 20, 3);
+        t->setColName(0, QStringLiteral("X"));
+        t->setColName(1, QStringLiteral("DerivedProps_Stress_MPa_MeanCurve"));
+        t->setColName(2, QStringLiteral("DerivedProps_Stress_MPa_ConfBand95"));
+        t->setColPlotDesignation(0, SciDAVis::X);
+        t->setColPlotDesignation(1, SciDAVis::Y);
+        t->setColPlotDesignation(2, SciDAVis::Y);
+        for (int r = 0; r < 20; ++r) {
+            const double xv = double(r + 1);
+            t->setCell(r, 0, xv);
+            t->setCell(r, 1, 10.0 + 2.5 * xv);
+            t->setCell(r, 2, 12.0 + 2.5 * xv + ((r % 2 == 0) ? 1.5 : -1.0));
+        }
+
+        PythonAutomationServer srv(w);
+        auto callRpc = [&](const QString &method, const QJsonObject &params) -> QJsonObject {
+            QJsonObject req;
+            req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            req[QStringLiteral("id")] = 1;
+            req[QStringLiteral("method")] = method;
+            req[QStringLiteral("params")] = params;
+            return srv.handleRpcRequest(req);
+        };
+
+        auto hasWarningCode = [](const QJsonArray &warns, const QString &code) -> bool {
+            for (const QJsonValue &wv : warns) {
+                if (wv.toObject().value(QStringLiteral("code")).toString() == code)
+                    return true;
+            }
+            return false;
+        };
+
+        auto countImageDiffPx = [](const QImage &a, const QImage &b) -> int {
+            if (a.isNull() || b.isNull() || a.size() != b.size())
+                return -1;
+            int diff = 0;
+            for (int y = 0; y < a.height(); ++y) {
+                for (int x = 0; x < a.width(); ++x) {
+                    const QRgb pa = a.pixel(x, y);
+                    const QRgb pb = b.pixel(x, y);
+                    if (std::abs(qRed(pa) - qRed(pb)) > 2 || std::abs(qGreen(pa) - qGreen(pb)) > 2
+                        || std::abs(qBlue(pa) - qBlue(pb)) > 2) {
+                        ++diff;
+                    }
+                }
+            }
+            return diff;
+        };
+
+        const QStringList presetsToCheck { QStringLiteral("isij_85mm"),
+                                           QStringLiteral("lab_slide_83mm") };
+        for (const QString &presetId : presetsToCheck) {
+            const QJsonObject pResp = callRpc(
+                    QStringLiteral("plot.xy"),
+                    QJsonObject { { QStringLiteral("table"), t->name() },
+                                  { QStringLiteral("x"), QStringLiteral("X") },
+                                  { QStringLiteral("ys"),
+                                    QJsonArray { QStringLiteral("DerivedProps_Stress_MPa_MeanCurve"),
+                                                 QStringLiteral(
+                                                         "DerivedProps_Stress_MPa_ConfBand95") } } });
+            CHECK165(pResp.contains(QStringLiteral("result")),
+                     ("165p: plot.xy RPC failed for " + presetId).toStdString());
+            const QString gName = pResp.value(QStringLiteral("result"))
+                                          .toObject()
+                                          .value(QStringLiteral("name"))
+                                          .toString();
+
+            const QJsonObject insAdd = callRpc(
+                    QStringLiteral("graph.add_inset"),
+                    QJsonObject { { QStringLiteral("graph"), gName },
+                                  { QStringLiteral("x_min"), 4.0 },
+                                  { QStringLiteral("x_max"), 10.0 } });
+            CHECK165(insAdd.contains(QStringLiteral("result")),
+                     ("165p: graph.add_inset failed for " + presetId).toStdString());
+
+            const QJsonObject preResp = callRpc(
+                    QStringLiteral("graph.apply_style_preset"),
+                    QJsonObject { { QStringLiteral("graph"), gName },
+                                  { QStringLiteral("preset"), presetId } });
+            CHECK165(preResp.contains(QStringLiteral("result")),
+                     ("165p: graph.apply_style_preset failed for " + presetId).toStdString());
+
+            MultiLayer *ml = qobject_cast<MultiLayer *>(w->window(gName));
+            CHECK165(ml && ml->layers() == 2,
+                     ("165p: missing MultiLayer/inset for " + presetId).toStdString());
+            if (!ml || ml->layers() < 2)
+                continue;
+
+            Graph *srcG = ml->layer(1);
+            Graph *inG = ml->layer(2);
+            srcG->plotWidget()->updateLayout();
+            const QRect pCanvasPre =
+                    srcG->plotWidget()->plotLayout()->canvasRect().translated(srcG->pos());
+            const QRect inGeoPre = inG->geometry();
+            CHECK165(pCanvasPre.contains(inGeoPre),
+                     ("165p (" + presetId + "): inset protrudes outside parent pCanvas")
+                             .toStdString());
+
+            Legend *legPre = srcG->legend();
+            const QRect pLocalCv = srcG->plotWidget()->plotLayout()->canvasRect();
+            CHECK165(legPre
+                             && legPre->rect().left() >= -1
+                             && legPre->rect().top() >= -1
+                             && legPre->rect().right() <= pLocalCv.width() + 1
+                             && legPre->rect().bottom() <= pLocalCv.height() + 1,
+                     ("165p (" + presetId + "): legend clipped outside pCanvas").toStdString());
+
+            const QJsonObject inspPre = callRpc(
+                    QStringLiteral("graph.inspect"),
+                    QJsonObject { { QStringLiteral("graph"), gName } });
+            const QJsonArray warnsPre = inspPre.value(QStringLiteral("result"))
+                                                .toObject()
+                                                .value(QStringLiteral("warnings"))
+                                                .toArray();
+            CHECK165(!hasWarningCode(warnsPre, QStringLiteral("INSET_OUTSIDE_CANVAS")),
+                     ("165p (" + presetId + "): unexpected INSET_OUTSIDE_CANVAS").toStdString());
+            CHECK165(!hasWarningCode(warnsPre, QStringLiteral("LEGEND_CLIPPED")),
+                     ("165p (" + presetId + "): unexpected LEGEND_CLIPPED").toStdString());
+
+            const QString prePng = QDir::tempPath()
+                    + QStringLiteral("/torigraph_165p_%1_pre_%2.png")
+                              .arg(presetId)
+                              .arg(QCoreApplication::applicationPid());
+            const QString postPng = QDir::tempPath()
+                    + QStringLiteral("/torigraph_165p_%1_post_%2.png")
+                              .arg(presetId)
+                              .arg(QCoreApplication::applicationPid());
+            QString errPre;
+            CHECK165(ml->exportImageChecked(prePng, -1, false, 150, &errPre),
+                     ("165p (" + presetId + "): pre-save PNG export failed: " + errPre)
+                             .toStdString());
+
+            std::unique_ptr<ApplicationWindow> reloaded;
+            saveAndReload165(w, reloaded, QStringLiteral("165p_%1").arg(presetId));
+            MultiLayer *rMl = reloaded
+                    ? qobject_cast<MultiLayer *>(reloaded->window(gName))
+                    : nullptr;
+            CHECK165(rMl && rMl->layers() == 2,
+                     ("165p (" + presetId + "): reloaded MultiLayer missing inset").toStdString());
+            if (rMl && rMl->layers() == 2) {
+                Graph *rSrc = rMl->layer(1);
+                Graph *rIn = rMl->layer(2);
+                rSrc->plotWidget()->updateLayout();
+                const QRect pCanvasPost =
+                        rSrc->plotWidget()->plotLayout()->canvasRect().translated(rSrc->pos());
+                const QRect inGeoPost = rIn->geometry();
+                CHECK165(pCanvasPost.contains(inGeoPost),
+                         ("165p (" + presetId + "): reloaded inset outside pCanvas")
+                                 .toStdString());
+                CHECK165(inGeoPost == inGeoPre,
+                         ("165p (" + presetId + "): inset shifted across .sciprj reload")
+                                 .toStdString());
+
+                PythonAutomationServer srvR(reloaded.get());
+                QJsonObject reqR;
+                reqR[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+                reqR[QStringLiteral("id")] = 2;
+                reqR[QStringLiteral("method")] = QStringLiteral("graph.inspect");
+                reqR[QStringLiteral("params")] = QJsonObject { { QStringLiteral("graph"), gName } };
+                const QJsonArray warnsPost = srvR.handleRpcRequest(reqR)
+                                                     .value(QStringLiteral("result"))
+                                                     .toObject()
+                                                     .value(QStringLiteral("warnings"))
+                                                     .toArray();
+                CHECK165(!hasWarningCode(warnsPost, QStringLiteral("INSET_OUTSIDE_CANVAS")),
+                         ("165p (" + presetId + "): reloaded INSET_OUTSIDE_CANVAS").toStdString());
+                CHECK165(!hasWarningCode(warnsPost, QStringLiteral("LEGEND_CLIPPED")),
+                         ("165p (" + presetId + "): reloaded LEGEND_CLIPPED").toStdString());
+
+                QString errPost;
+                CHECK165(rMl->exportImageChecked(postPng, -1, false, 150, &errPost),
+                         ("165p (" + presetId + "): post-reload PNG export failed: " + errPost)
+                                 .toStdString());
+                const int diffPx = countImageDiffPx(QImage(prePng), QImage(postPng));
+                CHECK165(diffPx == 0,
+                         ("165p (" + presetId + "): reloaded PNG differs by "
+                          + QString::number(diffPx) + " px")
+                                 .toStdString());
+            }
+            QFile::remove(prePng);
+            QFile::remove(postPng);
+            cleanupReader165(reloaded);
+
+            // Verify graph.inspect explicitly flags INSET_OUTSIDE_CANVAS and LEGEND_CLIPPED
+            if (presetId == QLatin1String("lab_slide_83mm")) {
+                if (Legend *lForce = srcG->legend()) {
+                    lForce->setOrigin(QPoint(pLocalCv.width() - 6, 8));
+                    srcG->replot();
+                }
+                inG->move(pCanvasPre.right() - 10, pCanvasPre.top() + 8);
+                const QJsonObject inspWarn = callRpc(
+                        QStringLiteral("graph.inspect"),
+                        QJsonObject { { QStringLiteral("graph"), gName } });
+                const QJsonArray forceWarns = inspWarn.value(QStringLiteral("result"))
+                                                      .toObject()
+                                                      .value(QStringLiteral("warnings"))
+                                                      .toArray();
+                CHECK165(hasWarningCode(forceWarns, QStringLiteral("INSET_OUTSIDE_CANVAS")),
+                         "165p: graph.inspect failed to emit INSET_OUTSIDE_CANVAS");
+                CHECK165(hasWarningCode(forceWarns, QStringLiteral("LEGEND_CLIPPED")),
+                         "165p: graph.inspect failed to emit LEGEND_CLIPPED");
+            }
+        }
+    }
+
     if (g165Failures > 0) {
         std::cerr << "[FAIL] Suite 165 completed with " << g165Failures << " failure(s).\n";
         return 1;

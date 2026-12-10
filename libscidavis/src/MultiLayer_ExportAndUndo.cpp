@@ -1337,18 +1337,23 @@ void MultiLayer::finalizePhase5Restore()
                 }
                 d_inset_specs[cGr] = spec;
                 cGr->setIgnoreResizeEvents(true);
-                cGr->setBackgroundColor(QColor(Qt::white));
-                {
+                const QColor savedBg = cGr->plotWidget()
+                        ? cGr->plotWidget()->palette().color(QPalette::Window)
+                        : QColor(Qt::white);
+                const bool opaqueBg = savedBg.isValid() && savedBg.alpha() > 0;
+                if (opaqueBg) {
                     QPalette insetPal = cGr->palette();
-                    insetPal.setColor(QPalette::Window, QColor(Qt::white));
+                    insetPal.setColor(QPalette::Window, savedBg);
                     cGr->setPalette(insetPal);
-                    cGr->setAutoFillBackground(true);
                 }
+                cGr->setAutoFillBackground(opaqueBg);
                 if (cGr->plotWidget()) {
-                    QPalette plotPal = cGr->plotWidget()->palette();
-                    plotPal.setColor(QPalette::Window, QColor(Qt::white));
-                    cGr->plotWidget()->setPalette(plotPal);
-                    cGr->plotWidget()->setAutoFillBackground(true);
+                    if (opaqueBg) {
+                        QPalette plotPal = cGr->plotWidget()->palette();
+                        plotPal.setColor(QPalette::Window, savedBg);
+                        cGr->plotWidget()->setPalette(plotPal);
+                    }
+                    cGr->plotWidget()->setAutoFillBackground(opaqueBg);
                 }
                 installLayerEventFilters(cGr);
             }

@@ -1448,22 +1448,37 @@ void MultiLayer::syncChildOverlayAndInsetGeometries()
             Graph *srcLayer = d_inset_specs[gr].sourceLayer.data();
             const QRectF rel = d_inset_specs[gr].normGeo;
             if (srcLayer) {
+                if (Plot *srcPlot = srcLayer->plotWidget())
+                    srcPlot->updateLayout();
                 const QRect srcGeo = srcLayer->geometry();
+                QRect srcCanvasInMl = srcGeo;
+                if (Plot *srcPlot = srcLayer->plotWidget()) {
+                    const QRect cr = srcPlot->plotLayout()->canvasRect();
+                    if (cr.width() >= 20 && cr.height() >= 20)
+                        srcCanvasInMl = cr.translated(srcGeo.topLeft());
+                }
                 int iw = qMax(40, qRound(rel.width() * srcGeo.width()));
                 int ih = qMax(40, qRound(rel.height() * srcGeo.height()));
                 int ix = srcGeo.x() + qRound(rel.x() * srcGeo.width());
                 int iy = srcGeo.y() + qRound(rel.y() * srcGeo.height());
-                const QRect pageBounds =
-                        (canvas && canvas->width() >= 60 && canvas->height() >= 60)
-                        ? canvas->rect().adjusted(4, 4, -4, -4)
+                QRect insetBounds = (srcCanvasInMl.width() >= 48 && srcCanvasInMl.height() >= 48)
+                        ? srcCanvasInMl.adjusted(4, 4, -4, -4)
                         : srcGeo;
-                if (pageBounds.width() > 60 && pageBounds.height() > 60) {
-                    iw = qMin(iw, qMax(60, pageBounds.width() - 8));
-                    ih = qMin(ih, qMax(50, pageBounds.height() - 8));
-                    ix = qBound(pageBounds.left(), ix,
-                                qMax(pageBounds.left(), pageBounds.right() - iw + 1));
-                    iy = qBound(pageBounds.top(), iy,
-                                qMax(pageBounds.top(), pageBounds.bottom() - ih + 1));
+                if (canvas && canvas->width() >= 60 && canvas->height() >= 60) {
+                    const QRect pageBounds = canvas->rect().adjusted(4, 4, -4, -4);
+                    const QRect clipped = insetBounds.intersected(pageBounds);
+                    if (clipped.width() >= 40 && clipped.height() >= 40)
+                        insetBounds = clipped;
+                    else if (insetBounds.width() < 40 || insetBounds.height() < 40)
+                        insetBounds = pageBounds;
+                }
+                if (insetBounds.width() >= 48 && insetBounds.height() >= 48) {
+                    iw = qMin(iw, qMax(40, insetBounds.width()));
+                    ih = qMin(ih, qMax(40, insetBounds.height()));
+                    ix = qBound(insetBounds.left(), ix,
+                                qMax(insetBounds.left(), insetBounds.right() - iw + 1));
+                    iy = qBound(insetBounds.top(), iy,
+                                qMax(insetBounds.top(), insetBounds.bottom() - ih + 1));
                 }
                 const QRect targetGeo(ix, iy, iw, ih);
                 if (gr->geometry() != targetGeo) {
@@ -1472,6 +1487,9 @@ void MultiLayer::syncChildOverlayAndInsetGeometries()
                         gr->plotWidget()->resize(targetGeo.size());
                         gr->plotWidget()->updateLayout();
                     }
+                } else if (gr->plotWidget() && gr->plotWidget()->size() != targetGeo.size()) {
+                    gr->plotWidget()->resize(targetGeo.size());
+                    gr->plotWidget()->updateLayout();
                 }
                 installLayerEventFilters(gr);
             }

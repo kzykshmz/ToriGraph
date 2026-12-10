@@ -1444,9 +1444,10 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 double curPt = lf.pointSizeF();
                 if (curPt <= 0.0 && lf.pointSize() > 0)
                     curPt = double(lf.pointSize());
-                const double floorPt =
-                        (isSlidePreset || curPt > 14.0) ? 16.0 : 7.0;
-                while (legPtr->rect().width() > maxAllowedW && curPt > floorPt + 0.1) {
+                const double floorPt = (isSlidePreset && spec.pageWidthMm > 120.0)
+                        ? 16.0
+                        : (isSlidePreset ? 8.5 : 5.5);
+                while (legPtr->rect().width() > maxAllowedW && curPt > floorPt + 0.05) {
                     curPt = qMax(floorPt, curPt - ((curPt > 14.0) ? 1.0 : 0.5));
                     lf.setPointSizeF(curPt);
                     lf.setHintingPreference(QFont::PreferNoHinting);
@@ -1464,10 +1465,18 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             if (legPtr && !gr->isTernaryPlot()
                 && plLeg->property("_outsideRightMargin").toInt() <= 0 && crLeg.width() >= 60) {
                 const QRect finalLr = legPtr->rect();
-                if (finalLr.right() > crLeg.width() - 4) {
-                    legPtr->setOrigin(QPoint(qMax(2, crLeg.width() - finalLr.width() - 4),
-                                             qMax(2, finalLr.top())));
-                }
+                int newX = finalLr.left();
+                int newY = finalLr.top();
+                if (finalLr.right() > crLeg.width() - 3)
+                    newX = qMax(3, crLeg.width() - finalLr.width() - 3);
+                if (newX < 3)
+                    newX = 3;
+                if (finalLr.bottom() > crLeg.height() - 3)
+                    newY = qMax(3, crLeg.height() - finalLr.height() - 3);
+                if (newY < 3)
+                    newY = 3;
+                if (newX != finalLr.left() || newY != finalLr.top())
+                    legPtr->setOrigin(QPoint(newX, newY));
             }
 
             if (gr->isPolarPlot() && gr->legend() && gr->plotWidget()->canvas()) {
