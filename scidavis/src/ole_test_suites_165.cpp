@@ -1658,6 +1658,54 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 165r: ConsiderePlot & KocksMeckingPlot stop at neckIdx and exclude masked
+    //       post-necking rows from plotted curves
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        MultiLayer *srcMl = CurveMathTools::loadSampleDataset(
+                w, QStringLiteral("tensile_alznmg"), true);
+        Graph *srcG = srcMl ? srcMl->activeGraph() : nullptr;
+        CHECK165(srcG && srcG->curves() >= 1, "165r: tensile_alznmg graph missing curves");
+        if (srcG && srcG->curves() >= 1) {
+            for (bool kmMode : { false, true }) {
+                const CurveMathTools::WorkHardeningResult wh =
+                        CurveMathTools::analyzeWorkHardening(w, srcG, QString(), 11, true, kmMode);
+                CHECK165(wh.valid && wh.plot && wh.resultTable && wh.postNeckRowsMasked > 0,
+                         "165r: analyzeWorkHardening missing post-necking mask rows (km="
+                                 << kmMode << ")");
+                Graph *wg = wh.plot ? wh.plot->activeGraph() : nullptr;
+                CHECK165(wg && wg->curves() >= 2,
+                         "165r: WorkHardening plot missing curves (km=" << kmMode << ")");
+                if (wg && wh.resultTable) {
+                    const int maxUnmaskedRows = wh.resultTable->numRows() - wh.postNeckRowsMasked;
+                    for (int ci = 0; ci < wg->curves(); ++ci) {
+                        auto *dc = dynamic_cast<DataCurve *>(wg->curve(ci));
+                        if (!dc)
+                            continue;
+                        Column *mx = nullptr;
+                        Column *my = nullptr;
+                        dc->resolveColumns(mx, my);
+                        int maskedCount = 0;
+                        for (int pi = 0; pi < static_cast<int>(dc->dataSize()); ++pi) {
+                            if (dc->isPointMaskedFast(pi, mx, my))
+                                ++maskedCount;
+                        }
+                        CHECK165(maskedCount == 0,
+                                 "165r: WorkHardening curve " << ci
+                                         << " contains masked post-necking rows (" << maskedCount
+                                         << ", km=" << kmMode << ")");
+                        CHECK165(static_cast<int>(dc->dataSize()) <= maxUnmaskedRows,
+                                 "165r: WorkHardening curve " << ci << " dataSize "
+                                         << dc->dataSize() << " > unmasked limit "
+                                         << maxUnmaskedRows << " (km=" << kmMode << ")");
+                    }
+                }
+            }
+        }
+    }
+
     if (g165Failures > 0) {
         std::cerr << "[FAIL] Suite 165 completed with " << g165Failures << " failure(s).\n";
         return 1;

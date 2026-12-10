@@ -9787,20 +9787,29 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
     if (!createPlot || !tbl)
         return res;
 
+    const int plotEndRow = (res.postNeckRowsMasked > 0 && neckIdx >= 1 && neckIdx < N)
+            ? neckIdx
+            : (N - 1);
+    const int plotRowCount = plotEndRow + 1;
+
     // Find start row of plastic hardening branch. On the Considere plot (theta & sigma_t vs eps_t)
     // keep theta <= 2.5 * sigma_u so the elastic E (~70-200 GPa) does not squash sigma_t; on the
     // Kocks-Mecking plot (theta vs sigma_t) begin right at yield so the entire Stage-II/III branch
     // and the Voce intercept theta0 stay visible.
-    int thetaPlotStart = yieldIdx;
+    int thetaPlotStart = qMin(yieldIdx, qMax(0, plotEndRow - 2));
     if (!kocksMeckingPlot) {
         const double yCeil = 2.5 * res.considereTrueStress;
-        while (thetaPlotStart + 2 < N && theta[size_t(thetaPlotStart)] > yCeil)
+        while (thetaPlotStart + 2 < plotRowCount && theta[size_t(thetaPlotStart)] > yCeil)
             ++thetaPlotStart;
     } else {
-        while (thetaPlotStart + 2 < N
+        while (thetaPlotStart + 2 < plotRowCount
                && theta[size_t(thetaPlotStart)] > 0.65 * tr.youngsModulus)
             ++thetaPlotStart;
     }
+
+    const double maxPlottedEps = (plotEndRow >= 0 && plotEndRow < int(colEpsT.size()))
+            ? colEpsT[size_t(plotEndRow)]
+            : colEpsT.back();
 
     const QString plotBaseName = kocksMeckingPlot ? QStringLiteral("KocksMeckingPlot")
                                                   : QStringLiteral("ConsiderePlot");
@@ -9814,9 +9823,10 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
                 : QStringLiteral(" / %1").arg(suTrim);
 
         if (!kocksMeckingPlot) {
-            insertStyledCurve(gp, tbl, 0, 1, N, QPen(QColor(0, 114, 178), 2.2, Qt::SolidLine));
+            insertStyledCurve(gp, tbl, 0, 1, plotRowCount,
+                              QPen(QColor(0, 114, 178), 2.2, Qt::SolidLine));
             if (gp->insertCurve(tbl, tbl->colName(0), tbl->colName(2), Graph::Line, thetaPlotStart,
-                                N - 1)) {
+                                plotEndRow)) {
                 gp->setCurvePen(gp->curves() - 1, QPen(QColor(213, 94, 0), 2.0, Qt::SolidLine));
             }
 
@@ -9840,17 +9850,18 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
                         QStringLiteral("\\c{1}<i>\u03C3</i><sub>t</sub>\n"
                                        "\\c{2}<i>\u03B8</i> = d<i>\u03C3</i><sub>t</sub>/d<i>\u03B5</i><sub>t</sub>"));
             }
-            const double xUpper = std::max({ 0.02, colEpsT.back() * 1.24,
+            const double xUpper = std::max({ 0.02, maxPlottedEps * 1.24,
                                              res.considereTrueStrain * 2.35 });
             gp->setScale(QwtPlot::xBottom, 0.0, xUpper);
             gp->setScale(QwtPlot::yLeft, 0.0,
                          std::max(res.considereTrueStress * 2.60, tr.utsY * 1.80));
         } else {
             if (gp->insertCurve(tbl, tbl->colName(1), tbl->colName(2), Graph::Line, thetaPlotStart,
-                                N - 1)) {
+                                plotEndRow)) {
                 gp->setCurvePen(gp->curves() - 1, QPen(QColor(213, 94, 0), 2.1, Qt::SolidLine));
             }
-            if (gp->insertCurve(tbl, tbl->colName(1), tbl->colName(4), Graph::Line, 0, N - 1)) {
+            if (gp->insertCurve(tbl, tbl->colName(1), tbl->colName(4), Graph::Line, 0,
+                                plotEndRow)) {
                 gp->setCurvePen(gp->curves() - 1, QPen(QColor(185, 28, 28), 1.6, Qt::DashLine));
             }
 
@@ -9896,7 +9907,8 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
             neckSig.width = 1.2;
             gp->addReferenceLine(neckSig);
 
-            const double maxSig = *std::max_element(colSigT.begin(), colSigT.end());
+            const double maxSig =
+                    *std::max_element(colSigT.begin(), colSigT.begin() + plotRowCount);
             gp->applyFramePreset(Graph::FrameBoxInwardTicks);
             gp->setXAxisTitle(QStringLiteral("True stress, <i>\u03C3</i><sub>t</sub>%1")
                                       .arg(suSuffix));
@@ -9964,7 +9976,7 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
                 .arg(res.considereFromUts ? QStringLiteral(" [max load]") : QString());
         const double hintX = kocksMeckingPlot
                 ? (0.06 * res.considereTrueStress)
-                : std::max(res.considereTrueStrain * 1.15, 0.72 * colEpsT.back());
+                : std::max(res.considereTrueStrain * 1.15, 0.72 * maxPlottedEps);
         addMatSciCalloutBox(gp, hintX, 1.75 * res.considereTrueStress, summary,
                             !kocksMeckingPlot);
         gp->replot();
