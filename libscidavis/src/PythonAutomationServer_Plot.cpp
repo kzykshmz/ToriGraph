@@ -1326,8 +1326,12 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
         if (legVis && legLocalRect.isValid() && !isNonCartesian && plt
             && plt->property("_outsideRightMargin").toInt() <= 0
             && localCanvas.width() >= 20 && localCanvas.height() >= 20) {
+            const int trailPad =
+                    (leg && leg->frameStyle() == Legend::None && leg->numColumns() <= 1)
+                    ? qRound(15.0 * qMax(0.25, plt->displayFontScale()))
+                    : 0;
             if (legLocalRect.left() < -1 || legLocalRect.top() < -1
-                || legLocalRect.right() > localCanvas.width() + 1
+                || (legLocalRect.right() - trailPad) > localCanvas.width() + 1
                 || legLocalRect.bottom() > localCanvas.height() + 1) {
                 QJsonObject det;
                 det[QStringLiteral("legend_bbox_px")] = rectToJsonArray(legInMl);
@@ -2937,6 +2941,57 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 if (lines.size() > 1) {
                     std::reverse(lines.begin(), lines.end());
                     leg->setText(lines.join(QLatin1Char('\n')));
+                }
+                if (Plot *plt = g->plotWidget()) {
+                    plt->updateLayout();
+                    const QRect cr = plt->plotLayout()->canvasRect();
+                    if (cr.width() >= 60 && plt->property("_outsideRightMargin").toInt() <= 0) {
+                        const int trailPad =
+                                (leg->frameStyle() == Legend::None && leg->numColumns() <= 1)
+                                ? qRound(15.0 * qMax(0.25, plt->displayFontScale()))
+                                : 0;
+                        const int maxAllowedW = qMax(40, cr.width() - 12);
+                        if (leg->numColumns() > 1
+                            && (leg->rect().width() - trailPad) > maxAllowedW) {
+                            leg->setNumColumns(1);
+                        }
+                        QFont lf = leg->font();
+                        double curPt = (lf.pointSizeF() > 0.0) ? lf.pointSizeF()
+                                                               : double(qMax(6, lf.pointSize()));
+                        while ((leg->rect().width() - trailPad) > maxAllowedW && curPt > 5.05) {
+                            curPt = qMax(5.0, curPt - ((curPt > 14.0) ? 1.0 : 0.5));
+                            lf.setPointSizeF(curPt);
+                            lf.setHintingPreference(QFont::PreferNoHinting);
+                            leg->setFont(lf);
+                        }
+                    }
+                }
+                double legScore = 0.0;
+                g->placeLegendAnchor(Graph::LegendAutoAvoidData, &legScore, 10);
+                if (Plot *plt = g->plotWidget()) {
+                    plt->updateLayout();
+                    const QRect cr = plt->plotLayout()->canvasRect();
+                    const QRect lr = leg->rect();
+                    if (cr.width() >= 60 && lr.isValid()
+                        && plt->property("_outsideRightMargin").toInt() <= 0) {
+                        const int trailPad =
+                                (leg->frameStyle() == Legend::None && leg->numColumns() <= 1)
+                                ? qRound(15.0 * qMax(0.25, plt->displayFontScale()))
+                                : 0;
+                        const int effW = qMax(16, lr.width() - trailPad);
+                        int nx = lr.left();
+                        int ny = lr.top();
+                        if (lr.left() + effW > cr.width() - 4)
+                            nx = qMax(4, cr.width() - effW - 4);
+                        if (nx < 4)
+                            nx = 4;
+                        if (lr.bottom() > cr.height() - 4)
+                            ny = qMax(4, cr.height() - lr.height() - 4);
+                        if (ny < 4)
+                            ny = 4;
+                        if (nx != lr.left() || ny != lr.top())
+                            leg->setOrigin(QPoint(nx, ny));
+                    }
                 }
             }
             applyPlotLevelConvenienceParams(g, params);

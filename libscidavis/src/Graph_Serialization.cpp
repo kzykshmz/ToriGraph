@@ -1046,6 +1046,21 @@ QString Graph::saveToString(bool saveAsTemplate)
                 s += QString("<ToriAxisTickStep axis=\"%1\" step=\"%2\"/>\n")
                              .arg(a)
                              .arg(QString::number(effStep, 'g', 17));
+            if (d_plot && !d_plot->axisAutoScale(a) && !d_axis_breaks[a].enabled
+                && d_custom_tick_positions[a].isEmpty()) {
+                const QwtScaleEngine *se = d_plot->axisScaleEngine(a);
+                const QwtScaleDiv *sd = d_plot->axisScaleDiv(a);
+                if (se && sd && !Plot::isLog10ScaleEngine(se)
+                    && !sd->ticks(QwtScaleDiv::MediumTick).isEmpty()
+                    && sd->ticks(QwtScaleDiv::MinorTick).isEmpty()) {
+                    QStringList vals;
+                    for (double v : sd->ticks(QwtScaleDiv::MediumTick))
+                        vals << QString::number(v, 'g', QLocale::FloatingPointShortest);
+                    s += QString("<ToriAxisMediumTicks axis=\"%1\" vals=\"%2\"/>\n")
+                                 .arg(a)
+                                 .arg(vals.join(QLatin1Char(',')));
+                }
+            }
         }
 
         // 軸の線と目盛りの数字・軸の題の間隔。スタイルプリセットは文字の大きさに合わせて
@@ -1817,6 +1832,13 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                 sc_engine->setAttribute(QwtScaleEngine::Inverted);
                 div.invert();
             }
+        }
+
+        if (!d_axis_breaks[i].enabled && !useMirrorBreak && !Plot::isLog10ScaleEngine(se)
+            && minorTicks == 1 && !sd->ticks(QwtScaleDiv::MediumTick).isEmpty()
+            && sd->ticks(QwtScaleDiv::MinorTick).isEmpty()) {
+            div.setTicks(QwtScaleDiv::MediumTick, sd->ticks(QwtScaleDiv::MediumTick));
+            div.setTicks(QwtScaleDiv::MinorTick, QwtValueList());
         }
 
         d_plot->setAxisScaleEngine(i, sc_engine);
@@ -3014,6 +3036,30 @@ bool Graph::restorePhase5Tag(const QString &line)
         return true;
     }
 
+    if (s.startsWith("<ToriAxisMediumTicks")) {
+        const int a = attrs.value("axis", "-1").toInt();
+        const QString rawVals = attrs.value("vals");
+        if (a >= 0 && a < QwtPlot::axisCnt && d_plot && !d_plot->axisAutoScale(a)
+            && !d_axis_breaks[a].enabled && !rawVals.isEmpty()) {
+            QwtValueList meds;
+            for (const QString &tok : rawVals.split(QLatin1Char(','), Qt::SkipEmptyParts)) {
+                bool ok = false;
+                const double v = tok.toDouble(&ok);
+                if (ok && std::isfinite(v))
+                    meds << v;
+            }
+            if (!meds.isEmpty()) {
+                if (const QwtScaleDiv *sd = d_plot->axisScaleDiv(a)) {
+                    QwtScaleDiv div = *sd;
+                    div.setTicks(QwtScaleDiv::MediumTick, meds);
+                    div.setTicks(QwtScaleDiv::MinorTick, QwtValueList());
+                    d_plot->setAxisScaleDiv(a, div);
+                }
+            }
+        }
+        return true;
+    }
+
     if (s.startsWith("<ToriAxisLocks")) {
         const int mask = attrs.value("mask", "0").toInt();
         for (int a = 0; a < 4; ++a)
@@ -3031,6 +3077,11 @@ bool Graph::restorePhase5Tag(const QString &line)
                 if ((autoMask & (1 << a)) != 0 && (mask & (1 << a)) == 0 && !axisBreak(a).enabled
                     && !hasColorScaleOnAxis(a) && !hasWeibullProbabilityAxis(a)
                     && !hasCustomTickLabels(a)) {
+                    const bool isSecondaryMirror = ((a == QwtPlot::xTop || a == QwtPlot::yRight)
+                                                    && !d_plot->hasVisibleItemOnAxis(a));
+                    const int prim = (a == QwtPlot::xTop) ? QwtPlot::xBottom : QwtPlot::yLeft;
+                    if (isSecondaryMirror && ((autoMask & (1 << prim)) == 0 || !d_plot->axisAutoScale(prim)))
+                        continue;
                     d_plot->setAxisAutoScale(a);
                     restoredAnyAuto = true;
                 }

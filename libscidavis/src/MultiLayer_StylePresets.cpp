@@ -1437,17 +1437,23 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             plLeg->updateLayout();
             const QRect crLeg = plLeg->plotLayout()->canvasRect();
             Legend *legPtr = gr->legend();
-            if (legPtr && !gr->isTernaryPlot() && legPtr->numColumns() <= 1
+            if (legPtr && !gr->isTernaryPlot()
                 && plLeg->property("_outsideRightMargin").toInt() <= 0 && crLeg.width() >= 60) {
-                const int maxAllowedW = crLeg.width() - 10;
+                const int maxAllowedW = qMax(40, crLeg.width() - 12);
+                const int trailPad =
+                        (legPtr->frameStyle() == Legend::None && legPtr->numColumns() <= 1)
+                        ? qRound(15.0 * qMax(0.25, plLeg->displayFontScale()))
+                        : 0;
+                if (legPtr->numColumns() > 1
+                    && (legPtr->rect().width() - trailPad) > maxAllowedW)
+                    legPtr->setNumColumns(1);
                 QFont lf = legPtr->font();
                 double curPt = lf.pointSizeF();
                 if (curPt <= 0.0 && lf.pointSize() > 0)
                     curPt = double(lf.pointSize());
-                const double floorPt = (isSlidePreset && spec.pageWidthMm > 120.0)
-                        ? 16.0
-                        : (isSlidePreset ? 8.5 : 5.5);
-                while (legPtr->rect().width() > maxAllowedW && curPt > floorPt + 0.05) {
+                const double floorPt = (isSlidePreset && spec.pageWidthMm > 120.0) ? 16.0 : 5.0;
+                while ((legPtr->rect().width() - trailPad) > maxAllowedW
+                       && curPt > floorPt + 0.05) {
                     curPt = qMax(floorPt, curPt - ((curPt > 14.0) ? 1.0 : 0.5));
                     lf.setPointSizeF(curPt);
                     lf.setHintingPreference(QFont::PreferNoHinting);
@@ -1465,10 +1471,15 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             if (legPtr && !gr->isTernaryPlot()
                 && plLeg->property("_outsideRightMargin").toInt() <= 0 && crLeg.width() >= 60) {
                 const QRect finalLr = legPtr->rect();
+                const int trailPad =
+                        (legPtr->frameStyle() == Legend::None && legPtr->numColumns() <= 1)
+                        ? qRound(15.0 * qMax(0.25, plLeg->displayFontScale()))
+                        : 0;
+                const int effW = qMax(16, finalLr.width() - trailPad);
                 int newX = finalLr.left();
                 int newY = finalLr.top();
-                if (finalLr.right() > crLeg.width() - 3)
-                    newX = qMax(3, crLeg.width() - finalLr.width() - 3);
+                if (finalLr.left() + effW > crLeg.width() - 3)
+                    newX = qMax(3, crLeg.width() - effW - 3);
                 if (newX < 3)
                     newX = 3;
                 if (finalLr.bottom() > crLeg.height() - 3)
@@ -1525,6 +1536,57 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         d_internal_zoom_change = true;
         setPageZoom(initialViewZoom);
         d_internal_zoom_change = prevInternalZoom;
+    }
+    for (int i = 0; i < graphsList.count(); ++i) {
+        Graph *gr = (Graph *)graphsList.at(i);
+        if (!gr || !gr->plotWidget() || d_inset_specs.contains(gr) || gr->linkedParentLayer()
+            || gr->isPiePlot() || gr->isTernaryPlot() || !gr->hasLegend()
+            || !gr->isLegendVisible())
+            continue;
+        Plot *plLeg = gr->plotWidget();
+        if (plLeg->property("_outsideRightMargin").toInt() > 0)
+            continue;
+        plLeg->updateLayout();
+        const QRect crZ = plLeg->plotLayout()->canvasRect();
+        Legend *legPtr = gr->legend();
+        if (!legPtr || crZ.width() < 60 || crZ.height() < 40)
+            continue;
+        const int maxAllowedZW = qMax(40, crZ.width() - 12);
+        const int trailPadZ =
+                (legPtr->frameStyle() == Legend::None && legPtr->numColumns() <= 1)
+                ? qRound(15.0 * qMax(0.25, plLeg->displayFontScale()))
+                : 0;
+        if (legPtr->numColumns() > 1 && (legPtr->rect().width() - trailPadZ) > maxAllowedZW)
+            legPtr->setNumColumns(1);
+        QFont lf = legPtr->font();
+        double curPt = lf.pointSizeF();
+        if (curPt <= 0.0 && lf.pointSize() > 0)
+            curPt = double(lf.pointSize());
+        const double floorPt = (isSlidePreset && spec.pageWidthMm > 120.0) ? 16.0 : 5.0;
+        while ((legPtr->rect().width() - trailPadZ) > maxAllowedZW && curPt > floorPt + 0.05) {
+            curPt = qMax(floorPt, curPt - ((curPt > 14.0) ? 1.0 : 0.5));
+            lf.setPointSizeF(curPt);
+            lf.setHintingPreference(QFont::PreferNoHinting);
+            legPtr->setFont(lf);
+        }
+        const QRect finalLr = legPtr->rect();
+        if (finalLr.isValid()) {
+            const int effW = qMax(16, finalLr.width() - trailPadZ);
+            int newX = finalLr.left();
+            int newY = finalLr.top();
+            if (finalLr.left() + effW > crZ.width() - 3)
+                newX = qMax(3, crZ.width() - effW - 3);
+            if (newX < 3)
+                newX = 3;
+            if (finalLr.bottom() > crZ.height() - 3)
+                newY = qMax(3, crZ.height() - finalLr.height() - 3);
+            if (newY < 3)
+                newY = 3;
+            if (newX != finalLr.left() || newY != finalLr.top()) {
+                legPtr->setOrigin(QPoint(newX, newY));
+                plLeg->replot();
+            }
+        }
     }
     d_user_zoomed = false;
     emit modifiedPlot();

@@ -1504,21 +1504,32 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 const bool legVisAfter = g->isLegendVisible() && legAfter
                         && !legAfter->text().trimmed().isEmpty();
                 QRect legRectAfter = legVisAfter ? legAfter->rect() : QRect();
+                const int trailPadAfter =
+                        (legVisAfter && legAfter->frameStyle() == Legend::None
+                         && legAfter->numColumns() <= 1)
+                        ? qRound(15.0 * qMax(0.25, plt->displayFontScale()))
+                        : 0;
                 if (legVisAfter && legRectAfter.isValid()
                     && plt->property("_outsideRightMargin").toInt() <= 0
                     && chkCanvasRect.width() >= 60 && chkCanvasRect.height() >= 40
                     && (legRectAfter.left() < -1 || legRectAfter.top() < -1
-                        || legRectAfter.right() > chkCanvasRect.width() + 1
+                        || (legRectAfter.right() - trailPadAfter) > chkCanvasRect.width() + 1
                         || legRectAfter.bottom() > chkCanvasRect.height() + 1)) {
+                    if (legAfter->numColumns() > 1
+                        && (legAfter->rect().width() - trailPadAfter)
+                                > qMax(40, chkCanvasRect.width() - 12)) {
+                        legAfter->setNumColumns(1);
+                    }
                     QFont lf = legAfter->font();
                     double curPt = (lf.pointSizeF() > 0.0) ? lf.pointSizeF()
                                                            : double(qMax(6, lf.pointSize()));
                     const double floorPt = (curPt >= 16.0 && chkCanvasRect.width() > 380)
                             ? 16.0
-                            : 5.5;
-                    const int maxAllowedW = qMax(40, chkCanvasRect.width() - 8);
+                            : 5.0;
+                    const int maxAllowedW = qMax(40, chkCanvasRect.width() - 12);
                     bool shrunkClippedLeg = false;
-                    while (legAfter->rect().width() > maxAllowedW && curPt > floorPt + 0.05) {
+                    while ((legAfter->rect().width() - trailPadAfter) > maxAllowedW
+                           && curPt > floorPt + 0.05) {
                         curPt = qMax(floorPt, curPt - ((curPt > 14.0) ? 1.0 : 0.5));
                         lf.setPointSizeF(curPt);
                         lf.setHintingPreference(QFont::PreferNoHinting);
@@ -1530,10 +1541,11 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         g->placeLegendAnchor(Graph::LegendAutoAvoidData, &sc, 6);
                     }
                     const QRect lrNow = legAfter->rect();
+                    const int effW = qMax(16, lrNow.width() - trailPadAfter);
                     int nx = lrNow.left();
                     int ny = lrNow.top();
-                    if (lrNow.right() > chkCanvasRect.width() - 3)
-                        nx = qMax(3, chkCanvasRect.width() - lrNow.width() - 3);
+                    if (lrNow.left() + effW > chkCanvasRect.width() - 3)
+                        nx = qMax(3, chkCanvasRect.width() - effW - 3);
                     if (nx < 3)
                         nx = 3;
                     if (lrNow.bottom() > chkCanvasRect.height() - 3)

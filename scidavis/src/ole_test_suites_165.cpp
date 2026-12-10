@@ -1214,12 +1214,12 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
         Table *t = w->newTable("T165_P_InsetLeg", 20, 3);
         t->setColName(0, QStringLiteral("X"));
         t->setColName(1, QStringLiteral("DerivedProps_Stress_MPa_MeanCurve"));
-        t->setColName(2, QStringLiteral("DerivedProps_Stress_MPa_ConfBand95"));
+        t->setColName(2, QStringLiteral("95% Confidence Band (DerivedProps_Stress_MPa)"));
         t->setColPlotDesignation(0, SciDAVis::X);
         t->setColPlotDesignation(1, SciDAVis::Y);
         t->setColPlotDesignation(2, SciDAVis::Y);
         for (int r = 0; r < 20; ++r) {
-            const double xv = double(r + 1);
+            const double xv = double(r + 1) * 0.5;
             t->setCell(r, 0, xv);
             t->setCell(r, 1, 10.0 + 2.5 * xv);
             t->setCell(r, 2, 12.0 + 2.5 * xv + ((r % 2 == 0) ? 1.5 : -1.0));
@@ -1268,9 +1268,12 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                     QJsonObject { { QStringLiteral("table"), t->name() },
                                   { QStringLiteral("x"), QStringLiteral("X") },
                                   { QStringLiteral("ys"),
-                                    QJsonArray { QStringLiteral("DerivedProps_Stress_MPa_MeanCurve"),
-                                                 QStringLiteral(
-                                                         "DerivedProps_Stress_MPa_ConfBand95") } } });
+                                    QJsonArray {
+                                            QStringLiteral("DerivedProps_Stress_MPa_MeanCurve"),
+                                            QStringLiteral(
+                                                    "95% Confidence Band (DerivedProps_Stress_MPa)") } },
+                                  { QStringLiteral("y_title"),
+                                    QStringLiteral("Flow Stress / MPa (Log Scale)") } });
             CHECK165(pResp.contains(QStringLiteral("result")),
                      ("165p: plot.xy RPC failed for " + presetId).toStdString());
             const QString gName = pResp.value(QStringLiteral("result"))
@@ -1281,8 +1284,8 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
             const QJsonObject insAdd = callRpc(
                     QStringLiteral("graph.add_inset"),
                     QJsonObject { { QStringLiteral("graph"), gName },
-                                  { QStringLiteral("x_min"), 4.0 },
-                                  { QStringLiteral("x_max"), 10.0 } });
+                                  { QStringLiteral("x_min"), 1.0 },
+                                  { QStringLiteral("x_max"), 4.5 } });
             CHECK165(insAdd.contains(QStringLiteral("result")),
                      ("165p: graph.add_inset failed for " + presetId).toStdString());
 
@@ -1311,10 +1314,14 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
 
             Legend *legPre = srcG->legend();
             const QRect pLocalCv = srcG->plotWidget()->plotLayout()->canvasRect();
+            const int trailPadPre =
+                    (legPre && legPre->frameStyle() == Legend::None && legPre->numColumns() <= 1)
+                    ? qRound(15.0 * qMax(0.25, srcG->plotWidget()->displayFontScale()))
+                    : 0;
             CHECK165(legPre
                              && legPre->rect().left() >= -1
                              && legPre->rect().top() >= -1
-                             && legPre->rect().right() <= pLocalCv.width() + 1
+                             && (legPre->rect().right() - trailPadPre) <= pLocalCv.width() + 1
                              && legPre->rect().bottom() <= pLocalCv.height() + 1,
                      ("165p (" + presetId + "): legend clipped outside pCanvas").toStdString());
 
@@ -1363,6 +1370,19 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                 CHECK165(inGeoPost == inGeoPre,
                          ("165p (" + presetId + "): inset shifted across .sciprj reload")
                                  .toStdString());
+                const QwtScaleDiv *inXBPre = inG->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
+                const QwtScaleDiv *inXBPost = rIn->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
+                const QwtScaleDiv *inXTPre = inG->plotWidget()->axisScaleDiv(QwtPlot::xTop);
+                const QwtScaleDiv *inXTPost = rIn->plotWidget()->axisScaleDiv(QwtPlot::xTop);
+                CHECK165(inXBPre && inXBPost
+                                 && inXBPre->ticks(QwtScaleDiv::MediumTick).size()
+                                         == inXBPost->ticks(QwtScaleDiv::MediumTick).size()
+                                 && inXTPre && inXTPost
+                                 && inXTPre->ticks(QwtScaleDiv::MediumTick).size()
+                                         == inXTPost->ticks(QwtScaleDiv::MediumTick).size(),
+                         ("165p (" + presetId
+                          + "): inset xBottom/xTop MediumTick count changed on reload")
+                                 .toStdString());
 
                 PythonAutomationServer srvR(reloaded.get());
                 QJsonObject reqR;
@@ -1394,10 +1414,39 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
             QFile::remove(postPng);
             cleanupReader165(reloaded);
 
+            if (presetId == QLatin1String("lab_slide_83mm")) {
+                // Also test plot.waterfall legend placement has 0 warnings in graph.inspect
+                const QJsonObject wfResp = callRpc(
+                        QStringLiteral("plot.waterfall"),
+                        QJsonObject { { QStringLiteral("table"), t->name() },
+                                      { QStringLiteral("x_col"), QStringLiteral("X") },
+                                      { QStringLiteral("y_cols"),
+                                        QJsonArray {
+                                                QStringLiteral("DerivedProps_Stress_MPa_MeanCurve"),
+                                                QStringLiteral(
+                                                        "95% Confidence Band (DerivedProps_Stress_MPa)") } },
+                                      { QStringLiteral("y_offset_pct"), 35.0 },
+                                      { QStringLiteral("x_offset_pct"), 8.0 } });
+                CHECK165(wfResp.contains(QStringLiteral("result")), "165p: plot.waterfall failed");
+                const QString wfName = wfResp.value(QStringLiteral("result"))
+                                               .toObject()
+                                               .value(QStringLiteral("name"))
+                                               .toString();
+                const QJsonArray wfWarns = callRpc(
+                        QStringLiteral("graph.inspect"),
+                        QJsonObject { { QStringLiteral("graph"), wfName } })
+                                                   .value(QStringLiteral("result"))
+                                                   .toObject()
+                                                   .value(QStringLiteral("warnings"))
+                                                   .toArray();
+                CHECK165(!hasWarningCode(wfWarns, QStringLiteral("LEGEND_CLIPPED")),
+                         "165p: plot.waterfall emitted LEGEND_CLIPPED");
+            }
+
             // Verify graph.inspect explicitly flags INSET_OUTSIDE_CANVAS and LEGEND_CLIPPED
             if (presetId == QLatin1String("lab_slide_83mm")) {
                 if (Legend *lForce = srcG->legend()) {
-                    lForce->setOrigin(QPoint(pLocalCv.width() - 6, 8));
+                    lForce->setOrigin(QPoint(pLocalCv.width() + 2, 8));
                     srcG->replot();
                 }
                 inG->move(pCanvasPre.right() - 10, pCanvasPre.top() + 8);
