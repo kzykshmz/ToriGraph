@@ -573,6 +573,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                      const QString &embedDataRaw, const QString &csvSidecarDir,
                                      QStringList *outTables, QStringList *outMatrices);
 
+//! Auto-heal layout issues on a MultiLayer graph.
+QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJsonObject &params);
+
 // Sub-unit RPC dispatchers
 bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWindow *d_app,
                                   bool &focusHudFallback, QString &workspaceModeFallback,

@@ -5217,3 +5217,93 @@ bool Graph::moveCurve(int fromIndex, int toIndex)
     emit modifiedGraph();
     return true;
 }
+
+int Graph::countRectCurveOverlapSamples(const QRect &rectLocal, int padPx)
+{
+    if (!d_plot || !rectLocal.isValid())
+        return 0;
+    const QRect padRect = rectLocal.adjusted(-padPx, -padPx, padPx, padPx);
+    int hits = 0;
+    for (int ci = 0; ci < n_curves; ++ci) {
+        QwtPlotCurve *c = curve(ci);
+        if (!c || !isCurveVisible(ci) || curveType(ci) == Graph::ErrorBars
+            || dynamic_cast<QwtErrorPlotCurve *>(c) != nullptr) {
+            continue;
+        }
+        const int xAx = (c->xAxis() == QwtPlot::xTop) ? QwtPlot::xTop : QwtPlot::xBottom;
+        const int yAx = (c->yAxis() == QwtPlot::yRight) ? QwtPlot::yRight : QwtPlot::yLeft;
+        const QwtScaleMap xMap = d_plot->canvasMap(xAx);
+        const QwtScaleMap yMap = d_plot->canvasMap(yAx);
+        auto *dc = dynamic_cast<DataCurve *>(c);
+        const bool checkMasks = (dc != nullptr) && dc->hasAnyMaskedPoints();
+        Column *maskXCol = nullptr;
+        Column *maskYCol = nullptr;
+        if (checkMasks)
+            dc->resolveColumns(maskXCol, maskYCol);
+        const QList<DataCurve *> errList = dc ? dc->errorBarsList() : QList<DataCurve *>();
+        const bool hasErr = !errList.isEmpty();
+        const bool hasLineSegs = (c->style() != QwtPlotCurve::NoCurve);
+        const int n = static_cast<int>(c->dataSize());
+        bool hasPrev = false;
+        QPoint prevPt;
+        for (int k = 0; k < n; ++k) {
+            if (checkMasks && dc->isPointMaskedFast(k, maskXCol, maskYCol)) {
+                hasPrev = false;
+                continue;
+            }
+            const double xv = c->x(k);
+            const double yv = c->y(k);
+            if (!std::isfinite(xv) || !std::isfinite(yv)) {
+                hasPrev = false;
+                continue;
+            }
+            const QPoint curPt(xMap.transform(xv), yMap.transform(yv));
+            if (padRect.contains(curPt))
+                ++hits;
+            if (hasErr) {
+                for (DataCurve *ebBase : errList) {
+                    auto *ec = dynamic_cast<QwtErrorPlotCurve *>(ebBase);
+                    if (!ec || k >= ec->dataSize())
+                        continue;
+                    const double ev = std::abs(ec->errorValue(k));
+                    if (!std::isfinite(ev) || ev <= 0.0)
+                        continue;
+                    const int halfCap = std::max(3, ec->capLength() / 2);
+                    if (ec->xErrors()) {
+                        const int pxLo = xMap.transform(ec->minusSide() ? (xv - ev) : xv);
+                        const int pxHi = xMap.transform(ec->plusSide() ? (xv + ev) : xv);
+                        const QRect ebBox(std::min(pxLo, pxHi), curPt.y() - halfCap,
+                                          std::max(1, std::abs(pxHi - pxLo)), 2 * halfCap + 1);
+                        if (padRect.intersects(ebBox))
+                            ++hits;
+                    } else {
+                        const int pyLo = yMap.transform(ec->minusSide() ? (yv - ev) : yv);
+                        const int pyHi = yMap.transform(ec->plusSide() ? (yv + ev) : yv);
+                        const QRect ebBox(curPt.x() - halfCap, std::min(pyLo, pyHi),
+                                          2 * halfCap + 1, std::max(1, std::abs(pyHi - pyLo)));
+                        if (padRect.intersects(ebBox))
+                            ++hits;
+                    }
+                }
+            }
+            if (hasPrev && hasLineSegs
+                && std::max(prevPt.x(), curPt.x()) >= rectLocal.left()
+                && std::min(prevPt.x(), curPt.x()) <= rectLocal.right()
+                && std::max(prevPt.y(), curPt.y()) >= rectLocal.top()
+                && std::min(prevPt.y(), curPt.y()) <= rectLocal.bottom()) {
+                for (int s = 1; s <= 7; ++s) {
+                    const double t = double(s) / 8.0;
+                    const QPoint midPt(qRound((1.0 - t) * double(prevPt.x()) + t * double(curPt.x())),
+                                       qRound((1.0 - t) * double(prevPt.y()) + t * double(curPt.y())));
+                    if (rectLocal.contains(midPt)) {
+                        ++hits;
+                        break;
+                    }
+                }
+            }
+            prevPt = curPt;
+            hasPrev = true;
+        }
+    }
+    return hits;
+}

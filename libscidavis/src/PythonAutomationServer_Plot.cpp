@@ -5413,6 +5413,16 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             else
                 merged->arrangeLayers(false, false);
         }
+        for (Graph *lg : merged->layersList()) {
+            if (lg) {
+                lg->syncCustomAndWeibullAxes();
+                lg->replot();
+            }
+        }
+        if (!rawPreset.isEmpty()) {
+            rpc_internal::runAutoLayoutSolver(
+                    d_app, merged, QJsonObject{ { QStringLiteral("allow_tick_rotation"), true } });
+        }
         QSizeF mergeGrownFrom = merged->takeLayoutPageGrowth();
         if (!mergeGrownFrom.isValid() && pxGrownFrom.isValid())
             mergeGrownFrom = pxGrownFrom;

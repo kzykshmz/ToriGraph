@@ -1332,6 +1332,7 @@ public:
 
     QString placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore = nullptr,
                               int marginPx = 12);
+    int countRectCurveOverlapSamples(const QRect &rectLocal, int padPx = 0);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();
     void applySeriesStyleScheme(SeriesStyleScheme scheme);
@@ -1351,6 +1352,7 @@ public:
                              const QStringList &labels, double rotationDeg = 0.0);
     void setWeibullProbabilityAxis(int axis, bool enabled = true);
     bool hasWeibullProbabilityAxis(int axis) const;
+    void syncCustomAndWeibullAxes();
     bool hasCustomTickLabels(int axis) const
     {
         return (axis >= 0 && axis < 4) && !d_custom_tick_positions[axis].isEmpty();
@@ -1558,7 +1560,6 @@ private:
     QStringList d_custom_tick_labels[4];
     double d_custom_tick_rotation[4] = { 0.0, 0.0, 0.0, 0.0 };
     bool d_weibull_prob_axis[4] = { false, false, false, false };
-    void syncCustomAndWeibullAxes();
     struct PolarSeriesSpec {
         QVector<double> x;
         QVector<double> y;

@@ -18,6 +18,7 @@ class ApplicationWindow;
 class Table;
 class Matrix;
 class Graph;
+class Legend;
 class MultiLayer;
 class QwtPlotCurve;
 
@@ -279,6 +280,7 @@ public:
     static void showPairedComparisonDialog(ApplicationWindow *app);
     static void showCorrelationMatrixDialog(ApplicationWindow *app);
     static void showClusteringDialog(ApplicationWindow *app);
+    static double placeCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14);
 };
 
 #endif // GRAPH_STATS_AND_SURFACE_FIT_H

@@ -1465,6 +1465,199 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 165q: Weibull MLE + lab_slide_83mm and 2x2 merge_graphs(..., preset="isij_175mm")
+    //       must leave 0 CALLOUT_OVERLAPS_DATA / LEGEND_OVERLAPS_DATA / TICK_LABEL_COLLISION
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        PythonAutomationServer srv(w);
+        auto callRpc = [&](const QString &method, const QJsonObject &params) -> QJsonObject {
+            QJsonObject req;
+            req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            req[QStringLiteral("id")] = 1;
+            req[QStringLiteral("method")] = method;
+            req[QStringLiteral("params")] = params;
+            return srv.handleRpcRequest(req);
+        };
+        auto formatWarns = [](const QJsonArray &warns) -> std::string {
+            QStringList parts;
+            for (const QJsonValue &v : warns) {
+                const QJsonObject o = v.toObject();
+                parts << QStringLiteral("[L%1 %2] %3")
+                                 .arg(o.value(QStringLiteral("layer")).toInt(-1))
+                                 .arg(o.value(QStringLiteral("code")).toString(),
+                                      o.value(QStringLiteral("message")).toString());
+            }
+            return parts.join(QStringLiteral("; ")).toStdString();
+        };
+        auto countCode = [](const QJsonArray &warns, const QString &code) -> int {
+            int cnt = 0;
+            for (const QJsonValue &v : warns) {
+                if (v.toObject().value(QStringLiteral("code")).toString() == code)
+                    ++cnt;
+            }
+            return cnt;
+        };
+
+        // (a) Standalone Weibull MLE -> lab_slide_83mm
+        Table *wt = w->newTable("T165_Q_Weibull", 10, 1);
+        wt->setColName(0, QStringLiteral("Strength_MPa"));
+        const double strengths[10] = { 310.0, 332.0, 355.0, 368.0, 381.0,
+                                       396.0, 412.0, 429.0, 448.0, 472.0 };
+        for (int r = 0; r < 10; ++r)
+            wt->setCell(r, 0, strengths[r]);
+
+        const QJsonObject wbSoloResp = callRpc(
+                QStringLiteral("stats.weibull"),
+                QJsonObject { { QStringLiteral("table"), wt->name() },
+                              { QStringLiteral("col"), QStringLiteral("Strength_MPa") },
+                              { QStringLiteral("mle"), true },
+                              { QStringLiteral("plot"), true } });
+        CHECK165(wbSoloResp.contains(QStringLiteral("result")),
+                 "165q: stats.weibull solo RPC failed");
+        const QString wbSoloName = wbSoloResp.value(QStringLiteral("result"))
+                                             .toObject()
+                                             .value(QStringLiteral("graph"))
+                                             .toString();
+        CHECK165(!wbSoloName.isEmpty(), "165q: stats.weibull solo graph missing");
+        if (!wbSoloName.isEmpty()) {
+            const QJsonObject preSolo = callRpc(
+                    QStringLiteral("graph.apply_style_preset"),
+                    QJsonObject { { QStringLiteral("graph"), wbSoloName },
+                                  { QStringLiteral("preset"), QStringLiteral("lab_slide_83mm") } });
+            CHECK165(preSolo.contains(QStringLiteral("result")),
+                     "165q: graph.apply_style_preset('lab_slide_83mm') failed");
+            const QJsonArray soloWarns = callRpc(
+                    QStringLiteral("graph.inspect"),
+                    QJsonObject { { QStringLiteral("graph"), wbSoloName } })
+                                                 .value(QStringLiteral("result"))
+                                                 .toObject()
+                                                 .value(QStringLiteral("warnings"))
+                                                 .toArray();
+            CHECK165(countCode(soloWarns, QStringLiteral("CALLOUT_OVERLAPS_DATA")) == 0,
+                     "165q: Weibull MLE lab_slide_83mm emitted CALLOUT_OVERLAPS_DATA: "
+                             << formatWarns(soloWarns));
+            CHECK165(countCode(soloWarns, QStringLiteral("LEGEND_OVERLAPS_DATA")) == 0,
+                     "165q: Weibull MLE lab_slide_83mm emitted LEGEND_OVERLAPS_DATA: "
+                             << formatWarns(soloWarns));
+            CHECK165(countCode(soloWarns, QStringLiteral("TICK_LABEL_COLLISION")) == 0,
+                     "165q: Weibull MLE lab_slide_83mm emitted TICK_LABEL_COLLISION: "
+                             << formatWarns(soloWarns));
+        }
+
+        // (b) 2x2 merge_graphs([XYFit, Stack100, Heatmap, Weibull], preset="isij_175mm")
+        Table *xyTbl = w->newTable("T165_Q_XY", 8, 2);
+        xyTbl->setColName(0, QStringLiteral("Temp"));
+        xyTbl->setColName(1, QStringLiteral("Yield"));
+        for (int r = 0; r < 8; ++r) {
+            xyTbl->setCell(r, 0, 100.0 + r * 50.0);
+            xyTbl->setCell(r, 1, 220.0 + r * 24.0 + ((r % 2) ? 6.0 : -5.0));
+        }
+        const QJsonObject xyResp = callRpc(
+                QStringLiteral("plot.xy"),
+                QJsonObject { { QStringLiteral("table"), xyTbl->name() },
+                              { QStringLiteral("x"), QStringLiteral("Temp") },
+                              { QStringLiteral("ys"), QJsonArray { QStringLiteral("Yield") } } });
+        const QString gXY = xyResp.value(QStringLiteral("result"))
+                                    .toObject()
+                                    .value(QStringLiteral("name"))
+                                    .toString();
+        CHECK165(!gXY.isEmpty(), "165q: plot.xy panel failed");
+        if (!gXY.isEmpty()) {
+            const QJsonObject fitR = callRpc(
+                    QStringLiteral("analysis.fit_linear"),
+                    QJsonObject { { QStringLiteral("graph"), gXY } });
+            CHECK165(fitR.contains(QStringLiteral("result")), "165q: analysis.fit_linear failed");
+        }
+
+        Table *stTbl = w->newTable("T165_Q_Stack100", 4, 4);
+        stTbl->setColName(0, QStringLiteral("Batch"));
+        stTbl->setColName(1, QStringLiteral("Alpha"));
+        stTbl->setColName(2, QStringLiteral("Beta"));
+        stTbl->setColName(3, QStringLiteral("Gamma"));
+        stTbl->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int r = 0; r < 4; ++r) {
+            stTbl->setText(r, 0, QStringLiteral("B%1").arg(r + 1));
+            stTbl->setCell(r, 1, 30.0 + r * 5.0);
+            stTbl->setCell(r, 2, 45.0 - r * 3.0);
+            stTbl->setCell(r, 3, 25.0 - r * 2.0);
+        }
+        const QJsonObject stResp = callRpc(
+                QStringLiteral("plot.stacked_bars"),
+                QJsonObject { { QStringLiteral("table"), stTbl->name() },
+                              { QStringLiteral("x"), QStringLiteral("Batch") },
+                              { QStringLiteral("ys"),
+                                QJsonArray { QStringLiteral("Alpha"), QStringLiteral("Beta"),
+                                             QStringLiteral("Gamma") } },
+                              { QStringLiteral("percent_100"), true } });
+        const QString gStack = stResp.value(QStringLiteral("result"))
+                                       .toObject()
+                                       .value(QStringLiteral("name"))
+                                       .toString();
+        CHECK165(!gStack.isEmpty(), "165q: plot.stacked_bars panel failed");
+
+        Matrix *hmMat = w->newMatrix("M165_Q_Heat", 6, 6);
+        for (int r = 0; r < 6; ++r)
+            for (int c = 0; c < 6; ++c)
+                hmMat->setCell(r, c, 10.0 + r * 3.0 + c * 2.5);
+        const QJsonObject hmResp = callRpc(
+                QStringLiteral("plot.matrix"),
+                QJsonObject { { QStringLiteral("matrix"), hmMat->name() },
+                              { QStringLiteral("style"), QStringLiteral("colormap") },
+                              { QStringLiteral("palette"), QStringLiteral("viridis") } });
+        const QString gHeat = hmResp.value(QStringLiteral("result"))
+                                      .toObject()
+                                      .value(QStringLiteral("name"))
+                                      .toString();
+        CHECK165(!gHeat.isEmpty(), "165q: plot.matrix heatmap panel failed");
+
+        const QJsonObject wb2Resp = callRpc(
+                QStringLiteral("stats.weibull"),
+                QJsonObject { { QStringLiteral("table"), wt->name() },
+                              { QStringLiteral("col"), QStringLiteral("Strength_MPa") },
+                              { QStringLiteral("mle"), true },
+                              { QStringLiteral("plot"), true } });
+        const QString gWeib = wb2Resp.value(QStringLiteral("result"))
+                                       .toObject()
+                                       .value(QStringLiteral("graph"))
+                                       .toString();
+        CHECK165(!gWeib.isEmpty(), "165q: stats.weibull panel failed");
+
+        if (!gXY.isEmpty() && !gStack.isEmpty() && !gHeat.isEmpty() && !gWeib.isEmpty()) {
+            const QJsonObject mergeResp = callRpc(
+                    QStringLiteral("graph.merge_graphs"),
+                    QJsonObject { { QStringLiteral("graphs"),
+                                    QJsonArray { gXY, gStack, gHeat, gWeib } },
+                                  { QStringLiteral("rows"), 2 },
+                                  { QStringLiteral("cols"), 2 },
+                                  { QStringLiteral("preset"), QStringLiteral("isij_175mm") },
+                                  { QStringLiteral("panel_labels"), true } });
+            CHECK165(mergeResp.contains(QStringLiteral("result")),
+                     "165q: 2x2 merge_graphs(..., preset='isij_175mm') failed");
+            const QString mergedQName = mergeResp.value(QStringLiteral("result"))
+                                                .toObject()
+                                                .value(QStringLiteral("name"))
+                                                .toString();
+            const QJsonArray mergedWarns = callRpc(
+                    QStringLiteral("graph.inspect"),
+                    QJsonObject { { QStringLiteral("graph"), mergedQName } })
+                                                   .value(QStringLiteral("result"))
+                                                   .toObject()
+                                                   .value(QStringLiteral("warnings"))
+                                                   .toArray();
+            CHECK165(countCode(mergedWarns, QStringLiteral("CALLOUT_OVERLAPS_DATA")) == 0,
+                     "165q: 2x2 isij_175mm merge emitted CALLOUT_OVERLAPS_DATA: "
+                             << formatWarns(mergedWarns));
+            CHECK165(countCode(mergedWarns, QStringLiteral("LEGEND_OVERLAPS_DATA")) == 0,
+                     "165q: 2x2 isij_175mm merge emitted LEGEND_OVERLAPS_DATA: "
+                             << formatWarns(mergedWarns));
+            CHECK165(countCode(mergedWarns, QStringLiteral("TICK_LABEL_COLLISION")) == 0,
+                     "165q: 2x2 isij_175mm merge emitted TICK_LABEL_COLLISION: "
+                             << formatWarns(mergedWarns));
+        }
+    }
+
     if (g165Failures > 0) {
         std::cerr << "[FAIL] Suite 165 completed with " << g165Failures << " failure(s).\n";
         return 1;

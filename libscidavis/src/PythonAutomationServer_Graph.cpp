@@ -656,6 +656,10 @@ bool fitWideCalloutToCanvas(Graph *g, Plot *plt, Legend *tm, int maxAllowedWidth
     return changed;
 }
 
+} // namespace
+
+namespace rpc_internal {
+
 QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJsonObject &params)
 {
     const double padFraction = std::clamp(
@@ -1160,7 +1164,16 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 const bool isLog =
                         (dynamic_cast<const QwtLog10ScaleEngine *>(plt->axisScaleEngine(ax))
                          != nullptr);
-                if (sdiv && !isLog && !isCatAxis) {
+                const bool isWeibullAx = g->hasWeibullProbabilityAxis(ax);
+                const bool isCustomAx = g->hasCustomTickLabels(ax);
+                if (isWeibullAx) {
+                    g->syncCustomAndWeibullAxes();
+                    g->replot();
+                    actionsTaken.append(
+                            QStringLiteral("Re-thinned Weibull probability ticks on layer %1 axis '%2'")
+                                    .arg(li)
+                                    .arg(axisKey));
+                } else if (sdiv && !isLog && !isCatAxis && !isCustomAx) {
                     const double rawLo = sdiv->lowerBound();
                     const double rawHi = sdiv->upperBound();
                     const bool inv = (rawLo > rawHi);
@@ -1236,6 +1249,9 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         break;
                     }
                 }
+                const double curAxPt = (g->axisFont(ax).pointSizeF() > 0.0)
+                        ? g->axisFont(ax).pointSizeF()
+                        : double(g->axisFont(ax).pointSize());
                 if (stillCollides && horiz && allowTickRotation && std::abs(g->labelsRotation(ax)) < 35) {
                     g->setAxisLabelRotation(ax, -35);
                     g->replot();
@@ -1243,16 +1259,19 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             QStringLiteral("Rotated tick labels -35 deg on layer %1 axis '%2'")
                                     .arg(li)
                                     .arg(axisKey));
-                } else if (stillCollides && g->axisFont(ax).pointSize() > 7) {
+                } else if (stillCollides && curAxPt > 7.0) {
                     QFont nf = g->axisFont(ax);
                     nf.setFamily(QStringLiteral("Arial"));
                     nf.setBold(false);
-                    nf.setPointSize(std::max(7, nf.pointSize() - 1));
+                    const double nextAxPt = std::max(7.0, curAxPt - 1.0);
+                    nf.setPointSizeF(nextAxPt);
                     g->setAxisFont(ax, nf);
+                    if (isWeibullAx)
+                        g->syncCustomAndWeibullAxes();
                     g->replot();
                     actionsTaken.append(
                             QStringLiteral("Reduced tick font to %1 pt on layer %2 axis '%3'")
-                                    .arg(nf.pointSize())
+                                    .arg(nextAxPt, 0, 'f', 1)
                                     .arg(li)
                                     .arg(axisKey));
                 }
@@ -1316,7 +1335,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     ~ScopedCalloutHideGuard() { restore(); }
                 };
 
-                auto expandLinearYHeadroom = [&](double frac) -> bool {
+                auto expandLinearYHeadroom = [&](double frac, double botFrac = 0.0) -> bool {
                     bool hasSpec = false;
                     for (QwtPlotItem *it : plt->itemList()) {
                         if (it && it->rtti() == QwtPlotItem::Rtti_PlotSpectrogram) {
@@ -1336,7 +1355,10 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         const double yHi = ysd->upperBound();
                         const double ySpan = yHi - yLo;
                         if (std::isfinite(ySpan) && ySpan > 0.0) {
-                            g->setScale(QwtPlot::yLeft, yLo, yHi + frac * ySpan, 0.0,
+                            const double newLo = (botFrac > 0.0 && std::abs(yLo) > 1e-12)
+                                    ? (yLo - botFrac * ySpan)
+                                    : yLo;
+                            g->setScale(QwtPlot::yLeft, newLo, yHi + frac * ySpan, 0.0,
                                         std::max(4, plt->axisMaxMajor(QwtPlot::yLeft)), 1, 0,
                                         false);
                             added = true;
@@ -1370,8 +1392,14 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             }
                         }
                     }
-                    if (added)
+                    if (added) {
+                        g->syncCustomAndWeibullAxes();
                         g->syncChildLinkedLayers();
+                        for (Graph *cg : ml->layersList()) {
+                            if (cg && cg->linkedParentLayer() == g)
+                                cg->replot();
+                        }
+                    }
                     return added;
                 };
 
@@ -1636,27 +1664,39 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             }
                         }
 
-                        const int w = std::max(12, curRect.width());
-                        const int h = std::max(10, curRect.height());
+                        int w = std::max(12, curRect.width());
+                        int h = std::max(10, curRect.height());
                         int tightW = w;
-                        if (isPinnedX && tm->frameStyle() == Legend::None) {
-                            static const QRegularExpression rxStripHtml(QStringLiteral("<[^>]+>"));
-                            QString plainPin = tm->text();
-                            plainPin.remove(rxStripHtml);
-                            plainPin = plainPin.trimmed();
-                            const int advW = QFontMetrics(tm->font()).horizontalAdvance(plainPin);
-                            if (advW > 0)
-                                tightW = std::clamp(advW + 7, 12, w);
-                        }
-                        const int padX = isPinnedX
-                                ? 4
-                                : ((canvasRect.width() - w >= 2 * spinePad)
-                                           ? spinePad
-                                           : std::max(2, (canvasRect.width() - w) / 2));
-                        const int padTop = (canvasRect.height() - h >= 2 * spinePad)
-                                ? spinePad
-                                : std::max(2, (canvasRect.height() - h) / 2);
-                        const int padBot = isPinnedX ? 4 : padTop;
+                        int padX = spinePad;
+                        int padTop = spinePad;
+                        int padBot = spinePad;
+                        auto refreshCalloutMetrics = [&]() {
+                            curRect = tm->rect();
+                            w = std::max(12, curRect.width());
+                            h = std::max(10, curRect.height());
+                            tightW = w;
+                            if (isPinnedX && tm->frameStyle() == Legend::None) {
+                                static const QRegularExpression rxStripHtml(
+                                        QStringLiteral("<[^>]+>"));
+                                QString plainPin = tm->text();
+                                plainPin.remove(rxStripHtml);
+                                plainPin = plainPin.trimmed();
+                                const int advW =
+                                        QFontMetrics(tm->font()).horizontalAdvance(plainPin);
+                                if (advW > 0)
+                                    tightW = std::clamp(advW + 7, 12, w);
+                            }
+                            padX = isPinnedX
+                                    ? 4
+                                    : ((canvasRect.width() - w >= 2 * spinePad)
+                                               ? spinePad
+                                               : std::max(2, (canvasRect.width() - w) / 2));
+                            padTop = (canvasRect.height() - h >= 2 * spinePad)
+                                    ? spinePad
+                                    : std::max(2, (canvasRect.height() - h) / 2);
+                            padBot = isPinnedX ? 4 : padTop;
+                        };
+                        refreshCalloutMetrics();
                         const QRect safeMarginRect(
                                 padX, padTop,
                                 std::max(1, canvasRect.width() - 2 * padX),
@@ -1680,6 +1720,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         }
 
                         auto searchCalloutPocket = [&](QPoint &outOrigin, int &outHits) {
+                            refreshCalloutMetrics();
                             const int minX = padX;
                             const int maxX = std::max(minX, canvasRect.width() - w - padX);
                             const int minY = padTop;
@@ -1724,12 +1765,12 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 };
                                 for (const auto &off : kOffsets)
                                     candidates.append(curRect.topLeft() + QPoint(off[0], off[1]));
-                                for (int gy = 0; gy < 5; ++gy) {
-                                    for (int gx = 0; gx < 5; ++gx) {
+                                for (int gy = 0; gy < 9; ++gy) {
+                                    for (int gx = 0; gx < 9; ++gx) {
                                         const int cx = minX
-                                                + gx * std::max(4, (maxX - minX) / 4);
+                                                + gx * std::max(2, (maxX - minX) / 8);
                                         const int cy = minY
-                                                + gy * std::max(4, (maxY - minY) / 4);
+                                                + gy * std::max(2, (maxY - minY) / 8);
                                         candidates.append(QPoint(cx, cy));
                                     }
                                 }
@@ -1773,50 +1814,91 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         int bestHits = curHits;
                         searchCalloutPocket(bestOrigin, bestHits);
 
+                        auto refreshAfterHeadroom = [&]() {
+                            if (legVis && g->property("_outsideRightMargin").toInt() <= 0) {
+                                ScopedCalloutHideGuard hg(g);
+                                double sc = 0.0;
+                                g->placeLegendAnchor(Graph::LegendAutoAvoidData, &sc, 10);
+                            }
+                            g->replot();
+                            plt->updateLayout();
+                            canvasRect = plt->canvas()
+                                    ? QRect(0, 0, plt->canvas()->width(),
+                                            plt->canvas()->height())
+                                    : QRect(0, 0, g->width(), g->height());
+                            legVis = g->isLegendVisible() && leg
+                                    && !leg->text().trimmed().isEmpty();
+                            legRect = legVis ? leg->rect() : QRect();
+                            curRect = tm->rect();
+                            placedCalloutRects.clear();
+                            for (int prevTid : g->textMarkerKeys()) {
+                                if (prevTid == tid)
+                                    break;
+                                Legend *prevTm = g->textMarker(prevTid);
+                                if (prevTm && prevTm != leg && prevTm->isVisible()
+                                    && !prevTm->text().trimmed().isEmpty()) {
+                                    QRect pr = prevTm->rect();
+                                    if (isPinnedPeakOrBracketCallout(prevTm->text())
+                                        && prevTm->frameStyle() == Legend::None) {
+                                        static const QRegularExpression rxStripHtmlPrev(
+                                                QStringLiteral("<[^>]+>"));
+                                        QString pPlain = prevTm->text();
+                                        pPlain.remove(rxStripHtmlPrev);
+                                        const int pAdv = QFontMetrics(prevTm->font())
+                                                                 .horizontalAdvance(pPlain.trimmed());
+                                        if (pAdv > 0)
+                                            pr.setWidth(std::clamp(pAdv + 12, 12, pr.width()));
+                                    }
+                                    placedCalloutRects.append(pr);
+                                }
+                            }
+                        };
+
                         // Dual-Y / dense canvas / tall XRD peak headroom escalation
                         if (bestHits > 0 && !addedCalloutHeadroom) {
-                            if (expandLinearYHeadroom(isPinnedX ? 0.26 : 0.22)) {
+                            if (expandLinearYHeadroom(isPinnedX ? 0.26 : 0.22,
+                                                      isPinnedX ? 0.0 : 0.18)) {
                                 addedCalloutHeadroom = true;
-                                if (legVis && g->property("_outsideRightMargin").toInt() <= 0) {
-                                    ScopedCalloutHideGuard hg(g);
-                                    double sc = 0.0;
-                                    g->placeLegendAnchor(Graph::LegendAutoAvoidData, &sc, 10);
-                                }
-                                g->replot();
-                                plt->updateLayout();
-                                canvasRect = plt->canvas()
-                                        ? QRect(0, 0, plt->canvas()->width(),
-                                                plt->canvas()->height())
-                                        : QRect(0, 0, g->width(), g->height());
-                                legVis = g->isLegendVisible() && leg
-                                        && !leg->text().trimmed().isEmpty();
-                                legRect = legVis ? leg->rect() : QRect();
-                                curRect = tm->rect();
-                                placedCalloutRects.clear();
-                                for (int prevTid : g->textMarkerKeys()) {
-                                    if (prevTid == tid)
-                                        break;
-                                    Legend *prevTm = g->textMarker(prevTid);
-                                    if (prevTm && prevTm != leg && prevTm->isVisible()
-                                        && !prevTm->text().trimmed().isEmpty()) {
-                                        QRect pr = prevTm->rect();
-                                        if (isPinnedPeakOrBracketCallout(prevTm->text())
-                                            && prevTm->frameStyle() == Legend::None) {
-                                            static const QRegularExpression rxStripHtmlPrev(
-                                                    QStringLiteral("<[^>]+>"));
-                                            QString pPlain = prevTm->text();
-                                            pPlain.remove(rxStripHtmlPrev);
-                                            const int pAdv = QFontMetrics(prevTm->font())
-                                                                     .horizontalAdvance(pPlain.trimmed());
-                                            if (pAdv > 0)
-                                                pr.setWidth(std::clamp(pAdv + 12, 12, pr.width()));
-                                        }
-                                        placedCalloutRects.append(pr);
-                                    }
-                                }
+                                refreshAfterHeadroom();
                                 searchCalloutPocket(bestOrigin, bestHits);
                                 actionsTaken.append(
                                         QStringLiteral("Added Y-axis headroom on layer %1 for callout clearance")
+                                                .arg(li));
+                            }
+                        }
+
+                        if (bestHits > 0 && !isPinnedX) {
+                            const int axisPt = g->axisTitleFont(QwtPlot::yLeft).pointSize();
+                            const double minCalloutPt =
+                                    (axisPt >= 20 && canvasRect.width() > 380) ? 14.0 : 5.5;
+                            QFont cf = tm->font();
+                            double curPt = (cf.pointSizeF() > 0.0)
+                                    ? cf.pointSizeF()
+                                    : double(std::max(7, cf.pointSize()));
+                            bool shrunkCallout = false;
+                            while (bestHits > 0 && curPt - 0.5 >= minCalloutPt - 1e-6) {
+                                curPt = std::max(minCalloutPt,
+                                                 curPt - (curPt > 14.0 ? 1.0 : 0.5));
+                                cf.setPointSizeF(curPt);
+                                cf.setBold(false);
+                                cf.setHintingPreference(QFont::PreferNoHinting);
+                                tm->setFont(cf);
+                                g->replot();
+                                plt->updateLayout();
+                                shrunkCallout = true;
+                                searchCalloutPocket(bestOrigin, bestHits);
+                            }
+                            if (shrunkCallout) {
+                                actionsTaken.append(
+                                        QStringLiteral("Reduced text callout font to %1 pt on layer %2 for clearance")
+                                                .arg(curPt, 0, 'f', 1)
+                                                .arg(li));
+                            }
+                            if (bestHits > 0 && expandLinearYHeadroom(0.24, 0.24)) {
+                                refreshAfterHeadroom();
+                                searchCalloutPocket(bestOrigin, bestHits);
+                                actionsTaken.append(
+                                        QStringLiteral("Expanded Y-axis headroom on layer %1 after callout fit")
                                                 .arg(li));
                             }
                         }
@@ -1881,10 +1963,6 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
     res[QStringLiteral("actions")] = toJsonArray(actionsTaken);
     return res;
 }
-
-} // namespace
-
-namespace rpc_internal {
 
 int parseAxisId(const QString &axisStr)
 {

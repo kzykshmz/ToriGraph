@@ -4140,24 +4140,74 @@ void Graph::syncCustomAndWeibullAxes()
                 wsd->enableComponent(QwtAbstractScaleDraw::Ticks, true);
             }
 
-            static const double kMajPcts[] = {
-                0.1, 1.0, 5.0, 10.0, 20.0, 63.21205588285577, 90.0, 99.0
+            static const double kMajPriorityPcts[] = {
+                63.21205588285577, 10.0, 99.0, 1.0, 90.0, 5.0, 20.0, 0.1
             };
             static const double kMinPcts[] = {
                 0.2, 0.5, 2.0, 3.0, 15.0, 30.0, 40.0, 50.0, 70.0, 80.0, 95.0, 98.0
             };
             const double eps = 1e-6 * (hi - lo);
+            const bool horizAxis = (a == QwtPlot::xBottom || a == QwtPlot::xTop);
+            QRect cr = d_plot->plotLayout() ? d_plot->plotLayout()->canvasRect() : QRect();
+            if (!cr.isValid() || (horizAxis ? cr.width() : cr.height()) < 20) {
+                d_plot->updateLayout();
+                cr = d_plot->plotLayout() ? d_plot->plotLayout()->canvasRect() : QRect();
+            }
+            double rawSpanPx = horizAxis ? double(cr.width()) : double(cr.height());
+            if (rawSpanPx < 20.0 && d_plot->canvas())
+                rawSpanPx = horizAxis ? double(d_plot->canvas()->width())
+                                      : double(d_plot->canvas()->height());
+            if (rawSpanPx < 20.0)
+                rawSpanPx = double(qMax(120, (horizAxis ? d_plot->width() : d_plot->height()) - 60));
+            const double zoomScale = qMax(0.25, d_plot->displayFontScale());
+            const double effSpanPx = qMin(rawSpanPx, rawSpanPx / zoomScale);
+            const QFont axFont = d_plot->axisFont(a);
+            const double rotRad =
+                    std::abs(double(labelsRotation(a))) * 3.14159265358979323846 / 180.0;
+            const ScaleDraw *activeSd = dynamic_cast<const ScaleDraw *>(d_plot->axisScaleDraw(a));
+
+            struct AcceptedWeibullTick {
+                double px;
+                double halfSpanPx;
+            };
+            QVector<AcceptedWeibullTick> acceptedMaj;
             QwtValueList majTicks, minTicks, emptyMed;
-            for (double p : kMajPcts) {
+            for (double p : kMajPriorityPcts) {
                 const double yv = std::log(-std::log(1.0 - p / 100.0));
-                if (yv >= lo - eps && yv <= hi + eps)
+                if (yv < lo - eps || yv > hi + eps)
+                    continue;
+                const QwtText qtLbl = activeSd
+                        ? activeSd->label(yv)
+                        : QwtText(QLocale::c().toString(p, 'g', 3));
+                const QSizeF lsz = qtLbl.textSize(axFont);
+                const double spanAlongAxis = qMax(10.0,
+                        horizAxis ? (lsz.width() * std::cos(rotRad)
+                                     + lsz.height() * std::sin(rotRad))
+                                  : (lsz.height() * std::cos(rotRad)
+                                     + lsz.width() * std::sin(rotRad)));
+                const double halfSpanPx = 0.5 * spanAlongAxis;
+                const double px = ((yv - lo) / (hi - lo)) * effSpanPx;
+                bool collides = false;
+                for (const AcceptedWeibullTick &acc : acceptedMaj) {
+                    if (std::abs(px - acc.px) - (halfSpanPx + acc.halfSpanPx) < 3.5) {
+                        collides = true;
+                        break;
+                    }
+                }
+                if (collides) {
+                    minTicks += yv;
+                } else {
                     majTicks += yv;
+                    acceptedMaj.append({ px, halfSpanPx });
+                }
             }
             for (double p : kMinPcts) {
                 const double yv = std::log(-std::log(1.0 - p / 100.0));
                 if (yv >= lo - eps && yv <= hi + eps)
                     minTicks += yv;
             }
+            std::sort(majTicks.begin(), majTicks.end());
+            std::sort(minTicks.begin(), minTicks.end());
 
             QwtValueList wTicks[QwtScaleDiv::NTickTypes];
             wTicks[QwtScaleDiv::MinorTick] = minTicks;

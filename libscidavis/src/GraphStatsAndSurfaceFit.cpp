@@ -489,26 +489,36 @@ double statsClipSegmentLengthInRect(double x0, double y0, double x1, double y1, 
     return std::hypot(dx * (t1 - t0), dy * (t1 - t0));
 }
 
-void placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
+double placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
 {
     if (!g || !box)
-        return;
+        return 0.0;
     Plot *pw = g->plotWidget();
     if (!pw || !pw->canvas())
-        return;
+        return 0.0;
 
     g->replot();
     QRect cRect = pw->canvas()->rect();
     QRect bRect = box->rect();
     const int majTickLen = std::max(0, g->majorTickLength());
-    const int pad = std::max({ 14, marginPx, majTickLen + 6 });
+    const double unzoomCw = double(cRect.width()) / qMax(0.25, pw->displayFontScale());
+    const int basePad = (unzoomCw <= 280.0) ? 6 : 14;
+    const int pad = std::max({ basePad, (unzoomCw <= 280.0) ? qMin(marginPx, 6) : marginPx,
+                               majTickLen + 4 });
     QFont fnt = box->font();
     if (fnt.bold()) {
         fnt.setBold(false);
         box->setFont(fnt);
     }
-    while (cRect.width() > 40 && bRect.width() > cRect.width() - 2 * pad && fnt.pointSize() > 7) {
-        fnt.setPointSize(fnt.pointSize() - 1);
+    double fntPt = (fnt.pointSizeF() > 0.0)
+            ? fnt.pointSizeF()
+            : double(std::max(1, fnt.pointSize()));
+    const double minPt = (fntPt >= 16.0 && cRect.width() > 380) ? 14.0 : 5.5;
+    while (cRect.width() > 40 && bRect.width() > cRect.width() - 2 * pad
+           && fntPt - 0.5 >= minPt - 1e-6) {
+        fntPt = std::max(minPt, fntPt - (fntPt > 14.0 ? 1.0 : 0.5));
+        fnt.setPointSizeF(fntPt);
+        fnt.setHintingPreference(QFont::PreferNoHinting);
         box->setFont(fnt);
         g->replot();
         bRect = box->rect();
@@ -544,11 +554,11 @@ void placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
         cands.append({ minL, (minT + maxT) / 2, 0.6 });
         cands.append({ (minL + maxL) / 2, minT, 0.7 });
         cands.append({ (minL + maxL) / 2, maxT, 0.8 });
-        for (int gy = 0; gy < 6; ++gy) {
-            for (int gx = 0; gx < 6; ++gx) {
-                const int lx = minL + qRound((maxL - minL) * (double(gx) / 5.0));
-                const int ty = minT + qRound((maxT - minT) * (double(gy) / 5.0));
-                cands.append({ lx, ty, 1.0 + 0.08 * std::min(gx, 5 - gx) + 0.08 * std::min(gy, 5 - gy) });
+        for (int gy = 0; gy < 9; ++gy) {
+            for (int gx = 0; gx < 9; ++gx) {
+                const int lx = minL + qRound((maxL - minL) * (double(gx) / 8.0));
+                const int ty = minT + qRound((maxT - minT) * (double(gy) / 8.0));
+                cands.append({ lx, ty, 1.0 + 0.05 * std::min(gx, 8 - gx) + 0.05 * std::min(gy, 8 - gy) });
             }
         }
 
@@ -659,10 +669,12 @@ void placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
     int bestL = 0, bestT = 0;
     double bestScore = 0.0;
     if (!solvePlacement(bestL, bestT, bestScore))
-        return;
+        return 0.0;
 
-    while (bestScore >= 25.0 && fnt.pointSize() > 7) {
-        fnt.setPointSize(fnt.pointSize() - 1);
+    while (bestScore >= 25.0 && fntPt - 0.5 >= minPt - 1e-6) {
+        fntPt = std::max(minPt, fntPt - (fntPt > 14.0 ? 1.0 : 0.5));
+        fnt.setPointSizeF(fntPt);
+        fnt.setHintingPreference(QFont::PreferNoHinting);
         box->setFont(fnt);
         g->replot();
         if (!solvePlacement(bestL, bestT, bestScore))
@@ -671,8 +683,11 @@ void placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
 
     const double newX = pw->invTransform(QwtPlot::xBottom, bestL);
     const double newY = pw->invTransform(QwtPlot::yLeft, bestT);
-    if (std::isfinite(newX) && std::isfinite(newY))
+    if (std::isfinite(newX) && std::isfinite(newY)) {
         box->setOriginCoord(newX, newY);
+        g->replot();
+    }
+    return bestScore;
 }
 
 void attachStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
@@ -6367,74 +6382,27 @@ void evalWilcoxonSignedRank(const std::vector<double> &diffs, double &wStatOut, 
     pValOut = std::clamp(2.0 * gsl_cdf_ugaussian_Q(z), 0.0, 1.0);
 }
 
-class WeibullProbScaleDraw : public ScaleDraw
-{
-public:
-    explicit WeibullProbScaleDraw(const ScaleDraw &other) : ScaleDraw(other) {}
-    WeibullProbScaleDraw() : ScaleDraw() {}
-
-    QwtText label(double weibitVal) const override
-    {
-        if (!std::isfinite(weibitVal) || weibitVal < -25.0 || weibitVal > 6.0)
-            return QwtText();
-        const double pfPct = 100.0 * (1.0 - std::exp(-std::exp(weibitVal)));
-        if (!(pfPct > 0.0 && pfPct < 100.0))
-            return QwtText();
-        // Snap standard probability paper levels (1, 5, 10, 20, 50, 63.2, 90, 99%)
-        static const double kStdPct[] = { 0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 30.0,
-                                          50.0, 63.21205588, 80.0, 90.0, 95.0, 99.0, 99.9 };
-        static const char *kStdLbl[] = { "0.1", "0.5", "1",  "2",    "5",  "10", "20", "30",
-                                         "50",  "63.2", "80", "90",  "95", "99", "99.9" };
-        for (size_t k = 0; k < sizeof(kStdPct) / sizeof(kStdPct[0]); ++k) {
-            const double wTarget = std::log(-std::log(1.0 - 0.01 * kStdPct[k]));
-            if (std::fabs(weibitVal - wTarget) <= 1e-3)
-                return QwtText(QString::fromLatin1(kStdLbl[k]));
-        }
-        return QwtText(QString::number(pfPct, 'g', 3));
-    }
-};
-
 void syncWeibullProbRightAxis(Graph *parentG, Graph *linkedG)
 {
     if (!parentG || !linkedG || !parentG->plotWidget() || !linkedG->plotWidget())
         return;
     Plot *pPlot = parentG->plotWidget();
-    Plot *cPlot = linkedG->plotWidget();
-    const QwtScaleDiv *yDiv = pPlot->axisScaleDiv(QwtPlot::yLeft);
-    if (!yDiv)
-        return;
-    const double wLo = std::min(yDiv->lowerBound(), yDiv->upperBound());
-    const double wHi = std::max(yDiv->lowerBound(), yDiv->upperBound());
-    if (!(wHi > wLo) || !std::isfinite(wLo) || !std::isfinite(wHi))
-        return;
-
-    // Keep 50% on minor ticks so '50' (-0.3665 weibits) never collides vertically with '63.2' (0.0 weibits)
-    static const double kMajorProbsPct[] = { 1.0, 5.0, 10.0, 20.0, 63.21205588, 90.0, 99.0 };
-    static const double kMinorProbsPct[] = { 0.5, 2.0, 3.0, 15.0, 30.0, 50.0, 80.0, 95.0 };
-
-    QwtValueList majTicks, minTicks, medTicks;
-    for (double pPct : kMajorProbsPct) {
-        const double w = std::log(-std::log(1.0 - 0.01 * pPct));
-        if (w >= wLo - 1e-6 && w <= wHi + 1e-6)
-            majTicks.append(w);
-    }
-    for (double pPct : kMinorProbsPct) {
-        const double w = std::log(-std::log(1.0 - 0.01 * pPct));
-        if (w >= wLo - 1e-6 && w <= wHi + 1e-6)
-            minTicks.append(w);
-    }
-    QwtValueList ticks[QwtScaleDiv::NTickTypes];
-    ticks[QwtScaleDiv::MinorTick] = minTicks;
-    ticks[QwtScaleDiv::MajorTick] = majTicks;
-    QwtScaleDiv rightDiv(wLo, wHi, ticks);
-    cPlot->setAxisScaleDiv(QwtPlot::yRight, rightDiv);
     pPlot->setMajorTicksType(QwtPlot::yRight, ScaleDraw::None);
     pPlot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::None);
     if (QwtScaleDraw *pSdR = pPlot->axisScaleDraw(QwtPlot::yRight))
         pSdR->enableComponent(QwtAbstractScaleDraw::Labels, false);
+    if (!linkedG->hasWeibullProbabilityAxis(QwtPlot::yRight))
+        linkedG->setWeibullProbabilityAxis(QwtPlot::yRight, true);
+    else
+        linkedG->syncCustomAndWeibullAxes();
 }
 
 } // namespace
+
+double GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(Graph *g, Legend *box, int marginPx)
+{
+    return placeStatsCalloutAutoAvoid(g, box, marginPx);
+}
 
 double GraphStatsAndSurfaceFit::jisR1625UnbiasingFactor(int n)
 {
@@ -7143,17 +7111,6 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
                         QObject::tr("Failure probability, <i>P</i><sub>f</sub> / %"));
                 linked->setWeibullProbabilityAxis(QwtPlot::yRight, true);
                 Plot *cPlot = linked->plotWidget();
-                if (!linked->hasWeibullProbabilityAxis(QwtPlot::yRight)) {
-                    WeibullProbScaleDraw *probSd = nullptr;
-                    if (auto *origSd = dynamic_cast<ScaleDraw *>(cPlot->axisScaleDraw(QwtPlot::yRight)))
-                        probSd = new WeibullProbScaleDraw(*origSd);
-                    else
-                        probSd = new WeibullProbScaleDraw();
-                    probSd->setMajorTicksStyle(ScaleDraw::In);
-                    probSd->setMinorTicksStyle(ScaleDraw::In);
-                    probSd->enableComponent(QwtAbstractScaleDraw::Labels, true);
-                    cPlot->setAxisScaleDraw(QwtPlot::yRight, probSd);
-                }
                 cPlot->setMajorTicksType(QwtPlot::yRight, ScaleDraw::In);
                 cPlot->setMinorTicksType(QwtPlot::yRight, ScaleDraw::In);
                 linked->drawCanvasFrame(false, 0);

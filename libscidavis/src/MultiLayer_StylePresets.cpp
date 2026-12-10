@@ -102,6 +102,7 @@
 #include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
 #include "CanvasInlineTextEditor.h"
+#include "GraphStatsAndSurfaceFit.h"
 #include "ModernRibbonAndHud.h"
 #include "ModernUiTheme.h"
 #include "I18nJapanese.h"
@@ -380,6 +381,17 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
 
     static const QRegularExpression kBoldTagRx(QStringLiteral("</?b\\s*>"),
                                                QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression kPanelLabelMarkerRx(
+            QStringLiteral("^\\s*\\(?[A-Za-z0-9]{1,2}\\)?\\.?\\s*$"));
+    auto isFitCalloutText = [](const QString &trimmedMrkText) -> bool {
+        return trimmedMrkText.contains(QStringLiteral("R\u00B2"))
+                || trimmedMrkText.contains(QLatin1String("R^2"))
+                || trimmedMrkText.contains(QLatin1String("Chi^2"))
+                || trimmedMrkText.contains(QLatin1String("ln <i>L</i>"))
+                || trimmedMrkText.contains(QLatin1String("ln L"))
+                || (trimmedMrkText.contains(QLatin1Char('='))
+                    && trimmedMrkText.contains(QStringLiteral("\u00B1")));
+    };
 
     QVector<bool> legendWasDefaultTopLeft(graphsList.count(), false);
 
@@ -670,8 +682,6 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             gr->setAxisTitleFont(QwtPlot::yRight, useCbTitle);
         }
 
-        static const QRegularExpression kPanelLabelMarkerRx(
-                QStringLiteral("^\\s*\\(?[A-Za-z0-9]{1,2}\\)?\\.?\\s*$"));
         gr->setTextMarkerDefaults(legFrame, legFnt, QColor(Qt::black), legBg);
         const QVector<int> txtKeys = gr->textMarkerKeys();
         for (int k = 0; k < txtKeys.size(); ++k) {
@@ -684,11 +694,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                                         || rawMrkText.contains(QLatin1String("\\c{"))
                                         || rawMrkText.contains(QLatin1String("\\p{")));
             const bool isPanelLabel = kPanelLabelMarkerRx.match(trimmedMrkText).hasMatch();
-            const bool isFitCallout = trimmedMrkText.contains(QStringLiteral("R\u00B2"))
-                    || trimmedMrkText.contains(QLatin1String("R^2"))
-                    || trimmedMrkText.contains(QLatin1String("Chi^2"))
-                    || (trimmedMrkText.contains(QLatin1Char('='))
-                        && trimmedMrkText.contains(QStringLiteral("\u00B1")));
+            const bool isFitCallout = isFitCalloutText(trimmedMrkText);
             const bool isSigLabel = !isCurveLegend && !isPanelLabel && !isFitCallout
                     && (trimmedMrkText == QLatin1String("*")
                         || trimmedMrkText == QLatin1String("**")
@@ -1585,6 +1591,141 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             if (newX != finalLr.left() || newY != finalLr.top()) {
                 legPtr->setOrigin(QPoint(newX, newY));
                 plLeg->replot();
+            }
+        }
+    }
+    auto expandPresetLinearYHeadroom = [](Graph *gr, double topFrac, double botFrac) -> bool {
+        Plot *plt = gr ? gr->plotWidget() : nullptr;
+        if (!gr || !plt || gr->axisBreak(QwtPlot::yLeft).enabled)
+            return false;
+        for (QwtPlotItem *it : plt->itemList()) {
+            if (it && it->rtti() == QwtPlotItem::Rtti_PlotSpectrogram)
+                return false;
+        }
+        const bool yLog = (dynamic_cast<const QwtLog10ScaleEngine *>(
+                                   plt->axisScaleEngine(QwtPlot::yLeft))
+                           != nullptr);
+        const QwtScaleDiv *ysd = plt->axisScaleDiv(QwtPlot::yLeft);
+        if (yLog || !ysd || !(ysd->lowerBound() < ysd->upperBound()))
+            return false;
+        const double yLo = ysd->lowerBound();
+        const double yHi = ysd->upperBound();
+        const double ySpan = yHi - yLo;
+        if (!std::isfinite(ySpan) || ySpan <= 0.0)
+            return false;
+        const double newLo = (botFrac > 0.0 && std::abs(yLo) > 1e-12)
+                ? (yLo - botFrac * ySpan)
+                : yLo;
+        const double newHi = yHi + topFrac * ySpan;
+        gr->setScale(QwtPlot::yLeft, newLo, newHi, 0.0,
+                     qMax(4, plt->axisMaxMajor(QwtPlot::yLeft)), 1, 0, false);
+        gr->syncCustomAndWeibullAxes();
+        gr->syncChildLinkedLayers();
+        plt->replot();
+        plt->updateLayout();
+        plt->replot();
+        return true;
+    };
+    for (int i = 0; i < graphsList.count(); ++i) {
+        Graph *gr = (Graph *)graphsList.at(i);
+        if (!gr || !gr->plotWidget())
+            continue;
+        gr->plotWidget()->updateLayout();
+        gr->syncCustomAndWeibullAxes();
+        gr->plotWidget()->replot();
+        if (d_inset_specs.contains(gr) || gr->linkedParentLayer())
+            continue;
+        const QVariant ancPostProp = gr->plotWidget()->property("_toriLegendAnchor");
+        const bool autoLegendAllowed = !gr->isPiePlot() && !gr->isTernaryPlot()
+                && !gr->isPolarPlot() && !gr->isPoleFigurePlot() && gr->hasLegend()
+                && gr->isLegendVisible() && gr->legend()
+                && gr->plotWidget()->property("_outsideRightMargin").toInt() <= 0
+                && (legendWasDefaultTopLeft[i] || isSlidePreset || !gr->lineMarkerKeys().isEmpty()
+                    || !gr->textMarkerKeys().isEmpty())
+                && (!ancPostProp.isValid()
+                    || ancPostProp.toInt() == int(Graph::LegendAutoAvoidData));
+        auto healLegendOverlap = [&](Legend *legPtr) {
+            Plot *plLeg = gr->plotWidget();
+            const QRect crZ = plLeg->plotLayout()->canvasRect();
+            auto measureLegHits = [&]() -> int {
+                plLeg->replot();
+                plLeg->updateLayout();
+                plLeg->replot();
+                return gr->countRectCurveOverlapSamples(legPtr->rect(), 0);
+            };
+            int legHits = measureLegHits();
+            if (legHits > 0) {
+                gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
+                legHits = measureLegHits();
+            }
+            if (legHits > 0 && gr->curves() >= 2 && legPtr->numColumns() == 1
+                && crZ.width() >= 60 && legPtr->rect().width() * 17 < crZ.width() * 14) {
+                const int prevCols = legPtr->numColumns();
+                legPtr->setNumColumns(2);
+                gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
+                const int twoColHits = measureLegHits();
+                if (twoColHits < legHits) {
+                    legHits = twoColHits;
+                } else {
+                    legPtr->setNumColumns(prevCols);
+                    gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
+                    legHits = measureLegHits();
+                }
+            }
+            if (legHits > 0) {
+                QFont lf = legPtr->font();
+                double curPt = (lf.pointSizeF() > 0.0) ? lf.pointSizeF()
+                                                       : double(qMax(6, lf.pointSize()));
+                const double floorPt = (isSlidePreset && spec.pageWidthMm > 120.0) ? 16.0 : 5.5;
+                while (legHits > 0 && curPt > floorPt + 0.05) {
+                    curPt = qMax(floorPt, curPt - (curPt > 14.0 ? 1.0 : 0.5));
+                    lf.setPointSizeF(curPt);
+                    lf.setHintingPreference(QFont::PreferNoHinting);
+                    legPtr->setFont(lf);
+                    gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
+                    legHits = measureLegHits();
+                }
+            }
+            for (int lPass = 0;
+                 lPass < 2 && legHits > 0 && expandPresetLinearYHeadroom(gr, 0.35, 0.05);
+                 ++lPass) {
+                gr->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 6);
+                legHits = measureLegHits();
+            }
+            plLeg->replot();
+        };
+        if (autoLegendAllowed)
+            healLegendOverlap(gr->legend());
+        const QVector<int> txtKeysPost = gr->textMarkerKeys();
+        for (int k = 0; k < txtKeysPost.size(); ++k) {
+            Legend *mrk = gr->textMarker(txtKeysPost[k]);
+            if (!mrk || mrk == gr->legend() || !mrk->isVisible())
+                continue;
+            const QString t = mrk->text().trimmed();
+            if (t.isEmpty() || kPanelLabelMarkerRx.match(t).hasMatch())
+                continue;
+            const bool isCallout = mrk->frameStyle() != Legend::None || isFitCalloutText(t);
+            if (isCallout) {
+                double cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
+                int calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
+                for (int hPass = 0; hPass < 3 && (cScore >= 25.0 || calloutHits > 0); ++hPass) {
+                    const QRect crNow = gr->plotWidget()->plotLayout()->canvasRect();
+                    const bool inLowerHalf = mrk->rect().center().y() > crNow.center().y();
+                    if (!expandPresetLinearYHeadroom(gr, inLowerHalf ? 0.28 : 0.42,
+                                                     inLowerHalf ? 0.42 : 0.28))
+                        break;
+                    if (autoLegendAllowed) {
+                        const bool wasVis = mrk->isVisible();
+                        mrk->setVisible(false);
+                        healLegendOverlap(gr->legend());
+                        mrk->setVisible(wasVis);
+                    }
+                    cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
+                    calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);
+                }
+                gr->syncCustomAndWeibullAxes();
+                gr->syncChildLinkedLayers();
+                gr->plotWidget()->replot();
             }
         }
     }
