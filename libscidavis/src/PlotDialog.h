@@ -37,6 +37,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QFontComboBox;
 class QLabel;
 class QLineEdit;
 class QListWidget;
@@ -332,8 +333,15 @@ private:
     QWidget *labelPage = nullptr;
     QCheckBox *boxEnableDataLabels = nullptr;
     QComboBox *comboDataLabelFormat = nullptr;
+    QComboBox *comboDataLabelColumn = nullptr;
+    QFontComboBox *comboDataLabelFontFamily = nullptr;
+    QCheckBox *boxDataLabelBold = nullptr;
+    QCheckBox *boxDataLabelItalic = nullptr;
     QSpinBox *boxDataLabelSize = nullptr;
     ColorButton *boxDataLabelColor = nullptr;
+    QComboBox *comboDataLabelPosition = nullptr;
+    QSpinBox *boxDataLabelOffsetX = nullptr;
+    QSpinBox *boxDataLabelOffsetY = nullptr;
     QTabWidget *privateTabWidget;
     QWidget *errorsPage, *spectrogramPage;
     QGroupBox *fillGroupBox;

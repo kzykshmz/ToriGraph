@@ -1198,6 +1198,10 @@ bool MultiLayer::restorePhase5Tag(const QString &line)
                                          cleanToken(parts.at(10)).toDouble(),
                                          cleanToken(parts.at(11)).toDouble());
             }
+            if (parts.size() >= 13)
+                ps.yAxis = (cleanToken(parts.at(12)).toInt() == QwtPlot::yRight)
+                        ? QwtPlot::yRight
+                        : QwtPlot::yLeft;
             if (ps.childIdx >= 0 && ps.sourceIdx >= 0) {
                 d_pending_inset_specs.append(ps);
                 if (ps.childIdx < graphsList.count() && ps.sourceIdx < graphsList.count()) {
@@ -1209,6 +1213,7 @@ bool MultiLayer::restorePhase5Tag(const QString &line)
                         spec.normGeo = ps.relRect;
                         spec.zoomDataRect = ps.zoomDataRect;
                         spec.showConnectors = ps.showConnectors;
+                        spec.yAxis = ps.yAxis;
                         d_inset_specs[cGr] = spec;
                     }
                 }
@@ -1312,9 +1317,16 @@ void MultiLayer::finalizePhase5Restore()
                 spec.normGeo = ps.relRect;
                 spec.showConnectors = ps.showConnectors;
                 spec.zoomDataRect = ps.zoomDataRect;
+                spec.yAxis = ps.yAxis;
+                if (spec.yAxis != QwtPlot::yRight) {
+                    const int inferredY = resolveInsetYAxis(cGr, sGr);
+                    if (inferredY == QwtPlot::yRight && spec.zoomDataRect.isEmpty())
+                        spec.yAxis = QwtPlot::yRight;
+                }
                 if (spec.zoomDataRect.isEmpty() && cGr->plotWidget()) {
+                    const int yAx = (spec.yAxis == QwtPlot::yRight) ? QwtPlot::yRight : QwtPlot::yLeft;
                     const QwtScaleDiv *xsd = cGr->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
-                    const QwtScaleDiv *ysd = cGr->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+                    const QwtScaleDiv *ysd = cGr->plotWidget()->axisScaleDiv(yAx);
                     if (xsd && ysd) {
                         const double xLo = qMin(xsd->lowerBound(), xsd->upperBound());
                         const double xHi = qMax(xsd->lowerBound(), xsd->upperBound());
@@ -2811,9 +2823,19 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
                                       || d_base_page_px != prevBasePagePx);
             const bool freePx =
                     (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-            if (originMode || !pageChanged) {
+            if (!pageChanged) {
                 if (preservedWindowGeo.isValid() && this->geometry() != preservedWindowGeo)
                     this->setGeometry(preservedWindowGeo);
+            } else if (originMode) {
+                if (savedNormalWinSz.width() >= 120 && savedNormalWinSz.height() >= 120) {
+                    if (preservedWindowGeo.isValid() && this->pos() != preservedWindowGeo.topLeft())
+                        this->move(preservedWindowGeo.topLeft());
+                    if (this->size() != savedNormalWinSz)
+                        this->resize(savedNormalWinSz);
+                } else if (preservedWindowGeo.isValid()
+                           && this->geometry() != preservedWindowGeo) {
+                    this->setGeometry(preservedWindowGeo);
+                }
             } else if (!freePx) {
                 resizeMultiLayerSubWindowForCanvas(this, widget(), d_layer_pill_frame,
                                                    targetCanvasSz.width(), targetCanvasSz.height(),
@@ -3313,10 +3335,12 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
                     inPlot->updateLayout();
                     avoidBoxes.append(QRectF(inset->pos(), inPlot->size()));
                 }
+                const int insetYAx = resolveInsetYAxis(inset, gr);
+                const QwtScaleMap insetYMap = plot->canvasMap(insetYAx);
                 QRectF zoomData = spec.zoomDataRect;
                 if (inPlot) {
                     const QwtScaleDiv *ixSd = inPlot->axisScaleDiv(QwtPlot::xBottom);
-                    const QwtScaleDiv *iySd = inPlot->axisScaleDiv(QwtPlot::yLeft);
+                    const QwtScaleDiv *iySd = inPlot->axisScaleDiv(insetYAx);
                     if (ixSd && iySd) {
                         const double xLo = qMin(ixSd->lowerBound(), ixSd->upperBound());
                         const double xHi = qMax(ixSd->lowerBound(), ixSd->upperBound());
@@ -3333,8 +3357,8 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
                     continue;
                 const double rx0 = innerCanvas.left() + xMap.xTransform(zoomData.left());
                 const double rx1 = innerCanvas.left() + xMap.xTransform(zoomData.right());
-                const double ry0 = innerCanvas.top() + yMap.xTransform(zoomData.top());
-                const double ry1 = innerCanvas.top() + yMap.xTransform(zoomData.bottom());
+                const double ry0 = innerCanvas.top() + insetYMap.xTransform(zoomData.top());
+                const double ry1 = innerCanvas.top() + insetYMap.xTransform(zoomData.bottom());
                 if (!std::isfinite(rx0) || !std::isfinite(rx1) || !std::isfinite(ry0)
                     || !std::isfinite(ry1))
                     continue;
@@ -3616,10 +3640,12 @@ void MultiLayer::drawPanelLabels(QPainter *painter, const QPoint &originOffset) 
                         inPlot->updateLayout();
                     avoidBoxes.append(QRectF(inset->pos(), inPlot->size()));
                 }
+                const int insetYAx = resolveInsetYAxis(inset, gr);
+                const QwtScaleMap insetYMap = plot->canvasMap(insetYAx);
                 QRectF zoomData = spec.zoomDataRect;
                 if (inPlot) {
                     const QwtScaleDiv *ixSd = inPlot->axisScaleDiv(QwtPlot::xBottom);
-                    const QwtScaleDiv *iySd = inPlot->axisScaleDiv(QwtPlot::yLeft);
+                    const QwtScaleDiv *iySd = inPlot->axisScaleDiv(insetYAx);
                     if (ixSd && iySd) {
                         const double xLo = qMin(ixSd->lowerBound(), ixSd->upperBound());
                         const double xHi = qMax(ixSd->lowerBound(), ixSd->upperBound());
@@ -3636,8 +3662,8 @@ void MultiLayer::drawPanelLabels(QPainter *painter, const QPoint &originOffset) 
                     continue;
                 const double rx0 = innerCanvas.left() + xMap.xTransform(zoomData.left());
                 const double rx1 = innerCanvas.left() + xMap.xTransform(zoomData.right());
-                const double ry0 = innerCanvas.top() + yMap.xTransform(zoomData.top());
-                const double ry1 = innerCanvas.top() + yMap.xTransform(zoomData.bottom());
+                const double ry0 = innerCanvas.top() + insetYMap.xTransform(zoomData.top());
+                const double ry1 = innerCanvas.top() + insetYMap.xTransform(zoomData.bottom());
                 if (!std::isfinite(rx0) || !std::isfinite(rx1) || !std::isfinite(ry0)
                     || !std::isfinite(ry1))
                     continue;
@@ -3836,9 +3862,10 @@ void MultiLayer::drawInsetConnectors(QPainter *painter, const QPoint &originOffs
             || inCanvasLocal.width() < 12 || inCanvasLocal.height() < 12)
             continue;
 
+        const int insetYAx = resolveInsetYAxis(inset, src);
         QRectF zoomData = spec.zoomDataRect;
         if (const QwtScaleDiv *ixSd = inPlot->axisScaleDiv(QwtPlot::xBottom)) {
-            if (const QwtScaleDiv *iySd = inPlot->axisScaleDiv(QwtPlot::yLeft)) {
+            if (const QwtScaleDiv *iySd = inPlot->axisScaleDiv(insetYAx)) {
                 const double xLo = qMin(ixSd->lowerBound(), ixSd->upperBound());
                 const double xHi = qMax(ixSd->lowerBound(), ixSd->upperBound());
                 const double yLo = qMin(iySd->lowerBound(), iySd->upperBound());
@@ -3856,7 +3883,7 @@ void MultiLayer::drawInsetConnectors(QPainter *painter, const QPoint &originOffs
         const QPoint srcOrigin = src->pos() + srcCanvasLocal.topLeft() + originOffset;
         const QRectF srcCanvasRectF(srcOrigin, srcCanvasLocal.size());
         const QwtScaleMap xMap = srcPlot->canvasMap(QwtPlot::xBottom);
-        const QwtScaleMap yMap = srcPlot->canvasMap(QwtPlot::yLeft);
+        const QwtScaleMap yMap = srcPlot->canvasMap(insetYAx);
 
         const double rx0 = srcOrigin.x() + xMap.xTransform(zoomData.left());
         const double rx1 = srcOrigin.x() + xMap.xTransform(zoomData.right());

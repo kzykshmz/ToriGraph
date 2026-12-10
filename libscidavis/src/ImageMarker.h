@@ -66,6 +66,15 @@ class ImageMarker : public PlotEnrichement
 public:
     //! Construct an image marker from a file name.
     ImageMarker(const QString &fn);
+    //! Construct an image marker from an in-memory QImage (e.g. clipboard paste).
+    ImageMarker(const QImage &img, const QString &fn = QString());
+    //! Construct an image marker from a QPixmap (for copying embedded images).
+    ImageMarker(const QPixmap &pix, const QString &fn = QString());
+
+    //! Encode the current pixmap as Base64 PNG bytes for self-contained XML storage.
+    QString toPngBase64() const;
+    //! Decode Base64 PNG data (raw or "data:image/png;base64,..." URI) into #d_pic.
+    bool loadFromPngBase64(const QString &encoded);
 
     //! Return bounding rectangle in paint coordinates.
     QRect rect() const;

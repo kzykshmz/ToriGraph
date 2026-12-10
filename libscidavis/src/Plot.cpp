@@ -1207,6 +1207,7 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
         painter->setClipRect(rect);
 
         const int nCurves = g->curves();
+        const int xOffset = qMax(4, qRound(5.0 * devScale));
         const int yOffset = qMax(4, qRound(5.0 * devScale));
         const int pad = qMax(2, qRound(2.0 * devScale));
         for (int ci = 0; ci < nCurves; ++ci) {
@@ -1221,6 +1222,10 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
             const DataCurve *dc = dynamic_cast<const DataCurve *>(cv);
 
             QFont fnt = painter->font();
+            if (!spec.fontFamily.trimmed().isEmpty())
+                fnt.setFamily(spec.fontFamily.trimmed());
+            fnt.setBold(spec.bold);
+            fnt.setItalic(spec.italic);
             const double pt = double(spec.fontSize > 0 ? spec.fontSize : 9);
             fnt.setPointSizeF(qBound(4.0, pt * devScale, 96.0));
             painter->setFont(fnt);
@@ -1228,6 +1233,22 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                     ? spec.color
                     : cv->pen().color();
             painter->setPen(penCol.isValid() ? penCol : QColor(Qt::black));
+
+            Table *lblTbl = (spec.format == 3 && dc) ? dc->table() : nullptr;
+            int lblColIdx = -1;
+            if (lblTbl) {
+                if (!spec.labelColumn.trimmed().isEmpty())
+                    lblColIdx = lblTbl->colIndex(spec.labelColumn.trimmed());
+                if (lblColIdx < 0) {
+                    for (int c = 0; c < lblTbl->numCols(); ++c) {
+                        const Column *colPtr = lblTbl->column(c);
+                        if (colPtr && colPtr->property("_tg_label_role").toBool()) {
+                            lblColIdx = c;
+                            break;
+                        }
+                    }
+                }
+            }
 
             const QFontMetrics fm(fnt);
             const QwtScaleMap &xMap = map[cv->xAxis()];
@@ -1238,8 +1259,19 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
             for (int pi = 0; pi < nPts; ++pi) {
                 if (dc && dc->isPointMasked(pi))
                     continue;
-                const double xv = cv->x(pi);
-                const double yv = cv->y(pi);
+                double xv = cv->x(pi);
+                double yv = cv->y(pi);
+                if (const auto *bc = dynamic_cast<const QwtBarCurve *>(cv)) {
+                    if (bc->isStacked() && bc->stackMode() != QwtBarCurve::StackPrecomputed) {
+                        double baseVal = 0.0, topVal = 0.0;
+                        if (bc->stackedValueRange(pi, baseVal, topVal)) {
+                            if (bc->orientation() == QwtBarCurve::Vertical)
+                                yv = topVal;
+                            else
+                                xv = topVal;
+                        }
+                    }
+                }
                 if (!std::isfinite(xv) || !std::isfinite(yv))
                     continue;
                 const double px = xMap.xTransform(xv);
@@ -1255,6 +1287,16 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                                    .arg(QString::number(xv, 'g', 5), QString::number(yv, 'g', 5));
                 } else if (spec.format == 2) {
                     text = QString::number(pi + 1);
+                } else if (spec.format == 3) {
+                    if (lblTbl && lblColIdx >= 0) {
+                        int row = dc ? dc->tableRow(pi) : pi;
+                        if (row < 0 && dc)
+                            row = dc->startRow() + pi;
+                        if (row >= 0 && row < lblTbl->numRows())
+                            text = lblTbl->text(row, lblColIdx).trimmed();
+                    }
+                    if (text.isEmpty())
+                        continue;
                 } else {
                     text = QString::number(yv, 'g', 5);
                 }
@@ -1262,10 +1304,39 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                 const QRect br = fm.boundingRect(text);
                 double tx = px - 0.5 * double(br.width());
                 double ty = py - yOffset - double(br.height());
-                if (ty < double(rect.top() + 2))
+                switch (spec.position) {
+                case Graph::CurveLabelSpec::PosAbove:
+                    tx = px - 0.5 * double(br.width());
+                    ty = py - yOffset - double(br.height());
+                    break;
+                case Graph::CurveLabelSpec::PosBelow:
+                    tx = px - 0.5 * double(br.width());
                     ty = py + yOffset;
+                    break;
+                case Graph::CurveLabelSpec::PosLeft:
+                    tx = px - xOffset - double(br.width());
+                    ty = py - 0.5 * double(br.height());
+                    break;
+                case Graph::CurveLabelSpec::PosRight:
+                    tx = px + xOffset;
+                    ty = py - 0.5 * double(br.height());
+                    break;
+                case Graph::CurveLabelSpec::PosCenter:
+                    tx = px - 0.5 * double(br.width());
+                    ty = py - 0.5 * double(br.height());
+                    break;
+                case Graph::CurveLabelSpec::PosAutoAbove:
+                default:
+                    if (ty < double(rect.top() + 2))
+                        ty = py + yOffset;
+                    break;
+                }
+                tx += double(spec.offsetX) * devScale;
+                ty += double(spec.offsetY) * devScale;
                 tx = qBound(double(rect.left() + 2), tx,
                             qMax(double(rect.left() + 2), double(rect.right() - br.width() - 2)));
+                ty = qBound(double(rect.top() + 2), ty,
+                            qMax(double(rect.top() + 2), double(rect.bottom() - br.height() - 2)));
                 const QRectF labelRect(tx, ty, double(br.width()), double(br.height()));
                 const QRectF padded = labelRect.adjusted(-pad, -pad, pad, pad);
                 bool overlaps = false;
@@ -3644,32 +3715,62 @@ bool Plot::eventFilter(QObject *object, QEvent *e)
         case QEvent::Wheel: {
             QWheelEvent *we = static_cast<QWheelEvent *>(e);
             const Qt::KeyboardModifiers mods = we->modifiers();
-            if (mods & Qt::ControlModifier) {
+            MultiLayer *mlParent = g ? g->multiLayerParent() : nullptr;
+            const bool originUi = (mlParent && mlParent->isOriginProStyle());
+            if (!originUi && (mods & Qt::ControlModifier)) {
                 we->ignore();
                 return false;
             }
             if (g && (g->zoomOn() || g->activeTool()))
                 return QwtPlot::eventFilter(object, e);
 
+            // B-04: In GUI 1.0.0 (isOriginProStyle), wheel over the canvas scrolls the page
+            // (Shift+Wheel horizontally); zooming axes from the canvas requires Ctrl+Wheel.
+            if (originUi && !(mods & Qt::ControlModifier) && !d_x_pressed && !d_y_pressed
+                && !d_z_pressed) {
+                QScrollArea *cs = mlParent->findChild<QScrollArea *>(
+                        QStringLiteral("MultiLayerCanvasScroll"));
+                if (cs) {
+                    const bool horiz = (mods & Qt::ShiftModifier)
+                            || (we->angleDelta().y() == 0 && we->angleDelta().x() != 0);
+                    QScrollBar *sb = horiz ? cs->horizontalScrollBar() : cs->verticalScrollBar();
+                    if (sb && sb->maximum() > sb->minimum()) {
+                        int d = horiz ? (we->angleDelta().x() != 0 ? we->angleDelta().x()
+                                                                   : we->angleDelta().y())
+                                      : we->angleDelta().y();
+                        if (d == 0)
+                            d = horiz ? we->pixelDelta().x() : we->pixelDelta().y();
+                        if (d != 0) {
+                            const int step = qRound((double(d) / 120.0)
+                                                    * double(qMax(12, sb->singleStep() * 3)));
+                            sb->setValue(sb->value() - (step != 0 ? step : (d > 0 ? 12 : -12)));
+                            we->accept();
+                            return true;
+                        }
+                    }
+                }
+                we->ignore();
+                return false;
+            }
+
             // When the page is zoomed in (> 101%) and scrollbars are active, let plain
             // unmodified wheel events scroll the page viewport instead of accidentally
             // rescaling and locking carefully formatted plot axes. Normal 100% view
             // (Suite 6) and modifier/hotkey wheel gestures keep zooming axes as before.
-            if (mods == Qt::NoModifier && !d_x_pressed && !d_y_pressed && !d_z_pressed && g) {
-                if (MultiLayer *ml = g->multiLayerParent()) {
-                    if (ml->pageZoom() > 1.01) {
-                        QScrollArea *cs = ml->findChild<QScrollArea *>(
-                                QStringLiteral("MultiLayerCanvasScroll"));
-                        const bool vScrollActive = cs && cs->verticalScrollBar()
-                                && cs->verticalScrollBar()->maximum()
-                                        > cs->verticalScrollBar()->minimum();
-                        const bool hScrollActive = cs && cs->horizontalScrollBar()
-                                && cs->horizontalScrollBar()->maximum()
-                                        > cs->horizontalScrollBar()->minimum();
-                        if (!cs || vScrollActive || hScrollActive) {
-                            we->ignore();
-                            return false;
-                        }
+            if (!originUi && mods == Qt::NoModifier && !d_x_pressed && !d_y_pressed
+                && !d_z_pressed && mlParent) {
+                if (mlParent->pageZoom() > 1.01) {
+                    QScrollArea *cs = mlParent->findChild<QScrollArea *>(
+                            QStringLiteral("MultiLayerCanvasScroll"));
+                    const bool vScrollActive = cs && cs->verticalScrollBar()
+                            && cs->verticalScrollBar()->maximum()
+                                    > cs->verticalScrollBar()->minimum();
+                    const bool hScrollActive = cs && cs->horizontalScrollBar()
+                            && cs->horizontalScrollBar()->maximum()
+                                    > cs->horizontalScrollBar()->minimum();
+                    if (!cs || vScrollActive || hScrollActive) {
+                        we->ignore();
+                        return false;
                     }
                 }
             }

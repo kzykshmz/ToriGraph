@@ -67,6 +67,7 @@
 #include <QFileDialog>
 #include <QGroupBox>
 #include <QFontDialog>
+#include <QFontComboBox>
 #include <QShortcut>
 #include <QKeySequence>
 #include <QDoubleSpinBox>
@@ -435,11 +436,17 @@ PlotDialog::PlotDialog(bool showExtended, QWidget *parent, Qt::WindowFlags fl)
     hb2->addStretch(1);
 
     buttonOk = new QPushButton(tr("&OK"));
+    buttonOk->setObjectName(QStringLiteral("PlotDialogOkBtn"));
+    buttonOk->setAccessibleName(tr("OK"));
     buttonOk->setDefault(true);
     buttonOk->setMinimumWidth(84);
     buttonApply = new QPushButton(tr("&Apply"));
+    buttonApply->setObjectName(QStringLiteral("PlotDialogApplyBtn"));
+    buttonApply->setAccessibleName(tr("Apply"));
     buttonApply->setMinimumWidth(84);
     buttonCancel = new QPushButton(tr("&Cancel"));
+    buttonCancel->setObjectName(QStringLiteral("PlotDialogCancelBtn"));
+    buttonCancel->setAccessibleName(tr("Cancel"));
     buttonCancel->setMinimumWidth(84);
     hb2->addWidget(buttonOk);
     hb2->addWidget(buttonApply);
@@ -1594,14 +1601,17 @@ void PlotDialog::initLabelPage()
 {
     labelPage = new QWidget();
     labelPage->setObjectName(QStringLiteral("PlotDialogLabelPage"));
+    labelPage->setAccessibleName(tr("Data Labels"));
 
     QGroupBox *gb = new QGroupBox(tr("Data Labels"));
+    gb->setObjectName(QStringLiteral("PlotDialogDataLabelsGroup"));
+    gb->setAccessibleName(tr("Data Labels"));
     QGridLayout *gl = new QGridLayout(gb);
 
     boxEnableDataLabels = new QCheckBox(tr("Enable Data Point Labels"));
     boxEnableDataLabels->setObjectName(QStringLiteral("PlotDialogDataLabelsEnable"));
     boxEnableDataLabels->setAccessibleName(tr("Enable Data Point Labels"));
-    gl->addWidget(boxEnableDataLabels, 0, 0, 1, 2);
+    gl->addWidget(boxEnableDataLabels, 0, 0, 1, 3);
 
     gl->addWidget(new QLabel(tr("Format")), 1, 0);
     comboDataLabelFormat = new QComboBox();
@@ -1610,24 +1620,81 @@ void PlotDialog::initLabelPage()
     comboDataLabelFormat->addItem(tr("Y Value"));
     comboDataLabelFormat->addItem(tr("(X, Y)"));
     comboDataLabelFormat->addItem(tr("Row Index"));
-    gl->addWidget(comboDataLabelFormat, 1, 1);
+    comboDataLabelFormat->addItem(tr("Label Column"));
+    gl->addWidget(comboDataLabelFormat, 1, 1, 1, 2);
 
-    gl->addWidget(new QLabel(tr("Font Size")), 2, 0);
+    gl->addWidget(new QLabel(tr("Label Column")), 2, 0);
+    comboDataLabelColumn = new QComboBox();
+    comboDataLabelColumn->setObjectName(QStringLiteral("PlotDialogDataLabelColumn"));
+    comboDataLabelColumn->setAccessibleName(tr("Label Column"));
+    gl->addWidget(comboDataLabelColumn, 2, 1, 1, 2);
+
+    gl->addWidget(new QLabel(tr("Font Family")), 3, 0);
+    comboDataLabelFontFamily = new QFontComboBox();
+    comboDataLabelFontFamily->setObjectName(QStringLiteral("PlotDialogDataLabelFontFamily"));
+    comboDataLabelFontFamily->setAccessibleName(tr("Font Family"));
+    comboDataLabelFontFamily->setCurrentFont(QFont(QStringLiteral("Arial")));
+    gl->addWidget(comboDataLabelFontFamily, 3, 1, 1, 2);
+
+    boxDataLabelBold = new QCheckBox(tr("Bold"));
+    boxDataLabelBold->setObjectName(QStringLiteral("PlotDialogDataLabelBold"));
+    boxDataLabelBold->setAccessibleName(tr("Bold"));
+    gl->addWidget(boxDataLabelBold, 4, 1);
+
+    boxDataLabelItalic = new QCheckBox(tr("Italic"));
+    boxDataLabelItalic->setObjectName(QStringLiteral("PlotDialogDataLabelItalic"));
+    boxDataLabelItalic->setAccessibleName(tr("Italic"));
+    gl->addWidget(boxDataLabelItalic, 4, 2);
+
+    gl->addWidget(new QLabel(tr("Font Size")), 5, 0);
     boxDataLabelSize = new QSpinBox();
     boxDataLabelSize->setObjectName(QStringLiteral("PlotDialogDataLabelSize"));
     boxDataLabelSize->setAccessibleName(tr("Font Size"));
     boxDataLabelSize->setRange(6, 48);
     boxDataLabelSize->setValue(9);
-    gl->addWidget(boxDataLabelSize, 2, 1);
+    gl->addWidget(boxDataLabelSize, 5, 1, 1, 2);
 
-    gl->addWidget(new QLabel(tr("Color")), 3, 0);
+    gl->addWidget(new QLabel(tr("Color")), 6, 0);
     boxDataLabelColor = new ColorButton();
     boxDataLabelColor->setObjectName(QStringLiteral("PlotDialogDataLabelColor"));
     boxDataLabelColor->setAccessibleName(tr("Color"));
     boxDataLabelColor->setColor(Qt::black);
-    gl->addWidget(boxDataLabelColor, 3, 1);
+    gl->addWidget(boxDataLabelColor, 6, 1, 1, 2);
 
-    gl->setRowStretch(4, 1);
+    gl->addWidget(new QLabel(tr("Position")), 7, 0);
+    comboDataLabelPosition = new QComboBox();
+    comboDataLabelPosition->setObjectName(QStringLiteral("PlotDialogDataLabelPosition"));
+    comboDataLabelPosition->setAccessibleName(tr("Position"));
+    comboDataLabelPosition->addItem(tr("Auto Above"), int(Graph::CurveLabelSpec::PosAutoAbove));
+    comboDataLabelPosition->addItem(tr("Above"), int(Graph::CurveLabelSpec::PosAbove));
+    comboDataLabelPosition->addItem(tr("Below"), int(Graph::CurveLabelSpec::PosBelow));
+    comboDataLabelPosition->addItem(tr("Left"), int(Graph::CurveLabelSpec::PosLeft));
+    comboDataLabelPosition->addItem(tr("Right"), int(Graph::CurveLabelSpec::PosRight));
+    comboDataLabelPosition->addItem(tr("Center"), int(Graph::CurveLabelSpec::PosCenter));
+    gl->addWidget(comboDataLabelPosition, 7, 1, 1, 2);
+
+    gl->addWidget(new QLabel(tr("Offset X / Y (px)")), 8, 0);
+    boxDataLabelOffsetX = new QSpinBox();
+    boxDataLabelOffsetX->setObjectName(QStringLiteral("PlotDialogDataLabelOffsetX"));
+    boxDataLabelOffsetX->setAccessibleName(tr("Offset X (px)"));
+    boxDataLabelOffsetX->setRange(-200, 200);
+    boxDataLabelOffsetX->setValue(0);
+    gl->addWidget(boxDataLabelOffsetX, 8, 1);
+
+    boxDataLabelOffsetY = new QSpinBox();
+    boxDataLabelOffsetY->setObjectName(QStringLiteral("PlotDialogDataLabelOffsetY"));
+    boxDataLabelOffsetY->setAccessibleName(tr("Offset Y (px)"));
+    boxDataLabelOffsetY->setRange(-200, 200);
+    boxDataLabelOffsetY->setValue(0);
+    gl->addWidget(boxDataLabelOffsetY, 8, 2);
+
+    connect(comboDataLabelFormat, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+            [this](int idx) {
+                if (comboDataLabelColumn)
+                    comboDataLabelColumn->setEnabled(idx == 3);
+            });
+
+    gl->setRowStretch(9, 1);
 
     QHBoxLayout *hl = new QHBoxLayout(labelPage);
     hl->addWidget(gb);
@@ -2072,6 +2139,8 @@ void PlotDialog::initPercentilePage()
 void PlotDialog::initSpectrogramPage()
 {
     spectrogramPage = new QWidget();
+    spectrogramPage->setObjectName(QStringLiteral("PlotDialogSpectrogramPage"));
+    spectrogramPage->setAccessibleName(tr("Colors / Contour"));
 
     imageGroupBox = new QGroupBox(tr("Image"));
     imageGroupBox->setCheckable(true);
@@ -2521,14 +2590,33 @@ void PlotDialog::populateTreeFromMultiLayer(bool selectActiveLayer)
 
 void PlotDialog::selectCurve(int index)
 {
-    LayerItem *layerItem = (LayerItem *)listBox->currentItem();
+    QTreeWidgetItem *cur = listBox->currentItem();
+    LayerItem *layerItem = nullptr;
+    if (cur && cur->type() == LayerItem::LayerTreeItem) {
+        layerItem = static_cast<LayerItem *>(cur);
+    } else if (cur && cur->type() == CurveTreeItem::PlotCurveTreeItem && cur->parent()
+               && cur->parent()->type() == LayerItem::LayerTreeItem) {
+        layerItem = static_cast<LayerItem *>(cur->parent());
+    } else if (QTreeWidgetItem *pageItem = listBox->topLevelItem(0)) {
+        Graph *activeG = d_ml ? d_ml->activeGraph() : nullptr;
+        for (int i = 0; i < pageItem->childCount(); ++i) {
+            QTreeWidgetItem *ch = pageItem->child(i);
+            if (!ch || ch->type() != LayerItem::LayerTreeItem)
+                continue;
+            auto *cand = static_cast<LayerItem *>(ch);
+            if (!layerItem || (activeG && cand->graph() == activeG)) {
+                layerItem = cand;
+                if (activeG && cand->graph() == activeG)
+                    break;
+            }
+        }
+    }
     if (!layerItem)
         return;
-    if (layerItem->type() != LayerItem::LayerTreeItem)
-        return;
+    layerItem->setExpanded(true);
     QTreeWidgetItem *item = layerItem->child(index);
     if (item) {
-        ((CurveTreeItem *)item)->setActive(true);
+        static_cast<CurveTreeItem *>(item)->setActive(true);
         listBox->setCurrentItem(item);
     }
     updateCurveMoveButtons();
@@ -3361,23 +3449,87 @@ void PlotDialog::setActiveCurve(CurveTreeItem *item)
     if (dropLinePage) {
         QSignalBlocker bV(boxDropLineVertical);
         QSignalBlocker bH(boxDropLineHorizSteps);
-        boxDropLineVertical->setChecked(c->style() == QwtPlotCurve::Sticks
-                                        || curveType == Graph::VerticalDropLines);
-        boxDropLineHorizSteps->setChecked(c->style() == QwtPlotCurve::Steps
-                                          && curveType == Graph::HorizontalSteps);
+        const PlotCurve *pc = dynamic_cast<const PlotCurve *>(c);
+        boxDropLineVertical->setChecked(
+                (pc && pc->hasVerticalDropLines())
+                || c->style() == QwtPlotCurve::Sticks
+                || curveType == Graph::VerticalDropLines);
+        boxDropLineHorizSteps->setChecked(
+                (pc && pc->hasHorizontalStepDropLines())
+                || (c->style() == QwtPlotCurve::Steps && curveType == Graph::HorizontalSteps));
     }
     refreshGroupPageFromGraph(item->graph(), const_cast<QwtPlotItem *>(i));
     if (labelPage && item->graph()) {
         QSignalBlocker bEn(boxEnableDataLabels);
         QSignalBlocker bFmt(comboDataLabelFormat);
+        QSignalBlocker bColName(comboDataLabelColumn);
+        QSignalBlocker bFam(comboDataLabelFontFamily);
+        QSignalBlocker bBold(boxDataLabelBold);
+        QSignalBlocker bItal(boxDataLabelItalic);
         QSignalBlocker bSz(boxDataLabelSize);
         QSignalBlocker bCol(boxDataLabelColor);
-        const Graph::CurveLabelSpec lbl =
-                item->graph()->curveLabelSpec(item->plotItemIndex());
+        QSignalBlocker bPos(comboDataLabelPosition);
+        QSignalBlocker bOx(boxDataLabelOffsetX);
+        QSignalBlocker bOy(boxDataLabelOffsetY);
+
+        const int curveIdx = item->plotItemIndex();
+        const bool hadSavedSpec = item->graph()->hasCurveLabelSpec(curveIdx);
+        Graph::CurveLabelSpec lbl = item->graph()->curveLabelSpec(curveIdx);
+
+        QString autoLabelColName;
+        if (comboDataLabelColumn) {
+            comboDataLabelColumn->clear();
+            comboDataLabelColumn->addItem(tr("Auto (Label Column)"), QString());
+            if (const DataCurve *dc = dynamic_cast<const DataCurve *>(i)) {
+                if (Table *tbl = dc->table()) {
+                    for (int c = 0; c < tbl->numCols(); ++c) {
+                        const Column *colPtr = tbl->column(c);
+                        const bool isLblRole = (colPtr && colPtr->property("_tg_label_role").toBool());
+                        const QString fullCol = tbl->colName(c);
+                        QString disp = tbl->colLabel(c);
+                        if (isLblRole) {
+                            disp += QStringLiteral(" (L)");
+                            if (autoLabelColName.isEmpty())
+                                autoLabelColName = fullCol;
+                        }
+                        comboDataLabelColumn->addItem(disp, fullCol);
+                    }
+                }
+            }
+        }
+        // Auto-select the Label-designated column when no explicit CurveLabelSpec was saved yet.
+        if (!hadSavedSpec && !autoLabelColName.isEmpty()) {
+            lbl.format = 3;
+            lbl.labelColumn = autoLabelColName;
+        }
+
         boxEnableDataLabels->setChecked(lbl.enabled);
-        comboDataLabelFormat->setCurrentIndex(qBound(0, lbl.format, 2));
+        comboDataLabelFormat->setCurrentIndex(qBound(0, lbl.format, 3));
+        if (comboDataLabelColumn) {
+            const int ci = lbl.labelColumn.isEmpty()
+                    ? (autoLabelColName.isEmpty() ? 0 : comboDataLabelColumn->findData(autoLabelColName))
+                    : comboDataLabelColumn->findData(lbl.labelColumn);
+            comboDataLabelColumn->setCurrentIndex(ci >= 0 ? ci : 0);
+            comboDataLabelColumn->setEnabled(comboDataLabelFormat->currentIndex() == 3);
+        }
+        if (comboDataLabelFontFamily) {
+            const QString fam = lbl.fontFamily.isEmpty() ? QStringLiteral("Arial") : lbl.fontFamily;
+            comboDataLabelFontFamily->setCurrentFont(QFont(fam));
+        }
+        if (boxDataLabelBold)
+            boxDataLabelBold->setChecked(lbl.bold);
+        if (boxDataLabelItalic)
+            boxDataLabelItalic->setChecked(lbl.italic);
         boxDataLabelSize->setValue(lbl.fontSize > 0 ? lbl.fontSize : 9);
         boxDataLabelColor->setColor(lbl.color.isValid() ? lbl.color : QColor(Qt::black));
+        if (comboDataLabelPosition) {
+            const int pi = comboDataLabelPosition->findData(lbl.position);
+            comboDataLabelPosition->setCurrentIndex(pi >= 0 ? pi : 0);
+        }
+        if (boxDataLabelOffsetX)
+            boxDataLabelOffsetX->setValue(qBound(-200, lbl.offsetX, 200));
+        if (boxDataLabelOffsetY)
+            boxDataLabelOffsetY->setValue(qBound(-200, lbl.offsetY, 200));
     }
 
     if (curveType == Graph::VerticalBars || curveType == Graph::HorizontalBars
@@ -4243,12 +4395,20 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
 
         if (tabsToCommit.contains(dropLinePage) && plotItem->rtti() == QwtPlotItem::Rtti_PlotCurve) {
             const int index = curveItem->plotItemIndex();
+            int dlFlags = PlotCurve::DropLineNone;
             if (boxDropLineVertical && boxDropLineVertical->isChecked())
-                graph->setCurveStyle(index, QwtPlotCurve::Sticks);
-            else if (boxDropLineHorizSteps && boxDropLineHorizSteps->isChecked())
-                graph->setCurveStyle(index, QwtPlotCurve::Steps);
-            else if (boxConnect && boxConnect->isEnabled())
+                dlFlags |= PlotCurve::DropLineVertical;
+            if (boxDropLineHorizSteps && boxDropLineHorizSteps->isChecked())
+                dlFlags |= PlotCurve::DropLineHorizontalStep;
+            if (PlotCurve *pc = dynamic_cast<PlotCurve *>(plotItem))
+                pc->setDropLineFlags(dlFlags);
+            // If a legacy Sticks/Steps curve has drop lines unchecked, restore its line style.
+            QwtPlotCurve *qpc = static_cast<QwtPlotCurve *>(plotItem);
+            if (dlFlags == PlotCurve::DropLineNone
+                && (qpc->style() == QwtPlotCurve::Sticks || qpc->style() == QwtPlotCurve::Steps)
+                && boxConnect && boxConnect->isEnabled()) {
                 graph->setCurveStyle(index, boxConnect->currentIndex());
+            }
             lineOrSymbolCommitted = true;
             needReplot = true;
             anyHandled = true;
@@ -4264,8 +4424,21 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
             Graph::CurveLabelSpec lbl;
             lbl.enabled = boxEnableDataLabels ? boxEnableDataLabels->isChecked() : false;
             lbl.format = comboDataLabelFormat ? comboDataLabelFormat->currentIndex() : 0;
+            lbl.labelColumn = comboDataLabelColumn
+                    ? comboDataLabelColumn->currentData().toString()
+                    : QString();
+            lbl.fontFamily = comboDataLabelFontFamily
+                    ? comboDataLabelFontFamily->currentFont().family()
+                    : QString();
+            lbl.bold = boxDataLabelBold ? boxDataLabelBold->isChecked() : false;
+            lbl.italic = boxDataLabelItalic ? boxDataLabelItalic->isChecked() : false;
             lbl.fontSize = boxDataLabelSize ? boxDataLabelSize->value() : 9;
             lbl.color = boxDataLabelColor ? boxDataLabelColor->color() : QColor(Qt::black);
+            lbl.position = comboDataLabelPosition
+                    ? comboDataLabelPosition->currentData().toInt()
+                    : int(Graph::CurveLabelSpec::PosAutoAbove);
+            lbl.offsetX = boxDataLabelOffsetX ? boxDataLabelOffsetX->value() : 0;
+            lbl.offsetY = boxDataLabelOffsetY ? boxDataLabelOffsetY->value() : 0;
             graph->setCurveLabelSpec(curveItem->plotItemIndex(), lbl);
             needReplot = true;
             anyHandled = true;
@@ -5165,7 +5338,7 @@ bool PlotDialog::selectErrorBars(int curveIndex)
 
 void PlotDialog::onMultiLayerModified()
 {
-    if (!isVisible() || d_loadingUi || d_selfEditDepth > 0 || !d_ml
+    if (!isVisible() || d_loadingUi || d_reverting || d_selfEditDepth > 0 || !d_ml
         || !d_externalSyncTimer)
         return;
     if (!d_externalSyncTimer->isActive())

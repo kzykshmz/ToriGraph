@@ -324,76 +324,8 @@ void ErrDialog::preselectBestErrorColumn(int tabnr)
         bestCol = (bestRightCol >= 0) ? bestRightCol : bestAnyCol;
     }
 
-    // 3. Designation-aware fallback: exclude X, Y, Z, opposite error designation,
-    // and any column already plotted as a data curve. Leave blank (-1) when none exists (S-11).
-    if (bestCol < 0) {
-        QSet<int> plottedCols;
-        for (int i = 0; i < nameLabel->count(); ++i) {
-            const QString raw = !nameLabel->itemData(i).toString().isEmpty()
-                    ? nameLabel->itemData(i).toString()
-                    : nameLabel->itemText(i);
-            QString sc;
-            if (findMatchingTableIndex(raw, &sc) == tabnr && !sc.isEmpty()) {
-                const int ci = t->colIndex(sc);
-                if (ci >= 0)
-                    plottedCols.insert(ci);
-            }
-        }
-        if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(parent())) {
-            if (MultiLayer *ml = qobject_cast<MultiLayer *>(app->d_workspace.activeSubWindow())) {
-                if (Graph *ag = ml->activeGraph()) {
-                    for (int ci = 0; ci < ag->curves(); ++ci) {
-                        if (DataCurve *dc = dynamic_cast<DataCurve *>(ag->curve(ci))) {
-                            if (dc->table() == t) {
-                                const int xi = t->colIndex(dc->xColumnName());
-                                if (xi >= 0)
-                                    plottedCols.insert(xi);
-                                const int yi = t->colIndex(dc->title().text());
-                                if (yi >= 0)
-                                    plottedCols.insert(yi);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        const SciDAVis::PlotDesignation oppositeErrDesig =
-                xErrBox->isChecked() ? SciDAVis::yErr : SciDAVis::xErr;
-        auto isAcceptableFallback = [&](int c) -> bool {
-            if (c < 0 || c >= numCols || c == baseColIdx || plottedCols.contains(c))
-                return false;
-            const int d = t->colPlotDesignation(c);
-            if (d == SciDAVis::X || d == SciDAVis::Y || d == SciDAVis::Z || d == oppositeErrDesig)
-                return false;
-            Column *colObj = t->column(c);
-            return !colObj || colObj->dataType() == SciDAVis::TypeDouble;
-        };
-        if (baseColIdx >= 0 && isAcceptableFallback(baseColIdx + 1)) {
-            bestCol = baseColIdx + 1;
-        } else {
-            const int anchor = (baseColIdx >= 0) ? (baseColIdx + 1) : 0;
-            int bestNoneDist = numCols + 1;
-            int bestOtherDist = numCols + 1;
-            int bestNoneCol = -1;
-            int bestOtherCol = -1;
-            for (int c = 0; c < numCols; ++c) {
-                if (!isAcceptableFallback(c))
-                    continue;
-                const int dist = qAbs(c - anchor);
-                if (t->colPlotDesignation(c) == SciDAVis::noDesignation) {
-                    if (dist < bestNoneDist) {
-                        bestNoneDist = dist;
-                        bestNoneCol = c;
-                    }
-                } else if (dist < bestOtherDist) {
-                    bestOtherDist = dist;
-                    bestOtherCol = c;
-                }
-            }
-            bestCol = (bestNoneCol >= 0) ? bestNoneCol : bestOtherCol;
-        }
-    }
-
+    // 1 & 2. Only auto-select explicit [yEr]/[xEr] columns (never auto-pick None or Y/Z
+    // columns as error bars); leave blank (-1) when none exists (S-11).
     if (bestCol >= 0 && bestCol < colNamesBox->count()) {
         QSignalBlocker blocker(colNamesBox);
         colNamesBox->setCurrentIndex(bestCol);

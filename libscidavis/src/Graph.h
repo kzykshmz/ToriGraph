@@ -613,6 +613,7 @@ public slots:
     QVector<int> imageMarkerKeys() { return d_images; };
     ImageMarker *addImage(ImageMarker *mrk);
     ImageMarker *addImage(const QString &fileName);
+    ImageMarker *addImage(const QImage &image, const QString &label = QString());
 
     void insertImageMarker(const QStringList &lst, int fileVersion);
     bool imageMarkerSelected();
@@ -1273,23 +1274,60 @@ public:
     void setGroupPlotSpec(const GroupPlotSpec &spec) { d_group_spec = spec; }
 
     struct CurveLabelSpec {
+        enum LabelPosition {
+            PosAutoAbove = 0,
+            PosAbove = 1,
+            PosBelow = 2,
+            PosLeft = 3,
+            PosRight = 4,
+            PosCenter = 5
+        };
         bool enabled = false;
-        int format = 0;
+        int format = 0; // 0: Y Value, 1: (X, Y), 2: Row Index, 3: Label Column
         int fontSize = 9;
         QColor color = Qt::black;
+        QString fontFamily;
+        bool bold = false;
+        bool italic = false;
+        int position = PosAutoAbove;
+        int offsetX = 0;
+        int offsetY = 0;
+        QString labelColumn;
     };
+    bool hasCurveLabelSpec(int curveIndex) const
+    {
+        const long key = (curveIndex >= 0 && curveIndex < c_keys.size())
+                ? long(c_keys[curveIndex])
+                : -1L;
+        return key >= 0 && d_curve_label_specs.contains(key);
+    }
     CurveLabelSpec curveLabelSpec(int curveIndex) const
     {
-        return d_curve_label_specs.value(curveIndex);
+        const long key = (curveIndex >= 0 && curveIndex < c_keys.size())
+                ? long(c_keys[curveIndex])
+                : -1L;
+        return (key >= 0) ? d_curve_label_specs.value(key) : CurveLabelSpec();
     }
-    const QMap<int, CurveLabelSpec> &curveLabelSpecs() const
+    CurveLabelSpec curveLabelSpecByKey(long key) const
+    {
+        return (key >= 0) ? d_curve_label_specs.value(key) : CurveLabelSpec();
+    }
+    const QMap<long, CurveLabelSpec> &curveLabelSpecs() const
     {
         return d_curve_label_specs;
     }
     void setCurveLabelSpec(int curveIndex, const CurveLabelSpec &spec)
     {
-        if (curveIndex >= 0)
-            d_curve_label_specs.insert(curveIndex, spec);
+        const long key = (curveIndex >= 0 && curveIndex < c_keys.size())
+                ? long(c_keys[curveIndex])
+                : -1L;
+        if (key >= 0)
+            d_curve_label_specs.insert(key, spec);
+    }
+    void setCurveLabelSpecByKey(long key, const CurveLabelSpec &spec)
+    {
+        if (key >= 0)
+            d_curve_label_specs.insert(key, spec);
     }
 
     QString placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore = nullptr,
@@ -1556,7 +1594,7 @@ private:
     bool d_axis_color_manual[4] = { false, false, false, false };
     bool d_syncing_auto_axis_colors = false;
     GroupPlotSpec d_group_spec;
-    QMap<int, CurveLabelSpec> d_curve_label_specs;
+    QMap<long, CurveLabelSpec> d_curve_label_specs;
     Column::UnitFormat d_axis_unit_format = Column::UnitFormat::Paren;
     bool d_refreshing_auto_titles = false;
     //! >0 while insertCurvesList() adds many curves: the auto axis titles and updatePlot() are

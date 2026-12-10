@@ -28,6 +28,8 @@
  ***************************************************************************/
 
 #include "ImageMarker.h"
+#include <QBuffer>
+#include <QByteArray>
 #include <QFileInfo>
 #include <QImage>
 #include <QPainter>
@@ -66,6 +68,62 @@ ImageMarker::ImageMarker(const QString &fn) : d_pos(QPoint(0, 0)), d_x_right(0),
             d_file_name = fn;
         }
     }
+}
+
+ImageMarker::ImageMarker(const QImage &img, const QString &fn)
+    : d_pos(QPoint(0, 0)), d_file_name(fn), d_x_right(0), d_y_bottom(0)
+{
+    if (!img.isNull()) {
+        d_pic = QPixmap::fromImage(img);
+        d_size = d_pic.size();
+    }
+}
+
+ImageMarker::ImageMarker(const QPixmap &pix, const QString &fn)
+    : d_pos(QPoint(0, 0)), d_pic(pix), d_file_name(fn), d_x_right(0), d_y_bottom(0)
+{
+    if (!d_pic.isNull())
+        d_size = d_pic.size();
+}
+
+QString ImageMarker::toPngBase64() const
+{
+    if (d_pic.isNull())
+        return QString();
+    QByteArray raw;
+    QBuffer buf(&raw);
+    if (!buf.open(QIODevice::WriteOnly))
+        return QString();
+    const QImage img = d_pic.toImage();
+    if (img.isNull() || !img.save(&buf, "PNG"))
+        return QString();
+    return QString::fromLatin1(raw.toBase64());
+}
+
+bool ImageMarker::loadFromPngBase64(const QString &encoded)
+{
+    QString payload = encoded.trimmed();
+    if (payload.isEmpty())
+        return false;
+    const QString prefix = QStringLiteral("data:image/png;base64,");
+    if (payload.startsWith(prefix, Qt::CaseInsensitive)) {
+        payload = payload.mid(prefix.size());
+    } else {
+        const int comma = payload.indexOf(QLatin1String(";base64,"));
+        if (comma >= 0)
+            payload = payload.mid(comma + 8);
+    }
+    const QByteArray raw = QByteArray::fromBase64(payload.toLatin1());
+    if (raw.isEmpty())
+        return false;
+    QImage img = QImage::fromData(raw, "PNG");
+    if (img.isNull())
+        img = QImage::fromData(raw);
+    if (img.isNull())
+        return false;
+    d_pic = QPixmap::fromImage(img);
+    d_size = d_pic.size();
+    return !d_pic.isNull();
 }
 
 void ImageMarker::draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,

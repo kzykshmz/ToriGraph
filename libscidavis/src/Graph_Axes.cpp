@@ -2002,35 +2002,12 @@ QString extractSharedLongNamePrefix(const QStringList &longNames)
     if (longNames.size() < 2)
         return QString();
 
-    auto extractStemBeforeDelim = [](const QString &s) -> QString {
-        int cut = -1;
-        for (int i = 0; i < s.size(); ++i) {
-            const QChar ch = s.at(i);
-            if (ch == QLatin1Char('(') || ch == QLatin1Char('_')) {
-                cut = i;
-                break;
-            }
-            if (ch == QLatin1Char('-') || ch == QChar(0x2013) || ch == QChar(0x2014)) {
-                cut = i;
-                break;
-            }
-        }
-        return (cut > 0) ? s.left(cut).trimmed() : QString();
+    auto isBoundaryDelim = [](QChar ch) -> bool {
+        return ch.isSpace() || ch == QLatin1Char('(') || ch == QLatin1Char('[')
+                || ch == QLatin1Char('-') || ch == QLatin1Char('_') || ch == QLatin1Char('/')
+                || ch == QLatin1Char(',') || ch == QLatin1Char(':') || ch == QChar(0x2013)
+                || ch == QChar(0x2014);
     };
-
-    const QString firstStem = extractStemBeforeDelim(longNames.first());
-    if (!firstStem.isEmpty()) {
-        bool allSameStem = true;
-        for (int i = 1; i < longNames.size(); ++i) {
-            const QString st = extractStemBeforeDelim(longNames[i]);
-            if (st.isEmpty() || st.compare(firstStem, Qt::CaseInsensitive) != 0) {
-                allSameStem = false;
-                break;
-            }
-        }
-        if (allSameStem)
-            return firstStem;
-    }
 
     const QString &s0 = longNames.first();
     int commonLen = s0.size();
@@ -2045,30 +2022,35 @@ QString extractSharedLongNamePrefix(const QStringList &longNames)
             return QString();
     }
 
-    // Require that the divergence happens at or after a delimiter ' ', '(', '-', '_'
-    QString rawPrefix = s0.left(commonLen);
+    // Check if divergence is already at a word/delimiter boundary; otherwise walk backwards to one.
     bool hasDelimBoundary = false;
     for (const QString &ln : longNames) {
-        if (ln.size() > commonLen) {
-            const QChar nextCh = ln.at(commonLen);
-            if (nextCh.isSpace() || nextCh == QLatin1Char('(') || nextCh == QLatin1Char('-')
-                || nextCh == QLatin1Char('_') || nextCh == QChar(0x2013)
-                || nextCh == QChar(0x2014)) {
-                hasDelimBoundary = true;
-            }
-        }
-    }
-    while (!rawPrefix.isEmpty()) {
-        const QChar tail = rawPrefix.at(rawPrefix.size() - 1);
-        if (tail.isSpace() || tail == QLatin1Char('(') || tail == QLatin1Char('-')
-            || tail == QLatin1Char('_') || tail == QChar(0x2013) || tail == QChar(0x2014)) {
+        if (ln.size() > commonLen && isBoundaryDelim(ln.at(commonLen))) {
             hasDelimBoundary = true;
-            rawPrefix.chop(1);
-        } else {
             break;
         }
     }
-    return (hasDelimBoundary && rawPrefix.size() >= 2) ? rawPrefix.trimmed() : QString();
+    if (!hasDelimBoundary && commonLen > 0 && isBoundaryDelim(s0.at(commonLen - 1)))
+        hasDelimBoundary = true;
+
+    if (!hasDelimBoundary) {
+        int back = commonLen - 1;
+        while (back > 0 && !isBoundaryDelim(s0.at(back)))
+            --back;
+        if (back <= 0 || !isBoundaryDelim(s0.at(back)))
+            return QString();
+        commonLen = back;
+        hasDelimBoundary = true;
+    }
+
+    QString rawPrefix = s0.left(commonLen);
+    while (!rawPrefix.isEmpty() && isBoundaryDelim(rawPrefix.at(rawPrefix.size() - 1)))
+        rawPrefix.chop(1);
+
+    const QString trimmed = rawPrefix.trimmed();
+    return (hasDelimBoundary && !trimmed.isEmpty() && (trimmed.size() >= 2 || commonLen < s0.size()))
+            ? trimmed
+            : QString();
 }
 
 bool isSingleColumnHijackCandidate(const QList<Column *> &cols, const QString &plainText)

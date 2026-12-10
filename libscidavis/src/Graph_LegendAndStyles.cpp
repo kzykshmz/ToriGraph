@@ -1172,7 +1172,9 @@ ImageMarker *Graph::addImage(ImageMarker *mrk)
     if (!mrk)
         return 0;
 
-    ImageMarker *mrk2 = new ImageMarker(mrk->fileName());
+    ImageMarker *mrk2 = !mrk->pixmap().isNull()
+            ? new ImageMarker(mrk->pixmap(), mrk->fileName())
+            : new ImageMarker(mrk->fileName());
 
     int imagesOnPlot = d_images.size();
     d_images.resize(++imagesOnPlot);
@@ -1214,35 +1216,72 @@ ImageMarker *Graph::addImage(const QString &fileName)
     return mrk;
 }
 
+ImageMarker *Graph::addImage(const QImage &image, const QString &label)
+{
+    if (image.isNull())
+        return 0;
+
+    ImageMarker *mrk = new ImageMarker(image, label);
+    int imagesOnPlot = d_images.size();
+    d_images.resize(++imagesOnPlot);
+    d_images[imagesOnPlot - 1] = d_plot->insertMarker(mrk);
+
+    QSize picSize = mrk->pixmap().size();
+    const int w = qMax(32, d_plot->canvas()->width());
+    const int h = qMax(32, d_plot->canvas()->height());
+    if (picSize.width() > w || picSize.height() > h)
+        picSize.scale(w, h, Qt::KeepAspectRatio);
+
+    const int x0 = qMax(4, (w - picSize.width()) / 2);
+    const int y0 = qMax(4, (h - picSize.height()) / 2);
+    mrk->setRect(x0, y0, qMax(8, picSize.width()), qMax(8, picSize.height()));
+    d_plot->replot();
+
+    emit modifiedGraph();
+    return mrk;
+}
+
 void Graph::insertImageMarker(const QStringList &lst, int fileVersion)
 {
-    QString fn = lst[1];
-    if (!QFile::exists(fn)) {
-        if (!ApplicationWindow::isNonInteractiveContext(this)) {
-            QMessageBox::warning(0, tr("File open error"),
-                                 tr("Image file: <p><b> %1 </b><p>does not exist anymore!").arg(fn));
-        }
-    } else {
-        ImageMarker *mrk = new ImageMarker(fn);
-        if (!mrk)
+    if (lst.size() < 6)
+        return;
+    const QString fn = lst[1];
+    ImageMarker *mrk = nullptr;
+    if (lst.size() >= 7 && !lst[6].trimmed().isEmpty()) {
+        auto *embedded = new ImageMarker(QImage(), fn);
+        if (embedded->loadFromPngBase64(lst[6]))
+            mrk = embedded;
+        else
+            delete embedded;
+    }
+    if (!mrk) {
+        if (fn.isEmpty() || !QFile::exists(fn)) {
+            if (!ApplicationWindow::isNonInteractiveContext(this)) {
+                QMessageBox::warning(
+                        0, tr("File open error"),
+                        tr("Image file: <p><b> %1 </b><p>does not exist anymore!").arg(fn));
+            }
             return;
+        }
+        mrk = new ImageMarker(fn);
+    }
 
-        int imagesOnPlot = d_images.size();
-        d_images.resize(++imagesOnPlot);
-        d_images[imagesOnPlot - 1] = d_plot->insertMarker(mrk);
+    int imagesOnPlot = d_images.size();
+    d_images.resize(++imagesOnPlot);
+    d_images[imagesOnPlot - 1] = d_plot->insertMarker(mrk);
 
-        if (fileVersion < 86) {
-            mrk->setOrigin(QPoint(lst[2].toInt(), lst[3].toInt()));
-            mrk->setSize(QSize(lst[4].toInt(), lst[5].toInt()));
-        } else if (fileVersion < 90) {
-            double left = lst[2].toDouble();
-            double right = left + lst[4].toDouble();
-            double top = lst[3].toDouble();
-            double bottom = top - lst[5].toDouble();
-            mrk->setBoundingRect(left, top, right, bottom);
-        } else
-            mrk->setBoundingRect(lst[2].toDouble(), lst[3].toDouble(), lst[4].toDouble(),
-                                 lst[5].toDouble());
+    if (fileVersion < 86) {
+        mrk->setOrigin(QPoint(lst[2].toInt(), lst[3].toInt()));
+        mrk->setSize(QSize(lst[4].toInt(), lst[5].toInt()));
+    } else if (fileVersion < 90) {
+        double left = lst[2].toDouble();
+        double right = left + lst[4].toDouble();
+        double top = lst[3].toDouble();
+        double bottom = top - lst[5].toDouble();
+        mrk->setBoundingRect(left, top, right, bottom);
+    } else {
+        mrk->setBoundingRect(lst[2].toDouble(), lst[3].toDouble(), lst[4].toDouble(),
+                             lst[5].toDouble());
     }
 }
 

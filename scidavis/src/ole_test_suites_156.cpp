@@ -779,8 +779,10 @@ int runSuite156Wave4GraphDialogs(ApplicationWindow *mw)
                         if (applyBtn)
                             applyBtn->click();
                         pump156(20);
-                        CHECK156(g->curve(0)->style() == QwtPlotCurve::Sticks,
-                                 "g: Drop Line Vertical Drop Lines did not set Sticks style");
+                        auto *pc0 = dynamic_cast<PlotCurve *>(g->curve(0));
+                        CHECK156(pc0 && pc0->hasVerticalDropLines()
+                                         && g->curve(0)->style() == QwtPlotCurve::Lines,
+                                 "g: Drop Line Vertical Drop Lines should draw additively without replacing Line style");
                         dropVert->setChecked(false);
                         if (applyBtn)
                             applyBtn->click();

@@ -58,6 +58,19 @@ public:
     void setSymbolSkip(int everyN);
     int symbolSkip() const;
 
+    enum DropLineFlags {
+        DropLineNone = 0,
+        DropLineVertical = 1 << 0,
+        DropLineHorizontalStep = 1 << 1
+    };
+    void setDropLineFlags(int flags) { d_drop_line_flags = flags; }
+    int dropLineFlags() const { return d_drop_line_flags; }
+    bool hasVerticalDropLines() const { return (d_drop_line_flags & DropLineVertical) != 0; }
+    bool hasHorizontalStepDropLines() const
+    {
+        return (d_drop_line_flags & DropLineHorizontalStep) != 0;
+    }
+
     void setStackOffset(double dx, double dy);
     double stackOffsetX() const { return d_stack_dx; }
     double stackOffsetY() const { return d_stack_dy; }
@@ -156,6 +169,8 @@ public:
 protected:
     void drawCurve(QPainter *p, int style, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                    int from, int to) const override;
+    void drawAdditiveDropLines(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
+                               int from, int to) const;
     void drawSymbols(QPainter *p, const QwtSymbol &symbol, const QwtScaleMap &xMap,
                      const QwtScaleMap &yMap, int from, int to) const override;
 
@@ -185,6 +200,7 @@ protected:
     double d_applied_dy;
     bool d_norm01;
     int d_symbol_skip;
+    int d_drop_line_flags = DropLineNone;
     QVector<double> d_raw_y_backup;
     mutable QRectF d_canvas_rect;
 };

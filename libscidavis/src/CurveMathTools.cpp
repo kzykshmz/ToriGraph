@@ -20,6 +20,7 @@
 #include "MultiLayer.h"
 #include "Plot.h"
 #include "PlotCurve.h"
+#include "QwtErrorPlotCurve.h"
 #include "ScaleDraw.h"
 #include "Spectrogram.h"
 #include "Table.h"
@@ -2371,12 +2372,14 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
                 const bool hasSym = (c->symbol().style() != QwtSymbol::NoSymbol);
                 const bool hasLine = (c->style() != QwtPlotCurve::NoCurve);
                 const double symR = hasSym
-                        ? std::max(3.0, 0.5
+                        ? std::max(4.0, 0.5
                                                 * std::max(c->symbol().size().width(),
                                                            c->symbol().size().height()))
-                        : 0.0;
-                const QRectF symBox =
-                        hasSym ? testBox.adjusted(-symR, -symR, symR, symR) : testBox;
+                        : 4.0;
+                const QRectF ptBox = testBox.adjusted(-symR, -symR, symR, symR);
+                const QList<DataCurve *> errList =
+                        dc ? const_cast<DataCurve *>(dc)->errorBarsList() : QList<DataCurve *>();
+                const bool hasErr = !errList.isEmpty();
                 bool hasPrev = false;
                 double ppx = 0.0, ppy = 0.0;
                 for (int p = 0; p < nPts; p += stride) {
@@ -2395,8 +2398,39 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
                         hasPrev = false;
                         continue;
                     }
-                    if (hasSym && symBox.contains(QPointF(px, py)))
-                        cost += 90.0 * stride;
+                    if (ptBox.contains(QPointF(px, py)))
+                        cost += (hasSym ? 90.0 : 50.0) * stride;
+                    if (hasErr) {
+                        for (DataCurve *ebBase : errList) {
+                            auto *ec = dynamic_cast<QwtErrorPlotCurve *>(ebBase);
+                            if (!ec || p >= ec->dataSize())
+                                continue;
+                            const double ev = std::abs(ec->errorValue(p));
+                            if (!std::isfinite(ev) || ev <= 0.0)
+                                continue;
+                            const double halfCap = std::max(3.0, 0.5 * double(ec->capLength()));
+                            QRectF ebBox;
+                            if (ec->xErrors()) {
+                                const double pxLo = xMap.xTransform(
+                                        ec->minusSide() ? (vx - ev) : vx);
+                                const double pxHi = xMap.xTransform(
+                                        ec->plusSide() ? (vx + ev) : vx);
+                                ebBox = QRectF(std::min(pxLo, pxHi), py - halfCap,
+                                               std::max(1.0, std::abs(pxHi - pxLo)),
+                                               2.0 * halfCap + 1.0);
+                            } else {
+                                const double pyLo = yMap.xTransform(
+                                        ec->minusSide() ? (vy - ev) : vy);
+                                const double pyHi = yMap.xTransform(
+                                        ec->plusSide() ? (vy + ev) : vy);
+                                ebBox = QRectF(px - halfCap, std::min(pyLo, pyHi),
+                                               2.0 * halfCap + 1.0,
+                                               std::max(1.0, std::abs(pyHi - pyLo)));
+                            }
+                            if (ptBox.intersects(ebBox))
+                                cost += 120.0 * stride;
+                        }
+                    }
                     if (hasLine && hasPrev) {
                         bool hit = false;
                         const double len =
@@ -2687,7 +2721,7 @@ Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
     QFont calloutFnt(QStringLiteral("Arial"), std::clamp(basePt, 8, 22), QFont::Normal);
     calloutFnt.setBold(false);
     box->setFrameStyle(Legend::Line);
-    box->setBackgroundColor(QColor(255, 255, 255, 212));
+    box->setBackgroundColor(QColor(255, 255, 255, 255));
     box->setTextColor(QColor(20, 30, 50));
     box->setFont(calloutFnt);
     box->setOriginCoord(x, y);

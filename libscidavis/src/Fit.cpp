@@ -5048,7 +5048,7 @@ Legend *Fit::insertFitSummaryBoxOnGraph()
         calloutFont.setHintingPreference(QFont::PreferNoHinting);
         mrk->setFont(calloutFont);
         mrk->setFrameStyle(Legend::Line);
-        mrk->setBackgroundColor(QColor(255, 255, 255, 235));
+        mrk->setBackgroundColor(QColor(255, 255, 255, 255));
         CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, true, true);
     }
     d_graph->replot();

@@ -1662,6 +1662,8 @@ void PlotCurve::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleM
                      int to) const
 {
     if (s_edgeSymbolPass != EdgeSymbolPass::OnlyEdge) {
+        if (d_drop_line_flags != DropLineNone && takesPartInEdgeSymbolPass())
+            drawAdditiveDropLines(painter, xMap, yMap, from, to);
         QwtPlotCurve::draw(painter, xMap, yMap, from, to);
         return;
     }
@@ -1677,6 +1679,126 @@ void PlotCurve::draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleM
         return;
     painter->save();
     drawSymbols(painter, symbol(), xMap, yMap, from, to);
+    painter->restore();
+}
+
+void PlotCurve::drawAdditiveDropLines(QPainter *painter, const QwtScaleMap &xMap,
+                                      const QwtScaleMap &yMap, int from, int to) const
+{
+    const int n = dataSize();
+    if (!painter || n <= 0 || d_drop_line_flags == DropLineNone)
+        return;
+    from = qMax(0, from);
+    to = (to < 0) ? (n - 1) : qMin(to, n - 1);
+    if (from > to)
+        return;
+
+    painter->save();
+    if (testRenderHint(QwtPlotItem::RenderAntialiased))
+        painter->setRenderHint(QPainter::Antialiasing, true);
+
+    QPen dlPen = (pen().style() != Qt::NoPen)
+            ? scaleFractionalPenForLayout(pen(), screenDisplayScaleForPlot(plot()))
+            : QPen(symbol().pen().color().isValid() ? symbol().pen().color() : QColor(Qt::black),
+                   qMax(1.0, renderPenScale()));
+    if (dlPen.widthF() <= 0.0)
+        dlPen.setWidthF(qMax(1.0, renderPenScale()));
+    dlPen.setCosmetic(false);
+    painter->setPen(dlPen);
+    painter->setBrush(Qt::NoBrush);
+
+    const DataCurve *dc = dynamic_cast<const DataCurve *>(this);
+    const bool checkMask = (dc != nullptr) && dc->hasAnyMaskedPoints();
+    Column *xCol = nullptr;
+    Column *yCol = nullptr;
+    if (checkMask)
+        dc->resolveColumns(xCol, yCol);
+
+    const AxisBreakBands brk = axisBreakBands(xMap, yMap);
+
+    if (d_drop_line_flags & DropLineVertical) {
+        const bool isLogY = yMap.transformation()
+                && yMap.transformation()->type() == QwtScaleTransformation::Log10;
+        double baseVal = baseline();
+        if (isLogY && baseVal <= 0.0)
+            baseVal = qMax(1e-100, qMin(yMap.s1(), yMap.s2()));
+        const double y0Raw = yMap.xTransform(baseVal);
+        const double y0 = std::isfinite(y0Raw) ? qBound(-1e7, y0Raw, 1e7) : 0.0;
+        QVector<QLineF> dropSegs;
+        dropSegs.reserve(to - from + 1);
+        for (int i = from; i <= to; ++i) {
+            if (checkMask && dc->isPointMaskedFast(i, xCol, yCol))
+                continue;
+            const double vx = x(i);
+            const double vy = y(i);
+            if (!std::isfinite(vx) || !std::isfinite(vy) || brk.valueInGap(vx, vy))
+                continue;
+            const double px = xMap.xTransform(vx);
+            const double py = yMap.xTransform(vy);
+            if (!std::isfinite(px) || !std::isfinite(py))
+                continue;
+            const QPointF pt(qBound(-1e7, px, 1e7), qBound(-1e7, py, 1e7));
+            const QLineF seg(QPointF(pt.x(), y0), pt);
+            if (brk.any())
+                appendSegmentOutsideBreaks(seg, brk, dropSegs);
+            else
+                dropSegs.append(seg);
+        }
+        if (!dropSegs.isEmpty())
+            painter->drawLines(dropSegs);
+    }
+
+    if (d_drop_line_flags & DropLineHorizontalStep) {
+        QVector<QLineF> stepSegs;
+        stepSegs.reserve(2 * (to - from + 1));
+        bool hasPrev = false;
+        QPointF prevPt;
+        double prevVx = 0.0, prevVy = 0.0;
+        for (int i = from; i <= to; ++i) {
+            if (checkMask && dc->isPointMaskedFast(i, xCol, yCol)) {
+                hasPrev = false;
+                continue;
+            }
+            if (dc && dc->hasGapBefore(i))
+                hasPrev = false;
+            const double vx = x(i);
+            const double vy = y(i);
+            if (!std::isfinite(vx) || !std::isfinite(vy) || brk.valueInGap(vx, vy)) {
+                hasPrev = false;
+                continue;
+            }
+            const double px = xMap.xTransform(vx);
+            const double py = yMap.xTransform(vy);
+            if (!std::isfinite(px) || !std::isfinite(py)) {
+                hasPrev = false;
+                continue;
+            }
+            const QPointF pt(qBound(-1e7, px, 1e7), qBound(-1e7, py, 1e7));
+            if (hasPrev) {
+                const bool straddles = brk.any()
+                        && (brk.xValuesStraddle(prevVx, vx) || brk.yValuesStraddle(prevVy, vy));
+                if (!straddles) {
+                    const QPointF corner(pt.x(), prevPt.y());
+                    const QLineF hSeg(prevPt, corner);
+                    const QLineF vSeg(corner, pt);
+                    if (brk.any()) {
+                        appendSegmentOutsideBreaks(hSeg, brk, stepSegs);
+                        appendSegmentOutsideBreaks(vSeg, brk, stepSegs);
+                    } else {
+                        stepSegs.append(hSeg);
+                        stepSegs.append(vSeg);
+                    }
+                }
+            }
+            prevPt = pt;
+            prevVx = vx;
+            prevVy = vy;
+            hasPrev = true;
+        }
+        if (!stepSegs.isEmpty())
+            painter->drawLines(stepSegs);
+    }
+
     painter->restore();
 }
 

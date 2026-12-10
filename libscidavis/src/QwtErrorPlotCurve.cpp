@@ -529,12 +529,30 @@ bool QwtErrorPlotCurve::loadData()
     if (type == Vertical && d_master_curve->stackNormalizeRange(&normMin, &normSpan))
         errScale = (normSpan > 1e-300) ? (1.0 / normSpan) : 0.0;
 
+    const QwtBarCurve *masterBar = dynamic_cast<const QwtBarCurve *>(d_master_curve);
+    const bool isStackedBar = masterBar && masterBar->isStacked()
+            && masterBar->stackMode() != QwtBarCurve::StackPrecomputed;
+    const bool isVertBar = masterBar && (masterBar->orientation() == QwtBarCurve::Vertical);
+    const bool isPct100 = masterBar && (masterBar->stackMode() == QwtBarCurve::StackPercent100);
+
     QVector<double> xs(n), ys(n);
     QwtArray<double> es(n);
     QVector<int> rows(n);
     for (int i = 0; i < n; ++i) {
-        xs[i] = d_master_curve->x(i);
-        ys[i] = d_master_curve->y(i);
+        double px = d_master_curve->x(i);
+        double py = d_master_curve->y(i);
+        double barScale = 1.0;
+        if (isStackedBar) {
+            double baseVal = 0.0, topVal = 0.0;
+            if (masterBar->stackedValueRange(i, baseVal, topVal, &barScale)) {
+                if (isVertBar)
+                    py = topVal;
+                else
+                    px = topVal;
+            }
+        }
+        xs[i] = px;
+        ys[i] = py;
         const int row = d_master_curve->tableRow(i);
         rows[i] = row;
         double e = std::numeric_limits<double>::quiet_NaN();
@@ -554,6 +572,10 @@ bool QwtErrorPlotCurve::loadData()
         }
         if (std::isfinite(e)) {
             e *= errScale;
+            if (isPct100
+                && ((isVertBar && type == Vertical) || (!isVertBar && type == Horizontal))) {
+                e *= barScale;
+            }
         } else {
             e = std::numeric_limits<double>::quiet_NaN();
         }

@@ -524,7 +524,7 @@ int runSuite152OriginFormulaWorkbookFixes(ApplicationWindow *)
         CHECK152(combos.size() >= 3 && combos.at(2)->currentIndex() == -1,
                  "152e: ErrDialog must leave error column blank (-1) when only X/Y columns exist");
 
-        // Case 2: [X1, Y1, Aux] where Aux has [None] designation -> ErrDialog selects Aux (idx=2)
+        // Case 2: [X1, Y1, Aux] where Aux has [None] designation -> ErrDialog must leave blank (-1) (S-11)
         Table *tWithAux = w->newTable(QStringLiteral("S11Aux"), 4, 3);
         tWithAux->setColPlotDesignation(0, SciDAVis::X);
         tWithAux->setColPlotDesignation(1, SciDAVis::Y);
@@ -535,8 +535,22 @@ int runSuite152OriginFormulaWorkbookFixes(ApplicationWindow *)
         ed2.setSrcTables(&tbls2);
         ed2.selectSrcTable(0);
         const QList<QComboBox *> combos2 = ed2.findChildren<QComboBox *>();
-        CHECK152(combos2.size() >= 3 && combos2.at(2)->currentIndex() == 2,
-                 "152e: ErrDialog should select unplotted [None] numeric column");
+        CHECK152(combos2.size() >= 3 && combos2.at(2)->currentIndex() == -1,
+                 "152e: ErrDialog must not auto-select [None] numeric column");
+
+        // Case 3: [X1, Y1, Err1] where Err1 has [yErr] designation -> ErrDialog auto-selects Err1 (idx=2)
+        Table *tWithYErr = w->newTable(QStringLiteral("S11YErr"), 4, 3);
+        tWithYErr->setColPlotDesignation(0, SciDAVis::X);
+        tWithYErr->setColPlotDesignation(1, SciDAVis::Y);
+        tWithYErr->setColPlotDesignation(2, SciDAVis::yErr);
+        QList<MyWidget *> tbls3{ tWithYErr };
+        ErrDialog ed3(w);
+        ed3.setCurveNames(QStringList{ QStringLiteral("S11YErr_2") });
+        ed3.setSrcTables(&tbls3);
+        ed3.selectSrcTable(0);
+        const QList<QComboBox *> combos3 = ed3.findChildren<QComboBox *>();
+        CHECK152(combos3.size() >= 3 && combos3.at(2)->currentIndex() == 2,
+                 "152e: ErrDialog should auto-select explicit [yErr] column");
     }
 
     // ---- 152f (A-44 & C-84): Workbook naming Book1/Book2, first tab Sheet1, window title & XML sheet_label ----
