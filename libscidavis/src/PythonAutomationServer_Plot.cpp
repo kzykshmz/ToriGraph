@@ -2995,6 +2995,17 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 }
             }
             applyPlotLevelConvenienceParams(g, params);
+            if (ml->pageViewMode())
+                ml->fitLayersToPage();
+            else
+                ml->arrangeLayers(false, false);
+            g->replot();
+            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
+            if (ml->pageViewMode())
+                ml->fitLayersToPage();
+            else
+                ml->arrangeLayers(false, false);
+            g->replot();
             rpc_internal::runAutoLayoutSolver(
                     d_app, ml, QJsonObject{ { QStringLiteral("allow_tick_rotation"), true } });
         }

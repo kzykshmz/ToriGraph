@@ -1891,6 +1891,49 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                 }
             }
 
+            Table *wfT2 = w->newTable("T165_T_WF2", 31, 5);
+            wfT2->setColName(0, QStringLiteral("Angle"));
+            wfT2->setColName(1, QStringLiteral("AsQuenched"));
+            wfT2->setColName(2, QStringLiteral("Aged_1h"));
+            wfT2->setColName(3, QStringLiteral("Aged_8h"));
+            wfT2->setColName(4, QStringLiteral("Aged_24h"));
+            const double pks2[4] = { 31.5, 32.0, 32.5, 33.0 };
+            for (int r = 0; r < 31; ++r) {
+                const double x = 20.0 + 1.0 * r;
+                wfT2->setCell(r, 0, x);
+                for (int c = 0; c < 4; ++c) {
+                    const double val = 40.0 + 360.0 * std::exp(-std::pow((x - pks2[c]) / 1.8, 2.0));
+                    wfT2->setCell(r, c + 1, val);
+                }
+            }
+            const QJsonObject wfRes2 = callRpc(
+                    QStringLiteral("plot.waterfall"),
+                    QJsonObject{
+                            { QStringLiteral("table"), QStringLiteral("T165_T_WF2") },
+                            { QStringLiteral("x_col"), QStringLiteral("Angle") },
+                            { QStringLiteral("y_cols"),
+                              QJsonArray{ QStringLiteral("AsQuenched"), QStringLiteral("Aged_1h"),
+                                          QStringLiteral("Aged_8h"), QStringLiteral("Aged_24h") } },
+                            { QStringLiteral("y_offset_pct"), 30.0 },
+                            { QStringLiteral("x_offset_pct"), 7.0 } })
+                                               .value(QStringLiteral("result"))
+                                               .toObject();
+            const QString wfName2 = wfRes2.value(QStringLiteral("name")).toString();
+            CHECK165(wfRes2.value(QStringLiteral("ok")).toBool(false) && !wfName2.isEmpty(),
+                     "165t: plot.waterfall (20..50) failed");
+            if (!wfName2.isEmpty()) {
+                QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents, 50);
+                const QJsonObject wfInsp2 = callRpc(
+                        QStringLiteral("graph.inspect"),
+                        QJsonObject{ { QStringLiteral("graph"), wfName2 } })
+                                                    .value(QStringLiteral("result"))
+                                                    .toObject();
+                const QJsonArray wfWarns2 = wfInsp2.value(QStringLiteral("warnings")).toArray();
+                CHECK165(wfInsp2.value(QStringLiteral("healthy")).toBool(false) && wfWarns2.isEmpty(),
+                         "165t: 4-curve (20..50) waterfall warnings without auto_layout: "
+                                 << warnSummary(wfWarns2));
+            }
+
             // 6x6 3D bars export sanity check
             Matrix *m3d = w->newMatrix("M165_T_3D", 6, 6);
             m3d->setCoordinates(1.0, 6.0, 1.0, 6.0);
