@@ -1,8 +1,10 @@
 # PowerPoint OLE Integration & Zero-COM `.pptx` Guide
 
+**English** | [日本語](powerpoint-ole.ja.md)
+
 [← Documentation Hub](README.md) · [Getting Started](getting-started.md) · [Troubleshooting](troubleshooting.md)
 
-ToriGraph embeds live, editable vector graphs into Microsoft PowerPoint (`.pptx`) slides using Windows OLE (`ToriGraph.Graph.1`). Unlike static PNG/EMF exports, an embedded graph keeps its source data and project state inside the slide so you can double-click it later in PowerPoint to re-open and edit it directly in ToriGraph.
+ToriGraph 1.0.0 (`GUI 1.0.0`) embeds live, editable vector graphs into Microsoft PowerPoint (`.pptx`) slides using Windows OLE (`ToriGraph.Graph.1`). Unlike static PNG/EMF exports, an embedded graph keeps its source data and project state inside the slide so you can double-click it later in PowerPoint to re-open and edit it directly in ToriGraph.
 
 ---
 
@@ -10,14 +12,14 @@ ToriGraph embeds live, editable vector graphs into Microsoft PowerPoint (`.pptx`
 
 ```mermaid
 flowchart LR
-    subgraph ToriGraph["ToriGraph (GUI or Headless)"]
+    subgraph ToriGraph["ToriGraph 1.0.0 (GUI 1.0.0 or Headless)"]
         G["Graph Window + Data Tables"]
     end
 
-    G -->|"Path 1: Copy for PowerPoint (Ctrl+C)"| CB["Clipboard: Embed Source + EMF + DIB + PNG"]
+    G -->|"Path 1: Copy for PowerPoint (Ctrl+J in GUI 1.0.0 / Ctrl+Shift+O in Ribbon)"| CB["Clipboard: Embed Source + EMF + DIB + PNG"]
     CB -->|"Ctrl+V in PowerPoint"| PPT["PowerPoint Slide (.pptx)"]
 
-    G -->|"Path 2: GUI Send to PowerPoint..."| Z1["Zero-COM PptxExport (OpenXML + Win32 CFB)"]
+    G -->|"Path 2: GUI Send to PowerPoint (.pptx)..."| Z1["Zero-COM PptxExport (OpenXML + Win32 CFB)"]
     Z1 --> PPT
 
     G -->|"Path 3: Python SDK to_pptx()"| Z2["Zero-COM python-pptx + StgCreateDocfile"]
@@ -45,25 +47,27 @@ flowchart LR
 
 | Method | Best For | Touches Clipboard? | Launches `POWERPNT.EXE`? | Key Features |
 |---|---|---|---|---|
-| **1. Copy for PowerPoint** | Ad-hoc pasting into an open slide | Yes (`Embed Source` + EMF + DIB + PNG) | No (you paste manually) | `Ctrl+C` on active graph → `Ctrl+V` in PowerPoint |
-| **2. GUI "Send to PowerPoint…"** | Batch-building or appending a deck from GUI | No | No (**Zero-COM**) | `1 / 2 / 3 / 4 / 6` per slide, `16:9` or `4:3`, `lab_slide_83mm` 140% scale, append or replace |
+| **1. Copy for PowerPoint (Editable)** | Ad-hoc pasting into an open slide | Yes (`Embed Source` + EMF + DIB + PNG) | No (you paste manually) | `Ctrl+J` on graph in **`GUI 1.0.0`** (`Ctrl+Shift+O` in Ribbon UI) → `Ctrl+V` in PowerPoint |
+| **2. GUI "Send to PowerPoint (.pptx)…"** | Batch-building or appending a deck from GUI | No | No (**Zero-COM**) | `1 / 2 / 3 / 4 / 6` per slide, `16:9` or `4:3`, `lab_slide_83mm` 140% scale (18 pt), append or replace |
 | **3. Python SDK `to_pptx()`** | Reproducible scripts, CI reports, AI agents | No | No (**Zero-COM**) | Idempotent `alt_text` updates, named placeholder replacement, custom `box` in cm |
 
-### Method 1: Copy for PowerPoint (Clipboard)
+### Method 1: Copy for PowerPoint (Editable)
 
 1. Click a 2D or 3D graph window in ToriGraph.
-2. Click **Home → Copy for PowerPoint** or **Format & Export → Copy for PowerPoint** (or press `Ctrl+C` while the graph is active).
+2. Trigger **Copy for PowerPoint (Editable)**:
+   - In **`GUI 1.0.0`**: click **Edit → Copy for PowerPoint (Editable)**, **Graph → PowerPoint → Copy for PowerPoint (Editable)**, the **Graph** toolbar button, or press **`Ctrl+J`** while the graph is active. *(Note: in `GUI 1.0.0`, `Ctrl+Shift+O` opens Color Manager and `Ctrl+Alt+O` copies a static Page Image.)*
+   - In **Ribbon UI**: click **Home / Format & Export → Copy for PowerPoint** or press **`Ctrl+Shift+O`**.
 3. ToriGraph places an `Embed Source` OLE2 compound object together with **EMF**, **DIB**, and **PNG** fallback formats on the clipboard.
 4. Switch to PowerPoint and press `Ctrl+V`.
 
-### Method 2: GUI "Send to PowerPoint…" (Zero-COM)
+### Method 2: GUI "Send to PowerPoint (.pptx)…" (Zero-COM)
 
-1. Open **Format & Export → Send to PowerPoint** (or **File → Send to PowerPoint…**).
+1. Open **File → Send to PowerPoint (.pptx)…** (or click **Send to PowerPoint** on the **Graph** toolbar in `GUI 1.0.0`, or **Format & Export → Send to PowerPoint** in Ribbon UI).
 2. Choose target graphs: **Active graph**, **All graphs**, or **Selected graphs**.
 3. Configure layout:
-   - **Graphs per slide:** `1`, `2 (side by side)`, `3 (1 x 3)`, `4 (2 x 2)`, or `6 (2 x 3)`
+   - **Graphs per slide:** `1`, `2 (side by side)`, `3 (1 × 3)`, `4 (2 × 2)`, or `6 (2 × 3)`
    - **Slide size:** **Widescreen 16:9** (`33.9 × 19.1 cm`) or **Standard 4:3** (`25.4 × 19.1 cm`) *(when appending to an existing file, the existing presentation's slide dimensions are kept)*
-   - **Scale / Preset:** Graphs styled with `lab_slide_83mm` (**Lab Slide (18pt)**) automatically paste at **140%**, rendering text at **18 pt** on the slide.
+   - **Scale / Preset:** Graphs styled with `lab_slide_83mm` (`83.3 × 83.3 mm`, `12.9 pt` Arial) automatically place at **140%** (`11.7 × 11.7 cm`), rendering text at **18 pt** on the slide.
 4. Choose an output `.pptx` path. If the file already exists, choose **Add Slides at End** or **Replace File**.
 
 ### Method 3: Python SDK `to_pptx()` (Zero-COM)
@@ -103,7 +107,7 @@ with tg.launch(headless=True) as app:
 Key `to_pptx()` options:
 - **`per_slide`:** `1`, `2`, `3`, `4`, or `6`.
 - **`widescreen`:** `True` for 16:9 (`33.867 × 19.05 cm`), `False` for 4:3 (`25.4 × 19.05 cm`).
-- **`preset="lab_slide_83mm"`:** Applies the `83.3 × 83.3 mm`, `12.9 pt` Arial preset and automatically places at **140%** scale (= **18 pt** on slide) unless an explicit `scale` or 3/4-element `box` overrides width.
+- **`preset="lab_slide_83mm"`:** Applies the `83.3 × 83.3 mm`, `12.9 pt` Arial preset and automatically places at **140%** scale (= **18 pt** effective text on slide) unless an explicit `scale` or 3/4-element `box` overrides width.
 - **`replace=True` (with `deck=`):** Performs idempotent updates by matching `alt_text="torigraph:<name>"` on existing shapes, preserving manual Z-order, position, and size edits you made in PowerPoint.
 - **`replace=[(slide_num, "Shape Name"), ...]`:** Replaces named shapes or placeholders inside an existing template `.pptx`.
 - **`box=(left, top, width)` or `(left, top, width, height)`:** Explicit placement in **centimeters**.
@@ -123,12 +127,12 @@ Both the GUI exporter and Python `to_pptx()` enforce PowerPoint's structural lim
 
 ---
 
-## 4. Re-Editing Embedded Graphs
+## 4. Double-Click Live Re-Editing in PowerPoint
 
 1. Double-click any embedded ToriGraph object on a slide in PowerPoint.
-2. Windows COM launches `"ToriGraph.exe" -Embedding` in the background (or connects to the registered server).
-3. Edit curves, axis ranges, labels, or underlying worksheet numbers in ToriGraph.
-4. Close the ToriGraph embedding window (or choose **Update** / save and close); PowerPoint refreshes the vector EMF preview while keeping your slide dimensions intact.
+2. Windows COM launches `"ToriGraph.exe" -Embedding` (or connects to the registered `ToriGraph.Graph.1` server).
+3. Edit curves, axis ranges, labels, fit models, or underlying worksheet numbers inside ToriGraph.
+4. Close the ToriGraph embedding window (or choose **Update** / save and close); PowerPoint refreshes the vector EMF preview on the slide while keeping your slide placement and dimensions intact.
 
 ---
 
