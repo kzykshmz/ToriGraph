@@ -2925,8 +2925,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     const double leftMarginW = qMax(76.0 * renderScale, leftTickW + 24.0 * renderScale);
     const double cbTextW = qMax(54.0 * renderScale, zTextW + 4.0 * renderScale);
     const double cbBarW = qMax(14.0, 16.0 * renderScale);
-    const double rightMarginW = legendOn ? (cbBarW + cbTextW + 28.0 * renderScale)
-                                         : (24.0 * renderScale);
+    const double rightMarginW = legendOn ? (cbBarW + cbTextW + 64.0 * renderScale)
+                                         : (56.0 * renderScale);
     const double availW = qMax(120.0, double(w) - leftMarginW - rightMarginW);
 
     const double zoomRel = (baseZoom > 1e-12 && std::isfinite(sp->zoom() / baseZoom))
@@ -3151,19 +3151,55 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                       qMax(leftTickW, pZ1.pt.x() - leftTickGap - z1X), 20 * renderScale),
                Qt::AlignRight | Qt::AlignVCenter, zHiText);
 
+    const double maxRightX = legendOn
+            ? double(qMax(8, w - int(cbBarW) - qRound(cbTextW + 16.0 * renderScale)) - 8.0 * renderScale)
+            : double(w - 6.0 * renderScale);
+    const QPointF floorCenter = 0.25
+            * (projectWorld(xLo, yLo, zLo).pt + projectWorld(xHi, yLo, zLo).pt
+               + projectWorld(xHi, yHi, zLo).pt + projectWorld(xLo, yHi, zLo).pt);
+    const ProjPt pY0 = projectWorld(xHi, yLo, zLo);
+    const ProjPt pY1 = projectWorld(xHi, yHi, zLo);
+    const QPointF yEdge = pY1.pt - pY0.pt;
+    const double yEdgeLen = std::hypot(yEdge.x(), yEdge.y());
+    QPointF yOutN = (yEdgeLen >= 1.0) ? QPointF(-yEdge.y() / yEdgeLen, yEdge.x() / yEdgeLen)
+                                      : QPointF(0.85, 0.52);
+    if (QPointF::dotProduct(yOutN, 0.5 * (pY0.pt + pY1.pt) - floorCenter) < 0.0)
+        yOutN = -yOutN;
+    const QString yLoText = fmtNum(yLo);
+    const QString yHiText = fmtNum(yHi);
+    const double yTickW = qMax(42.0 * renderScale,
+                               qMax(numFm.horizontalAdvance(yLoText),
+                                    numFm.horizontalAdvance(yHiText))
+                                       + 6.0 * renderScale);
+    const double yTickH = 20.0 * renderScale;
+    auto drawOutwardYTick = [&](const QPointF &anchor, const QString &txt) {
+        const double xLeft = (yOutN.x() >= 0.0) ? anchor.x() : (anchor.x() - yTickW);
+        const QRectF r(qBound(4.0, xLeft, qMax(4.0, maxRightX - yTickW)),
+                       qBound(4.0, anchor.y() - 0.5 * yTickH, double(h) - yTickH - 4.0), yTickW,
+                       yTickH);
+        p.drawText(r, (yOutN.x() >= 0.0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, txt);
+    };
+    drawOutwardYTick(pY0.pt + 0.14 * yEdge + yOutN * (12.0 * renderScale), yLoText);
+    drawOutwardYTick(pY1.pt + yOutN * (12.0 * renderScale), yHiText);
+
     QFont lblF = labelFont;
     lblF.setPointSizeF(qMax(9.5, 11.0 * renderScale));
     p.setFont(lblF);
     p.setPen(effLbl);
+    const QFontMetricsF lblFm(lblF);
     const QPointF xMidPt = 0.5 * (pX0.pt + pX1.pt) + QPointF(0, 22 * renderScale);
     p.drawText(QRectF(xMidPt.x() - 90 * renderScale, xMidPt.y(), 180 * renderScale,
                       22 * renderScale),
                Qt::AlignCenter, labels.size() > 0 ? labels.at(0) : QStringLiteral("X"));
-    const QPointF yMidPt = 0.5 * (projectWorld(xHi, yLo, zLo).pt + projectWorld(xHi, yHi, zLo).pt)
-            + QPointF(12 * renderScale, 12 * renderScale);
-    p.drawText(QRectF(yMidPt.x(), yMidPt.y(), 120 * renderScale, 22 * renderScale),
-               Qt::AlignLeft | Qt::AlignVCenter,
-               labels.size() > 1 ? labels.at(1) : QStringLiteral("Y"));
+    const QString yTitle = labels.size() > 1 ? labels.at(1) : QStringLiteral("Y");
+    const double yTitleW = qMax(48.0 * renderScale, lblFm.horizontalAdvance(yTitle) + 8.0 * renderScale);
+    const QPointF yMidPt = 0.5 * (pY0.pt + pY1.pt)
+            + yOutN * qMax(26.0 * renderScale, 14.0 * renderScale + 0.55 * yTickW);
+    const double yTitleX = (yOutN.x() >= 0.0) ? yMidPt.x() : (yMidPt.x() - yTitleW);
+    p.drawText(QRectF(qBound(4.0, yTitleX, qMax(4.0, maxRightX - yTitleW)),
+                      qBound(4.0, yMidPt.y() - 11.0 * renderScale, double(h) - 24.0 * renderScale),
+                      yTitleW, 22 * renderScale),
+               (yOutN.x() >= 0.0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, yTitle);
     const QPointF zMidPt = 0.5 * (pZ0.pt + pZ1.pt)
             - QPointF(leftTickW + 14.0 * renderScale, 0);
     p.drawText(QRectF(qMax(4.0, zMidPt.x()), zMidPt.y() - 11 * renderScale,

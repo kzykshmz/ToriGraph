@@ -1109,6 +1109,17 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                 CHECK165(clippedLeftInk == 0,
                          "165n: Graph3D left Z tick text clipped at x=0..2 edge ("
                                  << clippedLeftInk << " px)");
+                int clippedRightInk = 0;
+                for (int y = 0; y < expIm.height(); ++y) {
+                    for (int x = expIm.width() - 3; x < expIm.width(); ++x) {
+                        const QRgb px = expIm.pixel(x, y);
+                        if (qRed(px) < 230 || qGreen(px) < 230 || qBlue(px) < 230)
+                            ++clippedRightInk;
+                    }
+                }
+                CHECK165(clippedRightInk == 0,
+                         "165n: Graph3D right colorbar/Y label clipped at right edge ("
+                                 << clippedRightInk << " px)");
             }
         }
     }

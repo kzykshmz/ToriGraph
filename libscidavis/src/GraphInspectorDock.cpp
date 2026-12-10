@@ -1245,7 +1245,7 @@ QSize GraphInspectorDock::sizeHint() const
         if (d_origin_object_mgr_mode)
             s.setWidth(d_origin_inspector_expanded ? qBound(280, s.width(), 340) : 225);
         else
-            s.setWidth(qBound(320, s.width(), 440));
+            s.setWidth(qBound(352, s.width(), 460));
     }
     return s;
 }
@@ -1264,14 +1264,13 @@ void GraphInspectorDock::updateDockWidthForMode(bool forceResize)
             d_app->resizeDocks({ this }, { targetW }, Qt::Horizontal);
         }
     } else {
-        // 320 px: Japanese labels and values (typeface names, scope texts) were cut off at the
-        // former 288 px; the inspector may be widened further by the user.
-        setMinimumWidth(252);
-        setMaximumWidth(440);
-        if (forceResize || width() < 320) {
-            const int targetW = qMax(320, width());
-            if (width() < 252 || width() > 440)
-                resize(320, height());
+        // 352 px: ensures all Ribbon inspector checkboxes/combos fit cleanly in EN & JA.
+        setMinimumWidth(352);
+        setMaximumWidth(460);
+        if (forceResize || width() < 352) {
+            const int targetW = qMax(352, width());
+            if (width() < 352 || width() > 460)
+                resize(352, height());
             d_app->resizeDocks({ this }, { targetW }, Qt::Horizontal);
         }
     }

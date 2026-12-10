@@ -6382,7 +6382,7 @@ void ApplicationWindow::updateGraphInspectorResponsiveness()
             ? (d_central_container->width() + dockCurW)
             : width();
 
-    const int expandedDockEstW = isOriginProUiStyle() ? 225 : 288;
+    const int expandedDockEstW = isOriginProUiStyle() ? 225 : 352;
     const int estCentralW = totalAvailW - expandedDockEstW;
 
     bool shouldCollapse = false;

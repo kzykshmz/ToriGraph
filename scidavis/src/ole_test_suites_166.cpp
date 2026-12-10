@@ -985,20 +985,71 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
                          == QString::fromUtf8("オフセット X / Y (px)"),
                  "g: PlotDialog 'Offset X / Y (px)' JA translation mismatch");
 
-        // Switch to JA Ribbon and check InspectorSchemeCycleShapes has zero clipping across tabs
+        // ---- h. Self-enforcing gui.ui_lint sweep across ALL Ribbon GraphInspectorDock tabs (JA & EN) ----
+        w->resize(1280, 860);
         w->setUiStyleByName(QStringLiteral("torigraph"), false);
         w->activateSubWindow(ml);
         if (auto *dock = w->graphInspectorDock()) {
             dock->show();
             dock->raise();
+            dock->setCollapsedRail(false);
         }
-        pump166(30);
+        pump166(40);
         if (auto *chkCycle = w->findChild<QCheckBox *>(QStringLiteral("InspectorSchemeCycleShapes"))) {
             const int txtW = chkCycle->fontMetrics().horizontalAdvance(chkCycle->text());
             const int availW = qMax(chkCycle->width(), 198) - 24;
             CHECK166(txtW <= availW,
                      "g: InspectorSchemeCycleShapes JA text too wide (" << txtW << "px > "
                                                                         << availW << "px)");
+        }
+
+        PythonAutomationServer srv(w.w);
+        const GraphInspectorDock::InspectorPageIndex inspTabs[] = {
+            GraphInspectorDock::PageTabPageLayer,
+            GraphInspectorDock::PageTabAxis,
+            GraphInspectorDock::PageTabCurve,
+            GraphInspectorDock::PageTabLegend,
+        };
+        for (int langIdx = 0; langIdx < 2; ++langIdx) {
+            const bool useJa = (langIdx == 0);
+            if (useJa)
+                w->switchToJapanese();
+            else
+                w->switchToEnglish();
+            w->activateSubWindow(ml);
+            pump166(40);
+            GraphInspectorDock *dock = w->graphInspectorDock();
+            CHECK166(dock != nullptr && !dock->isCollapsedRail(),
+                     "h: GraphInspectorDock must be expanded at 1280x860 in Ribbon mode");
+            if (!dock)
+                continue;
+            for (GraphInspectorDock::InspectorPageIndex tabIdx : inspTabs) {
+                dock->switchToInspectorPage(tabIdx);
+                pump166(30);
+                QJsonObject req;
+                req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+                req[QStringLiteral("id")] = int(tabIdx) + 1;
+                req[QStringLiteral("method")] = QStringLiteral("gui.ui_lint");
+                req[QStringLiteral("params")] = QJsonObject {
+                    { QStringLiteral("window"), QStringLiteral("main") },
+                    { QStringLiteral("check_mnemonics"), true },
+                    { QStringLiteral("check_context_menus"), true }
+                };
+                const QJsonObject res =
+                        srv.handleRpcRequest(req).value(QStringLiteral("result")).toObject();
+                const int probCnt = res.value(QStringLiteral("problem_count")).toInt(-1);
+                if (probCnt != 0) {
+                    const QJsonArray probs = res.value(QStringLiteral("problems")).toArray();
+                    std::cerr << "  [ui_lint] lang=" << (useJa ? "JA" : "EN")
+                              << " tab=" << int(tabIdx) << " probs="
+                              << QJsonDocument(probs).toJson(QJsonDocument::Compact).toStdString()
+                              << "\n";
+                }
+                CHECK166(res.value(QStringLiteral("clean")).toBool() && probCnt == 0,
+                         "h: Ribbon GraphInspectorDock gui.ui_lint failed in "
+                                 << (useJa ? "JA" : "EN") << " tab=" << int(tabIdx)
+                                 << " problem_count=" << probCnt);
+            }
         }
     }
 

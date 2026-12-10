@@ -314,7 +314,8 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
     d_cb_user_presets = new ElidedPresetComboBox(page);
     d_cb_user_presets->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     d_cb_user_presets->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    d_cb_user_presets->setMinimumContentsLength(10);
+    d_cb_user_presets->setMinimumContentsLength(18);
+    d_cb_user_presets->setMinimumWidth(195);
     d_cb_user_presets->setStyleSheet(
             QStringLiteral("QComboBox { font-size: 8.5pt; padding: 2px 18px 2px 6px; }"));
     if (QAbstractItemView *pv = d_cb_user_presets->view())
@@ -366,7 +367,8 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
         d_combo_overall_font = new QComboBox(page);
         d_combo_overall_font->setSizeAdjustPolicy(
                 QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        d_combo_overall_font->setMinimumContentsLength(10);
+        d_combo_overall_font->setMinimumContentsLength(16);
+        d_combo_overall_font->setMinimumWidth(162);
         connect(d_combo_overall_font, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
                 [this](int idx) {
                     if (d_syncing_props || idx < 0)
@@ -1081,13 +1083,16 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
     lay->addWidget(d_btn_link_top_x);
 
     QHBoxLayout *panelRow = new QHBoxLayout();
-    panelRow->setSpacing(4);
+    panelRow->setSpacing(6);
     d_chk_panel_labels = new QCheckBox(page);
     d_combo_panel_pos = new QComboBox(page);
+    d_combo_panel_pos->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    d_combo_panel_pos->setMinimumContentsLength(13);
+    d_combo_panel_pos->setMinimumWidth(142);
     d_combo_panel_pos->addItem(QString(), int(MultiLayer::PanelOutsideTopLeft));
     d_combo_panel_pos->addItem(QString(), int(MultiLayer::PanelInsideTopLeft));
-    panelRow->addWidget(d_chk_panel_labels, 1);
-    panelRow->addWidget(d_combo_panel_pos);
+    panelRow->addWidget(d_chk_panel_labels, 0);
+    panelRow->addWidget(d_combo_panel_pos, 1);
     lay->addLayout(panelRow);
 
     auto applyPanelLabelsFromUi = [this]() {
@@ -1379,6 +1384,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
         ufRow->setSpacing(6);
         d_lbl_unit_format = new QLabel(page);
         d_combo_unit_format = new QComboBox(page);
+        d_combo_unit_format->setMinimumContentsLength(14);
+        d_combo_unit_format->setMinimumWidth(162);
         d_combo_unit_format->addItem(QString(), 0); // Name (Unit)
         d_combo_unit_format->addItem(QString(), 1); // Name / Unit (ISIJ)
         d_combo_unit_format->addItem(QString(), 2); // Name [Unit]
@@ -1550,7 +1557,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_combo_font_family = new QComboBox(page);
     d_combo_font_family->setObjectName(QStringLiteral("InspectorFontFamily"));
     d_combo_font_family->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    d_combo_font_family->setMinimumContentsLength(10);
+    d_combo_font_family->setMinimumContentsLength(16);
+    d_combo_font_family->setMinimumWidth(162);
     // activated, not currentIndexChanged: choosing the typeface already shown applies it again,
     // so a legend or title in another typeface can be brought in line with the axes. Changing
     // the scope box below does not rewrite anything by itself; choose the typeface after it.
@@ -1600,6 +1608,8 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     fntGrid->addLayout(tickPtRow, 1, 1);
     fntGrid->addWidget(d_lbl_font_family, 2, 0);
     fntGrid->addWidget(d_combo_font_family, 2, 1);
+    fntGrid->setColumnStretch(0, 0);
+    fntGrid->setColumnStretch(1, 1);
     // Full width: the scope texts are long in Japanese and were cut off in the value column.
     fntGrid->addWidget(d_combo_font_scope, 3, 0, 1, 2);
     lay->addLayout(fntGrid);
@@ -2316,6 +2326,10 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     d_lbl_sym_shape = new QLabel(d_curve_regular_wrap);
     d_combo_sym_shape = new QComboBox(d_curve_regular_wrap);
     d_combo_sym_shape->setObjectName(QStringLiteral("InspectorCurveSymbolShape"));
+    d_combo_sym_shape->setMinimumContentsLength(12);
+    d_combo_sym_shape->setMinimumWidth(148);
+    symGrid->setColumnStretch(0, 0);
+    symGrid->setColumnStretch(1, 1);
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Ellipse));
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Rect));
     d_combo_sym_shape->addItem(QString(), int(QwtSymbol::Diamond));
@@ -3624,6 +3638,8 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     //  2 -> Transparent Background + Box (Legend::Line, transparent bg)
     d_lbl_leg_frame = new QLabel(d_leg_text_wrap);
     d_combo_leg_frame = new QComboBox(d_leg_text_wrap);
+    d_combo_leg_frame->setMinimumContentsLength(11);
+    d_combo_leg_frame->setMinimumWidth(140);
     d_combo_leg_frame->addItem(QString(), 0);
     d_combo_leg_frame->addItem(QString(), 1);
     d_combo_leg_frame->addItem(QString(), 2);
