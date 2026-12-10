@@ -84,6 +84,16 @@ inline QJsonValue safeJsonDouble(double v)
     return QJsonValue(v);
 }
 
+// Convert a parameter-derived double to int by clamping it as a double *first*: qRound()/int()
+// of a value outside the int range is undefined (x86 gives INT_MIN, so 1e10 landed on the wrong
+// end of the range). NaN maps to nanVal; +/-inf saturate at hi/lo.
+inline int clampRoundParamToInt(double v, int lo, int hi, int nanVal)
+{
+    if (std::isnan(v))
+        return nanVal;
+    return qRound(std::clamp(v, double(lo), double(hi)));
+}
+
 inline QJsonArray toJsonArray(const std::vector<double> &vec)
 {
     QJsonArray arr;

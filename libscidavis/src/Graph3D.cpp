@@ -70,6 +70,7 @@
 #include <qwt3d_coordsys.h>
 
 #include <gsl/gsl_vector.h>
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -2439,6 +2440,7 @@ void Graph3D::setEmptyFloor()
 
 void Graph3D::setMeshLineWidth(int lw)
 {
+    lw = std::clamp(lw, 0, 100); // Qwt3D asserts val >= 0; damaged projects carry any int
     if ((int)sp->meshLineWidth() == lw)
         return;
 

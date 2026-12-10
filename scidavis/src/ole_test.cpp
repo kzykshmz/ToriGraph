@@ -129,6 +129,11 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 156, "runSuite156Wave4GraphDialogs", &runSuite156Wave4GraphDialogs },
     { 157, "runSuite157AnalysisRecalcParity", &runSuite157AnalysisRecalcParity },
     { 158, "runSuite158Wave4SheetAndWindow", &runSuite158Wave4SheetAndWindow },
+    { 159, "runSuite159ImportAndProjectLoadLimits", &runSuite159ImportAndProjectLoadLimits },
+    { 160, "runSuite160ScaleInvariantStatistics", &runSuite160ScaleInvariantStatistics },
+    { 161, "runSuite161RpcParamAndSdkHardening", &runSuite161RpcParamAndSdkHardening },
+    { 162, "runSuite162CurveColumnBookkeeping", &runSuite162CurveColumnBookkeeping },
+    { 163, "runSuite163FuzzCampaignRegressions", &runSuite163FuzzCampaignRegressions },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

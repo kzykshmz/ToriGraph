@@ -143,7 +143,7 @@ private:
     void restoreCursorIfNeeded();
 
     //! Flag specifying if the start arrow is visible
-    bool d_start_arrow;
+    bool d_start_arrow = false;
 
     //! Flag specifying if the end arrow is visible
     bool d_end_arrow;

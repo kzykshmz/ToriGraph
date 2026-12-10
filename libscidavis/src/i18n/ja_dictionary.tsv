@@ -8679,3 +8679,5 @@ Left Points	左側の点数
 Right Points	右側の点数
 Points of Window	ウィンドウ点数
 Paste Transposed (Ctrl+T)	転置貼り付け (Ctrl+T)	OriginStyleUiManager
+row index out of range	行の番号が範囲外です
+row or column count out of range	行数または列数が範囲外です

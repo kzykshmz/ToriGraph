@@ -3,6 +3,7 @@
 from .client import (
     BatchContext,
     BatchReadError,
+    BatchTokenScopeError,
     DEFAULT_RPC_TIMEOUT,
     BatchStepRef,
     GraphProxy,
@@ -37,6 +38,7 @@ __all__ = [
     "ToriGraphTimeoutError",
     "ToriGraphDisconnectedError",
     "BatchReadError",
+    "BatchTokenScopeError",
     "ToriGraphVersionWarning",
     "DEFAULT_RPC_TIMEOUT",
     "check_app_version",

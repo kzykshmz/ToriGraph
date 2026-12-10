@@ -737,5 +737,10 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw);
 int runSuite156Wave4GraphDialogs(ApplicationWindow *mw);
 int runSuite157AnalysisRecalcParity(ApplicationWindow *mw);
 int runSuite158Wave4SheetAndWindow(ApplicationWindow *mw);
+int runSuite159ImportAndProjectLoadLimits(ApplicationWindow *mw);
+int runSuite160ScaleInvariantStatistics(ApplicationWindow *mw);
+int runSuite161RpcParamAndSdkHardening(ApplicationWindow *mw);
+int runSuite162CurveColumnBookkeeping(ApplicationWindow *mw);
+int runSuite163FuzzCampaignRegressions(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H
