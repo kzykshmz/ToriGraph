@@ -1,8 +1,10 @@
-# ToriGraph Features & Analysis Reference (v3.0.1)
+# ToriGraph Features & Analysis Reference (v1.0.0)
+
+**English** | [日本語](features-and-analysis.ja.md)
 
 [Documentation Hub](README.md) · [CLI & Automation](cli-and-automation.md) · [Architecture](architecture.md) · [English README](../README.md) · [日本語 README](../README.ja.md)
 
-This reference catalogs the plotting, styling, export, curve fitting, peak deconvolution, materials science workbench, signal processing, statistics, and interactive gadget capabilities of **ToriGraph v3.0.1** (2026-12-01).
+This reference catalogs the plotting, `1.0.0` journal styling defaults, export formats, curve fitting, peak deconvolution, materials science workbench, signal processing, statistics, worksheet formulas, and per-link dynamic recalculation capabilities of **ToriGraph 1.0.0 (`GUI 1.0.0`)** (2026-12-10).
 
 ---
 
@@ -10,13 +12,16 @@ This reference catalogs the plotting, styling, export, curve fitting, peak decon
 
 ### Core 2D Plot Types
 - **XY Curves**: Line, Scatter, Line + Symbol (`line_symbol`), Spline, Area, Vertical Bars, Horizontal Bars, Vertical Steps, Horizontal Steps, and Drop Lines / Stem (`drop_lines`).
-- **Category & Error Bars**: Automatic discrete category tick labeling when the X column is `Text`, plus X/Y error bars (`plot.add_error_bars` or `y_err_cols`).
+- **Additive Drop Lines (`DropLineFlags`)**: Enable vertical or horizontal-step drop lines directly in **Plot Details** without overwriting the primary curve style (e.g., keeping `Line + Symbol` intact); persisted in `.sciprj`.
+- **Category, Labels & Error Bars**: Automatic discrete category tick labeling when the X column is `Text`, dedicated curve data labels (selecting designated label columns, font, bold, position, and X/Y offsets that stay bound across curve deletion), and X/Y error bars (`plot.add_error_bars` or `y_err_cols`). **Plot Setup** pre-checks `Y` columns only (excluding `yErr`/`xErr`/`None`), and the error bar dialog auto-selects designated error columns cleanly.
 - **2D Vector & Pie Charts**: Vector fields in endpoint (`xyxy`) or angle/magnitude (`xyam`) mode (`plot.vectors`), and 2D Pie charts (`plot.pie`).
 - **Analytical Function Curves**: Normal $y = f(x)$, parametric $[x(t), y(t)]$, and polar $r(\theta)$ curves (`plot.function`).
-- **Stacked Bars**: Vertical or horizontal stacked bar charts, including 0–100% normalized stacks (`plot.stacked_bars`).
+- **Stacked Bars (`StackPercent100` & Standard)**: Vertical or horizontal stacked bar charts, including 0–100% normalized stacks (`plot.stacked_bars`). In `1.0.0`, `<ToriStackedBars mode="..."/>` persists across `.sciprj` save/reload and graph duplication, and error bars/data labels anchor accurately to stacked bar tops.
+- **Zoom Insets (`<ToriInset>`)**: Add magnified zoom inset layers (`addInsetLayer` / `graph.add_inset`). On double-Y plots, inset ROI mapping binds to the matching axis (`yLeft` or `yRight`), persists across save/reload, and automatically places insets avoiding the source legend and data.
+- **Image Annotations (`ImageMarker`)**: Paste `QImage` bitmaps directly onto a graph via `Ctrl+V` with Base64 XML persistence inside `.sciprj`.
 
 ### Extended 2D, Statistical & Crystallographic Plots
-- **Double-Y (`plot.double_y`)**: Dual left/right Y axes with optional axis-to-curve color synchronization (`graph.sync_axis_color`).
+- **Double-Y (`plot.double_y`)**: Dual left/right Y axes with optional axis-to-curve color synchronization (`graph.sync_axis_color`) and clean shared-title prefix trimming at delimiter boundaries.
 - **Waterfall / Y-Offset (`plot.waterfall` / `graph.set_stack_offsets`)**: Stacked XRD/spectroscopy waterfall plots with percentage X/Y offsets (`x_offset_pct`, `y_offset_pct`), optional per-curve 0–1 normalization, and top-to-bottom legend order.
 - **Box-and-Whisker (`plot.box`)**: Standard and notched box plots with 7 whisker modes (`1.5iqr`, `sd`, `se`, `minmax`, `p5_95`, `p10_90`, `p1_99`) and optional raw jittered points.
 - **Violin + Jitter (`plot.violin`)**: Kernel-density distribution violins with optional overlaid data points.
@@ -30,7 +35,7 @@ This reference catalogs the plotting, styling, export, curve fitting, peak decon
 - **2D Density / 2D Histogram (`plot.density2d`)**: Fast grid binning of $(X, Y)$ point clouds (100,000+ points) into a count matrix displayed as a linear or log-scale heatmap with colorbar.
 - **Lognormal & Gumbel Probability Plots (`stats.probability_plot`)**: Rank plotting positions (`median`, `mean`, `hazen`, `blom`) with least-squares line and optional extreme-value return-period estimation.
 - **XRD Pole Figures (`plot.pole_figure`)**: Equal-area (`schmidt`) and equal-angle (`wulff`) projections from $(\alpha, \beta, I)$ columns or an $\alpha \times \beta$ matrix, with Multiple of Random Distribution (`mrd`) normalization, contours, and colorbar.
-- **2D Matrix Visualizations (`plot.matrix`)**: Colormap heatmaps, contour maps, grayscale maps, and raw image plots.
+- **2D Matrix Visualizations (`plot.matrix`)**: Colormap heatmaps, contour maps, grayscale maps, and raw image plots. Double-clicking a spectrogram opens **Plot Details** directly on the **Colors / Contour** tab.
 
 ### 3D Plots (`QwtPlot3D`)
 - **3D Matrix Plots (`plot.3d_matrix`)**: `surface`, `wireframe`, `hidden_line`, `bars`, and `scatter` modes.
@@ -39,19 +44,21 @@ This reference catalogs the plotting, styling, export, curve fitting, peak decon
 
 ---
 
-## 2. Visual Defaults, Style Presets, Palettes & Colormaps
+## 2. Journal `1.0.0` Defaults, Style Presets, Palettes & Colormaps
 
-### v3.0.1 Defaults
-- **Transparent Layer & Canvas Backgrounds**: New 2D plot layers and canvases default to transparent white (`QColor(255, 255, 255, 0)`, Origin "None") so the page background shows through and exported EMF/PNG figures composite cleanly over colored slide backgrounds. Zoomed **inset** layers retain an opaque white canvas so underlying curves do not bleed through.
-- **Data in Front of Axes**: New 2D layers enable `Graph::setDataInFront(true)` by default (`/DataInFront = true`), drawing curves and symbols above the plot frame and axis lines.
-- **Typography**: Non-bold **Arial** is enforced across axis titles, tick labels, legends, plot titles, and annotations (`QFont::PreferNoHinting` for crisp export).
-- **Frame-Based Plot Details**: Layout geometry in `PlotDialog` uses compact, frame-based positioning matching `MultiLayer` physical page coordinates.
+### `1.0.0` Journal Defaults
+- **1 px Square / Box Frame**: New 2D graphs use a 4-sided 1 px box frame (`axesLineWidth = 1`, `drawBackbones = true`, `allAxesOn = true`).
+- **4 px / 2 px Inward Ticks**: Major ticks default to **4 px** inward (`ScaleDraw::In`) and minor ticks to **2 px** inward.
+- **Transparent Layer & Canvas Backgrounds**: New 2D plot layers and canvases default to transparent white (`QColor(255, 255, 255, 0)`) so the page background shows through and exported EMF/PNG figures composite cleanly over colored slide templates. Zoomed **inset** layers retain an opaque white canvas so underlying curves do not bleed through.
+- **Non-Bold Arial Typography**: Non-bold **Arial** is the default across axis titles, tick labels, legends, plot titles, and annotations (`QFont::PreferNoHinting` for crisp export).
+- **Snug Graph Windows & Data in Front**: New graph subwindows open sized snugly to their physical page aspect ratio (`preferredSubWindowSizeForPage`), and `Graph::setDataInFront(true)` draws curves and symbols in front of axis frames and ticks.
+- **Frame-Based Plot Details**: Layout geometry in `PlotDialog` uses compact, frame-based positioning matching `MultiLayer` physical page coordinates, preserving physical `mm` MDI geometry on Cancel and OK → Undo.
 
 ### Built-In Style Presets (`MultiLayer::defaultBuiltInStylePresets()`)
 | Preset ID | Display Name | Page Size | Target DPI | Axis Title / Tick / Legend (pt) | Notes |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `isij_85mm` | ISIJ 1-Column (85×85 mm, 600 DPI) | 85.0 × 85.0 mm | 600 | 11.0 / 10.0 / 9.0 | ISIJ slash unit formatting (`Quantity / unit`), inward ticks |
-| `lab_slide_83mm` | Lab Slide (18 pt on slide, 83.3 mm, paste at 140%) | 83.3 × 83.3 mm | 600 | 12.9 / 12.9 / 11.5 | Auto-placed at **140%** (11.7 cm square) in `to_pptx` / Send to PowerPoint -> **18 pt** on slide |
+| `isij_85mm` | ISIJ 1-Column (85×85 mm, 600 DPI) | 85.0 × 85.0 mm | 600 | 11.0 / 10.0 / 9.0 | ISIJ slash unit formatting (`Quantity / unit`), 1 px frame, 4/2 px inward ticks |
+| `lab_slide_83mm` | Lab Slide (18 pt on slide, 83.3 mm, paste at 140%) | 83.3 × 83.3 mm | 600 | 12.9 / 12.9 / 11.5 | Auto-placed at **140%** (11.7 cm square) in `to_pptx()` / **Send to PowerPoint (.pptx)…** → **18 pt** on slide |
 | `slide_28pt` | Large Slide (28 pt, 185 mm) | 185.0 × 185.0 mm | 300 | 28.0 / 28.0 / 24.0 | Legacy 185 mm full-size slide layout |
 | `journal_2col_175mm` | Journal 2-Column (175×85 mm, 600 DPI) | 175.0 × 85.0 mm | 600 | 11.0 / 10.0 / 9.0 | Double-column width with ISIJ slash unit formatting |
 
@@ -72,7 +79,6 @@ From `Graph::builtInPaletteNames()` (default: **`ToriGraph Standard`**):
 Custom palettes are stored under `CustomColorPalettes` in settings (or `TORIGRAPH_SETTINGS_INI` in isolated runs). Multi-curve publication series schemes (`graph.apply_series_scheme`) add `okabe_ito`, `bw_hollow_filled`, `blue_red_hollow`, `muted_categorical`, `cool_to_warm`, `viridis`, and `origin_classic`, with symbol shape cycling and paired filled/hollow styles.
 
 ### Spectrogram & Color-Scatter Colormaps (10 Built-In + Custom)
-From `Spectrogram::ColorMapPreset` and the Graph Inspector (`GraphInspectorDock.cpp`):
 1. `Default` (`PresetLegacyDefault`)
 2. `Viridis`
 3. `Magma`
@@ -87,10 +93,10 @@ From `Spectrogram::ColorMapPreset` and the Graph Inspector (`GraphInspectorDock.
 Supports `Reverse Colormap`, `Log Color Scale`, discrete `Cell Blocks (No Smoothing)`, custom Z range, contour levels, and colorbar title/width customization.
 
 ### Frame Presets (4 Built-In)
-1. `box_inward` / `box` (`Graph::FrameBoxInwardTicks`): 4-sided box with inward ticks
+1. `box_inward` / `box` (`Graph::FrameBoxInwardTicks`): 4-sided 1 px box with 4/2 px inward ticks
 2. `box_plain` (`Graph::FrameBoxPlainOpposite`): 4-sided box with plain top/right walls
 3. `open_l` / `top_right_off` (`Graph::FrameOpenL`): Open L-axes (bottom + left only)
-4. `zero_crossed` (`Graph::FrameZeroCrossed`): Origin-crossed axes
+4. `zero_crossed` (`Graph::FrameZeroCrossed`): Zero-crossed axes
 
 ---
 
@@ -106,14 +112,14 @@ Supports `Reverse Colormap`, `Log Color Scale`, discrete `Cell Blocks (No Smooth
 | **`.pptx`** | 2D / 3D | Zero-COM OpenXML presentation embedding editable `ToriGraph.Graph.1` OLE2 CFB objects + vector EMF previews (128 MB per-stream / 256 MB CFB guards) |
 
 > [!WARNING]
-> **EPS / PostScript Export Unsupported in Qt5**: Qt5 removed `QPrinter::PostScriptFormat`. Calling `graph.export` with an `.eps` or `.ps` extension on Qt5 builds automatically falls back to exporting a `.pdf` file and returns a warning in the RPC response.
+> **EPS / PostScript Export Unsupported in Qt 5**: Qt 5 removed `QPrinter::PostScriptFormat`. Calling `graph.export` or saving with an `.eps` or `.ps` extension on Qt 5 builds automatically falls back to exporting a `.pdf` file and returns a warning.
 
 ---
 
 ## 4. Curve Fitting & Multi-Peak Analysis
 
 ### Regression & Specialized Fitting Tools
-- **Linear Fit (`analysis.fit_linear`)**: Weighted/unweighted regression returning slope, intercept, standard errors, $R^2$, Pearson $r$, and ANOVA $p$-value.
+- **Linear Fit (`analysis.fit_linear`)**: Weighted/unweighted regression returning slope, intercept, standard errors, $R^2$, Pearson $r$, and ANOVA $p$-value. Fit summary callouts automatically avoid overlapping curve data points and keep opaque (`alpha=255`) backgrounds across save/reload.
 - **Polynomial Fit (`analysis.fit_polynomial`)**: $N$-th order polynomial regression.
 - **Exponential & Sigmoidal Fitters**: Single/multi-phase decay/growth/association and Boltzmann/Logistic/Hill curves.
 - **York Regression (`analysis.fit_york`)**: Bivariate errors-in-variables linear fit accounting for both $\sigma_X$ and $\sigma_Y$.
@@ -128,7 +134,7 @@ Supports `Reverse Colormap`, `Log Color Scale`, discrete `Cell Blocks (No Smooth
 - **3D Surface Fitting (`analysis.fit_surface_3d`)**: 8 models (`GraphStatsAndSurfaceFit::SurfaceModel`): `Plane2D`, `Poly2DQuadratic`, `Gauss2D`, `Lorentz2D`, `PseudoVoigt2D`, `Exponential2D`, `Chebyshev2D`, `Custom2D` (operating on Matrix or XYZ Table data).
 
 ### Built-In Nonlinear Fit Models (58 Models across 6 Categories)
-Exact model names and parameterizations from `libscidavis/src/NonLinearFit.cpp` (`kOriginModels[]`):
+Exact model names from `libscidavis/src/NonLinearFit.cpp`:
 
 1. **Peak Functions (14)**:
    `Gauss`, `GaussAmp`, `Lorentz`, `PseudoVoigt1`, `PseudoVoigt2`, `VoigtApprox`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `Asym2Sig`, `DoniachSunjic`, `Extreme`, `GramCharlier`
@@ -143,7 +149,7 @@ Exact model names and parameterizations from `libscidavis/src/NonLinearFit.cpp` 
 6. **Power / Logarithmic / Rational / Polynomial (10)**:
    `Allometric1`, `Allometric2`, `Logarithm`, `Hyperbl`, `Rational0`, `Rational1`, `Parabola`, `Cubic`, `Poly4`, `Poly5`
 
-*(Normalized key aliases accepted by `normalizeModelKey`: `ExpDecay1` -> `ExpDec1`, `ExpDecay2` -> `ExpDec2`, `ExpDecay3` -> `ExpDec3`, `ExpGrowth` -> `ExpGrow1`, `PseudoVoigt` -> `PseudoVoigt1`.)*
+*(Normalized key aliases accepted by `normalizeModelKey`: `ExpDecay1` → `ExpDec1`, `ExpDecay2` → `ExpDec2`, `ExpDecay3` → `ExpDec3`, `ExpGrowth` → `ExpGrow1`, `PseudoVoigt` → `PseudoVoigt1`.)*
 
 ### GSL Fit Plugins (5 Compiled Plugins in `fitPlugins/`)
 - `exp_saturation`
@@ -216,7 +222,35 @@ Exact model names and parameterizations from `libscidavis/src/NonLinearFit.cpp` 
 
 ---
 
-## 7. Interactive Gadgets, Digitizer, Dynamic Recalculation & Formulas
+## 7. Worksheets, Formulas, Per-Link Recalculation & Gadgets
+
+### Worksheet Enhancements in `1.0.0`
+- **Default `A, B, C` Columns & Unified Lookup**: New tables default to `A, B, C` short names; CSV/XLSX headers populate **Long Name** and **Units**; `Table::column` resolves names in deterministic order (exact short name → positional index/letter → case-insensitive match).
+- **Cross-Table Formulas (`F(x)=`)**: Reference columns across tables using `col("SrcTbl/B")`, `col("SrcTbl/2")`, `tablecol("SrcTbl", "B")`, `tablecol("SrcTbl", 2)`, or `cell("SrcTbl/B", i)`. Inserting, removing, or moving columns in the referenced table automatically rewrites dependent cross-table formulas (restored on Undo, or marked `__deleted_col_...` if removed).
+- **Numeric-Column Mixed Text**: Individual non-numeric cells (such as `"BelowDL"`, `"ND"`, or `"<0.01"`) can be typed or pasted into a `Numeric` column without converting the entire column to `Text`. Mixed text cells are stored via `_tg_mixed_texts` and travel cleanly across row insert/delete, `sortColumns`, Undo/Redo, `Table::copy`, and `.sciprj` save/reload.
+- **Numeric Formatting Modes**: Distinct **Default**, **Decimal Places**, **Significant Digits**, **Engineering**, and **Thousands separator** formats (`Double2StringFilter`).
+- **One-Time `log()` Migration (`FormulaLogBase=10`)**: On first launch in `1.0.0`, legacy `UserFunctions` entries in `QSettings` migrate bare natural-log `log(` calls to `ln(` while setting `FormulaLogBase=10`, preserving modern base-10 `log(x)` expressions going forward.
+
+### Per-Link Dynamic Recalculation (`RecalcManager`)
+`RecalcManager` tracks input-to-output dependencies on a **per-link** basis (`Auto`, `Manual`, or `Disabled` independently per analysis link)—so adding a `Manual` link never overrides an existing `Auto` link. Supports both **graph-linked** and **worksheet-only** analysis links (persisted inside `.sciprj`), status-bar indicator & lock badges, and deduplicated `[Stale - <op>]` window labels for static outputs when source data changes.
+
+Supported linked operations (`RecalcManager::OpType`, **14 operations**):
+1. `OpLinearFit`
+2. `OpPolyFit`
+3. `OpNonLinearBuiltIn`
+4. `OpMultiPeakFit`
+5. `OpSmooth`
+6. `OpNormalize`
+7. `OpDifferentiate`
+8. `OpRobustFit`
+9. `OpPiecewiseFit`
+10. `OpIIRFilter`
+11. `OpSavGolDeriv`
+12. `OpWaveletDenoise`
+13. `OpInterpolate`
+14. `OpIntegrate`
+
+Also includes `repeatForAllCurves` to propagate an analysis across all curves on a graph layer.
 
 ### 14 ROI Gadget Modes (`RoiGadgetTool::GadgetMode`)
 1. `RegionStats` — Live ROI descriptive statistics
@@ -237,23 +271,3 @@ Exact model names and parameterizations from `libscidavis/src/NonLinearFit.cpp` 
 ### Cursors & Graph Image Digitizer
 - **3 Interactive Cursors**: `VerticalCursorTool` (cross-layer synchronized X readout), `DeltaCursorTool` (dual-crosshair C1–C2 `dx`, `dy`, slope, ratio, area, RMS), and `ImageProfileGadgetTool` (line profile across matrix/spectrogram heatmaps).
 - **Graph Image Digitizer (`GraphDigitizer`, `digitizer.extract`)**: Calibrate raster plots (4 axis points, 3 L-axis points `[Origin, X2, Y2]`, or 2 diagonal corners) and extract digitized $(X, Y)$ curves via color auto-tracing or manual picking.
-
-### Dynamic Recalculation ("Green Lock")
-`RecalcManager` tracks input-to-output analysis dependencies across `Auto`, `Manual`, and `Disabled` modes, displaying a live lock badge on graphs and serializing link definitions inside `.sciprj`. Supported linked operations (`RecalcManager::OpType`, **12 operations**):
-1. `OpLinearFit`
-2. `OpPolyFit`
-3. `OpNonLinearBuiltIn`
-4. `OpMultiPeakFit`
-5. `OpSmooth`
-6. `OpNormalize`
-7. `OpDifferentiate`
-8. `OpRobustFit`
-9. `OpPiecewiseFit`
-10. `OpIIRFilter`
-11. `OpSavGolDeriv`
-12. `OpWaveletDenoise`
-
-Also includes `repeatForAllCurves` to propagate an analysis across all curves on a graph layer.
-
-### muParser Expressions (`F(x)=`)
-Worksheets and matrices evaluate mathematical expressions via `muParser` (`col("ColName")`, row/cell indices `i`, `j`, physical coordinates `x`, `y`, and standard scientific functions/constants).
