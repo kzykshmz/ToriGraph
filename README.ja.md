@@ -8,30 +8,26 @@
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2010%2F11-0078D6.svg)](#インストールwindows)
 [![Python SDK](https://img.shields.io/badge/Python%20SDK-3.8%2B-3776AB.svg)](python/README.md)
 
-**ToriGraph** は、[SciDAVis](https://github.com/SciDAVis/scidavis)（QtiPlot 0.9-rc2 由来）をベースに改変・拡張したオープンソースの科学グラフ作成・データ解析ソフトウェアです。論文投稿品質の作図、材料科学・分光解析ワークベンチ、Windows PowerPoint へのネイティブ OLE 埋め込み・再編集（`ToriGraph.Graph.1`）、およびヘッドレス Python / AI エージェント自動化に対応しています。
+**ToriGraph 1.0.0** は、[SciDAVis](https://github.com/SciDAVis/scidavis)（QtiPlot 0.9-rc2 由来）をベースに開発されたオープンソースの科学グラフ作成・データ解析ソフトウェアです。論文投稿品質の作図、材料科学・分光解析ワークベンチ、Windows PowerPoint へのネイティブ OLE 埋め込み・再編集（`ToriGraph.Graph.1`）、そしてヘッドレス Python / AI エージェント自動化に対応しています。
 
-![ToriGraph ワークスペース画面（日本語 UI）](screenshots/torigraph_ja.png)
+![ToriGraph 1.0.0 GUI 1.0.0 ワークスペース画面（日本語 UI）](screenshots/torigraph_ja.png)
 
 ---
 
 ## 主な特徴
 
-- **論文投稿品質の 2D / 3D グラフ作成**
-  - 正方形プロット枠、四辺内向き目盛り、Arial フォントに加え、v3.0.1 からはレイヤー・キャンバス背景の透明化（塗りつぶしなし）およびデータ点を軸より手前に描く表示を既定としています。
-  - 4 種のスタイルプリセット（`isij_85mm`, `lab_slide_83mm`, `slide_28pt`, `journal_2col_175mm`）と 40 種以上のグラフ種（散布図・折れ線・Y オフセットスタック・連動/拡大インセットレイヤー・箱ひげ/バイオリン・三角図・ウォーターフォール・スペクトログラム・等高線・ワイブル確率紙・XRD 極点図・3D 曲面など）を備えています。高解像度 PNG / TIFF (LZW) / PDF / SVG (mm) / EMF+ / `.pptx` 出力に対応しています *(Qt5 ビルドでは EPS / PS 出力は非対応です)*。
-  - キャンバス上の直接操作、枠基準で配置できる「プロットの詳細」・グラフインスペクタドック、カラーパレット管理、ミニツールバー、ページ単位の Undo / Redo を備えたモダンなリボン＋ドック UI を採用しています。
-- **Windows PowerPoint ネイティブ OLE 連携（`ToriGraph.Graph.1`）**
-  - ベクターグラフを PowerPoint スライドへ OLE オブジェクトとして埋め込み、スライド上でダブルクリックして ToriGraph でそのまま再編集できます。
-  - GUI の「**PowerPoint へ送る…**」および Python SDK の `to_pptx()` により、PowerPoint 本体を起動せずクリップボードも汚さずに編集可能な OLE スライド（`.pptx`）を直接生成できます（Zero-COM）。
-- **材料科学・分光解析ワークベンチ**
-  - ピーク自動検出、マルチピーク非線形フィット（組込 58 モデル＋GSL プラグイン 5 種、ピーク形状 11 種・ALS を含むベースライン 5 種、制約付き/重み付き/ロバスト回帰）、ピーク積分を行います。
-  - 引張試験解析（ヤング率・0.2% 耐力・UTS・Kocks–Mecking 加工硬化率）、XRD（Scherrer・Williamson–Hall・Kα2 分離・極点図）、Kissinger TDS/DSC、EIS（ナイキスト/ボード線図）、アレニウス・Tauc プロット、ワイブル解析、Savitzky–Golay / LOWESS / Whittaker 平滑化、FFT・ウェーブレット、グラフデジタイザを内蔵。
-  - 複数シート対応ワークブック、Long Name / Units / `F(x)=` 自動再計算（緑のロック）、金属力学特性を中心とした 20 種の組み込みサンプルデータ、複数シート対応の `.xlsx` / `.xlsm` 直接読込、装置データ（CSV / TSV / TXT / DAT / RAS / XY / XYE / UXD / CHI / MPT / DTA）および Origin プロジェクト（`.opju` 標準内蔵、`.opj` / `.ogw` / `.ogm` / `.ogg` / `.org` は `-DORIGIN_IMPORT=ON`）の読込に対応しています。
-- **日本語・英語のバイリンガル UI、内蔵かんたんガイド ＆ 自動アップデート**
-  - 日本語翻訳辞書（7,622 項目）を内蔵し、起動時から日本語化され、英語 UI への切替も即時に行えます。`F1` キーで内蔵のかんたんガイド（[manual/index.html](manual/index.html) / [英語版](manual/index.en.html)）をすぐ開けます。
-  - GitHub Releases と連携した URL 検証・SHA-256・Authenticode 検証付きの自動アップデート機能を内蔵しています。
-- **Python JSON-RPC 2.0 自動化 SDK（`torigraph`）**
-  - Python 3.8+ 標準ライブラリのみで動作するクライアント SDK（[python/README.md](python/README.md) | [English](python/README.en.md)）。236 個のカタログ済みメソッド（`ping`＋12 ドメイン 235 メソッド）に対応し、NumPy / Pandas（`attrs["units"]` / `attrs["long_names"]`） / Polars 直接入出力、一括実行（`with app.batch():`）、自動レイアウト調整（`auto_layout()`）、再現スクリプト逆生成（`to_python_script()`）を備えています。
+- **`GUI 1.0.0` 標準ワークスペースと任意のリボン UI 切替**: 既定 UI の **`GUI 1.0.0`** では、クラシックなメニューバーと上下左右 4 辺の着脱・フローティング対応ツールバーに加え、左サイドレール（プロジェクトエクスプローラ・結果ログ・コマンドウィンドウ）と右側のオブジェクトマネージャ / グラフインスペクタドックを備えています。従来のタブ型リボンを使いたい場合は、「表示 → UI スタイル」または「環境設定」（起動オプション `--ui-style=torigraph` も可）からいつでも切り替えられます。
+- **論文投稿品質の 2D / 3D グラフ作成**: v1.0.0 では新規 2D グラフの既定体裁として、1 px の正方形プロット枠、四辺内向き目盛り（主目盛り 4 px・副目盛り 2 px）、Arial フォント、透明なレイヤー・キャンバス背景、内容にぴったり合わせたウィンドウサイズ、軸より手前のデータ点描画を採用しています。4 種のスタイルプリセット（`isij_85mm`, `lab_slide_83mm`, `slide_28pt`, `journal_2col_175mm`）と 40 種以上のグラフ種（散布図・折れ線・積み上げ/100% 積み上げ棒グラフ＋上端エラーバー・ドロップライン・Y オフセットスタック・連動/拡大インセットレイヤー・箱ひげ/バイオリン・三角図・ウォーターフォール・スペクトログラム・等高線・確率紙・XRD 極点図・3D 曲面など）を備え、高解像度 PNG / TIFF (LZW) / PDF / SVG (mm) / EMF+ / `.pptx` 出力に対応しています *(Qt5 ビルドでは EPS / PS 出力は非対応です)*。
+- **Windows PowerPoint ネイティブ OLE 連携（`ToriGraph.Graph.1`）**: グラフをクリップボードへ OLE コピー（`GUI 1.0.0` では `Ctrl+J`、リボン UI では `Ctrl+Shift+O`）したり、GUI の「**PowerPoint へ送る (.pptx)…**」や Python SDK の `to_pptx()` で PowerPoint を起動せずに編集可能な `.pptx` スライドを直接生成したりできます（Zero-COM）。スライド上の埋め込みグラフをダブルクリックすると、ToriGraph でそのまま再編集できます。
+- **材料科学・分光解析ワークベンチ**: ピーク自動検出、マルチピーク非線形フィット（組込 58 モデル＋GSL プラグイン 5 種、ピーク形状 11 種・ALS を含むベースライン 5 種）、引張試験解析（ヤング率・0.2% 耐力・UTS・Kocks–Mecking 加工硬化率）、XRD（Scherrer・Williamson–Hall・Kα2 分離・極点図）、Kissinger TDS/DSC、EIS、アレニウス・Tauc プロット、ワイブル解析、平滑化、FFT・ウェーブレット、グラフデジタイザを内蔵しています。複数シート対応ワークブック、他テーブル参照を含む `F(x)=` 数式自動書き換え、リンク単位の再計算モード（自動・手動・なし）、数値列での混在文字列保持、20 種のサンプルデータ、`.xlsx`/`.xlsm` 直接読込、各種装置データおよび `.opju`/`.opj` プロジェクトファイルの読込に対応しています。
+- **日本語・英語のバイリンガル UI、内蔵かんたんガイド ＆ 自動アップデート**: `8,714` 項目の日本語辞書を内蔵して起動時から日本語で表示され、英語 UI へも即時に切り替えられます。`F1` キーで内蔵のかんたんガイド（[manual/index.html](manual/index.html) / [英語版](manual/index.en.html)）を開けるほか、「ヘルプ → アップデートを確認…」および「環境設定 → アプリケーション → ソフトウェアの更新」から GitHub Releases を確認できます（24 時間スロットリング・HTTPS ホスト許可リスト・`SHA256SUMS.txt` 参照・SHA-256 検証・Authenticode 検証付き）。
+- **Python JSON-RPC 2.0 自動化 SDK（`torigraph`）**: Python 3.8+ 標準ライブラリのみで動作するクライアント SDK（[python/README.md](python/README.md) | [English](python/README.en.md)）により、13 ドメイン 248 メソッドを呼び出せます。NumPy / Pandas / Polars 直接入出力、失敗時ロールバック付き一括実行（`with app.batch():`）、`auto_layout()`、`to_python_script()` を備えています。
+
+---
+
+## チュートリアル動画（約 3 分）
+
+基本の作図からスタイル調整・フィッティング、PowerPoint OLE でのライブ再編集までを紹介する約 3 分のチュートリアル動画（**`ToriGraph-1.0.0-Tutorial.mp4`**）を [GitHub Releases `v1.0.0`](https://github.com/kzykshmz/ToriGraph/releases/tag/v1.0.0) で公開しています（[直接ダウンロード](https://github.com/kzykshmz/ToriGraph/releases/download/v1.0.0/ToriGraph-1.0.0-Tutorial.mp4)）。`GUI 1.0.0` の基本操作をひととおり掴みたいときはまずこちらをご覧ください。
 
 ---
 
@@ -42,20 +38,25 @@
 | ドキュメント | 言語 | 内容 |
 | --- | --- | --- |
 | [ドキュメントハブ](docs/README.md) | EN / JA | 目的・ユーザー別の全ドキュメント総合案内 |
-| [はじめての ToriGraph](docs/getting-started.ja.md) | JA | インストール、画面構成、データ取込、作図、書き出しの基本 |
+| [はじめての ToriGraph](docs/getting-started.ja.md) | JA | インストール、`GUI 1.0.0` 画面構成、データ取込、作図、書き出しの基本 |
 | [Getting Started](docs/getting-started.md) | EN | 英語版の入門ガイド |
-| [機能・解析リファレンス](docs/features-and-analysis.md) | EN | グラフ種、58+5 フィットモデル、マルチピーク・材料科学・統計解析 |
-| [PowerPoint OLE ＆ Zero-COM `.pptx`](docs/powerpoint-ole.md) | EN | PowerPoint 埋め込み、ダブルクリック再編集、`to_pptx()`、OLE 修復 |
-| [Origin 移行ガイド](docs/origin-migration.md) | EN | `.opju`/`.opj` 読込と Origin からの操作・用語対応表 |
-| [CLI ＆ 自動化リファレンス](docs/cli-and-automation.md) | EN | CLI オプション、環境変数、JSON-RPC 2.0、12 ドメイン API 一覧 |
-| [Python SDK リファレンス（日本語）](python/README.md) | JA | `torigraph` クライアント API、`to_pptx()`、バッチ処理・自動配置 |
+| [機能・解析リファレンス（日本語）](docs/features-and-analysis.ja.md) | JA | グラフ種、58+5 フィットモデル、マルチピーク・材料科学・統計解析 |
+| [Features & Analysis Reference](docs/features-and-analysis.md) | EN | 機能・解析リファレンス英語版 |
+| [PowerPoint OLE ＆ Zero-COM `.pptx`（日本語）](docs/powerpoint-ole.ja.md) | JA | PowerPoint 埋め込み、ダブルクリック再編集、`to_pptx()`、OLE 修復 |
+| [PowerPoint OLE & Zero-COM `.pptx`](docs/powerpoint-ole.md) | EN | PowerPoint OLE ガイド英語版 |
+| [`.opju`/`.opj` 移行ガイド（日本語）](docs/origin-migration.ja.md) | JA | `.opju`/`.opj` ファイル読込と操作・用語対応表 |
+| [`.opju`/`.opj` Migration Guide](docs/origin-migration.md) | EN | `.opju`/`.opj` 移行ガイド英語版 |
+| [CLI ＆ 自動化リファレンス（日本語）](docs/cli-and-automation.ja.md) | JA | CLI オプション、環境変数、JSON-RPC 2.0、12 ドメイン API 一覧 |
+| [CLI & Automation Reference](docs/cli-and-automation.md) | EN | CLI ＆ 自動化リファレンス英語版 |
+| [Python SDK リファレンス（日本語）](python/README.md) | JA | Python 自動化 SDK `torigraph` 完全リファレンス |
 | [Python SDK Reference (English)](python/README.en.md) | EN | Python SDK 英語版リファレンス |
-| [トラブルシューティング ＆ FAQ](docs/troubleshooting.md) | EN | OLE 登録修復、文字化け、HiDPI / OpenGL、互換性の対処法 |
-| [アーキテクチャ概要](docs/architecture.md) | EN | 構成要素、OLE / PPTX データフロー、テストスイート、CI/CD |
+| [トラブルシューティング ＆ FAQ（日本語）](docs/troubleshooting.ja.md) | JA | 自動更新、SHA-256 検証、OLE 登録修復、文字化け、HiDPI / OpenGL |
+| [Troubleshooting & FAQ](docs/troubleshooting.md) | EN | トラブルシューティング ＆ FAQ 英語版 |
+| [アーキテクチャ概要](docs/architecture.md) | EN | 構成要素、OLE / PPTX データフロー、164 テストスイート、CI/CD |
 | [ソースからのビルド・パッケージ作成](INSTALL.md) | EN | Windows（`micromamba` / `vcpkg`）・Linux/macOS ビルドとインストーラー作成 |
-| [開発・コントリビュートガイド](CONTRIBUTING.md) | EN | 開発フロー、C++/Python 回帰テスト、ASan、静的検査、翻訳手順 |
-| [変更履歴 (Changelog)](ChangeLog.md) | EN / JA | `v3.0.1`・`v3.0.0`・`v2.4.0` のリリースノートと互換性に関する注意 |
-| [セキュリティポリシー](SECURITY.md) | EN | サポート対象バージョン、セキュリティ設計、脆弱性報告窓口 |
+| [開発・コントリビュートガイド](CONTRIBUTING.md) | EN | 開発フロー、C++/Python 回帰テスト（Suites `1..166`）、ASan、静的検査、翻訳手順 |
+| [変更履歴 (Changelog)](ChangeLog.md) | EN / JA | `v1.0.0`・`v3.0.1`・`v3.0.0`・`v2.4.0` のリリースノートと互換性に関する注意 |
+| [セキュリティポリシー](SECURITY.md) | EN | サポート対象バージョン（`1.0.x`）、セキュリティ設計、脆弱性報告窓口 |
 
 ---
 
@@ -63,17 +64,17 @@
 
 ### 統合インストーラー版（推奨）
 
-**[GitHub Releases](https://github.com/kzykshmz/ToriGraph/releases/latest)** から最新の **`ToriGraph-<version>-win64-setup.exe`** をダウンロードして実行してください。
+**[GitHub Releases](https://github.com/kzykshmz/ToriGraph/releases/latest)** から最新の **`ToriGraph-1.0.0-win64-setup.exe`** をダウンロードして実行してください。
 
 1 本のインストーラーで以下がまとめて導入されます（既定はユーザー単位インストールのため **管理者権限不要**）：
 
-- **ToriGraph 本体**（Qt 5 / GSL / muParser ランタイム、フィットプラグイン、内蔵かんたんガイド、日本語・英語 UI をすべて同梱）
+- **ToriGraph 1.0.0 本体**（Qt 5 / GSL / muParser ランタイム、フィットプラグイン、内蔵かんたんガイド、日本語・英語 UI をすべて同梱）
 - **PowerPoint / Word 用 OLE サーバー登録（`ToriGraph.Graph.1`）**（スライド上の埋め込みグラフをダブルクリックで再編集）
 - **Python 自動化 SDK（`torigraph`）の自動導入**（同梱のオフライン wheel から検出済み Python 3.8+ 環境へ自動インストール、`TORIGRAPH_EXE`・ユーザー `PATH` 設定込み）
 - **`.sciprj` ファイル関連付け** およびスタートメニュー修復ショートカット
-- **自動アップデート対応**（メニュー「ヘルプ → アップデートを確認…」から最新インストーラーを自動取得・検証・適用）
+- **自動アップデート対応**（メニュー「ヘルプ → アップデートを確認…」および「環境設定 → アプリケーション → ソフトウェアの更新」から最新リリースを自動取得・SHA-256 検証・適用）
 
-解凍するだけで使える **ポータブル ZIP 版**（`ToriGraph-<version>-win64-portable.zip`）も Releases ページで配布しています。
+解凍するだけで使える **ポータブル ZIP 版**（`ToriGraph-1.0.0-win64-portable.zip`）およびチェックサム一覧 **`SHA256SUMS.txt`** も Releases ページで配布しています。
 
 ---
 

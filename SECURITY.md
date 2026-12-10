@@ -4,8 +4,8 @@
 
 | Version | Supported | Notes |
 | --- | --- | --- |
-| `3.0.x` (and `main`) | Yes | Active bug-fix and security support |
-| `< 3.0.0` | No | Upgrade to the latest `3.0.x` release |
+| `1.0.x` (and `main`) | Yes | Active bug-fix and security support (`v1.0.0`+) |
+| `< 1.0.0` (including pre-1.0 `2.x`/`3.0.x` builds) | No | Upgrade to the latest `1.0.x` release |
 
 ## Reporting a Vulnerability
 
@@ -32,7 +32,7 @@ For non-sensitive bugs or general issues, please open a GitHub Issue at:
     - When TCP is used, the server binds to loopback (`127.0.0.1` / `QHostAddress::LocalHost`) and requires a randomly generated 256-bit hex authentication token.
 - **Auto-Updater (`AutoUpdater`)**:
   - **URL allow-list**: Enforces `AutoUpdater::isAllowedUpdateUrl`, allowing HTTPS only from GitHub release hosts (`api.github.com`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`, `codeload.github.com`). `file://` URLs and userinfo credentials in URLs are rejected; plaintext `http://` is restricted to loopback (`127.0.0.1`, `::1`, `localhost`) for automated tests and blocked in interactive GUI sessions.
-  - **Integrity & signature verification**: Release downloads check published SHA-256 digests and, on Windows, verify Authenticode digital signatures (`WinVerifyTrust`) before running installers or extracted executables.
+  - **Integrity & signature verification**: Release downloads parse companion `SHA256SUMS.txt` / `<asset>.sha256` manifests (or release-body checksums), verify exact SHA-256 digests, and on Windows check Authenticode digital signatures (`WinVerifyTrust`) before running installers or extracted executables. Startup update checks are throttled to at most once every 24 hours.
 - **Zero Telemetry**:
   - ToriGraph collects **no** telemetry, usage analytics, or automatic crash uploads. Outbound network traffic happens only when checking/downloading updates via GitHub Releases or opening external links.
 - **Untrusted Input Files**:

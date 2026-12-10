@@ -3,18 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ToriGraph かんたんガイド</title>
+<title>ToriGraph 1.0.0 かんたんガイド</title>
 <style>
   :root { --fg: #1f2937; --muted: #4b5563; --line: #d1d5db; --accent: #1d4ed8; --bg: #ffffff; --soft: #f3f4f6; }
   body { margin: 0; background: var(--bg); color: var(--fg);
          font-family: "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; font-size: 15px; line-height: 1.75; }
-  main { max-width: 860px; margin: 0 auto; padding: 24px 20px 64px; }
-  h1 { font-size: 1.6em; margin: 0.2em 0 0.4em; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 20px 64px; }
+  h1 { font-size: 1.65em; margin: 0.2em 0 0.4em; }
   h2 { font-size: 1.25em; margin: 1.8em 0 0.5em; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
   h3 { font-size: 1.05em; margin: 1.3em 0 0.3em; }
   p, li { margin: 0.35em 0; }
   kbd { display: inline-block; padding: 0 6px; border: 1px solid #9ca3af; border-bottom-width: 2px;
         border-radius: 4px; background: var(--soft); font-family: Consolas, monospace; font-size: 0.9em; }
+  code { font-family: Consolas, monospace; font-size: 0.9em; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
   .lead { color: var(--muted); }
   .step { border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin: 12px 0; }
   .step h3 { margin-top: 0.2em; color: var(--accent); }
@@ -28,157 +29,140 @@
 </head>
 <body>
 <main>
-<h1>ToriGraph かんたんガイド</h1>
-<p class="lead">Excel のデータを貼り付けてから、論文用の体裁に整え、PowerPoint に貼り、あとで直すところまでを 1 ページにまとめました。
-このページは <kbd>F1</kbd> でいつでも開けます。</p>
+<h1>ToriGraph 1.0.0 かんたんガイド（GUI 1.0.0）</h1>
+<p class="lead">ToriGraph 1.0.0 の標準画面（<b>GUI 1.0.0</b>）で、データの取り込みから作図、論文・スライド用の体裁調整、PowerPoint への OLE 埋め込みとダブルクリック再編集、自動アップデートまでを 1 ページにまとめました。このガイドは <kbd>F1</kbd> でいつでも開けます。</p>
+
+<p class="note"><b>約 3 分のチュートリアル動画</b>：操作の流れを動画で確認したいときは、GitHub Releases（<code>v1.0.0</code>）の <a href="https://github.com/kzykshmz/ToriGraph/releases/tag/v1.0.0"><code>ToriGraph-1.0.0-Tutorial.mp4</code></a> をご覧ください。</p>
 
 <nav>
 <ol>
+  <li><a href="#ui">GUI 1.0.0 の画面構成と UI 切替</a></li>
   <li><a href="#paste">データを読み込む・貼り付ける</a></li>
   <li><a href="#plot">グラフを描く</a></li>
-  <li><a href="#style">体裁を整える (論文・研究室スライド)</a></li>
-  <li><a href="#ppt">PowerPoint に貼る・送る</a></li>
+  <li><a href="#style">体裁を整える（論文・研究室スライド）</a></li>
+  <li><a href="#ppt">PowerPoint に貼る・送る（OLE）</a></li>
   <li><a href="#edit">ダブルクリックで直す</a></li>
-  <li><a href="#keys">覚えておくと楽なキー</a></li>
-  <li><a href="#origin">Origin を使っていた人へ(用語の対応)</a></li>
-  <li><a href="#faq">困ったとき(FAQ)</a></li>
+  <li><a href="#keys">GUI 1.0.0 のショートカット一覧</a></li>
+  <li><a href="#origin">Origin（.opju / .opj）からの移行対応表</a></li>
+  <li><a href="#faq">困ったとき（FAQ）・アップデート確認</a></li>
 </ol>
 </nav>
 
-<h2 id="paste">1. データを読み込む・貼り付ける</h2>
+<h2 id="ui">1. GUI 1.0.0 の画面構成と UI 切替</h2>
 <div class="step">
-<h3>Excel ブック (.xlsx) や CSV ファイルをそのまま読み込む</h3>
+<p>ToriGraph 1.0.0 は既定で <b>GUI 1.0.0</b> ワークスペースで起動します。上部のクラシックメニューバー（ファイル / 編集 / 表示 / 挿入 / グラフ / 書式 / データ / 解析 / 統計 / ガジェット / ツール / 接続 / 環境設定 / ウィンドウ / ヘルプ）と上下左右 4 辺の着脱・フローティング対応ツールバーに加え、左サイドレール（プロジェクトエクスプローラ <kbd>Alt</kbd>+<kbd>1</kbd>・結果ログ <kbd>Alt</kbd>+<kbd>2</kbd>・コマンドウィンドウ <kbd>Alt</kbd>+<kbd>3</kbd>）と右側のオブジェクトマネージャ（<kbd>Alt</kbd>+<kbd>8</kbd>）を備えています。</p>
+<p>タブ型のリボン UI に切り替えたいときは、<b>表示 → UI スタイル → ToriGraph UI (リボン)</b> または <b>環境設定 → 環境設定…</b>（起動引数 <code>--ui-style=torigraph</code> も可）からいつでも切り替えられます。<b>表示 → UI スタイル → GUI 1.0.0</b> で標準 UI に戻せます。</p>
+</div>
+
+<h2 id="paste">2. データを読み込む・貼り付ける</h2>
+<div class="step">
+<h3>Excel ブック (.xlsx) や CSV ファイルを読み込む</h3>
 <ul>
-  <li><b>Excel ファイル (.xlsx / .xlsm)・CSV・TSV</b> を ToriGraph のウィンドウにドラッグ&amp;ドロップするだけで直接読み込めます(リボンの「ホーム」→「インポート」、初期画面中央の「ファイルを開く...」、または右側のインスペクタの「Excel (.xlsx) / CSV 読込...」からも開けます)。Excel からコピーした数値は「ホーム」→「貼り付け」(<kbd>Ctrl</kbd>+<kbd>V</kbd>) でもそのまま取り込めます。読み込んだ CSV・Excel ファイルが更新されたときは、リボンの「ワークシート」→「再読み込み」(または表の上の「ツール ▾」→「元ファイルから再読込」)で同じワークシートへ最新の数値を再取り込みできます。</li>
-  <li>複数シートを含む Excel ブックは<b>複数シートのワークブック</b>として取り込まれ、ワークシート下部のシートタブ(<code>[Sheet1] [Sheet2] [+]</code>)や <kbd>Ctrl</kbd>+<kbd>PageUp</kbd> / <kbd>Ctrl</kbd>+<kbd>PageDown</kbd> で切り替えられます(200 シート以上の大規模ブックにも対応)。「ホーム」→「その他新規」→「新しいブック」から空の複数シートブックを作ることもできます。</li>
-  <li>CSV・テキストファイルの区切り文字と文字コード(UTF-8、Shift-JIS)は自動で判定します。</li>
-  <li>行頭が <code>#</code> の行はコメント行として読み飛ばします(<code>#</code> のあとが空白の行、<code>#</code> のあとが数字以外の行)。<code>#1</code> のように <code>#</code> の直後が数字の行は試料番号などのデータとして読むことがあり、<code>#N/A</code> など Excel のエラー値は欠損値のデータとして扱います。Excel などからの貼り付けでも、先頭の <code>#</code> 行は読み飛ばされます。</li>
+  <li><b>Excel ファイル (.xlsx / .xlsm)・CSV・TSV</b> を ToriGraph のウィンドウへドラッグ＆ドロップするだけで直接読み込めます（メニューの「ファイル → インポート」や標準ツールバーのインポートボタン、初期画面の「ファイルを開く…」からも開けます）。元ファイルが更新されたときは、<b>ファイル → 再インポート</b>（<kbd>Ctrl</kbd>+<kbd>4</kbd>）またはワークシート上の操作から最新の数値を再取り込みできます。</li>
+  <li>複数シートを含む Excel ブックは<b>複数シートのワークブック</b>として取り込まれ、表下部のシートタブ（<code>[Sheet1] [Sheet2] [+]</code>）や <kbd>Ctrl</kbd>+<kbd>PageUp</kbd> / <kbd>Ctrl</kbd>+<kbd>PageDown</kbd> で切り替えられます。「ファイル → 新規作成 → 新しいワークブック」で空の複数シートブックも作成できます。</li>
+  <li>CSV・テキストファイルの区切り文字と文字コード（UTF-8、Shift-JIS）は自動で判定します。行頭が <code>#</code> の行はコメントとして読み飛ばしますが、<code>#1</code> のように直後が数字の行は試料番号として読み取り、<code>#N/A</code> などの Excel エラー値は欠損値として扱います。</li>
 </ul>
 </div>
 <div class="step">
-<h3>Excel からコピー&amp;ペースト / 長い名前と単位の入れ方</h3>
+<h3>Excel からコピー＆ペースト / ロングネーム・単位・<code>F(x)=</code></h3>
 <ol>
-  <li>Excel で表の範囲を選んで <kbd>Ctrl</kbd>+<kbd>C</kbd> でコピーし、ToriGraph のワークシート左上のセルをクリックして <kbd>Ctrl</kbd>+<kbd>V</kbd> で貼り付けます。</li>
-  <li>1 行目に<b>長い名前</b>(例: <code>公称応力</code>)、2 行目に<b>単位</b>(例: <code>MPa</code>、<code>%</code>)があると自動で認識され、軸タイトル(<code>公称応力 (MPa)</code> や ISIJ 形式 <code>公称応力 / MPa</code>)および凡例にそのまま使われます。</li>
-  <li>貼り付けたあとからでも、ワークシート見出しの「長い名前」「単位」「F(x)=」行をダブルクリックするか、表の上の「列設定」ボタン(または列見出しのダブルクリック)からいつでも入力・変更でき、<kbd>Ctrl</kbd>+<kbd>Z</kbd> で元に戻せます。</li>
+  <li>Excel で範囲を選んで <kbd>Ctrl</kbd>+<kbd>C</kbd> でコピーし、ToriGraph のワークシート左上セルをクリックして <kbd>Ctrl</kbd>+<kbd>V</kbd> で貼り付けます（表の転置貼り付けは <kbd>Ctrl</kbd>+<kbd>T</kbd>）。</li>
+  <li>1 行目に<b>ロングネーム</b>（例: <code>公称応力</code>）、2 行目に<b>単位</b>（例: <code>MPa</code>、<code>%</code>）があると自動認識され、軸タイトル（<code>公称応力 / MPa</code> など）と凡例へ反映されます。新しい表の既定の短縮列名は <code>A, B, C, ...</code> です。</li>
+  <li>数値列に注記文字列を入力しても数値列のまま混在テキストとして保持され、ソート・行挿入・コピー・保存で失われません。数式は見出しの <code>F(x)=</code> 行をダブルクリックするか <kbd>Ctrl</kbd>+<kbd>Q</kbd> で設定でき、別テーブル参照（<code>col("SrcTbl/B")</code> など）も列の移動・挿入に追従して自動書き換えされます。</li>
 </ol>
 </div>
 
-<h2 id="plot">2. グラフを描く</h2>
+<h2 id="plot">3. グラフを描く</h2>
 <div class="step">
 <ol>
-  <li>横軸(X)にする列が左端にあれば、そのまま X として扱われます。別の列を X にしたいときは、列見出しを右クリックして「列の役割を設定」→「X」を選びます。</li>
-  <li>縦軸(Y)にしたい列の見出しをクリックして選びます(<kbd>Ctrl</kbd> を押しながらで複数選べます)。何も選ばなければ、すべての Y 列を描きます。</li>
-  <li>表の上のクイックバー(「線+シンボル」「散布図」)、またはリボンの「作図」タブ(「線 + シンボル」「散布図」など)を押します。</li>
+  <li>左端の列が X として扱われます。別の列を X にしたいときは、列見出しを右クリックして「列の役割を設定 → X」を選びます。</li>
+  <li>Y にしたい列の見出しをクリックして選びます（<kbd>Ctrl</kbd> を押しながらで複数選択、未選択なら全 Y 列を作図）。</li>
+  <li>画面下部（または左側）の「<b>2D グラフ</b>」ツールバー、あるいはメニューの「<b>挿入 / 作図</b>」（線＋記号・散布図・積み上げ棒グラフ・極座標・等高線・3D 曲面など）をクリックします。</li>
 </ol>
-<p class="note">グラフを選んでいる状態で作図ボタンを押すと、そのグラフの元の表から新しいグラフを作ります。元の表が分からないときは、理由を画面に表示します。</p>
+<p class="note">v1.0.0 の新規 2D グラフは、1 px の正方形枠・四辺内向き目盛り（主 4 px / 副 2 px）・透明キャンバス背景・Arial フォント・軸前面データ描画・内容にぴったり合わせたウィンドウサイズが既定です。</p>
 </div>
 
-<h2 id="style">3. 体裁を整える (論文・研究室スライド)</h2>
+<h2 id="style">4. 体裁を整える（論文・研究室スライド）</h2>
 <div class="step">
 <ul>
-  <li><b>論文用 (ISIJ 85 mm)</b>: リボンの「書式・出力」タブ左端の「<b>ISIJ 85mm図</b>」、または右側のグラフインスペクタ最上段の「<b>ISIJ 85mm 様式</b>」を押すと、85 mm 角・Arial・内向き目盛り・600 dpi の 1 段組体裁に一度で揃います。</li>
-  <li><b>研究室スライド (18pt)</b>: 「書式・出力」タブの「<b>研究室スライド (18pt)</b>」またはインスペクタの「<b>スライド (18pt)</b>」を押すと、<b>83.3 mm</b> 角・Arial 12.9 pt に整います。次の「<b>PowerPoint へ送る</b>」(既定 <b>140%</b> 倍率)でスライドへ配置すると、スライド上でちょうど <b>18 pt</b>(16:9 スライドに 2〜3 枚並べても読みやすい大きさ)になります。</li>
-  <li><b>基準線と細かい調整</b>: インスペクタの「軸」タブやリボンの「作図」タブ、軸ミニツールバーから <code>y = 0</code> / <code>x = 0</code> 基準線や任意の基準線を入れられます。軸の範囲、文字の大きさ、線幅の小数指定(0.5 px などの細い線幅)、カラーマップ散布図の配色や凡例もインスペクタで即座に変えられ、右下の「詳細設定…」から全項目ダイアログも開けます。既定の曲線配色には色覚多様性とプロジェクタ視認性に配慮した「<b>ToriGraph 標準</b>」パレットが使われます。</li>
-  <li><b>他のグラフと揃える</b>: 「書式のコピー」→ 揃えたいグラフで「書式の貼り付け」。</li>
+  <li><b>論文用（ISIJ 85mm）</b>：右側のオブジェクトマネージャ（インスペクタ）上部の「<b>ISIJ 85mm 様式</b>」またはツールバー・書式メニューから適用すると、85 mm 角・Arial・内向き目盛り・600 dpi の論文投稿体裁に一括で揃います。</li>
+  <li><b>研究室スライド（18pt）</b>：「<b>スライド (18pt)</b>」を選ぶと <b>83.3 mm</b> 角・Arial 12.9 pt に整います。後述の「<b>PowerPoint へ送る</b>」（既定倍率 <b>140%</b>）でスライドへ配置すると、16:9 スライド上で読みやすい <b>18 pt</b> 相当になります。</li>
+  <li><b>曲線・軸・インセット・フィット</b>：右側のオブジェクトマネージャから軸範囲・文字サイズ・小数線幅（<code>0.5 px</code> など）・基準線（<code>y = 0</code> 等）・凡例を即座に調整できます。ダブル Y グラフへの拡大インセット追加、ドロップライン、20 種の材料科学サンプルデータ（<kbd>F11</kbd> ラーニングセンター）、非線形曲線フィット（<kbd>Ctrl</kbd>+<kbd>Y</kbd>）もすぐに利用できます。</li>
+  <li><b>他のグラフと体裁を揃える</b>：書式のコピー（<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd>）→ 貼り付け（<kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd>）。</li>
 </ul>
 </div>
 
-<h2 id="ppt">4. PowerPoint に貼る・送る</h2>
+<h2 id="ppt">5. PowerPoint に貼る・送る（OLE）</h2>
 <div class="step">
-<h3>方法 A: 開いているスライドにそのまま貼る (<kbd>Ctrl</kbd>+<kbd>C</kbd> → <kbd>Ctrl</kbd>+<kbd>V</kbd>)</h3>
+<h3>方法 A：開いているスライドにそのまま貼る（<kbd>Ctrl</kbd>+<kbd>J</kbd> → <kbd>Ctrl</kbd>+<kbd>V</kbd>）</h3>
 <ol>
-  <li>グラフをクリックして選び、「ホーム」または「書式・出力」タブの「PowerPoint 用にコピー」、あるいは <kbd>Ctrl</kbd>+<kbd>C</kbd> を押します。</li>
-  <li>PowerPoint のスライド上で <kbd>Ctrl</kbd>+<kbd>V</kbd> を押すと、あとからダブルクリックで再編集できる OLE グラフとして貼られます。</li>
+  <li>グラフを選んで右側の「グラフ」ツールバーの「<b>PowerPoint 用にコピー (OLE)</b>」、またはメニュー「編集 → PowerPoint 用にグラフをコピー (OLE)」を実行します（<code>GUI 1.0.0</code> では <kbd>Ctrl</kbd>+<kbd>J</kbd>、リボン UI では <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd>）。</li>
+  <li>PowerPoint のスライド上で <kbd>Ctrl</kbd>+<kbd>V</kbd> を押すと、ダブルクリックで再編集できるベクター OLE グラフ（<code>ToriGraph.Graph.1</code>）として貼り付きます。</li>
 </ol>
-<h3>方法 B: 「PowerPoint へ送る」で .pptx ファイルへ直接書き出す</h3>
+<h3>方法 B：「PowerPoint へ送る (.pptx)...」で直接書き出す（Zero-COM）</h3>
 <ul>
-  <li>リボンの「書式・出力」→「<b>PowerPoint へ送る</b>」(または「ファイル」メニューの「PowerPoint へ送る...」)を押すと、PowerPoint を起動していなくても、選んだグラフ(複数一括も可)を新規 <code>.pptx</code> または既存 <code>.pptx</code> の末尾スライドへ編集可能な OLE オブジェクトとして直接追加できます(貼付倍率 140% なども指定できます)。</li>
+  <li>メニュー「<b>ファイル → PowerPoint へ送る (.pptx)...</b>」または右側「グラフ」ツールバーの「<b>PowerPoint へ送る</b>」を押すと、PowerPoint を起動せずに新規または既存 <code>.pptx</code> へ編集可能な OLE スライドを直接出力できます（<code>lab_slide_83mm</code> なら自動 140%・18 pt 配置）。</li>
 </ul>
-<p>画像ファイル(PNG、TIFF、SVG、EMF)や PDF として保存したいときは、リボンの「書式・出力」→「<b>エクスポート</b>」(または「ファイル」→「グラフのエクスポート」)を使います。高解像度画像のコピー、ベクター PDF、または再現用 Python スクリプトとして書き出すときは、その右の「その他エクスポート」から「<b>画像コピー</b>」「<b>PDFエクスポート</b>」「<b>Pythonエクスポート</b>」を選びます。</p>
+<p>画像やベクターファイルとして保存する場合は「ファイル → グラフのエクスポート」（グラフ上で <kbd>Ctrl</kbd>+<kbd>G</kbd>）または右「グラフ」ツールバーから PNG / TIFF / SVG / EMF / PDF を選んでください。</p>
 </div>
 
-<h2 id="edit">5. ダブルクリックで直す</h2>
+<h2 id="edit">6. ダブルクリックで直す</h2>
 <div class="step">
 <ul>
-  <li><b>PowerPoint 上で</b>: 貼ったグラフをダブルクリックすると ToriGraph が開きます。直してからウィンドウを閉じると、スライド上の図が更新されます。大きさは変わりません。</li>
-  <li><b>ToriGraph 上で</b>: 軸タイトル・凡例・文字はダブルクリックでその場で書き換えられます。曲線と軸はダブルクリックで詳しい設定のダイアログが開きます。右のインスペクタの一覧でダブルクリックしても同じように動きます。</li>
-  <li>文字を足すには、リボンの「作図」タブの「テキストの追加」を押してから、グラフ上の入れたい位置をクリックし、そのまま入力します。</li>
+  <li><b>PowerPoint 上で</b>：貼り付けたグラフをダブルクリックすると ToriGraph が起動します。編集してウィンドウを閉じると、スライド上の図が元のサイズを保ったまま更新されます。</li>
+  <li><b>ToriGraph 上で</b>：軸タイトル・凡例・テキスト注釈はダブルクリックでその場で書き換えられ、曲線・軸・スペクトログラム等はダブルクリックで設定ダイアログが開きます。右側のオブジェクトマネージャ一覧のダブルクリックも同じように動作します。</li>
 </ul>
 </div>
 
-<h2 id="keys">6. 覚えておくと楽なキー</h2>
+<h2 id="keys">7. GUI 1.0.0 のショートカット一覧</h2>
 <table>
-<tr><th>キー</th><th>働き</th></tr>
-<tr><td><kbd>F1</kbd></td><td>このガイドを開く</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd></td><td>コマンド検索(機能の名前で探して実行。いま使えない機能は理由つきで淡色表示)</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd> または <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>元に戻す / やり直し(やり直しは <kbd>Ctrl</kbd>+<kbd>Y</kbd> でも <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd> でも動きます。表とグラフで履歴は別々です)</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd> / <kbd>Ctrl</kbd>+<kbd>H</kbd></td><td>ワークシート内の検索と置換(リボンの「ワークシート」→「検索と置換」、表の上の「ツール ▾」→「検索と置換...」、または右クリックからも開けます)</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>D</kbd></td><td>ワークシートで選択範囲の上端の値を下方向へ一括コピー(リボンの「ワークシート」→「下方向へフィル」または「ツール ▾」→「下方向へコピー」。グラフ選択時はデータ読取カーソル)</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>PageUp</kbd> / <kbd>Ctrl</kbd>+<kbd>PageDown</kbd></td><td>複数シートのワークブックで前後のシートタブに切り替える</td></tr>
-<tr><td><kbd>Esc</kbd></td><td>ズームやデータ読取などのモードを解除する。いまのモードは画面下のステータスバーに出ます</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>S</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd></td><td>上書き保存 / 名前を付けて保存</td></tr>
-<tr><td><kbd>F11</kbd></td><td>集中表示モード(リボンを畳んでグラフを広く表示・左上の「ワークシート」から元データを並べて編集)</td></tr>
-<tr><td><kbd>Delete</kbd></td><td>選択中のセル・曲線・基準線・テキスト注釈を削除(<kbd>Ctrl</kbd>+<kbd>Z</kbd> で戻せます)</td></tr>
-<tr><td>矢印キー (<kbd>←</kbd><kbd>↑</kbd><kbd>→</kbd><kbd>↓</kbd>)</td><td>選んでいる軸・軸タイトル・グラフタイトル・凡例・テキスト・矢印・画像を少しずつ動かす(1 回 2 ピクセル。<kbd>Shift</kbd> を押しながらで 10、<kbd>Ctrl</kbd> または <kbd>Alt</kbd> を押しながらで 1)。<kbd>Ctrl</kbd>+<kbd>Z</kbd> で戻せます。基準線は、動かせる向きの矢印キーで位置が動きます</td></tr>
-<tr><td><kbd>Shift</kbd>+ドラッグ</td><td>矢印・線の水平/垂直/45°スナップ描画、凡例・テキストの水平/垂直固定移動</td></tr>
-<tr><td><kbd>Ctrl</kbd>+ホイール</td><td>グラフページの表示拡大・縮小(出力時の物理寸法は変えずに画面上の文字・線も見やすく追従)</td></tr>
-<tr><td><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd></td><td>新規関数プロット(メニューの「ファイル」→「新規作成」→「新規関数プロット」)</td></tr>
+<tr><th>キー</th><th>働き（GUI 1.0.0 標準）</th></tr>
+<tr><td><kbd>F1</kbd></td><td>このかんたんガイドを開く</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>元に戻す / やり直し（表とグラフで履歴は独立。リボン UI のやり直しは <kbd>Ctrl</kbd>+<kbd>Y</kbd> も可）</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>J</kbd></td><td>PowerPoint 用にグラフを OLE コピー（ノートやスクリプト欄にフォーカスがあるときはスクリプト実行）</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td>ワークシート・行列で「列値の設定（<code>F(x)=</code>）」を開く</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>非線形曲線フィット（<code>Nonlinear Curve Fit</code>）を開く</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd></td><td>単一 ASCII インポート / コマンドパレット検索（リボン UI では <kbd>Ctrl</kbd>+<kbd>K</kbd> がコマンド検索）</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>G</kbd></td><td>表では「指定セルへ移動」、2D/3D グラフでは「グラフのエクスポート」</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd> / <kbd>Ctrl</kbd>+<kbd>D</kbd> / <kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>検索と置換 / 表に列を追加 / ツールバー設定（表セル内では転置貼り付け）</td></tr>
+<tr><td><kbd>F4</kbd> / <kbd>F5</kbd> / <kbd>F7</kbd> / <kbd>F11</kbd> / <kbd>F12</kbd></td><td>ワークシート設定 / グラフ再描画 / テーマ管理 / ラーニングセンター / レイヤー内容</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> / <kbd>8</kbd></td><td>プロジェクトエクスプローラ / 結果ログ / コマンドウィンドウ / オブジェクトマネージャの表示切替</td></tr>
+<tr><td><kbd>2</kbd> / <kbd>3</kbd> / <kbd>4</kbd> / <kbd>6</kbd></td><td>2D グラフ上で画面座標読取 / データ読取 / 選択 / テキスト追加</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>I</kbd> / <kbd>Ctrl</kbd>+<kbd>M</kbd> / <kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>グラフページの拡大 / 縮小 / ページ全体表示（<kbd>Ctrl</kbd>+ホイールでも拡大縮小可）</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>ズームやデータ読取などのモードをポインタへ戻す（現在のモードはステータスバーに表示）</td></tr>
 </table>
 
-<h2 id="origin">7. Origin を使っていた人へ(用語の対応)</h2>
+<h2 id="origin">8. Origin（.opju / .opj）からの移行対応表</h2>
 <table>
-<tr><th>Origin</th><th>ToriGraph</th></tr>
-<tr><td>ワークブック / ワークシート</td><td>ワークブック(複数シートを下部タブで切替) / ワークシート(表)</td></tr>
-<tr><td>Long Name / Units / Comments</td><td>列の長い名前 / 単位 / コメント(軸タイトル・凡例に自動で入ります)</td></tr>
-<tr><td>列の属性 X / Y / yEr</td><td>列見出しの右クリック →「列の役割を設定」→「X」「Y」「Y 誤差」など</td></tr>
-<tr><td>Set Column Values</td><td>表上部の <code>F(x)=</code> 数式バー(見出しの <code>F(x)=</code> 行ダブルクリック、表の上の「列設定」、またはリボンの「ワークシート」→「数式 F(x)=」)</td></tr>
-<tr><td>グラフウィンドウ / レイヤー</td><td>グラフ / レイヤー</td></tr>
-<tr><td>Plot Details</td><td>プロットの詳細ダイアログ(曲線をダブルクリック)。日常の変更は右のインスペクタで足ります</td></tr>
-<tr><td>Axis ダイアログ</td><td>軸のダイアログ(軸をダブルクリック)</td></tr>
-<tr><td>Merge Graph Windows</td><td>グラフ結合</td></tr>
-<tr><td>Theme / Copy Format</td><td>スタイルプリセット、書式のコピー・貼り付け</td></tr>
-<tr><td>Template (.otpu)</td><td>テンプレート(.qpt)</td></tr>
-<tr><td>Data Reader / Gadgets</td><td>データ読取カーソル / ガジェット</td></tr>
-<tr><td>Quick Fit / Nonlinear Curve Fit</td><td>クイックフィット / フィット(解析メニュー)</td></tr>
-<tr><td>Peak Analyzer</td><td>ピークアナライザ</td></tr>
-<tr><td>Copy Page(PowerPoint へ貼る)</td><td>グラフを選んで <kbd>Ctrl</kbd>+<kbd>C</kbd>(PowerPoint 用にコピー) または「PowerPoint へ送る」</td></tr>
-<tr><td>.opju の読み込み</td><td>ウィンドウへのドラッグ&amp;ドロップ、または「ファイル」→「開く」/「ホーム」→「インポート」→「Origin OPJ インポート...」(<b>.opju</b> 形式に対応。旧バイナリ <b>.opj</b> 形式は Origin で <code>.opju</code> に保存し直してから読み込んでください)。ワークシートの数値列と列の情報(長い名前・単位・コメント)、行列、ノート、フォルダ構成に加えて、<b>2D マルチレイヤーグラフ</b>(曲線の種類・色・線・シンボル、軸タイトル、軸の範囲と対数目盛り、グリッド、凡例とテキスト)も取り込みます。取り込んだグラフの体裁は Origin と完全には一致しないので、読み込み後に確かめてください</td></tr>
+<tr><th>従来のファイル / 用語</th><th>ToriGraph 1.0.0（GUI 1.0.0）での対応</th></tr>
+<tr><td><code>.opju</code> / <code>.opj</code> の読み込み</td><td>ウィンドウへドラッグ＆ドロップ、または「ファイル → インポート → Origin プロジェクト (.opj/.opju)...」（<code>.opju</code> は標準内蔵、<code>.opj</code>/<code>.ogw</code>/<code>.ogm</code>/<code>.ogg</code>/<code>.org</code> は <code>-DORIGIN_IMPORT=ON</code> ビルドで対応）。ワークシート・ロングネーム/単位/コメント・行列・ノート・フォルダ構成・2D マルチレイヤーグラフを取り込みます（体裁の細部は読み込み後にご確認ください）。</td></tr>
+<tr><td>Long Name / Units / Comments</td><td>ロングネーム / 単位 / コメント（軸タイトルと凡例に自動反映）</td></tr>
+<tr><td>Set Column Values</td><td><kbd>Ctrl</kbd>+<kbd>Q</kbd>、見出しの <code>F(x)=</code> 行ダブルクリック、または「列 → 列値の設定」</td></tr>
+<tr><td>Plot Details / Axis ダイアログ</td><td>曲線または軸のダブルクリック、もしくは右側の「オブジェクトマネージャ」</td></tr>
+<tr><td>Copy Page (PowerPoint)</td><td>グラフ上で <kbd>Ctrl</kbd>+<kbd>J</kbd>（OLE コピー）または「ファイル → PowerPoint へ送る (.pptx)...」</td></tr>
 </table>
 
-<h2 id="faq">8. 困ったとき(FAQ)</h2>
-<h3>インストールや起動のときに「Windows によって PC が保護されました」と出る</h3>
-<p>Microsoft SmartScreen の表示です。ToriGraph は署名していないので、初回はこの表示が出ることがあります。研究室で配られたファイルであることを確かめてから、「詳細情報」→「実行」を押してください。出どころの分からないファイルは実行しないでください。</p>
+<h2 id="faq">9. 困ったとき（FAQ）・アップデート確認</h2>
+<h3>新しいバージョンへ更新したい（自動アップデート）</h3>
+<p>メニューの「<b>ヘルプ → アップデートを確認...</b>」を押すと、GitHub Releases の最新版を確認し、<code>SHA256SUMS.txt</code> 等を用いた SHA-256 検証のうえ安全に更新できます。「<b>環境設定 → 環境設定… → アプリケーション → ソフトウェアの更新</b>」では、起動時の自動確認（24 時間間隔で抑制）やベータ版通知の有無も設定できます。</p>
+
+<h3>インストールや起動時に「Windows によって PC が保護されました」と出る</h3>
+<p>Microsoft SmartScreen の表示です。GitHub Releases または研究室で配布された正規ファイルであることを確認のうえ、「詳細情報 → 実行」を押してください。</p>
 
 <h3>PowerPoint のグラフをダブルクリックしても ToriGraph が開かない</h3>
 <ol>
-  <li>メニューの「ヘルプ」→「PowerPoint 連携を修復(OLE 登録)...」、またはスタートメニューの「ToriGraph」→「OLE サーバーを再登録 (PowerPoint 連携修復)」を実行します。</li>
-  <li>PowerPoint をいったん閉じてから開き直し、もう一度ダブルクリックします。</li>
-  <li>ポータブル版(zip)を使っている場合は、ToriGraph のフォルダで次を実行します。<br>
-      <code>powershell -ExecutionPolicy Bypass -File scripts\register-ole.ps1 -Mode Install</code></li>
+  <li>メニュー「<b>ヘルプ → PowerPoint 連携を修復 (OLE 登録)...</b>」またはスタートメニューの「OLE サーバーを再登録」を実行します。</li>
+  <li>PowerPoint を閉じて開き直し、再度ダブルクリックします。ポータブル版では <code>powershell -ExecutionPolicy Bypass -File scripts\register-ole.ps1 -Mode Install</code> を実行してください。</li>
 </ol>
-<p>開発用にビルドした別の ToriGraph を起動すると、PowerPoint の連携先がそちらに変わることがあります。そのときも上の再登録で戻ります。</p>
 
-<h3>貼り付けたら 1 つの列に全部入った / 列が割れた</h3>
-<p>Excel からのコピーはタブ区切りで貼り付けます。テキストエディタからコピーした場合は、区切りがタブになっているか確かめてください。CSV として保存してから読み込むと確実です。</p>
+<h3>ズームやデータ読取モードから抜けられない</h3>
+<p><kbd>Esc</kbd> を押すか、左側「ツール」ツールバーの一番上の矢印（ポインタ）をクリックします。</p>
 
-<h3>作図ボタンを押しても何も起きない</h3>
-<p>X にする列が無い、Y の列が無い、表が空、のどれかです。画面に出る案内に従って、列見出しの右クリック(「列の役割を設定」)で X 列・Y 列を決めてから押し直してください。</p>
+<h3>設定を別の PC へ移したい / 初期化したい</h3>
+<p>メニューの「<b>編集 → 設定を書き出す… / 設定を読み込む… / 設定を初期化…</b>」から INI ファイルとしてバックアップ・移行できます。</p>
 
-<h3>ズームやデータ読取から抜けられない</h3>
-<p><kbd>Esc</kbd> を押すか、画面下のステータスバーに出ている「モード: …」をクリックします(リボンの「作図」タブの「ポインタ」でも戻れます)。</p>
-
-<h3>保存しようとしたら失敗した</h3>
-<p>保存に失敗したときは、プロジェクトは「未保存」のままになり、閉じるときに確認が出ます。Dropbox などの同期中のフォルダでは、少し待ってから保存し直すか、別の場所に「名前を付けて保存」してください。</p>
-
-<h3>新しいバージョンに更新したい (アップデート確認)</h3>
-<p>メニューの「ヘルプ」→「アップデートを確認...」(またはリボンの「ツール」タブ →「アップデート確認」)から GitHub 上の最新リリースを確認し、SHA-256 チェックサムを検証した上で更新パッケージをダウンロード・適用できます。</p>
-
-<h3>設定を別の PC へ移したい / 設定を初期状態に戻したい</h3>
-<p>リボンの「ツール」タブ →「設定ファイル ▾」から、「設定を書き出す」で ToriGraph のすべての設定を INI ファイルに保存できます。別の PC では同じメニューの「設定を読み込む」でそのファイルを選びます(読み込んだ設定のうち言語・テーマ色・フォント・数値書式・自動保存などは即時反映され、ドックウィンドウの配置と起動時スクリプトエンジンの設定のみ次回起動時に反映されます)。「設定を初期化」は最近使ったファイル・環境設定・ウィンドウの配置などをすべて消して既定に戻します(再起動後に反映。プロジェクトやデータのファイルは消えません)。元に戻せないので、必要なら先に書き出しておいてください。</p>
-
-<h3>もっと詳しく知りたい</h3>
-<p>最新の説明は GitHub の日本語 README にあります: <a href="https://github.com/kzykshmz/ToriGraph/blob/main/README.ja.md">https://github.com/kzykshmz/ToriGraph/blob/main/README.ja.md</a></p>
+<h3>さらに詳しく知りたい</h3>
+<p>詳細なリファレンス・Python SDK・最新ドキュメントは <a href="https://github.com/kzykshmz/ToriGraph/blob/main/README.ja.md">GitHub 日本語 README</a> および <a href="https://github.com/kzykshmz/ToriGraph/tree/main/docs">docs/</a> をご覧ください。</p>
 </main>
 </body>
 </html>

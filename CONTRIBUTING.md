@@ -35,11 +35,11 @@ Thank you for contributing to ToriGraph! This guide covers the codebase layout, 
 # Configure + incremental Release build (PCH + sccache + detached .pdb)
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
 
-# Run specific C++ regression suite(s) (36..124, comma-separated)
+# Run specific C++ regression suite(s) (36..139, 141..166, comma-separated; 54 and 140 unallocated)
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 40,77,78
 
-# Run all 123 C++ regression suites in parallel buckets (clipboard suites serialized)
+# Run all 164 C++ regression suites in parallel buckets (clipboard suites serialized)
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Parallel
 
 # Run MSVC AddressSanitizer in isolated build-asan/
@@ -71,13 +71,15 @@ All PRs should pass `scripts/dev.ps1 lint` and conform to:
 
 - **C++ formatting ([`_clang-format`](_clang-format))**: Qt coding style (`ColumnLimit: 100`, `BreakBeforeBraces: Custom`, `BreakBeforeBinaryOperators: NonAssignment`). Run `scripts/dev.ps1 format`.
 - **C++ static analysis ([`.clang-tidy`](.clang-tidy))**: Enables `bugprone-*`, `clang-analyzer-core.*`, `clang-analyzer-cplusplus.NewDelete*`, `clang-analyzer-nullability.*`, and `misc-redundant-expression`.
-- **C++/Qt static hygiene ([`scripts/check_static_hygiene.py`](scripts/check_static_hygiene.py))**: Enforces 6 recurring ToriGraph rules:
+- **C++/Qt static hygiene ([`scripts/check_static_hygiene.py`](scripts/check_static_hygiene.py))**: Enforces 8 recurring ToriGraph rules:
   1. `bare-qsettings`: Use `ApplicationWindow::getSettings()` instead of bare `QSettings var;`.
   2. `omit-group-sep-parse`: Use `QLocale::RejectGroupSeparator` (not `OmitGroupSeparator`) for `.toDouble()` parsing.
   3. `unscoped-stylesheet-bg`: Scope `background`/`background-color` stylesheets on containers with a selector block (`{ ... }`) so popups and tooltips are not corrupted.
   4. `unescaped-ampersand`: Escape literal ` & ` as ` && ` in mnemonic-parsing Qt widgets/actions (`tr("A && B")`).
   5. `ctrl-a-shortcut-scope`: Pass `Qt::WidgetWithChildrenShortcut` (or `Qt::WidgetShortcut`) to `Ctrl+A` `QShortcut` instances.
   6. `addrow-layout-double-amp`: Do not double `&&` in buddy-less `QFormLayout::addRow(QString, QLayout*)` labels.
+  7. `deletelater-signal-guard`: Do not call `blockSignals(true)` or 0-arg `disconnect()` shortly before `deleteLater()` (protects Qt5 `QStyleSheetStyleCaches`).
+  8. `context-free-i18n-collision`: Do not call context-free `registerExtraTranslation()` on generic multi-context UI terms.
 - **Python SDK & scripts ([`python/pyproject.toml`](python/pyproject.toml))**: Ruff (`target-version = "py38"`, `line-length = 120`, rules `E9`, `F`, `B006`, `B012`, `B015`, `B018`, `B023`, `PLE`). Keep `python/torigraph/` free of third-party runtime dependencies (`dependencies = []`, aside from optional `python-pptx` fallback if needed).
 - **Version Single Source of Truth ([`scripts/check_version.py`](scripts/check_version.py))**: `CMakeLists.txt` (`project(scidavis VERSION x.y.z)` + `TORIGRAPH_RELEASE_DATE`) must match `python/torigraph/__init__.py` (`__version__`).
 
@@ -85,19 +87,19 @@ All PRs should pass `scripts/dev.ps1 lint` and conform to:
 
 ## 5. Adding C++ Regression Tests (`scidavis_ole_test`)
 
-`scidavis_ole_test` runs **123 regression suites** (`1..124`, skipping `54` which was never allocated) split across **52 translation units** in `scidavis/src/`:
+`scidavis_ole_test` runs **164 regression suites** (`1..166`, skipping `54` and `140` which were never allocated) split across **93 translation units** (`ole_test*.cpp`) in `scidavis/src/`:
 
 - **Legacy inline suites (`1..35`)**: inside [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp) (run via `--legacy-only`).
-- **Modular suites (`36..124`, excluding `54`; 88 suites)**:
+- **Modular suites (`36..139` and `141..166`; 129 suites)**:
   - Grouped modules: `ole_test_suites_36_46.cpp`, `47_52.cpp`, `53_63.cpp`, `64_72.cpp`, `73_78.cpp`
-  - Per-suite modules: `ole_test_suites_79.cpp` through `ole_test_suites_124.cpp`
+  - Per-suite modules: `ole_test_suites_79.cpp` through `ole_test_suites_166.cpp` (excluding `140`)
 
-To add a new suite (e.g. Suite `125`):
+To add a new suite (e.g. Suite `167`):
 
-1. Create a new file `scidavis/src/ole_test_suites_125.cpp` (do not bloat `ole_test.cpp`) implementing `int runSuite125... (ApplicationWindow *)`.
+1. Create a new file `scidavis/src/ole_test_suites_167.cpp` (do not bloat `ole_test.cpp`) implementing `int runSuite167... (ApplicationWindow *)`.
 2. Declare the entry point in [`scidavis/src/ole_test_common.h`](scidavis/src/ole_test_common.h).
-3. Register `{ 125, "runSuite125...", &runSuite125... }` in `kModularSuites[]` in [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp).
-4. Add `"src/ole_test_suites_125.cpp"` to `OLE_TEST_SRCS` and update the CTest `foreach( _sid RANGE ... )` upper bound in [`scidavis/CMakeLists.txt`](scidavis/CMakeLists.txt).
+3. Register `{ 167, "runSuite167...", &runSuite167... }` in `kModularSuites[]` in [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp).
+4. Add `"src/ole_test_suites_167.cpp"` to `OLE_TEST_SRCS` and append `167` to `_ole_suite_ids` in [`scidavis/CMakeLists.txt`](scidavis/CMakeLists.txt).
 5. If the new suite touches the Windows system clipboard, add its suite ID to `$serialClipboardSet` in [`scripts/dev.ps1`](scripts/dev.ps1) so `test -Parallel` keeps clipboard access serialized.
 
 ---
@@ -118,7 +120,7 @@ Tests live in `python/tests/` and are executed with `scripts/dev.ps1 py-test` (o
 
 ToriGraph supports English (`en`) and Japanese (`ja`) with live UI switching:
 
-1. **Primary dictionary**: [`libscidavis/src/i18n/ja_dictionary.tsv`](libscidavis/src/i18n/ja_dictionary.tsv) (7,622 active entries; UTF-8 TSV format: `english<TAB>japanese[<TAB>QtContext]`).
+1. **Primary dictionary**: [`libscidavis/src/i18n/ja_dictionary.tsv`](libscidavis/src/i18n/ja_dictionary.tsv) (8,714 verified entries; UTF-8 TSV format: `english<TAB>japanese[<TAB>QtContext]`).
 2. **Runtime translator**: `ToriGraphFullJapaneseTranslator` in [`libscidavis/src/I18nJapanese.cpp`](libscidavis/src/I18nJapanese.cpp) loads the TSV, applies context overrides (`registerContextTranslation`) and programmatic entries (`registerExtraTranslation`), and normalizes terminology via `normalizeGlossary`.
 3. **Glossary gate**: Whenever you edit Japanese translations, run:
    ```powershell

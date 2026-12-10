@@ -1,10 +1,10 @@
-# ToriGraph Python Automation SDK (`torigraph`)
+# ToriGraph Python Automation SDK (`torigraph 1.0.0`)
 
 **English** | [日本語](README.md)
 
 Related documentation: [ToriGraph Main README (English)](../README.md) · [CLI & Automation Reference](../docs/cli-and-automation.md) · [PowerPoint OLE & `.pptx` Guide](../docs/powerpoint-ole.md)
 
-`torigraph` is the official client SDK for automating **every operation** in the scientific plotting and data analysis software **ToriGraph** deterministically, headlessly, and non-interactively from Python scripts and AI agents.
+`torigraph` (v1.0.0) is the official client SDK for automating **every operation** in **ToriGraph 1.0.0** deterministically, headlessly, and non-interactively from Python scripts and AI agents (`248` cataloged JSON-RPC 2.0 methods across `13` domains).
 
 - **Zero Core Dependencies (except `to_pptx`)**: `import torigraph as tg` and all plotting/analysis RPCs load immediately using only the Python 3.8+ standard library (`python-pptx` is only required when calling the PowerPoint `.pptx` generator `to_pptx()`).
 - **Zero-Friction NumPy / Pandas / Polars / `pathlib.Path` Support**: Duck-typed support for `np.ndarray`, `pd.DataFrame` (automatic preservation and round-tripping of `df.attrs["units"]` / `"long_names"`), and `pl.DataFrame`.
@@ -294,9 +294,11 @@ g = app.plot_xy(strain, stress)                        # Positional arrays (lega
 
 The second positional argument normally specifies the X column name; only when both the first and second arguments are arrays are they interpreted as `(x, y)` values. Passing a third positional argument (`y_cols`) in array mode raises `TypeError` to prevent confusion with error bars (`y_err=`) or plot style (`style=`).
 
-### UI Language
+### UI Language & UI Style (`GUI 1.0.0`)
 
-Both `tg.launch()` and `tg.connect_or_launch()` default to `language=None`, preserving the user's configured ToriGraph UI language (Japanese on a fresh install). Previously, a default of `"ja"` silently switched English users' UI to Japanese and persisted across launches. Scripts that depend on localized labels in generated plots should pass `language="ja"` or `language="en"` explicitly. `tg.connect()` never changes the language of an existing session.
+Both `tg.launch()` and `tg.connect_or_launch()` default to `language=None`, preserving the user's configured ToriGraph UI language (Japanese on a fresh install). Scripts that depend on localized labels in generated plots should pass `language="ja"` or `language="en"` explicitly. `tg.connect()` never changes the language of an existing session.
+
+ToriGraph 1.0.0 starts in **`GUI 1.0.0`** (classic menus + 4-edge toolbars) by default. You can inspect or switch the live interface style between `GUI 1.0.0` (`"gui_1_0_0"` / `"origin"`) and the optional **ToriGraph Ribbon UI** (`"torigraph"`) with `app.get_ui_style()` / `app.set_ui_style("gui_1_0_0", persist=False)`, or pass `extra_args=["--ui-style=gui_1_0_0"]` / `["--ui-style=torigraph"]` to `tg.launch()`. Non-persisting switches (`persist=False`) leave the user's saved `UiStyle` setting untouched.
 
 ### Style Presets (`isij_style` / `lab_slide_style` / `slide_style`)
 
@@ -312,9 +314,9 @@ Both `tg.launch()` and `tg.connect_or_launch()` default to `language=None`, pres
 
 ### Complete Method Reference
 
-In addition to the 145 methods below, `Session` exposes 3 read-only properties (`app.endpoint`, `app.process`, `app.usable`).
+In addition to the 157 methods below, `Session` exposes 3 read-only properties (`app.endpoint`, `app.process`, `app.usable`).
 
-<details><summary>`Session` (`app`): 145 methods</summary>
+<details><summary>`Session` (`app`): 157 methods</summary>
 
 | RPC Name | SDK Name | Deprecated Alias(es) |
 |---|---|---|
@@ -343,6 +345,7 @@ In addition to the 145 methods below, `Session` exposes 3 read-only properties (
 | `app.describe_api` | `app.describe_api()` |  |
 | `app.get_focus_hud` | `app.get_focus_hud()` |  |
 | `app.get_language` | `app.get_language()` |  |
+| `app.get_ui_style` | `app.get_ui_style()` |  |
 | `app.grab_gui_diagnostic` | `app.grab_gui_diagnostic()` |  |
 | `app.import_csv` | `app.import_csv()` |  |
 | `app.import_opj` | `app.import_opj()` |  |
@@ -361,6 +364,7 @@ In addition to the 145 methods below, `Session` exposes 3 read-only properties (
 | `app.set_focus_hud` | `app.set_focus_hud()` |  |
 | `app.set_language` | `app.set_language()` |  |
 | `app.set_recalc_mode` | `app.set_recalc_mode()` |  |
+| `app.set_ui_style` | `app.set_ui_style()` |  |
 | `app.set_workspace_mode` | `app.set_workspace_mode()` |  |
 | `app.supported_methods` | `app.supported_methods()` |  |
 | `app.trigger_action` | `app.trigger_action()` |  |
@@ -398,6 +402,16 @@ In addition to the 145 methods below, `Session` exposes 3 read-only properties (
 | `graph.export_ole` | `app.export_ole()` |  |
 | `graph.merge_graphs` | `app.merge_graphs()` |  |
 | `graph.to_python` | `app.to_python()` |  |
+| `gui.click` | `app.gui_click()` |  |
+| `gui.key` | `app.gui_key()` |  |
+| `gui.layout_lint` | `app.gui_layout_lint()` |  |
+| `gui.record_start` | `app.gui_record_start()` |  |
+| `gui.record_status` | `app.gui_record_status()` |  |
+| `gui.record_stop` | `app.gui_record_stop()` |  |
+| `gui.replay` | `app.gui_replay()` |  |
+| `gui.screenshot` | `app.gui_screenshot()` |  |
+| `gui.tree` | `app.gui_tree()` |  |
+| `gui.ui_lint` | `app.gui_ui_lint()` |  |
 | `matrix.create`<br>`matrix.set_data` | `app.create_matrix()` |  |
 | `ping` | `app.ping()` |  |
 | `plot.3d_function` | `app.plot_3d_function()` |  |
@@ -528,7 +542,7 @@ In addition to the 145 methods below, `Session` exposes 3 read-only properties (
 
 </details>
 
-<details><summary>`GraphProxy` (`g = app.graph("Name")`): 73 methods</summary>
+<details><summary>`GraphProxy` (`g = app.graph("Name")`): 74 methods</summary>
 
 | RPC Name | SDK Name | Deprecated Alias(es) |
 |---|---|---|
@@ -582,6 +596,7 @@ In addition to the 145 methods below, `Session` exposes 3 read-only properties (
 | `graph.set_colorbar` | `g.set_colorbar()` |  |
 | `graph.set_curve_style` | `g.set_curve_style()` |  |
 | `graph.set_curve_visible` | `g.set_curve_visible()` |  |
+| `graph.set_frame_linewidth` | `g.set_frame_linewidth()` |  |
 | `graph.set_grid` | `g.set_grid()` |  |
 | `graph.set_legend` | `g.set_legend()` |  |
 | `graph.set_page_size` | `g.set_page_size()` |  |
