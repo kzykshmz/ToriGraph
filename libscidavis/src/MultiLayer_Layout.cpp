@@ -3892,12 +3892,14 @@ void MultiLayer::applySquareCanvasFrame70Percent()
             if (const QwtScaleDiv *xsd = pl->axisScaleDiv(QwtPlot::xBottom)) {
                 const QwtValueList mTicks = xsd->ticks(QwtScaleDiv::MajorTick);
                 if (mTicks.size() >= 3 && pl->axisScaleDraw(QwtPlot::xBottom)) {
-                    const QFontMetrics xfm(gr->axisFont(QwtPlot::xBottom));
+                    const QFont xAxFont = gr->axisFont(QwtPlot::xBottom);
                     int sumW = 0;
-                    for (double t : mTicks)
-                        sumW += xfm.horizontalAdvance(
-                                        pl->axisScaleDraw(QwtPlot::xBottom)->label(t).text())
-                                + 8;
+                    for (double t : mTicks) {
+                        const QSizeF lsz = pl->axisScaleDraw(QwtPlot::xBottom)
+                                                   ->label(t)
+                                                   .textSize(xAxFont);
+                        sumW += static_cast<int>(std::ceil(lsz.width())) + 8;
+                    }
                     if (gr->labelsRotation(QwtPlot::xBottom) == 0
                         && sumW > qRound(0.90 * double(baseSide))
                         && !crowdedAxes.contains(tr("X axis")))

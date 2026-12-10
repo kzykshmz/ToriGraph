@@ -1173,15 +1173,19 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                                            : QRect(0, 0, g->width(), g->height());
                         const double axisLenPx =
                                 std::max(60.0, double(horiz ? cr.width() : cr.height()));
-                        const QFontMetrics fm(g->axisFont(ax));
+                        const QFont axFont = g->axisFont(ax);
                         int maxLblPx = 24;
                         int maxChars = 0;
+                        static const QRegularExpression kTickHtmlStripRx(QStringLiteral("<[^>]*>"));
                         for (double tv : sdiv->ticks(QwtScaleDiv::MajorTick)) {
-                            const QString txt = sd ? sd->label(tv).text().trimmed()
-                                                   : QString::number(tv, 'g', 6);
-                            maxChars = std::max(maxChars, txt.size());
+                            const QwtText qtLbl = sd ? sd->label(tv) : QwtText(QString::number(tv, 'g', 6));
+                            QString plainTxt = qtLbl.text();
+                            plainTxt.remove(kTickHtmlStripRx);
+                            plainTxt = plainTxt.trimmed();
+                            maxChars = std::max(maxChars, plainTxt.size());
+                            const QSizeF lsz = qtLbl.textSize(axFont);
                             maxLblPx = std::max(maxLblPx,
-                                                horiz ? fm.horizontalAdvance(txt) : fm.height());
+                                                int(std::ceil(horiz ? lsz.width() : lsz.height())));
                         }
                         if (maxChars >= 7
                             && (std::abs(hi) >= 1e4 || std::abs(lo) >= 1e4

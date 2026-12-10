@@ -938,7 +938,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                     const double hi = std::max(sdiv->lowerBound(), sdiv->upperBound());
                     const double spanEps = std::max(1e-12, 1e-7 * std::abs(hi - lo));
                     const QwtValueList majTicks = sdiv->ticks(QwtScaleDiv::MajorTick);
-                    const QFontMetrics fm(g->axisFont(qwtAxis));
+                    const QFont axFont = g->axisFont(qwtAxis);
                     const int rotDeg = g->labelsRotation(qwtAxis);
                     const double rotRad = std::abs(double(rotDeg)) * 3.14159265358979323846 / 180.0;
                     const bool horizAxis =
@@ -948,14 +948,18 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                         if (!std::isfinite(tv) || tv < lo - spanEps || tv > hi + spanEps)
                             continue;
                         majArr.append(safeJsonDouble(tv));
+                        QwtText qtLbl;
                         QString lblText;
-                        if (showLabels && qwtSd)
-                            lblText = qwtSd->label(tv).text().trimmed();
+                        if (showLabels && qwtSd) {
+                            qtLbl = qwtSd->label(tv);
+                            lblText = qtLbl.text().trimmed();
+                        }
                         lblArr.append(lblText);
                         if (showLabels && !lblText.isEmpty()) {
                             const double px = double(plt->transform(qwtAxis, tv));
-                            const double tw = double(fm.horizontalAdvance(lblText));
-                            const double th = double(fm.height());
+                            const QSizeF lsz = qtLbl.textSize(axFont);
+                            const double tw = lsz.width();
+                            const double th = lsz.height();
                             const double spanAlongAxis = horizAxis
                                     ? (tw * std::cos(rotRad) + th * std::sin(rotRad))
                                     : (th * std::cos(rotRad) + tw * std::sin(rotRad));

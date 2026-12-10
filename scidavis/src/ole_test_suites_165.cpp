@@ -1150,6 +1150,58 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                          "165n: Graph3D sin*cos right edge clipped (" << rightClip << " px)");
             }
         }
+
+        // (d) Log-log dual-Y graph.inspect must measure rich-text 10<sup>n</sup> geometry accurately (0 false TICK_LABEL_COLLISION)
+        Table *logT = w->newTable(QStringLiteral("T165_LogLog"), 7, 3);
+        logT->setColName(0, QStringLiteral("Freq"));
+        logT->setColName(1, QStringLiteral("Imped"));
+        logT->setColName(2, QStringLiteral("Phase"));
+        logT->setColPlotDesignation(0, SciDAVis::X);
+        logT->setColPlotDesignation(1, SciDAVis::Y);
+        logT->setColPlotDesignation(2, SciDAVis::Y);
+        for (int r = 0; r < 7; ++r) {
+            const double xv = std::pow(10.0, r - 2); // 1e-2 .. 1e4
+            logT->setCell(r, 0, xv);
+            logT->setCell(r, 1, std::pow(10.0, 4 - r));
+            logT->setCell(r, 2, std::pow(10.0, -2 + r * 0.5));
+        }
+        const QJsonObject logDyResp = callRpc(
+                QStringLiteral("plot.double_y"),
+                QJsonObject { { QStringLiteral("table"), logT->name() },
+                              { QStringLiteral("x"), QStringLiteral("Freq") },
+                              { QStringLiteral("y_left"), QStringLiteral("Imped") },
+                              { QStringLiteral("y_right"), QStringLiteral("Phase") } });
+        CHECK165(logDyResp.contains(QStringLiteral("result")), "165o: plot.double_y RPC failed");
+        const QString logGraph = logDyResp.value(QStringLiteral("result"))
+                                         .toObject()
+                                         .value(QStringLiteral("name"))
+                                         .toString();
+        for (const char *axName : { "x", "y", "right" }) {
+            const QJsonObject axResp = callRpc(
+                    QStringLiteral("graph.set_axis"),
+                    QJsonObject { { QStringLiteral("graph"), logGraph },
+                                  { QStringLiteral("axis"), QString::fromLatin1(axName) },
+                                  { QStringLiteral("scale"), QStringLiteral("log10") } });
+            CHECK165(axResp.contains(QStringLiteral("result")),
+                     "165o: graph.set_axis log10 failed on " << axName);
+        }
+        const QJsonObject logInsp = callRpc(
+                QStringLiteral("graph.inspect"),
+                QJsonObject { { QStringLiteral("graph"), logGraph } });
+        const QJsonArray logWarns = logInsp.value(QStringLiteral("result"))
+                                            .toObject()
+                                            .value(QStringLiteral("warnings"))
+                                            .toArray();
+        int logTickCol = 0;
+        for (const QJsonValue &wv : logWarns) {
+            if (wv.toObject().value(QStringLiteral("code")).toString()
+                == QLatin1String("TICK_LABEL_COLLISION")) {
+                ++logTickCol;
+            }
+        }
+        CHECK165(logTickCol == 0,
+                 "165o: log10 rich-text 10<sup>n</sup> ticks caused false TICK_LABEL_COLLISION ("
+                         << logTickCol << ")");
     }
 
     if (g165Failures > 0) {
