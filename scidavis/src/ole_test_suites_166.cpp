@@ -22,6 +22,7 @@
 #include "GuiEventRecorder.h"
 #include "IconLoader.h"
 #include "Matrix.h"
+#include "ModernRibbonAndHud.h"
 #include "MultiLayer.h"
 #include "Note.h"
 #include "OriginStyleSideRail.h"
@@ -59,6 +60,7 @@
 #include <QScrollArea>
 #include <QSettings>
 #include <QStatusBar>
+#include <QTabBar>
 #include <QTableView>
 #include <QTcpServer>
 #include <QTcpSocket>
@@ -1204,6 +1206,174 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
             checkDialogLint(QStringLiteral("LinearFitXDialog"), "LinearFitXDialog");
             linDlg.close();
         }
+    }
+
+    // ---- j. Ribbon JA -> LearningCenter/WorkHardening -> ui_lint(check_context_menus=True) -> EN -> Alt+V/U/Down/Return -> GUI 1.0.0 crash repro ----
+    {
+        AppWinGuard166 w(new ApplicationWindow());
+        InteractiveGuard166 ig(w.w);
+        w->setUiStyleByName(QStringLiteral("torigraph"), false);
+        w->resize(1280, 860);
+        w->show();
+        w->switchToJapanese();
+        pump166(30);
+
+        PythonAutomationServer srv(w.w);
+        auto callRpc = [&](const QString &method, const QJsonObject &params) -> QJsonObject {
+            QJsonObject req;
+            req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            req[QStringLiteral("id")] = 1;
+            req[QStringLiteral("method")] = method;
+            req[QStringLiteral("params")] = params;
+            return srv.handleRpcRequest(req);
+        };
+
+        // Step 1: Open Sample Gallery (Learning Center) -> AA7075-T6 -> Generate & Run Recommended Analysis
+        bool sawGallery = false;
+        QTimer::singleShot(150, w.w, [&]() {
+            QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dlg)
+                return;
+            sawGallery = true;
+            QListWidget *lw = dlg->findChild<QListWidget *>();
+            if (lw) {
+                for (int i = 0; i < lw->count(); ++i) {
+                    if (lw->item(i)->data(Qt::UserRole).toString()
+                        == QLatin1String("tensile_alznmg")) {
+                        lw->setCurrentRow(i);
+                        break;
+                    }
+                }
+            }
+            for (QPushButton *pb : dlg->findChildren<QPushButton *>()) {
+                if (pb->text().contains(QStringLiteral("Recommended"))
+                    || pb->text().contains(QStringLiteral("推奨"))) {
+                    pb->click();
+                    return;
+                }
+            }
+            dlg->accept();
+        });
+        QTimer galFallback;
+        galFallback.setInterval(500);
+        QObject::connect(&galFallback, &QTimer::timeout, w.w, [&]() {
+            if (QWidget *mw = QApplication::activeModalWidget())
+                mw->close();
+        });
+        galFallback.start();
+        w->showSampleGalleryDialog();
+        galFallback.stop();
+        pump166(40);
+        CHECK166(sawGallery, "j: Sample Gallery modal dialog did not open");
+
+        // Run ui_lint(check_context_menus=true) on ConsiderePlot11 before WorkHardeningAnalysisDialog
+        callRpc(QStringLiteral("gui.ui_lint"),
+                QJsonObject { { QStringLiteral("window"), QStringLiteral("main") },
+                              { QStringLiteral("check_mnemonics"), true },
+                              { QStringLiteral("check_context_menus"), true } });
+
+        // Activate AA7075TensilePlot so WorkHardeningAnalysisDialog analyzes the tensile curve cleanly
+        for (MyWidget *mw : w->windowsList()) {
+            if (auto *ml = qobject_cast<MultiLayer *>(mw)) {
+                if (ml->name().startsWith(QLatin1String("AA7075TensilePlot"))) {
+                    w->activateSubWindow(ml);
+                    pump166(15);
+                    break;
+                }
+            }
+        }
+
+        // Step 2: Open WorkHardeningAnalysisDialog and accept to create ConsiderePlot12
+        bool sawWh = false;
+        QTimer::singleShot(150, w.w, [&]() {
+            QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (dlg && dlg->objectName() == QLatin1String("WorkHardeningAnalysisDialog")) {
+                sawWh = true;
+                dlg->accept();
+            }
+        });
+        QTimer whFallback;
+        whFallback.setInterval(400);
+        QObject::connect(&whFallback, &QTimer::timeout, w.w, [&]() {
+            if (QWidget *mw = QApplication::activeModalWidget())
+                mw->close();
+        });
+        whFallback.start();
+        CurveMathTools::showWorkHardeningDialog(w.w);
+        whFallback.stop();
+        pump166(30);
+        CHECK166(sawWh, "j: WorkHardeningAnalysisDialog did not open");
+
+        auto lintRibbonTabs = [&](const char *tag) {
+            QTabBar *tb = w->modernRibbonBar()
+                    ? w->modernRibbonBar()->findChild<QTabBar *>()
+                    : nullptr;
+            const int cnt = tb ? qMin(4, tb->count()) : 1;
+            for (int ti = 0; ti < cnt; ++ti) {
+                if (tb) {
+                    tb->setCurrentIndex(ti);
+                    pump166(10);
+                }
+                const QJsonObject res = callRpc(
+                        QStringLiteral("gui.ui_lint"),
+                        QJsonObject { { QStringLiteral("window"), QStringLiteral("main") },
+                                      { QStringLiteral("check_mnemonics"), true },
+                                      { QStringLiteral("check_context_menus"), true } })
+                                                .value(QStringLiteral("result"))
+                                                .toObject();
+                const int probCnt = res.value(QStringLiteral("problem_count")).toInt(-1);
+                if (probCnt != 0) {
+                    std::cerr << "  [" << tag << " tab=" << ti << "] probs="
+                              << QJsonDocument(res.value(QStringLiteral("problems")).toArray())
+                                         .toJson(QJsonDocument::Compact)
+                                         .toStdString()
+                              << "\n";
+                }
+                CHECK166(res.value(QStringLiteral("clean")).toBool(false) && probCnt == 0,
+                         tag << " gui.ui_lint failed on tab " << ti);
+            }
+        };
+
+        lintRibbonTabs("j_JA");
+        w->switchToEnglish();
+        pump166(25);
+        lintRibbonTabs("j_EN");
+
+        // Switch from EN Ribbon to GUI 1.0.0 via QMenu::keyPressEvent (View -> UI Style -> Down -> Return)
+        QMenu *uiStyleMenu = w->findChild<QMenu *>(QStringLiteral("menuUiStyle"));
+        QMenu *viewMenu = nullptr;
+        if (uiStyleMenu && w->menuBar()) {
+            for (QAction *act : w->menuBar()->actions()) {
+                if (act->menu() && act->menu()->actions().contains(uiStyleMenu->menuAction())) {
+                    viewMenu = act->menu();
+                    break;
+                }
+            }
+        }
+        CHECK166(viewMenu != nullptr && uiStyleMenu != nullptr, "j: View/UI Style menu not found");
+        if (viewMenu && uiStyleMenu) {
+            viewMenu->popup(w->mapToGlobal(QPoint(120, 40)));
+            viewMenu->setActiveAction(uiStyleMenu->menuAction());
+            QKeyEvent rightOpen(QEvent::KeyPress, Qt::Key_Right, Qt::NoModifier);
+            QApplication::sendEvent(viewMenu, &rightOpen);
+            QKeyEvent downKey(QEvent::KeyPress, Qt::Key_Down, Qt::NoModifier);
+            QApplication::sendEvent(uiStyleMenu, &downKey);
+            QKeyEvent retKey(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+            QApplication::sendEvent(uiStyleMenu, &retKey);
+        } else {
+            w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        }
+        pump166(40);
+        CHECK166(w->isOriginProUiStyle(), "j: switch from EN Ribbon to GUI 1.0.0 failed");
+
+        // Verify queued actionUiStyleToriGraph returns cleanly to Ribbon mode
+        if (QAction *actTg = w->findChild<QAction *>(QStringLiteral("actionUiStyleToriGraph"))) {
+            actTg->trigger();
+            pump166(40);
+            CHECK166(!w->isOriginProUiStyle(),
+                     "j: queued switch from GUI 1.0.0 back to Ribbon failed");
+        }
+        w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
     }
 
     if (g166Failures == 0) {

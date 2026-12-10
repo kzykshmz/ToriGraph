@@ -33,6 +33,7 @@
 
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_curve.h>
+#include <qwt_plot_layout.h>
 #include <qwt_plot_marker.h>
 #include <qwt_scale_div.h>
 #include <qwt_scale_engine.h>
@@ -2702,6 +2703,103 @@ void placeCalloutAutoAvoidImpl(Graph *g, Legend *box, int marginPx = 14,
         box->setOriginCoord(newX, newY);
 }
 
+void healMatSciLegendOverlap(Graph *g, Legend *excludeCallout = nullptr)
+{
+    if (!g || !g->plotWidget() || !g->isLegendVisible() || !g->legend())
+        return;
+    Plot *plt = g->plotWidget();
+    Legend *leg = g->legend();
+    const bool calloutWasVis = excludeCallout ? excludeCallout->isVisible() : false;
+    if (excludeCallout)
+        excludeCallout->setVisible(false);
+
+    auto measureHits = [&]() -> int {
+        plt->replot();
+        plt->updateLayout();
+        plt->replot();
+        return g->countRectCurveOverlapSamples(leg->rect(), 0);
+    };
+
+    g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
+    int hits = measureHits();
+    const QRect cr = plt->plotLayout() ? plt->plotLayout()->canvasRect() : QRect();
+    if (hits > 0 && g->curves() >= 2 && leg->numColumns() == 1 && cr.width() >= 120
+        && leg->rect().width() * 17 < cr.width() * 14) {
+        leg->setNumColumns(2);
+        g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
+        const int h2 = measureHits();
+        if (h2 < hits) {
+            hits = h2;
+        } else {
+            leg->setNumColumns(1);
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
+            hits = measureHits();
+        }
+    }
+
+    if (hits > 0) {
+        QFont lf = leg->font();
+        double curPt = (lf.pointSizeF() > 0.0) ? lf.pointSizeF()
+                                               : double(std::max(8, lf.pointSize()));
+        const double floorPt = (curPt > 14.0) ? 9.5 : 7.0;
+        while (hits > 0 && curPt > floorPt + 0.05) {
+            curPt = std::max(floorPt, curPt - (curPt > 14.0 ? 1.0 : 0.5));
+            lf.setPointSizeF(curPt);
+            lf.setHintingPreference(QFont::PreferNoHinting);
+            leg->setFont(lf);
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
+            hits = measureHits();
+        }
+    }
+
+    for (int hp = 0; hp < 2 && hits > 0; ++hp) {
+        bool expanded = false;
+        if (const QwtScaleDiv *ysd = plt->axisScaleDiv(QwtPlot::yLeft)) {
+            const bool yLog = (dynamic_cast<const QwtLog10ScaleEngine *>(
+                                       plt->axisScaleEngine(QwtPlot::yLeft))
+                               != nullptr);
+            if (!yLog && ysd->lowerBound() < ysd->upperBound()) {
+                const double span = ysd->upperBound() - ysd->lowerBound();
+                if (std::isfinite(span) && span > 0.0) {
+                    g->setScale(QwtPlot::yLeft, ysd->lowerBound(),
+                                ysd->upperBound() + 0.32 * span, 0.0,
+                                std::max(4, plt->axisMaxMajor(QwtPlot::yLeft)), 1, 0, false);
+                    expanded = true;
+                }
+            }
+        }
+        if (plt->axisEnabled(QwtPlot::yRight)) {
+            if (const QwtScaleDiv *rsd = plt->axisScaleDiv(QwtPlot::yRight)) {
+                const bool rLog = (dynamic_cast<const QwtLog10ScaleEngine *>(
+                                           plt->axisScaleEngine(QwtPlot::yRight))
+                                   != nullptr);
+                if (!rLog && rsd->lowerBound() < rsd->upperBound()) {
+                    const double span = rsd->upperBound() - rsd->lowerBound();
+                    if (std::isfinite(span) && span > 0.0) {
+                        g->setScale(QwtPlot::yRight, rsd->lowerBound(),
+                                    rsd->upperBound() + 0.32 * span, 0.0,
+                                    std::max(4, plt->axisMaxMajor(QwtPlot::yRight)), 1, 0, false);
+                        expanded = true;
+                    }
+                }
+            }
+        }
+        if (!expanded)
+            break;
+        g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
+        hits = measureHits();
+    }
+
+    if (excludeCallout) {
+        excludeCallout->setVisible(calloutWasVis);
+        if (calloutWasVis)
+            placeCalloutAutoAvoidImpl(g, excludeCallout, 14, true, false);
+    }
+    plt->replot();
+    plt->updateLayout();
+    plt->replot();
+}
+
 Legend *addMatSciCalloutBox(Graph *g, double x, double y, const QString &text,
                             bool preferUpperRight = false)
 {
@@ -4240,7 +4338,7 @@ static CurveMathTools::EISResult analyzeEISImpl(
             if (gBode->legend())
                 gBode->legend()->setText(gBode->legendText());
             applyArialToMatSciGraph(gBode);
-            gBode->replot();
+            healMatSciLegendOverlap(gBode);
         }
     }
 
@@ -9912,9 +10010,9 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
             gp->applyFramePreset(Graph::FrameBoxInwardTicks);
             gp->setXAxisTitle(QStringLiteral("True stress, <i>\u03C3</i><sub>t</sub>%1")
                                       .arg(suSuffix));
-            gp->setYAxisTitle(QStringLiteral(
-                    "Work hardening rate, d<i>\u03C3</i><sub>t</sub>/d<i>\u03B5</i><sub>t</sub>%1")
-                                      .arg(suSuffix));
+            gp->setYAxisTitle(
+                    QStringLiteral("<i>\u03B8</i> = d<i>\u03C3</i><sub>t</sub>/d<i>\u03B5</i><sub>t</sub>%1")
+                            .arg(suSuffix));
             gp->setTitle(QString());
             if (gp->legend()) {
                 QString legTxt =
@@ -9977,8 +10075,10 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
         const double hintX = kocksMeckingPlot
                 ? (0.06 * res.considereTrueStress)
                 : std::max(res.considereTrueStrain * 1.15, 0.72 * maxPlottedEps);
-        addMatSciCalloutBox(gp, hintX, 1.75 * res.considereTrueStress, summary,
-                            !kocksMeckingPlot);
+        Legend *whBox = addMatSciCalloutBox(gp, hintX, 1.75 * res.considereTrueStress, summary,
+                                            !kocksMeckingPlot);
+        if (kocksMeckingPlot)
+            healMatSciLegendOverlap(gp, whBox);
         gp->replot();
     }
 

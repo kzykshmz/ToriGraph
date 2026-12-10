@@ -5152,7 +5152,7 @@ void ApplicationWindow::createActions()
     actionUiStyleToriGraph->setChecked(true);
     uiStyleGroup->addAction(actionUiStyleToriGraph);
     connect(actionUiStyleToriGraph, &QAction::triggered, this,
-            [this]() { setUiStyle(UiStyle::ToriGraph, true); });
+            [this]() { setUiStyle(UiStyle::ToriGraph, true); }, Qt::QueuedConnection);
 
     actionUiStyleOriginPro = new QAction(
             IconLoader::duotoneIcon(QStringLiteral("origin-ui-style")),
@@ -5161,7 +5161,7 @@ void ApplicationWindow::createActions()
     actionUiStyleOriginPro->setCheckable(true);
     uiStyleGroup->addAction(actionUiStyleOriginPro);
     connect(actionUiStyleOriginPro, &QAction::triggered, this,
-            [this]() { setUiStyle(UiStyle::OriginPro, true); });
+            [this]() { setUiStyle(UiStyle::OriginPro, true); }, Qt::QueuedConnection);
 
     actionOpenPythonConsole =
             new QAction(IconLoader::duotoneIcon(QStringLiteral("python-console")),

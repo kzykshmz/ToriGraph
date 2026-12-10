@@ -82,6 +82,24 @@ void refreshMainWindowChrome(QMainWindow *mainWindow)
         repolishWidget(sb);
 }
 
+void applyGlobalStyleSheet(QApplication *app, QMainWindow *mainWindow, const QString &css)
+{
+    bool appliedCss = false;
+    if (app && app->styleSheet() != css) {
+        // Flush any widgets queued via deleteLater() before QApplication::setStyleSheet() triggers
+        // QStyleSheetStyle::repolish() across QStyleSheetStyleCaches.
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        app->setStyleSheet(css);
+        appliedCss = true;
+    }
+    if (appliedCss) {
+        if (mainWindow)
+            mainWindow->update();
+    } else {
+        refreshMainWindowChrome(mainWindow);
+    }
+}
+
 } // namespace
 
 QString OriginStyleTheme::originStyleSheet()
@@ -683,41 +701,16 @@ QString OriginStyleTheme::originStyleSheet()
 
 void OriginStyleTheme::applyOriginTheme(QApplication *app, QMainWindow *mainWindow)
 {
-    bool appliedCss = false;
     if (app) {
         if (!app->property("_toriKbdFocusFilterInstalled").toBool())
             ModernUiTheme::applyModernTheme(app);
         else
             IconLoader::init();
-
-        const QString css = originStyleSheet();
-        if (app->styleSheet() != css) {
-            app->setStyleSheet(css);
-            appliedCss = true;
-        }
     }
-    if (appliedCss) {
-        if (mainWindow)
-            mainWindow->update();
-    } else {
-        refreshMainWindowChrome(mainWindow);
-    }
+    applyGlobalStyleSheet(app, mainWindow, app ? originStyleSheet() : QString());
 }
 
 void OriginStyleTheme::restoreModernTheme(QApplication *app, QMainWindow *mainWindow)
 {
-    bool appliedCss = false;
-    if (app) {
-        const QString css = ModernUiTheme::modernStyleSheet();
-        if (app->styleSheet() != css) {
-            app->setStyleSheet(css);
-            appliedCss = true;
-        }
-    }
-    if (appliedCss) {
-        if (mainWindow)
-            mainWindow->update();
-    } else {
-        refreshMainWindowChrome(mainWindow);
-    }
+    applyGlobalStyleSheet(app, mainWindow, app ? ModernUiTheme::modernStyleSheet() : QString());
 }

@@ -1706,6 +1706,100 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 165s: EISBodePlot & KocksMeckingPlot legend/title clean (0 warnings)
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        PythonAutomationServer srv(w);
+        auto callRpc = [&](const QString &method, const QJsonObject &params) -> QJsonObject {
+            QJsonObject req;
+            req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            req[QStringLiteral("id")] = 1;
+            req[QStringLiteral("method")] = method;
+            req[QStringLiteral("params")] = params;
+            return srv.handleRpcRequest(req);
+        };
+        auto warnSummary = [](const QJsonArray &arr) -> std::string {
+            QStringList out;
+            for (const QJsonValue &v : arr) {
+                const QJsonObject o = v.toObject();
+                out << QStringLiteral("[%1] %2")
+                               .arg(o.value(QStringLiteral("code")).toString(),
+                                    o.value(QStringLiteral("message")).toString());
+            }
+            return out.join(QStringLiteral("; ")).toStdString();
+        };
+
+        // (a) Randles-CPE EIS Bode plot -> 0 LEGEND_OVERLAPS_DATA warnings
+        Table *eisT = w->newTable("T165_S_EIS", 15, 3);
+        eisT->setColName(0, QStringLiteral("Freq_Hz"));
+        eisT->setColName(1, QStringLiteral("Z_re"));
+        eisT->setColName(2, QStringLiteral("Z_im"));
+        const double rs = 25.0, rct = 180.0, cdl = 1.5e-5;
+        const double kTwoPi = 6.283185307179586;
+        for (int i = 0; i < 15; ++i) {
+            const double f = std::pow(10.0, -1.0 + 0.5 * i);
+            const double om = kTwoPi * f;
+            const double denom = 1.0 + std::pow(om * rct * cdl, 2.0);
+            const double zre = rs + rct / denom;
+            const double zim = -(om * rct * rct * cdl) / denom;
+            eisT->setCell(i, 0, f);
+            eisT->setCell(i, 1, zre);
+            eisT->setCell(i, 2, zim);
+        }
+        const CurveMathTools::EISResult eisRes = CurveMathTools::analyzeEIS(
+                w, eisT, QStringLiteral("Freq_Hz"), QStringLiteral("Z_re"),
+                QStringLiteral("Z_im"), false, true);
+        CHECK165(eisRes.valid && eisRes.bodePlot != nullptr,
+                 "165s: analyzeEIS failed to create Bode plot");
+        if (eisRes.bodePlot) {
+            const QJsonArray bodeWarns = callRpc(
+                    QStringLiteral("graph.inspect"),
+                    QJsonObject { { QStringLiteral("graph"), eisRes.bodePlot->name() } })
+                                                 .value(QStringLiteral("result"))
+                                                 .toObject()
+                                                 .value(QStringLiteral("warnings"))
+                                                 .toArray();
+            CHECK165(bodeWarns.isEmpty(),
+                     "165s: EISBodePlot warnings: " << warnSummary(bodeWarns));
+        }
+
+        // (b) KocksMeckingPlot from tensile_alznmg -> 0 inspect warnings & layout_lint clean
+        MultiLayer *tensMl = CurveMathTools::loadSampleDataset(
+                w, QStringLiteral("tensile_alznmg"), true);
+        Graph *tensG = tensMl ? tensMl->activeGraph() : nullptr;
+        CHECK165(tensG != nullptr, "165s: tensile_alznmg load failed");
+        if (tensG) {
+            const CurveMathTools::WorkHardeningResult kmRes =
+                    CurveMathTools::analyzeWorkHardening(w, tensG, QString(), 11, true, true);
+            CHECK165(kmRes.valid && kmRes.plot != nullptr, "165s: KocksMeckingPlot failed");
+            if (kmRes.plot) {
+                const QJsonArray kmWarns = callRpc(
+                        QStringLiteral("graph.inspect"),
+                        QJsonObject { { QStringLiteral("graph"), kmRes.plot->name() } })
+                                                   .value(QStringLiteral("result"))
+                                                   .toObject()
+                                                   .value(QStringLiteral("warnings"))
+                                                   .toArray();
+                CHECK165(kmWarns.isEmpty(),
+                         "165s: KocksMeckingPlot inspect warnings: " << warnSummary(kmWarns));
+                const QJsonObject kmLint = callRpc(
+                        QStringLiteral("gui.layout_lint"),
+                        QJsonObject { { QStringLiteral("window"), kmRes.plot->name() } })
+                                                   .value(QStringLiteral("result"))
+                                                   .toObject();
+                CHECK165(kmLint.value(QStringLiteral("clean")).toBool(false),
+                         "165s: KocksMeckingPlot layout_lint failed: "
+                                 << QString::fromUtf8(
+                                            QJsonDocument(kmLint.value(QStringLiteral("problems"))
+                                                                  .toArray())
+                                                    .toJson(QJsonDocument::Compact))
+                                            .toStdString());
+            }
+        }
+    }
+
     if (g165Failures > 0) {
         std::cerr << "[FAIL] Suite 165 completed with " << g165Failures << " failure(s).\n";
         return 1;

@@ -1619,8 +1619,10 @@ void ModernUiTheme::applyModernTheme(QApplication *app)
     const QString css = modernStyleSheet();
     if (app->palette() != pal)
         app->setPalette(pal);
-    if (app->styleSheet() != css)
+    if (app->styleSheet() != css) {
+        QApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         app->setStyleSheet(css);
+    }
     if (!app->property("_toriKbdFocusFilterInstalled").toBool()) {
         app->installEventFilter(KeyboardFocusTracker::instance());
         app->setProperty("_toriKbdFocusFilterInstalled", true);
