@@ -746,6 +746,147 @@ int runSuite164SpecDataRegressions(ApplicationWindow *)
                          << fTbl->column(3)->formula(0).toStdString());
     }
 
+    // ---- 164k (S-18 & A-39 Round 2): Auto paste conversions + graphless RecalcLink persistence ----
+    {
+        QTemporaryDir wsTmpDir;
+        CHECK164(wsTmpDir.isValid(), "164k: temp dir failed");
+        const QString prjPath = wsTmpDir.path() + QStringLiteral("/ws_recalc_round2.sciprj");
+
+        // (1) Table::pasteText Numeric <-> Text auto-conversions + table.paste_tsv mixed preservation
+        {
+            AppWinGuard164 guard(new ApplicationWindow());
+            ApplicationWindow *w = guard.app;
+
+            // Numeric col with mixed text in row 3 -> pasteText "alpha" at row 0 -> Text + Undo
+            Table *t = w->newTable(QStringLiteral("PasteMixTbl"), 5, 2);
+            Column *col0 = t->column(0);
+            t->d_future_table->setMixedCellTextWithUndo(col0, 3, QStringLiteral("sample"));
+            col0->setInvalid(3, true);
+            t->setCellsSelected(0, 0, 0, 0);
+            t->pasteText(QStringLiteral("alpha\n"));
+            CHECK164(col0->columnMode() == SciDAVis::ColumnMode::Text,
+                     "164k: pasting non-numeric into empty numeric col must convert to Text");
+            CHECK164(col0->textAt(0) == QStringLiteral("alpha"),
+                     "164k: pasted text must populate row 0");
+            CHECK164(col0->textAt(3) == QStringLiteral("sample"),
+                     "164k: existing mixed text at row 3 must migrate into Text column");
+            t->d_future_table->undoStack()->undo();
+            CHECK164(col0->columnMode() == SciDAVis::ColumnMode::Numeric,
+                     "164k: Undo must revert auto-converted column back to Numeric");
+            CHECK164(future::Table::mixedCellText(col0, 3) == QStringLiteral("sample"),
+                     "164k: Undo must restore _tg_mixed_texts on row 3");
+
+            // Text col pasted with >= 90% numbers + 1 stray non-missing token ("OVER")
+            Column *col1 = t->column(1);
+            col1->setColumnMode(SciDAVis::ColumnMode::Text);
+            t->setNumRows(10);
+            t->setCellsSelected(0, 1, 0, 1);
+            t->pasteText(QStringLiteral("1\n2\n3\n4\n5\nOVER\n7\n8\n9\n10\n"));
+            CHECK164(col1->columnMode() == SciDAVis::ColumnMode::Numeric,
+                     "164k: >=90% numeric paste into empty Text col must recover Numeric mode");
+            CHECK164(col1->isInvalid(5)
+                             && future::Table::mixedCellText(col1, 5) == QStringLiteral("OVER"),
+                     "164k: stray non-missing token in Text->Numeric recovery must keep mixed text");
+
+            // table.paste_tsv staysNumeric + !staysNumeric preserves mixed text
+            Table *rpcT = w->newTable(QStringLiteral("PasteTsvMix"), 12, 1);
+            for (int r = 0; r < 12; ++r)
+                rpcT->setCell(r, 0, double(r + 1));
+            PythonAutomationServer srv(w);
+            QStringList lines;
+            for (int r = 0; r < 10; ++r)
+                lines << (r == 4 ? QStringLiteral("OVER") : QString::number(100 + r));
+            QJsonObject req;
+            req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            req[QStringLiteral("id")] = 1;
+            req[QStringLiteral("method")] = QStringLiteral("table.paste_tsv");
+            req[QStringLiteral("params")] = QJsonObject {
+                { QStringLiteral("table"), QStringLiteral("PasteTsvMix") },
+                { QStringLiteral("text"), lines.join(QLatin1Char('\n')) },
+                { QStringLiteral("header"), false },
+                { QStringLiteral("start_row"), 2 },
+                { QStringLiteral("start_col"), 0 }
+            };
+            const QJsonObject resp = srv.handleRpcRequest(req);
+            CHECK164(resp.contains(QStringLiteral("result")), "164k: paste_tsv staysNumeric RPC failed");
+            Column *rc = rpcT->column(0);
+            CHECK164(rc && rc->columnMode() == SciDAVis::ColumnMode::Numeric && rc->isInvalid(6)
+                             && future::Table::mixedCellText(rc, 6) == QStringLiteral("OVER"),
+                     "164k: paste_tsv staysNumeric must store mixed text on invalid cell");
+            // Now convert via paste_tsv !staysNumeric at rows 0..1; row 6 ("OVER") must migrate!
+            req[QStringLiteral("id")] = 2;
+            req[QStringLiteral("params")] = QJsonObject {
+                { QStringLiteral("table"), QStringLiteral("PasteTsvMix") },
+                { QStringLiteral("text"), QStringLiteral("tagA\ntagB") },
+                { QStringLiteral("header"), false },
+                { QStringLiteral("start_row"), 0 },
+                { QStringLiteral("start_col"), 0 }
+            };
+            const QJsonObject resp2 = srv.handleRpcRequest(req);
+            CHECK164(resp2.contains(QStringLiteral("result")), "164k: paste_tsv !staysNumeric RPC failed");
+            CHECK164(rc->columnMode() == SciDAVis::ColumnMode::Text
+                             && rc->textAt(6) == QStringLiteral("OVER"),
+                     "164k: paste_tsv Numeric->Text must migrate prior mixed cell 'OVER'");
+        }
+
+        // (2) Graphless worksheet RecalcLink survives .sciprj save & reload
+        {
+            AppWinGuard164 guard(new ApplicationWindow());
+            ApplicationWindow *w = guard.app;
+            Table *src = w->newTable(QStringLiteral("WsPersistSrc"), 4, 2);
+            for (int r = 0; r < 4; ++r) {
+                src->setCell(r, 0, double(r + 1));
+                src->setCell(r, 1, 3.0 * (r + 1) + 2.0); // slope=3, intercept=2
+            }
+            LinearFitXDialog dlg(w, nullptr, src);
+            QVariantMap st = dlg.currentSettings();
+            st[QStringLiteral("recalcMode")] = int(RecalcManager::Auto);
+            st[QStringLiteral("plotResult")] = false;
+            dlg.applySettings(st);
+            dlg.accept();
+            pump164();
+
+            RecalcManager *mgr = RecalcManager::existing(w);
+            CHECK164(mgr && mgr->activeLinkCount(nullptr) == 1,
+                     "164k: expected 1 graphless RecalcLink before save");
+            const QByteArray saved = w->saveProjectToByteArray();
+            QFile pf(prjPath);
+            CHECK164(pf.open(QIODevice::WriteOnly | QIODevice::Truncate), "164k: open save failed");
+            pf.write(saved);
+            pf.close();
+        }
+        {
+            AppWinGuard164 hostGuard(new ApplicationWindow());
+            AppWinGuard164 guard(hostGuard.app->openProject(prjPath));
+            ApplicationWindow *w2 = guard.app;
+            CHECK164(w2 != nullptr, "164k: openProject failed for worksheet RecalcLink");
+            RecalcManager *mgr2 = RecalcManager::existing(w2);
+            CHECK164(mgr2 && mgr2->activeLinkCount(nullptr) == 1,
+                     "164k: reloaded project must restore 1 graphless RecalcLink");
+            Table *src2 = w2->table(QStringLiteral("WsPersistSrc"));
+            Table *fitSheet2 = nullptr;
+            for (MyWidget *mw : w2->windowsList()) {
+                if (auto *tbl = qobject_cast<Table *>(mw)) {
+                    if (tbl != src2 && tbl->name().startsWith(QStringLiteral("FitLinear"))) {
+                        fitSheet2 = tbl;
+                        break;
+                    }
+                }
+            }
+            CHECK164(src2 && fitSheet2, "164k: reloaded source/fit tables missing");
+            if (src2 && fitSheet2 && mgr2) {
+                mgr2->setRecalcMode(RecalcManager::Auto);
+                for (int r = 0; r < 4; ++r)
+                    src2->setCell(r, 1, 7.0 * (r + 1) + 5.0); // slope=7
+                pump164();
+                mgr2->recalculateAll();
+                CHECK164(std::abs(fitSheet2->cell(1, 1) - 7.0) < 1e-6,
+                         "164k: reloaded graphless RecalcLink must recalculate slope to 7.0, got "
+                                 << fitSheet2->cell(1, 1));
+            }
+        }
+    }
+
     std::cout << "Suite 164 PASS" << std::endl;
     return 0;
 }

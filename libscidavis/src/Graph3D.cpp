@@ -2907,11 +2907,33 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     const double ayRatio = qBound(0.45, sySpan / maxSpan, 1.25);
     const double azRatio = qBound(0.45, szSpan / maxSpan, 1.25);
 
+    auto fmtNum = [](double v) {
+        if (std::fabs(v) < 1e-12)
+            v = 0.0;
+        return QString::number(v, 'g', 4);
+    };
+    QFont numF = labelFont;
+    numF.setPointSizeF(qMax(8.0, 9.5 * renderScale));
+    const QFontMetricsF numFm(numF);
+    const QString zLoText = fmtNum(zLo);
+    const QString zHiText = fmtNum(zHi);
+    const double zTextW = qMax(numFm.horizontalAdvance(zLoText), numFm.horizontalAdvance(zHiText));
+    const double leftTickGap = 6.0 * renderScale;
+    const double leftTickW = qMax(78.0 * renderScale, zTextW + 6.0 * renderScale);
+    // Reserve horizontal margins for left Z-axis tick/title labels and right colorbar labels
+    // so neither side overflows the image bounds (S-12).
+    const double leftMarginW = qMax(76.0 * renderScale, leftTickW + 24.0 * renderScale);
+    const double cbTextW = qMax(54.0 * renderScale, zTextW + 4.0 * renderScale);
+    const double cbBarW = qMax(14.0, 16.0 * renderScale);
+    const double rightMarginW = legendOn ? (cbBarW + cbTextW + 28.0 * renderScale)
+                                         : (24.0 * renderScale);
+    const double availW = qMax(120.0, double(w) - leftMarginW - rightMarginW);
+
     const double zoomRel = (baseZoom > 1e-12 && std::isfinite(sp->zoom() / baseZoom))
             ? qBound(0.35, sp->zoom() / baseZoom, 2.5)
             : 1.0;
-    const double viewR = qMin(w * (legendOn ? 0.72 : 0.92), double(h) * 0.88) * 0.38 * zoomRel;
-    const double centerX = w * (legendOn ? 0.41 : 0.50) + sp->xViewportShift() * w * 0.4;
+    const double viewR = qMin(availW * 0.90, double(h) * 0.88) * 0.38 * zoomRel;
+    const double centerX = leftMarginW + 0.5 * availW + sp->xViewportShift() * w * 0.4;
     const double centerY = h * 0.54 - sp->yViewportShift() * h * 0.4;
 
     struct ProjPt {
@@ -3110,15 +3132,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     }
 
     // Draw axis numeric ticks and labels cleanly
-    QFont numF = labelFont;
-    numF.setPointSizeF(qMax(8.0, 9.5 * renderScale));
     p.setFont(numF);
     p.setPen(effNum);
-    auto fmtNum = [](double v) {
-        if (std::fabs(v) < 1e-12)
-            v = 0.0;
-        return QString::number(v, 'g', 4);
-    };
     const ProjPt pX0 = projectWorld(xLo, yLo, zLo);
     const ProjPt pX1 = projectWorld(xHi, yLo, zLo);
     p.drawText(QRectF(pX0.pt.x() - 40, pX0.pt.y() + 4, 80, 20 * renderScale), Qt::AlignCenter,
@@ -3127,12 +3142,14 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                fmtNum(xHi));
     const ProjPt pZ0 = projectWorld(xLo, yHi, zLo);
     const ProjPt pZ1 = projectWorld(xLo, yHi, zHi);
-    p.drawText(QRectF(pZ0.pt.x() - 84 * renderScale, pZ0.pt.y() - 10 * renderScale,
-                      78 * renderScale, 20 * renderScale),
-               Qt::AlignRight | Qt::AlignVCenter, fmtNum(zLo));
-    p.drawText(QRectF(pZ1.pt.x() - 84 * renderScale, pZ1.pt.y() - 10 * renderScale,
-                      78 * renderScale, 20 * renderScale),
-               Qt::AlignRight | Qt::AlignVCenter, fmtNum(zHi));
+    const double z0X = qMax(4.0, pZ0.pt.x() - leftTickGap - leftTickW);
+    const double z1X = qMax(4.0, pZ1.pt.x() - leftTickGap - leftTickW);
+    p.drawText(QRectF(z0X, pZ0.pt.y() - 10 * renderScale,
+                      qMax(leftTickW, pZ0.pt.x() - leftTickGap - z0X), 20 * renderScale),
+               Qt::AlignRight | Qt::AlignVCenter, zLoText);
+    p.drawText(QRectF(z1X, pZ1.pt.y() - 10 * renderScale,
+                      qMax(leftTickW, pZ1.pt.x() - leftTickGap - z1X), 20 * renderScale),
+               Qt::AlignRight | Qt::AlignVCenter, zHiText);
 
     QFont lblF = labelFont;
     lblF.setPointSizeF(qMax(9.5, 11.0 * renderScale));
@@ -3147,9 +3164,10 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     p.drawText(QRectF(yMidPt.x(), yMidPt.y(), 120 * renderScale, 22 * renderScale),
                Qt::AlignLeft | Qt::AlignVCenter,
                labels.size() > 1 ? labels.at(1) : QStringLiteral("Y"));
-    const QPointF zMidPt = 0.5 * (pZ0.pt + pZ1.pt) - QPointF(92 * renderScale, 0);
-    p.drawText(QRectF(qMax(4.0, zMidPt.x()), zMidPt.y() - 11 * renderScale, 86 * renderScale,
-                      22 * renderScale),
+    const QPointF zMidPt = 0.5 * (pZ0.pt + pZ1.pt)
+            - QPointF(leftTickW + 14.0 * renderScale, 0);
+    p.drawText(QRectF(qMax(4.0, zMidPt.x()), zMidPt.y() - 11 * renderScale,
+                      qMax(48.0 * renderScale, leftTickW), 22 * renderScale),
                Qt::AlignRight | Qt::AlignVCenter,
                labels.size() > 2 ? labels.at(2) : QStringLiteral("Z"));
 

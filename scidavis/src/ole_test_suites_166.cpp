@@ -17,6 +17,7 @@
 #include "FitDialog.h"
 #include "Folder.h"
 #include "Graph.h"
+#include "GraphInspectorDock.h"
 #include "GuiEventRecorder.h"
 #include "IconLoader.h"
 #include "Matrix.h"
@@ -795,6 +796,122 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
                 }
             }
             updDlg.close();
+        }
+    }
+
+    // ---- f. Round 2 GUI regressions: Matrix viewport Ctrl+Q, narrow 911x760, JA Ribbon & Eng(k) ----
+    {
+        AppWinGuard166 w(new ApplicationWindow());
+        w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        w->resize(1280, 820);
+        w->show();
+        pump166(30);
+
+        // (1) Matrix viewport Ctrl+Q + OriginTbCol_FormulaBtn + no Alt+Q in Matrix menu
+        w->switchToJapanese();
+        pump166(20);
+        Matrix *mat = w->newMatrix(QStringLiteral("M166_ViewportQ"), 4, 4);
+        w->activateSubWindow(mat);
+        pump166(25);
+        auto *formulaBtn = w->findChild<QToolButton *>(QStringLiteral("OriginTbCol_FormulaBtn"));
+        CHECK166(formulaBtn && formulaBtn->isEnabled(),
+                 "f: OriginTbCol_FormulaBtn must be enabled on active Matrix");
+        CHECK166(formulaBtn && formulaBtn->toolTip().contains(QStringLiteral("Ctrl+Q")),
+                 "f: OriginTbCol_FormulaBtn tooltip must mention Ctrl+Q on Matrix");
+        if (QMenu *matMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Matrix"))) {
+            for (QAction *ma : matMenu->actions()) {
+                CHECK166(!ma || ma->shortcut() != QKeySequence(Qt::ALT | Qt::Key_Q),
+                         "f: OriginMenu_Matrix must not show conflicting Alt+Q shortcut");
+            }
+        }
+        QTableView *matTv = mat->findChild<QTableView *>();
+        QWidget *matVp = matTv ? matTv->viewport() : nullptr;
+        CHECK166(matVp != nullptr, "f: Matrix QTableView viewport missing");
+        if (matVp) {
+            matVp->setFocus(Qt::MouseFocusReason);
+            pump166(10);
+            QKeyEvent ov(QEvent::ShortcutOverride, Qt::Key_Q, Qt::ControlModifier);
+            QApplication::sendEvent(matVp, &ov);
+            QKeyEvent kp(QEvent::KeyPress, Qt::Key_Q, Qt::ControlModifier);
+            QApplication::sendEvent(matVp, &kp);
+            pump166(20);
+            QDialog *mvDlg = mat->findChild<QDialog *>(QStringLiteral("MatrixValuesDialog"));
+            CHECK166(mvDlg && mvDlg->isVisible(),
+                     "f: Ctrl+Q sent to focused Matrix viewport must open MatrixValuesDialog");
+            if (mvDlg) {
+                mvDlg->reject();
+                pump166(10);
+            }
+        }
+
+        // (2) EN unique menu mnemonics + narrow 911x760 fit (Help reachable, Column toolbar no overflow)
+        w->switchToEnglish();
+        Table *tbl = w->newTable(QStringLiteral("T166_Narrow"), 4, 3);
+        w->activateSubWindow(tbl);
+        pump166(25);
+        if (QMenuBar *mb = w->menuBar()) {
+            QSet<QChar> seenMenuKeys;
+            for (QAction *act : mb->actions()) {
+                if (!act || !act->isVisible() || act->isSeparator())
+                    continue;
+                const QString txt = act->text();
+                for (int i = 0; i + 1 < txt.size(); ++i) {
+                    if (txt.at(i) == QLatin1Char('&')) {
+                        if (txt.at(i + 1) == QLatin1Char('&')) {
+                            ++i;
+                            continue;
+                        }
+                        const QChar key = txt.at(i + 1).toUpper();
+                        CHECK166(!seenMenuKeys.contains(key),
+                                 "f: Duplicate top-level EN menu mnemonic Alt+"
+                                         << key.toLatin1() << " on '" << txt.toStdString() << "'");
+                        seenMenuKeys.insert(key);
+                        break;
+                    }
+                }
+            }
+        }
+        w->resize(911, 760);
+        pump166(35);
+        if (QMenu *helpMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Help"))) {
+            const QRect hg = w->menuBar()->actionGeometry(helpMenu->menuAction());
+            CHECK166(hg.isValid() && hg.right() <= w->menuBar()->width() + 1,
+                     "f: EN GUI 1.0.0 at 911x760 pushed OriginMenu_Help off menuBar (right="
+                             << hg.right() << " vs width=" << w->menuBar()->width() << ")");
+        }
+        if (QToolBar *colTb = w->findChild<QToolBar *>(QStringLiteral("OriginToolbar_Column"))) {
+            QToolButton *extBtn =
+                    colTb->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"));
+            CHECK166(!extBtn || !extBtn->isVisible(),
+                     "f: OriginToolbar_Column overflowed at 911x760");
+        }
+
+        // (3) JA Ribbon InspectorLegendFontFamily width & 'Engineering (k)' JA dictionary entry
+        w->resize(1280, 820);
+        w->switchToJapanese();
+        pump166(20);
+        CHECK166(QCoreApplication::translate("TableView", "Engineering (k)")
+                         == QString::fromUtf8("工学表記 (k)"),
+                 "f: TableView 'Engineering (k)' JA translation missing/mismatch");
+        MultiLayer *ml = w->multilayerPlot(tbl, QStringList { QStringLiteral("T166_Narrow_2") },
+                                            Graph::Line);
+        w->activateSubWindow(ml);
+        w->setUiStyleByName(QStringLiteral("torigraph"), false);
+        if (auto *dock = w->graphInspectorDock()) {
+            dock->show();
+            dock->raise();
+        }
+        pump166(30);
+        if (auto *cb = w->findChild<QComboBox *>(QStringLiteral("InspectorLegendFontFamily"))) {
+            CHECK166(cb->minimumWidth() >= 134,
+                     "f: InspectorLegendFontFamily minimumWidth too small (" << cb->minimumWidth()
+                                                                            << ")");
+            if (cb->isVisible() && !cb->currentText().isEmpty()) {
+                const int textPx = cb->fontMetrics().horizontalAdvance(cb->currentText());
+                CHECK166(cb->width() >= textPx + 24,
+                         "f: InspectorLegendFontFamily clipped JA text (" << textPx << "px in "
+                                                                          << cb->width() << "px)");
+            }
         }
     }
 

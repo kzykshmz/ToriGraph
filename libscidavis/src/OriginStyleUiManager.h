@@ -108,6 +108,8 @@ private:
     // OriginStyleToolbars.cpp
     void buildOriginToolbars();
     void updateToolbarsForWindow(MyWidget *w);
+    void updateResponsiveToolbarBreaks();
+    void updateFormulaButtonState(WindowKind kind, bool hasColTarget);
     void retranslateOriginToolbars();
     void syncMirroredButtons();
     void syncMirroredButtonsForWindow(MyWidget *w);
@@ -262,6 +264,7 @@ private:
     QHash<QAction *, QString> d_classic_base_tips;
     bool d_event_filter_installed = false;
     bool d_ctrl_j_focus_hooked = false;
+    bool d_narrow_col_tb_break = false;
 
     QPointer<MyWidget> d_bound_window;
     QList<QMetaObject::Connection> d_active_conns;

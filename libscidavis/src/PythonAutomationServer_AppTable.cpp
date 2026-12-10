@@ -1525,16 +1525,22 @@ bool isImportMissingNumericCell(const QString &trimmed, bool wasQuoted)
 //! is not a number) with its numbers written exactly: the shortest text that reads back as the
 //! same double (at most 17 digits), not the column's display format, whose 6 digits would cut
 //! 1000.3333333333334 to 1000.33. Invalid cells stay invalid.
-void convertNumericColumnToTextExactly(Column *col)
+void convertNumericColumnToTextExactly(Column *col, future::Table *ft = nullptr)
 {
     if (!col || col->columnMode() != SciDAVis::ColumnMode::Numeric)
         return;
     const int rows = col->rowCount();
+    const QVariantMap savedMixed = future::Table::mixedCellTextsMap(col);
     QStringList texts;
     texts.reserve(rows);
     QVector<Interval<int>> invalid;
     for (int r = 0; r < rows; ++r) {
         if (col->isInvalid(r)) {
+            const auto mixedIt = savedMixed.constFind(QString::number(r));
+            if (mixedIt != savedMixed.constEnd() && !mixedIt.value().toString().isEmpty()) {
+                texts << mixedIt.value().toString();
+                continue;
+            }
             texts << QString();
             if (!invalid.isEmpty() && invalid.last().end() == r - 1)
                 invalid.last().setEnd(r);
@@ -1543,6 +1549,12 @@ void convertNumericColumnToTextExactly(Column *col)
         } else {
             texts << QString::number(col->valueAt(r), 'g', QLocale::FloatingPointShortest);
         }
+    }
+    if (!savedMixed.isEmpty()) {
+        if (ft)
+            ft->clearMixedCellTextsWithUndo(col);
+        else
+            future::Table::clearMixedCellTexts(col);
     }
     col->setColumnMode(SciDAVis::ColumnMode::Text);
     if (rows > 0) {
@@ -2200,6 +2212,8 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                                 Interval<int>(startRowOffset, startRowOffset + dataRowCount - 1),
                                 false);
                         col->replaceValues(startRowOffset, nums);
+                        for (int r : invalidRows)
+                            col->setInvalid(startRowOffset + r, true);
                         for (int r = 0; r < dataRowCount; ++r) {
                             const QString nextMixed = strayMixedRows[r] ? texts.at(r) : QString();
                             if (t->d_future_table)
@@ -2208,14 +2222,10 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                             else
                                 future::Table::setMixedCellText(col, startRowOffset + r, nextMixed);
                         }
-                        for (int r : invalidRows)
-                            col->setInvalid(startRowOffset + r, true);
                     }
                 } else {
-                    // the rows that are not pasted over keep their numbers exactly
-                    if (t->d_future_table)
-                        t->d_future_table->clearMixedCellTextsWithUndo(col);
-                    convertNumericColumnToTextExactly(col);
+                    // the rows that are not pasted over keep their numbers (and mixed texts) exactly
+                    convertNumericColumnToTextExactly(col, t->d_future_table);
                     if (dataRowCount > 0)
                         col->replaceTexts(startRowOffset, texts);
                 }

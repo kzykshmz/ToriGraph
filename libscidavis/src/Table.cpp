@@ -3820,6 +3820,23 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             }
         };
 
+        auto writeNumericAndMixedCells = [&](const QVector<qreal> &values) {
+            colPtr->replaceValues(startRow, values);
+            markInvalidRuns(colPtr, startRow, invalid);
+            for (int r = 0; r < dataRowCount; ++r) {
+                const QString &cellStr = cells.at(r);
+                const QString nextMixed =
+                        (invalid[r] && !isMissingToken(cellStr) && !cellStr.trimmed().isEmpty())
+                        ? cellStr
+                        : QString();
+                if (d_future_table)
+                    d_future_table->setMixedCellTextWithUndo(colPtr, startRow + r, nextMixed);
+                else
+                    future::Table::setMixedCellText(colPtr, startRow + r, nextMixed);
+            }
+            clearPastedRowFormulas(colPtr);
+        };
+
         if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
             QVector<qreal> values;
             int numCells = 0;
@@ -3839,27 +3856,29 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             otherNumbers = true;
                     }
                     if (!otherNumbers && colPtr->formulaIntervals().isEmpty()) {
+                        const QVariantMap savedMixed = future::Table::mixedCellTextsMap(colPtr);
+                        if (d_future_table)
+                            d_future_table->clearMixedCellTextsWithUndo(colPtr);
+                        else
+                            future::Table::clearMixedCellTexts(colPtr);
                         colPtr->setColumnMode(SciDAVis::ColumnMode::Text);
+                        for (auto it = savedMixed.constBegin(); it != savedMixed.constEnd(); ++it) {
+                            bool okRow = false;
+                            const int r = it.key().toInt(&okRow);
+                            if (!okRow || r < 0)
+                                continue;
+                            if (r >= startRow && r < startRow + dataRowCount)
+                                continue;
+                            colPtr->setTextAt(r, it.value().toString());
+                            colPtr->setInvalid(r, false);
+                        }
                     } else {
                         droppedTextCells += textCells;
                     }
                 }
             }
             if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                for (int r = 0; r < dataRowCount; ++r) {
-                    const QString &cellStr = cells.at(r);
-                    const QString nextMixed =
-                            (invalid[r] && !isMissingToken(cellStr) && !cellStr.trimmed().isEmpty())
-                            ? cellStr
-                            : QString();
-                    if (d_future_table)
-                        d_future_table->setMixedCellTextWithUndo(colPtr, startRow + r, nextMixed);
-                    else
-                        future::Table::setMixedCellText(colPtr, startRow + r, nextMixed);
-                }
-                colPtr->replaceValues(startRow, values);
-                markInvalidRuns(colPtr, startRow, invalid);
-                clearPastedRowFormulas(colPtr);
+                writeNumericAndMixedCells(values);
                 continue;
             }
             invalid.fill(false);
@@ -3896,9 +3915,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                     colPtr->setColumnMode(SciDAVis::ColumnMode::Numeric);
                     if (textCells > 0)
                         droppedTextCells += textCells;
-                    colPtr->replaceValues(startRow, values);
-                    markInvalidRuns(colPtr, startRow, invalid);
-                    clearPastedRowFormulas(colPtr);
+                    writeNumericAndMixedCells(values);
                     continue;
                 }
             }

@@ -2814,6 +2814,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 g->setScale(QwtPlot::yRight, yMin - 0.05 * span, yMax + 0.05 * span);
             }
             g->setAutoScale();
+            if (!g->isAxisColorManual(QwtPlot::yRight)
+                && !g->hasColorScaleOnAxis(QwtPlot::yRight)) {
+                g->setAxisColorAuto(QwtPlot::yRight, true);
+                g->syncAxisColorToCurve(QwtPlot::yRight, 1);
+            }
             // 凡例はデータ座標（xBottom/yLeft）で位置を持つ。凡例は 2 本とも左軸に載った
             // 広い範囲で置かれたので、右の曲線を移して左軸の範囲が縮むと、同じ座標が
             // ページの外（上）に押し出される。尺度が決まった後に置き直す。
@@ -5220,6 +5225,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         const double wMm = optionalJsonFiniteDouble(params, QStringLiteral("width_mm"), 0.0, 5000.0);
         const double hMm = optionalJsonFiniteDouble(params, QStringLiteral("height_mm"), 0.0, 5000.0);
         const int dpi = parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400);
+        QSizeF pxGrownFrom;
         if (wMm > 0.0 || hMm > 0.0) {
             const double effW = (wMm > 0.0) ? wMm : 175.0;
             const double effH = (hMm > 0.0)
@@ -5228,7 +5234,22 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             merged->setPageSizePhysical(effW, effH, MultiLayer::UnitMm, dpi);
             merged->setPageViewMode(true);
         } else if (!merged->pageViewMode()) {
-            merged->resize(std::clamp(420 * cols, 560, 1280), std::clamp(360 * rows, 420, 960));
+            const QSize curPx = merged->canvasWidget() ? merged->canvasWidget()->size()
+                                                       : merged->size();
+            const int baseW = qMax(640, curPx.width());
+            const int baseH = qMax(640, curPx.height());
+            const int mergeW = std::clamp(640 * cols, baseW, 1920);
+            const int mergeH = std::clamp(540 * rows, baseH, 1440);
+            if (mergeW > baseW || mergeH > baseH) {
+                pxGrownFrom = QSizeF(merged->pageWidthPhysical(), merged->pageHeightPhysical());
+                merged->setPageSizePhysical(mergeW, mergeH, MultiLayer::UnitPx);
+            } else {
+                merged->resize(mergeW, mergeH);
+                if (QWidget *w = merged->widget())
+                    w->resize(mergeW, mergeH);
+                if (QWidget *cw = merged->canvasWidget())
+                    cw->resize(mergeW, mergeH);
+            }
         }
 
         if (params.value(QStringLiteral("hide_inner_axes")).toBool(false)) {
@@ -5290,7 +5311,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             else
                 merged->arrangeLayers(false, false);
         }
-        const QSizeF mergeGrownFrom = merged->takeLayoutPageGrowth();
+        QSizeF mergeGrownFrom = merged->takeLayoutPageGrowth();
+        if (!mergeGrownFrom.isValid() && pxGrownFrom.isValid())
+            mergeGrownFrom = pxGrownFrom;
 
         applyRequestedWindowName(d_app, merged, params);
         const bool closeSources = optionalJsonBool(params, QStringLiteral("close_sources"), false);

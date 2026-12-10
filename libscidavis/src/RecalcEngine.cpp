@@ -2063,21 +2063,21 @@ void RecalcManager::updateLockBadge(Graph *g)
 // Persistence (.sciprj) and rename tracking
 // ----------------------------------------------------------------------------
 
-QString RecalcManager::saveLinksXmlForGraph(const Graph *g) const
+QString RecalcManager::serializeLinksXml(const QVector<const RecalcLink *> &links,
+                                         const Graph *g) const
 {
-    if (!g)
+    if (links.isEmpty())
         return QString();
 
     QString out;
     QXmlStreamWriter w(&out);
     w.setAutoFormatting(false);
-    bool any = false;
     w.writeStartElement(QStringLiteral("RecalcLinks"));
     w.writeAttribute(QStringLiteral("version"), QStringLiteral("1"));
-    for (const RecalcLink &lnk : d_links) {
-        if (lnk.graph.data() != g || lnk.srcTable.isNull())
+    for (const RecalcLink *lnkPtr : links) {
+        if (!lnkPtr || lnkPtr->srcTable.isNull())
             continue;
-        any = true;
+        const RecalcLink &lnk = *lnkPtr;
         w.writeStartElement(QStringLiteral("Link"));
         w.writeAttribute(QStringLiteral("op"), QString::number(static_cast<int>(lnk.op)));
         w.writeAttribute(QStringLiteral("mode"), QString::number(static_cast<int>(lnk.mode)));
@@ -2090,7 +2090,7 @@ QString RecalcManager::saveLinksXmlForGraph(const Graph *g) const
         w.writeAttribute(QStringLiteral("dirty"), lnk.dirty ? QStringLiteral("1")
                                                             : QStringLiteral("0"));
         const int smIdx =
-                (lnk.summaryMarkerId >= 0)
+                (g && lnk.summaryMarkerId >= 0)
                         ? const_cast<Graph *>(g)->textMarkerKeys().indexOf(lnk.summaryMarkerId)
                         : -1;
         if (smIdx >= 0)
@@ -2103,17 +2103,55 @@ QString RecalcManager::saveLinksXmlForGraph(const Graph *g) const
         w.writeEndElement(); // Link
     }
     w.writeEndElement(); // RecalcLinks
-    return any ? out : QString();
+    return out;
+}
+
+QString RecalcManager::saveLinksXmlForGraph(const Graph *g) const
+{
+    if (!g)
+        return QString();
+    QVector<const RecalcLink *> matches;
+    for (const RecalcLink &lnk : d_links) {
+        if (lnk.graph.data() == g && !lnk.srcTable.isNull())
+            matches.append(&lnk);
+    }
+    return serializeLinksXml(matches, g);
+}
+
+QString RecalcManager::saveWorksheetLinksXml() const
+{
+    QVector<const RecalcLink *> matches;
+    for (const RecalcLink &lnk : d_links) {
+        if (lnk.graph.isNull() && !lnk.srcTable.isNull() && !lnk.resultTable.isNull())
+            matches.append(&lnk);
+    }
+    const QString xml = serializeLinksXml(matches, nullptr);
+    return xml.isEmpty() ? QString()
+                         : QStringLiteral("<ToriWorksheetRecalcLinks>\t%1\n").arg(xml);
 }
 
 void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, const QString &xml)
+{
+    if (!g)
+        return;
+    restoreLinksXmlInternal(app, g, xml);
+}
+
+void RecalcManager::restoreWorksheetLinksXml(ApplicationWindow *app, const QString &xml)
+{
+    const QLatin1String prefix("<ToriWorksheetRecalcLinks>\t");
+    const QString payload = xml.startsWith(prefix) ? xml.mid(prefix.size()).trimmed() : xml;
+    restoreLinksXmlInternal(app, nullptr, payload);
+}
+
+void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, const QString &xml)
 {
     if (d_recalculating)
         return;
     ApplicationWindow *effApp = app ? app : d_app.data();
     if (effApp && d_app.isNull())
         d_app = effApp;
-    if (!effApp || !g || xml.trimmed().isEmpty())
+    if (!effApp || xml.trimmed().isEmpty())
         return;
 
     pruneDeadLinks();
@@ -2143,8 +2181,8 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
         const QString smIdxStr = a.value(QLatin1String("summaryMarkerIndex")).toString();
         bool smOk = false;
         const int smIdx = smIdxStr.isEmpty() ? -1 : smIdxStr.toInt(&smOk);
-        const QVector<int> textKeys = g->textMarkerKeys();
-        if (smOk && smIdx >= 0 && smIdx < textKeys.size())
+        const QVector<int> textKeys = g ? g->textMarkerKeys() : QVector<int>();
+        if (g && smOk && smIdx >= 0 && smIdx < textKeys.size())
             link.summaryMarkerId = textKeys.at(smIdx);
         const QString srcTblName = a.value(QLatin1String("srcTable")).toString();
         const QString resTblName = a.value(QLatin1String("resultTable")).toString();
@@ -2171,13 +2209,15 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
             continue;
 
         Table *src = srcTblName.isEmpty() ? nullptr : effApp->table(srcTblName);
-        if (!src) {
+        if (!src && g) {
             if (auto *dc = dynamic_cast<DataCurve *>(g->curve(link.srcCurveTitle)))
                 src = dc->table();
         }
         if (!src)
             continue; // the source table is gone; nothing to link to
         Table *res = resTblName.isEmpty() ? nullptr : effApp->table(resTblName);
+        if (!g && !res)
+            continue; // graphless link requires its result table
 
         if (!srcTblName.isEmpty() && src->name() != srcTblName) {
             const QString oldPrefix = srcTblName + QLatin1Char('_');
@@ -2208,7 +2248,8 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
                         && (ex.desiredOutTitle == link.desiredOutTitle
                             || ex.outCurveTitle == link.desiredOutTitle));
             if (ex.graph.data() == g && ex.op == link.op && ex.srcTable.data() == src
-                && ex.srcCurveTitle == link.srcCurveTitle && sameOut) {
+                && ex.resultTable.data() == res && ex.srcCurveTitle == link.srcCurveTitle
+                && sameOut) {
                 found = i;
                 break;
             }
@@ -2220,16 +2261,25 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
             link.id = d_next_id++;
             const int restoredId = link.id;
             d_links.append(link);
-            connect(g, &QObject::destroyed, this, [this, restoredId]() {
-                const int idx = findLinkIndexById(restoredId);
-                if (idx >= 0)
-                    d_links.removeAt(idx);
-            });
+            if (g) {
+                connect(g, &QObject::destroyed, this, [this, restoredId]() {
+                    const int idx = findLinkIndexById(restoredId);
+                    if (idx >= 0)
+                        d_links.removeAt(idx);
+                });
+            } else if (res) {
+                connect(res, &QObject::destroyed, this, [this, restoredId]() {
+                    const int idx = findLinkIndexById(restoredId);
+                    if (idx >= 0)
+                        d_links.removeAt(idx);
+                });
+            }
         }
-        connectLinkSources(g, src);
+        connectLinkSources(g, src, res);
     }
 
-    updateLockBadge(g);
+    if (g)
+        updateLockBadge(g);
 }
 
 void RecalcManager::notifyTableRenamed(const QString &oldName, const QString &newName)

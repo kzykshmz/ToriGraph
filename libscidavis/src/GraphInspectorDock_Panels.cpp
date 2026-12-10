@@ -3768,7 +3768,8 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     d_combo_leg_font_family = new QComboBox(d_leg_text_wrap);
     d_combo_leg_font_family->setObjectName(QStringLiteral("InspectorLegendFontFamily"));
     d_combo_leg_font_family->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-    d_combo_leg_font_family->setMinimumContentsLength(10);
+    d_combo_leg_font_family->setMinimumContentsLength(15);
+    d_combo_leg_font_family->setMinimumWidth(134);
     fillFontFamilyCombo(d_combo_leg_font_family, QStringLiteral("Arial"));
     connect(d_combo_leg_font_family, QOverload<int>::of(&QComboBox::activated), this,
             [this](int idx) {
@@ -3904,6 +3905,8 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     legGrid->addLayout(legPtRow, 2, 1);
     legGrid->addWidget(d_lbl_leg_font_family, 3, 0);
     legGrid->addWidget(d_combo_leg_font_family, 3, 1);
+    legGrid->setColumnStretch(0, 0);
+    legGrid->setColumnStretch(1, 1);
     legGrid->addWidget(d_lbl_leg_text_color, 4, 0);
     legGrid->addWidget(d_btn_leg_text_color, 4, 1);
     legGrid->addWidget(d_lbl_leg_header, 5, 0);

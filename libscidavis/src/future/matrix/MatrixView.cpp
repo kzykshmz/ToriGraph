@@ -212,6 +212,8 @@ void MatrixView::init()
     v_header->installEventFilter(this);
     h_header->installEventFilter(this);
     d_view_widget->installEventFilter(this);
+    if (d_view_widget->viewport())
+        d_view_widget->viewport()->installEventFilter(this);
 
     this->setWidget(d_main_widget);
     rereadSectionSizes();
@@ -472,7 +474,7 @@ bool MatrixView::eventFilter(QObject *watched, QEvent *event)
             d_matrix->showMatrixViewRowContextMenu(global_pos);
         else if (watched == h_header)
             d_matrix->showMatrixViewColumnContextMenu(global_pos);
-        else if (watched == d_view_widget)
+        else if (watched == d_view_widget || watched == d_view_widget->viewport())
             d_matrix->showMatrixViewContextMenu(global_pos);
         else
             return MyWidget::eventFilter(watched, event);

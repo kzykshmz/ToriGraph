@@ -20,6 +20,7 @@
 #include "I18nJapanese.h"
 #include "IconLoader.h"
 #include "Legend.h"
+#include "Matrix.h"
 #include "MultiLayer.h"
 #include "MyWidget.h"
 #include "Plot.h"
@@ -28,6 +29,7 @@
 #include "QwtErrorPlotCurve.h"
 #include "Table.h"
 #include "future/core/column/Column.h"
+#include "future/matrix/future_Matrix.h"
 #include "future/table/future_Table.h"
 
 #include <QAction>
@@ -677,6 +679,9 @@ void OriginStyleUiManager::buildOriginToolbars()
                 if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
                     const int col = qMax(0, tbl->firstSelectedColumn(false));
                     tbl->showColumnPropertiesDialog(col);
+                } else if (Matrix *mat = qobject_cast<Matrix *>(d_app->activeWindow())) {
+                    if (mat->d_future_matrix)
+                        mat->d_future_matrix->editFormula();
                 }
             });
     d_col_btn_sort_asc = addDirectBtn(
@@ -1589,9 +1594,47 @@ void OriginStyleUiManager::syncMirroredButtonsForWindow(MyWidget *w)
     };
     appendDirectShortcutTip(d_col_btn_add, d_act_add_column, tr("Add Column"),
                             tr("Disabled: activate a Worksheet"));
-    appendDirectShortcutTip(d_col_btn_formula, d_act_col_props,
-                            tr("Set Column Values / Formula..."),
-                            tr("Disabled: activate a Worksheet with columns"));
+    updateFormulaButtonState(kind, hasColTarget);
+}
+
+void OriginStyleUiManager::updateFormulaButtonState(WindowKind kind, bool hasColTarget)
+{
+    if (!d_col_btn_formula)
+        return;
+    const bool isMatrix = (kind == WindowKind::Matrix);
+    const bool enabled = hasColTarget || isMatrix;
+    const QString baseTip = isMatrix ? tr("Set Matrix Values / Formula...")
+                                     : tr("Set Column Values / Formula...");
+    QString fullTip = baseTip;
+    if (d_act_col_props && !d_act_col_props->shortcut().isEmpty()) {
+        fullTip += QStringLiteral(" (%1)")
+                           .arg(d_act_col_props->shortcut().toString(QKeySequence::NativeText));
+    }
+    d_col_btn_formula->setEnabled(enabled);
+    d_col_btn_formula->setAccessibleName(baseTip);
+    d_col_btn_formula->setToolTip(
+            formatOriginDisabledTip(fullTip, enabled, tr("Disabled: activate a Worksheet or Matrix")));
+}
+
+void OriginStyleUiManager::updateResponsiveToolbarBreaks()
+{
+    if (!d_active || !d_app || !d_tb_column)
+        return;
+    const int availW = d_app->width();
+    const bool bothTop = d_tb_standard && d_tb_standard->isVisible() && d_tb_column->isVisible()
+            && d_app->toolBarArea(d_tb_standard) == Qt::TopToolBarArea
+            && d_app->toolBarArea(d_tb_column) == Qt::TopToolBarArea;
+    const bool needBreak = bothTop
+            && (availW < 980
+                || (d_tb_standard->sizeHint().width() + d_tb_column->sizeHint().width() + 24
+                    > availW));
+    if (needBreak == d_narrow_col_tb_break)
+        return;
+    d_narrow_col_tb_break = needBreak;
+    if (needBreak)
+        d_app->insertToolBarBreak(d_tb_column);
+    else
+        d_app->removeToolBarBreak(d_tb_column);
 }
 
 void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
@@ -1630,9 +1673,10 @@ void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
     updateColTip(d_col_btn_xerr, tr("Set as X Error"), hasColTarget);
     updateColTip(d_col_btn_label, tr("Set as Label"), hasColTarget);
     updateColTip(d_col_btn_none, tr("Disregard / None"), hasColTarget);
-    updateColTip(d_col_btn_formula, tr("Set Column Values / Formula..."), hasColTarget);
+    updateFormulaButtonState(kind, hasColTarget);
     updateColTip(d_col_btn_sort_asc, tr("Sort Ascending"), hasColTarget);
     updateColTip(d_col_btn_sort_desc, tr("Sort Descending"), hasColTarget);
+    updateResponsiveToolbarBreaks();
 
     if (d_col_btn_add) {
         d_col_btn_add->setEnabled(tbl != nullptr);

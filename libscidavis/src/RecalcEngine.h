@@ -112,6 +112,10 @@ public:
     QString saveLinksXmlForGraph(const Graph *g) const;
     //! Recreate links from saveLinksXmlForGraph() output. Does not recalculate.
     void restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, const QString &xml);
+    //! Serialize graphless worksheet analysis links as a single-line XML record (empty if none).
+    QString saveWorksheetLinksXml() const;
+    //! Recreate graphless worksheet links from saveWorksheetLinksXml() output. Does not recalculate.
+    void restoreWorksheetLinksXml(ApplicationWindow *app, const QString &xml);
     //! Reference-only updates after a table / column rename (links are not made dirty).
     //! notifyColumnRenamed takes short column names (without the "<table>_" prefix).
     void notifyTableRenamed(const QString &oldName, const QString &newName);
@@ -199,6 +203,8 @@ private:
     bool executeLink(RecalcLink &link);
     void reportLinkFailure(const RecalcLink &link, const QString &message);
     void connectLinkSources(Graph *g, Table *srcTable, Table *resultTable = nullptr);
+    QString serializeLinksXml(const QVector<const RecalcLink *> &links, const Graph *g) const;
+    void restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, const QString &xml);
     void pruneDeadLinks();
 
     QPointer<ApplicationWindow> d_app;

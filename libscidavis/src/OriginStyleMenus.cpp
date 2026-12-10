@@ -1249,6 +1249,10 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
                        || mt == QString::fromUtf8("画像のインポート(&I)")) {
                 ma->setText(tr("Im&port Image"));
             }
+            if (ma->shortcut() == QKeySequence(Qt::ALT | Qt::Key_Q)
+                || ma->shortcut() == QKeySequence(tr("Alt+Q"))) {
+                ma->setShortcut(QKeySequence());
+            }
         }
         d_menu_matrix->setTitle(tr("&Matrix"));
         d_menu_matrix->addSeparator();

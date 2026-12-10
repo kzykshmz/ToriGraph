@@ -982,6 +982,137 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
         }
     }
 
+    // -------------------------------------------------------------------------
+    // 165n (Round 2): plot.double_y immediate yRight color, merge_graphs 2x2 px size,
+    //                 and 3D Surface left Z-axis tick margin
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_N_R2", 5, 3);
+        t->setColName(0, QStringLiteral("X"));
+        t->setColName(1, QStringLiteral("Flow Stress - A"));
+        t->setColName(2, QStringLiteral("Flow Stress - B"));
+        t->setColPlotDesignation(0, SciDAVis::X);
+        t->setColPlotDesignation(1, SciDAVis::Y);
+        t->setColPlotDesignation(2, SciDAVis::Y);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, double((r + 1) * 10));
+            t->setCell(r, 2, double((r + 1) * 0.5));
+        }
+
+        PythonAutomationServer srv(w);
+        auto callRpc = [&](const QString &method, const QJsonObject &params) -> QJsonObject {
+            QJsonObject req;
+            req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            req[QStringLiteral("id")] = 1;
+            req[QStringLiteral("method")] = method;
+            req[QStringLiteral("params")] = params;
+            return srv.handleRpcRequest(req);
+        };
+
+        // (a) plot.double_y sets yRight axis color immediately before save
+        const QJsonObject dyResp = callRpc(
+                QStringLiteral("plot.double_y"),
+                QJsonObject { { QStringLiteral("table"), t->name() },
+                              { QStringLiteral("x"), QStringLiteral("X") },
+                              { QStringLiteral("y_left"), QStringLiteral("Flow Stress - A") },
+                              { QStringLiteral("y_right"), QStringLiteral("Flow Stress - B") } });
+        CHECK165(dyResp.contains(QStringLiteral("result")), "165n: plot.double_y RPC failed");
+        const QString dyName = dyResp.value(QStringLiteral("result"))
+                                       .toObject()
+                                       .value(QStringLiteral("name"))
+                                       .toString();
+        MultiLayer *dyMl = qobject_cast<MultiLayer *>(w->window(dyName));
+        Graph *dyG = dyMl ? dyMl->activeGraph() : nullptr;
+        CHECK165(dyG && dyG->curves() >= 2, "165n: plot.double_y missing curves");
+        if (dyG && dyG->curves() >= 2) {
+            const QColor cRightCol = dyG->curve(1)->pen().color();
+            CHECK165(!dyG->isAxisColorManual(QwtPlot::yRight),
+                     "165n: plot.double_y must leave yRight axis color auto");
+            CHECK165(dyG->axisColor(QwtPlot::yRight) == cRightCol,
+                     "165n: plot.double_y must sync yRight axis color to right curve immediately");
+        }
+
+        // (b) graph.merge_graphs on 4 default px-unit plots expands merged canvas cleanly
+        QJsonArray srcNames;
+        for (int i = 0; i < 4; ++i) {
+            const QJsonObject pResp = callRpc(
+                    QStringLiteral("plot.xy"),
+                    QJsonObject { { QStringLiteral("table"), t->name() },
+                                  { QStringLiteral("x"), QStringLiteral("X") },
+                                  { QStringLiteral("ys"),
+                                    QJsonArray { QStringLiteral("Flow Stress - A") } } });
+            CHECK165(pResp.contains(QStringLiteral("result")), "165n: plot.xy RPC failed");
+            srcNames.append(pResp.value(QStringLiteral("result"))
+                                    .toObject()
+                                    .value(QStringLiteral("name"))
+                                    .toString());
+        }
+        const QJsonObject mResp = callRpc(
+                QStringLiteral("graph.merge_graphs"),
+                QJsonObject { { QStringLiteral("graphs"), srcNames },
+                              { QStringLiteral("rows"), 2 },
+                              { QStringLiteral("cols"), 2 },
+                              { QStringLiteral("panel_labels"), true } });
+        CHECK165(mResp.contains(QStringLiteral("result")), "165n: graph.merge_graphs RPC failed");
+        const QString mergedName = mResp.value(QStringLiteral("result"))
+                                           .toObject()
+                                           .value(QStringLiteral("name"))
+                                           .toString();
+        MultiLayer *mergedMl = qobject_cast<MultiLayer *>(w->window(mergedName));
+        CHECK165(mergedMl && mergedMl->width() >= 1100 && mergedMl->height() >= 960,
+                 "165n: merged 2x2 px graph too small ("
+                         << (mergedMl ? mergedMl->width() : 0) << "x"
+                         << (mergedMl ? mergedMl->height() : 0) << ")");
+        const QJsonObject inspResp = callRpc(
+                QStringLiteral("graph.inspect"),
+                QJsonObject { { QStringLiteral("graph"), mergedName } });
+        const QJsonArray inspWarns = inspResp.value(QStringLiteral("result"))
+                                             .toObject()
+                                             .value(QStringLiteral("warnings"))
+                                             .toArray();
+        int severeOverlap = 0;
+        for (const QJsonValue &wv : inspWarns) {
+            const QString code = wv.toObject().value(QStringLiteral("code")).toString();
+            if (code == QLatin1String("TICK_LABEL_COLLISION")
+                || code == QLatin1String("LEGEND_OVERLAPS_DATA"))
+                ++severeOverlap;
+        }
+        CHECK165(severeOverlap == 0,
+                 "165n: merged 2x2 default px graph had tick/legend overlap warnings: "
+                         << severeOverlap);
+
+        // (c) Graph3D (S-12): small zLo ("0.0003355") must not touch left image edge (x=0..2)
+        Graph3D *g3 = w->newPlot3D("exp(-x*x-y*y)", -2.0, 2.0, -2.0, 2.0, 0.0003355, 1.0);
+        CHECK165(g3 != nullptr, "165n: failed to create Graph3D");
+        if (g3) {
+            g3->resize(781, 625);
+            const QString expPng = QDir::tempPath()
+                    + QStringLiteral("/torigraph_suite165_g3_zleft_%1.png")
+                              .arg(QCoreApplication::applicationPid());
+            QString err;
+            CHECK165(g3->exportImageChecked(expPng, 150, false, &err),
+                     ("165n: Graph3D export failed: " + err).toStdString());
+            QImage expIm(expPng);
+            QFile::remove(expPng);
+            CHECK165(!expIm.isNull() && expIm.width() > 300, "165n: exported 3D image invalid");
+            if (!expIm.isNull()) {
+                int clippedLeftInk = 0;
+                for (int y = 0; y < expIm.height(); ++y) {
+                    for (int x = 0; x < 3; ++x) {
+                        const QRgb px = expIm.pixel(x, y);
+                        if (qRed(px) < 230 || qGreen(px) < 230 || qBlue(px) < 230)
+                            ++clippedLeftInk;
+                    }
+                }
+                CHECK165(clippedLeftInk == 0,
+                         "165n: Graph3D left Z tick text clipped at x=0..2 edge ("
+                                 << clippedLeftInk << " px)");
+            }
+        }
+    }
+
     if (g165Failures > 0) {
         std::cerr << "[FAIL] Suite 165 completed with " << g165Failures << " failure(s).\n";
         return 1;

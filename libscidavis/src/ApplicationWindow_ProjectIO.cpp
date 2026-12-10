@@ -1789,6 +1789,9 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             updateProgressStep(aux);
         } else if (s.startsWith(QLatin1String("<workbook>\t"))) {
             WorkbookManager::instance(this)->restoreFromLine(s, current_folder, renamedTables);
+        } else if (s.startsWith(QLatin1String("<ToriWorksheetRecalcLinks>\t"))) {
+            if (RecalcManager *rm = RecalcManager::instance(this))
+                rm->restoreWorksheetLinksXml(this, s);
         } else if (s.left(17) == "<TableStatistics>") {
             QStringList lst;
             while (s != "</TableStatistics>" && !t.atEnd()) {
@@ -2401,6 +2404,11 @@ QByteArray ApplicationWindow::saveWindowsToByteArray(const QList<MyWidget *> &wi
         const QString wbLines = wm->saveBooksForWindows(windows);
         if (!wbLines.isEmpty())
             t << wbLines;
+    }
+    if (RecalcManager *rm = RecalcManager::existing(this)) {
+        const QString wsLinks = rm->saveWorksheetLinksXml();
+        if (!wsLinks.isEmpty())
+            t << wsLinks;
     }
     t << "<log>\n</log>";
     t.flush();
@@ -5510,6 +5518,9 @@ void ApplicationWindow::appendProject(const QString &fn)
                 }
             } else if (s.startsWith(QLatin1String("<workbook>\t"))) {
                 WorkbookManager::instance(this)->restoreFromLine(s, current_folder, renamedTables);
+            } else if (s.startsWith(QLatin1String("<ToriWorksheetRecalcLinks>\t"))) {
+                if (RecalcManager *rm = RecalcManager::instance(this))
+                    rm->restoreWorksheetLinksXml(this, s);
             } else if (s.left(17) == "<TableStatistics>") {
                 QStringList tsLst;
                 while (s != "</TableStatistics>" && !t.atEnd()) {
@@ -5882,6 +5893,14 @@ void ApplicationWindow::rawSaveFolder(Folder *folder, QIODevice *device)
         stream.flush();
         rawSaveFolder(subfolder, device);
         stream << "</folder>\n";
+    }
+    if (folder == projectFolder()) {
+        if (RecalcManager *rm = RecalcManager::existing(this)) {
+            const QString wsLinks = rm->saveWorksheetLinksXml();
+            if (!wsLinks.isEmpty())
+                stream << wsLinks;
+        }
+        stream.flush();
     }
 }
 

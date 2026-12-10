@@ -290,6 +290,11 @@ void OriginStyleUiManager::activate(MyWidget *activeWindow)
             tb->setVisible(d_toolbar_user_visible.value(tb, tb != d_tb_torigraph));
     }
     d_programmatic_tb_vis = false;
+    if (d_narrow_col_tb_break && d_tb_column) {
+        d_app->removeToolBarBreak(d_tb_column);
+        d_narrow_col_tb_break = false;
+    }
+    updateResponsiveToolbarBreaks();
 
     updateStatusBarVisibility(true);
     updateForActiveWindow(activeWindow ? activeWindow : d_app->activeWindow());
@@ -318,6 +323,10 @@ void OriginStyleUiManager::deactivate()
         }
     }
     d_programmatic_tb_vis = false;
+    if (d_narrow_col_tb_break && d_tb_column) {
+        d_app->removeToolBarBreak(d_tb_column);
+        d_narrow_col_tb_break = false;
+    }
     if (d_side_rail) {
         d_side_rail->setRailActive(false);
         d_side_rail->hide();
@@ -713,6 +722,8 @@ bool OriginStyleUiManager::eventFilter(QObject *watched, QEvent *event)
         return QObject::eventFilter(watched, event);
 
     const QEvent::Type et = event->type();
+    if (watched == d_app.data() && (et == QEvent::Resize || et == QEvent::Show))
+        updateResponsiveToolbarBreaks();
     if (et == QEvent::ShortcutOverride) {
         auto *ke = static_cast<QKeyEvent *>(event);
         const int key = ke->key();
