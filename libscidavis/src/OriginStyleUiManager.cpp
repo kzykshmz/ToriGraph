@@ -180,7 +180,7 @@ void OriginStyleUiManager::buildStatusBarWidgets()
     d_status_recalc_btn->setStyleSheet(QStringLiteral(
             "QToolButton#OriginStatusAutoRecalcBtn {"
             "  background-color: #E2E8F0; color: #334155; border: 1px solid #CBD5E1;"
-            "  border-radius: 3px; padding: 1px 7px; font-size: 8.5pt; font-weight: 700;"
+            "  border-radius: 3px; padding: 1px 7px; font-size: 9.5pt; font-weight: 700;"
             "}"
             "QToolButton#OriginStatusAutoRecalcBtn:checked {"
             "  background-color: #DCFCE7; color: #166534; border: 1px solid #86EFAC;"

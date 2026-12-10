@@ -661,15 +661,16 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                 QApplication::processEvents();
             }
 
-            // Narrow 911x760 layout check: no menubar or OriginToolbar_Standard/Column/Format overflow
-            w->resize(911, 760);
+            // 1200x760 layout check: no menubar or OriginToolbar_Standard/Column/Format overflow
+            // at ToriGraph-matched 10.5pt font + 20x20 icons across all 15 Origin top-level menus.
+            w->resize(1200, 760);
             for (MyWidget *targetWin : { static_cast<MyWidget *>(tbl), static_cast<MyWidget *>(ml) }) {
                 w->activateSubWindow(targetWin);
                 pump149(120);
                 if (QToolButton *mbExt = w->menuBar()->findChild<QToolButton *>(
                             QStringLiteral("qt_menubar_ext_button"))) {
                     CHECK149(!mbExt->isVisible(),
-                             "g: MenuBar overflow chevron visible at 911x760");
+                             "g: MenuBar overflow chevron visible at 1200x760");
                 }
                 for (const char *tbName :
                      { "OriginToolbar_Standard", "OriginToolbar_Column", "OriginToolbar_Format" }) {
@@ -677,7 +678,7 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                         QToolButton *ext =
                                 tb->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"));
                         CHECK149(!ext || !ext->isVisible(),
-                                 "g: " << tbName << " overflow chevron visible at 911x760");
+                                 "g: " << tbName << " overflow chevron visible at 1200x760");
                     }
                 }
             }

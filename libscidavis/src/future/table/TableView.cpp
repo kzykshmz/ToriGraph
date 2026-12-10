@@ -3507,7 +3507,7 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
     d_origin_tab_bar = new QFrame(parentWidget);
     d_origin_tab_bar->setObjectName(QStringLiteral("OriginWorksheetTabBar"));
     d_origin_tab_bar->setAccessibleName(tr("Worksheet Tab Bar"));
-    d_origin_tab_bar->setFixedHeight(22);
+    d_origin_tab_bar->setFixedHeight(26);
     d_origin_tab_bar->setStyleSheet(QStringLiteral(
             "QFrame#OriginWorksheetTabBar {"
             "  background-color: #E3E7EE;"
@@ -3519,7 +3519,7 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
             "  border: 1px solid transparent;"
             "  border-radius: 0px;"
             "  padding: 0px 3px;"
-            "  font-size: 9pt;"
+            "  font-size: 10.5pt;"
             "  font-weight: 600;"
             "}"
             "QFrame#OriginWorksheetTabBar QToolButton:hover {"
@@ -3535,10 +3535,10 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
             "  border-bottom: 2px solid #0078D7;"
             "  border-radius: 0px;"
             "  padding: 0px 12px;"
-            "  font-size: 9pt;"
+            "  font-size: 10.5pt;"
             "  font-weight: 600;"
-            "  min-height: 19px;"
-            "  max-height: 20px;"
+            "  min-height: 22px;"
+            "  max-height: 24px;"
             "}"));
 
     QHBoxLayout *lay = new QHBoxLayout(d_origin_tab_bar);
@@ -3548,7 +3548,7 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
     d_origin_sheet_prev_btn = new QToolButton(d_origin_tab_bar);
     d_origin_sheet_prev_btn->setObjectName(QStringLiteral("OriginSheetPrevBtn"));
     d_origin_sheet_prev_btn->setArrowType(Qt::LeftArrow);
-    d_origin_sheet_prev_btn->setFixedSize(18, 19);
+    d_origin_sheet_prev_btn->setFixedSize(22, 23);
     d_origin_sheet_prev_btn->setFocusPolicy(Qt::NoFocus);
     d_origin_sheet_prev_btn->setEnabled(false);
     d_origin_sheet_prev_btn->setToolTip(tr("Previous Sheet"));
@@ -3558,7 +3558,7 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
     d_origin_sheet_next_btn = new QToolButton(d_origin_tab_bar);
     d_origin_sheet_next_btn->setObjectName(QStringLiteral("OriginSheetNextBtn"));
     d_origin_sheet_next_btn->setArrowType(Qt::RightArrow);
-    d_origin_sheet_next_btn->setFixedSize(18, 19);
+    d_origin_sheet_next_btn->setFixedSize(22, 23);
     d_origin_sheet_next_btn->setFocusPolicy(Qt::NoFocus);
     d_origin_sheet_next_btn->setEnabled(false);
     d_origin_sheet_next_btn->setToolTip(tr("Next Sheet"));
@@ -3605,7 +3605,7 @@ void TableView::initOriginWorksheetTabBar(QWidget *parentWidget)
     d_origin_sheet_add_btn = new QToolButton(d_origin_tab_bar);
     d_origin_sheet_add_btn->setObjectName(QStringLiteral("OriginSheetAddBtn"));
     d_origin_sheet_add_btn->setText(QStringLiteral("+"));
-    d_origin_sheet_add_btn->setFixedSize(20, 19);
+    d_origin_sheet_add_btn->setFixedSize(22, 23);
     d_origin_sheet_add_btn->setFocusPolicy(Qt::NoFocus);
     d_origin_sheet_add_btn->setCursor(Qt::PointingHandCursor);
     d_origin_sheet_add_btn->setToolTip(tr("Add New Sheet"));

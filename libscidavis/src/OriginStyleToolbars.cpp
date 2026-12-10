@@ -149,7 +149,7 @@ void registerOriginToolbarTranslations()
     });
 }
 
-QIcon makeColorSwatchIcon(const QColor &c, int size = 14)
+QIcon makeColorSwatchIcon(const QColor &c, int size = 16)
 {
     QPixmap pm(size, size);
     pm.fill(Qt::transparent);
@@ -167,7 +167,7 @@ QIcon makeColorSwatchIcon(const QColor &c, int size = 14)
     return QIcon(pm);
 }
 
-QIcon makeHollowSymbolSwatchIcon(int size = 14)
+QIcon makeHollowSymbolSwatchIcon(int size = 16)
 {
     QPixmap pm(size, size);
     pm.fill(Qt::transparent);
@@ -181,30 +181,30 @@ QIcon makeHollowSymbolSwatchIcon(int size = 14)
 
 QIcon makeLineWidthIcon(double pt)
 {
-    QPixmap pm(26, 14);
+    QPixmap pm(26, 16);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     p.setRenderHint(QPainter::Antialiasing, true);
     QPen pen(QColor(0x1E, 0x29, 0x3B), qBound(0.8, pt * 1.1, 6.0));
     pen.setCapStyle(Qt::FlatCap);
     p.setPen(pen);
-    p.drawLine(QPointF(2, 7), QPointF(24, 7));
+    p.drawLine(QPointF(2, 8), QPointF(24, 8));
     return QIcon(pm);
 }
 
 QIcon makeLineStyleIcon(Qt::PenStyle style)
 {
-    QPixmap pm(30, 14);
+    QPixmap pm(30, 16);
     pm.fill(Qt::transparent);
     QPainter p(&pm);
     if (style == Qt::NoPen) {
         p.setPen(QColor(0x94, 0xA3, 0xB8));
-        p.drawLine(4, 3, 26, 11);
-        p.drawLine(4, 11, 26, 3);
+        p.drawLine(4, 3, 26, 13);
+        p.drawLine(4, 13, 26, 3);
     } else {
         QPen pen(QColor(0x1E, 0x29, 0x3B), 1.6, style);
         p.setPen(pen);
-        p.drawLine(2, 7, 28, 7);
+        p.drawLine(2, 8, 28, 8);
     }
     return QIcon(pm);
 }
@@ -462,7 +462,7 @@ void OriginStyleUiManager::buildOriginToolbars()
         tb->setObjectName(objName);
         tb->setAccessibleName(title);
         tb->setProperty("originStyleToolbar", true);
-        tb->setIconSize(area == Qt::TopToolBarArea ? QSize(16, 16) : QSize(18, 18));
+        tb->setIconSize(QSize(20, 20));
         tb->setMovable(true);
         tb->setFloatable(false);
         d_app->addToolBar(area, tb);
@@ -477,7 +477,7 @@ void OriginStyleUiManager::buildOriginToolbars()
                                  const QString &iconId, const QString &fallbackTip) -> QToolButton * {
         if (!tb)
             return nullptr;
-        const QSize iconSz = tb->iconSize().isValid() ? tb->iconSize() : QSize(16, 16);
+        const QSize iconSz = tb->iconSize().isValid() ? tb->iconSize() : QSize(20, 20);
         QToolButton *btn = new QToolButton(tb);
         btn->setObjectName(objName);
         btn->setAutoRaise(true);
@@ -521,7 +521,7 @@ void OriginStyleUiManager::buildOriginToolbars()
     auto addDirectBtn = [](QToolBar *tb, const QString &objName, const QString &iconId,
                            const QString &tip, const std::function<void()> &onClick,
                            bool checkable = false) -> QToolButton * {
-        const QSize iconSz = (tb && tb->iconSize().isValid()) ? tb->iconSize() : QSize(16, 16);
+        const QSize iconSz = (tb && tb->iconSize().isValid()) ? tb->iconSize() : QSize(20, 20);
         QToolButton *btn = new QToolButton(tb);
         btn->setObjectName(objName);
         btn->setAccessibleName(tip);
@@ -562,12 +562,12 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_std_import_btn->setToolTip(tr("Import..."));
     d_std_import_btn->setAutoRaise(true);
     d_std_import_btn->setFocusPolicy(Qt::NoFocus);
-    d_std_import_btn->setIconSize(QSize(16, 16));
+    d_std_import_btn->setIconSize(QSize(20, 20));
     d_std_import_btn->setPopupMode(QToolButton::MenuButtonPopup);
     if (d_app->actionLoad && !d_app->actionLoad->icon().isNull())
         d_std_import_btn->setIcon(d_app->actionLoad->icon());
     else
-        d_std_import_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("import"), 16, false));
+        d_std_import_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("import"), 20, false));
 
     d_std_import_menu = new QMenu(d_std_import_btn);
     d_std_import_menu->setObjectName(QStringLiteral("OriginTbStd_ImportMenu"));
@@ -696,8 +696,8 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_font_combo->setObjectName(QStringLiteral("OriginTbFmt_FontCombo"));
     d_fmt_font_combo->setAccessibleName(tr("Font Family"));
     d_fmt_font_combo->setToolTip(tr("Font Family"));
-    d_fmt_font_combo->setMinimumWidth(102);
-    d_fmt_font_combo->setMaximumWidth(108);
+    d_fmt_font_combo->setMinimumWidth(118);
+    d_fmt_font_combo->setMaximumWidth(124);
     populateFontCombo();
     connect(d_fmt_font_combo, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int idx) {
@@ -762,8 +762,8 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_greek_btn->setToolTip(tr("Greek && Symbol"));
     d_fmt_greek_btn->setAutoRaise(true);
     d_fmt_greek_btn->setFocusPolicy(Qt::NoFocus);
-    d_fmt_greek_btn->setIconSize(QSize(16, 16));
-    d_fmt_greek_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("fmt-greek"), 16, false));
+    d_fmt_greek_btn->setIconSize(QSize(20, 20));
+    d_fmt_greek_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("fmt-greek"), 20, false));
     d_fmt_greek_btn->setPopupMode(QToolButton::InstantPopup);
     d_fmt_greek_menu = new QMenu(d_fmt_greek_btn);
     d_fmt_greek_menu->setObjectName(QStringLiteral("OriginTbFmt_GreekMenu"));
@@ -779,7 +779,7 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_line_color_btn->setToolTip(tr("Line / Stroke Color"));
     d_fmt_line_color_btn->setAutoRaise(true);
     d_fmt_line_color_btn->setFocusPolicy(Qt::NoFocus);
-    d_fmt_line_color_btn->setIconSize(QSize(16, 16));
+    d_fmt_line_color_btn->setIconSize(QSize(20, 20));
     d_fmt_line_color_btn->setPopupMode(QToolButton::MenuButtonPopup);
     d_fmt_line_color_menu = new QMenu(d_fmt_line_color_btn);
     d_fmt_line_color_menu->setObjectName(QStringLiteral("OriginTbFmt_LineColorMenu"));
@@ -800,7 +800,7 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_fill_color_btn->setToolTip(tr("Fill Color"));
     d_fmt_fill_color_btn->setAutoRaise(true);
     d_fmt_fill_color_btn->setFocusPolicy(Qt::NoFocus);
-    d_fmt_fill_color_btn->setIconSize(QSize(16, 16));
+    d_fmt_fill_color_btn->setIconSize(QSize(20, 20));
     d_fmt_fill_color_btn->setPopupMode(QToolButton::MenuButtonPopup);
     d_fmt_fill_color_menu = new QMenu(d_fmt_fill_color_btn);
     d_fmt_fill_color_menu->setObjectName(QStringLiteral("OriginTbFmt_FillColorMenu"));
@@ -821,9 +821,9 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_line_width_combo->setToolTip(tr("Line Width"));
     d_fmt_line_width_combo->setEditable(true);
     d_fmt_line_width_combo->setInsertPolicy(QComboBox::NoInsert);
-    d_fmt_line_width_combo->setIconSize(QSize(14, 14));
+    d_fmt_line_width_combo->setIconSize(QSize(16, 16));
     const QFontMetrics lwFm(d_fmt_line_width_combo->font());
-    const int lwW = qMax(84, lwFm.horizontalAdvance(QStringLiteral("88.8")) + 14 + 42);
+    const int lwW = qMax(86, lwFm.horizontalAdvance(QStringLiteral("88.8")) + 16 + 42);
     d_fmt_line_width_combo->setMinimumWidth(lwW);
     d_fmt_line_width_combo->setMaximumWidth(lwW + 8);
     for (double w : { 0.5, 0.75, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0 }) {
@@ -857,9 +857,9 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_line_style_combo->setObjectName(QStringLiteral("OriginTbFmt_LineStyleCombo"));
     d_fmt_line_style_combo->setAccessibleName(tr("Line Style"));
     d_fmt_line_style_combo->setToolTip(tr("Line Style"));
-    d_fmt_line_style_combo->setIconSize(QSize(16, 14));
-    d_fmt_line_style_combo->setMinimumWidth(94);
-    d_fmt_line_style_combo->setMaximumWidth(96);
+    d_fmt_line_style_combo->setIconSize(QSize(18, 16));
+    d_fmt_line_style_combo->setMinimumWidth(106);
+    d_fmt_line_style_combo->setMaximumWidth(112);
     const struct {
         Qt::PenStyle style;
         const char *label;
@@ -888,8 +888,8 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_sym_shape_combo->setObjectName(QStringLiteral("OriginTbFmt_SymbolShapeCombo"));
     d_fmt_sym_shape_combo->setAccessibleName(tr("Symbol Shape"));
     d_fmt_sym_shape_combo->setToolTip(tr("Symbol Shape"));
-    d_fmt_sym_shape_combo->setMinimumWidth(84);
-    d_fmt_sym_shape_combo->setMaximumWidth(88);
+    d_fmt_sym_shape_combo->setMinimumWidth(98);
+    d_fmt_sym_shape_combo->setMaximumWidth(106);
     const struct {
         QwtSymbol::Style sym;
         const char *label;
@@ -970,8 +970,8 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_preset_isij_btn->setAccessibleName(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
     d_fmt_preset_isij_btn->setToolTip(tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"));
     d_fmt_preset_isij_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    d_fmt_preset_isij_btn->setIconSize(QSize(14, 14));
-    d_fmt_preset_isij_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-isij"), 14, false));
+    d_fmt_preset_isij_btn->setIconSize(QSize(20, 20));
+    d_fmt_preset_isij_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-isij"), 20, false));
     d_fmt_preset_isij_btn->setText(tr("ISIJ Style"));
     d_fmt_preset_isij_btn->setAutoRaise(true);
     d_fmt_preset_isij_btn->setFocusPolicy(Qt::NoFocus);
@@ -988,8 +988,8 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_fmt_preset_slide_btn->setAccessibleName(tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"));
     d_fmt_preset_slide_btn->setToolTip(tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"));
     d_fmt_preset_slide_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    d_fmt_preset_slide_btn->setIconSize(QSize(14, 14));
-    d_fmt_preset_slide_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-slide"), 14, false));
+    d_fmt_preset_slide_btn->setIconSize(QSize(20, 20));
+    d_fmt_preset_slide_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("preset-slide"), 20, false));
     d_fmt_preset_slide_btn->setText(tr("Slide Style"));
     d_fmt_preset_slide_btn->setAutoRaise(true);
     d_fmt_preset_slide_btn->setFocusPolicy(Qt::NoFocus);
@@ -1010,8 +1010,8 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_std_switch_ui_btn->setAutoRaise(true);
     d_std_switch_ui_btn->setFocusPolicy(Qt::NoFocus);
     d_std_switch_ui_btn->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    d_std_switch_ui_btn->setIconSize(QSize(16, 16));
-    d_std_switch_ui_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("torigraph-ui-style"), 16, false));
+    d_std_switch_ui_btn->setIconSize(QSize(20, 20));
+    d_std_switch_ui_btn->setIcon(IconLoader::duotoneIcon(QStringLiteral("torigraph-ui-style"), 20, false));
     d_std_switch_ui_btn->setText(tr("Ribbon"));
     connect(d_std_switch_ui_btn, &QToolButton::clicked, this, [this]() {
         if (!d_app)
@@ -1040,7 +1040,7 @@ void OriginStyleUiManager::buildOriginToolbars()
         d_tb_tools->setAccessibleName(tr("Tools"));
         d_tb_tools->setProperty("originStyleToolbar", true);
         d_tb_tools->setOrientation(Qt::Vertical);
-        d_tb_tools->setIconSize(QSize(18, 18));
+        d_tb_tools->setIconSize(QSize(20, 20));
         d_tb_tools->setMovable(false);
         d_tb_tools->setFloatable(false);
         d_tb_tools->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
@@ -1057,7 +1057,7 @@ void OriginStyleUiManager::buildOriginToolbars()
                                   QAction *defaultAct, const QString &fallbackIconId,
                                   const QString &fallbackTip, const QList<QAction *> &choices,
                                   QMenu **outMenu) -> QToolButton * {
-        const QSize iconSz = d_tb_tools ? d_tb_tools->iconSize() : QSize(18, 18);
+        const QSize iconSz = d_tb_tools ? d_tb_tools->iconSize() : QSize(20, 20);
         QToolButton *btn = new QToolButton(d_tb_tools);
         btn->setObjectName(btnObjName);
         btn->setAutoRaise(true);
@@ -1224,7 +1224,7 @@ void OriginStyleUiManager::buildOriginToolbars()
         d_tb_graph->setAccessibleName(tr("Graph"));
         d_tb_graph->setProperty("originStyleToolbar", true);
         d_tb_graph->setOrientation(Qt::Vertical);
-        d_tb_graph->setIconSize(QSize(18, 18));
+        d_tb_graph->setIconSize(QSize(20, 20));
         d_tb_graph->setMovable(false);
         d_tb_graph->setFloatable(false);
         d_tb_graph->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
@@ -1281,7 +1281,7 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_tb_object_edit = makeToolbar(QStringLiteral("OriginToolbar_ObjectEdit"), tr("Object Edit"),
                                    Qt::BottomToolBarArea);
     auto makeObjEditIcon = [](int kind) -> QIcon {
-        QPixmap pm(16, 16);
+        QPixmap pm(20, 20);
         pm.fill(Qt::transparent);
         QPainter p(&pm);
         p.setRenderHint(QPainter::Antialiasing, false);
@@ -1290,65 +1290,65 @@ void OriginStyleUiManager::buildOriginToolbars()
         p.setPen(Qt::NoPen);
         switch (kind) {
         case 0: // Align Left
-            p.fillRect(2, 2, 2, 12, accent);
-            p.fillRect(5, 3, 8, 4, ink);
-            p.fillRect(5, 9, 5, 4, ink);
+            p.fillRect(2, 2, 2, 16, accent);
+            p.fillRect(6, 4, 11, 5, ink);
+            p.fillRect(6, 11, 7, 5, ink);
             break;
         case 1: // Align Right
-            p.fillRect(12, 2, 2, 12, accent);
-            p.fillRect(3, 3, 8, 4, ink);
-            p.fillRect(6, 9, 5, 4, ink);
+            p.fillRect(16, 2, 2, 16, accent);
+            p.fillRect(3, 4, 11, 5, ink);
+            p.fillRect(7, 11, 7, 5, ink);
             break;
         case 2: // Align Top
-            p.fillRect(2, 2, 12, 2, accent);
-            p.fillRect(3, 5, 4, 8, ink);
-            p.fillRect(9, 5, 4, 5, ink);
+            p.fillRect(2, 2, 16, 2, accent);
+            p.fillRect(4, 6, 5, 11, ink);
+            p.fillRect(11, 6, 5, 7, ink);
             break;
         case 3: // Align Bottom
-            p.fillRect(2, 12, 12, 2, accent);
-            p.fillRect(3, 3, 4, 8, ink);
-            p.fillRect(9, 6, 4, 5, ink);
+            p.fillRect(2, 16, 16, 2, accent);
+            p.fillRect(4, 3, 5, 11, ink);
+            p.fillRect(11, 7, 5, 7, ink);
             break;
         case 4: // Align HCenter
-            p.fillRect(7, 1, 2, 14, accent);
-            p.fillRect(3, 3, 10, 4, ink);
-            p.fillRect(5, 9, 6, 4, ink);
+            p.fillRect(9, 1, 2, 18, accent);
+            p.fillRect(3, 4, 14, 5, ink);
+            p.fillRect(6, 11, 8, 5, ink);
             break;
         case 5: // Align VCenter
-            p.fillRect(1, 7, 14, 2, accent);
-            p.fillRect(3, 3, 4, 10, ink);
-            p.fillRect(9, 5, 4, 6, ink);
+            p.fillRect(1, 9, 18, 2, accent);
+            p.fillRect(4, 3, 5, 14, ink);
+            p.fillRect(11, 6, 5, 8, ink);
             break;
         case 6: // Distribute Horiz
-            p.fillRect(2, 2, 2, 12, accent);
-            p.fillRect(12, 2, 2, 12, accent);
-            p.fillRect(6, 4, 4, 8, ink);
+            p.fillRect(2, 2, 2, 16, accent);
+            p.fillRect(16, 2, 2, 16, accent);
+            p.fillRect(7, 5, 6, 10, ink);
             break;
         case 7: // Distribute Vert
-            p.fillRect(2, 2, 12, 2, accent);
-            p.fillRect(2, 12, 12, 2, accent);
-            p.fillRect(4, 6, 8, 4, ink);
+            p.fillRect(2, 2, 16, 2, accent);
+            p.fillRect(2, 16, 16, 2, accent);
+            p.fillRect(5, 7, 10, 6, ink);
             break;
         case 8: // Same Width
-            p.fillRect(3, 3, 10, 4, ink);
-            p.fillRect(3, 9, 10, 4, accent);
+            p.fillRect(3, 4, 14, 5, ink);
+            p.fillRect(3, 11, 14, 5, accent);
             break;
         case 9: // Same Height
-            p.fillRect(3, 3, 4, 10, ink);
-            p.fillRect(9, 3, 4, 10, accent);
+            p.fillRect(4, 3, 5, 14, ink);
+            p.fillRect(11, 3, 5, 14, accent);
             break;
         case 10: // Same Size
-            p.fillRect(2, 2, 6, 6, ink);
-            p.fillRect(8, 8, 6, 6, accent);
+            p.fillRect(2, 2, 8, 8, ink);
+            p.fillRect(10, 10, 8, 8, accent);
             break;
         case 11: // Bring to Front
-            p.fillRect(2, 2, 7, 7, ink);
-            p.fillRect(6, 6, 8, 8, accent);
+            p.fillRect(2, 2, 9, 9, ink);
+            p.fillRect(8, 8, 10, 10, accent);
             break;
         case 12: // Send to Back
         default:
-            p.fillRect(6, 6, 8, 8, accent);
-            p.fillRect(2, 2, 7, 7, ink);
+            p.fillRect(8, 8, 10, 10, accent);
+            p.fillRect(2, 2, 9, 9, ink);
             break;
         }
         return QIcon(pm);
@@ -1515,7 +1515,7 @@ void OriginStyleUiManager::updateColorSwatchButtonIcon(QToolButton *btn, const Q
 {
     if (!btn)
         return;
-    const int iconPx = (btn->iconSize().width() > 0) ? btn->iconSize().width() : 16;
+    const int iconPx = (btn->iconSize().width() > 0) ? btn->iconSize().width() : 20;
     const QIcon base = IconLoader::duotoneIcon(semanticId, iconPx, false);
     QPixmap pm = base.pixmap(QSize(iconPx, iconPx));
     if (pm.isNull()) {
@@ -1600,18 +1600,11 @@ void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
     if (!d_app || !d_active)
         return;
 
-    // Preserve compact Origin toolbar icon sizes if ModernUiTheme::upgradeAllWindowIcons() bumped them.
-    for (QToolBar *tb : { d_tb_standard, d_tb_column, d_tb_format, d_tb_torigraph }) {
-        if (tb && tb->iconSize() != QSize(16, 16)) {
-            tb->setIconSize(QSize(16, 16));
-            if (tb->layout())
-                tb->layout()->invalidate();
-            tb->updateGeometry();
-        }
-    }
-    for (QToolBar *tb : { d_tb_tools, d_tb_2dgraphs, d_tb_graph, d_tb_object_edit }) {
-        if (tb && tb->iconSize() != QSize(18, 18)) {
-            tb->setIconSize(QSize(18, 18));
+    // Match ToriGraph toolbar icon size (20x20 px) across all Origin toolbars.
+    for (QToolBar *tb : { d_tb_standard, d_tb_column, d_tb_format, d_tb_torigraph,
+                          d_tb_tools, d_tb_2dgraphs, d_tb_graph, d_tb_object_edit }) {
+        if (tb && tb->iconSize() != QSize(20, 20)) {
+            tb->setIconSize(QSize(20, 20));
             if (tb->layout())
                 tb->layout()->invalidate();
             tb->updateGeometry();

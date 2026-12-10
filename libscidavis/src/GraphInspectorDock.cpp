@@ -1860,13 +1860,13 @@ void GraphInspectorDock::buildUi()
             QStringLiteral("OriginObjectMgrInspectorToggleBtn"));
     d_origin_inspector_toggle_btn->setCheckable(true);
     d_origin_inspector_toggle_btn->setChecked(false);
-    d_origin_inspector_toggle_btn->setFixedHeight(22);
+    d_origin_inspector_toggle_btn->setFixedHeight(26);
     d_origin_inspector_toggle_btn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     d_origin_inspector_toggle_btn->setIcon(
-            IconLoader::duotoneIcon(QStringLiteral("settings"), 14));
-    d_origin_inspector_toggle_btn->setIconSize(QSize(14, 14));
+            IconLoader::duotoneIcon(QStringLiteral("settings"), 18));
+    d_origin_inspector_toggle_btn->setIconSize(QSize(18, 18));
     d_origin_inspector_toggle_btn->setStyleSheet(QStringLiteral(
-            "QPushButton#OriginObjectMgrInspectorToggleBtn { padding: 1px 6px; font-size: 8.5pt; }"));
+            "QPushButton#OriginObjectMgrInspectorToggleBtn { padding: 1px 6px; font-size: 10pt; }"));
     d_origin_inspector_toggle_btn->setCursor(Qt::PointingHandCursor);
     connect(d_origin_inspector_toggle_btn, &QPushButton::toggled, this, [this](bool checked) {
         d_origin_inspector_expanded = checked;
@@ -2528,12 +2528,9 @@ void GraphInspectorDock::applyTheme()
     const QString treeSelFg = d_origin_object_mgr_mode ? QStringLiteral("#FFFFFF") : accent;
     const QString treeHoverBg = d_origin_object_mgr_mode ? QStringLiteral("#E5F1FB") : trackBg;
 
-    const QString hdrTitlePt =
-            d_origin_object_mgr_mode ? QStringLiteral("9.5pt") : QStringLiteral("11pt");
-    const QString hdrSubPt =
-            d_origin_object_mgr_mode ? QStringLiteral("9pt") : QStringLiteral("10pt");
-    const QString subTitlePt =
-            d_origin_object_mgr_mode ? QStringLiteral("9.5pt") : QStringLiteral("10pt");
+    const QString hdrTitlePt = QStringLiteral("11pt");
+    const QString hdrSubPt = QStringLiteral("10pt");
+    const QString subTitlePt = QStringLiteral("10pt");
 
     QString qss = QStringLiteral(
                           "#InspectorRootContainer { background: %1; color: %5; border-left: 1px solid %4; }"

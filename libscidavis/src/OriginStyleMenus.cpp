@@ -284,7 +284,7 @@ void OriginStyleUiManager::buildOriginMenus()
     }
 
     // Persistent helper actions owned by OriginStyleUiManager
-    d_act_import_opj = new QAction(IconLoader::duotoneIcon(QStringLiteral("import-opj"), 16, false),
+    d_act_import_opj = new QAction(IconLoader::duotoneIcon(QStringLiteral("import-opj"), 20, false),
                                    tr("Import Origin Project (.opj/.opju)..."), this);
     d_act_import_opj->setObjectName(QStringLiteral("OriginActImportOpj"));
     connect(d_act_import_opj, &QAction::triggered, this, [this]() {
@@ -300,7 +300,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_copy_with_headers =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("copy"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("copy"), 20, false),
                         tr("Copy (Including Labels)"), this);
     d_act_copy_with_headers->setObjectName(QStringLiteral("OriginActCopyWithHeaders"));
     connect(d_act_copy_with_headers, &QAction::triggered, this, [this]() {
@@ -310,7 +310,7 @@ void OriginStyleUiManager::buildOriginMenus()
             tbl->copySelectionWithHeaders();
     });
 
-    d_act_find_replace = new QAction(IconLoader::duotoneIcon(QStringLiteral("find"), 16, false),
+    d_act_find_replace = new QAction(IconLoader::duotoneIcon(QStringLiteral("find"), 20, false),
                                      tr("Find && Replace..."), this);
     d_act_find_replace->setObjectName(QStringLiteral("OriginActFindReplace"));
     connect(d_act_find_replace, &QAction::triggered, this, [this]() {
@@ -323,7 +323,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_sort_table =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("sort-table"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("sort-table"), 20, false),
                         tr("Sort Worksheet..."), this);
     d_act_sort_table->setObjectName(QStringLiteral("OriginActSortTable"));
     connect(d_act_sort_table, &QAction::triggered, this, [this]() {
@@ -336,7 +336,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_normalize_cols =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("curve-normalize"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("curve-normalize"), 20, false),
                         tr("Normalize Columns"), this);
     d_act_normalize_cols->setObjectName(QStringLiteral("OriginActNormalizeCols"));
     connect(d_act_normalize_cols, &QAction::triggered, this, [this]() {
@@ -348,7 +348,7 @@ void OriginStyleUiManager::buildOriginMenus()
         }
     });
 
-    d_act_col_props = new QAction(IconLoader::duotoneIcon(QStringLiteral("col-formula"), 16, false),
+    d_act_col_props = new QAction(IconLoader::duotoneIcon(QStringLiteral("col-formula"), 20, false),
                                   tr("Column Properties && F(x)=..."), this);
     d_act_col_props->setObjectName(QStringLiteral("OriginActColProperties"));
     connect(d_act_col_props, &QAction::triggered, this, [this]() {
@@ -359,7 +359,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_col_type_format =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 20, false),
                         tr("Column Type && Format..."), this);
     d_act_col_type_format->setObjectName(QStringLiteral("OriginActColTypeFormat"));
     connect(d_act_col_type_format, &QAction::triggered, this, [this]() {
@@ -390,7 +390,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_table_dims =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("table-dimensions"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("table-dimensions"), 20, false),
                         tr("Worksheet Dimensions..."), this);
     d_act_table_dims->setObjectName(QStringLiteral("OriginActTableDimensions"));
     connect(d_act_table_dims, &QAction::triggered, this, [this]() {
@@ -402,7 +402,7 @@ void OriginStyleUiManager::buildOriginMenus()
         }
     });
 
-    d_act_options = new QAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 16, false),
+    d_act_options = new QAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 20, false),
                                 tr("&Options..."), this);
     d_act_options->setObjectName(QStringLiteral("OriginActOptions"));
     connect(d_act_options, &QAction::triggered, this, [this]() {
@@ -434,7 +434,7 @@ void OriginStyleUiManager::buildOriginMenus()
     };
 
     d_act_import_wizard =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("import-csv"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("import-csv"), 20, false),
                         tr("Import &Wizard..."), this);
     registerWindowAction(d_act_import_wizard, QStringLiteral("OriginActImportWizard"));
     connect(d_act_import_wizard, &QAction::triggered, this, [this]() {
@@ -442,7 +442,7 @@ void OriginStyleUiManager::buildOriginMenus()
             d_app->importASCII();
     });
 
-    d_act_go_to_cell = new QAction(IconLoader::duotoneIcon(QStringLiteral("find"), 16, false),
+    d_act_go_to_cell = new QAction(IconLoader::duotoneIcon(QStringLiteral("find"), 20, false),
                                    tr("&Go to Cell..."), this);
     registerWindowAction(d_act_go_to_cell, QStringLiteral("OriginActGoToCell"));
     connect(d_act_go_to_cell, &QAction::triggered, this, [this]() {
@@ -454,7 +454,7 @@ void OriginStyleUiManager::buildOriginMenus()
         }
     });
 
-    d_act_add_column = new QAction(IconLoader::duotoneIcon(QStringLiteral("col-add"), 16, false),
+    d_act_add_column = new QAction(IconLoader::duotoneIcon(QStringLiteral("col-add"), 20, false),
                                    tr("Add Co&lumn"), this);
     registerWindowAction(d_act_add_column, QStringLiteral("OriginActAddColumn"));
     connect(d_act_add_column, &QAction::triggered, this, [this]() {
@@ -464,7 +464,7 @@ void OriginStyleUiManager::buildOriginMenus()
             tbl->addCol();
     });
 
-    d_act_paste_transposed = new QAction(IconLoader::duotoneIcon(QStringLiteral("paste"), 16, false),
+    d_act_paste_transposed = new QAction(IconLoader::duotoneIcon(QStringLiteral("paste"), 20, false),
                                          tr("Paste Transp&osed"), this);
     d_act_paste_transposed->setObjectName(QStringLiteral("OriginActPasteTransposed"));
     connect(d_act_paste_transposed, &QAction::triggered, this, [this]() {
@@ -477,14 +477,14 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_customize_toolbars =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("settings"), 20, false),
                         tr("C&ustomize Toolbars..."), this);
     registerWindowAction(d_act_customize_toolbars, QStringLiteral("OriginActCustomizeToolbars"));
     connect(d_act_customize_toolbars, &QAction::triggered, this,
             [this]() { showCustomizeToolbarsDialog(); });
 
     d_act_ws_props =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("table-dimensions"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("table-dimensions"), 20, false),
                         tr("Worksheet &Properties..."), this);
     registerWindowAction(d_act_ws_props, QStringLiteral("OriginActWorksheetProperties"));
     connect(d_act_ws_props, &QAction::triggered, this, [this]() {
@@ -496,7 +496,7 @@ void OriginStyleUiManager::buildOriginMenus()
         }
     });
 
-    d_act_replot = new QAction(IconLoader::duotoneIcon(QStringLiteral("recalc-now"), 16, false),
+    d_act_replot = new QAction(IconLoader::duotoneIcon(QStringLiteral("recalc-now"), 20, false),
                                tr("Re&fresh / Replot"), this);
     registerWindowAction(d_act_replot, QStringLiteral("OriginActReplot"));
     connect(d_act_replot, &QAction::triggered, this, [this]() {
@@ -512,7 +512,7 @@ void OriginStyleUiManager::buildOriginMenus()
         }
     });
 
-    d_act_whole_page = new QAction(IconLoader::duotoneIcon(QStringLiteral("fit-page"), 16, false),
+    d_act_whole_page = new QAction(IconLoader::duotoneIcon(QStringLiteral("fit-page"), 20, false),
                                    tr("&Whole Page"), this);
     registerWindowAction(d_act_whole_page, QStringLiteral("OriginActWholePage"));
     connect(d_act_whole_page, &QAction::triggered, this, [this]() {
@@ -522,7 +522,7 @@ void OriginStyleUiManager::buildOriginMenus()
             ml->fitPageZoomToViewport();
     });
 
-    d_act_page_zoom_in = new QAction(IconLoader::duotoneIcon(QStringLiteral("zoom-in"), 16, false),
+    d_act_page_zoom_in = new QAction(IconLoader::duotoneIcon(QStringLiteral("zoom-in"), 20, false),
                                      tr("Zoom &In (Page)"), this);
     registerWindowAction(d_act_page_zoom_in, QStringLiteral("OriginActPageZoomIn"));
     connect(d_act_page_zoom_in, &QAction::triggered, this, [this]() {
@@ -532,7 +532,7 @@ void OriginStyleUiManager::buildOriginMenus()
             ml->setPageZoom(MultiLayer::nextPageZoomStep(ml->pageZoom(), true));
     });
 
-    d_act_page_zoom_out = new QAction(IconLoader::duotoneIcon(QStringLiteral("zoom-out"), 16, false),
+    d_act_page_zoom_out = new QAction(IconLoader::duotoneIcon(QStringLiteral("zoom-out"), 20, false),
                                       tr("Zoom &Out (Page)"), this);
     registerWindowAction(d_act_page_zoom_out, QStringLiteral("OriginActPageZoomOut"));
     connect(d_act_page_zoom_out, &QAction::triggered, this, [this]() {
@@ -543,7 +543,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_learning_center =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("sample-gallery"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("sample-gallery"), 20, false),
                         tr("&Learning Center..."), this);
     registerWindowAction(d_act_learning_center, QStringLiteral("OriginActLearningCenter"));
     connect(d_act_learning_center, &QAction::triggered, this, [this]() {
@@ -552,7 +552,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_plot_xyz_contour =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-contour"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-contour"), 20, false),
                         tr("Contour from &XYZ..."), this);
     d_act_plot_xyz_contour->setObjectName(QStringLiteral("OriginActPlotXyzContour"));
     connect(d_act_plot_xyz_contour, &QAction::triggered, this, [this]() {
@@ -564,7 +564,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_plot_xyz_heatmap =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-heatmap"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-heatmap"), 20, false),
                         tr("&Heatmap from XYZ..."), this);
     d_act_plot_xyz_heatmap->setObjectName(QStringLiteral("OriginActPlotXyzHeatmap"));
     connect(d_act_plot_xyz_heatmap, &QAction::triggered, this, [this]() {
@@ -576,7 +576,7 @@ void OriginStyleUiManager::buildOriginMenus()
     });
 
     d_act_plot_xyz_surface =
-            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-3d-surface"), 16, false),
+            new QAction(IconLoader::duotoneIcon(QStringLiteral("plot-3d-surface"), 20, false),
                         tr("3D Surfac&e from XYZ..."), this);
     d_act_plot_xyz_surface->setObjectName(QStringLiteral("OriginActPlotXyzSurface"));
     connect(d_act_plot_xyz_surface, &QAction::triggered, this, [this]() {

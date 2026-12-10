@@ -1,6 +1,8 @@
 #include "ole_test_common.h"
 
 #include "Matrix.h"
+#include "ModernUiTheme.h"
+#include "OriginStyleTheme.h"
 #include "OriginStyleUiManager.h"
 #include "PythonAutomationServer.h"
 #include "Table.h"
@@ -750,6 +752,36 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
             runUiLint((std::string("Origin-") + langTag + "-Matrix").c_str());
         }
     }
+
+    // Verify Origin GUI icon and font sizes match ToriGraph baseline (20x20 icons, 10.5pt/11.5pt QSS)
+    for (const char *tbName :
+         { "OriginToolbar_Standard", "OriginToolbar_Column", "OriginToolbar_Format",
+           "OriginToolbar_ToriGraph", "OriginToolbar_Tools", "OriginToolbar_2DGraphs",
+           "OriginToolbar_Graph", "OriginToolbar_ObjectEdit" }) {
+        QToolBar *tb = w->findChild<QToolBar *>(QString::fromLatin1(tbName));
+        CHECK155(tb && tb->iconSize() == QSize(20, 20),
+                 "f: " << tbName << " iconSize must be 20x20 (got "
+                       << (tb ? tb->iconSize().width() : -1) << ")");
+        if (tb) {
+            for (QToolButton *btn : tb->findChildren<QToolButton *>()) {
+                if (!btn || btn->objectName() == QLatin1String("qt_toolbar_ext_button"))
+                    continue;
+                if (!btn->icon().isNull()) {
+                    CHECK155(btn->iconSize() == QSize(20, 20),
+                             "f: " << btn->objectName().toStdString()
+                                   << " button iconSize must be 20x20");
+                }
+            }
+        }
+    }
+    const QString originQss = OriginStyleTheme::originStyleSheet();
+    const QString modernQss = ModernUiTheme::modernStyleSheet();
+    CHECK155(modernQss.contains(QLatin1String("font-size: 10.5pt;"))
+                     && originQss.contains(QLatin1String("QMenuBar {"))
+                     && originQss.contains(QLatin1String("font-size: 10.5pt;"))
+                     && originQss.contains(QLatin1String("font-size: 11.5pt;"))
+                     && !originQss.contains(QLatin1String("font-size: 9pt;")),
+             "f: OriginStyleTheme chrome font sizes match ToriGraph 10.5pt/11.5pt baseline");
 
     w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
     w->switchToEnglish();

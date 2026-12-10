@@ -263,10 +263,10 @@ void OriginStyleSideRail::ensureTitleBar(int idx)
     QWidget *hdr = new QWidget(pe.dock.data());
     const QString hdrObjName = QStringLiteral("OriginPanelTitleBar_%1").arg(pe.dock->objectName());
     hdr->setObjectName(hdrObjName);
-    hdr->setFixedHeight(26);
+    hdr->setFixedHeight(30);
     hdr->setStyleSheet(
             QStringLiteral("QWidget#%1 { background: #E9EEF5; border-bottom: 1px solid #CBD5E1; }"
-                           "QWidget#%1 QLabel { color: #0F172A; font-weight: 600; font-size: 10pt; }")
+                           "QWidget#%1 QLabel { color: #0F172A; font-weight: 600; font-size: 11.5pt; }")
                     .arg(hdrObjName));
 
     auto *lay = new QHBoxLayout(hdr);
@@ -283,9 +283,10 @@ void OriginStyleSideRail::ensureTitleBar(int idx)
     pinBtn->setCheckable(true);
     pinBtn->setChecked(pe.pinned);
     pinBtn->setAutoRaise(true);
-    pinBtn->setFixedSize(22, 22);
+    pinBtn->setFixedSize(24, 24);
     pinBtn->setFocusPolicy(Qt::NoFocus);
-    pinBtn->setIcon(IconLoader::duotoneIcon(QStringLiteral("lock"), 14));
+    pinBtn->setIcon(IconLoader::duotoneIcon(QStringLiteral("lock"), 18));
+    pinBtn->setIconSize(QSize(18, 18));
     connect(pinBtn, &QToolButton::toggled, this, [this, idx](bool checked) {
         setPanelPinned(static_cast<PanelIndex>(idx), checked);
     });
@@ -294,8 +295,9 @@ void OriginStyleSideRail::ensureTitleBar(int idx)
     QToolButton *closeBtn = new QToolButton(hdr);
     closeBtn->setObjectName(QStringLiteral("OriginPanelClose_%1").arg(pe.dock->objectName()));
     closeBtn->setAutoRaise(true);
-    closeBtn->setFixedSize(22, 22);
+    closeBtn->setFixedSize(24, 24);
     closeBtn->setFocusPolicy(Qt::NoFocus);
+    closeBtn->setIconSize(QSize(18, 18));
     if (style())
         closeBtn->setIcon(style()->standardIcon(QStyle::SP_TitleBarCloseButton));
     connect(closeBtn, &QToolButton::clicked, this,

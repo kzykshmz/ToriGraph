@@ -811,12 +811,13 @@ void MultiLayer::applyLayerButtonStyle(LayerButton *btn)
     if (!btn)
         return;
     if (d_origin_pro_style) {
-        btn->setMinimumSize(20, 20);
-        btn->setFixedSize(20, 20);
+        const int btn_size = LayerButton::btnSize();
+        btn->setMinimumSize(btn_size, btn_size);
+        btn->setFixedSize(btn_size, btn_size);
         btn->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-        btn->setFont(QFont(QStringLiteral("Arial"), 9, QFont::Bold, false));
+        btn->setFont(QFont(QStringLiteral("Arial"), 10, QFont::Bold, false));
         btn->setStyleSheet(QStringLiteral(
-                "QPushButton { background-color: #D4D8E0; color: #111827; font-size: 9pt; "
+                "QPushButton { background-color: #D4D8E0; color: #111827; font-size: 10.8pt; "
                 "font-weight: bold; border: 1px solid #8B929E; border-radius: 0px; "
                 "padding: 0px; margin: 0px; }"
                 "QPushButton:hover { background-color: #C7CFD9; border: 1px solid #6B7280; }"
