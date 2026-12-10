@@ -6906,8 +6906,16 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
 
         d_origin_ui->updateForActiveWindow(aw);
 
-        if (isVisible() && layout())
+        if (isVisible() && layout()) {
+            layout()->invalidate();
             layout()->activate();
+        }
+        for (QToolBar *tb : d_origin_ui->originToolBars()) {
+            if (tb && tb->isVisible() && tb->layout()) {
+                tb->layout()->invalidate();
+                tb->layout()->activate();
+            }
+        }
         for (QMdiSubWindow *sw : d_workspace.subWindowList(QMdiArea::CreationOrder)) {
             if (!sw || sw->isHidden() || sw->isMinimized() || sw->isMaximized())
                 continue;

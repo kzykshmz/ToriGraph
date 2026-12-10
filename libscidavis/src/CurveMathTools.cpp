@@ -10010,6 +10010,7 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
             gp->applyFramePreset(Graph::FrameBoxInwardTicks);
             gp->setXAxisTitle(QStringLiteral("True stress, <i>\u03C3</i><sub>t</sub>%1")
                                       .arg(suSuffix));
+            gp->setAxisTitleAuto(QwtPlot::yLeft, false);
             gp->setYAxisTitle(
                     QStringLiteral("<i>\u03B8</i> = d<i>\u03C3</i><sub>t</sub>/d<i>\u03B5</i><sub>t</sub>%1")
                             .arg(suSuffix));

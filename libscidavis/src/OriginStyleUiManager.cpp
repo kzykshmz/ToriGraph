@@ -290,6 +290,8 @@ void OriginStyleUiManager::activate(MyWidget *activeWindow)
             tb->setVisible(d_toolbar_user_visible.value(tb, tb != d_tb_torigraph));
     }
     d_programmatic_tb_vis = false;
+    if (d_tb_standard)
+        d_tb_standard->setMinimumWidth(0);
     if (d_narrow_col_tb_break && d_tb_column) {
         d_app->removeToolBarBreak(d_tb_column);
         d_narrow_col_tb_break = false;
@@ -323,6 +325,8 @@ void OriginStyleUiManager::deactivate()
         }
     }
     d_programmatic_tb_vis = false;
+    if (d_tb_standard)
+        d_tb_standard->setMinimumWidth(0);
     if (d_narrow_col_tb_break && d_tb_column) {
         d_app->removeToolBarBreak(d_tb_column);
         d_narrow_col_tb_break = false;

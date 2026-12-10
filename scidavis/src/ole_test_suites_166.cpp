@@ -873,6 +873,7 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
                         seenMenuKeys.insert(key);
                         break;
                     }
+
                 }
             }
         }
@@ -1243,6 +1244,7 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
                         lw->setCurrentRow(i);
                         break;
                     }
+
                 }
             }
             for (QPushButton *pb : dlg->findChildren<QPushButton *>()) {
@@ -1365,6 +1367,36 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
         }
         pump166(40);
         CHECK166(w->isOriginProUiStyle(), "j: switch from EN Ribbon to GUI 1.0.0 failed");
+
+        // Switch EN GUI 1.0.0 -> JA GUI 1.0.0 -> Ribbon -> EN -> GUI 1.0.0 -> JA at 1280x860
+        // and verify OriginToolbar_Standard/Column/Format have no overflow chevron (#474).
+        auto checkOriginTopBarsClean = [&](const char *phaseTag) {
+            for (const char *tbName :
+                 { "OriginToolbar_Standard", "OriginToolbar_Column", "OriginToolbar_Format" }) {
+                if (QToolBar *tb = w->findChild<QToolBar *>(QString::fromLatin1(tbName))) {
+                    if (!tb->isVisible())
+                        continue;
+                    QToolButton *ext =
+                            tb->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"));
+                    CHECK166(!ext || !ext->isVisible(),
+                             phaseTag << ": " << tbName
+                                      << " overflow chevron visible at 1280x860 (w=" << tb->width()
+                                      << ")");
+                }
+            }
+        };
+        w->switchToJapanese();
+        pump166(40);
+        checkOriginTopBarsClean("j_JA_GUI100_1");
+        w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
+        pump166(30);
+        w->switchToEnglish();
+        pump166(25);
+        w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        pump166(30);
+        w->switchToJapanese();
+        pump166(50);
+        checkOriginTopBarsClean("j_JA_GUI100_2");
 
         // Verify queued actionUiStyleToriGraph returns cleanly to Ribbon mode
         if (QAction *actTg = w->findChild<QAction *>(QStringLiteral("actionUiStyleToriGraph"))) {

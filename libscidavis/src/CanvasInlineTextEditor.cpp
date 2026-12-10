@@ -896,6 +896,7 @@ void CanvasInlineTextEditor::removeNewTextAnnotation()
 
 void CanvasInlineTextEditor::popupNearRect(const QRect &anchorGlobalRect)
 {
+    ensurePolished();
     adjustSize();
     const QSize sz = sizeHint().expandedTo(QSize(356, height()));
     resize(sz);

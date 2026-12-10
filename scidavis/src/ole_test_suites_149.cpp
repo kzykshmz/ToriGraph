@@ -797,13 +797,22 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                     CHECK149(!QRect(ctxPos, ctxSz).intersects(canvasRectTg),
                              "h: menuPosOutsideGraph overlapped canvas rect in ToriGraph mode");
                     w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
-                    pump149(40);
-                    QRect canvasRectAfter = canvasRect;
-                    if (g->plotWidget() && g->plotWidget()->canvas()) {
-                        QWidget *cvRestored = g->plotWidget()->canvas();
-                        canvasRectAfter = QRect(cvRestored->mapToGlobal(QPoint(0, 0)),
-                                                cvRestored->size());
-                    }
+                    if (w->layout())
+                        w->layout()->activate();
+                    w->activateSubWindow(ml);
+                    pump149(150);
+                    auto settledCanvasRect = [&]() -> QRect {
+                        const QRect r = ToriUx::graphCanvasRectGlobal(g);
+                        if (r.isValid() && !r.isEmpty())
+                            return r;
+                        if (g->plotWidget() && g->plotWidget()->canvas()) {
+                            QWidget *cvRestored = g->plotWidget()->canvas();
+                            return QRect(cvRestored->mapToGlobal(QPoint(0, 0)),
+                                         cvRestored->size());
+                        }
+                        return canvasRect;
+                    };
+                    QRect canvasRectAfter = settledCanvasRect();
 
                     // CanvasInlineTextEditor non-overlap for xBottom and yLeft axis titles
                     if (g->plotWidget()) {
@@ -812,18 +821,23 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                             if (CanvasInlineTextEditor *ed =
                                         CanvasInlineTextEditor::openForAxisTitle(
                                                 g, QwtPlot::xBottom, bxG)) {
-                                pump149(40);
+                                pump149(60);
+                                canvasRectAfter = settledCanvasRect();
                                 CHECK149(!ed->geometry().intersects(canvasRectAfter),
                                          "h: xBottom inline editor overlapped canvas");
                                 CanvasInlineTextEditor::cancelActiveForGraph(g);
+                                pump149(40);
                             }
                         }
                         if (QwtScaleWidget *ly = g->plotWidget()->axisWidget(QwtPlot::yLeft)) {
+                            if (w->layout())
+                                w->layout()->activate();
                             const QRect lyG(ly->mapToGlobal(QPoint(0, 0)), ly->size());
                             if (CanvasInlineTextEditor *ed =
                                         CanvasInlineTextEditor::openForAxisTitle(
                                                 g, QwtPlot::yLeft, lyG)) {
-                                pump149(40);
+                                pump149(60);
+                                canvasRectAfter = settledCanvasRect();
                                 CHECK149(!ed->geometry().intersects(canvasRectAfter),
                                          "h: yLeft inline editor overlapped canvas");
                                 CanvasInlineTextEditor::cancelActiveForGraph(g);

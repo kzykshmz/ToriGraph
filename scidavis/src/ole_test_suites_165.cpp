@@ -1775,6 +1775,15 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                     CurveMathTools::analyzeWorkHardening(w, tensG, QString(), 11, true, true);
             CHECK165(kmRes.valid && kmRes.plot != nullptr, "165s: KocksMeckingPlot failed");
             if (kmRes.plot) {
+                if (Graph *kmG = kmRes.plot->activeGraph()) {
+                    const QString kmYTitle = kmG->axisTitle(QwtPlot::yLeft);
+                    CHECK165(kmYTitle.contains(QChar(0x03B8)) && kmYTitle.contains(QChar(0x03C3))
+                                     && kmYTitle.contains(QChar(0x03B5))
+                                     && kmYTitle.contains(QStringLiteral("MPa"))
+                                     && !kmYTitle.contains(QStringLiteral("= /")),
+                             "165s: KocksMeckingPlot Y title truncated or unexpected: "
+                                     << kmYTitle.toStdString());
+                }
                 const QJsonArray kmWarns = callRpc(
                         QStringLiteral("graph.inspect"),
                         QJsonObject { { QStringLiteral("graph"), kmRes.plot->name() } })

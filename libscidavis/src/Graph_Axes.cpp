@@ -2043,8 +2043,12 @@ QString extractSharedLongNamePrefix(const QStringList &longNames)
         hasDelimBoundary = true;
     }
 
+    auto isTrailingTrimChar = [&](QChar ch) -> bool {
+        return isBoundaryDelim(ch) || ch == QLatin1Char('=') || ch == QLatin1Char('+')
+                || ch == QLatin1Char('*') || ch == QLatin1Char('~');
+    };
     QString rawPrefix = s0.left(commonLen);
-    while (!rawPrefix.isEmpty() && isBoundaryDelim(rawPrefix.at(rawPrefix.size() - 1)))
+    while (!rawPrefix.isEmpty() && isTrailingTrimChar(rawPrefix.at(rawPrefix.size() - 1)))
         rawPrefix.chop(1);
 
     const QString trimmed = rawPrefix.trimmed();

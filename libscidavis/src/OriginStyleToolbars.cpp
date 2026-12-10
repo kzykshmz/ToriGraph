@@ -553,8 +553,6 @@ void OriginStyleUiManager::buildOriginToolbars()
     // -------------------------------------------------------------------------
     d_tb_standard =
             makeToolbar(QStringLiteral("OriginToolbar_Standard"), tr("Standard"), Qt::TopToolBarArea);
-    if (QLayout *stdLay = d_tb_standard->layout())
-        stdLay->setSpacing(1);
     addMirroredBtn(d_tb_standard, d_app->actionNewProject, QStringLiteral("OriginTbStd_NewProjectBtn"),
                    QString(), tr("New Project"));
     addMirroredBtn(d_tb_standard, d_app->actionNewTable, QStringLiteral("OriginTbStd_NewTableBtn"),
@@ -1627,17 +1625,39 @@ void OriginStyleUiManager::updateResponsiveToolbarBreaks()
     const bool bothTop = d_tb_standard && d_tb_standard->isVisible() && d_tb_column->isVisible()
             && d_app->toolBarArea(d_tb_standard) == Qt::TopToolBarArea
             && d_app->toolBarArea(d_tb_column) == Qt::TopToolBarArea;
-    const bool needBreak = bothTop
-            && (availW < 980
-                || (d_tb_standard->sizeHint().width() + d_tb_column->sizeHint().width() + 24
-                    > availW));
-    if (needBreak == d_narrow_col_tb_break)
+    if (bothTop) {
+        d_tb_standard->ensurePolished();
+        d_tb_column->ensurePolished();
+        if (d_tb_standard->layout())
+            d_tb_standard->layout()->invalidate();
+        if (d_tb_column->layout())
+            d_tb_column->layout()->invalidate();
+    }
+    const int stdLayW = (d_tb_standard && d_tb_standard->layout())
+            ? d_tb_standard->layout()->sizeHint().width()
+            : (d_tb_standard ? d_tb_standard->sizeHint().width() : 0);
+    const int colLayW = d_tb_column->layout()
+            ? d_tb_column->layout()->sizeHint().width()
+            : d_tb_column->sizeHint().width();
+    const bool needBreak = bothTop && (availW < 980 || (stdLayW + colLayW + 64 > availW));
+    const int targetMinW = (bothTop && !needBreak && stdLayW > 0) ? (stdLayW + 8) : 0;
+    const bool minWChanged = (d_tb_standard && d_tb_standard->minimumWidth() != targetMinW);
+    if (d_tb_standard && minWChanged) {
+        d_tb_standard->setMinimumWidth(targetMinW);
+        d_tb_standard->updateGeometry();
+    }
+    const bool curBreak = d_app->toolBarBreak(d_tb_column);
+    if (needBreak == d_narrow_col_tb_break && needBreak == curBreak && !minWChanged)
         return;
     d_narrow_col_tb_break = needBreak;
-    if (needBreak)
+    if (needBreak && !curBreak)
         d_app->insertToolBarBreak(d_tb_column);
-    else
+    else if (!needBreak && curBreak)
         d_app->removeToolBarBreak(d_tb_column);
+    if (d_app->layout()) {
+        d_app->layout()->invalidate();
+        d_app->layout()->activate();
+    }
 }
 
 void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
@@ -1870,13 +1890,28 @@ void OriginStyleUiManager::retranslateOriginToolbars()
         d_tools_selector_btn->setAccessibleName(
                 cleanActionLabelForToolbarTip(d_app ? d_app->btnSelect : nullptr, tr("Data Selector")));
     }
+    for (QToolBar *tb : originToolBars()) {
+        if (tb) {
+            tb->ensurePolished();
+            if (tb->layout()) {
+                tb->layout()->invalidate();
+                tb->layout()->activate();
+            }
+            tb->updateGeometry();
+        }
+    }
     updateToolbarsForWindow(d_bound_window ? d_bound_window.data()
                                            : (d_app ? d_app->activeWindow() : nullptr));
     syncFormatToolbarFromSelection();
+    updateResponsiveToolbarBreaks();
+    if (d_app && d_app->layout()) {
+        d_app->layout()->invalidate();
+        d_app->layout()->activate();
+    }
     for (QToolBar *tb : originToolBars()) {
-        if (tb && tb->layout()) {
+        if (tb && tb->isVisible() && tb->layout()) {
             tb->layout()->invalidate();
-            tb->updateGeometry();
+            tb->layout()->activate();
         }
     }
 }
