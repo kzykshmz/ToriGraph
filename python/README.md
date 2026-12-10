@@ -1,10 +1,10 @@
-# ToriGraph Python Automation SDK (`torigraph`)
+# ToriGraph Python 自動化 SDK (`torigraph 1.0.0`)
 
 [English](README.en.md) | **日本語**
 
-関連ドキュメント: [ToriGraph 本体 README (日本語)](../README.ja.md) · [CLI & 自動化リファレンス](../docs/cli-and-automation.md) · [PowerPoint OLE & `.pptx` ガイド](../docs/powerpoint-ole.md)
+関連ドキュメント: [ToriGraph 本体 README (日本語)](../README.ja.md) · [CLI & 自動化リファレンス (日本語)](../docs/cli-and-automation.ja.md) · [PowerPoint OLE & `.pptx` ガイド (日本語)](../docs/powerpoint-ole.ja.md)
 
-`torigraph` は、科学グラフ作成・データ解析ソフトウェア **ToriGraph** の**すべての操作**を Python スクリプトおよび AI エージェントからヘッドレス・非対話・毎回同じ結果が得られるよう再現性高く自動実行するための公式クライアント SDK です。
+`torigraph`（v1.0.0）は、科学グラフ作成・データ解析ソフトウェア **ToriGraph 1.0.0** の**すべての操作**を Python スクリプトおよび AI エージェントからヘッドレス・非対話・再現性高く自動実行するための公式クライアント SDK です（13 ドメイン・248 カタログ済み JSON-RPC 2.0 メソッド対応）。
 
 - **コア依存ゼロ（`to_pptx` 除く）**: `import torigraph as tg` およびすべてのグラフ作成・解析 RPC は Python 3.8+ 標準ライブラリのみで即時ロードされます（PowerPoint `.pptx` 生成機能 `to_pptx()` を呼び出す場合のみ追加で `python-pptx` パッケージが必要です）。
 - **NumPy / Pandas / Polars / `pathlib.Path` 変換不要の直接入出力**: `np.ndarray`, `pd.DataFrame`（`df.attrs["units"]` / `"long_names"` 自動保持・往復変換）, `pl.DataFrame` をダックタイピングで直接入出力できます。
@@ -293,9 +293,11 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 2 番目の位置引数は本来 X 列の指定ですが、1 番目と 2 番目がどちらも配列のときだけ「X の値・Y の値」と読みます。配列のときに 3 番目の位置引数（`y_cols`）を渡すと、誤差や形式の指定と取り違えないよう `TypeError` にしています（誤差は `y_err=`、形式は `style=`）。
 
-### UI の言語
+### UI の言語と UI スタイル (`GUI 1.0.0`)
 
-`tg.launch()` と `tg.connect_or_launch()` の `language` の既定は `None` で、起動した ToriGraph の言語を変えません（利用者の設定のまま。新規インストール直後では日本語）。以前の既定 `"ja"` は、英語で使っている人の画面をスクリプトが黙って日本語に切り替え、その設定が次の起動にも残ることがありました。グラフの文字列を言語に合わせたいスクリプトは `language="ja"` か `"en"` を明示してください。`tg.connect()` で既存のセッションにつないだときは、言語は変えません。
+`tg.launch()` と `tg.connect_or_launch()` の `language` の既定は `None` で、起動した ToriGraph の言語を変えません（利用者の設定のまま。新規インストール直後では日本語）。グラフの文字列を言語に合わせたいスクリプトは `language="ja"` か `"en"` を明示してください。`tg.connect()` で既存のセッションにつないだときは、言語は変えません。
+
+ToriGraph 1.0.0 の標準 UI は **`GUI 1.0.0`**（クラシックメニュー＋4 辺ツールバー）です。実行中の UI スタイルは `app.get_ui_style()` / `app.set_ui_style("gui_1_0_0", persist=False)` で `GUI 1.0.0`（`"gui_1_0_0"` / `"origin"`）と任意の **ToriGraph リボン UI**（`"torigraph"`）の間で動的に切り替えられ、`tg.launch(extra_args=["--ui-style=gui_1_0_0"])` のような起動引数も指定できます（`persist=False` では保存済みのユーザー設定を変更しません）。
 
 ### スタイルプリセット (`isij_style` / `lab_slide_style` / `slide_style`)
 
@@ -311,9 +313,9 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 ### 全メソッドの対応表
 
-`Session` には下記の 145 メソッドに加えて、3 つの読取専用プロパティ（`app.endpoint`・`app.process`・`app.usable`）があります。
+`Session` には下記の 157 メソッドに加えて、3 つの読取専用プロパティ（`app.endpoint`・`app.process`・`app.usable`）があります。
 
-<details><summary>`Session`（`app`）: 145 メソッド</summary>
+<details><summary>`Session`（`app`）: 157 メソッド</summary>
 
 | RPC 名 | SDK の名前 | 非推奨の別名 |
 |---|---|---|
@@ -342,6 +344,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 | `app.describe_api` | `app.describe_api()` |  |
 | `app.get_focus_hud` | `app.get_focus_hud()` |  |
 | `app.get_language` | `app.get_language()` |  |
+| `app.get_ui_style` | `app.get_ui_style()` |  |
 | `app.grab_gui_diagnostic` | `app.grab_gui_diagnostic()` |  |
 | `app.import_csv` | `app.import_csv()` |  |
 | `app.import_opj` | `app.import_opj()` |  |
@@ -360,6 +363,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 | `app.set_focus_hud` | `app.set_focus_hud()` |  |
 | `app.set_language` | `app.set_language()` |  |
 | `app.set_recalc_mode` | `app.set_recalc_mode()` |  |
+| `app.set_ui_style` | `app.set_ui_style()` |  |
 | `app.set_workspace_mode` | `app.set_workspace_mode()` |  |
 | `app.supported_methods` | `app.supported_methods()` |  |
 | `app.trigger_action` | `app.trigger_action()` |  |
@@ -397,6 +401,16 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 | `graph.export_ole` | `app.export_ole()` |  |
 | `graph.merge_graphs` | `app.merge_graphs()` |  |
 | `graph.to_python` | `app.to_python()` |  |
+| `gui.click` | `app.gui_click()` |  |
+| `gui.key` | `app.gui_key()` |  |
+| `gui.layout_lint` | `app.gui_layout_lint()` |  |
+| `gui.record_start` | `app.gui_record_start()` |  |
+| `gui.record_status` | `app.gui_record_status()` |  |
+| `gui.record_stop` | `app.gui_record_stop()` |  |
+| `gui.replay` | `app.gui_replay()` |  |
+| `gui.screenshot` | `app.gui_screenshot()` |  |
+| `gui.tree` | `app.gui_tree()` |  |
+| `gui.ui_lint` | `app.gui_ui_lint()` |  |
 | `matrix.create`<br>`matrix.set_data` | `app.create_matrix()` |  |
 | `ping` | `app.ping()` |  |
 | `plot.3d_function` | `app.plot_3d_function()` |  |
@@ -527,7 +541,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 </details>
 
-<details><summary>`GraphProxy`（`g = app.graph("名前")`）: 73 メソッド</summary>
+<details><summary>`GraphProxy`（`g = app.graph("名前")`）: 74 メソッド</summary>
 
 | RPC 名 | SDK の名前 | 非推奨の別名 |
 |---|---|---|
@@ -581,6 +595,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 | `graph.set_colorbar` | `g.set_colorbar()` |  |
 | `graph.set_curve_style` | `g.set_curve_style()` |  |
 | `graph.set_curve_visible` | `g.set_curve_visible()` |  |
+| `graph.set_frame_linewidth` | `g.set_frame_linewidth()` |  |
 | `graph.set_grid` | `g.set_grid()` |  |
 | `graph.set_legend` | `g.set_legend()` |  |
 | `graph.set_page_size` | `g.set_page_size()` |  |

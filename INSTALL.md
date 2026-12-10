@@ -132,11 +132,11 @@ pwsh scripts/build-windows-installer.ps1
 ```
 
 This script:
-1. Stages `ToriGraph.exe`, `scidavis.exe` alias, translations, `fitPlugins/`, Qt5/GSL/muParser/MSVC runtime DLLs, `manual/`, `python/`, and license files into `dist/ToriGraph-win64/`.
+1. Stages `ToriGraph.exe`, translations, `fitPlugins/`, Qt5/GSL/muParser/MSVC runtime DLLs, `manual/`, `python/`, and license files into `dist/ToriGraph-win64/`.
 2. Runs staged smoke checks (`ToriGraph.exe --version` and `ToriGraph.exe --headless --help` with `QT_QPA_PLATFORM=offscreen`).
 3. Creates `dist/ToriGraph-<version>-win64-portable.zip`.
 4. Compiles [`installer/ToriGraph.iss`](installer/ToriGraph.iss) with **Inno Setup 6** (`ISCC.exe`) if installed to produce `dist/ToriGraph-<version>-win64-setup.exe`.
-5. Generates `dist/SHA256SUMS.txt`.
+5. Generates `dist/SHA256SUMS.txt` (used by `AutoUpdater` for integrity verification on GitHub Releases).
 
 > [!WARNING]
 > **Intel MKL is strictly prohibited in redistributions.** `scripts/build-windows-installer.ps1` inspects `libcblas.dll`, `libblas.dll`, and `liblapack.dll` and aborts if any references `mkl_rt`. Always build release environments against netlib BLAS (`libblas=*=*netlib` / `libcblas=*=*netlib`) or OpenBLAS.
