@@ -71,6 +71,14 @@
 
 namespace {
 
+static QString formatOriginDisabledTip(const QString &baseTip, bool enabled,
+                                      const QString &disabledReason)
+{
+    if (enabled || disabledReason.trimmed().isEmpty())
+        return baseTip;
+    return QStringLiteral("%1 — %2").arg(baseTip, disabledReason);
+}
+
 void registerOriginToolbarTranslations()
 {
     static std::once_flag s_once;
@@ -94,8 +102,8 @@ void registerOriginToolbarTranslations()
         reg("Switch UI", "UI 切替");
         reg("UI", "UI");
         reg("Switch to ToriGraph UI (Ribbon)", "ToriGraph UI (リボン) に切替");
-        reg("Switch to ToriGraph Ribbon UI?\n\nYou can return to OriginPro UI anytime from View -> UI Style.",
-            "ToriGraph リボン UI に切り替えますか？\n\n「表示」→「UIスタイル」からいつでも OriginPro UI に戻せます。");
+        reg("Switch to ToriGraph Ribbon UI?\n\nYou can return to GUI 1.0.0 anytime from View -> UI Style.",
+            "ToriGraph リボン UI に切り替えますか？\n\n「表示」→「UIスタイル」からいつでも GUI 1.0.0 に戻せます。");
         reg("Subwindow Workspace (MDI)", "サブウィンドウ表示 (MDI)");
         reg("ISIJ Style", "ISIJ様式");
         reg("Slide Style", "スライド様式");
@@ -464,7 +472,7 @@ void OriginStyleUiManager::buildOriginToolbars()
         tb->setProperty("originStyleToolbar", true);
         tb->setIconSize(QSize(26, 26));
         tb->setMovable(true);
-        tb->setFloatable(false);
+        tb->setFloatable(true);
         d_app->addToolBar(area, tb);
         connect(tb, &QToolBar::visibilityChanged, this, [this, tb](bool vis) {
             if (d_active && !d_programmatic_tb_vis)
@@ -1019,7 +1027,7 @@ void OriginStyleUiManager::buildOriginToolbars()
         if (!ApplicationWindow::isNonInteractiveContext(d_app)) {
             const QMessageBox::StandardButton ans = QMessageBox::question(
                     d_app, tr("Switch UI"),
-                    tr("Switch to ToriGraph Ribbon UI?\n\nYou can return to OriginPro UI anytime from View -> UI Style."),
+                    tr("Switch to ToriGraph Ribbon UI?\n\nYou can return to GUI 1.0.0 anytime from View -> UI Style."),
                     QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
             if (ans != QMessageBox::Yes)
                 return;
@@ -1030,26 +1038,13 @@ void OriginStyleUiManager::buildOriginToolbars()
     d_tb_torigraph->addWidget(d_std_switch_ui_btn);
 
     // -------------------------------------------------------------------------
-    // 4. Tools Toolbar (Vertical strip next to MDI Canvas inside centralWorkspaceRowLayout)
+    // 4. Tools Toolbar (Dockable & floatable Left toolbar, A-14)
     // -------------------------------------------------------------------------
-    if (QHBoxLayout *rowLayout = d_app->centralWorkspaceRowLayout()) {
-        QWidget *parentWidget = d_app->centralWidget() ? d_app->centralWidget()
-                                                       : static_cast<QWidget *>(d_app);
-        d_tb_tools = new QToolBar(tr("Tools"), parentWidget);
-        d_tb_tools->setObjectName(QStringLiteral("OriginToolbar_Tools"));
-        d_tb_tools->setAccessibleName(tr("Tools"));
-        d_tb_tools->setProperty("originStyleToolbar", true);
-        d_tb_tools->setOrientation(Qt::Vertical);
-        d_tb_tools->setIconSize(QSize(26, 26));
-        d_tb_tools->setMovable(false);
-        d_tb_tools->setFloatable(false);
-        d_tb_tools->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        rowLayout->insertWidget(0, d_tb_tools);
-    } else {
-        d_tb_tools = makeToolbar(QStringLiteral("OriginToolbar_Tools"), tr("Tools"),
-                                 Qt::LeftToolBarArea);
-        d_tb_tools->setOrientation(Qt::Vertical);
-    }
+    d_tb_tools = makeToolbar(QStringLiteral("OriginToolbar_Tools"), tr("Tools"),
+                             Qt::LeftToolBarArea);
+    d_tb_tools->setOrientation(Qt::Vertical);
+    d_tb_tools->setMovable(true);
+    d_tb_tools->setFloatable(true);
     addMirroredBtn(d_tb_tools, d_app->btnPointer, QStringLiteral("OriginTbTools_PointerBtn"),
                    QString(), tr("Pointer"));
 
@@ -1214,26 +1209,13 @@ void OriginStyleUiManager::buildOriginToolbars()
                    QString(), tr("Contour / Heatmap"));
 
     // -------------------------------------------------------------------------
-    // 6. Graph Toolbar (Vertical strip on right edge of MDI Canvas, left of Object Manager)
+    // 6. Graph Toolbar (Dockable & floatable Right toolbar, A-14)
     // -------------------------------------------------------------------------
-    if (QHBoxLayout *rowLayout = d_app->centralWorkspaceRowLayout()) {
-        QWidget *parentWidget = d_app->centralWidget() ? d_app->centralWidget()
-                                                       : static_cast<QWidget *>(d_app);
-        d_tb_graph = new QToolBar(tr("Graph"), parentWidget);
-        d_tb_graph->setObjectName(QStringLiteral("OriginToolbar_Graph"));
-        d_tb_graph->setAccessibleName(tr("Graph"));
-        d_tb_graph->setProperty("originStyleToolbar", true);
-        d_tb_graph->setOrientation(Qt::Vertical);
-        d_tb_graph->setIconSize(QSize(26, 26));
-        d_tb_graph->setMovable(false);
-        d_tb_graph->setFloatable(false);
-        d_tb_graph->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Expanding);
-        rowLayout->addWidget(d_tb_graph);
-    } else {
-        d_tb_graph = makeToolbar(QStringLiteral("OriginToolbar_Graph"), tr("Graph"),
-                                 Qt::RightToolBarArea);
-        d_tb_graph->setOrientation(Qt::Vertical);
-    }
+    d_tb_graph = makeToolbar(QStringLiteral("OriginToolbar_Graph"), tr("Graph"),
+                             Qt::RightToolBarArea);
+    d_tb_graph->setOrientation(Qt::Vertical);
+    d_tb_graph->setMovable(true);
+    d_tb_graph->setFloatable(true);
     addMirroredBtn(d_tb_graph, d_app->actionAddLayer, QStringLiteral("OriginTbGraph_AddLayerBtn"),
                    QString(), tr("Add Layer"));
     addMirroredBtn(d_tb_graph, d_app->actionAddLinkedLayer,
@@ -1551,24 +1533,38 @@ void OriginStyleUiManager::syncMirroredButtonsForWindow(MyWidget *w)
         if (!b.btn || !b.act)
             continue;
         bool allowedInContext = true;
+        QString disabledReason;
         QWidget *parentTb = b.btn->parentWidget();
         if (parentTb == d_tb_column && b.btn == d_col_btn_stats) {
             allowedInContext = hasColTarget;
+            if (!allowedInContext)
+                disabledReason = tr("Disabled: activate a Worksheet with columns");
         } else if (parentTb == d_tb_2dgraphs) {
             allowedInContext = canPlot2D;
+            if (!allowedInContext)
+                disabledReason = tr("Disabled: activate a Worksheet or Matrix");
         } else if (parentTb == d_tb_graph || parentTb == d_tb_object_edit) {
             allowedInContext = isGraph2D;
+            if (!allowedInContext)
+                disabledReason = tr("Disabled: activate a 2D Graph");
         } else if (parentTb == d_tb_tools) {
             // Keep Pointer enabled in all windows; graph-only tools require a 2D graph.
             allowedInContext = (d_app && b.act == d_app->btnPointer) || isGraph2D;
+            if (!allowedInContext)
+                disabledReason = tr("Disabled: activate a 2D Graph");
         } else if (parentTb == d_tb_format && d_app
                    && (b.act == d_app->actionFormatPainter
                        || b.act == d_app->actionCopyGraphFormat
                        || b.act == d_app->actionPasteGraphFormat)) {
             allowedInContext = isGraph2D;
+            if (!allowedInContext)
+                disabledReason = tr("Disabled: activate a 2D Graph");
         }
 
-        b.btn->setEnabled(allowedInContext && b.act->isEnabled());
+        const bool effEnabled = allowedInContext && b.act->isEnabled();
+        if (allowedInContext && !b.act->isEnabled())
+            disabledReason = tr("Disabled: unavailable for the current window or selection");
+        b.btn->setEnabled(effEnabled);
         b.btn->setCheckable(b.act->isCheckable());
         if (b.act->isCheckable())
             b.btn->setChecked(b.act->isChecked());
@@ -1577,22 +1573,25 @@ void OriginStyleUiManager::syncMirroredButtonsForWindow(MyWidget *w)
         QString tip = cleanActionLabelForToolbarTip(b.act, b.fallbackTip);
         if (!b.act->shortcut().isEmpty())
             tip += QStringLiteral(" (%1)").arg(b.act->shortcut().toString(QKeySequence::NativeText));
-        b.btn->setToolTip(tip);
+        b.btn->setToolTip(formatOriginDisabledTip(tip, effEnabled, disabledReason));
         b.btn->setAccessibleName(cleanActionLabelForToolbarTip(b.act, b.fallbackTip));
     }
 
-    auto appendDirectShortcutTip = [](QToolButton *b, QAction *act, const QString &base) {
+    auto appendDirectShortcutTip = [](QToolButton *b, QAction *act, const QString &base,
+                                      const QString &disabledReason) {
         if (!b)
             return;
         QString tip = base;
         if (act && !act->shortcut().isEmpty())
             tip += QStringLiteral(" (%1)").arg(act->shortcut().toString(QKeySequence::NativeText));
-        b->setToolTip(tip);
+        b->setToolTip(formatOriginDisabledTip(tip, b->isEnabled(), disabledReason));
         b->setAccessibleName(base);
     };
-    appendDirectShortcutTip(d_col_btn_add, d_act_add_column, tr("Add Column"));
+    appendDirectShortcutTip(d_col_btn_add, d_act_add_column, tr("Add Column"),
+                            tr("Disabled: activate a Worksheet"));
     appendDirectShortcutTip(d_col_btn_formula, d_act_col_props,
-                            tr("Set Column Values / Formula..."));
+                            tr("Set Column Values / Formula..."),
+                            tr("Disabled: activate a Worksheet with columns"));
 }
 
 void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
@@ -1617,19 +1616,61 @@ void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
 
     Table *tbl = isTbl ? qobject_cast<Table *>(w) : nullptr;
     const bool hasColTarget = (tbl && tbl->numCols() > 0);
-    for (QToolButton *b : { d_col_btn_x, d_col_btn_y, d_col_btn_z, d_col_btn_yerr,
-                            d_col_btn_xerr, d_col_btn_label, d_col_btn_none,
-                            d_col_btn_formula, d_col_btn_sort_asc, d_col_btn_sort_desc }) {
-        if (b)
-            b->setEnabled(hasColTarget);
-    }
-    if (d_col_btn_add)
+    const QString colDisabledReason = tr("Disabled: activate a Worksheet with columns");
+    auto updateColTip = [&](QToolButton *b, const QString &baseTip, bool en) {
+        if (!b)
+            return;
+        b->setEnabled(en);
+        b->setToolTip(formatOriginDisabledTip(baseTip, en, colDisabledReason));
+    };
+    updateColTip(d_col_btn_x, tr("Set as X"), hasColTarget);
+    updateColTip(d_col_btn_y, tr("Set as Y"), hasColTarget);
+    updateColTip(d_col_btn_z, tr("Set as Z"), hasColTarget);
+    updateColTip(d_col_btn_yerr, tr("Set as Y Error"), hasColTarget);
+    updateColTip(d_col_btn_xerr, tr("Set as X Error"), hasColTarget);
+    updateColTip(d_col_btn_label, tr("Set as Label"), hasColTarget);
+    updateColTip(d_col_btn_none, tr("Disregard / None"), hasColTarget);
+    updateColTip(d_col_btn_formula, tr("Set Column Values / Formula..."), hasColTarget);
+    updateColTip(d_col_btn_sort_asc, tr("Sort Ascending"), hasColTarget);
+    updateColTip(d_col_btn_sort_desc, tr("Sort Descending"), hasColTarget);
+
+    if (d_col_btn_add) {
         d_col_btn_add->setEnabled(tbl != nullptr);
+        d_col_btn_add->setToolTip(formatOriginDisabledTip(tr("Add Column"), tbl != nullptr,
+                                                          tr("Disabled: activate a Worksheet")));
+    }
     if (d_tb_object_edit) {
+        const QString gDisabledReason = tr("Disabled: activate a 2D Graph");
         for (QToolButton *b : d_tb_object_edit->findChildren<QToolButton *>()) {
-            if (b)
-                b->setEnabled(isGraph2D);
+            if (!b)
+                continue;
+            b->setEnabled(isGraph2D);
+            const QString base = b->accessibleName().isEmpty() ? b->text() : b->accessibleName();
+            if (!base.isEmpty())
+                b->setToolTip(formatOriginDisabledTip(base, isGraph2D, gDisabledReason));
         }
+    }
+    if (d_tools_reader_btn) {
+        d_tools_reader_btn->setEnabled(isGraph2D);
+        d_tools_reader_btn->setToolTip(formatOriginDisabledTip(
+                cleanActionLabelForToolbarTip(d_app->btnPicker, tr("Screen Reader")), isGraph2D,
+                tr("Disabled: activate a 2D Graph")));
+    }
+    if (d_tools_selector_btn) {
+        d_tools_selector_btn->setEnabled(isGraph2D);
+        d_tools_selector_btn->setToolTip(formatOriginDisabledTip(
+                cleanActionLabelForToolbarTip(d_app->btnSelect, tr("Data Selector")), isGraph2D,
+                tr("Disabled: activate a 2D Graph")));
+    }
+    if (d_fmt_preset_isij_btn) {
+        d_fmt_preset_isij_btn->setToolTip(formatOriginDisabledTip(
+                tr("ISIJ 85mm Preset (85mm, 10/9/8pt, 600 DPI)"), isGraph2D,
+                tr("Disabled: activate a 2D Graph")));
+    }
+    if (d_fmt_preset_slide_btn) {
+        d_fmt_preset_slide_btn->setToolTip(formatOriginDisabledTip(
+                tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"), isGraph2D,
+                tr("Disabled: activate a 2D Graph")));
     }
 
     syncMirroredButtonsForWindow(w);
@@ -1763,7 +1804,27 @@ void OriginStyleUiManager::retranslateOriginToolbars()
         d_fmt_preset_slide_btn->setAccessibleName(tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"));
         d_fmt_preset_slide_btn->setToolTip(tr("Lab Slide Preset (18pt @ 140%, 83.3mm)"));
     }
-    syncMirroredButtons();
+
+    // B-44: Refresh icons & accessible names across mirrored and special toolbar buttons
+    for (const MirroredButtonBinding &b : d_mirrored_buttons) {
+        if (!b.btn)
+            continue;
+        const int px = b.btn->iconSize().width() > 0 ? b.btn->iconSize().width() : 26;
+        if (!b.iconId.isEmpty())
+            b.btn->setIcon(IconLoader::duotoneIcon(b.iconId, px, false));
+        else if (b.act && !b.act->icon().isNull())
+            b.btn->setIcon(b.act->icon());
+    }
+    if (d_tools_reader_btn) {
+        d_tools_reader_btn->setAccessibleName(
+                cleanActionLabelForToolbarTip(d_app ? d_app->btnPicker : nullptr, tr("Screen Reader")));
+    }
+    if (d_tools_selector_btn) {
+        d_tools_selector_btn->setAccessibleName(
+                cleanActionLabelForToolbarTip(d_app ? d_app->btnSelect : nullptr, tr("Data Selector")));
+    }
+    updateToolbarsForWindow(d_bound_window ? d_bound_window.data()
+                                           : (d_app ? d_app->activeWindow() : nullptr));
     syncFormatToolbarFromSelection();
     for (QToolBar *tb : originToolBars()) {
         if (tb && tb->layout()) {
@@ -1800,7 +1861,7 @@ void OriginStyleUiManager::showCustomizeToolbarsDialog()
     dlg.setMinimumWidth(340);
 
     QVBoxLayout *vbox = new QVBoxLayout(&dlg);
-    QLabel *hdr = new QLabel(tr("Select toolbars to display in Origin mode:"), &dlg);
+    QLabel *hdr = new QLabel(tr("Select toolbars to display in GUI 1.0.0:"), &dlg);
     vbox->addWidget(hdr);
 
     QListWidget *list = new QListWidget(&dlg);

@@ -2035,6 +2035,7 @@ private:
     bool d_explorer_auto_collapsed_for_split = false;
     bool d_suppress_delete_folder_undo_clear = false;
     bool d_in_insert_translated_strings = false;
+    QString d_persisted_ui_style = QStringLiteral("origin");
     QPointer<MultiLayer> d_last_copied_layer_source_ml;
     void updateEmptyGraphPanePlaceholder();
     void rebuildStylePresetsMenu();

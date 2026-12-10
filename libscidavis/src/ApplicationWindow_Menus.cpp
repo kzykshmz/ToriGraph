@@ -773,7 +773,7 @@ void ApplicationWindow::insertTranslatedStrings()
         d_btn_explorer_new_graph->setToolTip(tr("New 2D Graph"));
     if (d_btn_tabbed_view) {
         d_btn_tabbed_view->setText(tr("Tabbed View"));
-        d_btn_tabbed_view->setToolTip(tr("Toggle Origin-style Tabbed Workspace vs SubWindows"));
+        d_btn_tabbed_view->setToolTip(tr("Toggle Tabbed Workspace vs SubWindows"));
     }
 
     logWindow.setWindowTitle(tr("Results Log"));
@@ -1953,10 +1953,6 @@ void ApplicationWindow::customMenu(MyWidget *w)
                     || tt == QString::fromUtf8("次元(&D)")) {
                     ta->setText(
                             QCoreApplication::translate("OriginStyleUiManager", "Dimensio&ns"));
-                } else if (tt == QLatin1String("&Find and Replace...")
-                           || tt == QString::fromUtf8("検索と置換(&F)...")) {
-                    ta->setText(QCoreApplication::translate("OriginStyleUiManager",
-                                                            "Find and &Replace..."));
                 }
             }
             tableMenu->addSeparator();
@@ -2993,7 +2989,7 @@ static void addInlineEditEntries(QMenu *menu, Graph *g, Legend *leg, int rowUnde
             if (label.isEmpty())
                 continue;
             if (!rows) {
-                rows = menu->addMenu(ApplicationWindow::tr("Edit Legend &Row"));
+                rows = menu->addMenu(ApplicationWindow::tr("Edit Legend Ro&w"));
                 rows->setObjectName(QStringLiteral("MarkerLegendRowMenu"));
             }
             QAction *a = rows->addAction(label);
@@ -3072,13 +3068,13 @@ QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
     }
 
     if (g->arrowMarkerSelected()) {
-        markerMenu->addAction(tr("&Properties..."), this, SLOT(showLineDialog()));
+        markerMenu->addAction(tr("Propertie&s..."), this, SLOT(showLineDialog()));
     } else if (g->imageMarkerSelected()) {
-        markerMenu->addAction(tr("&Properties..."), this, SLOT(showImageDialog()));
+        markerMenu->addAction(tr("Propertie&s..."), this, SLOT(showImageDialog()));
     } else if (isPrimaryLegend) {
         QPointer<MultiLayer> mlGuard(ml);
         QPointer<Graph> gGuard(g);
-        markerMenu->addAction(tr("Legend &Properties..."), this, [this, mlGuard]() {
+        markerMenu->addAction(tr("Le&gend Properties..."), this, [this, mlGuard]() {
             if (d_graph_inspector_dock) {
                 if (mlGuard)
                     d_graph_inspector_dock->setTargetMultiLayer(mlGuard.data());
@@ -3111,7 +3107,7 @@ QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
             frameAct->setCheckable(true);
             frameAct->setChecked(hasFrame);
         }
-        markerMenu->addAction(tr("&Reconstruct Legend (Ctrl+L)"), this,
+        markerMenu->addAction(tr("Reconstruct &Legend (Ctrl+L)"), this,
                               [this, mlGuard, gGuard]() {
                                   if (gGuard) {
                                       const QString before = mlGuard
@@ -3125,7 +3121,7 @@ QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
                                   }
                               });
         if (Legend *leg = dynamic_cast<Legend *>(g->selectedMarkerPtr())) {
-            QMenu *colMenu = markerMenu->addMenu(tr("Legend &Columns"));
+            QMenu *colMenu = markerMenu->addMenu(tr("Legend Colu&mns"));
             for (int ncols = 1; ncols <= 4; ++ncols) {
                 QAction *actCol = colMenu->addAction(
                         (ncols == 1) ? tr("&1 Column (Vertical)")
@@ -3146,7 +3142,7 @@ QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
             }
         }
     } else {
-        markerMenu->addAction(tr("Edit &Text / Properties..."), this, SLOT(showTextDialog()));
+        markerMenu->addAction(tr("Edit Te&xt / Properties..."), this, SLOT(showTextDialog()));
     }
 
     markerMenu->addSeparator();
@@ -3174,7 +3170,7 @@ QMenu *ApplicationWindow::showMarkerPopupMenuImpl()
         alignMenu->addAction(tr("Send to Bac&k"), this, SLOT(sendSelectedObjectToBack()));
     }
     markerMenu->addSeparator();
-    markerMenu->addAction(IconLoader::load("cut"), tr("&Cut"), this, SLOT(cutSelection()));
+    markerMenu->addAction(IconLoader::load("cut"), tr("Cu&t"), this, SLOT(cutSelection()));
     markerMenu->addAction(IconLoader::load("copy"), tr("&Copy"), this, SLOT(copySelection()));
     markerMenu->addAction(IconLoader::load("clear"), tr("&Delete"), this,
                           SLOT(clearSelection()));
@@ -3343,9 +3339,7 @@ void ApplicationWindow::showCurveContextMenu(int curveKey)
         return;
     MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     Graph *g = ml ? ml->activeGraph() : nullptr;
-    const QPoint pos = isOriginProUiStyle() ? QCursor::pos()
-                                            : ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml);
-    m->exec(pos);
+    m->exec(ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml));
     m->deleteLater();
 }
 
@@ -3356,9 +3350,7 @@ void ApplicationWindow::showMarkerPopupMenu()
         return;
     MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     Graph *g = ml ? ml->activeGraph() : nullptr;
-    const QPoint pos = isOriginProUiStyle() ? QCursor::pos()
-                                            : ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml);
-    m->exec(pos);
+    m->exec(ToriUx::menuPosOutsideGraph(m, QCursor::pos(), g, ml));
     m->deleteLater();
 }
 
@@ -3372,10 +3364,7 @@ void ApplicationWindow::showGraphContextMenu()
     QMenu cm(this);
     buildGraphContextMenu(cm, plot, false);
     ModernUiTheme::upgradeMenuIcons(&cm);
-    const QPoint pos = isOriginProUiStyle()
-            ? QCursor::pos()
-            : ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot);
-    cm.exec(pos);
+    cm.exec(ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot));
 }
 
 void ApplicationWindow::showLayerButtonContextMenu()
@@ -3388,10 +3377,7 @@ void ApplicationWindow::showLayerButtonContextMenu()
     QMenu cm(this);
     buildGraphContextMenu(cm, plot, true);
     ModernUiTheme::upgradeMenuIcons(&cm);
-    const QPoint pos = isOriginProUiStyle()
-            ? QCursor::pos()
-            : ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot);
-    cm.exec(pos);
+    cm.exec(ToriUx::menuPosOutsideGraph(&cm, QCursor::pos(), plot->activeGraph(), plot));
 }
 
 void ApplicationWindow::showWindowContextMenu()
@@ -3407,8 +3393,7 @@ void ApplicationWindow::showWindowContextMenu()
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(w)) {
         buildGraphContextMenu(cm, ml, false);
         ModernUiTheme::upgradeMenuIcons(&cm);
-        if (!isOriginProUiStyle())
-            execPos = ToriUx::menuPosOutsideGraph(&cm, execPos, ml->activeGraph(), ml);
+        execPos = ToriUx::menuPosOutsideGraph(&cm, execPos, ml->activeGraph(), ml);
     } else if (w->inherits("Graph3D")) {
         Graph3D *g = (Graph3D *)w;
         if (!g->hasData()) {
@@ -4072,12 +4057,12 @@ void ApplicationWindow::createActions()
     d_plot_mapper->setMapping(actionPlotVerticalBars, Graph::VerticalBars);
 
     actionPlotStackedBars =
-            new QAction(IconLoader::load("plot-bars"), tr("Stacked &Bars"), this);
+            new QAction(IconLoader::load("plot-bars-stacked"), tr("Stacked &Bars"), this);
     actionPlotStackedBars->setToolTip(tr("Stacked Bars"));
     connect(actionPlotStackedBars, SIGNAL(triggered()), this, SLOT(plotStackedBars()));
 
     actionPlotStackedBars100 =
-            new QAction(IconLoader::load("plot-bars"), tr("100% Stac&ked Bars"), this);
+            new QAction(IconLoader::load("plot-bars-stacked-100"), tr("100% Stac&ked Bars"), this);
     actionPlotStackedBars100->setToolTip(tr("100% Stacked Bars"));
     connect(actionPlotStackedBars100, SIGNAL(triggered()), this, SLOT(plotStackedBars100()));
 
@@ -4088,13 +4073,13 @@ void ApplicationWindow::createActions()
     d_plot_mapper->setMapping(actionPlotHorizontalBars, Graph::HorizontalBars);
 
     actionPlotStackedHorizontalBars =
-            new QAction(IconLoader::load("plot-hbar"), tr("Stacked Ho&rizontal Bars"), this);
+            new QAction(IconLoader::load("plot-hbar-stacked"), tr("Stacked Ho&rizontal Bars"), this);
     actionPlotStackedHorizontalBars->setToolTip(tr("Stacked Horizontal Bars"));
     connect(actionPlotStackedHorizontalBars, SIGNAL(triggered()), this,
             SLOT(plotStackedHorizontalBars()));
 
     actionPlotStackedHorizontalBars100 = new QAction(
-            IconLoader::load("plot-hbar"), tr("100% Stacked Hori&zontal Bars"), this);
+            IconLoader::load("plot-hbar-stacked-100"), tr("100% Stacked Hori&zontal Bars"), this);
     actionPlotStackedHorizontalBars100->setToolTip(tr("100% Stacked Horizontal Bars"));
     connect(actionPlotStackedHorizontalBars100, SIGNAL(triggered()), this,
             SLOT(plotStackedHorizontalBars100()));
@@ -5171,7 +5156,7 @@ void ApplicationWindow::createActions()
 
     actionUiStyleOriginPro = new QAction(
             IconLoader::duotoneIcon(QStringLiteral("origin-ui-style")),
-            tr("OriginPro Style"), this);
+            tr("GUI 1.0.0"), this);
     actionUiStyleOriginPro->setObjectName(QStringLiteral("actionUiStyleOriginPro"));
     actionUiStyleOriginPro->setCheckable(true);
     uiStyleGroup->addAction(actionUiStyleOriginPro);
@@ -5968,7 +5953,7 @@ void ApplicationWindow::translateActionsStrings()
     if (actionTabbedWorkspaceView) {
         actionTabbedWorkspaceView->setText(tr("Tabbed Workspace &View"));
         actionTabbedWorkspaceView->setToolTip(
-                tr("Switch workspace between Origin-style Tabbed View and SubWindows"));
+                tr("Switch workspace between Tabbed View and SubWindows"));
     }
     if (actionLangJapanese) {
         actionLangJapanese->setText(tr("日本語 (&Japanese)"));
@@ -6541,9 +6526,9 @@ void ApplicationWindow::translateActionsStrings()
         actionUiStyleToriGraph->setToolTip(tr("Use ToriGraph Modern Ribbon Interface"));
     }
     if (actionUiStyleOriginPro) {
-        actionUiStyleOriginPro->setText(tr("OriginPro Style"));
+        actionUiStyleOriginPro->setText(tr("GUI 1.0.0"));
         actionUiStyleOriginPro->setToolTip(
-                tr("Use OriginPro-Compatible Menu and 4-Edge Toolbar Interface"));
+                tr("Use Classic Menu and 4-Edge Toolbar Interface (GUI 1.0.0)"));
     }
     if (d_origin_ui)
         d_origin_ui->retranslateUi();

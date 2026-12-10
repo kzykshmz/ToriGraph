@@ -2613,6 +2613,7 @@ void MultiLayer::showStylePresetManagerDialog(ApplicationWindow *app, MultiLayer
 
     // Right column: Scrollable parameter editor + global defaults so 911x512 screens fit cleanly
     QScrollArea *rightScroll = new QScrollArea(&dlg);
+    rightScroll->setFocusPolicy(Qt::NoFocus);
     rightScroll->setWidgetResizable(true);
     rightScroll->setFrameShape(QFrame::NoFrame);
     QWidget *rightScrollContent = new QWidget(rightScroll);

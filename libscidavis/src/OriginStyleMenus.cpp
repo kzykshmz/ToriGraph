@@ -354,8 +354,12 @@ void OriginStyleUiManager::buildOriginMenus()
     connect(d_act_col_props, &QAction::triggered, this, [this]() {
         if (!d_app)
             return;
-        if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow()))
+        if (Table *tbl = qobject_cast<Table *>(d_app->activeWindow())) {
             tbl->showColumnPropertiesDialog(qMax(0, tbl->firstSelectedColumn()));
+        } else if (Matrix *mat = qobject_cast<Matrix *>(d_app->activeWindow())) {
+            if (mat->d_future_matrix)
+                mat->d_future_matrix->editFormula();
+        }
     });
 
     d_act_col_type_format =
@@ -1077,9 +1081,6 @@ void OriginStyleUiManager::populateWorksheetMenu(Table *tbl)
                 || wt == QString::fromUtf8("行数・列数の設定(&D)")
                 || wt == QString::fromUtf8("次元(&D)")) {
                 wa->setText(tr("Dimensio&ns"));
-            } else if (wt == QLatin1String("&Find and Replace...")
-                       || wt == QString::fromUtf8("検索と置換(&F)...")) {
-                wa->setText(tr("Find and &Replace..."));
             }
         }
         d_menu_worksheet->setTitle(tr("Wor&ksheet"));
@@ -1193,6 +1194,23 @@ void OriginStyleUiManager::populateGraphMenu(WindowKind kind)
         d_menu_graph->addAction(d_app->actionUnzoom);
     if (d_act_replot)
         d_menu_graph->addAction(d_act_replot);
+
+    // P5: Surface PowerPoint (.pptx / Editable OLE) and Figure Presets directly in Graph menu
+    QAction *actPptx = d_app->findChild<QAction *>(QStringLiteral("actionSendToPowerPoint"));
+    if (actPptx || d_app->actionCopyGraphOle || d_app->stylePresetsMenu) {
+        d_menu_graph->addSeparator();
+        QMenu *pptSub = d_menu_graph->addMenu(tr("PowerPoint && Figure &Presets"));
+        pptSub->setObjectName(QStringLiteral("OriginMenu_Graph_PowerPointPresets"));
+        pptSub->setFont(d_app->appFont);
+        if (actPptx)
+            pptSub->addAction(actPptx);
+        if (d_app->actionCopyGraphOle)
+            pptSub->addAction(d_app->actionCopyGraphOle);
+        if (d_app->stylePresetsMenu) {
+            pptSub->addSeparator();
+            pptSub->addMenu(d_app->stylePresetsMenu);
+        }
+    }
 }
 
 void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
@@ -1718,6 +1736,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     }
 
     const bool isTbl = (kind == WindowKind::Table);
+    const bool isMatrix = (kind == WindowKind::Matrix);
     const bool isGraph2D = (kind == WindowKind::Graph2D);
     const bool isGraph3D = (kind == WindowKind::Graph3D);
     if (d_act_copy_with_headers)
@@ -1727,7 +1746,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     if (d_act_normalize_cols)
         d_act_normalize_cols->setEnabled(isTbl);
     if (d_act_col_props)
-        d_act_col_props->setEnabled(isTbl);
+        d_act_col_props->setEnabled(isTbl || isMatrix);
     if (d_act_col_type_format)
         d_act_col_type_format->setEnabled(isTbl);
     if (d_act_toggle_comments)
@@ -1787,6 +1806,8 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         d_app->actionSaveNote->setEnabled(kind == WindowKind::Note);
     if (d_app->actionManageDialogThemes)
         d_app->actionManageDialogThemes->setVisible(true);
+    if (QAction *actPptx = d_app->findChild<QAction *>(QStringLiteral("actionSendToPowerPoint")))
+        actPptx->setEnabled(true);
     syncOriginShortcutsForWindow(kind);
 
     if (d_menu_window) {
@@ -2024,6 +2045,7 @@ void OriginStyleUiManager::retranslateOriginMenus()
     populateHelpMenu();
     if (d_active)
         syncOriginShortcutsForWindow(d_last_menu_kind);
+    retranslateOriginToolbars();
 }
 
 void OriginStyleUiManager::refreshActionTooltipWithShortcut(QAction *act, const QString &baseTip)
@@ -2049,207 +2071,272 @@ void OriginStyleUiManager::refreshActionTooltipWithShortcut(QAction *act, const 
     act->setToolTip(key.isEmpty() ? tip : QStringLiteral("%1 (%2)").arg(tip, key));
 }
 
+static QString cleanOriginActionTextForTip(const QAction *act)
+{
+    if (!act)
+        return QString();
+    QString out;
+    const QString raw = act->text();
+    out.reserve(raw.size());
+    for (int i = 0; i < raw.size(); ++i) {
+        const QChar ch = raw.at(i);
+        if (ch == QLatin1Char('&')) {
+            if (i + 1 < raw.size() && raw.at(i + 1) == QLatin1Char('&')) {
+                out.append(QLatin1Char('&'));
+                ++i;
+            }
+            continue;
+        }
+        out.append(ch);
+    }
+    return out.trimmed();
+}
+
+void OriginStyleUiManager::syncCtrlJFocusRouting()
+{
+    if (!d_app || !d_active)
+        return;
+
+    const WindowKind kind = classifyWindow(d_app->activeWindow());
+    const QKeySequence ctrlJ(Qt::CTRL | Qt::Key_J);
+
+    if (kind == WindowKind::Note) {
+        if (d_app->actionNoteExecute)
+            d_app->actionNoteExecute->setShortcut(ctrlJ);
+        for (int i = 0; i < d_silenced_script_exec_actions.size(); ++i) {
+            if (d_silenced_script_exec_actions.at(i))
+                d_silenced_script_exec_actions.at(i)->setShortcut(ctrlJ);
+        }
+        if (d_app->actionCopyGraphOle) {
+            d_app->actionCopyGraphOle->setShortcut(QKeySequence());
+            refreshActionTooltipWithShortcut(d_app->actionCopyGraphOle,
+                                             cleanOriginActionTextForTip(d_app->actionCopyGraphOle));
+        }
+        return;
+    }
+
+    if (d_app->actionNoteExecute)
+        d_app->actionNoteExecute->setShortcut(QKeySequence());
+
+    QWidget *fw = QApplication::focusWidget();
+    QObject *focusedScriptEdit = nullptr;
+    for (QObject *cur = fw; cur; cur = cur->parent()) {
+        if (cur->inherits("ScriptEdit")) {
+            QObject *sp = cur->parent();
+            if (!sp || !sp->inherits("Note"))
+                focusedScriptEdit = cur;
+            break;
+        }
+    }
+
+    for (QAction *act : d_app->findChildren<QAction *>()) {
+        if (!act || act == d_app->actionCopyGraphOle || act == d_app->actionNoteExecute)
+            continue;
+        QObject *par = act->parent();
+        if (!par || !par->inherits("ScriptEdit"))
+            continue;
+        if (act->shortcut() == ctrlJ) {
+            bool already = false;
+            for (int i = 0; i < d_silenced_script_exec_actions.size(); ++i) {
+                if (d_silenced_script_exec_actions.at(i) == act) {
+                    already = true;
+                    break;
+                }
+            }
+            if (!already)
+                d_silenced_script_exec_actions.append(act);
+        }
+    }
+
+    bool focusedUsesScriptCtrlJ = false;
+    for (int i = 0; i < d_silenced_script_exec_actions.size(); ++i) {
+        QAction *act = d_silenced_script_exec_actions.at(i).data();
+        if (!act)
+            continue;
+        const bool isFocusedOwner = (focusedScriptEdit != nullptr && act->parent() == focusedScriptEdit);
+        if (isFocusedOwner) {
+            act->setShortcut(ctrlJ);
+            focusedUsesScriptCtrlJ = true;
+        } else {
+            act->setShortcut(QKeySequence());
+        }
+    }
+
+    if (d_app->actionCopyGraphOle) {
+        d_app->actionCopyGraphOle->setShortcut(focusedUsesScriptCtrlJ ? QKeySequence() : ctrlJ);
+        refreshActionTooltipWithShortcut(d_app->actionCopyGraphOle,
+                                         cleanOriginActionTextForTip(d_app->actionCopyGraphOle));
+    }
+}
+
 void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
 {
     if (!d_app)
         return;
+
+    if (!d_ctrl_j_focus_hooked && qApp) {
+        d_ctrl_j_focus_hooked = true;
+        connect(qApp, &QApplication::focusChanged, this, [this](QWidget *, QWidget *) {
+            if (d_active)
+                syncCtrlJFocusRouting();
+        });
+    }
 
     auto recordClassicBaseTip = [this](QAction *act, const QString &cleanTip) {
         if (!act || d_classic_base_tips.contains(act))
             return;
         d_classic_base_tips.insert(act, act->toolTip().isEmpty() ? cleanTip : act->toolTip());
     };
-    auto setOriginKey = [this, &recordClassicBaseTip](QAction *act, const QKeySequence &seq,
-                                                      const QString &baseTip) {
+    auto setOriginKey = [this, &recordClassicBaseTip](QAction *act, const QKeySequence &seq) {
         if (!act)
             return;
-        recordClassicBaseTip(act, baseTip);
+        const QString derivedTip = cleanOriginActionTextForTip(act);
+        recordClassicBaseTip(act, derivedTip);
         act->setShortcut(seq);
-        refreshActionTooltipWithShortcut(act, baseTip);
+        refreshActionTooltipWithShortcut(act, derivedTip);
     };
 
-    // Ctrl+Q opens Set Column Values on a Worksheet in OriginPro instead of quitting the app.
+    // Ctrl+Q opens Set Column Values on a Worksheet / Matrix in GUI 1.0.0 instead of quitting.
     if (d_app->actionCloseAllWindows)
         d_app->actionCloseAllWindows->setShortcut(QKeySequence());
-    setOriginKey(d_act_col_props, QKeySequence(Qt::CTRL | Qt::Key_Q),
-                 tr("Column Properties & F(x)=..."));
+    setOriginKey(d_act_col_props, QKeySequence(Qt::CTRL | Qt::Key_Q));
+
+    // A-02: Ctrl+Shift+Z -> Redo (frees Ctrl+Y for Nonlinear Curve Fit).
+    if (d_app->actionRedo) {
+        recordClassicBaseTip(d_app->actionRedo, cleanOriginActionTextForTip(d_app->actionRedo));
+        d_app->actionRedo->setShortcuts(
+                { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z) });
+    }
 
     // A-02: Ctrl+F4 closes active window; Ctrl+W fits whole graph page.
-    setOriginKey(d_app->actionCloseWindow, QKeySequence(Qt::CTRL | Qt::Key_F4), tr("Close Window"));
-    setOriginKey(d_act_whole_page, QKeySequence(Qt::CTRL | Qt::Key_W), tr("Whole Page"));
+    setOriginKey(d_app->actionCloseWindow, QKeySequence(Qt::CTRL | Qt::Key_F4));
+    setOriginKey(d_act_whole_page, QKeySequence(Qt::CTRL | Qt::Key_W));
 
     // A-02: Ctrl+K -> Import Single ASCII; Command Palette moves cleanly to Ctrl+Alt+K.
-    setOriginKey(d_app->actionCommandPalette, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K),
-                 tr("Open Command Palette"));
-    setOriginKey(d_app->actionLoad, QKeySequence(Qt::CTRL | Qt::Key_K),
-                 tr("Import Single ASCII..."));
-    setOriginKey(d_act_import_wizard, QKeySequence(Qt::CTRL | Qt::Key_3), tr("Import Wizard..."));
-    setOriginKey(d_app->actionReimportData, QKeySequence(Qt::CTRL | Qt::Key_4),
-                 tr("Re-Import Directly"));
+    setOriginKey(d_app->actionCommandPalette, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_K));
+    setOriginKey(d_app->actionLoad, QKeySequence(Qt::CTRL | Qt::Key_K));
+    setOriginKey(d_act_import_wizard, QKeySequence(Qt::CTRL | Qt::Key_3));
+    setOriginKey(d_app->actionReimportData, QKeySequence(Qt::CTRL | Qt::Key_4));
 
     // A-02: Ctrl+U -> Options; Preferences keeps menu slot without shortcut collision.
     if (d_app->actionShowConfigureDialog)
         d_app->actionShowConfigureDialog->setShortcut(QKeySequence());
-    setOriginKey(d_act_options, QKeySequence(Qt::CTRL | Qt::Key_U), tr("Options..."));
+    setOriginKey(d_act_options, QKeySequence(Qt::CTRL | Qt::Key_U));
 
     // A-02: Ctrl+T -> Customize Toolbars globally; Table cells intercept Ctrl+T via eventFilter
     // for Paste Transposed, so leave d_act_paste_transposed->shortcut() empty to prevent Qt
-    // QShortcutMap ambiguity while still hinting "(Ctrl+T)" in its tooltip.
-    setOriginKey(d_app->actionNewTable, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B),
-                 tr("New Workbook"));
-    setOriginKey(d_act_customize_toolbars, QKeySequence(Qt::CTRL | Qt::Key_T),
-                 tr("Customize Toolbars..."));
+    // QShortcutMap ambiguity while deriving the tooltip from its translated label.
+    setOriginKey(d_app->actionNewTable, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_B));
+    setOriginKey(d_act_customize_toolbars, QKeySequence(Qt::CTRL | Qt::Key_T));
     if (d_act_paste_transposed) {
         d_act_paste_transposed->setShortcut(QKeySequence());
-        d_act_paste_transposed->setToolTip(tr("Paste Transposed (Ctrl+T)"));
+        d_act_paste_transposed->setToolTip(
+                QStringLiteral("%1 (Ctrl+T)")
+                        .arg(cleanOriginActionTextForTip(d_act_paste_transposed)));
     }
 
     // A-02: Ctrl+M / Ctrl+I -> Page Zoom Out / In (displaced New Matrix / Load Image move cleanly).
-    setOriginKey(d_app->actionNewMatrix, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_E),
-                 tr("New Matrix"));
-    setOriginKey(d_act_page_zoom_out, QKeySequence(Qt::CTRL | Qt::Key_M), tr("Zoom Out (Page)"));
-    setOriginKey(d_app->actionLoadImage, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_J),
-                 tr("Import Image"));
-    setOriginKey(d_act_page_zoom_in, QKeySequence(Qt::CTRL | Qt::Key_I), tr("Zoom In (Page)"));
+    setOriginKey(d_app->actionNewMatrix, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_E));
+    setOriginKey(d_act_page_zoom_out, QKeySequence(Qt::CTRL | Qt::Key_M));
+    setOriginKey(d_app->actionLoadImage, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_J));
+    setOriginKey(d_act_page_zoom_in, QKeySequence(Qt::CTRL | Qt::Key_I));
 
     // A-02: Ctrl+D on Table -> Add Column (Data Reader uses '3' on Graph2D).
     setOriginKey(d_act_add_column,
-                 kind == WindowKind::Table ? QKeySequence(Qt::CTRL | Qt::Key_D) : QKeySequence(),
-                 tr("Add Column"));
+                 kind == WindowKind::Table ? QKeySequence(Qt::CTRL | Qt::Key_D) : QKeySequence());
 
     // A-02: Ctrl+G -> Go to Cell on Table / Export Graph on Graph2D/3D.
-    setOriginKey(d_app->actionNewGraph, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G),
-                 tr("New Graph"));
+    setOriginKey(d_app->actionNewGraph, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_G));
     const bool isGraph = (kind == WindowKind::Graph2D || kind == WindowKind::Graph3D);
     if (isGraph) {
-        setOriginKey(d_act_go_to_cell, QKeySequence(), tr("Go to Cell..."));
-        setOriginKey(d_app->actionExportGraph, QKeySequence(Qt::CTRL | Qt::Key_G),
-                     tr("Export Graph..."));
+        setOriginKey(d_act_go_to_cell, QKeySequence());
+        setOriginKey(d_app->actionExportGraph, QKeySequence(Qt::CTRL | Qt::Key_G));
     } else {
         setOriginKey(d_act_go_to_cell,
                      kind == WindowKind::Table ? QKeySequence(Qt::CTRL | Qt::Key_G)
-                                               : QKeySequence(),
-                     tr("Go to Cell..."));
-        setOriginKey(d_app->actionExportGraph,
-                     QKeySequence(ApplicationWindow::tr("Ctrl+Shift+E")),
-                     tr("Export current graph"));
+                                               : QKeySequence());
+        setOriginKey(d_app->actionExportGraph, QKeySequence(ApplicationWindow::tr("Ctrl+Shift+E")));
     }
 
-    // A-02: Ctrl+Alt+C / Ctrl+Alt+V -> Copy / Paste Format; Ctrl+J copies page (OLE) on non-Note.
-    setOriginKey(d_app->actionCopyGraphFormat, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C),
-                 tr("Copy Format"));
-    setOriginKey(d_app->actionPasteGraphFormat, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V),
-                 tr("Paste Format"));
-    if (kind == WindowKind::Note) {
-        setOriginKey(d_app->actionNoteExecute, QKeySequence(Qt::CTRL | Qt::Key_J), tr("Execute"));
-        for (int i = 0; i < d_silenced_script_exec_actions.size(); ++i) {
-            if (d_silenced_script_exec_actions.at(i))
-                d_silenced_script_exec_actions.at(i)->setShortcut(ApplicationWindow::tr("Ctrl+J"));
-        }
-        setOriginKey(d_app->actionCopyGraphOle, QKeySequence(),
-                     tr("Copy for PowerPoint (Editable)"));
-    } else {
-        setOriginKey(d_app->actionNoteExecute, QKeySequence(), tr("Execute"));
-        const QKeySequence ctrlJ(Qt::CTRL | Qt::Key_J);
-        for (QAction *act : d_app->findChildren<QAction *>()) {
-            if (!act || act == d_app->actionCopyGraphOle || act == d_app->actionNoteExecute)
-                continue;
-            QObject *par = act->parent();
-            if (par && par->inherits("ScriptEdit") && act->shortcut() == ctrlJ) {
-                bool already = false;
-                for (int i = 0; i < d_silenced_script_exec_actions.size(); ++i) {
-                    if (d_silenced_script_exec_actions.at(i) == act) {
-                        already = true;
-                        break;
-                    }
-                }
-                if (!already)
-                    d_silenced_script_exec_actions.append(act);
-                act->setShortcut(QKeySequence());
-            }
-        }
-        setOriginKey(d_app->actionCopyGraphOle, ctrlJ,
-                     tr("Copy for PowerPoint (Editable)"));
-    }
+    // A-02: Ctrl+Alt+C / Ctrl+Alt+V -> Copy / Paste Format; Ctrl+J scoped to focused ScriptEdit / Note vs CopyGraphOle.
+    setOriginKey(d_app->actionCopyGraphFormat, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_C));
+    setOriginKey(d_app->actionPasteGraphFormat, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_V));
+    if (d_app->actionNoteExecute)
+        recordClassicBaseTip(d_app->actionNoteExecute,
+                             cleanOriginActionTextForTip(d_app->actionNoteExecute));
+    if (d_app->actionCopyGraphOle)
+        recordClassicBaseTip(d_app->actionCopyGraphOle,
+                             cleanOriginActionTextForTip(d_app->actionCopyGraphOle));
+    syncCtrlJFocusRouting();
 
     // A-02: F5 is Replot on Graph2D/3D, so move Next/Previous Window off F5/F6 onto Ctrl+Tab/Ctrl+Shift+Tab.
-    setOriginKey(d_app->actionNextWindow, QKeySequence(Qt::CTRL | Qt::Key_Tab), tr("Next Window"));
-    setOriginKey(d_app->actionPrevWindow, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab),
-                 tr("Previous Window"));
+    setOriginKey(d_app->actionNextWindow, QKeySequence(Qt::CTRL | Qt::Key_Tab));
+    setOriginKey(d_app->actionPrevWindow, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Tab));
 
     // A-02: Ctrl+Shift+O -> Color Manager; Copy Page Image moves cleanly to Ctrl+Alt+O.
-    setOriginKey(d_app->actionCopyPageImage, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O),
-                 tr("Copy as Image (High-DPI PNG)"));
-    setOriginKey(d_app->actionColorPaletteEditor, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O),
-                 tr("Color Manager..."));
+    setOriginKey(d_app->actionCopyPageImage, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_O));
+    setOriginKey(d_app->actionColorPaletteEditor, QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_O));
 
-    // A-02: F4 Worksheet Properties, F5 Replot, F7 Theme Organizer, F9 Fit Function, F11 Learning Center, F12 Layer Contents.
+    // A-02: F4 Worksheet Properties, F5 Replot, F7 Theme Organizer, Ctrl+Y NLFit, F11 Learning Center, F12 Layer Contents.
     setOriginKey(d_act_ws_props,
-                 kind == WindowKind::Table ? QKeySequence(Qt::Key_F4) : QKeySequence(),
-                 tr("Worksheet Properties..."));
-    setOriginKey(d_act_replot,
-                 isGraph ? QKeySequence(Qt::Key_F5) : QKeySequence(), tr("Refresh / Replot"));
-    setOriginKey(d_app->actionManageDialogThemes, QKeySequence(Qt::Key_F7),
-                 tr("Theme Organizer..."));
+                 kind == WindowKind::Table ? QKeySequence(Qt::Key_F4) : QKeySequence());
+    setOriginKey(d_act_replot, isGraph ? QKeySequence(Qt::Key_F5) : QKeySequence());
+    setOriginKey(d_app->actionManageDialogThemes, QKeySequence(Qt::Key_F7));
 
-    setOriginKey(d_app->actionOpenPythonConsole, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Y),
-                 tr("Open Python Console..."));
+    setOriginKey(d_app->actionOpenPythonConsole, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Y));
     if (d_app->actionShowFitDialog) {
         d_app->actionShowFitDialog->setText(tr("Nonlinear Curve Fit (&W)..."));
-        setOriginKey(d_app->actionShowFitDialog, QKeySequence(Qt::Key_F9),
-                     tr("Nonlinear Curve Fit..."));
+        setOriginKey(d_app->actionShowFitDialog, QKeySequence(Qt::CTRL | Qt::Key_Y));
     }
 
-    setOriginKey(d_app->actionToggleFocusHudMode, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H),
-                 tr("Toggle Focus HUD Mode"));
+    setOriginKey(d_app->actionToggleFocusHudMode, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_H));
     if (d_app->actionSampleGallery) {
         d_app->actionSampleGallery->setText(tr("&Learning Center..."));
-        setOriginKey(d_app->actionSampleGallery, QKeySequence(Qt::Key_F11),
-                     tr("Learning Center..."));
+        setOriginKey(d_app->actionSampleGallery, QKeySequence(Qt::Key_F11));
     }
     if (d_app->actionShowCurvesDialog) {
         d_app->actionShowCurvesDialog->setText(tr("Layer &Contents..."));
-        setOriginKey(d_app->actionShowCurvesDialog, QKeySequence(Qt::Key_F12),
-                     tr("Layer Contents..."));
+        setOriginKey(d_app->actionShowCurvesDialog, QKeySequence(Qt::Key_F12));
     }
 
     // A-02 / A-21: Alt+1/2/3/8 window panes.
     if (d_app->actionShowExplorer) {
-        recordClassicBaseTip(d_app->actionShowExplorer, tr("Project Explorer"));
+        const QString tip = cleanOriginActionTextForTip(d_app->actionShowExplorer);
+        recordClassicBaseTip(d_app->actionShowExplorer, tip);
         d_app->actionShowExplorer->setShortcuts(
                 { QKeySequence(Qt::ALT | Qt::Key_1), QKeySequence(Qt::CTRL | Qt::Key_E) });
-        refreshActionTooltipWithShortcut(d_app->actionShowExplorer, tr("Project Explorer"));
+        refreshActionTooltipWithShortcut(d_app->actionShowExplorer, tip);
     }
-    setOriginKey(d_app->actionShowLog, QKeySequence(Qt::ALT | Qt::Key_2), tr("Results Log"));
+    setOriginKey(d_app->actionShowLog, QKeySequence(Qt::ALT | Qt::Key_2));
 #ifdef SCRIPTING_CONSOLE
     if (d_app->actionShowConsole) {
         d_app->actionShowConsole->setText(tr("&Command Window"));
-        setOriginKey(d_app->actionShowConsole, QKeySequence(Qt::ALT | Qt::Key_3),
-                     tr("Command Window"));
+        setOriginKey(d_app->actionShowConsole, QKeySequence(Qt::ALT | Qt::Key_3));
     }
 #endif
     if (d_app->actionToggleGraphInspector) {
-        recordClassicBaseTip(d_app->actionToggleGraphInspector, tr("Object Manager"));
+        const QString tip = cleanOriginActionTextForTip(d_app->actionToggleGraphInspector);
+        recordClassicBaseTip(d_app->actionToggleGraphInspector, tip);
         d_app->actionToggleGraphInspector->setShortcuts(
                 { QKeySequence(Qt::ALT | Qt::Key_8),
                   QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I) });
-        refreshActionTooltipWithShortcut(d_app->actionToggleGraphInspector, tr("Object Manager"));
+        refreshActionTooltipWithShortcut(d_app->actionToggleGraphInspector, tip);
     }
 
     // A-02: Single-key graph tools 2/3/4/6 (only bound when a 2D graph is active).
     if (kind == WindowKind::Graph2D) {
-        setOriginKey(d_app->btnPicker, QKeySequence(Qt::Key_2), tr("Screen Reader"));
-        setOriginKey(d_app->btnCursor, QKeySequence(Qt::Key_3), tr("Data Reader"));
-        setOriginKey(d_app->btnSelect, QKeySequence(Qt::Key_4), tr("Data Selector"));
-        setOriginKey(d_app->actionAddText, QKeySequence(Qt::Key_6), tr("Text Tool"));
+        setOriginKey(d_app->btnPicker, QKeySequence(Qt::Key_2));
+        setOriginKey(d_app->btnCursor, QKeySequence(Qt::Key_3));
+        setOriginKey(d_app->btnSelect, QKeySequence(Qt::Key_4));
+        setOriginKey(d_app->actionAddText, QKeySequence(Qt::Key_6));
     } else {
-        setOriginKey(d_app->btnPicker, QKeySequence(), tr("Screen Reader"));
-        setOriginKey(d_app->btnCursor, QKeySequence(), tr("Data Reader"));
-        setOriginKey(d_app->btnSelect, QKeySequence(), tr("Data Selector"));
-        setOriginKey(d_app->actionAddText, QKeySequence(), tr("Text Tool"));
+        setOriginKey(d_app->btnPicker, QKeySequence());
+        setOriginKey(d_app->btnCursor, QKeySequence());
+        setOriginKey(d_app->btnSelect, QKeySequence());
+        setOriginKey(d_app->actionAddText, QKeySequence());
     }
 
-    setOriginKey(d_act_find_replace, QKeySequence::Find, tr("Find & Replace..."));
+    setOriginKey(d_act_find_replace, QKeySequence::Find);
     syncMirroredButtons();
 }
 
@@ -2275,6 +2362,11 @@ void OriginStyleUiManager::restoreClassicShortcuts()
     }
     if (d_app->actionReimportData)
         d_app->actionReimportData->setShortcut(QKeySequence());
+    if (d_app->actionRedo) {
+        d_app->actionRedo->setShortcuts(
+                { QKeySequence(ApplicationWindow::tr("Ctrl+Y")),
+                  QKeySequence(ApplicationWindow::tr("Ctrl+Shift+Z")) });
+    }
     if (d_app->actionCloseAllWindows)
         d_app->actionCloseAllWindows->setShortcut(ApplicationWindow::tr("Ctrl+Q"));
     if (d_app->actionCloseWindow)

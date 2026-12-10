@@ -42,6 +42,8 @@ struct ReleaseInfo
     QString assetName;
     qint64 assetSize = 0;
     QString expectedSha256;
+    QUrl checksumAssetUrl;
+    QString checksumAssetName;
     QString publishedAt;
     bool isPreRelease = false;
 };
@@ -180,6 +182,8 @@ public:
                                        ReleaseInfo *outInfo,
                                        QString *errOut = nullptr,
                                        bool allowPreRelease = false);
+    static QString extractSha256FromChecksumsText(const QString &checksumsText,
+                                                  const QString &assetName);
     static QString computeFileSha256(const QString &filePath);
     static bool verifyFileSha256(const QString &filePath, const QString &expectedHex);
     static CodeSignatureStatus verifyFileCodeSignature(const QString &filePath,
@@ -241,7 +245,10 @@ public:
                                           QString *errOut = nullptr,
                                           int timeoutMs = 20000);
 
-    bool isCheckInProgress() const { return d_activeCheckReply != nullptr; }
+    bool isCheckInProgress() const
+    {
+        return d_activeCheckReply != nullptr || d_activeChecksumReply != nullptr;
+    }
     int networkCheckCount() const { return d_networkCheckCount; }
 
 signals:
@@ -262,6 +269,7 @@ private:
     QUrl d_feedUrlOverride;
     QNetworkAccessManager d_nam;
     QNetworkReply *d_activeCheckReply = nullptr;
+    QNetworkReply *d_activeChecksumReply = nullptr;
     QTimer *d_checkTimeoutTimer = nullptr;
     bool d_activeSilentMode = false;
     bool d_activeTimedOut = false;

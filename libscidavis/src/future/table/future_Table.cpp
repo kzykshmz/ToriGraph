@@ -2077,7 +2077,7 @@ void Table::createActions()
     actionManager()->addAction(action_fill_down, "fill_down");
 
     action_find_replace =
-            new QAction(IconLoader::duotoneIcon("find"), tr("&Find and Replace..."), this);
+            new QAction(IconLoader::duotoneIcon("find"), tr("Find and &Replace..."), this);
     actionManager()->addAction(action_find_replace, "find_replace");
     action_mask_selection =
             new QAction(IconLoader::duotoneIcon("mask-points"), tr("&Mask", "mask selection"), this);
@@ -2093,7 +2093,7 @@ void Table::createActions()
     actionManager()->addAction(action_set_formula, "set_formula");
 
     action_clear_selection = new QAction(IconLoader::duotoneIcon("clear"),
-                                         tr("Clea&r", "clear selection"), this);
+                                         tr("Cle&ar", "clear selection"), this);
     actionManager()->addAction(action_clear_selection, "clear_selection");
 
     action_recalculate =
@@ -2116,7 +2116,6 @@ void Table::createActions()
 
     action_toggle_tabbar = new QAction(IconLoader::duotoneIcon("settings"),
                                        tr("Show/Hide Controls"), this);
-    action_toggle_tabbar->setShortcut(tr("F12"));
     actionManager()->addAction(action_toggle_tabbar, "toggle_tabbar");
 
     action_formula_mode = new QAction(IconLoader::duotoneIcon("formula"),
@@ -2156,7 +2155,6 @@ void Table::createActions()
 
     action_go_to_cell =
             new QAction(IconLoader::duotoneIcon("find"), tr("&Go to Cell"), this);
-    action_go_to_cell->setShortcut(tr("Ctrl+Alt+G"));
     actionManager()->addAction(action_go_to_cell, "go_to_cell");
 
     action_dimensions_dialog = new QAction(IconLoader::duotoneIcon("table-dimensions"),
@@ -2221,7 +2219,6 @@ void Table::createActions()
 
     action_type_format = new QAction(IconLoader::duotoneIcon("settings"),
                                      tr("Change &Type && Format"), this);
-    action_type_format->setShortcut(tr("Ctrl+Alt+O"));
     actionManager()->addAction(action_type_format, "type_format");
 
     action_edit_description = new QAction(IconLoader::duotoneIcon("text-label"),
@@ -2421,12 +2418,12 @@ void Table::translateActionsStrings()
     action_paste_into_selection->setText(tr("Past&e"));
     action_paste_into_selection_transposed->setText(tr("Paste transposed"));
     action_fill_down->setText(tr("Fill &Down"));
-    action_find_replace->setText(tr("&Find and Replace..."));
+    action_find_replace->setText(tr("Find and &Replace..."));
     action_mask_selection->setText(tr("&Mask", "mask selection"));
     action_unmask_selection->setText(tr("&Unmask", "unmask selection"));
     action_clear_masks->setText(tr("Clear Masks"));
     action_set_formula->setText(tr("Assign &Formula"));
-    action_clear_selection->setText(tr("Clea&r", "clear selection"));
+    action_clear_selection->setText(tr("Cle&ar", "clear selection"));
     action_recalculate->setText(tr("Recalculate"));
     action_fill_row_numbers->setText(tr("Row Numbers"));
     action_fill_random->setText(tr("Random Values"));

@@ -381,7 +381,7 @@ Pseudo-&Voigt...	擬フォークト関数 (Pseudo-Voigt)(&V)...
 &Recalculate Pending Links Now	保留中の再計算リンクを今すぐ更新(&R)
 Recalculation && T&hemes	再計算とテーマ(&H)
 &Recent Projects	最近使ったプロジェクト(&R)
-&Reconstruct Legend (Ctrl+L)	凡例を再構築(&R) (Ctrl+L)
+Reconstruct &Legend (Ctrl+L)	凡例を再構築(&L) (Ctrl+L)
 &Red:	赤(&R):
 &Redo	やり直し(&R)
 &Redo %1	やり直し: %1(&R)
@@ -927,7 +927,7 @@ Apply Publication Color Palette to Curves	論文・プレゼン用カラーパ�
 Apply Series Style Scheme	系列スタイルスキームを適用
 Apply Style Preset	スタイルプリセットを適用
 Apply Y-Offset	Yオフセットを適用
-Apply Y-Offset Stack	Yオフセット積上げを適用
+Apply Y-Offset Stack	Yオフセット積み上げを適用
 Apply high-visibility presentation slide style (16:9, 28 pt Arial, bold curves)	高視認性プレゼンテーションスライド用スタイルを適用 (16:9, 28 pt Arial, 太線)
 Apply high-visibility presentation slide style (185×185 mm, 28 pt Arial)	発表スライド用の高視認様式を適用 (185×185 mm, 28 pt Arial)
 Apply to Active Graph	アクティブグラフに適用
@@ -1320,6 +1320,7 @@ Circle	丸 (○/●)
 Cividis	Cividis (色覚多様性対応)
 Classic Toolbars	旧ツールバー
 Classical Allometric Power Scaling Law	古典アロメトリーべき乗スケーリング則
+Cle&ar	クリア(&A)	Table
 Clea&r	クリア(&R)
 Clea&r Columns	列をクリア(&R)
 Clea&r Rows	行をクリア(&R)
@@ -2738,7 +2739,7 @@ Legend	凡例
 Legend & Annotation Properties	凡例・注釈設定
 Legend & Text	凡例・テキスト
 Legend && Text	凡例・テキスト
-Legend &Columns	凡例の段数(&C)
+Legend Colu&mns	凡例の段数(&M)
 Legend Columns	凡例の列数
 Legend Columns:	凡例の列数:
 Legend Frame & Typography (Arial)	凡例枠・フォント設定 (Arial)
@@ -3165,7 +3166,7 @@ No updates available. You are already running the latest version.	利用可能�
 No valid ternary data rows (A + B + C != 0) found!	有効な三元データ行 (A + B + C ≠ 0) が見つかりません。
 No worksheet available in the current project.	現在のプロジェクトにワークシートがありません。
 No worksheets are available in this project.	プロジェクト内に利用可能なワークシートがありません。
-Non-Destructive Y-Offset Stack	非破壊 Yオフセット積上げ
+Non-Destructive Y-Offset Stack	非破壊 Yオフセット積み上げ
 Non-linear	非線形
 Non-numeric data cannot be imported into non-text column "%1".	非数値データはテキスト以外の列 "%1" にインポートできません。
 Non-rounded Akima	秋間スプライン (Akima)
@@ -4365,7 +4366,7 @@ Square 70%	正方形枠
 Square 70% Frame	正方形 70% 枠
 Square Frame (70%)	正方形プロット枠 (70%)
 Squared Sine Wave Function	二乗正弦波関数
-Stack Curves	積上げ適用
+Stack Curves	積み上げ適用
 Stack Offsets	スタックオフセット
 Stack multiple curves vertically with automatic Y offset (XRD / Spectroscopy)	複数曲線を自動Yオフセットで縦方向に積層表示 (XRD / 分光スペクトル)
 Stacked Histogram	積み上げヒストグラム
@@ -4470,7 +4471,7 @@ Survival Probability S(t)	生存確率 S(t)
 Swift Pre-Strained Power-Law Work Hardening	Swift 予ひずみ考慮べき乗加工硬化式
 Switch Interface Language (Japanese / English)	インターフェース言語を切り替え (日本語 / 英語)
 Switch Language (Japanese / English)	表示言語の切り替え (日本語 / 英語)
-Switch workspace between Origin-style Tabbed View and SubWindows	ワークスペースを Origin 風タブ表示とサブウィンドウ表示で切り替え
+Switch workspace between Tabbed View and SubWindows	ワークスペースをタブ表示とサブウィンドウ表示で切り替え
 Symbol	シンボル
 Symbol & Axis Binding	シンボル・軸割当
 Symbol Fill	シンボルの塗り
@@ -4487,8 +4488,8 @@ TODO	未設定
 TPR_Sens	真陽性率_感度
 Tabbed	タブ表示
 Tabbed View	タブ表示
-Tabbed Workspace &View	タブ表示モード (Origin風)(&V)
-Tabbed Workspace View	タブ表示モード (Origin風)
+Tabbed Workspace &View	タブ表示モード(&V)
+Tabbed Workspace View	タブ表示モード
 Table	ワークシート
 Table &Toolbar	ワークシートツールバー(&T)
 Table Toolbar	ワークシートツールバー
@@ -4685,9 +4686,8 @@ Toggle Major Grid	主グリッド線の表示切替
 Toggle Mask	マスク切替
 Toggle Minor Grid	副グリッド線の表示切替
 Toggle Opposite Axis Line	対向軸線の表示切替
-Toggle Origin-style Tabbed Workspace vs SubWindows	Origin 風タブ表示とサブウィンドウ表示の切り替え
-Toggle OriginPro-Style Graph Inspector Dock (Ctrl+Shift+I)	オブジェクトマネージャの表示切替 (Ctrl+Shift+I)
-Toggle OriginPro-style Tabbed Workspace View	タブ表示ワークスペースの切り替え
+Toggle Tabbed Workspace vs SubWindows	タブ表示とサブウィンドウ表示の切り替え
+Toggle Tabbed Workspace View	タブ表示ワークスペースの切り替え
 Toggle Page View (&0)	ページ印刷ビュー切替(&0)
 Toggle Page View	ページ表示モードの切り替え
 Toggle Plotted Column	プロット列の表示切替
@@ -5628,8 +5628,9 @@ Add Curves from Worksheet	ワークシートから曲線を追加
 Added %1 column(s) from %2 to %3.	%2 から %1 列を %3 へ追加しました。
 Paste Graph Format to Folder	フォルダ内のグラフへ書式貼り付け
 Applied copied graph format to %1 graphs in folder.	フォルダ内の %1 個のグラフに書式を適用しました。
-Legend &Properties...	凡例のプロパティ(&P)...
-Edit &Text / Properties...	テキスト編集・プロパティ(&T)...
+Le&gend Properties...	凡例のプロパティ(&G)...
+Edit Te&xt / Properties...	テキスト編集・プロパティ(&X)...
+Propertie&s...	プロパティ(&S)...
 Change Unit Format	単位表記を変更
 Edit Colorbar Title	カラーバータイトルを編集
 Every %1 pts (0 = Auto)	%1 点ごと (0 = 自動)
@@ -5878,7 +5879,6 @@ Interactive ROI Gadgets	インタラクティブROIガジェット
 Peak Analy&zer...	ピークアナライザ(&Z)...
 Peak Analyzer (Baseline, Peak Finding, Deconvolution & Integration)	ピークアナライザ (ベースライン・ピーク検出・波形分離・積分)
 Peak Analyzer - Multi-Peak & Baseline Suite	ピークアナライザ - マルチピーク・ベースライン解析
-Toggle Tabbed Workspace View	タブ表示ワークスペースの切り替え
 Origin Unicode project	Origin Unicode プロジェクト
 Origin OPJU Import Error	Origin OPJU インポートエラー
 Failed to import Origin Unicode project (.opju):\n%1	Origin Unicode プロジェクト (.opju) のインポートに失敗しました:\n%1
@@ -6434,7 +6434,7 @@ Font Size	フォントサイズ
 %n undecodable character(s) - the text encoding may be wrong	文字コードの不一致により %n 文字が正しく読めませんでした
 &Add Sheet	シートを追加(&A)
 &Delete Sheet...	シートを削除(&D)...
-&Find and Replace...	検索と置換(&F)...
+Find and &Replace...	検索と置換(&R)...
 &Gumbel (Extreme Value) Probability Plot...	Gumbel(極値)確率プロット(&G)...
 &Import Settings...	設定を読み込む(&I)...
 &Lab Slide (18 pt @ 140%, 83.3 mm)	研究室スライド (18 pt @ 140%, 83.3 mm)(&L)
@@ -7777,7 +7777,7 @@ Plus Sign	十字 (+)
 No Marker Symbol	記号なし
 &Marker Symbol	記号(&M)
 Change Symbol	記号を変更
-Edit Legend &Row	凡例の行を選んで編集(&R)
+Edit Legend Ro&w	凡例の行を選んで編集(&W)
 Plot Frame Size (at 100%)	描画枠の大きさ (100 % 表示)
 Frame W:	描画枠 幅:
 Frame H:	描画枠 高さ:
@@ -8132,10 +8132,10 @@ Line width of the major and minor ticks of new layers. 0 draws them as thick as 
 Line Width	枠線 (軸線) の太さ	AxesDialog
 Axes linewidth	枠線 (軸線) の太さ	ConfigDialog
 UI Style	UIスタイル
-OriginPro Style	OriginProスタイル
+GUI 1.0.0	GUI 1.0.0
 ToriGraph UI (Ribbon)	ToriGraph UI (リボン)
 Switch to ToriGraph UI (Ribbon)	ToriGraph UI (リボン) に切替
-Switch to OriginPro-Compatible Menu and 4-Edge Toolbar UI	OriginPro互換メニュー・4辺ツールバーUIに切替
+Switch to Classic Menu and 4-Edge Toolbar UI (GUI 1.0.0)	クラシックメニュー・4辺ツールバー UI (GUI 1.0.0) に切替
 Switch to ToriGraph Ribbon UI	ToriGraph リボン UI に切替
 Switch UI	UIを切替
 Standard	標準
@@ -8147,7 +8147,7 @@ Format Toolbar	書式ツールバー
 Tools Toolbar	ツールバー
 2D Graphs Toolbar	2Dグラフ ツールバー
 Side Rail	サイドレール
-Origin Left Side Rail	Origin左サイドレール
+Left Side Rail	左サイドレール
 Toggle Project Explorer (Alt+1)	プロジェクトエクスプローラの表示切替 (Alt+1)
 Toggle Results Log (Alt+2)	結果ログの表示切替 (Alt+2)
 Toggle Python Console	コマンドウィンドウの表示切替
@@ -8345,7 +8345,7 @@ Position of the top-left corner of the layer frame on the page (mm at 100% zoom 
 Width and height of the layer frame (the plot area enclosed by the axes). Tick labels and axis titles are added outside it.	レイヤ枠 (軸で囲まれたプロット領域) の幅と高さです。目盛り数字と軸タイトルはその外側に配置されます。
 Width / height of the layer frame.	レイヤ枠の幅 / 高さ (縦横比)。
 Use ToriGraph Modern Ribbon Interface	ToriGraph モダンリボン UI を使用
-Use OriginPro-Compatible Menu and 4-Edge Toolbar Interface	OriginPro 互換メニュー・4辺ツールバー UI を使用
+Use Classic Menu and 4-Edge Toolbar Interface (GUI 1.0.0)	クラシックメニュー・4辺ツールバー UI (GUI 1.0.0) を使用
 User Presets	ユーザープリセット	AxesDialog
 User axis frame presets	ユーザー軸フレームプリセット	AxesDialog
 Add Current...	現在設定を追加...	AxesDialog
@@ -8408,7 +8408,6 @@ Advanc&ed 2D	拡張 2D グラフ(&E)
 &3D Plot	3D プロット(&3)
 Keep the fit curve permanently on the graph even after the gadget is closed	フィット曲線をグラフに残す (ガジェットを閉じても維持されます)	OriginGadgets
 Dimensio&ns	行数・列数の設定(&N)	OriginStyleUiManager
-Find and &Replace...	検索と置換(&R)...	OriginStyleUiManager
 Set C&oordinates	XY 座標範囲の設定(&O)	OriginStyleUiManager
 Set Displa&y Format	数値表示書式の設定(&Y)	OriginStyleUiManager
 Im&port Image	画像のインポート(&P)	OriginStyleUiManager
@@ -8428,7 +8427,24 @@ Paste Transposed	転置貼り付け	OriginStyleUiManager
 Customize &Toolbars...	ツールバーのカスタマイズ(&T)...	OriginStyleUiManager
 Customize Toolbars...	ツールバーのカスタマイズ...	OriginStyleUiManager
 Customize Toolbars	ツールバーのカスタマイズ	OriginStyleUiManager
-Select toolbars to display in Origin mode:	Origin モードで表示するツールバーを選択:	OriginStyleUiManager
+Select toolbars to display in GUI 1.0.0:	GUI 1.0.0 で表示するツールバーを選択:	OriginStyleUiManager
+PowerPoint && Figure &Presets	PowerPoint・図プリセット(&P)	OriginStyleUiManager
+PowerPoint & Figure &Presets	PowerPoint・図プリセット(&P)
+Disabled: activate a Worksheet with columns	無効: 列のあるワークシートをアクティブにしてください	OriginStyleUiManager
+Disabled: activate a Worksheet	無効: ワークシートをアクティブにしてください	OriginStyleUiManager
+Disabled: activate a Worksheet or Matrix	無効: ワークシートまたは行列をアクティブにしてください	OriginStyleUiManager
+Disabled: activate a 2D Graph	無効: 2D グラフをアクティブにしてください	OriginStyleUiManager
+Disabled: unavailable for the current window or selection	無効: 現在のウィンドウまたは選択状態では使用できません	OriginStyleUiManager
+No active graph or worksheet is selected. Please select a data source in Nonlinear Curve Fit.	グラフまたはワークシートが選択されていません。非線形曲線フィットダイアログ内でデータソースを選択してください。
+X-Function Dialog Header	X-Function ダイアログヘッダ	FitDialog
+Dialog Theme:	ダイアログテーマ:	FitDialog
+Save...	保存...	FitDialog
+Manage...	管理...	FitDialog
+Recalculate:	再計算:	FitDialog
+<Dialog Default>	<既定設定>	FitDialog
+Auto	自動	FitDialog
+Manual	手動	FitDialog
+None	なし	FitDialog
 &Reset to Defaults	既定値にリセット(&R)	OriginStyleUiManager
 Worksheet &Properties...	ワークシートプロパティ(&P)...	OriginStyleUiManager
 Worksheet Properties...	ワークシートプロパティ...	OriginStyleUiManager

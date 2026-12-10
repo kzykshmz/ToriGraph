@@ -685,7 +685,11 @@ static const ExactMapEntry kExactObjectNameMap[] = {
     { "actionplotvertsteps", "plot-steps" },
     { "actionplothorsteps", "plot-steps" },
     { "actionplotverticalbars", "plot-bars" },
+    { "actionplotstackedbars", "plot-bars-stacked" },
+    { "actionplotstackedbars100", "plot-bars-stacked-100" },
     { "actionplothorizontalbars", "plot-hbar" },
+    { "actionplotstackedhorizontalbars", "plot-hbar-stacked" },
+    { "actionplotstackedhorizontalbars100", "plot-hbar-stacked-100" },
     { "actionplotarea", "plot-area" },
     { "actionplotpie", "plot-pie" },
     { "actionboxplot", "plot-box" },
@@ -1226,6 +1230,12 @@ static QString matchByTextAndToolTipUncached(const QString &text, const QString 
     if (has("plot 3d ribbon") || has("3d trajectory") || textIs("ribbon") || textIs("trajectory")
         || has("リボン") || has("軌跡"))
         return QStringLiteral("plot-3d-ribbon");
+    if ((has("stacked") || has("積み上げ")) && (has("horizontal") || has("横棒")))
+        return has("100%") ? QStringLiteral("plot-hbar-stacked-100")
+                           : QStringLiteral("plot-hbar-stacked");
+    if (has("stacked bars") || has("100% stacked") || has("積み上げ縦棒"))
+        return has("100%") ? QStringLiteral("plot-bars-stacked-100")
+                           : QStringLiteral("plot-bars-stacked");
     if (has("vertical bars") || has("縦棒"))
         return QStringLiteral("plot-bars");
     if (has("horizontal bars") || has("横棒"))
@@ -1670,7 +1680,7 @@ QString ModernUiTheme::modernStyleSheet()
             "QMenuBar {"
             "  background-color: #FFFFFF;"
             "  color: #0F172A;"
-            "  font-family: 'Arial', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
+            "  font-family: 'Arial', 'BIZ UDPGothic', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
             "  font-size: 10.5pt;"
             "  border-bottom: 1px solid #E2E8F0;"
             "  padding: 2px 4px;"
@@ -1704,7 +1714,7 @@ QString ModernUiTheme::modernStyleSheet()
             "QMenu {"
             "  background-color: #FFFFFF;"
             "  color: #0F172A;"
-            "  font-family: 'Arial', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
+            "  font-family: 'Arial', 'BIZ UDPGothic', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
             "  font-size: 10.5pt;"
             "  border: 1px solid #CBD5E1;"
             "  border-radius: 8px;"
@@ -2020,7 +2030,7 @@ QString ModernUiTheme::modernStyleSheet()
             "QHeaderView::section {"
             "  background-color: #F1F5F9;"
             "  color: #1E293B;"
-            "  font-family: 'Arial', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
+            "  font-family: 'Arial', 'BIZ UDPGothic', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
             "  font-size: 10.5pt;"
             "  font-weight: 600;"
             "  border-top: none;"

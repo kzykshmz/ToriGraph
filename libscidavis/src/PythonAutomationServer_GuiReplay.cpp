@@ -670,11 +670,12 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
                 optionalJsonString(params, QStringLiteral("screenshot_target"), opt.screenshotTarget);
         const bool check = optionalJsonBool(params, QStringLiteral("check"), true);
 
+        QPointer<ApplicationWindow> appGuard(d_app);
         GuiReplayResult res;
         {
             // The replayed operations are the user's: dialogs behave as for a person.
             RpcInteractiveWindow interactiveWindow;
-            res = GuiEventRecorder::replay(d_app, rec, opt);
+            res = GuiEventRecorder::replay(appGuard.data(), rec, opt);
         }
         const QJsonObject resJson = res.toJson();
         if (!res.ok && check)
@@ -858,7 +859,8 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
         GuiReplayResult res;
         {
             RpcInteractiveWindow interactiveWindow;
-            res = GuiEventRecorder::replay(d_app, rec, opt);
+            QPointer<ApplicationWindow> appGuardClick(d_app);
+            res = GuiEventRecorder::replay(appGuardClick.data(), rec, opt);
         }
         if (!res.ok)
             throw RpcDispatchException(-32000, QStringLiteral("gui.click: ") + res.error,
@@ -993,7 +995,8 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
         GuiReplayResult res;
         {
             RpcInteractiveWindow interactiveWindow;
-            res = GuiEventRecorder::replay(d_app, rec, opt);
+            QPointer<ApplicationWindow> appGuardClick(d_app);
+            res = GuiEventRecorder::replay(appGuardClick.data(), rec, opt);
         }
         if (!res.ok)
             throw RpcDispatchException(-32000, QStringLiteral("gui.key: ") + res.error,
@@ -1352,6 +1355,41 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
                         d_app->buildGraphContextMenu(graphCtx, ml, false);
                         checkMenuMnemonics(checkMenuMnemonics, &graphCtx,
                                            QStringLiteral("ContextMenu_Graph"));
+                        if (Graph *g = ml->activeGraph(); g && g->curves() > 0) {
+                            if (QMenu *curveCtx = d_app->showCurveContextMenuImpl(0)) {
+                                checkMenuMnemonics(checkMenuMnemonics, curveCtx,
+                                                   QStringLiteral("ContextMenu_Curve"));
+                                delete curveCtx;
+                            }
+                        }
+                        if (QMenu *markerCtx = d_app->showMarkerPopupMenuImpl()) {
+                            checkMenuMnemonics(checkMenuMnemonics, markerCtx,
+                                               QStringLiteral("ContextMenu_Marker"));
+                            delete markerCtx;
+                        }
+                    } else if (auto *tbl = qobject_cast<Table *>(aw); tbl && tbl->d_future_table) {
+                        QMenu tblCtx(d_app);
+                        tbl->d_future_table->createTableMenu(&tblCtx);
+                        checkMenuMnemonics(checkMenuMnemonics, &tblCtx,
+                                           QStringLiteral("ContextMenu_Table"));
+                        QMenu colCtx(d_app);
+                        tbl->d_future_table->createColumnMenu(&colCtx);
+                        checkMenuMnemonics(checkMenuMnemonics, &colCtx,
+                                           QStringLiteral("ContextMenu_Table_Column"));
+                        QMenu selCtx(d_app);
+                        tbl->d_future_table->createSelectionMenu(&selCtx);
+                        checkMenuMnemonics(checkMenuMnemonics, &selCtx,
+                                           QStringLiteral("ContextMenu_Table_Selection"));
+                    } else if (auto *mat = qobject_cast<Matrix *>(aw);
+                               mat && mat->d_future_matrix) {
+                        QMenu matCtx(d_app);
+                        mat->d_future_matrix->createMatrixMenu(&matCtx);
+                        checkMenuMnemonics(checkMenuMnemonics, &matCtx,
+                                           QStringLiteral("ContextMenu_Matrix"));
+                        QMenu mSelCtx(d_app);
+                        mat->d_future_matrix->createSelectionMenu(&mSelCtx);
+                        checkMenuMnemonics(checkMenuMnemonics, &mSelCtx,
+                                           QStringLiteral("ContextMenu_Matrix_Selection"));
                     }
                 }
                 if (QMenu *peListMenu = d_app->showListViewPopupMenuImpl()) {

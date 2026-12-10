@@ -653,7 +653,6 @@ void Matrix::createActions()
 
     action_toggle_tabbar = new QAction(IconLoader::duotoneIcon("settings"),
                                        tr("Show/Hide Controls"), this);
-    action_toggle_tabbar->setShortcut(tr("F12"));
     actionManager()->addAction(action_toggle_tabbar, "toggle_tabbar");
 
     action_select_all =
@@ -666,7 +665,6 @@ void Matrix::createActions()
 
     action_go_to_cell =
             new QAction(IconLoader::duotoneIcon("find"), tr("&Go to Cell"), this);
-    action_go_to_cell->setShortcut(tr("Ctrl+Alt+G"));
     actionManager()->addAction(action_go_to_cell, "go_to_cell");
 
     action_transpose = new QAction(IconLoader::duotoneIcon("matrix-transpose"), tr("&Transpose"), this);

@@ -176,6 +176,7 @@ static const QVector<GlossaryRule> &glossaryRules()
         add("プロット属性", "列の役割");
         add("バンド構造 \\(Band Structure\\)", "バンド構造");
         add("縦横比を固定 \\(Lock Aspect Ratio\\)", "縦横比を固定");
+        add("積上げ", "積み上げ");
         return r;
     }();
     return rules;

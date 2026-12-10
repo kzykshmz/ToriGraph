@@ -378,10 +378,30 @@ static const DuotoneSvgSpec kIconSpecs[] = {
       "<path d='M4 4.5v14.5h16'/><rect x='6.5' y='11.5' width='3' height='7.5'/>",
       "<rect x='11' y='7' width='3' height='12'/><rect x='15.5' y='9.5' width='3' height='9.5'/>" },
 
+    { "plot-bars-stacked", AccentDomain::BluePlot,
+      "<rect x='6.5' y='12' width='3.2' height='7'/><rect x='11' y='9' width='3.2' height='10'/><rect x='15.5' y='10.5' width='3.2' height='8.5'/>",
+      "<path d='M4 4.5v14.5h16'/><rect x='6.5' y='12.5' width='3.2' height='6.5'/><rect x='11' y='10.5' width='3.2' height='8.5'/><rect x='15.5' y='11.5' width='3.2' height='7.5'/>",
+      "<rect x='6.5' y='8.5' width='3.2' height='4'/><rect x='11' y='5.5' width='3.2' height='5'/><rect x='15.5' y='7' width='3.2' height='4.5'/>" },
+
+    { "plot-bars-stacked-100", AccentDomain::BluePlot,
+      "<rect x='6.5' y='11' width='3.2' height='8'/><rect x='11' y='13' width='3.2' height='6'/><rect x='15.5' y='9.5' width='3.2' height='9.5'/>",
+      "<path d='M4 4.5v14.5h16'/><rect x='6.5' y='11' width='3.2' height='8'/><rect x='11' y='13' width='3.2' height='6'/><rect x='15.5' y='9.5' width='3.2' height='9.5'/>",
+      "<rect x='6.5' y='5.5' width='3.2' height='5.5'/><rect x='11' y='5.5' width='3.2' height='7.5'/><rect x='15.5' y='5.5' width='3.2' height='4'/>" },
+
     { "plot-hbar", AccentDomain::BluePlot,
       "<rect x='4.5' y='6' width='11' height='2.8'/><rect x='4.5' y='10.5' width='14.5' height='2.8'/><rect x='4.5' y='15' width='8.5' height='2.8'/>",
       "<path d='M4.5 4v15.5h15.5'/><rect x='4.5' y='15' width='8.5' height='2.8'/>",
       "<rect x='4.5' y='6' width='11' height='2.8'/><rect x='4.5' y='10.5' width='14.5' height='2.8'/>" },
+
+    { "plot-hbar-stacked", AccentDomain::BluePlot,
+      "<rect x='4.5' y='6' width='7' height='2.8'/><rect x='4.5' y='10.5' width='9' height='2.8'/><rect x='4.5' y='15' width='6' height='2.8'/>",
+      "<path d='M4.5 4v15.5h15.5'/><rect x='4.5' y='6' width='6.5' height='2.8'/><rect x='4.5' y='10.5' width='8.5' height='2.8'/><rect x='4.5' y='15' width='5.5' height='2.8'/>",
+      "<rect x='11' y='6' width='5' height='2.8'/><rect x='13' y='10.5' width='6.5' height='2.8'/><rect x='10' y='15' width='4.5' height='2.8'/>" },
+
+    { "plot-hbar-stacked-100", AccentDomain::BluePlot,
+      "<rect x='4.5' y='6' width='8' height='2.8'/><rect x='4.5' y='10.5' width='6' height='2.8'/><rect x='4.5' y='15' width='9.5' height='2.8'/>",
+      "<path d='M4.5 4v15.5h15.5'/><rect x='4.5' y='6' width='8' height='2.8'/><rect x='4.5' y='10.5' width='6' height='2.8'/><rect x='4.5' y='15' width='9.5' height='2.8'/>",
+      "<rect x='12.5' y='6' width='6.5' height='2.8'/><rect x='10.5' y='10.5' width='8.5' height='2.8'/><rect x='14' y='15' width='5' height='2.8'/>" },
 
     { "plot-area", AccentDomain::BluePlot,
       "<polygon points='5,18.8 5,13.5 9.5,9.5 14,12.5 19.5,6.5 19.5,18.8'/>",

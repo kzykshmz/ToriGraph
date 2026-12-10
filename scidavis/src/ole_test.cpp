@@ -134,6 +134,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 161, "runSuite161RpcParamAndSdkHardening", &runSuite161RpcParamAndSdkHardening },
     { 162, "runSuite162CurveColumnBookkeeping", &runSuite162CurveColumnBookkeeping },
     { 163, "runSuite163FuzzCampaignRegressions", &runSuite163FuzzCampaignRegressions },
+    { 166, "runSuite166Gui100AndUpdater", &runSuite166Gui100AndUpdater },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

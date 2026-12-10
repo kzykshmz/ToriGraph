@@ -28,7 +28,7 @@ Graph3DProxy = GraphProxy
 
 # Must equal project(... VERSION ...) in the top-level CMakeLists.txt
 # (checked at CMake configure time and by scripts/check_version.py).
-__version__ = "3.0.1"
+__version__ = "1.0.0"
 
 __all__ = [
     "__version__",

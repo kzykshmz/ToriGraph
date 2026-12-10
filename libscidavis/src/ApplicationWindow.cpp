@@ -5328,6 +5328,16 @@ void ApplicationWindow::searchForUpdates()
     if (silentStartupCheck && (d_ole_embedded || m_batch || d_headless_mode))
         return;
 
+    if (silentStartupCheck) {
+        QSettings &settings = getSettings();
+        const qint64 nowSec = QDateTime::currentDateTimeUtc().toSecsSinceEpoch();
+        const qint64 lastSec =
+                settings.value(QStringLiteral("/General/LastAutoUpdateCheckUtc"), 0).toLongLong();
+        if (lastSec > 0 && nowSec >= lastSec && (nowSec - lastSec) < 86400)
+            return;
+        settings.setValue(QStringLiteral("/General/LastAutoUpdateCheckUtc"), nowSec);
+    }
+
     if (!d_auto_updater)
         d_auto_updater = new AutoUpdater(this, this);
 
@@ -6571,8 +6581,10 @@ void ApplicationWindow::updateUndoRedoActionsForActiveWindow()
             : (qobject_cast<Graph3D *>(aw)
                        ? tr("3D graphs do not record Undo/Redo history.")
                        : tr("Undo history of the worksheets (shared by all tables and matrices)."));
+    const QString redoKeyHint = isOriginProUiStyle() ? QStringLiteral(" (Ctrl+Shift+Z)\n")
+                                                     : QStringLiteral(" (Ctrl+Y)\n");
     actionUndo->setToolTip(cleanMenuTextForTip(undoText) + QStringLiteral(" (Ctrl+Z)\n") + scopeTip);
-    actionRedo->setToolTip(cleanMenuTextForTip(redoText) + QStringLiteral(" (Ctrl+Y)\n") + scopeTip);
+    actionRedo->setToolTip(cleanMenuTextForTip(redoText) + redoKeyHint + scopeTip);
 
     actionUndo->setEnabled(canU);
     actionRedo->setEnabled(canR);
@@ -6615,7 +6627,8 @@ bool ApplicationWindow::setUiStyleByName(const QString &name, bool persist)
 {
     const QString norm = name.trimmed().toLower();
     if (norm == QLatin1String("origin") || norm == QLatin1String("originpro")
-        || norm == QLatin1String("origin_pro")) {
+        || norm == QLatin1String("origin_pro") || norm == QLatin1String("gui_1_0_0")
+        || norm == QLatin1String("gui100") || norm == QLatin1String("1.0.0")) {
         setUiStyle(UiStyle::OriginPro, persist);
         return true;
     }
@@ -6764,8 +6777,11 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
 
     if (d_ui_style == style) {
         syncStyleActions(style);
-        if (persist && persistsUserSettings())
-            getSettings().setValue(QStringLiteral("/General/UiStyle"), uiStyleName());
+        if (persist) {
+            d_persisted_ui_style = uiStyleName();
+            if (persistsUserSettings())
+                getSettings().setValue(QStringLiteral("/General/UiStyle"), d_persisted_ui_style);
+        }
         return;
     }
 
@@ -6799,8 +6815,11 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
         qApp->setProperty("_tg_origin_pro_ui_style", style == UiStyle::OriginPro);
 
     syncStyleActions(style);
-    if (persist && persistsUserSettings())
-        getSettings().setValue(QStringLiteral("/General/UiStyle"), uiStyleName());
+    if (persist) {
+        d_persisted_ui_style = uiStyleName();
+        if (persistsUserSettings())
+            getSettings().setValue(QStringLiteral("/General/UiStyle"), d_persisted_ui_style);
+    }
 
     MyWidget *aw = activeWindow();
     if (!aw || aw->isHidden() || hiddenWindows.contains(aw) || outWindows.contains(aw)) {

@@ -1189,11 +1189,8 @@ void Graph::showTitleContextMenu()
     titleMenu.addAction(IconLoader::duotoneIcon(QStringLiteral("settings")), tr("&Properties..."),
                         this, SIGNAL(viewTitleDialog()));
     ModernUiTheme::upgradeMenuIcons(&titleMenu);
-    ApplicationWindow *aw = findGraphAppWindow(this);
-    titleMenu.exec((aw && aw->isOriginProUiStyle())
-                           ? QCursor::pos()
-                           : ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
-                                                         multiLayerParent()));
+    titleMenu.exec(ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
+                                               multiLayerParent()));
 }
 
 void Graph::cutTitle()
@@ -1297,11 +1294,8 @@ void Graph::showAxisTitleMenu(int axis)
     }
 
     ModernUiTheme::upgradeMenuIcons(&titleMenu);
-    ApplicationWindow *aw = findGraphAppWindow(this);
-    titleMenu.exec((aw && aw->isOriginProUiStyle())
-                           ? QCursor::pos()
-                           : ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
-                                                         multiLayerParent()));
+    titleMenu.exec(ToriUx::menuPosOutsideGraph(&titleMenu, QCursor::pos(), this,
+                                               multiLayerParent()));
 }
 
 void Graph::showAxisContextMenu(int axis)
@@ -1423,10 +1417,7 @@ void Graph::showAxisContextMenu(int axis)
     menu.addAction(IconLoader::duotoneIcon(QStringLiteral("settings")), tr("&Properties..."), this,
                    SLOT(showAxisDialog()));
     ModernUiTheme::upgradeMenuIcons(&menu);
-    ApplicationWindow *aw = findGraphAppWindow(this);
-    menu.exec((aw && aw->isOriginProUiStyle())
-                      ? QCursor::pos()
-                      : ToriUx::menuPosOutsideGraph(&menu, globalClick, this, multiLayerParent()));
+    menu.exec(ToriUx::menuPosOutsideGraph(&menu, globalClick, this, multiLayerParent()));
 }
 
 void Graph::showAxisDialog()

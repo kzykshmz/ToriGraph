@@ -290,8 +290,11 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
              "a: F4 on Table is Worksheet Properties");
     CHECK155(actThemes && actThemes->shortcut() == QKeySequence(Qt::Key_F7),
              "a: F7 is Theme Organizer");
-    CHECK155(actFitDlg && actFitDlg->shortcut() == QKeySequence(Qt::Key_F9),
-             "a: F9 is Nonlinear Curve Fit / Function Organizer");
+    CHECK155(actFitDlg && actFitDlg->shortcut() == QKeySequence(QStringLiteral("Ctrl+Y")),
+             "a: Ctrl+Y is Nonlinear Curve Fit");
+    QAction *actRedo = findAct("actionRedo");
+    CHECK155(actRedo && actRedo->shortcut() == QKeySequence(QStringLiteral("Ctrl+Shift+Z")),
+             "a: Ctrl+Shift+Z is Redo in GUI 1.0.0");
     CHECK155(actSampleGal && actSampleGal->shortcut() == QKeySequence(Qt::Key_F11),
              "a: F11 is Learning Center");
     CHECK155(actCurvesDlg && actCurvesDlg->shortcut() == QKeySequence(Qt::Key_F12),
@@ -415,10 +418,52 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
              "a: Origin Ctrl+F4 preserved after JA switch");
     CHECK155(actColProps && actColProps->shortcut() == QKeySequence(QStringLiteral("Ctrl+Q")),
              "a: Origin Ctrl+Q preserved after JA switch");
-    CHECK155(actFitDlg && actFitDlg->shortcut() == QKeySequence(Qt::Key_F9),
-             "a: Origin F9 preserved after JA switch");
+    CHECK155(actFitDlg && actFitDlg->shortcut() == QKeySequence(QStringLiteral("Ctrl+Y")),
+             "a: Origin Ctrl+Y preserved after JA switch");
     w->switchToEnglish();
     pump155(50);
+
+    // General active-shortcut duplicate detector across Table, Graph2D, Matrix, Note windows (A-02)
+    auto verifyNoDuplicateShortcuts = [&](const char *kindLabel) {
+        QHash<QKeySequence, QString> seen;
+        const QList<QAction *> allActs = w->findChildren<QAction *>();
+        for (QAction *a : allActs) {
+            if (!a || !a->isEnabled())
+                continue;
+            if (QMenu *pm = qobject_cast<QMenu *>(a->parent())) {
+                if (qobject_cast<QMdiSubWindow *>(pm->parent()))
+                    continue;
+            }
+            const auto ctx = a->shortcutContext();
+            if (ctx != Qt::WindowShortcut && ctx != Qt::ApplicationShortcut)
+                continue;
+            for (const QKeySequence &seq : a->shortcuts()) {
+                if (seq.isEmpty())
+                    continue;
+                const QString nm = a->objectName().isEmpty() ? a->text() : a->objectName();
+                CHECK155(!seen.contains(seq) || seen.value(seq) == nm,
+                         "a: duplicate active shortcut " << seq.toString().toStdString()
+                                 << " on " << kindLabel << ": '" << seen.value(seq).toStdString()
+                                 << "' vs '" << nm.toStdString() << "'");
+                seen.insert(seq, nm);
+            }
+        }
+    };
+    w->activateSubWindow(tbl);
+    pump155(30);
+    verifyNoDuplicateShortcuts("Table");
+    if (ml) {
+        w->activateSubWindow(ml);
+        pump155(30);
+        verifyNoDuplicateShortcuts("Graph2D");
+    }
+    if (Note *noteWin = w->newNote(QStringLiteral("Note155"))) {
+        w->activateSubWindow(noteWin);
+        pump155(30);
+        verifyNoDuplicateShortcuts("Note");
+        noteWin->close();
+        pump155(20);
+    }
 
     // -------------------------------------------------------------------------
     // 155b: A-03 & A-42 Hierarchical Plot Menu + XYZ Gridding Contour/Heatmap
@@ -787,7 +832,7 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
     const QString modernQss = ModernUiTheme::modernStyleSheet();
     CHECK155(modernQss.contains(QLatin1String("font-size: 10.5pt;"))
                      && originQss.contains(QLatin1String("QMenuBar {"))
-                     && originQss.contains(QLatin1String("'Arial', 'Yu Gothic UI'"))
+                     && originQss.contains(QLatin1String("'Arial', 'BIZ UDPGothic', 'Yu Gothic UI'"))
                      && originQss.contains(QLatin1String("font-size: 10.5pt;"))
                      && originQss.contains(QLatin1String("font-size: 11.5pt;"))
                      && !originQss.contains(QLatin1String("font-size: 9pt;")),
