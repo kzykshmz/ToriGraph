@@ -197,8 +197,8 @@ int runSuite128InspectorEditing(ApplicationWindow *)
     Table *table = table128(window, QStringLiteral("Edit128"));
     MultiLayer *page = table
             ? window->multilayerPlot(table,
-                                     QStringList() << QStringLiteral("Edit128_2")
-                                                   << QStringLiteral("Edit128_3"),
+                                     QStringList() << table->colName(1)
+                                                   << table->colName(2),
                                      Graph::LineSymbols)
             : nullptr;
     GraphInspectorDock *dock = window->graphInspectorDock();
@@ -366,8 +366,8 @@ int runSuite128InspectorEditing(ApplicationWindow *)
     // ---------------------------------------------------------------------------------------
     if (ready && curveControls) {
         Graph *g = page->activeGraph();
-        const bool added = g->addErrorBars(QStringLiteral("Edit128_3"), table,
-                                           QStringLiteral("Edit128_4"));
+        const bool added = g->addErrorBars(table->colName(2), table,
+                                           table->colName(3));
         CHECK128(added && errorBars128(g), "error bars could not be added");
         dock->refreshObjectTree();
         pump128();

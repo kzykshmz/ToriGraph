@@ -283,6 +283,17 @@ static bool headerHasFormulaLogBase10(const QString &headerLine)
             || headerLine.contains(QLatin1String("formula_log_base=10"));
 }
 
+static int parseSchemaFileVersion(const QString &headerLine, const QString &fileType,
+                                  const QStringList &vl, bool isQti)
+{
+    if (isQti)
+        return 100 * vl.value(0).toInt() + 10 * vl.value(1).toInt() + vl.value(2).toInt();
+    int v = (vl.value(0).toInt() << 16) + (vl.value(1).toInt() << 8) + vl.value(2).toInt();
+    if (fileType == QLatin1String("ToriGraph") || headerHasFormulaLogBase10(headerLine))
+        v = qMax(v, SciDAVis::schemaFileVersion());
+    return v;
+}
+
 static bool isModernFormulaLogBase10(const ApplicationWindow *app)
 {
     return app && app->property("_tg_loading_formula_log_base").toInt() == 10;
@@ -1635,7 +1646,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
     if (fn.endsWith(".qti", Qt::CaseInsensitive) || fn.endsWith(".qti.gz", Qt::CaseInsensitive)
         || fn.endsWith(".qti~", Qt::CaseInsensitive)
         || fn.endsWith(".qti.gz~", Qt::CaseInsensitive)) {
-        d_file_version = 100 * (vl[0]).toInt() + 10 * (vl[1]).toInt() + (vl[2]).toInt();
+        d_file_version = parseSchemaFileVersion(s, list[0], vl, true);
         if (d_file_version > 90) {
             releaseProjectFileLock();
             if (!nonInteractive) {
@@ -1646,7 +1657,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             return false;
         }
     } else
-        d_file_version = ((vl[0]).toInt() << 16) + ((vl[1]).toInt() << 8) + (vl[2]).toInt();
+        d_file_version = parseSchemaFileVersion(s, list[0], vl, false);
 
     ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(s) ? 10 : 0);
 
@@ -2161,7 +2172,7 @@ void ApplicationWindow::openTemplate()
             while (vl.size() < 3)
                 vl << QStringLiteral("0");
             if (fileType == "QtiPlot") {
-                d_file_version = 100 * (vl[0]).toInt() + 10 * (vl[1]).toInt() + (vl[2]).toInt();
+                d_file_version = parseSchemaFileVersion(headerLine, fileType, vl, true);
                 if (d_file_version > 90) {
                     f.close();
                     QMessageBox::critical(this, tr("File opening error"),
@@ -2170,7 +2181,7 @@ void ApplicationWindow::openTemplate()
                     return;
                 }
             } else
-                d_file_version = ((vl[0]).toInt() << 16) + ((vl[1]).toInt() << 8) + (vl[2]).toInt();
+                d_file_version = parseSchemaFileVersion(headerLine, fileType, vl, false);
 
             QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
             ScopedLoadingLogBase logBaseGuard(
@@ -5436,19 +5447,20 @@ void ApplicationWindow::appendProject(const QString &fn)
         QString s = t.readLine();
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
         lst = s.split(QRegExp("\\s"), Qt::SkipEmptyParts);
+        const QString appendFileType = lst.value(0);
         QString version = (lst.count() >= 2) ? lst[1] : QStringLiteral("0.0.0");
         lst = version.split(".", Qt::SkipEmptyParts);
 #else
         lst = s.split(QRegExp("\\s"), QString::SkipEmptyParts);
+        const QString appendFileType = lst.value(0);
         QString version = (lst.count() >= 2) ? lst[1] : QStringLiteral("0.0.0");
         lst = version.split(".", QString::SkipEmptyParts);
 #endif
         while (lst.size() < 3)
             lst << QStringLiteral("0");
-        if (fn.endsWith(".qti", Qt::CaseInsensitive) || fn.endsWith(".qti.gz", Qt::CaseInsensitive))
-            d_file_version = 100 * (lst[0]).toInt() + 10 * (lst[1]).toInt() + (lst[2]).toInt();
-        else
-            d_file_version = ((lst[0]).toInt() << 16) + ((lst[1]).toInt() << 8) + (lst[2]).toInt();
+        const bool isQtiAppend =
+                fn.endsWith(".qti", Qt::CaseInsensitive) || fn.endsWith(".qti.gz", Qt::CaseInsensitive);
+        d_file_version = parseSchemaFileVersion(s, appendFileType, lst, isQtiAppend);
 
         ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(s) ? 10 : 0);
 
@@ -6058,7 +6070,7 @@ MultiLayer *ApplicationWindow::openMultiLayerFromTemplateFile(const QString &fn,
     const int savedFileVer = d_file_version;
     auto restoreVer = [&]() { d_file_version = savedFileVer; };
     if (l[0] == "QtiPlot") {
-        d_file_version = 100 * vl[0].toInt() + 10 * vl[1].toInt() + vl[2].toInt();
+        d_file_version = parseSchemaFileVersion(headerLine, l[0], vl, true);
         if (d_file_version > 90) {
             restoreVer();
             if (errOut)
@@ -6066,7 +6078,7 @@ MultiLayer *ApplicationWindow::openMultiLayerFromTemplateFile(const QString &fn,
             return nullptr;
         }
     } else {
-        d_file_version = (vl[0].toInt() << 16) + (vl[1].toInt() << 8) + vl[2].toInt();
+        d_file_version = parseSchemaFileVersion(headerLine, l[0], vl, false);
     }
 
     ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(headerLine) ? 10 : 0);

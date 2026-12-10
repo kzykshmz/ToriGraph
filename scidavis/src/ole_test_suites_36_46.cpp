@@ -1075,7 +1075,7 @@ int runSuite41Phase6JapaneseZeroMissAndArialGate(ApplicationWindow *mw)
     int untranslatedAsciiLabels = 0;
     auto checkUiString = [&](const char *surface, const QString &txt) {
         const QString t = txt.trimmed();
-        if (t.isEmpty())
+        if (t.isEmpty() || t == QLatin1String("GUI 1.0.0"))
             return;
         if (hasAsciiAlpha(t) && !hasJaChars(t)) {
             ++untranslatedAsciiLabels;

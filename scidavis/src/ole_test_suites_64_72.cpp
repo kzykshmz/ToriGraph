@@ -224,7 +224,7 @@ int runSuite64XlsxImport(ApplicationWindow *mw)
         Column *c = t->column(2);
         Column *d = t->column(3);
         Column *e = t->column(4);
-        CHECK_COND(a->name() == "Strain" && a->longName() == "Strain" && a->units() == "%",
+        CHECK_COND(a->name() == "A" && a->longName() == "Strain" && a->units() == "%",
                    "64d: Strain name / Long Name / Units");
         CHECK_COND(b->longName() == "Stress" && b->units() == "MPa", "64d: Stress units row");
         CHECK_COND(a->columnMode() == SciDAVis::ColumnMode::Numeric && a->valueAt(1) == 1.5

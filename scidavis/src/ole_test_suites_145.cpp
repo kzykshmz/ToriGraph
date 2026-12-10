@@ -243,7 +243,9 @@ int runSuite145ReviewWidths(ApplicationWindow *)
         qApp->setProperty("torigraph_noninteractive", true);
         auto *w2 = new ApplicationWindow();
         w2->applyUserSettings();
-        // Fresh windows default to TabbedView (Suite 136 S-3); switch to free MDI to test
+        // Side-by-side placement beside the source worksheet applies in ToriGraph free-MDI mode.
+        w2->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
+        // Fresh ToriGraph windows default to TabbedView (Suite 136 S-3); switch to free MDI to test
         // side-by-side placement beside the source worksheet.
         w2->setTabbedWorkspaceView(false);
         w2->confirmCloseTable = false;

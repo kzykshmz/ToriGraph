@@ -2818,6 +2818,7 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
             "AIC", "BIC", "AIC/BIC", "PCA", "ROC", "CSV", "SVG", "PDF", "EPS",
             "ASCII", "TeX", "LaTeX", "LOWESS", "LOESS", "STFT", "IIR", "FIR",
             "CWT", "DWT", "PSD", "MLR", "ANOVA", "Savitzky-Golay",
+            "GUI 1.0.0",
             "X", "Y", "Z", "A", "B", "C", "R^2", "R²", "p", "t", "F"
         };
 
@@ -3744,6 +3745,7 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
             "AIC", "BIC", "AIC/BIC", "PCA", "ROC", "CSV", "SVG", "PDF", "EPS", "EMF",
             "ASCII", "TeX", "LaTeX", "LOWESS", "LOESS", "STFT", "IIR", "FIR",
             "CWT", "DWT", "PSD", "MLR", "ANOVA", "Savitzky-Golay",
+            "GUI 1.0.0",
             "X", "Y", "Z", "A", "B", "C", "R^2", "R²", "p", "t", "F",
             "X=0", "Y=0"
         };

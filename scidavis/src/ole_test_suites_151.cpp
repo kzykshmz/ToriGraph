@@ -267,13 +267,17 @@ int runSuite151OriginGuiFixesWave2(ApplicationWindow *mw)
                      "151b: CSV tab must show sample151, got " << impTab->text().toStdString());
         }
 
-        // Switching back to ToriGraph mode preserves Table naming
+        // Switching back to ToriGraph mode uses A, B by default (A-01) while preserving 1, 2 on legacy 4-arg newTable
         w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
         pump151();
         Table *tgTbl = w->newTable();
-        CHECK151(tgTbl && tgTbl->column(0)->name() == QLatin1String("1")
-                         && tgTbl->column(1)->name() == QLatin1String("2"),
-                 "151b: ToriGraph mode must preserve numeric 1, 2 columns");
+        CHECK151(tgTbl && tgTbl->column(0)->name() == QLatin1String("A")
+                         && tgTbl->column(1)->name() == QLatin1String("B"),
+                 "151b: ToriGraph mode newTable must default to A, B columns (A-01)");
+        Table *tgLegacy = w->newTable(2, 2, QStringLiteral("Legacy151"), QStringLiteral("Legacy151"));
+        CHECK151(tgLegacy && tgLegacy->column(0)->name() == QLatin1String("1")
+                         && tgLegacy->column(1)->name() == QLatin1String("2"),
+                 "151b: ToriGraph mode explicit 4-arg newTable must preserve numeric 1, 2 columns");
     }
 
     // ---- 151c (P3): Configurable default graph style preset & palette in ConfigDialog ----

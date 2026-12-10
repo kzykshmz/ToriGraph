@@ -369,8 +369,8 @@ int runSuite157AnalysisRecalcParity(ApplicationWindow * /*mw*/)
         }
         CHECK157(sawColStats, "157b A-11: showColStatistics should output ColStats1 sheet in OriginPro mode");
 
-        // A-39: Static worksheet analysis result sheets (e.g. LinearFitXDialog from table) are
-        //       marked stale when the source table is modified.
+        // A-39: Graphless LinearFitXDialog in Auto mode auto-recalculates cleanly;
+        //       Manual defers until recalculateAll(); Disabled/None marks [Stale] once.
         Table *linSheet = nullptr;
         for (Table *sh : wm->sheets(bk)) {
             if (wm->sheetDisplayLabel(sh).startsWith(QLatin1String("FitLinear"))) {
@@ -378,11 +378,78 @@ int runSuite157AnalysisRecalcParity(ApplicationWindow * /*mw*/)
                 break;
             }
         }
-        t->column(1)->setValueAt(0, t->column(1)->valueAt(0) + 1.0);
+        CHECK157(linSheet != nullptr, "157b A-39: expected FitLinear sheet");
+        const double initSlope = linSheet ? linSheet->cell(1, 1) : 0.0;
+        t->column(1)->setValueAt(0, t->column(1)->valueAt(0) + 5.0);
         pump157();
-        CHECK157(linSheet && linSheet->windowLabel().contains(QLatin1String("[Stale")),
-                 "157b A-39: static FitLinear worksheet output should be marked [Stale on edit (label='"
+        CHECK157(linSheet && std::abs(linSheet->cell(1, 1) - initSlope) > 1e-4
+                         && !linSheet->windowLabel().contains(QLatin1String("[Stale")),
+                 "157b A-39: Auto FitLinear worksheet output should auto-recalculate without [Stale] "
+                 "(oldSlope="
+                         << initSlope
+                         << ", newSlope=" << (linSheet ? linSheet->cell(1, 1) : 0.0)
+                         << ", label='"
                          << (linSheet ? linSheet->windowLabel().toStdString() : "") << "')");
+
+        // Manual mode defers recalculation until recalculateAll()
+        Table *manSheet = nullptr;
+        {
+            LinearFitXDialog dlgMan(w, nullptr, t, w);
+            QVariantMap ms = dlgMan.currentSettings();
+            ms[QStringLiteral("recalcMode")] = int(RecalcManager::Manual);
+            ms[QStringLiteral("plotResult")] = false;
+            dlgMan.applySettings(ms);
+            dlgMan.accept();
+            pump157();
+        }
+        for (Table *sh : wm->sheets(bk)) {
+            if (sh != linSheet && wm->sheetDisplayLabel(sh).startsWith(QLatin1String("FitLinear"))) {
+                manSheet = sh;
+                break;
+            }
+        }
+        CHECK157(manSheet != nullptr, "157b A-39: expected Manual FitLinear sheet");
+        const double manSlopeBefore = manSheet ? manSheet->cell(1, 1) : 0.0;
+        t->column(1)->setValueAt(0, t->column(1)->valueAt(0) + 5.0);
+        pump157();
+        RecalcManager *wsMgr = RecalcManager::instance(w);
+        CHECK157(wsMgr && wsMgr->hasDirtyLinks(nullptr) && manSheet
+                         && std::abs(manSheet->cell(1, 1) - manSlopeBefore) < 1e-9,
+                 "157b A-39: Manual FitLinear should mark dirty without auto-updating");
+        if (wsMgr) {
+            wsMgr->recalculateAll();
+            pump157();
+        }
+        CHECK157(manSheet && std::abs(manSheet->cell(1, 1) - manSlopeBefore) > 1e-4
+                         && !manSheet->windowLabel().contains(QLatin1String("[Stale")),
+                 "157b A-39: Manual FitLinear should update after recalculateAll()");
+
+        // Disabled/None mode marks [Stale - ...] exactly once across multiple edits
+        Table *staticSheet = nullptr;
+        {
+            LinearFitXDialog dlgStatic(w, nullptr, t, w);
+            QVariantMap ss = dlgStatic.currentSettings();
+            ss[QStringLiteral("recalcMode")] = int(RecalcManager::Disabled);
+            ss[QStringLiteral("plotResult")] = false;
+            dlgStatic.applySettings(ss);
+            dlgStatic.accept();
+            pump157();
+        }
+        for (Table *sh : wm->sheets(bk)) {
+            if (sh != linSheet && sh != manSheet
+                && wm->sheetDisplayLabel(sh).startsWith(QLatin1String("FitLinear"))) {
+                staticSheet = sh;
+                break;
+            }
+        }
+        t->column(1)->setValueAt(0, t->column(1)->valueAt(0) + 1.0);
+        t->column(1)->setValueAt(1, t->column(1)->valueAt(1) + 1.0);
+        pump157();
+        CHECK157(staticSheet && staticSheet->windowLabel().contains(QLatin1String("[Stale"))
+                         && staticSheet->windowLabel().count(QLatin1String("[Stale")) == 1,
+                 "157b A-39: Disabled FitLinear worksheet output should be marked [Stale once on edit "
+                 "(label='"
+                         << (staticSheet ? staticSheet->windowLabel().toStdString() : "") << "')");
     }
 
     // -------------------------------------------------------------------------

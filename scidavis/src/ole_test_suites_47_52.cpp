@@ -4742,6 +4742,7 @@ int runSuite52Phase12OpjuApiGraphMathAndGuiGate(ApplicationWindow *mw)
 
         ApplicationWindow *w52Gui = new ApplicationWindow();
         w52Gui->applyUserSettings();
+        w52Gui->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
         ModernUiTheme::applyModernTheme(qApp);
         CHECK_COND(w52Gui->plotAxesFont.family() == QStringLiteral("Arial")
                            && w52Gui->plotNumbersFont.family() == QStringLiteral("Arial")
@@ -4785,6 +4786,7 @@ int runSuite52Phase12OpjuApiGraphMathAndGuiGate(ApplicationWindow *mw)
         // Session 1: verify wide resize grab margin + customize graph geometry & settings, then save
         ApplicationWindow *wP1 = new ApplicationWindow();
         wP1->applyUserSettings();
+        wP1->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, true);
         ModernUiTheme::applyModernTheme(qApp);
         wP1->resize(1400, 900);
         wP1->show();

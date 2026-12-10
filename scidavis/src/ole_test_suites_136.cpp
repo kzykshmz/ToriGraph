@@ -216,8 +216,8 @@ int runSuite136GuiUxRankS(ApplicationWindow *)
         t->setCellsSelected(0, 0, 0, 0, true);
         const bool ok = t->pasteText(tsv);
         CHECK136(ok, "S-4: pasteText returned false");
-        CHECK136(t->colLabel(0) == QStringLiteral("Strain")
-                         && t->colLabel(1) == QStringLiteral("Stress"),
+        CHECK136(t->column(0)->longName() == QStringLiteral("Strain")
+                         && t->column(1)->longName() == QStringLiteral("Stress"),
                  "S-4: pasteText did not apply row-1 Long Names");
         CHECK136(t->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric,
                  "S-4: 90% numeric rule did not restore Text column to Numeric");

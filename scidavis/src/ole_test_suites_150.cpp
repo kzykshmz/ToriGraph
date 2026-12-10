@@ -273,12 +273,13 @@ int runSuite150OriginGuiFixesWave1(ApplicationWindow * /*mw*/)
             t->setCell(r, 0, double(r + 1));
             t->setCell(r, 1, double((r + 1) * 2.0));
         }
+        const QString yCol = t->colName(1);
         MultiLayer *ml =
-                w->multilayerPlot(t, QStringList{ QStringLiteral("S05Tbl_2") }, Graph::Scatter);
+                w->multilayerPlot(t, QStringList{ yCol }, Graph::Scatter);
         Graph *g = ml ? ml->activeGraph() : nullptr;
         CHECK150(g != nullptr, "d: graph created");
         w->pasteFitResultsToPlot = true;
-        w->analyzeCurve(g, QStringLiteral("fitLinear"), QStringLiteral("S05Tbl_2"));
+        w->analyzeCurve(g, QStringLiteral("fitLinear"), yCol);
         pump150(40);
         CHECK150(g->curves() == 2, "d: fit curve added");
         CHECK150(g->textMarkerKeys().size() >= 2, "d: fit summary box created");

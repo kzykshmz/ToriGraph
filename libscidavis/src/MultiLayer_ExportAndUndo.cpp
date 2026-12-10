@@ -2521,7 +2521,7 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
               active(true)
         {
             ml->d_is_restoring_snapshot = true;
-            app->d_file_version = SciDAVis::version();
+            app->d_file_version = SciDAVis::schemaFileVersion();
             app->renamedTables.clear();
             app->autoscale2DPlots = false;
         }

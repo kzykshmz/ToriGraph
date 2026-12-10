@@ -1,5 +1,6 @@
 #include "ole_test_common.h"
 #include "PythonAutomationServer.h"
+#include "future/table/future_Table.h"
 
 #include <QElapsedTimer>
 #include <QFile>
@@ -400,17 +401,18 @@ int runSuite99DateTimeParsingAndWideTables(ApplicationWindow *mw)
         CHECK_COND(wide && wide->numCols() == nCols && wide->numRows() == nRows,
                    "99d: created table has the wrong size");
         for (int c = 0; c < nCols; ++c) {
-            CHECK_COND(wide->column(c)->name() == QString::number(c + 1),
+            CHECK_COND(wide->column(c)->name() == future::Table::originColumnLetter(c),
                        "99d: created column " << c << " is named " << wide->column(c)->name().toStdString());
             CHECK_COND(wide->colPlotDesignation(c) == (c == 0 ? SciDAVis::X : SciDAVis::Y),
                        "99d: created column " << c << " has the wrong designation");
         }
         CHECK_COND(wide->d_future_table->headerData(0, Qt::Horizontal, Qt::DisplayRole).toString()
-                                   == QStringLiteral("1[X]")
+                                   == QStringLiteral("A[X]")
                            && wide->d_future_table
                                            ->headerData(nCols - 1, Qt::Horizontal, Qt::DisplayRole)
                                            .toString()
-                                   == QStringLiteral("2000[Y]"),
+                                   == (future::Table::originColumnLetter(nCols - 1)
+                                       + QStringLiteral("[Y]")),
                    "99d: created table header labels wrong");
 
         // import of a 2000 x 5 CSV (the case that ran past the RPC timeout)
@@ -508,6 +510,8 @@ int runSuite99DateTimeParsingAndWideTables(ApplicationWindow *mw)
     {
         Table *t = w99->newTable(3, 5, QStringLiteral("T99Hdr"), QStringLiteral("Hdr99"));
         CHECK_COND(t != nullptr, "99e: newTable failed");
+        for (int c = 0; c < 5; ++c)
+            t->setColName(c, QString::number(c + 1));
         auto labels = [&]() {
             QStringList l;
             for (int c = 0; c < t->numCols(); ++c)

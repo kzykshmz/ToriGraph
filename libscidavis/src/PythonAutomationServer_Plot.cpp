@@ -5126,7 +5126,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         }
 
         const int savedFileVer = d_app->d_file_version;
-        d_app->d_file_version = SciDAVis::version();
+        d_app->d_file_version = SciDAVis::schemaFileVersion();
         MultiLayer *merged =
                 d_app->multilayerPlot(d_app->generateUniqueName(QStringLiteral("MergedGraph")));
         if (!merged) {

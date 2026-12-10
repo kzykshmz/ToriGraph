@@ -447,7 +447,8 @@ RecalcManager *RecalcManager::instance(ApplicationWindow *app)
 
     RecalcManager *mgr = new RecalcManager(app);
     reg.perWindow.insert(app, mgr);
-    future::Table::migrateLegacyUserFunctionsInSettings(ApplicationWindow::getSettings());
+    if (!app || app->persistsUserSettings())
+        future::Table::migrateLegacyUserFunctionsInSettings(ApplicationWindow::getSettings());
     // Release the manager together with its window. The links only hold QPointers, so nothing
     // dangles while the window is being torn down.
     QObject::connect(static_cast<QObject *>(app), &QObject::destroyed, mgr, [app, mgr]() {

@@ -1223,7 +1223,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "app.get_ui_style", "app", "Session.get_ui_style()",
       "Return the active GUI style ('torigraph' or 'origin').", "", "app.get_ui_style()" },
     { "app.set_ui_style", "app", "Session.set_ui_style(style, *, persist=False)",
-      "Switch GUI style live between 'torigraph' (Modern Ribbon) and 'origin' (OriginPro Style).",
+      "Switch GUI style live between 'torigraph' (Modern Ribbon) and 'origin' / 'gui_1_0_0' (GUI 1.0.0).",
       "style:str*[torigraph|origin]; persist:bool=false", "app.set_ui_style('origin')" },
     { "app.check_updates", "app", "Session.check_updates()",
       "Check release feed metadata for available ToriGraph updates.", "", "app.check_updates()" },

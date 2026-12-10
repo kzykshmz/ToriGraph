@@ -189,9 +189,12 @@ int runSuite109WorksheetFormulaRefsAndMasks(ApplicationWindow *mw)
 
     // ---- 109a: the referenced column is removed ----
     {
-        // default numeric names "1", "2", "3"; column "3" = col("1")*10
+        // explicit numeric names "1", "2", "3"; column "3" = col("1")*10
         Table *t = w109->newTable(QStringLiteral("R109"), 3, 3);
-        CHECK_COND(t != nullptr && t->column(0)->name() == QLatin1String("1"), "109a: table R109");
+        CHECK_COND(t != nullptr, "109a: table R109");
+        for (int c = 0; c < 3; ++c)
+            t->setColName(c, QString::number(c + 1));
+        CHECK_COND(t->column(0)->name() == QLatin1String("1"), "109a: table R109");
         QJsonObject r = rpc(QStringLiteral("table.set_column_data"),
                             QJsonObject{ { "table", "R109" }, { "col", "1" }, { "data", numbers({ 1, 2, 3 }) } });
         CHECK_COND(!isErr(r), "109a: set column 1: " << errText(r));
@@ -266,6 +269,8 @@ int runSuite109WorksheetFormulaRefsAndMasks(ApplicationWindow *mw)
     {
         Table *t = w109->newTable(QStringLiteral("P109"), 3, 3); // names "1", "2", "3"
         CHECK_COND(t != nullptr, "109b: table P109");
+        for (int c = 0; c < 3; ++c)
+            t->setColName(c, QString::number(c + 1));
         rpc(QStringLiteral("table.set_column_data"),
             QJsonObject{ { "table", "P109" }, { "col", "1" }, { "data", numbers({ 1, 2, 3 }) } });
         rpc(QStringLiteral("table.set_column_data"),
@@ -324,9 +329,11 @@ int runSuite109WorksheetFormulaRefsAndMasks(ApplicationWindow *mw)
                            && sameValues(columnValues("TSC109", "C"), { 2, 4, 6 }),
                    "109b: col(\"A\")*2 in a table named Time,Strain,C: " << q(columnValues("TSC109", "C")));
 
-        // two default-named columns: removing "1" leaves "2" alone, col("1") must not read it
+        // two numeric-named columns: removing "1" leaves "2" alone, col("1") must not read it
         Table *d = w109->newTable(QStringLiteral("D2109"), 3, 2); // names "1", "2"
         CHECK_COND(d != nullptr, "109b: table D2109");
+        d->setColName(0, QStringLiteral("1"));
+        d->setColName(1, QStringLiteral("2"));
         rpc(QStringLiteral("table.set_column_data"),
             QJsonObject{ { "table", "D2109" }, { "col", "2" }, { "data", numbers({ 7, 8, 9 }) } });
         d->d_future_table->removeColumns(0, 1);
@@ -338,9 +345,13 @@ int runSuite109WorksheetFormulaRefsAndMasks(ApplicationWindow *mw)
 
     // ---- 109c: masking rows read by a formula column ----
     {
+        if (QUndoStack *projStack = w109->project() ? w109->project()->undoStack() : nullptr)
+            projStack->clear();
         const int N = 20000;
         Table *t = w109->newTable(QStringLiteral("M109"), N, 3);
         CHECK_COND(t != nullptr && t->numRows() == N, "109c: table M109");
+        for (int c = 0; c < 3; ++c)
+            t->setColName(c, QString::number(c + 1));
         QJsonArray xs;
         for (int i = 0; i < N; ++i)
             xs.append(double(i));

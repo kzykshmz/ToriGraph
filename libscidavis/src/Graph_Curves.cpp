@@ -753,9 +753,16 @@ bool Graph::addErrorBars(const QString &yColName, Table *errTable, const QString
 {
     for (int i = 0; i < n_curves && i < c_keys.size(); i++) {
         DataCurve *c = dynamic_cast<DataCurve *>(d_plot->curve(c_keys[i]));
-        if (c && c->title().text() == yColName && c_type[i] != ErrorBars) {
-            return addErrorBars(c->xColumnName(), yColName, errTable, errColName, type, width, cap,
-                                color, through, minus, plus);
+        if (!c || c_type[i] == ErrorBars)
+            continue;
+        bool match = (c->title().text() == yColName);
+        if (!match && c->table()) {
+            const int resolved = c->table()->colIndex(yColName);
+            match = (resolved >= 0 && c->table()->colName(resolved) == c->title().text());
+        }
+        if (match) {
+            return addErrorBars(c->xColumnName(), c->title().text(), errTable, errColName, type,
+                                width, cap, color, through, minus, plus);
         }
     }
     return false;

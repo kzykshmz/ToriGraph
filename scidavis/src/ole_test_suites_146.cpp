@@ -59,8 +59,7 @@ MultiLayer *graph146(ApplicationWindow *w, Table *t)
 {
     if (!t)
         return nullptr;
-    const QStringList names = { t->name() + QStringLiteral("_2"), t->name() + QStringLiteral("_3"),
-                                t->name() + QStringLiteral("_5") };
+    const QStringList names = { t->colName(1), t->colName(2), t->colName(4) };
     MultiLayer *ml = w->multilayerPlot(t, names, Graph::LineSymbols);
     if (ml) {
         w->activateSubWindow(ml);
@@ -233,10 +232,8 @@ int runSuite146InspectorEditsReachEveryTarget(ApplicationWindow *)
         MultiLayer *ml = graph146(window, t);
         Graph *g = ml ? ml->activeGraph() : nullptr;
         bool eb = g != nullptr;
-        for (const char *col : { "_2", "_3", "_5" })
-            eb = eb
-                    && g->addErrorBars(t->name() + QLatin1String(col), t,
-                                       t->name() + QStringLiteral("_4"));
+        for (int colIdx : { 1, 2, 4 })
+            eb = eb && g->addErrorBars(t->colName(colIdx), t, t->colName(3));
         CHECK146(eb && errorBars146(g).size() == 3, "146b: three sets of error bars missing");
         auto *width = dock->findChild<QDoubleSpinBox *>(QStringLiteral("InspectorErrorBarWidth"));
         auto *cap = dock->findChild<QSpinBox *>(QStringLiteral("InspectorErrorBarCap"));

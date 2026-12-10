@@ -76,6 +76,9 @@ public:
     //! Return the SciDAVis version number
     static int version();
 
+    //! Return the project/template schema version code (at least 0x030001 for ToriGraph 1.0.0+ schema)
+    static int schemaFileVersion();
+
     static QString enumValueToString(int key, const QString &enum_name);
     static int enumStringToValue(const QString &string, const QString &enum_name);
 

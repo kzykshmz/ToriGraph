@@ -110,6 +110,13 @@ int SciDAVis::version()
     return scidavis_versionNo;
 }
 
+int SciDAVis::schemaFileVersion()
+{
+    // ToriGraph 1.0.0 (0x010000) writes the modern project schema (custom dash patterns >= 0x011800,
+    // 3D relative zoom >= 0x030000). Keep schema version >= 0x030001 so it is never treated as legacy 1.0.0.
+    return qMax(version(), 0x030001);
+}
+
 QString SciDAVis::schemaVersion()
 {
     return "SciDAVis " + QString::number((version() & 0xFF0000) >> 16) + "."

@@ -412,7 +412,7 @@ ApplicationWindow::ApplicationWindow()
       lastModified(0),
       current_folder(new Folder(tr("UNTITLED"))),
       show_windows_policy(ActiveFolder),
-      d_file_version(SciDAVis::version()),
+      d_file_version(SciDAVis::schemaFileVersion()),
       appStyle(qApp->style()->objectName()),
       appFont(QFont()),
       projectname("untitled"),

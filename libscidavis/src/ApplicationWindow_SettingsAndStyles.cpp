@@ -2489,6 +2489,8 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     settings.endGroup();
     /* ------------- end group General ------------------- */
 
+    if (persistSettings)
+        future::Table::migrateLegacyUserFunctionsInSettings(settings);
     settings.beginGroup("/UserFunctions");
     fitFunctions = settings.value("/FitFunctions").toStringList();
     surfaceFunc = settings.value("/SurfaceFunctions").toStringList();
@@ -5085,7 +5087,7 @@ void ApplicationWindow::mergeOpenGraphsDialog()
     int rows = qMax(1, spinRows->value());
 
     const int savedFileVer = d_file_version;
-    d_file_version = SciDAVis::version();
+    d_file_version = SciDAVis::schemaFileVersion();
 
     MultiLayer *merged = multilayerPlot(generateUniqueName(tr("MergedGraph")));
     if (!merged) {
@@ -5459,7 +5461,7 @@ MultiLayer *ApplicationWindow::batchCloneGraphToTable(MultiLayer *srcMl, Table *
     };
 
     const int savedFileVer = d_file_version;
-    d_file_version = SciDAVis::version();
+    d_file_version = SciDAVis::schemaFileVersion();
 
     const QString mlSerialized = srcMl->saveToString("");
     QTextStream ts(const_cast<QString *>(&mlSerialized), QIODevice::ReadOnly);

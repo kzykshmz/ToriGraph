@@ -532,16 +532,18 @@ int runSuite154OriginGuiFixesWave3(ApplicationWindow * /*mw*/)
                          "e: A-34 GraphObjectManagerTree should show Annotations group before Delete");
                 // Focus QwtPlotCanvas (not SelectionMoveResizer) and press Delete
                 int spySel = 0;
-                QObject::connect(ml, &MultiLayer::selectionChanged, ml,
-                                 [&](MultiLayer *, Graph *, const Graph::GraphSelection &) {
-                                     ++spySel;
-                                 });
+                const QMetaObject::Connection spyConn = QObject::connect(
+                        ml, &MultiLayer::selectionChanged, ml,
+                        [&spySel](MultiLayer *, Graph *, const Graph::GraphSelection &) {
+                            ++spySel;
+                        });
                 canvas->setFocus();
                 QKeyEvent delPress(QEvent::KeyPress, Qt::Key_Delete, Qt::NoModifier);
                 QKeyEvent delRel(QEvent::KeyRelease, Qt::Key_Delete, Qt::NoModifier);
                 QCoreApplication::sendEvent(canvas, &delPress);
                 QCoreApplication::sendEvent(canvas, &delRel);
                 QCoreApplication::processEvents();
+                QObject::disconnect(spyConn);
                 CHECK154(g->lineMarkerKeys().isEmpty() && !g->textMarkerKeys().contains(leg1Key)
                                  && !g->textMarkerKeys().contains(leg2Key)
                                  && g->selectedMarkerKeys().isEmpty() && spySel >= 1,
