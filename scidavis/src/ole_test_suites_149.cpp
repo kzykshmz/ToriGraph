@@ -46,8 +46,8 @@
 
 // =============================================================================
 // Suite 149: OriginPro-Compatible GUI Mode & Dual UI Switching
-//   149a: Default startup is ToriGraph UI; ribbon visible, Origin toolbars hidden
-//   149b: Live bidirectional switching ToriGraph <-> OriginPro with open Table + Graph
+//   149a: Default startup is OriginPro UI; Origin toolbars active, ModernRibbon hidden
+//   149b: Live bidirectional switching OriginPro <-> ToriGraph with open Table + Graph
 //   149c: Context-sensitive OriginPro menu bar (Worksheet vs Graph2D), non-empty menus, zero unresolved icons
 //   149d: All 6 OriginPro toolbars + OriginLeftSideRail visibility, objectName, accessibleName
 //   149e: Live wiring (Column role, Bottom 2D Graph plot, Format bar w/ Undo, Worksheet quick bar/stats, Object Manager)
@@ -158,13 +158,15 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
         AppWinGuard149 w(new ApplicationWindow());
         CHECK149(w->modernRibbonBar() != nullptr, "a: modern ribbon missing");
 
-        // 149a: Default startup is ToriGraph UI
-        CHECK149(!w->isOriginProUiStyle(), "a: default UI style should be ToriGraph");
-        CHECK149(w->uiStyleName() == QLatin1String("torigraph"), "a: uiStyleName != torigraph");
-        CHECK149(w->modernRibbonToolBar() && w->modernRibbonToolBar()->isVisible(),
-                 "a: ModernRibbonToolBar not visible at default startup");
-        CHECK149(w->originStyleUiManager() == nullptr || !w->originStyleUiManager()->isActive(),
-                 "a: OriginStyleUiManager active at default startup");
+        // 149a: Default startup is OriginPro UI
+        CHECK149(w->isOriginProUiStyle(), "a: default UI style should be OriginPro");
+        CHECK149(w->uiStyleName() == QLatin1String("origin"), "a: uiStyleName != origin");
+        CHECK149(w->modernRibbonToolBar() && !w->modernRibbonToolBar()->isVisible(),
+                 "a: ModernRibbonToolBar must be hidden at default OriginPro startup");
+        CHECK149(w->originStyleUiManager() != nullptr && w->originStyleUiManager()->isActive(),
+                 "a: OriginStyleUiManager not active at default startup");
+        CHECK149(w->d_workspace.viewMode() == QMdiArea::SubWindowView,
+                 "a: workspace not in SubWindowView (MDI) at default OriginPro startup");
 
         // Create Table + Graph
         Table *tbl = w->newTable(QStringLiteral("Book149"), 6, 3);
@@ -184,16 +186,40 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                              : nullptr;
         CHECK149(ml != nullptr, "a: failed to create MultiLayer");
         pump149();
+        if (ml) {
+            ml->applyStylePresetById(QStringLiteral("isij_85mm"));
+            pump149(100);
+            QWidget *ph = ml->findChild<QWidget *>(QStringLiteral("MultiLayerPageHost"));
+            const int phW = ph ? ph->width() : 0;
+            const int phH = ph ? ph->height() : 0;
+            CHECK149(phW > 100 && phH > 100 && ml->width() <= phW + 70
+                             && ml->height() <= phH + 120 && ml->width() < 700
+                             && ml->height() < 680,
+                     "a: Origin graph MDI window must fit snugly around isij_85mm page (got "
+                             << ml->width() << "x" << ml->height() << ", pageHost " << phW << "x"
+                             << phH << ")");
+        }
 
-        // 149b: Live bidirectional switching ToriGraph -> OriginPro -> ToriGraph -> OriginPro
+        // 149b: Live bidirectional switching OriginPro -> ToriGraph -> OriginPro
+        w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
+        pump149(100);
+        CHECK149(!w->isOriginProUiStyle(), "b: failed to switch to ToriGraph UI");
+        CHECK149(w->modernRibbonToolBar() && w->modernRibbonToolBar()->isVisible(),
+                 "b: ModernRibbonToolBar not visible in ToriGraph mode");
         w->modernRibbonBar()->setWorkspaceLayoutMode(ModernRibbonBar::LayoutTabbed);
         pump149();
         CHECK149(w->d_workspace.viewMode() == QMdiArea::TabbedView,
                  "b: expected TabbedView in ToriGraph mode");
+        if (OriginStyleUiManager *om = w->originStyleUiManager()) {
+            for (QToolBar *otb : om->originToolBars())
+                CHECK149(!otb || !otb->isVisible(), "b: Origin toolbar visible in ToriGraph mode");
+            if (om->sideRail())
+                CHECK149(!om->sideRail()->isVisible(), "b: OriginLeftSideRail visible in ToriGraph");
+        }
 
         w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
         pump149(100);
-        CHECK149(w->isOriginProUiStyle(), "b: failed to switch to OriginPro");
+        CHECK149(w->isOriginProUiStyle(), "b: failed to switch back to OriginPro");
         CHECK149(w->modernRibbonToolBar() && !w->modernRibbonToolBar()->isVisible(),
                  "b: ModernRibbonToolBar still visible in OriginPro mode");
         CHECK149(w->d_workspace.viewMode() == QMdiArea::SubWindowView,
@@ -205,20 +231,11 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                      "b: legacy classic toolbar visible in OriginPro mode");
         }
 
-        // Switch back to ToriGraph
+        // Also confirm round-trip preserves TabbedView when returning to ToriGraph once more
         w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
         pump149(100);
-        CHECK149(!w->isOriginProUiStyle(), "b: failed to restore ToriGraph UI");
-        CHECK149(w->modernRibbonToolBar() && w->modernRibbonToolBar()->isVisible(),
-                 "b: ModernRibbonToolBar not restored in ToriGraph mode");
         CHECK149(w->d_workspace.viewMode() == QMdiArea::TabbedView,
                  "b: TabbedView layout mode not restored in ToriGraph mode");
-        if (OriginStyleUiManager *om = w->originStyleUiManager()) {
-            for (QToolBar *otb : om->originToolBars())
-                CHECK149(!otb || !otb->isVisible(), "b: Origin toolbar visible in ToriGraph mode");
-            if (om->sideRail())
-                CHECK149(!om->sideRail()->isVisible(), "b: OriginLeftSideRail visible in ToriGraph");
-        }
 
         // Switch to OriginPro again for detailed checks
         w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
@@ -662,7 +679,7 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
             }
 
             // 1200x760 layout check: no menubar or OriginToolbar_Standard/Column/Format overflow
-            // at ToriGraph-matched 10.5pt font + 20x20 icons across all 15 Origin top-level menus.
+            // at ToriGraph-matched 10.5pt font + 26x26 icons across all 15 Origin top-level menus.
             w->resize(1200, 760);
             for (MyWidget *targetWin : { static_cast<MyWidget *>(tbl), static_cast<MyWidget *>(ml) }) {
                 w->activateSubWindow(targetWin);
@@ -983,13 +1000,20 @@ int runSuite149OriginProUiStyle(ApplicationWindow * /*mw*/)
                  "f: /General/OriginStyleDockWindows empty after saveSettings");
     }
 
-    // Verify cold-start restoration into OriginPro mode from QSettings
+    // Verify cold-start restoration into OriginPro mode (and round-trip to ToriGraph) from QSettings
     {
         AppWinGuard149 w2(new ApplicationWindow());
         pump149(100);
         CHECK149(w2->isOriginProUiStyle(),
                  "f: cold start did not restore OriginPro mode from QSettings");
         w2->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, true);
+        pump149(50);
+    }
+    {
+        AppWinGuard149 w3(new ApplicationWindow());
+        pump149(100);
+        CHECK149(!w3->isOriginProUiStyle(),
+                 "f: cold start did not restore persisted ToriGraph mode from QSettings");
     }
 
     // Restore prior QSettings keys cleanly

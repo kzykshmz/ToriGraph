@@ -6646,6 +6646,11 @@ void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool prefe
         if (mw->status() == MyWidget::Maximized && mw->property("_tg_origin_framed").toBool())
             return;
     }
+    if (d_headless_mode && preferGraphSize && qobject_cast<MultiLayer *>(sub)) {
+        if (showIfHidden && sub->isHidden())
+            sub->show();
+        return;
+    }
 
     if (sub->isMaximized()) {
         sub->setWindowState(sub->windowState() & ~Qt::WindowMaximized);
@@ -6658,14 +6663,22 @@ void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool prefe
         vp = QSize(qMax(640, width() - 290), qMax(480, height() - 180));
     }
 
-    const double wRatio = preferGraphSize ? 0.84 : 0.88;
-    const double hRatio = 0.86;
-    const int minW = qMin(420, qMax(240, vp.width() - 28));
-    const int minH = qMin(300, qMax(200, vp.height() - 24));
+    const int minW = qMin(preferGraphSize ? 300 : 420, qMax(240, vp.width() - 28));
+    const int minH = qMin(preferGraphSize ? 260 : 300, qMax(200, vp.height() - 24));
     const int maxW = qMax(minW, vp.width() - (preferGraphSize ? 36 : 28));
     const int maxH = qMax(minH, vp.height() - 24);
-    int targetW = qBound(minW, qRound(vp.width() * wRatio), maxW);
-    int targetH = qBound(minH, qRound(vp.height() * hRatio), maxH);
+    int targetW = qBound(minW, qRound(vp.width() * 0.88), maxW);
+    int targetH = qBound(minH, qRound(vp.height() * 0.86), maxH);
+    if (preferGraphSize) {
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(sub)) {
+            const QSize snug = ml->preferredSubWindowSizeForPage(vp);
+            targetW = qBound(minW, snug.width(), maxW);
+            targetH = qBound(minH, snug.height(), maxH);
+        } else {
+            targetW = qBound(minW, qMin(qRound(vp.width() * 0.56), 720), maxW);
+            targetH = qBound(minH, qMin(qRound(vp.height() * 0.66), 560), maxH);
+        }
+    }
 
     const int baseTargetW = targetW;
     const int baseTargetH = targetH;
@@ -6693,7 +6706,7 @@ void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool prefe
         const int nextX = x + 26;
         const int nextY = y + 22;
         if (nextX + targetW > vp.width() - 10 || nextY + targetH > vp.height() - 10) {
-            if (step < 6 && targetW > minW + 30 && targetH > minH + 24) {
+            if (!preferGraphSize && step < 6 && targetW > minW + 30 && targetH > minH + 24) {
                 targetW = qMax(minW, vp.width() - nextX - 14);
                 targetH = qMax(minH, vp.height() - nextY - 12);
                 x = nextX;

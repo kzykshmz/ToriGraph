@@ -186,6 +186,7 @@ public:
     bool pageViewMode() const;
     void setPageZoom(double factor);
     double pageZoom() const;
+    QSize preferredSubWindowSizeForPage(const QSize &viewportSize = QSize()) const;
     Q_INVOKABLE void fitPageZoomToViewport();
     Q_INVOKABLE double fitPageZoomFactor() const;
     Q_INVOKABLE QString appliedStylePresetId() const;

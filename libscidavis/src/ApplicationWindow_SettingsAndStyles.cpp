@@ -1833,7 +1833,9 @@ static void sanitizeUiTableFont(QFont &f)
             || fam.compare(QLatin1String("MS Shell Dlg 2"), Qt::CaseInsensitive) == 0;
     if (isLegacyBitmapUiFont) {
         const QStringList families = QFontDatabase().families();
-        if (families.contains(QStringLiteral("Yu Gothic UI"), Qt::CaseInsensitive))
+        if (families.contains(QStringLiteral("Arial"), Qt::CaseInsensitive))
+            f.setFamily(QStringLiteral("Arial"));
+        else if (families.contains(QStringLiteral("Yu Gothic UI"), Qt::CaseInsensitive))
             f.setFamily(QStringLiteral("Yu Gothic UI"));
         else if (families.contains(QStringLiteral("Segoe UI"), Qt::CaseInsensitive))
             f.setFamily(QStringLiteral("Segoe UI"));
@@ -2260,7 +2262,7 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
             qBound(0.15, settings.value("/SplitWorkspaceLeftRatio", 0.40).toDouble(), 0.85);
     const QString envUiStyle = qEnvironmentVariable("TORIGRAPH_UI_STYLE").trimmed().toLower();
     const QString cfgUiStyle =
-            settings.value("/UiStyle", QStringLiteral("torigraph")).toString().trimmed().toLower();
+            settings.value("/UiStyle", QStringLiteral("origin")).toString().trimmed().toLower();
     const QString desiredUiStyle = envUiStyle.isEmpty() ? cfgUiStyle : envUiStyle;
     if (desiredUiStyle == QLatin1String("origin")
         || desiredUiStyle == QLatin1String("originpro")
@@ -2543,6 +2545,17 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     const bool migrateTickLengthDefaults = toriStyleVersion < 7;
     // v8: 枠線 1 px、目盛り 4 / 2 px、文字サイズ 22 / 20 / 18 pt、背景透明。
     const bool migrateV8Defaults = toriStyleVersion < 8;
+    // v9: 日本語 GUI を含め既定 UI / テーブルフォントを Arial へ移行。
+    const bool migrateArialUiDefault = toriStyleVersion < 9;
+    if (migrateArialUiDefault) {
+        auto upgradeAutoYuGothicToArial = [](QFont &f) {
+            if (f.family().trimmed().compare(QLatin1String("Yu Gothic UI"), Qt::CaseInsensitive) == 0)
+                f.setFamily(QStringLiteral("Arial"));
+        };
+        upgradeAutoYuGothicToArial(appFont);
+        upgradeAutoYuGothicToArial(tableTextFont);
+        upgradeAutoYuGothicToArial(tableHeaderFont);
+    }
     if (migratePhase8DockAndWorksheet) {
         d_show_table_comments = true;
         if (restoreWindowLayout) {
@@ -3138,7 +3151,7 @@ void ApplicationWindow::saveSettings()
     }
     settings.endGroup(); // LastGraphSettings
 
-    settings.setValue("/ToriGraphStyleVersion", 8);
+    settings.setValue("/ToriGraphStyleVersion", 9);
     settings.endGroup();
     /* ----------------- end group 2D Plots -------- */
 
@@ -3606,6 +3619,10 @@ void ApplicationWindow::applyLastGraphWindowGeometry(MultiLayer *g)
 {
     if (!g)
         return;
+    if (d_headless_mode) {
+        g->show();
+        return;
+    }
     const bool prevRestoring = d_restoring_window_geometry;
     d_restoring_window_geometry = true;
     const QSize vp = d_workspace.viewport() ? d_workspace.viewport()->size() : QSize();
@@ -3736,7 +3753,8 @@ void ApplicationWindow::finalizeLastGraphSettings(MultiLayer *g)
 {
     if (!g)
         return;
-    const bool isFreeMdi = (d_workspace.viewMode() == QMdiArea::SubWindowView)
+    const bool isFreeMdi = !d_headless_mode && !isOriginProUiStyle()
+            && (d_workspace.viewMode() == QMdiArea::SubWindowView)
             && !(d_modern_ribbon
                  && d_modern_ribbon->workspaceLayoutMode()
                          == ModernRibbonBar::LayoutSplitTableGraph);

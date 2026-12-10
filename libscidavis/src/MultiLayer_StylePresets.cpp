@@ -2047,14 +2047,16 @@ bool MultiLayer::applyPendingNewGraphStylePreset()
     GraphStylePresetSpec spec;
     if (!findStylePreset(id, &spec))
         return false;
+    ApplicationWindow *app = findMultiLayerApp(this);
+    const bool inOriginMode = (app && app->isOriginProUiStyle()) || d_origin_pro_style;
     const int undoBefore = d_undo_stack ? d_undo_stack->count() : -1;
-    // A window size/position remembered from the last session (restored just before this
-    // runs) wins over the preset's automatic window fit; the preset only sets the page.
-    const bool keepWindowGeometry =
-            (property("_tg_has_saved_window_geo").toBool()
-             || ApplicationWindow::getSettings()
-                        .value(QStringLiteral("/2DPlots/LastGraphWindow/HasGeometry"), false)
-                        .toBool())
+    // In ToriGraph Ribbon MDI mode, a saved graph window geometry wins over preset auto-fit;
+    // in OriginPro mode, newly created graph windows always fit snugly around the graph page.
+    const bool keepWindowGeometry = !inOriginMode
+            && (property("_tg_has_saved_window_geo").toBool()
+                || ApplicationWindow::getSettings()
+                           .value(QStringLiteral("/2DPlots/LastGraphWindow/HasGeometry"), false)
+                           .toBool())
             && !isMaximized();
     const QRect geoBefore = geometry();
     // Worksheet windows a window rectangle covers (the graph was placed beside the worksheet it
@@ -2076,9 +2078,9 @@ bool MultiLayer::applyPendingNewGraphStylePreset()
     applyStylePresetSpec(spec);
     if (prevUserZoomed)
         d_user_zoomed = true;
-    // The preset's window fit must not push the graph over its worksheet either: the window
-    // keeps its place and size there, and the page zoom follows the window.
-    const bool fitCoversWorksheet = !isMaximized() && geometry() != geoBefore
+    // The preset's window fit must not push the graph over its worksheet in Ribbon MDI mode:
+    // the window keeps its place and size there, and the page zoom follows the window.
+    const bool fitCoversWorksheet = !inOriginMode && !isMaximized() && geometry() != geoBefore
             && coveredWorksheets(geometry()) > coveredBefore;
     if ((keepWindowGeometry || fitCoversWorksheet) && geoBefore.width() >= 100
         && geoBefore.height() >= 100 && geometry() != geoBefore)

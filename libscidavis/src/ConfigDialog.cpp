@@ -1077,9 +1077,9 @@ void ConfigDialog::languageChange()
     if (boxUiStyle) {
         const QSignalBlocker blockUi(boxUiStyle);
         boxUiStyle->clear();
-        boxUiStyle->addItem(tr("ToriGraph UI (Ribbon)"), QStringLiteral("torigraph"));
         boxUiStyle->addItem(tr("OriginPro Style"), QStringLiteral("origin"));
-        const QString curStyle = app ? app->uiStyleName() : QStringLiteral("torigraph");
+        boxUiStyle->addItem(tr("ToriGraph UI (Ribbon)"), QStringLiteral("torigraph"));
+        const QString curStyle = app ? app->uiStyleName() : QStringLiteral("origin");
         const int idx = boxUiStyle->findData(curStyle);
         boxUiStyle->setCurrentIndex(idx >= 0 ? idx : 0);
     }

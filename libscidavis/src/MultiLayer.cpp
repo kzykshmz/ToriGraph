@@ -859,7 +859,11 @@ void MultiLayer::applyOriginProPageBackdrop()
         hpal.setColor(QPalette::Window, backdropColor);
         pageHost->setPalette(hpal);
         pageHost->setAutoFillBackground(true);
-        if (freePixelMode && canvas && !pageHost->rect().isEmpty()) {
+        ApplicationWindow *app = findMultiLayerApp(this);
+        const bool isHeadless = (app && app->isHeadlessMode())
+                || (qApp && qApp->property("torigraph_headless_process").toBool());
+        if (freePixelMode && !isHeadless && canvas && pageHost->width() >= 80
+            && pageHost->height() >= 80) {
             const QRect target = originProCanvasRectForPageHost(pageHost->rect());
             if (canvas->geometry() != target)
                 canvas->setGeometry(target);
@@ -2176,9 +2180,13 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
         auto *ph = static_cast<QWidget *>(object);
         const bool freePixelMode =
                 (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
-        if (freePixelMode && canvas && !ph->rect().isEmpty()) {
-            const QRect target =
-                    d_origin_pro_style ? originProCanvasRectForPageHost(ph->rect()) : ph->rect();
+        if (freePixelMode && canvas && ph->width() >= 80 && ph->height() >= 80) {
+            ApplicationWindow *app = findMultiLayerApp(this);
+            const bool isHeadless = (app && app->isHeadlessMode())
+                    || (qApp && qApp->property("torigraph_headless_process").toBool());
+            const QRect target = (d_origin_pro_style && !isHeadless)
+                    ? originProCanvasRectForPageHost(ph->rect())
+                    : ph->rect();
             if (canvas->geometry() != target)
                 canvas->setGeometry(target);
             if (d_origin_pro_style) {

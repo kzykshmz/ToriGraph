@@ -494,6 +494,9 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     // preset right after creation, which fixes the page in mm. Keep the legacy behaviour for
     // those suites; Suite 58 sets the real default (isij_85mm) and checks it explicitly.
     MultiLayer::setNewGraphStylePresetId(QString());
+    // Suites 1-148 were written against the classic ToriGraph Ribbon UI; Suite 149 resets
+    // /General/UiStyle and explicitly checks the default OriginPro startup.
+    mw->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, true);
     mw->saveSettings();
     // The settings every modular suite starts from (see SuiteSettingsBaseline).
     const SuiteSettingsBaseline settingsBaseline = captureSuiteSettingsBaseline();

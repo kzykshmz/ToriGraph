@@ -1543,13 +1543,17 @@ void ModernUiTheme::applyModernTheme(QApplication *app)
     {
         QFont uiFont = app->font();
         const QString fam = uiFont.family().trimmed();
+        // Default clean sans-serif UI font: prefer Arial even in Japanese locale,
+        // then fall back to Yu Gothic UI / Segoe UI if Arial is unavailable.
         if (fam.isEmpty() || fam.compare(QLatin1String("MS UI Gothic"), Qt::CaseInsensitive) == 0
             || fam.compare(QLatin1String("MS PGothic"), Qt::CaseInsensitive) == 0
             || fam.compare(QLatin1String("MS Gothic"), Qt::CaseInsensitive) == 0
             || fam.compare(QLatin1String("MS Shell Dlg"), Qt::CaseInsensitive) == 0
             || fam.compare(QLatin1String("MS Shell Dlg 2"), Qt::CaseInsensitive) == 0) {
             const QStringList families = QFontDatabase().families();
-            if (families.contains(QStringLiteral("Yu Gothic UI"), Qt::CaseInsensitive))
+            if (families.contains(QStringLiteral("Arial"), Qt::CaseInsensitive))
+                uiFont.setFamily(QStringLiteral("Arial"));
+            else if (families.contains(QStringLiteral("Yu Gothic UI"), Qt::CaseInsensitive))
                 uiFont.setFamily(QStringLiteral("Yu Gothic UI"));
             else if (families.contains(QStringLiteral("Segoe UI"), Qt::CaseInsensitive))
                 uiFont.setFamily(QStringLiteral("Segoe UI"));
@@ -1666,7 +1670,7 @@ QString ModernUiTheme::modernStyleSheet()
             "QMenuBar {"
             "  background-color: #FFFFFF;"
             "  color: #0F172A;"
-            "  font-family: 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
+            "  font-family: 'Arial', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
             "  font-size: 10.5pt;"
             "  border-bottom: 1px solid #E2E8F0;"
             "  padding: 2px 4px;"
@@ -1700,7 +1704,7 @@ QString ModernUiTheme::modernStyleSheet()
             "QMenu {"
             "  background-color: #FFFFFF;"
             "  color: #0F172A;"
-            "  font-family: 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
+            "  font-family: 'Arial', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
             "  font-size: 10.5pt;"
             "  border: 1px solid #CBD5E1;"
             "  border-radius: 8px;"
@@ -2016,7 +2020,7 @@ QString ModernUiTheme::modernStyleSheet()
             "QHeaderView::section {"
             "  background-color: #F1F5F9;"
             "  color: #1E293B;"
-            "  font-family: 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
+            "  font-family: 'Arial', 'Yu Gothic UI', 'Segoe UI', 'Meiryo UI', sans-serif;"
             "  font-size: 10.5pt;"
             "  font-weight: 600;"
             "  border-top: none;"

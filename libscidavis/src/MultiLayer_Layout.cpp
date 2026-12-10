@@ -326,9 +326,9 @@ void resizeMultiLayerSubWindowForCanvas(MultiLayer *ml, QWidget *mainW, QFrame *
                     == ModernRibbonBar::LayoutSplitTableGraph;
     const bool isTabbed = (ml->mdiArea() && ml->mdiArea()->viewMode() == QMdiArea::TabbedView);
     const bool isOriginMode = (app && app->isOriginProUiStyle());
-    if (isSplit || isTabbed || isOriginMode)
+    if (isSplit || isTabbed)
         return;
-    const int hostPad = freePixelMode ? 0 : 16;
+    const int hostPad = freePixelMode ? (isOriginMode ? 24 : 0) : (isOriginMode ? 36 : 16);
     const int topBarH = (pillFrame && !pillFrame->isHidden())
             ? qMax(LayerButton::btnSize() + 4, pillFrame->sizeHint().height() + 6)
             : (LayerButton::btnSize() + 4);
@@ -351,14 +351,16 @@ void resizeMultiLayerSubWindowForCanvas(MultiLayer *ml, QWidget *mainW, QFrame *
         && ml->mdiArea()->viewport()->height() >= 160) {
         const int vpW = ml->mdiArea()->viewport()->width();
         const int vpH = ml->mdiArea()->viewport()->height();
-        wantW = qMin(wantW, vpW);
-        wantH = qMin(wantH, vpH);
+        wantW = qMin(wantW, isOriginMode ? qMax(260, vpW - 24) : vpW);
+        wantH = qMin(wantH, isOriginMode ? qMax(220, vpH - 20) : vpH);
         const int nx = qMax(0, qMin(ml->x(), vpW - wantW));
         const int ny = qMax(0, qMin(ml->y(), vpH - wantH));
         if (nx != ml->x() || ny != ml->y())
             ml->move(nx, ny);
     }
     ml->resize(wantW, wantH);
+    if (isOriginMode && wantW >= 120 && wantH >= 120)
+        ml->setProperty("_tg_normal_geo", ml->geometry());
 }
 
 void clampGraphCalloutMarkersInCanvas(Graph *gr)
@@ -460,6 +462,47 @@ void clampGraphCalloutMarkersInCanvas(Graph *gr)
 }
 
 } // namespace MultiLayerInternal
+
+QSize MultiLayer::preferredSubWindowSizeForPage(const QSize &viewportSize) const
+{
+    const QSize effBase =
+            (d_base_page_px.isValid() && d_base_page_px.width() >= 50
+             && d_base_page_px.height() >= 50)
+            ? d_base_page_px
+            : QSize(520, 420);
+    const int cw = qMax(80, qRound(effBase.width() * d_page_zoom));
+    const int ch = qMax(80, qRound(effBase.height() * d_page_zoom));
+    const bool freePixelMode =
+            (d_page_unit == UnitPx && !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4);
+    ApplicationWindow *app = findMultiLayerApp(const_cast<MultiLayer *>(this));
+    const bool isOriginMode = (app && app->isOriginProUiStyle()) || d_origin_pro_style;
+    const int hostPad = freePixelMode ? (isOriginMode ? 24 : 0) : (isOriginMode ? 36 : 16);
+    const int topBarH = (d_layer_pill_frame && !d_layer_pill_frame->isHidden())
+            ? qMax(LayerButton::btnSize() + 4, d_layer_pill_frame->sizeHint().height() + 6)
+            : (LayerButton::btnSize() + 4);
+    const int styleFrameW = mdiArea()
+            ? qMax(4, style()->pixelMetric(QStyle::PM_MdiSubWindowFrameWidth, nullptr, this))
+            : 4;
+    const int styleTitleH = mdiArea()
+            ? qMax(24, style()->pixelMetric(QStyle::PM_TitleBarHeight, nullptr, this))
+            : 26;
+    const QWidget *mainW = widget();
+    const int frameDW = (mainW && width() > mainW->width() && mainW->width() >= 60)
+            ? qBound(0, width() - mainW->width(), 32)
+            : qBound(8, 2 * styleFrameW + 4, 32);
+    const int frameDH = (mainW && height() > mainW->height() && mainW->height() >= 60)
+            ? qBound(0, height() - mainW->height(), 56)
+            : qBound(28, styleTitleH + 2 * styleFrameW + 4, 56);
+    int wantW = cw + hostPad + frameDW;
+    int wantH = ch + hostPad + topBarH + frameDH;
+    if (viewportSize.isValid() && viewportSize.width() >= 240 && viewportSize.height() >= 200) {
+        const int maxW = qMax(300, viewportSize.width() - 36);
+        const int maxH = qMax(260, viewportSize.height() - 24);
+        wantW = qBound(qMin(300, maxW), wantW, maxW);
+        wantH = qBound(qMin(260, maxH), wantH, maxH);
+    }
+    return QSize(wantW, wantH);
+}
 
 QSize MultiLayer::arrangeLayers(bool userSize)
 {

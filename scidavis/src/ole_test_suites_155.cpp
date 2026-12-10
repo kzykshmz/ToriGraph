@@ -753,35 +753,45 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
         }
     }
 
-    // Verify Origin GUI icon and font sizes match ToriGraph baseline (20x20 icons, 10.5pt/11.5pt QSS)
+    // Verify Origin GUI icons (~1.3x -> 26x26), chrome font sizes (10.5pt/11.5pt),
+    // and Japanese GUI default font (Arial).
     for (const char *tbName :
          { "OriginToolbar_Standard", "OriginToolbar_Column", "OriginToolbar_Format",
            "OriginToolbar_ToriGraph", "OriginToolbar_Tools", "OriginToolbar_2DGraphs",
            "OriginToolbar_Graph", "OriginToolbar_ObjectEdit" }) {
         QToolBar *tb = w->findChild<QToolBar *>(QString::fromLatin1(tbName));
-        CHECK155(tb && tb->iconSize() == QSize(20, 20),
-                 "f: " << tbName << " iconSize must be 20x20 (got "
+        CHECK155(tb && tb->iconSize() == QSize(26, 26),
+                 "f: " << tbName << " iconSize must be 26x26 (got "
                        << (tb ? tb->iconSize().width() : -1) << ")");
         if (tb) {
             for (QToolButton *btn : tb->findChildren<QToolButton *>()) {
                 if (!btn || btn->objectName() == QLatin1String("qt_toolbar_ext_button"))
                     continue;
                 if (!btn->icon().isNull()) {
-                    CHECK155(btn->iconSize() == QSize(20, 20),
+                    CHECK155(btn->iconSize() == QSize(26, 26),
                              "f: " << btn->objectName().toStdString()
-                                   << " button iconSize must be 20x20");
+                                   << " button iconSize must be 26x26");
                 }
             }
         }
+    }
+    w->switchToJapanese();
+    w->activateSubWindow(tbl);
+    pump155(50);
+    if (QComboBox *fontCb = w->findChild<QComboBox *>(QStringLiteral("OriginTbFmt_FontCombo"))) {
+        CHECK155(fontCb->currentText() == QLatin1String("Arial"),
+                 "f: Japanese GUI default table font combo must show Arial (got "
+                         << fontCb->currentText().toStdString() << ")");
     }
     const QString originQss = OriginStyleTheme::originStyleSheet();
     const QString modernQss = ModernUiTheme::modernStyleSheet();
     CHECK155(modernQss.contains(QLatin1String("font-size: 10.5pt;"))
                      && originQss.contains(QLatin1String("QMenuBar {"))
+                     && originQss.contains(QLatin1String("'Arial', 'Yu Gothic UI'"))
                      && originQss.contains(QLatin1String("font-size: 10.5pt;"))
                      && originQss.contains(QLatin1String("font-size: 11.5pt;"))
                      && !originQss.contains(QLatin1String("font-size: 9pt;")),
-             "f: OriginStyleTheme chrome font sizes match ToriGraph 10.5pt/11.5pt baseline");
+             "f: OriginStyleTheme chrome font sizes match ToriGraph 10.5pt/11.5pt baseline and Arial default");
 
     w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
     w->switchToEnglish();
