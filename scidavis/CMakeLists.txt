@@ -35,7 +35,6 @@ set_target_properties( scidavis PROPERTIES OUTPUT_NAME "ToriGraph" )
 # SciDAVis expects qm files to be in the translations directory. qt5_create_translation puts them somewhere else
 add_custom_command(TARGET scidavis POST_BUILD COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/translations" COMMAND ${CMAKE_COMMAND} -E copy_if_different ${QM_FILES} "${CMAKE_CURRENT_BINARY_DIR}/translations")
 if( WIN32 )
-  add_custom_command(TARGET scidavis POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:scidavis>" "${CMAKE_CURRENT_BINARY_DIR}/scidavis.exe")
   file(GLOB TORIGRAPH_RUNTIME_DLLS
     "${CMAKE_SOURCE_DIR}/.deps/Library/bin/libomp.dll"
     "${CMAKE_SOURCE_DIR}/.deps/Library/bin/libiomp5md.dll"

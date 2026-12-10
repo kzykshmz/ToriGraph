@@ -88,6 +88,10 @@ Name: "addtopath"; Description: "{cm:TaskEnvPath}"; GroupDescription: "{cm:TaskG
 Name: "assocsciprj"; Description: "{cm:TaskAssocProject}"; GroupDescription: "{cm:TaskGroupIntegration}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
+[InstallDelete]
+; Remove legacy scidavis.exe duplicate left by older installations.
+Type: files; Name: "{app}\scidavis.exe"
+
 [Files]
 Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 ; F1 quick guides (manual\index.html, manual\index.en.html). Already staged by build-windows-installer.ps1;

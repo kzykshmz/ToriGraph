@@ -51,9 +51,8 @@ New-Item -ItemType Directory -Force -Path $stageDir | Out-Null
 
 Write-Host "==> Staging ToriGraph $Version into $stageDir"
 
-# 1. Main executable (+ legacy alias)
+# 1. Main executable
 Copy-Item -Force $exeSrc (Join-Path $stageDir "ToriGraph.exe")
-Copy-Item -Force $exeSrc (Join-Path $stageDir "scidavis.exe")
 
 # 2. Translations
 $transSrc = Join-Path $binSrcDir "translations"
