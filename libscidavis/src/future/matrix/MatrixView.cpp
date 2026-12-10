@@ -222,6 +222,12 @@ void MatrixView::init()
             new QShortcut(QKeySequence(tr("Ctrl+A", "Matrix: select all")), d_view_widget,
                           nullptr, nullptr, Qt::WidgetWithChildrenShortcut);
     connect(sel_all, SIGNAL(activated()), d_view_widget, SLOT(selectAll()));
+    QShortcut *set_vals = new QShortcut(QKeySequence(Qt::CTRL + Qt::Key_Q), this, nullptr, nullptr,
+                                        Qt::WidgetWithChildrenShortcut);
+    connect(set_vals, &QShortcut::activated, this, [this]() {
+        if (d_matrix)
+            d_matrix->editFormula();
+    });
 #endif
 
     connect(ui.button_set_coordinates, SIGNAL(pressed()), this, SLOT(applyCoordinates()));
@@ -443,6 +449,21 @@ bool MatrixView::eventFilter(QObject *watched, QEvent *event)
 {
     QHeaderView *v_header = d_view_widget->verticalHeader();
     QHeaderView *h_header = d_view_widget->horizontalHeader();
+
+    if (d_matrix
+        && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
+        if (mods == Qt::ControlModifier && ke->key() == Qt::Key_Q) {
+            if (event->type() == QEvent::ShortcutOverride) {
+                event->accept();
+                return true;
+            }
+            d_matrix->editFormula();
+            event->accept();
+            return true;
+        }
+    }
 
     if (d_matrix && event->type() == QEvent::ContextMenu) {
         QContextMenuEvent *cm_event = static_cast<QContextMenuEvent *>(event);

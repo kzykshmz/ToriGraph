@@ -1112,6 +1112,10 @@ void Matrix::editCoordinates()
 
 void Matrix::editFormula()
 {
+    if (::Matrix *legacy = qobject_cast<::Matrix *>(d_view.data())) {
+        legacy->showMatrixValuesDialog();
+        return;
+    }
     if (!d_view)
         return;
     d_view->showControlFormulaTab();

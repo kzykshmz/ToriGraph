@@ -49,10 +49,18 @@ public:
     void setNumericFormat(char format);
     //! Set number of displayed digits
     void setNumDigits(int digits);
+    //! Set extended Origin-compatible display options (Default, Engineering, Thousands separator)
+    void setDisplayOptions(bool useDefault, bool engineering, bool thousandsSeparator);
     //! Get format character as in QString::number
     char numericFormat() const { return d_format; }
     //! Get number of displayed digits
     int numDigits() const { return d_digits; }
+    bool isDefaultFormat() const { return d_default_format; }
+    bool isEngineeringNotation() const { return d_engineering_notation; }
+    bool thousandsSeparator() const { return d_thousands_separator; }
+    QString formatValue(double val) const;
+    static QString formatDouble(double val, char format, int digits, bool useDefault,
+                                bool engineering, bool thousandsSeparator);
 
     //! Return the data type of the column
     virtual SciDAVis::ColumnDataType dataType() const { return SciDAVis::TypeQString; }
@@ -63,10 +71,14 @@ signals:
 private:
     friend class Double2StringFilterSetFormatCmd;
     friend class Double2StringFilterSetDigitsCmd;
+    friend class Double2StringFilterSetOptionsCmd;
     //! Format character as in QString::number
     char d_format;
     //! Display digits or precision as in QString::number
     int d_digits;
+    bool d_default_format = false;
+    bool d_engineering_notation = false;
+    bool d_thousands_separator = false;
 
     //! \name XML related functions
     //@{
@@ -83,7 +95,7 @@ public:
             return QString();
         if (d_inputs.value(0)->isInvalid(row))
             return QString();
-        return QLocale().toString(d_inputs.value(0)->valueAt(row), d_format, d_digits);
+        return formatValue(d_inputs.value(0)->valueAt(row));
     }
 
 protected:
@@ -118,6 +130,22 @@ public:
 private:
     Double2StringFilter *d_target;
     int d_other_digits;
+};
+
+class Double2StringFilterSetOptionsCmd : public QUndoCommand
+{
+public:
+    Double2StringFilterSetOptionsCmd(Double2StringFilter *target, bool useDefault, bool engineering,
+                                     bool thousandsSeparator);
+
+    void redo() override;
+    void undo() override;
+
+private:
+    Double2StringFilter *d_target;
+    bool d_other_default;
+    bool d_other_engineering;
+    bool d_other_thousands;
 };
 
 #endif // ifndef DOUBLE2STRING_FILTER_H

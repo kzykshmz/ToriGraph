@@ -58,6 +58,8 @@ class Table : public TableView, public scripted
 {
     Q_OBJECT
 
+    friend class future::Table;
+
 public:
     QPointer<future::Table> d_future_table;
 

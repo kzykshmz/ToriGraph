@@ -512,16 +512,14 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
                     if (!promotedToText) {
                         if (hasRowFormula)
                             col_ptr->setFormula(row, QString());
+                        pushMixedText(rawStr);
+                        col_ptr->setInvalid(row, true);
                         if (originMode) {
-                            pushMixedText(rawStr);
-                            col_ptr->setInvalid(row, true);
                             emit statusHintRequested(
                                     tr("Kept text \"%1\" in column %2 row %3; existing numeric values are preserved.")
                                             .arg(rawStr, col_ptr->name())
                                             .arg(row + 1),
                                     6000);
-                        } else {
-                            col_ptr->setInvalid(row, true);
                         }
                     }
                 }

@@ -90,6 +90,7 @@
 #include <cmath>
 #include "ApplicationWindow.h"
 #include "Graph.h"
+#include "GraphInspectorDock.h"
 #include <qwt_plot.h>
 #include "I18nJapanese.h"
 #include "IconLoader.h"
@@ -915,6 +916,13 @@ void TableView::init()
     connect(ui.formatLineEdit, SIGNAL(textEdited(const QString)), this,
             SLOT(handleFormatLineEditChange()));
     connect(ui.digits_box, SIGNAL(valueChanged(int)), this, SLOT(updateTypeInfo()));
+    connect(ui.thousands_check, SIGNAL(toggled(bool)), this, SLOT(updateTypeInfo()));
+    if (ui.format_box)
+        ui.format_box->setAccessibleName(tr("Column display format selector"));
+    if (ui.digits_box)
+        ui.digits_box->setAccessibleName(tr("Displayed numeric digits or decimal places"));
+    if (ui.thousands_check)
+        ui.thousands_check->setAccessibleName(tr("Use thousands separator in numeric display"));
     connect(ui.previous_column_button, SIGNAL(clicked()), this, SLOT(goToPreviousColumn()));
     connect(ui.next_column_button, SIGNAL(clicked()), this, SLOT(goToNextColumn()));
     retranslateStrings();
@@ -925,8 +933,8 @@ void TableView::init()
             SLOT(currentColumnChanged(const QModelIndex &, const QModelIndex &)));
     connect(sel_model, SIGNAL(selectionChanged(const QItemSelection &, const QItemSelection &)),
             this, SLOT(selectionChanged(const QItemSelection &, const QItemSelection &)));
-    connect(ui.button_set_description, SIGNAL(pressed()), this, SLOT(applyDescription()));
-    connect(ui.button_set_type, SIGNAL(pressed()), this, SLOT(applyType()));
+    connect(ui.button_set_description, SIGNAL(clicked()), this, SLOT(applyDescription()));
+    connect(ui.button_set_type, SIGNAL(clicked()), this, SLOT(applyType()));
 
     connect(ui.name_edit, &QLineEdit::editingFinished, this, [this]() {
         if (!d_updating_ui)
@@ -968,13 +976,20 @@ void TableView::init()
         if (!d_updating_ui)
             applyType();
     });
+    connect(ui.thousands_check, &QCheckBox::toggled, this, [this](bool) {
+        if (!d_updating_ui)
+            applyType();
+    });
     connect(ui.formatLineEdit, &QLineEdit::editingFinished, this, [this]() {
         if (!d_updating_ui)
             applyType();
     });
 
-    if (d_table && d_table->columnCount() > 0)
+    if (d_table && d_table->columnCount() > 0) {
+        if (!d_table->currentColumn())
+            d_table->setCurrentColumn(0);
         setColumnForControlTabs(0);
+    }
     syncQuickBarState();
     if (qApp && qApp->property("_tg_origin_pro_ui_style").toBool())
         setOriginProStyle(true);
@@ -1614,9 +1629,39 @@ void TableView::setColumnForControlTabs(int col)
         case SciDAVis::ColumnMode::Numeric: {
             Double2StringFilter *filter =
                     static_cast<Double2StringFilter *>(col_ptr->outputFilter());
-            ui.format_box->setCurrentIndex(ui.format_box->findData(filter->numericFormat()));
+            QString fmtKey = QStringLiteral("sig");
+            if (filter->isDefaultFormat())
+                fmtKey = QStringLiteral("default");
+            else if (filter->isEngineeringNotation())
+                fmtKey = QStringLiteral("eng");
+            else {
+                switch (filter->numericFormat()) {
+                case 'f':
+                    fmtKey = QStringLiteral("decimal");
+                    break;
+                case 'e':
+                    fmtKey = QStringLiteral("sci_e");
+                    break;
+                case 'E':
+                    fmtKey = QStringLiteral("sci_E");
+                    break;
+                case 'G':
+                    fmtKey = QStringLiteral("auto_E");
+                    break;
+                case 'g':
+                default:
+                    fmtKey = QStringLiteral("sig");
+                    break;
+                }
+            }
+            const int fmtIdx = ui.format_box->findData(fmtKey);
+            ui.format_box->setCurrentIndex(fmtIdx >= 0 ? fmtIdx : 0);
             QSignalBlocker bDig(ui.digits_box);
             ui.digits_box->setValue(filter->numDigits());
+            QSignalBlocker bTh(ui.thousands_check);
+            ui.thousands_check->setChecked(filter->thousandsSeparator());
+            ui.thousands_check->setEnabled(true);
+            ui.thousands_check->setVisible(true);
             ui.date_time_interval->setVisible(false);
             ui.date_time_interval_label->setVisible(false);
             ui.date_time_0->setVisible(false);
@@ -1907,17 +1952,21 @@ void TableView::updateFormatBox()
         return; // should never happen
     ui.format_box->clear();
     ui.digits_box->setEnabled(false);
+    ui.thousands_check->setEnabled(false);
     ui.formatLineEdit->setEnabled(false);
     ui.date_time_interval->setEnabled(false);
     ui.date_time_0->setEnabled(false);
     switch (static_cast<SciDAVis::ColumnMode>(ui.type_box->itemData(type_index).toInt())) {
     case SciDAVis::ColumnMode::Numeric:
         ui.digits_box->setEnabled(true);
-        ui.format_box->addItem(tr("Decimal"), QVariant('f'));
-        ui.format_box->addItem(tr("Scientific (e)"), QVariant('e'));
-        ui.format_box->addItem(tr("Scientific (E)"), QVariant('E'));
-        ui.format_box->addItem(tr("Automatic (e)"), QVariant('g'));
-        ui.format_box->addItem(tr("Automatic (E)"), QVariant('G'));
+        ui.thousands_check->setEnabled(true);
+        ui.format_box->addItem(tr("Default"), QStringLiteral("default"));
+        ui.format_box->addItem(tr("Decimal Places (n)"), QStringLiteral("decimal"));
+        ui.format_box->addItem(tr("Significant Digits (n)"), QStringLiteral("sig"));
+        ui.format_box->addItem(tr("Scientific (e)"), QStringLiteral("sci_e"));
+        ui.format_box->addItem(tr("Scientific (E)"), QStringLiteral("sci_E"));
+        ui.format_box->addItem(tr("Engineering (k)"), QStringLiteral("eng"));
+        ui.format_box->addItem(tr("Automatic (E)"), QStringLiteral("auto_E"));
         break;
     case SciDAVis::ColumnMode::Text:
         ui.format_box->addItem(tr("Text"), QVariant());
@@ -1966,6 +2015,7 @@ void TableView::updateFormatBox()
     ui.format_box->setCurrentIndex(0);
     ui.digits_box->setVisible(ui.digits_box->isEnabled());
     ui.digits_label->setVisible(ui.digits_box->isEnabled());
+    ui.thousands_check->setVisible(ui.thousands_check->isEnabled());
     ui.formatLineEdit->setVisible(ui.formatLineEdit->isEnabled());
     ui.format_label2->setVisible(ui.formatLineEdit->isEnabled());
     if (ui.format_label2->isVisible())
@@ -1987,10 +2037,19 @@ void TableView::updateTypeInfo()
     if (format_index >= 0 && type_index >= 0) {
         SciDAVis::ColumnMode type = static_cast<SciDAVis::ColumnMode>(ui.type_box->itemData(type_index).toInt());
         switch (type) {
-        case SciDAVis::ColumnMode::Numeric:
+        case SciDAVis::ColumnMode::Numeric: {
             str += tr("Double precision\nfloating point values\n");
-            ui.digits_box->setEnabled(true);
+            const QString fmtKey = ui.format_box->itemData(format_index).toString();
+            const bool isDef = (fmtKey == QLatin1String("default"));
+            const bool isSig = (fmtKey == QLatin1String("sig")
+                                || fmtKey == QLatin1String("auto_E"));
+            ui.digits_box->setMinimum(isSig ? 1 : 0);
+            ui.digits_box->setEnabled(!isDef);
+            ui.thousands_check->setEnabled(true);
+            ui.digits_label->setText(isSig ? tr("Significant Digits:")
+                                           : (isDef ? tr("Digits:") : tr("Decimal Places:")));
             break;
+        }
         case SciDAVis::ColumnMode::Text:
             str += tr("Text\n");
             break;
@@ -2007,11 +2066,31 @@ void TableView::updateTypeInfo()
         }
         str += tr("Example: ");
         switch (type) {
-        case SciDAVis::ColumnMode::Numeric:
-            str += QString::number(123.1234567890123456,
-                                   ui.format_box->itemData(format_index).toChar().toLatin1(),
-                                   ui.digits_box->value());
+        case SciDAVis::ColumnMode::Numeric: {
+            const QString fmtKey = ui.format_box->itemData(format_index).toString();
+            char fmtChar = 'g';
+            bool isDef = false;
+            bool isEng = false;
+            if (fmtKey == QLatin1String("default")) {
+                fmtChar = 'g';
+                isDef = true;
+            } else if (fmtKey == QLatin1String("decimal")) {
+                fmtChar = 'f';
+            } else if (fmtKey == QLatin1String("sci_e")) {
+                fmtChar = 'e';
+            } else if (fmtKey == QLatin1String("sci_E")) {
+                fmtChar = 'E';
+            } else if (fmtKey == QLatin1String("eng")) {
+                fmtChar = 'e';
+                isEng = true;
+            } else if (fmtKey == QLatin1String("auto_E")) {
+                fmtChar = 'G';
+            }
+            str += Double2StringFilter::formatDouble(1234.567890123456, fmtChar,
+                                                     ui.digits_box->value(), isDef, isEng,
+                                                     ui.thousands_check->isChecked());
             break;
+        }
         case SciDAVis::ColumnMode::Text:
             str += tr("Hello world!\n");
             break;
@@ -2041,8 +2120,12 @@ void TableView::updateTypeInfo()
     }
 
     ui.type_info->setText(str);
-    ui.digits_box->setVisible(ui.digits_box->isEnabled());
-    ui.digits_label->setVisible(ui.digits_box->isEnabled());
+    const bool isNumericType = type_index >= 0
+            && static_cast<SciDAVis::ColumnMode>(ui.type_box->itemData(type_index).toInt())
+                    == SciDAVis::ColumnMode::Numeric;
+    ui.digits_box->setVisible(isNumericType);
+    ui.digits_label->setVisible(isNumericType);
+    ui.thousands_check->setVisible(isNumericType);
     ui.formatLineEdit->setVisible(ui.formatLineEdit->isEnabled());
     ui.format_label2->setVisible(ui.formatLineEdit->isEnabled());
     if (ui.format_label2->isVisible())
@@ -2172,14 +2255,34 @@ void TableView::applyType()
         list.append(d_table->currentColumn());
     switch (new_mode) {
     case SciDAVis::ColumnMode::Numeric: {
+        const QString fmtKey = ui.format_box->itemData(format_index).toString();
+        char fmtChar = 'g';
+        bool isDef = false;
+        bool isEng = false;
+        if (fmtKey == QLatin1String("default")) {
+            fmtChar = 'g';
+            isDef = true;
+        } else if (fmtKey == QLatin1String("decimal")) {
+            fmtChar = 'f';
+        } else if (fmtKey == QLatin1String("sci_e")) {
+            fmtChar = 'e';
+        } else if (fmtKey == QLatin1String("sci_E")) {
+            fmtChar = 'E';
+        } else if (fmtKey == QLatin1String("eng")) {
+            fmtChar = 'e';
+            isEng = true;
+        } else if (fmtKey == QLatin1String("auto_E")) {
+            fmtChar = 'G';
+        }
+        const int digits = isDef ? 6 : ui.digits_box->value();
+        const bool thousands = ui.thousands_check->isChecked();
         foreach (Column *col, list) {
             col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
             col->setColumnMode(new_mode);
             Double2StringFilter *filter = static_cast<Double2StringFilter *>(col->outputFilter());
-            int digits =
-                    ui.digits_box->value(); // setNumericFormat causes digits_box to be modified...
-            filter->setNumericFormat(ui.format_box->itemData(format_index).toChar().toLatin1());
+            filter->setNumericFormat(fmtChar);
             filter->setNumDigits(digits);
+            filter->setDisplayOptions(isDef, isEng, thousands);
             col->endMacro();
         }
         break;
@@ -3650,6 +3753,10 @@ void TableView::syncOriginWorksheetTabBar()
     const QString sheetName = WorkbookManager::effectiveSheetDisplayLabel(app, tbl);
     d_origin_sheet_tab_btn->setText(sheetName);
     d_origin_sheet_tab_btn->setAccessibleName(sheetName);
+    if (app && tbl) {
+        if (GraphInspectorDock *dock = app->graphInspectorDock())
+            dock->refreshObjectTree();
+    }
 }
 
 QString TableView::originLongNameHeaderLabel() const

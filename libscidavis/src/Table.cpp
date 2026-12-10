@@ -1546,15 +1546,15 @@ static void collectCrossTableRefs(Table *ownerTbl, int ownCol, const QString &fo
         if (m.capturedStart(4) >= 0) {
             QString colNameStr = m.captured(4);
             colNameStr.replace(QLatin1String("\\\\"), QLatin1String("\\"));
-            idx = targetTbl->colIndex(colNameStr);
+            idx = resolveFormulaColIndex(targetTbl, colNameStr);
         } else {
             const QString arg = m.captured(3).trimmed();
             bool isNum = false;
             const int n = arg.toInt(&isNum);
             if (isNum)
                 idx = n - 1;
-            else if (targetTbl->colIndex(arg) >= 0)
-                idx = targetTbl->colIndex(arg);
+            else
+                idx = resolveFormulaColIndex(targetTbl, arg);
         }
         if (idx < 0 || idx >= targetTbl->numCols()) {
             allResolved = false;
@@ -2444,6 +2444,7 @@ void Table::clearCell(int row, int col)
             colPtr->setInvalid(row, false);
         }
     } else {
+        future::Table::setMixedCellText(colPtr, row, QString());
         colPtr->setInvalid(row, true);
     }
     if (d_future_table)
@@ -3831,6 +3832,13 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 }
             }
             if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
+                for (int r = 0; r < dataRowCount; ++r) {
+                    const QString &cellStr = cells.at(r);
+                    if (invalid[r] && !isMissingToken(cellStr) && !cellStr.trimmed().isEmpty())
+                        future::Table::setMixedCellText(colPtr, startRow + r, cellStr);
+                    else
+                        future::Table::setMixedCellText(colPtr, startRow + r, QString());
+                }
                 colPtr->replaceValues(startRow, values);
                 markInvalidRuns(colPtr, startRow, invalid);
                 clearPastedRowFormulas(colPtr);
@@ -4427,6 +4435,7 @@ void Table::setCell(int row, int col, double val)
         return;
     if (d_future_table)
         d_future_table->beginMacro(tr("%1: change cell value(s)").arg(name()));
+    future::Table::setMixedCellText(colPtr, row, QString());
     colPtr->setValueAt(row, val);
     if (d_future_table)
         d_future_table->endMacro();
