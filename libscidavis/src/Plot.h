@@ -199,6 +199,9 @@ public:
     void drawEdgeDataSymbols(QPainter *painter, const QRect &rect,
                              const QwtScaleMap map[axisCnt], const QRectF &inner,
                              bool keepPainterClip = false) const;
+    bool hasAnyAxisBreak() const;
+    void drawAxisBreakSlashes(QPainter *painter, const QRect &rect,
+                              const QwtScaleMap map[axisCnt], bool forceFrame = false) const;
 
 protected:
     void drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map[axisCnt],

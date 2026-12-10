@@ -266,7 +266,11 @@ public:
 protected:
     void paintEvent(QPaintEvent *) override
     {
-        if (!d_plot || !d_plot->dataInFrontApplies())
+        if (!d_plot)
+            return;
+        const bool drawData = d_plot->dataInFrontApplies();
+        const bool drawBreaks = d_plot->hasAnyAxisBreak();
+        if (!drawData && !drawBreaks)
             return;
         QwtPlotCanvas *cv = d_plot->canvas();
         if (!cv)
@@ -280,8 +284,12 @@ protected:
         for (int a = 0; a < QwtPlot::axisCnt; ++a)
             maps[a] = d_plot->canvasMap(a);
         const QRect rect = cv->contentsRect();
-        d_plot->drawEdgeDataSymbols(&painter, rect, maps,
-                                    d_plot->edgeSymbolInnerRect(&painter, rect), true);
+        if (drawBreaks)
+            d_plot->drawAxisBreakSlashes(&painter, rect, maps, false);
+        if (drawData) {
+            d_plot->drawEdgeDataSymbols(&painter, rect, maps,
+                                        d_plot->edgeSymbolInnerRect(&painter, rect), true);
+        }
     }
 
 private:
@@ -1111,8 +1119,6 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
             gapBg = Qt::white;
         const double eraseW = qMax(lw, double(canvas()->lineWidth()) * devScale) + 3.0 * devScale;
         const double gap = 4.0 * devScale;
-        const double slashDx = 5.0 * devScale;
-        const double slashDy = 3.0 * devScale;
 
         auto drawVEdge = [&](double xEdge, int axisId, int mirrorAxisId) {
             Graph::AxisBreakSpec brk = g->axisBreak(axisId);
@@ -1129,13 +1135,12 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                     painter->save();
                     painter->setPen(QPen(gapBg, eraseW, Qt::SolidLine, Qt::FlatCap));
                     painter->drawLine(QPointF(xEdge, brkPx - gap), QPointF(xEdge, brkPx + gap));
+                    painter->setPen(QPen(canvas()->palette().color(QPalette::Active,
+                                                                   QPalette::WindowText),
+                                         lw, Qt::SolidLine, Qt::FlatCap));
+                    painter->drawLine(QPointF(xEdge, y0 - halfLw), QPointF(xEdge, brkPx - gap));
+                    painter->drawLine(QPointF(xEdge, brkPx + gap), QPointF(xEdge, y1 + halfLw));
                     painter->restore();
-                    painter->drawLine(QPointF(xEdge, y0), QPointF(xEdge, brkPx - gap));
-                    painter->drawLine(QPointF(xEdge, brkPx + gap), QPointF(xEdge, y1));
-                    painter->drawLine(QPointF(xEdge - slashDx, brkPx - gap + slashDy),
-                                      QPointF(xEdge + slashDx, brkPx - gap - slashDy));
-                    painter->drawLine(QPointF(xEdge - slashDx, brkPx + gap + slashDy),
-                                      QPointF(xEdge + slashDx, brkPx + gap - slashDy));
                     return;
                 }
             }
@@ -1157,13 +1162,12 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                     painter->save();
                     painter->setPen(QPen(gapBg, eraseW, Qt::SolidLine, Qt::FlatCap));
                     painter->drawLine(QPointF(brkPx - gap, yEdge), QPointF(brkPx + gap, yEdge));
+                    painter->setPen(QPen(canvas()->palette().color(QPalette::Active,
+                                                                   QPalette::WindowText),
+                                         lw, Qt::SolidLine, Qt::FlatCap));
+                    painter->drawLine(QPointF(x0 - halfLw, yEdge), QPointF(brkPx - gap, yEdge));
+                    painter->drawLine(QPointF(brkPx + gap, yEdge), QPointF(x1 + halfLw, yEdge));
                     painter->restore();
-                    painter->drawLine(QPointF(x0, yEdge), QPointF(brkPx - gap, yEdge));
-                    painter->drawLine(QPointF(brkPx + gap, yEdge), QPointF(x1, yEdge));
-                    painter->drawLine(QPointF(brkPx - gap - slashDy, yEdge + slashDx),
-                                      QPointF(brkPx - gap + slashDy, yEdge - slashDx));
-                    painter->drawLine(QPointF(brkPx + gap - slashDy, yEdge + slashDx),
-                                      QPointF(brkPx + gap + slashDy, yEdge - slashDx));
                     return;
                 }
             }
@@ -1186,6 +1190,8 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                 drawHEdge(br.top(), QwtPlot::xTop, QwtPlot::xBottom);
             if (showBottom)
                 drawHEdge(br.bottom(), QwtPlot::xBottom, QwtPlot::xTop);
+            if (anyBreak)
+                drawAxisBreakSlashes(painter, rect, map, forceFrame);
         }
         painter->restore();
         painter->setClipping(clp);
@@ -1559,33 +1565,123 @@ void Plot::drawEdgeDataSymbols(QPainter *painter, const QRect &rect,
     }
 }
 
+bool Plot::hasAnyAxisBreak() const
+{
+    Graph *g = qobject_cast<Graph *>(parent());
+    if (!g || g->isTernaryPlot() || g->isPolarPlot() || g->isPiePlot() || !g->axesBackbones())
+        return false;
+    return g->axisBreak(QwtPlot::yLeft).enabled || g->axisBreak(QwtPlot::yRight).enabled
+            || g->axisBreak(QwtPlot::xBottom).enabled || g->axisBreak(QwtPlot::xTop).enabled;
+}
+
+void Plot::drawAxisBreakSlashes(QPainter *painter, const QRect &rect,
+                                const QwtScaleMap map[axisCnt], bool forceFrame) const
+{
+    if (!painter || !canvas() || !hasAnyAxisBreak())
+        return;
+    Graph *g = qobject_cast<Graph *>(parent());
+    const double devScale = axisDecorationScale(painter);
+    const double lw = qMax(1.0, double(axesLinewidth()) * devScale);
+    const double halfLw = 0.5 * lw;
+    const QRectF br(double(rect.left()) + halfLw, double(rect.top()) + halfLw,
+                    qMax(1.0, double(rect.width()) - lw),
+                    qMax(1.0, double(rect.height()) - lw));
+    const double gap = 4.0 * devScale;
+    const double slashDx = 5.0 * devScale;
+    const double slashDy = 3.0 * devScale;
+
+    const bool showLeft = g->isAxisBackboneVisible(QwtPlot::yLeft) || forceFrame;
+    const bool showRight = g->isAxisBackboneVisible(QwtPlot::yRight) || forceFrame;
+    const bool showBottom = g->isAxisBackboneVisible(QwtPlot::xBottom) || forceFrame;
+    const bool showTop = g->isAxisBackboneVisible(QwtPlot::xTop) || forceFrame;
+
+    painter->save();
+    painter->setRenderHint(QPainter::Antialiasing, true);
+    painter->setPen(QPen(canvas()->palette().color(QPalette::Active, QPalette::WindowText), lw,
+                         Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+    painter->setBrush(Qt::NoBrush);
+
+    auto drawVSlashes = [&](double xEdge, int axisId, int mirrorAxisId) {
+        Graph::AxisBreakSpec brk = g->axisBreak(axisId);
+        int mapAxis = axisId;
+        if (!brk.enabled && !hasVisibleItemOnAxis(axisId) && g->axisBreak(mirrorAxisId).enabled) {
+            brk = g->axisBreak(mirrorAxisId);
+            mapAxis = mirrorAxisId;
+        }
+        if (!brk.enabled)
+            return;
+        const double brkPx = map[mapAxis].xTransform(brk.breakFrom);
+        if (brkPx > br.top() + gap + 4.0 * devScale
+            && brkPx < br.bottom() - gap - 4.0 * devScale) {
+            painter->drawLine(QPointF(xEdge - slashDx, brkPx - gap + slashDy),
+                              QPointF(xEdge + slashDx, brkPx - gap - slashDy));
+            painter->drawLine(QPointF(xEdge - slashDx, brkPx + gap + slashDy),
+                              QPointF(xEdge + slashDx, brkPx + gap - slashDy));
+        }
+    };
+
+    auto drawHSlashes = [&](double yEdge, int axisId, int mirrorAxisId) {
+        Graph::AxisBreakSpec brk = g->axisBreak(axisId);
+        int mapAxis = axisId;
+        if (!brk.enabled && !hasVisibleItemOnAxis(axisId) && g->axisBreak(mirrorAxisId).enabled) {
+            brk = g->axisBreak(mirrorAxisId);
+            mapAxis = mirrorAxisId;
+        }
+        if (!brk.enabled)
+            return;
+        const double brkPx = map[mapAxis].xTransform(brk.breakFrom);
+        if (brkPx > br.left() + gap + 4.0 * devScale
+            && brkPx < br.right() - gap - 4.0 * devScale) {
+            painter->drawLine(QPointF(brkPx - gap - slashDy, yEdge + slashDx),
+                              QPointF(brkPx - gap + slashDy, yEdge - slashDx));
+            painter->drawLine(QPointF(brkPx + gap - slashDy, yEdge + slashDx),
+                              QPointF(brkPx + gap + slashDy, yEdge - slashDx));
+        }
+    };
+
+    if (showLeft)
+        drawVSlashes(br.left(), QwtPlot::yLeft, QwtPlot::yRight);
+    if (showRight)
+        drawVSlashes(br.right(), QwtPlot::yRight, QwtPlot::yLeft);
+    if (showTop)
+        drawHSlashes(br.top(), QwtPlot::xTop, QwtPlot::xBottom);
+    if (showBottom)
+        drawHSlashes(br.bottom(), QwtPlot::xBottom, QwtPlot::xTop);
+
+    painter->restore();
+}
+
 void Plot::updateDataEdgeOverlay()
 {
     QWidget *ov = d_data_edge_overlay;
     if (!ov)
         return;
     QwtPlotCanvas *cv = canvas();
-    if (!cv || !dataInFrontApplies()) {
+    const bool drawData = dataInFrontApplies();
+    const bool drawBreaks = hasAnyAxisBreak();
+    if (!cv || (!drawData && !drawBreaks)) {
         ov->hide();
         return;
     }
-    // Room outside the canvas for the largest symbol (half size + outline).
+    // Room outside the canvas for the largest symbol (half size + outline) and/or break slashes.
     const double zoom = qBound(0.25, d_display_font_scale, 4.0);
-    double halfMax = 0.0;
-    for (QwtPlotItem *item : itemList()) {
-        if (!item || item->rtti() != QwtPlotItem::Rtti_PlotCurve)
-            continue;
-        const PlotCurve *pc = dynamic_cast<const PlotCurve *>(item);
-        if (!pc || pc->symbol().style() == QwtSymbol::NoSymbol)
-            continue;
-        const QwtSymbol &sym = pc->symbol();
-        const double outline = qMax(1.0, sym.pen().widthF());
-        double half = 0.5 * double(qMax(sym.size().width(), sym.size().height())) + outline;
-        if (const DataCurve *dc = dynamic_cast<const DataCurve *>(pc)) {
-            if (dc->hasPointColorMap())
-                half = qMax(half, 0.5 * dc->pointColorMap().sizeMaxPx + outline);
+    double halfMax = drawBreaks ? (6.0 + double(axesLinewidth())) : 0.0;
+    if (drawData) {
+        for (QwtPlotItem *item : itemList()) {
+            if (!item || item->rtti() != QwtPlotItem::Rtti_PlotCurve)
+                continue;
+            const PlotCurve *pc = dynamic_cast<const PlotCurve *>(item);
+            if (!pc || pc->symbol().style() == QwtSymbol::NoSymbol)
+                continue;
+            const QwtSymbol &sym = pc->symbol();
+            const double outline = qMax(1.0, sym.pen().widthF());
+            double half = 0.5 * double(qMax(sym.size().width(), sym.size().height())) + outline;
+            if (const DataCurve *dc = dynamic_cast<const DataCurve *>(pc)) {
+                if (dc->hasPointColorMap())
+                    half = qMax(half, 0.5 * dc->pointColorMap().sizeMaxPx + outline);
+            }
+            halfMax = qMax(halfMax, half);
         }
-        halfMax = qMax(halfMax, half);
     }
     const int pad = qMax(4, int(std::ceil(halfMax * zoom)) + 3);
     const QRect geom = cv->geometry().adjusted(-pad, -pad, pad, pad);
@@ -2254,6 +2350,7 @@ void Plot::replot()
         g->reinstallAxisEventFilters();
     }
     QwtPlot::replot();
+    updateDataEdgeOverlay();
     if (property("_outsideRightMargin").toInt() > 0)
         update();
 }

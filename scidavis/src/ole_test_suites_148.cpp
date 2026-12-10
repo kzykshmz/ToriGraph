@@ -938,6 +938,85 @@ int runSuite148TickAndFrameLineWidth(ApplicationWindow * /*mw*/)
         deleteWindow148(w5);
     }
 
+    // ---- 148n: Axis break diagonal slashes are antialiased and unclipped outside canvas ----
+    {
+        ApplicationWindow *wBrk = newWindow148();
+        wBrk->resize(1000, 800);
+        wBrk->show();
+        MultiLayer *mlBrk = makeGraph148(wBrk, QStringLiteral("BreakRender148"));
+        Graph *gBrk = mlBrk ? mlBrk->activeGraph() : nullptr;
+        CHECK148(mlBrk && gBrk && gBrk->plotWidget(), "148n: test graph not created");
+        if (mlBrk && gBrk && gBrk->plotWidget()) {
+            mlBrk->applyStylePresetById(QStringLiteral("isij_85mm"));
+            gBrk->setScale(QwtPlot::yLeft, 0.0, 650.0);
+            Graph::AxisBreakSpec brk;
+            brk.enabled = true;
+            brk.breakFrom = 220.0;
+            brk.breakTo = 280.0;
+            brk.positionPct = 0.5;
+            gBrk->setAxisBreak(QwtPlot::yLeft, brk);
+            mlBrk->show();
+            pump148(180);
+
+            Plot *plt = gBrk->plotWidget();
+            QwtPlotCanvas *cv = plt->canvas();
+            CHECK148(plt->hasAnyAxisBreak(), "148n: hasAnyAxisBreak() expected true");
+            CHECK148(cv && cv->width() > 40 && cv->height() > 40,
+                     "148n: canvas geometry unexpectedly empty");
+            if (cv) {
+                const QRect cvRect = cv->geometry();
+                bool foundWiderOverlay = false;
+                for (QObject *chObj : plt->children()) {
+                    QWidget *chw = qobject_cast<QWidget *>(chObj);
+                    if (chw && chw != cv && chw->isVisible()
+                        && chw->geometry().width() > cvRect.width()
+                        && chw->geometry().contains(cvRect)) {
+                        foundWiderOverlay = true;
+                        break;
+                    }
+                }
+                CHECK148(foundWiderOverlay,
+                         "148n: visible outside-canvas overlay widget expected for break slashes");
+
+                const int brkY = cvRect.top() + plt->canvasMap(QwtPlot::yLeft).transform(220.0);
+                const QImage shot = plt->grab().toImage().convertToFormat(QImage::Format_ARGB32);
+                int aaPixels = 0;
+                bool darkOutside = false;
+                bool darkInside = false;
+                const int yLo = qMax(0, brkY - 12);
+                const int yHi = qMin(shot.height() - 1, brkY + 12);
+                const int xLo = qMax(0, cvRect.left() - 10);
+                const int xHi = qMin(shot.width() - 1, cvRect.left() + 10);
+                for (int y = yLo; y <= yHi; ++y) {
+                    for (int x = xLo; x <= xHi; ++x) {
+                        const int gray = qGray(shot.pixel(x, y));
+                        if (gray > 20 && gray < 235 && x != cvRect.left())
+                            ++aaPixels;
+                        if (gray < 140) {
+                            if (x < cvRect.left())
+                                darkOutside = true;
+                            else if (x > cvRect.left() + 1)
+                                darkInside = true;
+                        }
+                    }
+                }
+                CHECK148(aaPixels >= 2,
+                         "148n: expected antialiased intermediate gray pixels on break slashes, got "
+                                 << aaPixels);
+                CHECK148(darkOutside && darkInside,
+                         "148n: break slashes must render symmetrically outside and inside canvas "
+                         "(darkOutside="
+                                 << darkOutside << ", darkInside=" << darkInside << ")");
+            }
+
+            brk.enabled = false;
+            gBrk->setAxisBreak(QwtPlot::yLeft, brk);
+            pump148(80);
+            CHECK148(!plt->hasAnyAxisBreak(), "148n: hasAnyAxisBreak() expected false after clear");
+        }
+        deleteWindow148(wBrk);
+    }
+
     if (g148Failures == 0)
         std::cout << "[PASS] Suite 148 tick / frame line width passed" << std::endl;
     return g148Failures == 0 ? 0 : 1;
