@@ -2638,6 +2638,15 @@ bool Graph3D::exportImageChecked(const QString &fileName, int quality, bool tran
                 }
             }
             im = rgba;
+        } else if (im.hasAlphaChannel()) {
+            QImage flat(im.size(), QImage::Format_RGB32);
+            flat.fill(Qt::white);
+            QPainter fp(&flat);
+            fp.drawImage(0, 0, im);
+            fp.end();
+            flat.setDotsPerMeterX(im.dotsPerMeterX());
+            flat.setDotsPerMeterY(im.dotsPerMeterY());
+            im = std::move(flat);
         }
         QImageWriter iw(fileName);
         if (!fileName.endsWith(".png", Qt::CaseInsensitive) && quality >= 0)
@@ -3016,6 +3025,13 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     }
 
     // Draw actual 3D geometry with depth sorting
+    QVector<QRectF> silhouetteRects;
+    QVector<QLineF> silhouetteSegs;
+    silhouetteSegs.reserve(12);
+    for (int e = 0; e < 12; ++e) {
+        silhouetteSegs.append(
+                QLineF(boxCorners[kBoxEdges[e][0]].pt, boxCorners[kBoxEdges[e][1]].pt));
+    }
     struct QuadPrimitive {
         QPolygonF poly;
         double depth = 0.0;
@@ -3035,6 +3051,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
             std::sort(prims.begin(), prims.end(),
                       [](const PtPrim &a, const PtPrim &b) { return a.p.depth < b.p.depth; });
             const double rad = qMax(2.5, 3.0 * renderScale);
+            silhouetteRects.reserve(prims.size());
             for (const PtPrim &pr : prims) {
                 const QColor c = mapZColor(pr.z);
                 if (pointStyle == Graph3D::VerticalBars) {
@@ -3042,11 +3059,15 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                     p.setBrush(c);
                     const double topY = qMin(pr.p.pt.y(), pr.base.pt.y());
                     const double hBar = qMax(1.5, std::fabs(pr.base.pt.y() - pr.p.pt.y()));
-                    p.drawRect(QRectF(pr.p.pt.x() - rad, topY, 2.0 * rad, hBar));
+                    const QRectF barRect(pr.p.pt.x() - rad, topY, 2.0 * rad, hBar);
+                    p.drawRect(barRect);
+                    silhouetteRects.append(barRect);
                 } else {
                     p.setPen(QPen(c.darker(140), qMax(0.8, 0.8 * renderScale)));
                     p.setBrush(c);
                     p.drawEllipse(pr.p.pt, rad, rad);
+                    silhouetteRects.append(
+                            QRectF(pr.p.pt.x() - rad, pr.p.pt.y() - rad, 2.0 * rad, 2.0 * rad));
                 }
             }
         } else {
@@ -3070,6 +3091,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                     if (style_ == Qwt3D::WIREFRAME)
                         fill = Qt::transparent;
                     quads.append({ poly, avgDepth, fill });
+                    silhouetteRects.append(poly.boundingRect());
                 }
             }
             std::sort(quads.begin(), quads.end(), [](const QuadPrimitive &a, const QuadPrimitive &b) {
@@ -3092,6 +3114,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                 const QColor c = mapZColor(0.5 * (scatterPts[i].z + scatterPts[i + 1].z));
                 p.setPen(QPen(c, qMax(1.5, 1.5 * renderScale)));
                 p.drawLine(p0.pt, p1.pt);
+                silhouetteSegs.append(QLineF(p0.pt, p1.pt));
             }
         } else {
             struct ScatterPrim {
@@ -3107,6 +3130,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                 return a.p.depth < b.p.depth;
             });
             const double dotR = qMax(2.5, (pointSize > 0.0 ? 0.5 * pointSize : 3.5) * renderScale);
+            silhouetteRects.reserve(prims.size());
             for (const ScatterPrim &pr : prims) {
                 const QColor c = mapZColor(pr.z);
                 if (pointStyle == Graph3D::VerticalBars) {
@@ -3114,18 +3138,24 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                     p.setPen(QPen(c.darker(140), qMax(0.8, renderScale)));
                     p.setBrush(c);
                     const double topY = qMin(pr.p.pt.y(), pr.base.pt.y());
-                    p.drawRect(QRectF(pr.p.pt.x() - 0.5 * barW, topY, barW,
-                                      qMax(1.5, std::fabs(pr.base.pt.y() - pr.p.pt.y()))));
+                    const QRectF barRect(pr.p.pt.x() - 0.5 * barW, topY, barW,
+                                         qMax(1.5, std::fabs(pr.base.pt.y() - pr.p.pt.y())));
+                    p.drawRect(barRect);
+                    silhouetteRects.append(barRect);
                 } else if (pointStyle == Graph3D::HairCross) {
                     p.setPen(QPen(c, qMax(1.2, 1.2 * renderScale)));
                     p.drawLine(QPointF(pr.p.pt.x() - dotR, pr.p.pt.y()),
                                QPointF(pr.p.pt.x() + dotR, pr.p.pt.y()));
                     p.drawLine(QPointF(pr.p.pt.x(), pr.p.pt.y() - dotR),
                                QPointF(pr.p.pt.x(), pr.p.pt.y() + dotR));
+                    silhouetteRects.append(
+                            QRectF(pr.p.pt.x() - dotR, pr.p.pt.y() - dotR, 2.0 * dotR, 2.0 * dotR));
                 } else {
                     p.setPen(QPen(c.darker(145), qMax(0.8, 0.8 * renderScale)));
                     p.setBrush(c);
                     p.drawEllipse(pr.p.pt, dotR, dotR);
+                    silhouetteRects.append(
+                            QRectF(pr.p.pt.x() - dotR, pr.p.pt.y() - dotR, 2.0 * dotR, 2.0 * dotR));
                 }
             }
         }
@@ -3187,10 +3217,32 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                     projectWorld(scatterPts[si].x, scatterPts[si].y, scatterPts[si].z).pt);
     }
     auto bandSilhouetteMaxX = [&](double yTop, double yBot) -> double {
+        const double pad = 6.0 * renderScale;
+        const double bandTop = yTop - pad;
+        const double bandBot = yBot + pad;
         double maxX = -1e18;
         for (const QPointF &spPt : rightSilhouettePts) {
-            if (spPt.y() >= yTop - 6.0 * renderScale && spPt.y() <= yBot + 6.0 * renderScale)
+            if (spPt.y() >= bandTop && spPt.y() <= bandBot)
                 maxX = qMax(maxX, spPt.x());
+        }
+        for (const QRectF &sr : silhouetteRects) {
+            if (sr.bottom() >= bandTop && sr.top() <= bandBot)
+                maxX = qMax(maxX, sr.right());
+        }
+        for (const QLineF &seg : silhouetteSegs) {
+            const double syMin = qMin(seg.y1(), seg.y2());
+            const double syMax = qMax(seg.y1(), seg.y2());
+            if (syMax < bandTop || syMin > bandBot)
+                continue;
+            const double dy = seg.y2() - seg.y1();
+            if (std::fabs(dy) < 1e-6) {
+                maxX = qMax(maxX, qMax(seg.x1(), seg.x2()));
+            } else {
+                const double tA = qBound(0.0, (bandTop - seg.y1()) / dy, 1.0);
+                const double tB = qBound(0.0, (bandBot - seg.y1()) / dy, 1.0);
+                maxX = qMax(maxX, seg.x1() + tA * (seg.x2() - seg.x1()));
+                maxX = qMax(maxX, seg.x1() + tB * (seg.x2() - seg.x1()));
+            }
         }
         return maxX;
     };

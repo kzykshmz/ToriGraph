@@ -2995,6 +2995,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 }
             }
             applyPlotLevelConvenienceParams(g, params);
+            rpc_internal::runAutoLayoutSolver(
+                    d_app, ml, QJsonObject{ { QStringLiteral("allow_tick_rotation"), true } });
         }
         applyRequestedWindowName(d_app, ml, params);
         mlGuard.committed = true;

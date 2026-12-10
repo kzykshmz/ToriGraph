@@ -549,6 +549,12 @@ bool Graph::exportImageChecked(const QString &fileName, int quality, bool transp
         d_plot->setCanvasBackground(origCanvasBg);
     }
 
+    if (!transparent) {
+        QImage rgb = image.convertToFormat(QImage::Format_RGB32);
+        if (!rgb.isNull())
+            image = std::move(rgb);
+    }
+
     const int dpm = qRound(double(effectiveDpi) / 0.0254);
     image.setDotsPerMeterX(dpm);
     image.setDotsPerMeterY(dpm);

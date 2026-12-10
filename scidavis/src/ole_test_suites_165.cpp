@@ -13,11 +13,13 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QFontComboBox>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMimeData>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QTemporaryDir>
 #include <QThread>
 
 namespace {
@@ -1805,6 +1807,117 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                                                                   .toArray())
                                                     .toJson(QJsonDocument::Compact))
                                             .toStdString());
+            }
+        }
+
+        // -------------------------------------------------------------------------
+        // 165t: Opaque transparent=false PNG/TIFF, 4-curve waterfall clearance, 3D bars export (#486/#488)
+        // -------------------------------------------------------------------------
+        {
+            Table *wfT = w->newTable("T165_T_WF", 25, 5);
+            wfT->setColName(0, QStringLiteral("Angle"));
+            wfT->setColName(1, QStringLiteral("AsQuenched"));
+            wfT->setColName(2, QStringLiteral("Aged_1h"));
+            wfT->setColName(3, QStringLiteral("Aged_8h"));
+            wfT->setColName(4, QStringLiteral("Aged_24h"));
+            for (int r = 0; r < 25; ++r) {
+                const double x = 20.0 + 2.0 * r;
+                wfT->setCell(r, 0, x);
+                for (int c = 1; c <= 4; ++c) {
+                    const double peak = 32.0 + 3.0 * (c - 1);
+                    const double val = 10.0 + 100.0 * std::exp(-std::pow((x - peak) / 4.5, 2.0));
+                    wfT->setCell(r, c, val);
+                }
+            }
+            const QJsonObject wfRes = callRpc(
+                    QStringLiteral("plot.waterfall"),
+                    QJsonObject{
+                            { QStringLiteral("table"), QStringLiteral("T165_T_WF") },
+                            { QStringLiteral("x_col"), QStringLiteral("Angle") },
+                            { QStringLiteral("y_cols"),
+                              QJsonArray{ QStringLiteral("AsQuenched"), QStringLiteral("Aged_1h"),
+                                          QStringLiteral("Aged_8h"), QStringLiteral("Aged_24h") } },
+                            { QStringLiteral("y_offset_pct"), 30.0 },
+                            { QStringLiteral("x_offset_pct"), 7.0 } })
+                                              .value(QStringLiteral("result"))
+                                              .toObject();
+            const QString wfName = wfRes.value(QStringLiteral("name")).toString();
+            CHECK165(wfRes.value(QStringLiteral("ok")).toBool(false) && !wfName.isEmpty(),
+                     "165t: plot.waterfall failed");
+            if (!wfName.isEmpty()) {
+                const QJsonObject wfInsp = callRpc(
+                        QStringLiteral("graph.inspect"),
+                        QJsonObject{ { QStringLiteral("graph"), wfName } })
+                                                   .value(QStringLiteral("result"))
+                                                   .toObject();
+                const QJsonArray wfWarns = wfInsp.value(QStringLiteral("warnings")).toArray();
+                CHECK165(wfInsp.value(QStringLiteral("healthy")).toBool(false) && wfWarns.isEmpty(),
+                         "165t: 4-curve waterfall warnings: " << warnSummary(wfWarns));
+
+                QTemporaryDir tmp165t;
+                CHECK165(tmp165t.isValid(), "165t: QTemporaryDir failed");
+                if (tmp165t.isValid()) {
+                    const QString pngOpaque = tmp165t.filePath(QStringLiteral("wf_opaque.png"));
+                    const QString tifOpaque = tmp165t.filePath(QStringLiteral("wf_opaque.tif"));
+                    const QString pngTrans = tmp165t.filePath(QStringLiteral("wf_trans.png"));
+                    for (const auto &p : { std::make_pair(pngOpaque, false),
+                                           std::make_pair(tifOpaque, false),
+                                           std::make_pair(pngTrans, true) }) {
+                        const QJsonObject ex = callRpc(
+                                QStringLiteral("graph.export"),
+                                QJsonObject{ { QStringLiteral("graph"), wfName },
+                                             { QStringLiteral("path"), p.first },
+                                             { QStringLiteral("dpi"), 150 },
+                                             { QStringLiteral("transparent"), p.second } });
+                        CHECK165(!ex.contains(QStringLiteral("error"))
+                                         && ex.value(QStringLiteral("result"))
+                                                    .toObject()
+                                                    .value(QStringLiteral("ok"))
+                                                    .toBool(false),
+                                 "165t: graph.export failed for " << p.first.toStdString());
+                    }
+                    const QImage imgPngOpq(pngOpaque);
+                    const QImage imgTifOpq(tifOpaque);
+                    const QImage imgPngTr(pngTrans);
+                    CHECK165(!imgPngOpq.isNull() && !imgPngOpq.hasAlphaChannel()
+                                     && imgPngOpq.pixelColor(2, 2) == QColor(255, 255, 255, 255),
+                             "165t: transparent=false PNG must be opaque white RGB");
+                    CHECK165(!imgTifOpq.isNull() && !imgTifOpq.hasAlphaChannel()
+                                     && imgTifOpq.pixelColor(2, 2) == QColor(255, 255, 255, 255),
+                             "165t: transparent=false TIFF must be opaque white RGB");
+                    CHECK165(!imgPngTr.isNull() && imgPngTr.hasAlphaChannel()
+                                     && imgPngTr.pixelColor(2, 2).alpha() == 0,
+                             "165t: transparent=true PNG must preserve alpha=0");
+                }
+            }
+
+            // 6x6 3D bars export sanity check
+            Matrix *m3d = w->newMatrix("M165_T_3D", 6, 6);
+            m3d->setCoordinates(1.0, 6.0, 1.0, 6.0);
+            for (int r = 0; r < 6; ++r)
+                for (int c = 0; c < 6; ++c)
+                    m3d->setCell(r, c, 10.0 + double((r + 1) * (c + 1)));
+            const QJsonObject g3Res = callRpc(
+                    QStringLiteral("plot.3d_matrix"),
+                    QJsonObject{ { QStringLiteral("matrix"), QStringLiteral("M165_T_3D") },
+                                 { QStringLiteral("style"), QStringLiteral("bars") } })
+                                              .value(QStringLiteral("result"))
+                                              .toObject();
+            const QString g3Name = g3Res.value(QStringLiteral("name")).toString();
+            CHECK165(!g3Name.isEmpty(), "165t: plot.3d_matrix bars failed");
+            QTemporaryDir tmp3d;
+            if (!g3Name.isEmpty() && tmp3d.isValid()) {
+                const QString barsPng = tmp3d.filePath(QStringLiteral("bars3d.png"));
+                const QJsonObject ex3 = callRpc(
+                        QStringLiteral("graph.export"),
+                        QJsonObject{ { QStringLiteral("graph"), g3Name },
+                                     { QStringLiteral("path"), barsPng },
+                                     { QStringLiteral("dpi"), 150 },
+                                     { QStringLiteral("transparent"), false } });
+                const QImage im3(barsPng);
+                CHECK165(!ex3.contains(QStringLiteral("error")) && !im3.isNull()
+                                 && im3.width() >= 200 && !im3.hasAlphaChannel(),
+                         "165t: 3D bars PNG export invalid");
             }
         }
     }

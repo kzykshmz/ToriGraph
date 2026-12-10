@@ -718,15 +718,24 @@ int runSuite148TickAndFrameLineWidth(ApplicationWindow * /*mw*/)
                                  << px.red() << "," << px.green() << "," << px.blue() << ","
                                  << px.alpha() << ")");
             }
-            const QString pngPath = tmp.filePath(QStringLiteral("transparent_148k.png"));
+            const QString pngPath = tmp.filePath(QStringLiteral("opaque_148k.png"));
             QString pngErr;
             CHECK148(mlRpc->exportImageChecked(pngPath, -1, false, 96, &pngErr),
-                     "148k: PNG export failed: " << pngErr.toStdString());
+                     "148k: opaque PNG export failed: " << pngErr.toStdString());
             const QImage pngImg(pngPath);
-            CHECK148(!pngImg.isNull() && pngImg.hasAlphaChannel()
-                             && pngImg.pixelColor(0, 0).alpha() == 0,
-                     "148k: exported PNG corner pixel not transparent (alpha="
-                             << (pngImg.isNull() ? -1 : pngImg.pixelColor(0, 0).alpha()) << ")");
+            CHECK148(!pngImg.isNull() && !pngImg.hasAlphaChannel()
+                             && pngImg.pixelColor(0, 0) == QColor(255, 255, 255, 255),
+                     "148k: opaque PNG corner pixel not opaque white");
+
+            const QString pngTransPath = tmp.filePath(QStringLiteral("transparent_148k.png"));
+            CHECK148(mlRpc->exportImageChecked(pngTransPath, -1, true, 96, &pngErr),
+                     "148k: transparent PNG export failed: " << pngErr.toStdString());
+            const QImage pngTransImg(pngTransPath);
+            CHECK148(!pngTransImg.isNull() && pngTransImg.hasAlphaChannel()
+                             && pngTransImg.pixelColor(0, 0).alpha() == 0,
+                     "148k: transparent PNG corner pixel not transparent (alpha="
+                             << (pngTransImg.isNull() ? -1 : pngTransImg.pixelColor(0, 0).alpha())
+                             << ")");
         }
 
         // ---- 148l: Unified 1px/4px/2px axis defaults across Plot, style presets, and samples --

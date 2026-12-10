@@ -488,7 +488,7 @@ QImage MultiLayer::renderPageToImage(int effectiveDpi, bool transparent, QString
 
     const QColor pageBg =
             d_page_bg_color.isValid() ? d_page_bg_color : QColor(255, 255, 255, 0);
-    const bool useAlphaFormat = transparent || (pageBg.alpha() < 255);
+    const bool useAlphaFormat = transparent;
     // Paint onto Format_ARGB32 even for opaque exports so Qt5's Windows raster engine uses
     // grayscale font AA instead of ClearType LCD RGB subpixel fringes on publication images.
     QImage image(targetSize, QImage::Format_ARGB32);
@@ -497,7 +497,7 @@ QImage MultiLayer::renderPageToImage(int effectiveDpi, bool transparent, QString
             *errOut = tr("Image size is too large to allocate for export.");
         return QImage();
     }
-    image.fill(useAlphaFormat ? Qt::transparent : pageBg);
+    image.fill(useAlphaFormat ? Qt::transparent : Qt::white);
 
     QVector<QColor> savedBg(graphsList.count()), savedCanvasBg(graphsList.count());
     if (transparent) {

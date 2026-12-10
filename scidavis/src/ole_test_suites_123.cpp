@@ -346,18 +346,30 @@ int runSuite123TransparentGraphBackgroundDefault(ApplicationWindow *mw)
                               [](QRgb px) { return qAlpha(px) == 0; }, &seen),
                      "123c: transparent PNG is not see-through (pixel " << px123(seen) << ")");
 
-            // Unfilled page: an ordinary PNG is see-through inside the plot area as well.
+            // Unfilled page: transparent=false PNG composites onto opaque white; transparent=true keeps alpha=0.
             ml->setPageBackgroundColor(QColor(255, 255, 255, 0));
             QCoreApplication::processEvents();
             const QString pngN = tmp.filePath(QStringLiteral("page_123_n.png"));
             CHECK123(ml->exportImageChecked(pngN, -1, false, 96, &err),
                      "123c: PNG export (unfilled page) failed: " << err.toStdString());
             QImage imgN(pngN);
+            CHECK123(!imgN.isNull() && !imgN.hasAlphaChannel(),
+                     "123c: opaque PNG of an unfilled page unexpectedly retained alpha");
             imgN = imgN.convertToFormat(QImage::Format_ARGB32);
             CHECK123(patch123(imgN, QPoint(imgN.width() / 2, imgN.height() / 2),
+                              [](QRgb px) { return isRgb123(px, 255, 255, 255); }, &seen),
+                     "123c: opaque PNG of an unfilled page is not white (pixel " << px123(seen)
+                                                                               << ")");
+
+            const QString pngNT = tmp.filePath(QStringLiteral("page_123_nt.png"));
+            CHECK123(ml->exportImageChecked(pngNT, -1, true, 96, &err),
+                     "123c: transparent PNG export (unfilled page) failed: " << err.toStdString());
+            QImage imgNT(pngNT);
+            imgNT = imgNT.convertToFormat(QImage::Format_ARGB32);
+            CHECK123(patch123(imgNT, QPoint(imgNT.width() / 2, imgNT.height() / 2),
                               [](QRgb px) { return qAlpha(px) == 0; }, &seen),
-                     "123c: PNG of an unfilled page has a layer box (pixel " << px123(seen)
-                                                                            << ")");
+                     "123c: transparent PNG of an unfilled page is not see-through (pixel "
+                             << px123(seen) << ")");
 
             // PDF drawing (exportPainter) adds no layer / canvas fill; the PDF itself is written.
             const QImage vec = exportPainterImage123(ml);
