@@ -69,13 +69,17 @@ void QwtBarCurve::setStacked(bool on)
     d_stacked = on;
     if (!on) {
         d_stack_mode = StackNone;
-        return;
+    } else {
+        bar_offset = 0;
+        if (d_stack_mode == StackNone) {
+            d_stack_mode = (table() && table()->windowLabel() == QLatin1String("StackedBars"))
+                    ? StackPrecomputed
+                    : StackCumulative;
+        }
     }
-    bar_offset = 0;
-    if (d_stack_mode == StackNone) {
-        d_stack_mode = (table() && table()->windowLabel() == QLatin1String("StackedBars"))
-                ? StackPrecomputed
-                : StackCumulative;
+    for (DataCurve *eb : errorBarsList()) {
+        if (eb)
+            eb->loadData();
     }
 }
 
@@ -85,10 +89,17 @@ void QwtBarCurve::setStackMode(StackMode mode)
     d_stacked = (mode != StackNone);
     if (d_stacked)
         bar_offset = 0;
+    for (DataCurve *eb : errorBarsList()) {
+        if (eb)
+            eb->loadData();
+    }
 }
 
-bool QwtBarCurve::stackedValueRange(int idx, double &baseValOut, double &topValOut) const
+bool QwtBarCurve::stackedValueRange(int idx, double &baseValOut, double &topValOut,
+                                    double *scaleOut) const
 {
+    if (scaleOut)
+        *scaleOut = 1.0;
     if (idx < 0 || idx >= dataSize())
         return false;
 
@@ -192,6 +203,8 @@ bool QwtBarCurve::stackedValueRange(int idx, double &baseValOut, double &topValO
     const double scale = (d_stack_mode == StackPercent100)
             ? ((absTotal > 0.0) ? (100.0 / absTotal) : 0.0)
             : 1.0;
+    if (scaleOut)
+        *scaleOut = scale;
     if (selfVal >= 0.0) {
         baseValOut = posBefore * scale;
         topValOut = (posBefore + selfVal) * scale;

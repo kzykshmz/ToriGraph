@@ -59,11 +59,13 @@
 #include <QDateTime>
 #include <QCursor>
 #include <QImageWriter>
+#include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPdfWriter>
 #include <QResizeEvent>
 #include <QTextStream>
+#include <QVBoxLayout>
 #include <QWheelEvent>
 
 #include <qwt3d_io_gl2ps.h>
@@ -280,9 +282,27 @@ void Graph3D::initPlot()
     ignoreFonts = false;
 
     QWidget *d_main_widget = new QWidget();
+    d_main_widget->setObjectName(QStringLiteral("Graph3DContainer"));
+    d_main_widget->setAccessibleName(tr("3D Plot Container"));
+    auto *containerLayout = new QVBoxLayout(d_main_widget);
+    containerLayout->setContentsMargins(0, 0, 0, 0);
+    containerLayout->setSpacing(0);
+
     sp = new SurfacePlot(d_main_widget);
+    sp->setObjectName(QStringLiteral("Graph3DSurfacePlot"));
+    sp->setAccessibleName(tr("3D Surface Plot Canvas"));
+    sp->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     sp->resize(500, 400);
+    containerLayout->addWidget(sp);
     sp->installEventFilter(this);
+
+    d_fallback_overlay = new QLabel(d_main_widget);
+    d_fallback_overlay->setObjectName(QStringLiteral("Graph3DFallbackOverlay"));
+    d_fallback_overlay->setAccessibleName(tr("3D Plot Software View"));
+    d_fallback_overlay->setAttribute(Qt::WA_TransparentForMouseEvents, true);
+    d_fallback_overlay->setAlignment(Qt::AlignCenter);
+    d_fallback_overlay->setGeometry(sp->geometry());
+    d_fallback_overlay->hide();
     sp->setRotation(30, 0, 15);
     sp->setScale(1, 1, 1);
     sp->setShift(0.15, 0, 0);
@@ -1142,12 +1162,20 @@ UserFunction *Graph3D::userFunction()
 
 void Graph3D::update()
 {
-    sp->makeCurrent();
-
-    resetAxesLabels();
-
-    sp->updateData();
-    sp->update();
+    d_gl_data_synced = false;
+    if (sp && sp->context() && sp->isValid()) {
+        sp->makeCurrent();
+        resetAxesLabels();
+        sp->updateData();
+        d_gl_data_synced = true;
+    } else {
+        resetAxesLabels();
+        if (sp)
+            sp->updateData();
+    }
+    if (sp)
+        sp->update();
+    scheduleLiveFallbackRefresh();
 }
 
 void Graph3D::adjustLabels(int val)
@@ -1345,21 +1373,25 @@ void Graph3D::updateTickLength(int axis, double majorLength, double minorLength)
 
 void Graph3D::rotationChanged(double, double, double)
 {
+    scheduleLiveFallbackRefresh();
     emit modified();
 }
 
 void Graph3D::scaleChanged(double, double, double)
 {
+    scheduleLiveFallbackRefresh();
     emit modified();
 }
 
 void Graph3D::shiftChanged(double, double, double)
 {
+    scheduleLiveFallbackRefresh();
     emit modified();
 }
 
 void Graph3D::zoomChanged(double)
 {
+    scheduleLiveFallbackRefresh();
     emit modified();
 }
 
@@ -2202,8 +2234,17 @@ void Graph3D::scaleFonts(double factor)
 
 void Graph3D::resizeEvent(QResizeEvent *e)
 {
-    sp->makeCurrent();
-    sp->resize(e->size());
+    QMdiSubWindow::resizeEvent(e);
+    const QSize targetSz = (widget() && widget()->width() > 0 && widget()->height() > 0)
+            ? widget()->size()
+            : e->size();
+    if (sp) {
+        if (sp->context() && sp->isValid())
+            sp->makeCurrent();
+        sp->resize(targetSz);
+    }
+    if (d_fallback_overlay && sp)
+        d_fallback_overlay->setGeometry(sp->geometry());
 
     if (!ignoreFonts && this->isVisible() && e->oldSize().height() > 0 && e->size().height() > 0) {
         double ratio = (double)e->size().height() / (double)e->oldSize().height();
@@ -2211,10 +2252,11 @@ void Graph3D::resizeEvent(QResizeEvent *e)
             scaleFonts(ratio);
     }
 
-    sp->update();
+    if (sp)
+        sp->update();
+    scheduleLiveFallbackRefresh();
     emit resizedWindow(this);
     emit modified();
-    QMdiSubWindow::resizeEvent(e);
 }
 
 void Graph3D::contextMenuEvent(QContextMenuEvent *e)
@@ -3531,10 +3573,74 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
     return true;
 }
 
+void Graph3D::scheduleLiveFallbackRefresh()
+{
+    if (d_fallback_refresh_pending || !sp || !d_fallback_overlay)
+        return;
+    d_fallback_refresh_pending = true;
+    QPointer<Graph3D> safeSelf(this);
+    QTimer::singleShot(0, this, [safeSelf]() {
+        if (safeSelf)
+            safeSelf->refreshLiveFallbackOverlay();
+    });
+}
+
+void Graph3D::refreshLiveFallbackOverlay()
+{
+    d_fallback_refresh_pending = false;
+    if (!sp || !d_fallback_overlay)
+        return;
+
+    const bool hasPlotContent = (d_matrix != nullptr || func != nullptr || worksheet != nullptr);
+    if (!hasPlotContent && !sp->isVisible() && !isVisible())
+        return;
+
+    QSize targetSz = sp->size();
+    if ((targetSz.width() < 16 || targetSz.height() < 16) && widget())
+        targetSz = widget()->size();
+    if (targetSz.width() < 16 || targetSz.height() < 16)
+        targetSz = QSize(qMax(64, width()), qMax(64, height()));
+    if (targetSz.width() < 16 || targetSz.height() < 16) {
+        d_fallback_overlay->hide();
+        return;
+    }
+
+    bool liveOk = false;
+    if (sp->isVisible() && sp->context() && sp->isValid()) {
+        if (!d_gl_data_synced) {
+            sp->makeCurrent();
+            resetAxesLabels();
+            sp->updateData();
+            d_gl_data_synced = true;
+            sp->update();
+        }
+        const QImage liveFb = sp->grabFramebuffer();
+        liveOk = hasRendered3DForeground(liveFb, bgCol);
+    }
+
+    if (liveOk) {
+        d_fallback_overlay->hide();
+        return;
+    }
+
+    const QImage fbIm = renderFallback3DImage(
+            targetSz, 1.0, sp, col_, d_matrix.data(), func, worksheet.data(), plotAssociation,
+            style_, pointStyle, pointSize, d_base_zoom, alpha, bgCol, axesCol, meshCol, gridCol,
+            numCol, labelsCol, titleCol, fromColor, toColor, titleFnt,
+            normalizePlot3DFont(xAxisLabelFont(), 11), title, labels, legendOn);
+    if (!fbIm.isNull()) {
+        d_fallback_overlay->setPixmap(QPixmap::fromImage(fbIm));
+        d_fallback_overlay->setGeometry(QRect(QPoint(0, 0), targetSz));
+        d_fallback_overlay->raise();
+        d_fallback_overlay->show();
+    }
+}
+
 bool Graph3D::eventFilter(QObject *object, QEvent *e)
 {
     if (object == (QObject *)this->sp) {
         if (e->type() == QEvent::Show) {
+            d_gl_data_synced = false;
             QPointer<SurfacePlot> safeSp(sp);
             QPointer<Graph3D> safeSelf(this);
             QTimer::singleShot(0, this, [safeSelf, safeSp]() {
@@ -3542,13 +3648,28 @@ bool Graph3D::eventFilter(QObject *object, QEvent *e)
                     return;
                 if (!safeSp->context())
                     (void)safeSp->grabFramebuffer();
-                if (!safeSp->context())
-                    return;
-                safeSp->makeCurrent();
-                safeSelf->resetAxesLabels();
-                safeSp->updateData();
-                safeSp->update();
+                if (safeSp->context() && safeSp->isValid()) {
+                    safeSp->makeCurrent();
+                    safeSelf->resetAxesLabels();
+                    safeSp->updateData();
+                    safeSelf->d_gl_data_synced = true;
+                    safeSp->update();
+                }
+                safeSelf->refreshLiveFallbackOverlay();
             });
+        } else if (e->type() == QEvent::Paint) {
+            if (!d_gl_data_synced && sp->context() && sp->isValid()) {
+                sp->makeCurrent();
+                resetAxesLabels();
+                sp->updateData();
+                d_gl_data_synced = true;
+            }
+            scheduleLiveFallbackRefresh();
+        } else if (e->type() == QEvent::Resize) {
+            if (d_fallback_overlay && d_fallback_overlay->isVisible())
+                scheduleLiveFallbackRefresh();
+        } else if (e->type() == QEvent::Hide) {
+            d_gl_data_synced = false;
         }
         if (e->type() == QEvent::MouseButtonDblClick) {
             emit showOptionsDialog();

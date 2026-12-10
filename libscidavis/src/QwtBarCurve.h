@@ -68,6 +68,8 @@ public:
 
     QVector<QRectF> barRects(const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                              bool applyBreaks = true) const;
+    bool stackedValueRange(int idx, double &baseValOut, double &topValOut,
+                           double *scaleOut = nullptr) const;
 
     double dataOffset();
 
@@ -75,7 +77,6 @@ private:
     virtual void draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
                       int to) const;
 
-    bool stackedValueRange(int idx, double &baseValOut, double &topValOut) const;
     QVector<QRectF> collectBarRects(const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
                                     int to, bool applyBreaks) const;
 

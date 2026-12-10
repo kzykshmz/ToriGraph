@@ -3182,7 +3182,7 @@ void ApplicationWindow::pasteSelection()
 
             if (!d_copied_markers.isEmpty()) {
                 g->pasteCopiedMarkers(d_copied_markers);
-            } else {
+            } else if (copiedMarkerType != Graph::None) {
                 g->setCopiedMarkerType(copiedMarkerType);
                 g->setCopiedMarkerEnds(auxMrkStart, auxMrkEnd);
 
@@ -3196,6 +3196,13 @@ void ApplicationWindow::pasteSelection()
                 if (copiedMarkerType == Graph::Image)
                     g->setCopiedImageName(auxMrkFileName);
                 g->pasteMarker();
+            } else if (QClipboard *cb = QApplication::clipboard()) {
+                const QMimeData *md = cb->mimeData();
+                if (md && md->hasImage()) {
+                    const QImage clipImg = cb->image();
+                    if (!clipImg.isNull())
+                        g->addImage(clipImg);
+                }
             }
             if (!plot->undoStack() || plot->undoStack()->count() == prevCount)
                 plot->pushUndoSnapshot(tr("Paste Selection"), before);

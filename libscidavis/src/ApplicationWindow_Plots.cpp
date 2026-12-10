@@ -3532,6 +3532,32 @@ void ApplicationWindow::showPlotDialog(int curveKey)
         }
     };
 
+    if (isOriginProUiStyle()) {
+        if (d_active_plot_dialog) {
+            QPointer<PlotDialog> oldDlg = d_active_plot_dialog;
+            d_active_plot_dialog.clear();
+            oldDlg->close();
+            if (oldDlg)
+                oldDlg->deleteLater();
+        }
+        PlotDialog *pd = new PlotDialog(d_extended_plot_dialog, this);
+        pd->setAttribute(Qt::WA_DeleteOnClose, false);
+        pd->setModal(true);
+        pd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
+        pd->setMultiLayer(ml);
+        pd->insertColumnsList(columnsList());
+        selectTargetCurve(pd);
+        pd->showAll(d_extended_plot_dialog);
+        QPointer<PlotDialog> guard(pd);
+        d_active_plot_dialog = pd;
+        pd->exec();
+        if (d_active_plot_dialog == pd)
+            d_active_plot_dialog.clear();
+        if (guard)
+            guard->deleteLater();
+        return;
+    }
+
     if (d_active_plot_dialog) {
         if (d_active_plot_dialog->property("targetMultiLayerPtr").value<QObject *>() == ml) {
             selectTargetCurve(d_active_plot_dialog.data());

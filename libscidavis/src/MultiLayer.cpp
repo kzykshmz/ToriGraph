@@ -1674,8 +1674,10 @@ void MultiLayer::connectLayer(Graph *g)
         if (safeG && d_inset_specs.contains(safeG.data()) && !d_syncing_inset_geometries
             && !d_is_restoring_snapshot) {
             if (Plot *inPlot = safeG->plotWidget()) {
+                const int yAx = resolveInsetYAxis(safeG.data(),
+                                                  d_inset_specs.value(safeG.data()).sourceLayer.data());
                 const QwtScaleDiv *xsd = inPlot->axisScaleDiv(QwtPlot::xBottom);
-                const QwtScaleDiv *ysd = inPlot->axisScaleDiv(QwtPlot::yLeft);
+                const QwtScaleDiv *ysd = inPlot->axisScaleDiv(yAx);
                 if (xsd && ysd) {
                     const double xLo = qMin(xsd->lowerBound(), xsd->upperBound());
                     const double xHi = qMax(xsd->lowerBound(), xsd->upperBound());
@@ -2387,6 +2389,24 @@ void MultiLayer::keyPressEvent(QKeyEvent *e)
         }
     }
 
+    if ((e->matches(QKeySequence::Paste)
+         || ((e->modifiers() & Qt::ControlModifier) && e->key() == Qt::Key_V))
+        && active_graph) {
+        if (QClipboard *cb = QApplication::clipboard()) {
+            const QMimeData *md = cb->mimeData();
+            if (md && md->hasImage()) {
+                const QImage clipImg = cb->image();
+                if (!clipImg.isNull()) {
+                    const QString before = captureUndoSnapshot();
+                    active_graph->addImage(clipImg);
+                    pushUndoSnapshot(tr("Paste Image"), before);
+                    e->accept();
+                    return;
+                }
+            }
+        }
+    }
+
     if (e->key() == Qt::Key_F11) {
         e->ignore();
         MyWidget::keyPressEvent(e);
@@ -2455,7 +2475,7 @@ QString MultiLayer::saveToString(const QString &geometry)
         if (childIdx >= 0 && srcIdx >= 0) {
             const QRectF rel = it.value().normGeo;
             const QRectF zr = it.value().zoomDataRect;
-            s += QString("<ToriInset\t%1\t%2\t%3\t%4\t%5\t%6\t%7\t%8\t%9\t%10\t%11\n")
+            s += QString("<ToriInset\t%1\t%2\t%3\t%4\t%5\t%6\t%7\t%8\t%9\t%10\t%11\t%12\n")
                          .arg(childIdx)
                          .arg(srcIdx)
                          .arg(rel.x(), 0, 'g', 12)
@@ -2466,7 +2486,8 @@ QString MultiLayer::saveToString(const QString &geometry)
                          .arg(zr.x(), 0, 'g', 12)
                          .arg(zr.y(), 0, 'g', 12)
                          .arg(zr.width(), 0, 'g', 12)
-                         .arg(zr.height(), 0, 'g', 12);
+                         .arg(zr.height(), 0, 'g', 12)
+                         .arg(it.value().yAxis);
         }
     }
     if (RecalcManager *rm = RecalcManager::instance(findMultiLayerApp(this))) {
@@ -2574,7 +2595,7 @@ QString MultiLayer::saveAsTemplate(const QString &geometryInfo)
         if (childIdx >= 0 && srcIdx >= 0) {
             const QRectF rel = it.value().normGeo;
             const QRectF zr = it.value().zoomDataRect;
-            s += QString("<ToriInset\t%1\t%2\t%3\t%4\t%5\t%6\t%7\t%8\t%9\t%10\t%11\n")
+            s += QString("<ToriInset\t%1\t%2\t%3\t%4\t%5\t%6\t%7\t%8\t%9\t%10\t%11\t%12\n")
                          .arg(childIdx)
                          .arg(srcIdx)
                          .arg(rel.x(), 0, 'g', 12)
@@ -2585,7 +2606,8 @@ QString MultiLayer::saveAsTemplate(const QString &geometryInfo)
                          .arg(zr.x(), 0, 'g', 12)
                          .arg(zr.y(), 0, 'g', 12)
                          .arg(zr.width(), 0, 'g', 12)
-                         .arg(zr.height(), 0, 'g', 12);
+                         .arg(zr.height(), 0, 'g', 12)
+                         .arg(it.value().yAxis);
         }
     }
     if (active_graph) {

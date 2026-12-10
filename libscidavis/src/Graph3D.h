@@ -43,6 +43,7 @@
 
 using namespace Qwt3D;
 
+class QLabel;
 class UserFunction;
 
 /*!\brief 3D graph widget.
@@ -388,6 +389,8 @@ private:
     //! Render the plot offscreen at export DPI (never shown on screen).
     QImage renderExportImage(int *effDpiOut, int dpiOverride = 0);
     bool exportVectorImpl(const QString &fileName, const QString &fileType, QString *errOut);
+    void scheduleLiveFallbackRefresh();
+    void refreshLiveFallbackOverlay();
 
     //! Wait this many msecs before redraw 3D plot (used for animations)
     int animation_redraw_wait;
@@ -422,6 +425,9 @@ private:
     bool d_suppress_next_context_menu = false;
     QPoint d_right_drag_start_pos;
     QPoint d_right_drag_last_pos;
+    QLabel *d_fallback_overlay = nullptr;
+    bool d_gl_data_synced = false;
+    bool d_fallback_refresh_pending = false;
 };
 
 //! Class for user defined functions

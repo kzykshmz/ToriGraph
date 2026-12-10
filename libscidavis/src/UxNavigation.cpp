@@ -1867,6 +1867,7 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
         if (!autoPlotAllY && !isNonInteractiveContext(this)) {
             QDialog dlg(this);
             dlg.setObjectName(QStringLiteral("OriginPlotSetupDialog"));
+            dlg.setAccessibleName(tr("Plot Setup"));
             dlg.setWindowTitle(tr("Plot Setup"));
             dlg.setMinimumWidth(360);
 
@@ -1877,6 +1878,7 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
             auto *form = new QFormLayout();
             auto *xCombo = new QComboBox(&dlg);
             xCombo->setObjectName(QStringLiteral("OriginPlotSetup_XCombo"));
+            xCombo->setAccessibleName(tr("X Column"));
             xCombo->addItem(tr("(Default X / Row Index)"), QString());
             int defaultXIdx = 0;
             for (int i = 0; i < table->numCols(); ++i) {
@@ -1892,28 +1894,48 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
             vbox->addWidget(new QLabel(tr("Y / Data Columns:"), &dlg));
             auto *yList = new QListWidget(&dlg);
             yList->setObjectName(QStringLiteral("OriginPlotSetup_YList"));
+            yList->setAccessibleName(tr("Y / Data Columns"));
             const bool singleVar =
                     (type == Graph::Histogram || type == Graph::Pie || type == Graph::Box);
+            bool hasErrCols = false;
             for (int i = 0; i < table->numCols(); ++i) {
                 const QString cname = table->colName(i);
                 const SciDAVis::PlotDesignation pd = table->colPlotDesignation(i);
+                if (pd == SciDAVis::yErr || pd == SciDAVis::xErr)
+                    hasErrCols = true;
                 auto *item = new QListWidgetItem(cname, yList);
                 item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
-                bool preCheck = (pd == SciDAVis::Y || pd == SciDAVis::yErr || pd == SciDAVis::xErr);
-                if (singleVar && !preCheck && i == table->numCols() - 1)
+                // B-112: never auto-check yErr/xErr columns as primary Y curves.
+                bool preCheck = (pd == SciDAVis::Y);
+                if (singleVar && !preCheck && pd != SciDAVis::yErr && pd != SciDAVis::xErr
+                    && i == table->numCols() - 1)
                     preCheck = true;
                 item->setCheckState(preCheck ? Qt::Checked : Qt::Unchecked);
                 item->setData(Qt::UserRole, cname);
             }
             vbox->addWidget(yList);
 
+            QCheckBox *attachErrCheck = nullptr;
+            if (hasErrCols && !singleVar) {
+                attachErrCheck = new QCheckBox(
+                        tr("Attach designated X/Y error columns to selected Y curves"), &dlg);
+                attachErrCheck->setObjectName(QStringLiteral("OriginPlotSetup_AttachErrCheck"));
+                attachErrCheck->setAccessibleName(
+                        tr("Attach designated X/Y error columns to selected Y curves"));
+                attachErrCheck->setChecked(true);
+                vbox->addWidget(attachErrCheck);
+            }
+
             auto *autoCheck = new QCheckBox(
                     tr("Always plot all Y columns automatically when nothing is selected"), &dlg);
             autoCheck->setObjectName(QStringLiteral("OriginPlotSetup_AutoPlotAllYCheck"));
+            autoCheck->setAccessibleName(
+                    tr("Always plot all Y columns automatically when nothing is selected"));
             vbox->addWidget(autoCheck);
 
             auto *bb = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
             bb->setObjectName(QStringLiteral("OriginPlotSetup_Buttons"));
+            bb->setAccessibleName(tr("Plot Setup Buttons"));
             vbox->addWidget(bb);
             connect(bb, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
             connect(bb, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -1932,6 +1954,19 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
             }
             if (cols.isEmpty())
                 return nullptr;
+            if (attachErrCheck && attachErrCheck->isChecked()) {
+                for (int i = 0; i < table->numCols(); ++i) {
+                    const SciDAVis::PlotDesignation pd = table->colPlotDesignation(i);
+                    if (pd != SciDAVis::yErr && pd != SciDAVis::xErr)
+                        continue;
+                    const int ownerY = table->colY(i);
+                    const QString errName = table->colName(i);
+                    if (ownerY >= 0 && cols.contains(table->colName(ownerY))
+                        && !cols.contains(errName)) {
+                        cols << errName;
+                    }
+                }
+            }
         }
     }
 
@@ -1950,11 +1985,16 @@ MultiLayer *ApplicationWindow::plotColumnsFromTable(Table *table, int type)
             if (table->selectedColumnCount(SciDAVis::Y) >= 1) {
                 cols = table->drawableColumnSelection();
             } else {
+                QStringList yCols, errCols;
                 for (int i = 0; i < table->numCols(); ++i) {
                     const SciDAVis::PlotDesignation pd = table->colPlotDesignation(i);
-                    if (pd == SciDAVis::Y || pd == SciDAVis::yErr || pd == SciDAVis::xErr)
-                        cols << table->colName(i);
+                    if (pd == SciDAVis::Y)
+                        yCols << table->colName(i);
+                    else if (pd == SciDAVis::yErr || pd == SciDAVis::xErr)
+                        errCols << table->colName(i);
                 }
+                if (!yCols.isEmpty())
+                    cols = yCols + errCols;
             }
             break;
         }

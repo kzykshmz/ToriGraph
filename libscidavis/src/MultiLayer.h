@@ -239,6 +239,7 @@ public:
                           const QString &yFormula = QString("y"));
     Graph *addInsetLayer(Graph *sourceLayer = nullptr, const QRectF &roiDataRect = QRectF(),
                          bool showConnectors = true);
+    int resolveInsetYAxis(const Graph *insetLayer, const Graph *sourceLayer = nullptr) const;
     bool isInsetLayer(const Graph *g) const;
     Graph *insetSourceLayer(const Graph *g) const;
     QRectF insetNormGeo(const Graph *g) const;
@@ -594,6 +595,7 @@ private:
         QRectF normGeo = QRectF(0.54, 0.08, 0.38, 0.38);
         QRectF zoomDataRect;
         bool showConnectors = true;
+        int yAxis = 0; // QwtPlot::yLeft = 0, QwtPlot::yRight = 1
     };
     QMap<Graph *, InsetSpec> d_inset_specs;
     struct PendingInsetSpec
@@ -603,6 +605,7 @@ private:
         QRectF relRect = QRectF(0.54, 0.08, 0.38, 0.38);
         QRectF zoomDataRect;
         bool showConnectors = true;
+        int yAxis = 0;
     };
     QVector<PendingInsetSpec> d_pending_inset_specs;
 

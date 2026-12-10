@@ -37,6 +37,7 @@
 #include "SelectionMoveResizer.h"
 #include "PlotCurve.h"
 #include "QwtErrorPlotCurve.h"
+#include "Spectrogram.h"
 #include "ScaleDraw.h"
 #include "ScalePicker.h"
 #include "MultiLayer.h"
@@ -1070,7 +1071,33 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 }
                 emit showPlotDialog(curveKey);
             } else {
-                emit showPlotDialog(-1);
+                // A-31: Double-clicking a spectrogram / contour / heatmap opens PlotDialog
+                // directly on that spectrogram item (its Colors / Contour tab).
+                int specKey = -1;
+                for (int i = g->curves() - 1; i >= 0; --i) {
+                    Spectrogram *sp = dynamic_cast<Spectrogram *>(g->plotItem(i));
+                    if (!sp || !sp->isVisible())
+                        continue;
+                    const QRectF br = sp->boundingRect();
+                    if (!br.isValid() && !br.isNull())
+                        continue;
+                    const int pxMin = qMin(plotWidget->transform(sp->xAxis(), br.left()),
+                                           plotWidget->transform(sp->xAxis(), br.right()));
+                    const int pxMax = qMax(plotWidget->transform(sp->xAxis(), br.left()),
+                                           plotWidget->transform(sp->xAxis(), br.right()));
+                    const int pyMin = qMin(plotWidget->transform(sp->yAxis(), br.top()),
+                                           plotWidget->transform(sp->yAxis(), br.bottom()));
+                    const int pyMax = qMax(plotWidget->transform(sp->yAxis(), br.top()),
+                                           plotWidget->transform(sp->yAxis(), br.bottom()));
+                    const QRect hitPx = QRect(QPoint(pxMin, pyMin), QPoint(pxMax, pyMax))
+                                                .adjusted(-dblCurveTolPx, -dblCurveTolPx,
+                                                          dblCurveTolPx, dblCurveTolPx);
+                    if (br.isNull() || hitPx.contains(dblMe->pos())) {
+                        specKey = g->curveKey(i);
+                        break;
+                    }
+                }
+                emit showPlotDialog(specKey);
             }
             return true;
         }

@@ -1,0 +1,878 @@
+// Suite 165: ToriGraph 1.0.0 2D/3D Graph, Curve, Inset, Label, Wheel, and ImageMarker regressions
+// Covers: S-10, S-11/B-112, S-12, S-16, A-28, A-29, A-31, A-37, A-47, B-04, B-31, B-63.
+#include "ole_test_common.h"
+
+#include "ImageMarker.h"
+#include "PlotDialog.h"
+#include "QwtBarCurve.h"
+#include "Spectrogram.h"
+
+#include <QCheckBox>
+#include <QClipboard>
+#include <QFontComboBox>
+#include <QMimeData>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QThread>
+
+namespace {
+
+int g165Failures = 0;
+
+#define CHECK165(cond, msg)                                                                        \
+    do {                                                                                           \
+        if (!(cond)) {                                                                             \
+            std::cerr << "[FAIL] " << msg << " (line " << __LINE__ << ")" << std::endl;            \
+            ++g165Failures;                                                                        \
+        }                                                                                          \
+    } while (0)
+
+struct AppGuard165
+{
+    ApplicationWindow *win = nullptr;
+    QVariant prevNi;
+    bool prevQuitOnLast = true;
+
+    explicit AppGuard165(bool nonInteractive = true)
+        : prevNi(qApp->property("torigraph_noninteractive")),
+          prevQuitOnLast(QApplication::quitOnLastWindowClosed())
+    {
+        qApp->setProperty("torigraph_noninteractive", nonInteractive);
+        QApplication::setQuitOnLastWindowClosed(false);
+        win = new ApplicationWindow();
+        win->setHeadlessMode(true);
+        win->applyUserSettings();
+        win->setUiStyle(ApplicationWindow::UiStyle::OriginPro);
+        win->confirmCloseTable = false;
+        win->confirmCloseMatrix = false;
+        win->confirmClosePlot2D = false;
+        win->confirmClosePlot3D = false;
+        win->confirmCloseFolder = false;
+        win->confirmCloseNotes = false;
+    }
+    ~AppGuard165()
+    {
+        if (win) {
+            win->savedProject();
+            win->setOleEmbeddedMode(true);
+            delete win;
+            QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        }
+        qApp->setProperty("torigraph_noninteractive", prevNi);
+        QApplication::setQuitOnLastWindowClosed(prevQuitOnLast);
+    }
+    ApplicationWindow *operator->() const { return win; }
+    operator ApplicationWindow *() const { return win; }
+};
+
+void pump165(int rounds = 6)
+{
+    for (int i = 0; i < rounds; ++i) {
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+}
+
+void saveAndReload165(ApplicationWindow *writer, std::unique_ptr<ApplicationWindow> &readerOut,
+                      const QString &tag)
+{
+    const QByteArray bytes = writer->saveProjectToByteArray();
+    const QString tmpPath = QDir::tempPath()
+            + QStringLiteral("/torigraph_suite165_%1_%2.sciprj")
+                      .arg(tag)
+                      .arg(QCoreApplication::applicationPid());
+    QFile f(tmpPath);
+    if (f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        f.write(bytes);
+        f.close();
+    }
+    auto *r = new ApplicationWindow();
+    r->setHeadlessMode(true);
+    r->applyUserSettings();
+    r->confirmCloseTable = false;
+    r->confirmCloseMatrix = false;
+    r->confirmClosePlot2D = false;
+    r->confirmClosePlot3D = false;
+    r->confirmCloseFolder = false;
+    r->confirmCloseNotes = false;
+    CHECK165(r->loadProject(tmpPath), ("Failed to load reloaded project: " + tag).toStdString());
+    QFile::remove(tmpPath);
+    readerOut.reset(r);
+}
+
+void cleanupReader165(std::unique_ptr<ApplicationWindow> &r)
+{
+    if (r) {
+        r->savedProject();
+        r->setOleEmbeddedMode(true);
+        r.reset();
+        pump165(4);
+    }
+}
+
+} // namespace
+
+int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
+{
+    g165Failures = 0;
+    std::cout << "[INFO] Running Suite 165: ToriGraph 1.0.0 Plot/Graph/3D/Dialog Regressions...\n";
+
+    // -------------------------------------------------------------------------
+    // 165a (S-10): Double-Y zoom-inset ROI mapping uses right Y + avoids legend/data
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_S10", 8, 3);
+        t->setColName(0, "X");
+        t->setColName(1, "YLeft");
+        t->setColName(2, "YRight");
+        t->setColPlotDesignation(0, SciDAVis::X);
+        t->setColPlotDesignation(1, SciDAVis::Y);
+        t->setColPlotDesignation(2, SciDAVis::Y);
+        for (int r = 0; r < 8; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, double(r + 1));
+            t->setCell(r, 2, 100.0 + double(r) * 15.0);
+        }
+
+        QStringList cols{ "T165_S10_YLeft", "T165_S10_YRight" };
+        MultiLayer *ml = w->multilayerPlot(t, cols, Graph::LineSymbols);
+        CHECK165(ml && ml->activeGraph(), "S-10: failed to create plot");
+        if (ml && ml->activeGraph()) {
+            ml->resize(760, 540);
+            Graph *src = ml->activeGraph();
+            src->enableAxis(QwtPlot::yRight, true);
+            src->curve(1)->setYAxis(QwtPlot::yRight);
+            src->setScale(QwtPlot::xBottom, 0.0, 10.0);
+            src->setScale(QwtPlot::yLeft, 0.0, 10.0);
+            src->setScale(QwtPlot::yRight, 90.0, 220.0);
+            src->replot();
+            pump165();
+
+            // ROI inside right-Y domain [110, 190] would fall outside left-Y [0, 10] if hardcoded!
+            const QRectF rightRoi(2.0, 115.0, 4.0, 65.0);
+            Graph *inset = ml->addInsetLayer(src, rightRoi, true);
+            CHECK165(inset != nullptr, "S-10: addInsetLayer returned null");
+            if (inset) {
+                CHECK165(ml->resolveInsetYAxis(inset, src) == QwtPlot::yRight,
+                         "S-10: resolveInsetYAxis did not select yRight for double-Y inset");
+                const QRectF zoomRect = ml->insetZoomDataRect(inset);
+                CHECK165(qAbs(zoomRect.top() - 115.0) < 1e-6 && qAbs(zoomRect.height() - 65.0) < 1e-6,
+                         "S-10: inset zoomDataRect did not preserve right-Y ROI");
+
+                // Save/reload persistence of yAxis in <ToriInset>
+                std::unique_ptr<ApplicationWindow> reloaded;
+                saveAndReload165(w, reloaded, "s10");
+                MultiLayer *mlR =
+                        qobject_cast<MultiLayer *>(reloaded->window(ml->objectName()));
+                CHECK165(mlR && mlR->layers() >= 2, "S-10: reloaded inset layer missing");
+                if (mlR && mlR->layers() >= 2) {
+                    Graph *srcR = mlR->layer(1);
+                    Graph *insetR = mlR->layer(2);
+                    CHECK165(mlR->resolveInsetYAxis(insetR, srcR) == QwtPlot::yRight,
+                             "S-10: inset yRight binding lost across save/reload");
+                }
+                cleanupReader165(reloaded);
+
+                // Legend non-overlap check
+                if (src->legend() && src->isLegendVisible()) {
+                    const QRect legInMl(src->mapTo(ml->canvasWidget(), src->legend()->rect().topLeft()),
+                                        src->legend()->rect().size());
+                    CHECK165(!inset->geometry().intersects(legInMl),
+                             "S-10: auto inset geometry overlapped source legend");
+                }
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165b (S-11 & B-112): ErrDialog never picks None/Y; PlotSetup never checks yErr/xErr
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w(false);
+        Table *t = w->newTable("T165_B112", 5, 4);
+        t->setColName(0, "X");
+        t->setColName(1, "Y");
+        t->setColName(2, "ExtraNone");
+        t->setColName(3, "YErr");
+        t->setColPlotDesignation(0, SciDAVis::X);
+        t->setColPlotDesignation(1, SciDAVis::Y);
+        t->setColPlotDesignation(2, SciDAVis::noDesignation);
+        t->setColPlotDesignation(3, SciDAVis::yErr);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, double((r + 1) * 2));
+            t->setCell(r, 2, 9.0);
+            t->setCell(r, 3, 0.5);
+        }
+
+        // Open Plot Setup (plotColumnsFromTable with 0 selected cols in Origin mode)
+        QSettings &st = w->getSettings();
+        const QVariant prevAutoAllY = st.value(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"));
+        st.setValue(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"), false);
+        w->setHeadlessMode(false);
+        bool sawList = false;
+        bool yChecked = false;
+        bool errChecked = true;
+        bool noneChecked = true;
+        QTimer::singleShot(30, qApp, [&]() {
+            if (QWidget *dlg = QApplication::activeModalWidget()) {
+                if (auto *yList = dlg->findChild<QListWidget *>(QStringLiteral("OriginPlotSetup_YList"))) {
+                    sawList = true;
+                    for (int i = 0; i < yList->count(); ++i) {
+                        QListWidgetItem *it = yList->item(i);
+                        const QString name = it->data(Qt::UserRole).toString();
+                        if (name.endsWith(QStringLiteral("_Y")))
+                            yChecked = (it->checkState() == Qt::Checked);
+                        else if (name.endsWith(QStringLiteral("_YErr")))
+                            errChecked = (it->checkState() == Qt::Checked);
+                        else if (name.endsWith(QStringLiteral("_ExtraNone")))
+                            noneChecked = (it->checkState() == Qt::Checked);
+                    }
+                }
+                if (auto *qd = qobject_cast<QDialog *>(dlg))
+                    qd->reject();
+            }
+        });
+        w->plotColumnsFromTable(t, Graph::LineSymbols);
+        pump165(8);
+        w->setHeadlessMode(true);
+        if (prevAutoAllY.isValid())
+            st.setValue(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"), prevAutoAllY);
+        else
+            st.remove(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"));
+        CHECK165(sawList && yChecked && !errChecked && !noneChecked,
+                 "B-112: Plot Setup must pre-check Y only and never check yErr or None");
+
+        // Also check ErrDialog excludes None when no yErr/xErr column is present (and picks YErr when present)
+        MultiLayer *mlErr = w->multilayerPlot(t, QStringList{ "T165_B112_Y" }, Graph::Scatter);
+        CHECK165(mlErr && mlErr->activeGraph(), "S-11: failed to create plot");
+        if (mlErr && mlErr->activeGraph()) {
+            t->setColPlotDesignation(3, SciDAVis::noDesignation);
+            ErrDialog edNoErr(w);
+            edNoErr.setCurveNames(mlErr->activeGraph()->analysableCurvesList());
+            edNoErr.setSrcTables(w->tableList());
+            auto *cb = edNoErr.findChild<QComboBox *>(QStringLiteral("ErrDialogColCombo"));
+            if (!cb) {
+                const QList<QComboBox *> cbs = edNoErr.findChildren<QComboBox *>();
+                if (cbs.size() >= 3)
+                    cb = cbs.at(2);
+            }
+            CHECK165(cb == nullptr || cb->currentIndex() == -1,
+                     "S-11: ErrDialog auto-selected non-error column instead of leaving empty");
+
+            t->setColPlotDesignation(3, SciDAVis::yErr);
+            ErrDialog edWithErr(w);
+            edWithErr.setCurveNames(mlErr->activeGraph()->analysableCurvesList());
+            edWithErr.setSrcTables(w->tableList());
+            QComboBox *cb2 = edWithErr.findChild<QComboBox *>(QStringLiteral("ErrDialogColCombo"));
+            if (!cb2) {
+                const QList<QComboBox *> cbs2 = edWithErr.findChildren<QComboBox *>();
+                if (cbs2.size() >= 3)
+                    cb2 = cbs2.at(2);
+            }
+            CHECK165(cb2 == nullptr || cb2->currentText().contains(QStringLiteral("YErr")),
+                     "S-11: ErrDialog failed to auto-select designated yErr column");
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165c (S-12): Graph3D live widget renders non-blank meshes/axes consistent with export
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Matrix *mat = w->newMatrix(12, 12);
+        for (int r = 0; r < 12; ++r) {
+            for (int c = 0; c < 12; ++c) {
+                const double x = (c - 5.5) * 0.4;
+                const double y = (r - 5.5) * 0.4;
+                mat->setCell(r, c, std::exp(-(x * x + y * y)));
+            }
+        }
+        Graph3D *g3 = w->newPlot3D("exp(-x*x-y*y)", -2.0, 2.0, -2.0, 2.0, -0.2, 1.2);
+        CHECK165(g3 != nullptr && g3->widget() != nullptr, "S-12: failed to create Graph3D");
+        if (g3 && g3->widget()) {
+            g3->resize(480, 380);
+            g3->show();
+            pump165(12);
+            const QImage liveGrab = g3->widget()->grab().toImage();
+            int nonWhite = 0;
+            for (int y = 0; y < liveGrab.height(); y += 4) {
+                for (int x = 0; x < liveGrab.width(); x += 4) {
+                    const QRgb px = liveGrab.pixel(x, y);
+                    if (qRed(px) < 245 || qGreen(px) < 245 || qBlue(px) < 245)
+                        ++nonWhite;
+                }
+            }
+            CHECK165(nonWhite > 40, "S-12: live Graph3D widget rendered blank");
+
+            const QString expPng = QDir::tempPath()
+                    + QStringLiteral("/torigraph_suite165_g3_%1.png")
+                              .arg(QCoreApplication::applicationPid());
+            QString err;
+            CHECK165(g3->exportImageChecked(expPng, 100, false, &err),
+                     ("S-12: Graph3D export failed: " + err).toStdString());
+            QImage expIm(expPng);
+            QFile::remove(expPng);
+            CHECK165(!expIm.isNull() && expIm.width() > 64, "S-12: exported 3D image invalid");
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165d (S-16): 100%-stacked bar persistence + duplicate + stacked error/label top anchors
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_S16", 4, 4);
+        t->setColName(0, "X");
+        t->setColName(1, "A");
+        t->setColName(2, "B");
+        t->setColName(3, "AErr");
+        t->setColPlotDesignation(0, SciDAVis::X);
+        t->setColPlotDesignation(1, SciDAVis::Y);
+        t->setColPlotDesignation(2, SciDAVis::Y);
+        t->setColPlotDesignation(3, SciDAVis::yErr);
+        for (int r = 0; r < 4; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, 20.0);
+            t->setCell(r, 2, 60.0); // Total = 80 => A=25%, B=75%, B cumulative top = 100%
+            t->setCell(r, 3, 8.0);  // Err = 10% of 80
+        }
+        MultiLayer *ml =
+                w->multilayerPlot(t, QStringList{ "T165_S16_A", "T165_S16_B" }, Graph::VerticalBars);
+        CHECK165(ml && ml->activeGraph(), "S-16: failed to create bar plot");
+        if (ml && ml->activeGraph()) {
+            Graph *g = ml->activeGraph();
+            auto *bc0 = dynamic_cast<QwtBarCurve *>(g->curve(0));
+            auto *bc1 = dynamic_cast<QwtBarCurve *>(g->curve(1));
+            if (bc0)
+                bc0->setStackMode(QwtBarCurve::StackPercent100);
+            if (bc1)
+                bc1->setStackMode(QwtBarCurve::StackPercent100);
+            CHECK165(bc0 && bc1 && bc1->stackMode() == QwtBarCurve::StackPercent100,
+                     "S-16: StackPercent100 not active");
+
+            const bool errAdded = g->addErrorBars("T165_S16_X", "T165_S16_B", t, "T165_S16_AErr");
+            QwtErrorPlotCurve *er = errAdded
+                    ? dynamic_cast<QwtErrorPlotCurve *>(g->curve(g->curves() - 1))
+                    : nullptr;
+            CHECK165(errAdded && er != nullptr, "S-16: addErrorBars failed");
+            if (er) {
+                CHECK165(qAbs(er->y(0) - 100.0) < 1e-6 && qAbs(er->errorValue(0) - 10.0) < 1e-6,
+                         "S-16: error bar on 100%-stacked bar did not anchor/scale to top 100% +/- 10%");
+            }
+
+            // Duplicate graph preserves 100%-stacked mode
+            MultiLayer *mlDup = qobject_cast<MultiLayer *>(w->clone(ml));
+            CHECK165(mlDup && mlDup->activeGraph(), "S-16: clone failed");
+            if (mlDup && mlDup->activeGraph()) {
+                auto *dupBc = dynamic_cast<QwtBarCurve *>(mlDup->activeGraph()->curve(1));
+                CHECK165(dupBc && dupBc->stackMode() == QwtBarCurve::StackPercent100,
+                         "S-16: duplicated graph lost StackPercent100");
+            }
+
+            // Save / reload preserves <ToriStackedBars mode="..."/>
+            std::unique_ptr<ApplicationWindow> reloaded;
+            saveAndReload165(w, reloaded, "s16");
+            MultiLayer *mlR = qobject_cast<MultiLayer *>(reloaded->window(ml->objectName()));
+            CHECK165(mlR && mlR->activeGraph(), "S-16: reloaded MultiLayer missing");
+            if (mlR && mlR->activeGraph()) {
+                auto *bcR = dynamic_cast<QwtBarCurve *>(mlR->activeGraph()->curve(1));
+                CHECK165(bcR && bcR->stackMode() == QwtBarCurve::StackPercent100,
+                         "S-16: StackPercent100 lost across .sciprj reload");
+            }
+            cleanupReader165(reloaded);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165e (A-28): PlotDialog Cancel and OK -> Undo preserve mm-page MDI geometry
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_A28", 5, 2);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, double((r + 1) * 2));
+        }
+        MultiLayer *ml = w->multilayerPlot(t, QStringList{ "T165_A28_2" }, Graph::Line);
+        CHECK165(ml && ml->activeGraph(), "A-28: failed to create plot");
+        if (ml && ml->activeGraph()) {
+            ml->setPageSizePhysical(160.0, 110.0, MultiLayer::UnitMm, 96);
+            ml->setGeometry(30, 25, 760, 540);
+            ml->show();
+            pump165(8);
+            const QRect geo0 = ml->geometry();
+
+            // 1) Cancel inside PlotDialog
+            PlotDialog *pdCancel = new PlotDialog(true, w);
+            pdCancel->setMultiLayer(ml);
+            pdCancel->selectCurve(0);
+            pdCancel->showAll(true);
+            pdCancel->show();
+            pump165(6);
+            if (auto *lw = pdCancel->findChild<QDoubleSpinBox *>(QStringLiteral("PlotDialogLineWidthBox")))
+                lw->setValue(3.5);
+            pump165(8);
+            pdCancel->reject();
+            delete pdCancel;
+            pump165(8);
+            CHECK165(ml->geometry() == geo0,
+                     "A-28: mm-page MultiLayer geometry changed on PlotDialog Cancel");
+
+            // 2) OK -> Undo preserves mm-page MDI geometry (including zoom change during restore)
+            PlotDialog *pdOk = new PlotDialog(true, w);
+            pdOk->setMultiLayer(ml);
+            pdOk->selectCurve(0);
+            pdOk->showAll(true);
+            pdOk->show();
+            pump165(6);
+            ml->setPageZoom(0.75);
+            ml->setGeometry(geo0);
+            const QRect geoBeforeOk = ml->geometry();
+            // Edit curve via PlotDialog and click OK (quit), then Undo
+            if (auto *symSz = pdOk->findChild<QSpinBox *>())
+                symSz->setValue(symSz->value() + 1);
+            QPushButton *okBtn = nullptr;
+            for (QPushButton *b : pdOk->findChildren<QPushButton *>()) {
+                if (b->text().remove(QLatin1Char('&')) == QStringLiteral("OK")) {
+                    okBtn = b;
+                    break;
+                }
+            }
+            if (okBtn)
+                okBtn->click();
+            else
+                QMetaObject::invokeMethod(pdOk, "quit");
+            delete pdOk;
+            pump165(6);
+            if (ml->undoStack() && ml->undoStack()->canUndo())
+                ml->undoStack()->undo();
+            pump165(8);
+            CHECK165(ml->geometry() == geoBeforeOk,
+                     "A-28: mm-page MultiLayer geometry shrank/shifted on OK -> Undo");
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165f (A-29) & 165h (A-37): Additive Drop Lines & Stable CurveLabelSpec + Label col
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_A29_A37", 4, 4);
+        t->setColName(0, "X");
+        t->setColName(1, "Y1");
+        t->setColName(2, "Y2");
+        t->setColName(3, "PointTag");
+        t->setColPlotDesignation(0, SciDAVis::X);
+        t->setColPlotDesignation(1, SciDAVis::Y);
+        t->setColPlotDesignation(2, SciDAVis::Y);
+        t->setColPlotDesignation(3, SciDAVis::noDesignation);
+        if (Column *lblCol = t->column(3))
+            lblCol->setProperty("_tg_label_role", true);
+        for (int r = 0; r < 4; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, double(r + 2));
+            t->setCell(r, 2, double((r + 1) * 3));
+            t->setText(r, 3, QStringLiteral("Tag%1").arg(r + 1));
+        }
+        MultiLayer *ml =
+                w->multilayerPlot(t, QStringList{ "T165_A29_A37_Y1", "T165_A29_A37_Y2" },
+                                  Graph::LineSymbols);
+        CHECK165(ml && ml->activeGraph(), "A-29/A-37: failed to create plot");
+        if (ml && ml->activeGraph()) {
+            ml->resize(680, 480);
+            Graph *g = ml->activeGraph();
+            ml->show();
+            pump165(6);
+
+            // Use PlotDialog to set additive Vertical Drop Lines on curve 0 and Label Column on curve 1
+            PlotDialog pd(true, w);
+            pd.setMultiLayer(ml);
+            pd.showAll(true);
+            pd.show();
+            pd.selectCurve(0);
+            pump165(4);
+            auto *dropVert = pd.findChild<QCheckBox *>(QStringLiteral("PlotDialogDropLineVertical"));
+            auto *applyBtn = pd.findChild<QPushButton *>(QStringLiteral("PlotDialogApplyBtn"));
+            auto *okBtn = pd.findChild<QPushButton *>(QStringLiteral("PlotDialogOkBtn"));
+            CHECK165(dropVert != nullptr && applyBtn != nullptr && okBtn != nullptr,
+                     "A-29: PlotDialogDropLineVertical or Apply/OK missing");
+            if (dropVert && applyBtn) {
+                dropVert->setChecked(true);
+                applyBtn->click();
+                pump165(4);
+            }
+
+            auto *pc0 = dynamic_cast<PlotCurve *>(g->curve(0));
+            CHECK165(pc0 && pc0->hasVerticalDropLines() && pc0->style() == QwtPlotCurve::Lines
+                             && pc0->symbol().style() != QwtSymbol::NoSymbol,
+                     "A-29: additive Drop Lines overwrote Line+Symbol primary PlotStyle");
+
+            // Select curve 1 (Y2) and verify Label Column auto-selection + extended attributes
+            pd.selectCurve(1);
+            pump165(4);
+            auto *lblEn = pd.findChild<QCheckBox *>(QStringLiteral("PlotDialogDataLabelsEnable"));
+            auto *lblFmt = pd.findChild<QComboBox *>(QStringLiteral("PlotDialogDataLabelFormat"));
+            auto *lblCol = pd.findChild<QComboBox *>(QStringLiteral("PlotDialogDataLabelColumn"));
+            auto *lblFam =
+                    pd.findChild<QFontComboBox *>(QStringLiteral("PlotDialogDataLabelFontFamily"));
+            auto *lblBold = pd.findChild<QCheckBox *>(QStringLiteral("PlotDialogDataLabelBold"));
+            auto *lblPos = pd.findChild<QComboBox *>(QStringLiteral("PlotDialogDataLabelPosition"));
+            auto *lblOx = pd.findChild<QSpinBox *>(QStringLiteral("PlotDialogDataLabelOffsetX"));
+            auto *lblOy = pd.findChild<QSpinBox *>(QStringLiteral("PlotDialogDataLabelOffsetY"));
+            CHECK165(lblEn && lblFmt && lblCol && lblFam && lblBold && lblPos && lblOx && lblOy,
+                     "A-37: missing extended PlotDialog Label controls");
+            if (lblEn && lblFmt && lblCol && lblFam && lblBold && lblPos && lblOx && lblOy) {
+                CHECK165(lblFmt->currentIndex() == 3
+                                 && lblCol->currentData().toString().endsWith(QStringLiteral("PointTag")),
+                         "A-37: Label-designated column was not auto-selected in PlotDialog");
+                lblEn->setChecked(true);
+                lblFam->setCurrentFont(QFont(QStringLiteral("Arial")));
+                lblBold->setChecked(true);
+                lblPos->setCurrentIndex(lblPos->findData(int(Graph::CurveLabelSpec::PosBelow)));
+                lblOx->setValue(6);
+                lblOy->setValue(-4);
+                if (okBtn)
+                    okBtn->click();
+                else
+                    QMetaObject::invokeMethod(&pd, "quit");
+                pump165(6);
+            } else if (okBtn) {
+                okBtn->click();
+                pump165(6);
+            }
+            g = ml->activeGraph();
+
+            // Delete curve 0 (Y1) -> Y2 shifts from index 1 to index 0; CurveLabelSpec MUST stay attached to Y2!
+            g->removeCurve(0);
+            pump165(4);
+            const Graph::CurveLabelSpec shiftedSpec = g->curveLabelSpec(0);
+            CHECK165(shiftedSpec.enabled && shiftedSpec.format == 3 && shiftedSpec.bold
+                             && shiftedSpec.position == Graph::CurveLabelSpec::PosBelow
+                             && shiftedSpec.offsetX == 6 && shiftedSpec.offsetY == -4
+                             && shiftedSpec.labelColumn.endsWith(QStringLiteral("PointTag")),
+                     "A-37: CurveLabelSpec shifted/lost when preceding curve was deleted");
+
+            // Restore curve 0 so DropLine + CurveLabelDetail both persist cleanly across save/reload
+            g->insertCurve(t, "T165_A29_A37_X", "T165_A29_A37_Y1", Graph::LineSymbols);
+            if (auto *pcNew = dynamic_cast<PlotCurve *>(g->curve(g->curves() - 1)))
+                pcNew->setDropLineFlags(PlotCurve::DropLineVertical | PlotCurve::DropLineHorizontalStep);
+
+            std::unique_ptr<ApplicationWindow> reloaded;
+            saveAndReload165(w, reloaded, "a29_a37");
+            MultiLayer *mlR = qobject_cast<MultiLayer *>(reloaded->window(ml->objectName()));
+            CHECK165(mlR && mlR->activeGraph() && mlR->activeGraph()->curves() >= 2,
+                     "A-29/A-37: reloaded curves missing");
+            if (mlR && mlR->activeGraph() && mlR->activeGraph()->curves() >= 2) {
+                Graph *gR = mlR->activeGraph();
+                const Graph::CurveLabelSpec rLbl = gR->curveLabelSpec(0);
+                CHECK165(rLbl.enabled && rLbl.format == 3 && rLbl.bold
+                                 && rLbl.position == Graph::CurveLabelSpec::PosBelow
+                                 && rLbl.offsetX == 6 && rLbl.offsetY == -4
+                                 && rLbl.fontFamily == QStringLiteral("Arial"),
+                         "A-37: extended CurveLabelSpec fields lost across save/reload");
+                auto *pcR = dynamic_cast<PlotCurve *>(gR->curve(1));
+                CHECK165(pcR && pcR->hasVerticalDropLines() && pcR->hasHorizontalStepDropLines()
+                                 && pcR->style() == QwtPlotCurve::Lines,
+                         "A-29: additive DropLineFlags lost across save/reload");
+            }
+            cleanupReader165(reloaded);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165g (A-31): Double-clicking Spectrogram opens PlotDialog on Colors / Contour tab
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Matrix *mat = w->newMatrix(8, 8);
+        for (int r = 0; r < 8; ++r)
+            for (int c = 0; c < 8; ++c)
+                mat->setCell(r, c, double(r * 8 + c));
+        MultiLayer *ml = w->plotColorMap(mat);
+        CHECK165(ml && ml->activeGraph(), "A-31: failed to create colormap");
+        if (ml && ml->activeGraph()) {
+            ml->resize(520, 420);
+            ml->show();
+            pump165(6);
+            Graph *g = ml->activeGraph();
+            int emittedKey = -99;
+            QObject::connect(g, &Graph::showPlotDialog, g,
+                             [&emittedKey](int key) { emittedKey = key; });
+            QWidget *cv = g->plotWidget()->canvas();
+            const QPoint center(cv->width() / 2, cv->height() / 2);
+            QMouseEvent dbl(QEvent::MouseButtonDblClick, center, Qt::LeftButton, Qt::LeftButton,
+                            Qt::NoModifier);
+            QCoreApplication::sendEvent(cv, &dbl);
+            CHECK165(emittedKey >= 0
+                             && dynamic_cast<Spectrogram *>(g->plotItem(g->curveIndex(emittedKey)))
+                                        != nullptr,
+                     "A-31: double-clicking spectrogram canvas did not emit Spectrogram curveKey");
+
+            PlotDialog pd(true, w);
+            pd.setMultiLayer(ml);
+            pd.selectCurve(g->curveIndex(emittedKey));
+            pd.showAll(true);
+            pump165(4);
+            auto *tw = pd.findChild<QTabWidget *>();
+            CHECK165(tw && tw->currentWidget()
+                             && tw->currentWidget()->objectName()
+                                        == QStringLiteral("PlotDialogSpectrogramPage"),
+                     "A-31: PlotDialog did not land on Colors/Contour spectrogram tab");
+            pd.reject();
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165i (A-47): Fit callout avoids data points + opaque background preserved across reload
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_A47", 10, 2);
+        for (int r = 0; r < 10; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, 2.0 * double(r + 1) + 1.0);
+        }
+        MultiLayer *ml = w->multilayerPlot(t, QStringList{ "T165_A47_2" }, Graph::Scatter);
+        CHECK165(ml && ml->activeGraph(), "A-47: failed to create plot");
+        if (ml && ml->activeGraph()) {
+            ml->resize(620, 460);
+            ml->show();
+            pump165(6);
+            Graph *g = ml->activeGraph();
+            LinearFit fit(w, g, g->curve(0)->title().text());
+            fit.fit();
+            CHECK165(fit.rSquare() > 0.99, "A-47: LinearFit failed");
+            Legend *callout = fit.insertFitSummaryBoxOnGraph();
+            CHECK165(callout != nullptr, "A-47: insertFitSummaryBoxOnGraph returned null");
+            if (callout) {
+                CHECK165(callout->backgroundColor().alpha() == 255,
+                         "A-47: Fit summary callout background is not opaque (alpha=255)");
+                const QRect padBox = callout->rect().adjusted(-3, -3, 3, 3);
+                const QwtPlotCurve *cv = g->curve(0);
+                const QwtScaleMap xMap = g->plotWidget()->canvasMap(cv->xAxis());
+                const QwtScaleMap yMap = g->plotWidget()->canvasMap(cv->yAxis());
+                int hits = 0;
+                for (int pi = 0; pi < cv->dataSize(); ++pi) {
+                    const QPoint pt(xMap.transform(cv->x(pi)), yMap.transform(cv->y(pi)));
+                    if (padBox.contains(pt))
+                        ++hits;
+                }
+                CHECK165(hits == 0, "A-47: Fit summary callout overlapped curve data points");
+
+                std::unique_ptr<ApplicationWindow> reloaded;
+                saveAndReload165(w, reloaded, "a47");
+                MultiLayer *mlR =
+                        qobject_cast<MultiLayer *>(reloaded->window(ml->objectName()));
+                CHECK165(mlR && mlR->activeGraph(), "A-47: reloaded graph missing");
+                if (mlR && mlR->activeGraph()) {
+                    const QVector<int> tIds = mlR->activeGraph()->textMarkerKeys();
+                    bool foundOpaque = false;
+                    for (int tid : tIds) {
+                        Legend *tm = mlR->activeGraph()->textMarker(tid);
+                        if (!tm || tm == mlR->activeGraph()->legend())
+                            continue;
+                        if (tm->backgroundColor().alpha() == 255)
+                            foundOpaque = true;
+                    }
+                    CHECK165(foundOpaque,
+                             "A-47: Fit callout opaque background (alpha=255) lost across reload");
+                }
+                cleanupReader165(reloaded);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165j (B-04): OriginPro wheel scrolls page (Shift horiz), Ctrl+Wheel zooms canvas
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_B04", 5, 2);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, double(r + 1) * 10.0);
+        }
+        MultiLayer *ml = w->multilayerPlot(t, QStringList{ "T165_B04_2" }, Graph::LineSymbols);
+        CHECK165(ml && ml->activeGraph(), "B-04: failed to create plot");
+        if (ml && ml->activeGraph()) {
+            ml->setPageSizePhysical(260.0, 220.0, MultiLayer::UnitMm, 96);
+            ml->resize(360, 320);
+            ml->show();
+            pump165(8);
+            CHECK165(ml->isOriginProStyle(), "B-04: expected OriginPro UI style by default");
+
+            auto *scroll = ml->findChild<QScrollArea *>(QStringLiteral("MultiLayerCanvasScroll"));
+            CHECK165(scroll != nullptr, "B-04: MultiLayerCanvasScroll not found");
+            Graph *g = ml->activeGraph();
+            Plot *pl = g->plotWidget();
+            QWidget *cv = pl->canvas();
+            const QPoint center(cv->width() / 2, cv->height() / 2);
+            const double x0Before = pl->axisScaleDiv(QwtPlot::xBottom)->lowerBound();
+            const double x1Before = pl->axisScaleDiv(QwtPlot::xBottom)->upperBound();
+
+            // 1) Plain wheel on canvas scrolls vertically and does NOT zoom axes
+            if (scroll && scroll->verticalScrollBar())
+                scroll->verticalScrollBar()->setValue(scroll->verticalScrollBar()->maximum() / 2);
+            const int vBefore = (scroll && scroll->verticalScrollBar())
+                    ? scroll->verticalScrollBar()->value()
+                    : 0;
+            QWheelEvent plainWheel(center, cv->mapToGlobal(center), QPoint(), QPoint(0, -120),
+                                   Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(cv, &plainWheel);
+            CHECK165(qAbs(pl->axisScaleDiv(QwtPlot::xBottom)->lowerBound() - x0Before) < 1e-9
+                             && qAbs(pl->axisScaleDiv(QwtPlot::xBottom)->upperBound() - x1Before) < 1e-9,
+                     "B-04: plain wheel on canvas zoomed axes in OriginPro mode");
+            if (scroll && scroll->verticalScrollBar() && scroll->verticalScrollBar()->maximum() > 0) {
+                CHECK165(scroll->verticalScrollBar()->value() > vBefore,
+                         "B-04: plain wheel on canvas did not scroll vertically");
+            }
+
+            // 2) Shift+Wheel scrolls horizontally and does NOT zoom axes
+            if (scroll && scroll->horizontalScrollBar())
+                scroll->horizontalScrollBar()->setValue(0);
+            QWheelEvent shiftWheel(center, cv->mapToGlobal(center), QPoint(), QPoint(0, -120),
+                                   Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(cv, &shiftWheel);
+            CHECK165(qAbs(pl->axisScaleDiv(QwtPlot::xBottom)->lowerBound() - x0Before) < 1e-9,
+                     "B-04: Shift+Wheel on canvas zoomed axes");
+            if (scroll && scroll->horizontalScrollBar()
+                && scroll->horizontalScrollBar()->maximum() > 0) {
+                CHECK165(scroll->horizontalScrollBar()->value() > 0,
+                         "B-04: Shift+Wheel on canvas did not scroll horizontally");
+            }
+
+            // 3) Ctrl+Wheel zooms canvas axes
+            QWheelEvent ctrlWheel(center, cv->mapToGlobal(center), QPoint(), QPoint(0, 120),
+                                  Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(cv, &ctrlWheel);
+            CHECK165((pl->axisScaleDiv(QwtPlot::xBottom)->upperBound()
+                      - pl->axisScaleDiv(QwtPlot::xBottom)->lowerBound())
+                             < (x1Before - x0Before),
+                     "B-04: Ctrl+Wheel on canvas did not zoom axes");
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165k (B-31): Multi-Y shared axis-title prefix trimmed at clean delimiter boundary
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        Table *t = w->newTable("T165_B31", 4, 3);
+        t->setColName(0, "X");
+        t->setColName(1, "PeakStress_Sample1");
+        t->setColName(2, "PeakStress_Sample2");
+        t->setColLongName(1, "Flow Stress - A");
+        t->setColLongName(2, "Flow Stress - B");
+        t->setColUnits(1, "MPa");
+        t->setColUnits(2, "MPa");
+        for (int r = 0; r < 4; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, double(r + 10));
+            t->setCell(r, 2, double(r + 12));
+        }
+        MultiLayer *ml = w->multilayerPlot(
+                t, QStringList{ "T165_B31_PeakStress_Sample1", "T165_B31_PeakStress_Sample2" },
+                Graph::Line);
+        CHECK165(ml && ml->activeGraph(), "B-31: failed to create plot");
+        if (ml && ml->activeGraph()) {
+            ml->activeGraph()->setAxisUnitFormat(Column::UnitFormat::Paren);
+            const QString yTitle = ml->activeGraph()->columnAxisTitle(QwtPlot::yLeft);
+            CHECK165(yTitle == QStringLiteral("Flow Stress (MPa)"),
+                     ("B-31: expected clean boundary-trimmed title 'Flow Stress (MPa)', got '"
+                      + yTitle + "'")
+                             .toStdString());
+            t->setColLongName(1, "PeakStress_Sample1");
+            t->setColLongName(2, "PeakStress_Sample2");
+            t->setColUnits(1, "");
+            t->setColUnits(2, "");
+            const QString yTitle2 = ml->activeGraph()->columnAxisTitle(QwtPlot::yLeft);
+            CHECK165(yTitle2 == QStringLiteral("PeakStress"),
+                     ("B-31: expected clean underscore-trimmed title 'PeakStress', got '"
+                      + yTitle2 + "'")
+                             .toStdString());
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165l (B-63): ImageMarker Base64 XML persistence + Ctrl+V QImage paste
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+        MultiLayer *ml = w->newGraph("T165_B63");
+        CHECK165(ml && ml->activeGraph(), "B-63: failed to create graph");
+        if (ml && ml->activeGraph()) {
+            ml->resize(520, 420);
+            ml->show();
+            pump165(6);
+            QImage clipImg(28, 20, QImage::Format_ARGB32);
+            clipImg.fill(QColor(18, 175, 235));
+            QClipboard *cb = QApplication::clipboard();
+            cb->clear(QClipboard::Clipboard);
+            pump165(2);
+            for (int attempt = 0; attempt < 10; ++attempt) {
+                cb->setImage(clipImg);
+                pump165(4);
+                const QMimeData *md = cb->mimeData();
+                if (md && md->hasImage() && !cb->image().isNull())
+                    break;
+                QThread::msleep(30);
+            }
+            CHECK165(cb->mimeData() && cb->mimeData()->hasImage(),
+                     "B-63: OS clipboard did not accept QImage");
+
+            QKeyEvent pasteKey(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
+            pasteKey.setAccepted(false);
+            QCoreApplication::sendEvent(ml, &pasteKey);
+            pump165(4);
+            const bool keyAccepted = pasteKey.isAccepted();
+            if (!keyAccepted)
+                w->pasteSelection();
+
+            Graph *g = ml->activeGraph();
+            const QVector<int> imgKeys = g->imageMarkerKeys();
+            if (imgKeys.size() != 1) {
+                std::cerr << "[DEBUG B-63] keyAccepted=" << keyAccepted
+                          << " activeGraph=" << (g != nullptr)
+                          << " cbHasImage=" << (cb->mimeData() && cb->mimeData()->hasImage())
+                          << " cbImgNull=" << cb->image().isNull() << "\n";
+            }
+            CHECK165(imgKeys.size() == 1, "B-63: Ctrl+V did not paste clipboard QImage as ImageMarker");
+            if (!imgKeys.isEmpty()) {
+                ImageMarker *im = g->imageMarker(imgKeys.first());
+                CHECK165(im && !im->pixmap().isNull() && !im->toPngBase64().isEmpty(),
+                         "B-63: pasted ImageMarker has null pixmap or empty Base64");
+
+                std::unique_ptr<ApplicationWindow> reloaded;
+                saveAndReload165(w, reloaded, "b63");
+                MultiLayer *mlR =
+                        qobject_cast<MultiLayer *>(reloaded->window(ml->objectName()));
+                CHECK165(mlR && mlR->activeGraph(), "B-63: reloaded MultiLayer missing");
+                if (mlR && mlR->activeGraph()) {
+                    const QVector<int> rKeys = mlR->activeGraph()->imageMarkerKeys();
+                    CHECK165(rKeys.size() == 1,
+                             "B-63: embedded Base64 ImageMarker missing after .sciprj reload");
+                    if (!rKeys.isEmpty()) {
+                        ImageMarker *imR = mlR->activeGraph()->imageMarker(rKeys.first());
+                        const QImage reloadedImg =
+                                (imR && !imR->pixmap().isNull()) ? imR->pixmap().toImage() : QImage();
+                        const QRgb px = !reloadedImg.isNull() ? reloadedImg.pixel(10, 10) : 0u;
+                        CHECK165(imR && !reloadedImg.isNull() && qRed(px) == 18 && qGreen(px) == 175
+                                         && qBlue(px) == 235,
+                                 "B-63: reloaded ImageMarker pixels did not match embedded PNG");
+                    }
+                }
+                cleanupReader165(reloaded);
+            }
+        }
+    }
+
+    if (g165Failures > 0) {
+        std::cerr << "[FAIL] Suite 165 completed with " << g165Failures << " failure(s).\n";
+        return 1;
+    }
+    std::cout << "[PASS] Suite 165 passed.\n";
+    return 0;
+}

@@ -2346,6 +2346,7 @@ QwtPlotItem *Graph::removeCurveAt(int index, bool deleteItem)
 
     if (d_plot->highlightedCurveKey() == c_keys[index])
         d_plot->setHighlightedCurveKey(-1);
+    d_curve_label_specs.remove(long(c_keys[index]));
 
     if (d_is_polar && !d_polar_series.isEmpty()) {
         PlotCurve *pc = dynamic_cast<PlotCurve *>(it);

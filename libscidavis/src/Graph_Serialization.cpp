@@ -708,7 +708,11 @@ QString Graph::saveMarkers()
         s += QString::number(mrkI->xValue(), 'g', 15) + "\t";
         s += QString::number(mrkI->yValue(), 'g', 15) + "\t";
         s += QString::number(mrkI->right(), 'g', 15) + "\t";
-        s += QString::number(mrkI->bottom(), 'g', 15) + "</image>\n";
+        s += QString::number(mrkI->bottom(), 'g', 15);
+        const QString pngB64 = mrkI->toPngBase64();
+        if (!pngB64.isEmpty())
+            s += QStringLiteral("\tdata:image/png;base64,") + pngB64;
+        s += "</image>\n";
     }
 
     for (int i = 0; i < l; i++) {
@@ -1090,22 +1094,44 @@ QString Graph::saveToString(bool saveAsTemplate)
                      .arg(escAttr(d_group_spec.pointZColumn));
         if (!d_curve_label_specs.isEmpty()) {
             QStringList labelEntries;
-            for (auto it = d_curve_label_specs.constBegin(); it != d_curve_label_specs.constEnd();
-                 ++it) {
-                const CurveLabelSpec &lbl = it.value();
+            QString detailTags;
+            for (int ci = 0; ci < n_curves && ci < c_keys.size(); ++ci) {
+                const long key = long(c_keys[ci]);
+                if (!d_curve_label_specs.contains(key))
+                    continue;
+                const CurveLabelSpec lbl = d_curve_label_specs.value(key);
+                const bool hasDetail = (!lbl.fontFamily.isEmpty() || lbl.bold || lbl.italic
+                                        || lbl.position != CurveLabelSpec::PosAutoAbove
+                                        || lbl.offsetX != 0 || lbl.offsetY != 0
+                                        || !lbl.labelColumn.isEmpty());
                 if (!lbl.enabled && lbl.format == 0 && lbl.fontSize == 9
-                    && lbl.color == QColor(Qt::black))
+                    && lbl.color == QColor(Qt::black) && !hasDetail)
                     continue;
                 labelEntries.append(QStringLiteral("%1:%2,%3,%4,%5")
-                                            .arg(it.key())
+                                            .arg(ci)
                                             .arg(lbl.enabled ? 1 : 0)
                                             .arg(lbl.format)
                                             .arg(lbl.fontSize)
                                             .arg(lbl.color.name(QColor::HexArgb)));
+                if (hasDetail) {
+                    detailTags += QStringLiteral(
+                                          "<ToriCurveLabelDetail idx=\"%1\" family=\"%2\" "
+                                          "bold=\"%3\" italic=\"%4\" pos=\"%5\" ox=\"%6\" "
+                                          "oy=\"%7\" col=\"%8\"/>\n")
+                                          .arg(ci)
+                                          .arg(escAttr(lbl.fontFamily))
+                                          .arg(lbl.bold ? 1 : 0)
+                                          .arg(lbl.italic ? 1 : 0)
+                                          .arg(lbl.position)
+                                          .arg(lbl.offsetX)
+                                          .arg(lbl.offsetY)
+                                          .arg(escAttr(lbl.labelColumn));
+                }
             }
             if (!labelEntries.isEmpty()) {
                 s += QStringLiteral("<ToriCurveLabels val=\"%1\"/>\n")
                              .arg(escAttr(labelEntries.join(QLatin1Char(';'))));
+                s += detailTags;
             }
         }
 
@@ -1266,6 +1292,7 @@ QString Graph::saveToString(bool saveAsTemplate)
         QStringList stackedBarIndices;
         int stackedGap = 25;
         int stackedOffset = 0;
+        int stackedMode = int(QwtBarCurve::StackCumulative);
         bool haveStackedRef = false;
         for (int bi = 0; bi < n_curves; ++bi) {
             if (const QwtBarCurve *bc = dynamic_cast<const QwtBarCurve *>(curve(bi))) {
@@ -1274,16 +1301,30 @@ QString Graph::saveToString(bool saveAsTemplate)
                     if (!haveStackedRef) {
                         stackedGap = bc->gap();
                         stackedOffset = bc->offset();
+                        stackedMode = int(bc->stackMode());
                         haveStackedRef = true;
                     }
                 }
             }
         }
         if (!stackedBarIndices.isEmpty()) {
-            s += QString("<ToriStackedBars indices=\"%1\" gap=\"%2\" offset=\"%3\"/>\n")
+            s += QString("<ToriStackedBars indices=\"%1\" gap=\"%2\" offset=\"%3\" mode=\"%4\"/>\n")
                          .arg(stackedBarIndices.join(","))
                          .arg(stackedGap)
-                         .arg(stackedOffset);
+                         .arg(stackedOffset)
+                         .arg(stackedMode);
+        }
+
+        QStringList dropLineEntries;
+        for (int di = 0; di < n_curves; ++di) {
+            if (const PlotCurve *pc = dynamic_cast<const PlotCurve *>(curve(di))) {
+                if (pc->dropLineFlags() != PlotCurve::DropLineNone)
+                    dropLineEntries << QStringLiteral("%1:%2").arg(di).arg(pc->dropLineFlags());
+            }
+        }
+        if (!dropLineEntries.isEmpty()) {
+            s += QStringLiteral("<ToriDropLines val=\"%1\"/>\n")
+                         .arg(escAttr(dropLineEntries.join(QLatin1Char(';'))));
         }
 
         for (int a = 0; a < 4; ++a) {
@@ -1640,6 +1681,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                     c->setCurveAttribute(QwtPlotCurve::Inverted, true);
 
                 c->setSymbolSkip(srcPc->symbolSkip());
+                c->setDropLineFlags(srcPc->dropLineFlags());
                 if (c_type[dstIdx] != Box && c_type[dstIdx] != ErrorBars) {
                     // x / y above are the source's displayed points, i.e. its stack offset and
                     // 0-1 normalisation are already applied: take the transform state over as is
@@ -1863,7 +1905,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         const QwtBarCurve *srcBc = dynamic_cast<const QwtBarCurve *>(g->curve(bi));
         QwtBarCurve *dstBc = dynamic_cast<QwtBarCurve *>(curve(dstIdx));
         if (srcBc && dstBc && srcBc->isStacked()) {
-            dstBc->setStacked(true);
+            dstBc->setStackMode(srcBc->stackMode());
             dstBc->setGap(srcBc->gap());
             dstBc->setOffset(0);
         }
@@ -1911,7 +1953,12 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     }
     d_template_curve_styles = g->d_template_curve_styles;
     d_group_spec = g->d_group_spec;
-    d_curve_label_specs = g->d_curve_label_specs;
+    d_curve_label_specs.clear();
+    const int nLblCopy = qMin(n_curves, g->curves());
+    for (int ci = 0; ci < nLblCopy; ++ci) {
+        if (g->hasCurveLabelSpec(ci))
+            setCurveLabelSpec(ci, g->curveLabelSpec(ci));
+    }
 
     d_legend_visible = g->d_legend_visible;
     if (Legend *leg = legend())
@@ -2430,18 +2477,37 @@ bool Graph::restorePhase5Tag(const QString &line)
                 continue;
             bool okIdx = false;
             const int idx = entry.left(colon).toInt(&okIdx);
-            if (!okIdx || idx < 0)
+            if (!okIdx || idx < 0 || idx >= c_keys.size())
                 continue;
             const QStringList fields = entry.mid(colon + 1).split(QLatin1Char(','));
             if (fields.size() < 4)
                 continue;
             CurveLabelSpec lbl;
             lbl.enabled = (fields[0].toInt() != 0);
-            lbl.format = qBound(0, fields[1].toInt(), 2);
+            lbl.format = qBound(0, fields[1].toInt(), 3);
             lbl.fontSize = qBound(4, fields[2].toInt(), 72);
             const QColor c(fields[3]);
             lbl.color = c.isValid() ? c : QColor(Qt::black);
-            d_curve_label_specs.insert(idx, lbl);
+            d_curve_label_specs.insert(long(c_keys[idx]), lbl);
+        }
+        return true;
+    }
+
+    if (s.startsWith("<ToriCurveLabelDetail")) {
+        bool okIdx = false;
+        const int idx = attrs.value("idx", "-1").toInt(&okIdx);
+        if (okIdx && idx >= 0 && idx < c_keys.size()) {
+            const long key = long(c_keys[idx]);
+            CurveLabelSpec lbl = d_curve_label_specs.value(key);
+            lbl.fontFamily = attrs.value("family");
+            lbl.bold = (attrs.value("bold", "0").toInt() != 0);
+            lbl.italic = (attrs.value("italic", "0").toInt() != 0);
+            lbl.position = qBound(0, attrs.value("pos", "0").toInt(),
+                                  int(CurveLabelSpec::PosCenter));
+            lbl.offsetX = qBound(-200, attrs.value("ox", "0").toInt(), 200);
+            lbl.offsetY = qBound(-200, attrs.value("oy", "0").toInt(), 200);
+            lbl.labelColumn = attrs.value("col");
+            d_curve_label_specs.insert(key, lbl);
         }
         return true;
     }
@@ -2653,6 +2719,14 @@ bool Graph::restorePhase5Tag(const QString &line)
         const QStringList idxs = attrs.value("indices").split(',', Qt::SkipEmptyParts);
         int savedGap = attrs.value("gap", "-1").toInt();
         const int savedOffset = attrs.value("offset", "0").toInt();
+        const int savedMode = attrs.value("mode", QString::number(int(QwtBarCurve::StackCumulative)))
+                                      .toInt();
+        const QwtBarCurve::StackMode targetMode =
+                (savedMode == int(QwtBarCurve::StackPercent100))
+                ? QwtBarCurve::StackPercent100
+                : ((savedMode == int(QwtBarCurve::StackPrecomputed))
+                           ? QwtBarCurve::StackPrecomputed
+                           : QwtBarCurve::StackCumulative);
         if (savedGap < 0) {
             for (const QString &tok : idxs) {
                 bool ok = false;
@@ -2672,13 +2746,43 @@ bool Graph::restorePhase5Tag(const QString &line)
             const int bi = tok.trimmed().toInt(&ok);
             if (ok && bi >= 0 && bi < n_curves) {
                 if (QwtBarCurve *bc = dynamic_cast<QwtBarCurve *>(curve(bi))) {
-                    bc->setStacked(true);
+                    bc->setStackMode(targetMode);
                     setBarsGap(bi, savedGap, savedOffset);
+                }
+            }
+        }
+        for (const QString &tok : idxs) {
+            bool ok = false;
+            const int bi = tok.trimmed().toInt(&ok);
+            if (ok && bi >= 0 && bi < n_curves) {
+                if (QwtBarCurve *bc = dynamic_cast<QwtBarCurve *>(curve(bi))) {
+                    for (DataCurve *eb : bc->errorBarsList()) {
+                        if (eb)
+                            eb->loadData();
+                    }
                 }
             }
         }
         if (d_plot)
             d_plot->replot();
+        return true;
+    }
+
+    if (s.startsWith("<ToriDropLines")) {
+        const QStringList entries = attrs.value("val").split(QLatin1Char(';'), Qt::SkipEmptyParts);
+        for (const QString &entry : entries) {
+            const int colon = entry.indexOf(QLatin1Char(':'));
+            if (colon <= 0)
+                continue;
+            bool okIdx = false;
+            bool okFlags = false;
+            const int ci = entry.left(colon).toInt(&okIdx);
+            const int flags = entry.mid(colon + 1).toInt(&okFlags);
+            if (okIdx && okFlags && ci >= 0 && ci < n_curves) {
+                if (PlotCurve *pc = dynamic_cast<PlotCurve *>(curve(ci)))
+                    pc->setDropLineFlags(flags);
+            }
+        }
         return true;
     }
 
