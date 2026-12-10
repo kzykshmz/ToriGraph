@@ -1122,6 +1122,34 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                                  << clippedRightInk << " px)");
             }
         }
+        // Also test undulating sin(x)*cos(y) surface at 938x750 for right silhouette clearance
+        Graph3D *g3Sin = w->newPlot3D("sin(x)*cos(y)", -3.14, 3.14, -3.14, 3.14, -1.0, 1.0);
+        CHECK165(g3Sin != nullptr, "165n: failed to create sin(x)*cos(y) Graph3D");
+        if (g3Sin) {
+            g3Sin->resize(938, 750);
+            const QString expPng = QDir::tempPath()
+                    + QStringLiteral("/torigraph_suite165_g3_sin_%1.png")
+                              .arg(QCoreApplication::applicationPid());
+            QString err;
+            CHECK165(g3Sin->exportImageChecked(expPng, 150, false, &err),
+                     ("165n: Graph3D sin*cos export failed: " + err).toStdString());
+            QImage sinIm(expPng);
+            QFile::remove(expPng);
+            CHECK165(!sinIm.isNull() && sinIm.width() > 300,
+                     "165n: exported sin*cos 3D image invalid");
+            if (!sinIm.isNull()) {
+                int rightClip = 0;
+                for (int y = 0; y < sinIm.height(); ++y) {
+                    for (int x = sinIm.width() - 3; x < sinIm.width(); ++x) {
+                        const QRgb px = sinIm.pixel(x, y);
+                        if (qRed(px) < 230 || qGreen(px) < 230 || qBlue(px) < 230)
+                            ++rightClip;
+                    }
+                }
+                CHECK165(rightClip == 0,
+                         "165n: Graph3D sin*cos right edge clipped (" << rightClip << " px)");
+            }
+        }
     }
 
     if (g165Failures > 0) {
