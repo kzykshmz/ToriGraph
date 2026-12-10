@@ -351,6 +351,9 @@ void OriginStyleUiManager::buildOriginMenus()
     d_act_col_props = new QAction(IconLoader::duotoneIcon(QStringLiteral("col-formula"), 20, false),
                                   tr("Column Properties && F(x)=..."), this);
     d_act_col_props->setObjectName(QStringLiteral("OriginActColProperties"));
+    d_act_col_props->setShortcutContext(Qt::WindowShortcut);
+    if (d_app)
+        d_app->addAction(d_act_col_props);
     connect(d_act_col_props, &QAction::triggered, this, [this]() {
         if (!d_app)
             return;

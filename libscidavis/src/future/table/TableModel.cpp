@@ -128,43 +128,6 @@ bool looksLikeDateTimeText(const QString &trimmed)
     return false;
 }
 
-class ColumnMixedTextCmd : public QUndoCommand
-{
-public:
-    ColumnMixedTextCmd(future::Table *table, Column *col, int row, const QString &oldText,
-                       const QString &newText)
-        : QUndoCommand(QObject::tr("Change cell text")),
-          d_table(table),
-          d_col(col),
-          d_row(row),
-          d_old(oldText),
-          d_new(newText)
-    {
-    }
-
-    void redo() override { apply(d_new); }
-    void undo() override { apply(d_old); }
-
-private:
-    void apply(const QString &val)
-    {
-        if (!d_col)
-            return;
-        future::Table::setMixedCellText(d_col, d_row, val);
-        if (d_table) {
-            const int ci = d_table->columnIndex(d_col);
-            if (ci >= 0)
-                d_table->notifyMixedCellDataChanged(d_row, ci);
-        }
-    }
-
-    QPointer<future::Table> d_table;
-    QPointer<Column> d_col;
-    int d_row;
-    QString d_old;
-    QString d_new;
-};
-
 } // namespace
 
 TableModel::TableModel(future::Table *table)
@@ -238,15 +201,15 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     // statistics and formulas skip them, but they are shown as plain empty cells, not as the
     // red "-" of an invalid cell inside the data.
     const bool beyondData = row >= col_ptr->rowCount();
+    const QString mixed = (!d_formula_mode) ? future::Table::mixedCellText(col_ptr, row) : QString();
     QString postfix;
     switch (role) {
     case Qt::ToolTipRole:
         if (col_ptr->isMasked(row))
             postfix = " " + tr("(masked)");
+        if (!mixed.isEmpty())
+            return QVariant(mixed + postfix);
         if (!beyondData && col_ptr->isInvalid(row)) {
-            const QString mixed = future::Table::mixedCellText(col_ptr, row);
-            if (!mixed.isEmpty())
-                return QVariant(mixed + postfix);
             return QVariant(tr("invalid cell (ignored in all operations)",
                                "tooltip string for invalid rows")
                             + postfix);
@@ -259,12 +222,12 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     case Qt::EditRole:
         if (d_formula_mode)
             return (row < col_ptr->rowCount()) ? QVariant(col_ptr->formula(row)) : QVariant();
+        if (!mixed.isEmpty())
+            return QVariant(mixed);
         if (row >= col_ptr->rowCount())
             return QVariant();
-        if (col_ptr->isInvalid(row)) {
-            const QString mixed = future::Table::mixedCellText(col_ptr, row);
-            return mixed.isEmpty() ? QVariant() : QVariant(mixed);
-        }
+        if (col_ptr->isInvalid(row))
+            return QVariant();
         if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric) {
             QLocale noSepLocale = QLocale();
             noSepLocale.setNumberOptions(noSepLocale.numberOptions() | QLocale::OmitGroupSeparator);
@@ -274,12 +237,11 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     case Qt::DisplayRole: {
         if (d_formula_mode)
             return QVariant(col_ptr->formula(row));
+        if (!mixed.isEmpty())
+            return QVariant(mixed + postfix);
         if (beyondData)
             return QVariant(QString());
         if (col_ptr->isInvalid(row)) {
-            const QString mixed = future::Table::mixedCellText(col_ptr, row);
-            if (!mixed.isEmpty())
-                return QVariant(mixed + postfix);
             if (isOriginProStyleActive(this))
                 return QVariant(QStringLiteral("--"));
             return QVariant(tr("-", "string for invalid rows"));
@@ -293,7 +255,7 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     }
     case Qt::ForegroundRole: {
         if (!beyondData && col_ptr->isInvalid(row)) {
-            if (!future::Table::hasMixedCellText(col_ptr, row)) {
+            if (mixed.isEmpty()) {
                 if (isOriginProStyleActive(this))
                     return QVariant(QBrush(QColor(0x64, 0x74, 0x8B)));
                 return QVariant(QBrush(QColor(0xff, 0, 0))); // invalid -> red letters
@@ -322,10 +284,8 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     case Qt::TextAlignmentRole: {
         if (isOriginProStyleActive(this) && !d_formula_mode && row >= 0
             && row < d_table->rowCount() && col >= 0 && col < d_table->columnCount()) {
-            if (!beyondData && col_ptr->isInvalid(row)
-                && future::Table::hasMixedCellText(col_ptr, row)) {
+            if (!mixed.isEmpty())
                 return QVariant(int(Qt::AlignLeft | Qt::AlignVCenter));
-            }
             if (col_ptr->columnMode() == SciDAVis::ColumnMode::Numeric)
                 return QVariant(int(Qt::AlignRight | Qt::AlignVCenter));
             if (!beyondData && !col_ptr->isInvalid(row)) {
@@ -457,14 +417,7 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
         }
 
         auto pushMixedText = [&](const QString &nextMixed) {
-            if (oldMixed == nextMixed)
-                return;
-            if (QUndoStack *us = d_table->undoStack())
-                us->push(new ColumnMixedTextCmd(d_table, col_ptr, row, oldMixed, nextMixed));
-            else {
-                future::Table::setMixedCellText(col_ptr, row, nextMixed);
-                d_table->notifyMixedCellDataChanged(row, index.column());
-            }
+            d_table->setMixedCellTextWithUndo(col_ptr, row, nextMixed);
         };
 
         d_table->beginMacro(tr("%1: change cell value(s)").arg(d_table->name()));
@@ -513,6 +466,8 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
                         if (hasRowFormula)
                             col_ptr->setFormula(row, QString());
                         pushMixedText(rawStr);
+                        if (row >= col_ptr->rowCount())
+                            col_ptr->setValueAt(row, std::numeric_limits<double>::quiet_NaN());
                         col_ptr->setInvalid(row, true);
                         if (originMode) {
                             emit statusHintRequested(

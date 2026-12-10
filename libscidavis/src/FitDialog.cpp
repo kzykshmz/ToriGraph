@@ -606,7 +606,9 @@ void FitDialog::initFitPage()
     hboxActionsBottom->addWidget(buttonCancel1);
 
     ApplicationWindow *app = qobject_cast<ApplicationWindow *>(this->parent());
-    QHBoxLayout *hboxBands = new QHBoxLayout();
+    QGridLayout *gridBands = new QGridLayout();
+    gridBands->setHorizontalSpacing(12);
+    gridBands->setVerticalSpacing(4);
     chkLivePreview = new QCheckBox(tr("Live Preview"));
     chkLivePreview->setToolTip(
             tr("Render a live dashed initial-guess curve on the graph as parameters change"));
@@ -620,15 +622,15 @@ void FitDialog::initFitPage()
     chkAddResultSheet = new QCheckBox(tr("Report Sheet in Workbook"));
     chkAddResultSheet->setObjectName(QStringLiteral("fitReportSheetCheck"));
     chkAddResultSheet->setChecked(true);
-    hboxBands->addWidget(chkLivePreview);
-    hboxBands->addWidget(confBandBox);
-    hboxBands->addWidget(predBandBox);
-    hboxBands->addWidget(summaryOnGraphBox);
-    hboxBands->addWidget(chkPlotFitCurve);
-    hboxBands->addWidget(chkAddResultSheet);
-    hboxBands->addStretch();
+    gridBands->addWidget(chkLivePreview, 0, 0);
+    gridBands->addWidget(confBandBox, 0, 1);
+    gridBands->addWidget(predBandBox, 0, 2);
+    gridBands->addWidget(summaryOnGraphBox, 1, 0);
+    gridBands->addWidget(chkPlotFitCurve, 1, 1);
+    gridBands->addWidget(chkAddResultSheet, 1, 2);
+    gridBands->setColumnStretch(3, 1);
     QGroupBox *gbBands = new QGroupBox(tr("Bands && Diagnostics"));
-    gbBands->setLayout(hboxBands);
+    gbBands->setLayout(gridBands);
 
     QWidget *fitBody = new QWidget();
     QVBoxLayout *fitBodyLayout = new QVBoxLayout(fitBody);
@@ -2857,8 +2859,6 @@ bool FitDialog::performFit(int maxIterationsOverride)
         RecalcManager::recordLastAnalysisTool(QStringLiteral("NLFit"), themeSnapshot);
         const auto chosenRecalc =
                 static_cast<RecalcManager::RecalcMode>(selectedRecalcModeInt());
-        if (chosenRecalc != RecalcManager::Disabled)
-            RecalcManager::instance(app)->setRecalcMode(chosenRecalc);
 
         Table *srcTbl = d_graph ? RecalcManager::sourceTableForCurve(d_graph, curve)
                                 : d_source_table.data();
@@ -2896,7 +2896,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
                             app, d_graph, srcTbl, curve, outCurveTitle,
                             (dynamic_cast<LinearFit *>(pf) != nullptr) ? RecalcManager::OpLinearFit
                                                                        : RecalcManager::OpPolyFit,
-                            lp, outSheet);
+                            lp, outSheet, chosenRecalc);
                 } else if (auto *mpf = dynamic_cast<MultiPeakFit *>(d_fitter)) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("profile"), int(mpf->profile()));
@@ -2906,7 +2906,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
                     lp.insert(QStringLiteral("color"), btnColor->color().name());
                     RecalcManager::instance(app)->registerLink(
                             app, d_graph, srcTbl, curve, outCurveTitle,
-                            RecalcManager::OpMultiPeakFit, lp, outSheet);
+                            RecalcManager::OpMultiPeakFit, lp, outSheet, chosenRecalc);
                 } else if (useBuiltInCat && !builtInFuncName.isEmpty()) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("model"), builtInFuncName);
@@ -2915,7 +2915,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
                     lp.insert(QStringLiteral("color"), btnColor->color().name());
                     RecalcManager::instance(app)->registerLink(
                             app, d_graph, srcTbl, curve, outCurveTitle,
-                            RecalcManager::OpNonLinearBuiltIn, lp, outSheet);
+                            RecalcManager::OpNonLinearBuiltIn, lp, outSheet, chosenRecalc);
                 } else if (outSheet) {
                     RecalcManager::instance(app)->markStaticResultTable(
                             srcTbl, outSheet,

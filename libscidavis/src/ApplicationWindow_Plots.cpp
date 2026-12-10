@@ -3548,9 +3548,12 @@ void ApplicationWindow::showPlotDialog(int curveKey)
         pd->insertColumnsList(columnsList());
         selectTargetCurve(pd);
         pd->showAll(d_extended_plot_dialog);
+        QPointer<ApplicationWindow> selfGuard(this);
         QPointer<PlotDialog> guard(pd);
         d_active_plot_dialog = pd;
         pd->exec();
+        if (!selfGuard)
+            return;
         if (d_active_plot_dialog == pd)
             d_active_plot_dialog.clear();
         if (guard)

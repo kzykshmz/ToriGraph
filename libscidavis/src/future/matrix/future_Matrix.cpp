@@ -687,7 +687,7 @@ void Matrix::createActions()
     actionManager()->addAction(action_duplicate, "duplicate");
 
     action_dimensions_dialog = new QAction(IconLoader::duotoneIcon("table-dimensions"),
-                                           tr("&Dimensions", "matrix size"), this);
+                                           tr("Dimensio&ns", "matrix size"), this);
     actionManager()->addAction(action_dimensions_dialog, "dimensions_dialog");
 
     action_edit_coordinates =
@@ -850,7 +850,7 @@ void Matrix::translateActionsStrings()
 #ifndef LEGACY_CODE_0_2_x
     action_duplicate->setText(tr("&Duplicate", "duplicate matrix"));
 #endif
-    action_dimensions_dialog->setText(tr("&Dimensions", "matrix size"));
+    action_dimensions_dialog->setText(tr("Dimensio&ns", "matrix size"));
     action_edit_coordinates->setText(tr("Set &Coordinates"));
     action_edit_format->setText(tr("Set Display &Format"));
     action_insert_columns->setText(tr("&Insert Empty Columns"));

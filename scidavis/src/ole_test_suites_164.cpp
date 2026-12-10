@@ -1,6 +1,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "FitDialog.h"
 #include "Graph.h"
 #include "ImportASCIIDialog.h"
 #include "Matrix.h"
@@ -653,6 +654,96 @@ int runSuite164SpecDataRegressions(ApplicationWindow *)
         }
         srv.stop();
         pump164(25);
+    }
+
+    // ---- 164j: Wave 1 Round 1 regressions (FitDialog per-link RecalcMode, S-18 beyondData + undo, S-01 lookup order) ----
+    {
+        AppWinGuard164 guard(new ApplicationWindow());
+        ApplicationWindow *w = guard.app;
+
+        // (a) FitDialog per-link RecalcMode must not clobber global/existing links
+        Table *fitTbl = w->newTable(QStringLiteral("FitRecalcSrc"), 7, 2);
+        for (int r = 0; r < 7; ++r) {
+            const double xv = double(r);
+            fitTbl->setCell(r, 0, xv);
+            fitTbl->setCell(r, 1, 5.0 * std::exp(-0.5 * (xv - 3.0) * (xv - 3.0)));
+        }
+        MultiLayer *fitMl = w->multilayerPlot(fitTbl, QStringList() << fitTbl->colName(1),
+                                             Graph::Scatter);
+        Graph *fitG = fitMl ? fitMl->activeGraph() : nullptr;
+        CHECK164(fitG != nullptr && fitG->curves() >= 1, "164j: failed to plot FitRecalcSrc");
+        RecalcManager *mgr = RecalcManager::instance(w);
+        const int existingLinkId = mgr->registerLink(
+                w, fitG, fitTbl, fitG->curvesList().first(), QString(), RecalcManager::OpLinearFit,
+                QVariantMap(), nullptr, RecalcManager::Auto);
+        CHECK164(existingLinkId > 0 && mgr->linkRecalcMode(existingLinkId) == RecalcManager::Auto,
+                 "164j: initial Auto link failed");
+
+        FitDialog fd(w);
+        fd.setGraph(fitG);
+        CHECK164(fd.jumpToModel(QStringLiteral("Gauss")), "164j: jumpToModel(Gauss) failed");
+        fd.showFitPage();
+        fd.autoGuessInitialValues();
+        if (auto *rcCombo = fd.findChild<QComboBox *>(QStringLiteral("xfRecalcCombo_NLFit"))) {
+            const int manIdx = rcCombo->findData(int(RecalcManager::Manual));
+            CHECK164(manIdx >= 0, "164j: Manual option missing in FitDialog");
+            rcCombo->setCurrentIndex(manIdx);
+        }
+        if (auto *fitBtn = fd.findChild<QPushButton *>(QStringLiteral("fitConvergeButton")))
+            fitBtn->click();
+        pump164();
+        CHECK164(mgr->recalcMode() == RecalcManager::Auto,
+                 "164j: FitDialog must not change RecalcManager global mode");
+        CHECK164(mgr->linkRecalcMode(existingLinkId) == RecalcManager::Auto,
+                 "164j: FitDialog must not overwrite existing link mode");
+        bool sawNewManualLink = false;
+        for (const int id : { existingLinkId + 1, existingLinkId + 2 }) {
+            if (mgr->linkRecalcMode(id) == RecalcManager::Manual)
+                sawNewManualLink = true;
+        }
+        CHECK164(sawNewManualLink, "164j: FitDialog new fit link should keep Manual mode");
+
+        // (b) S-18: mixed text entered into row >= col->rowCount(), clearSelection, and Undo/Redo
+        Table *mixTbl = w->newTable(QStringLiteral("MixBeyondTbl"), 5, 1);
+        mixTbl->setCell(0, 0, 10.0);
+        mixTbl->setCell(1, 0, 20.0);
+        Column *mixCol = mixTbl->column(0);
+        CHECK164(mixCol && mixCol->rowCount() == 2, "164j: expected col rowCount == 2 initially");
+        QTableView *mixTv = mixTbl->findChild<QTableView *>();
+        TableModel *mixModel = mixTv ? qobject_cast<TableModel *>(mixTv->model()) : nullptr;
+        CHECK164(mixModel != nullptr, "164j: missing TableModel");
+        const QModelIndex idxRow3 = mixModel->index(3, 0);
+        CHECK164(mixModel->setData(idxRow3, QStringLiteral("sample"), Qt::EditRole),
+                 "164j: setData mixed text at beyond-data row failed");
+        CHECK164(mixModel->data(idxRow3, Qt::DisplayRole).toString() == QStringLiteral("sample"),
+                 "164j: mixed text at beyond-data row rendered blank");
+        CHECK164(mixCol->rowCount() >= 4, "164j: mixed text beyond data should extend col rowCount");
+
+        mixTv->selectRow(3);
+        mixTbl->clearSelection();
+        CHECK164(future::Table::mixedCellText(mixCol, 3).isEmpty(),
+                 "164j: clearSelection must clear _tg_mixed_texts");
+        mixTbl->d_future_table->undoStack()->undo();
+        CHECK164(future::Table::mixedCellText(mixCol, 3) == QStringLiteral("sample")
+                         && mixModel->data(idxRow3, Qt::DisplayRole).toString()
+                                    == QStringLiteral("sample"),
+                 "164j: Undo after clearSelection must restore mixed cell text");
+
+        // (c) S-01 / A-32: exact short -> positional -> long/CI in resolveColTokenChange
+        Table *fTbl = w->newTable(QStringLiteral("PosOrderTbl"), 3, 3);
+        fTbl->setColName(0, QStringLiteral("x"));
+        fTbl->setColName(1, QStringLiteral("a"));
+        fTbl->setColName(2, QStringLiteral("y"));
+        fTbl->setCell(0, 0, 5.0);
+        fTbl->setCell(0, 1, 99.0);
+        fTbl->setCommand(2, QStringLiteral("col(\"A\")"));
+        CHECK164(std::abs(fTbl->cell(0, 2) - 5.0) < 1e-9,
+                 "164j: col(\"A\") must evaluate positionally to col 0 ('x')");
+        Column *insCol = new Column(QStringLiteral("ins"), SciDAVis::ColumnMode::Numeric);
+        fTbl->d_future_table->insertColumns(0, QList<Column *>{ insCol });
+        CHECK164(fTbl->column(3)->formula(0).contains(QStringLiteral("\"B\"")),
+                 "164j: insertColumns must rewrite positional col(\"A\") to col(\"B\"), got: "
+                         << fTbl->column(3)->formula(0).toStdString());
     }
 
     std::cout << "Suite 164 PASS" << std::endl;

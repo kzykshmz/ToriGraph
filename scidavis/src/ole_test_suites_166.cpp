@@ -13,11 +13,13 @@
 
 #include "AutoUpdater.h"
 #include "ConfigDialog.h"
+#include "ErrDialog.h"
 #include "FitDialog.h"
 #include "Folder.h"
 #include "Graph.h"
 #include "GuiEventRecorder.h"
 #include "IconLoader.h"
+#include "Matrix.h"
 #include "MultiLayer.h"
 #include "Note.h"
 #include "OriginStyleSideRail.h"
@@ -27,6 +29,7 @@
 #include "ScriptEdit.h"
 #include "Table.h"
 #include "UxNavigation.h"
+#include "future/table/TableView.h"
 #include "globals.h"
 
 #include <QAction>
@@ -36,12 +39,14 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
+#include <QFontMetrics>
 #include <QGroupBox>
 #include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QKeyEvent>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QPixmap>
@@ -665,6 +670,132 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
         }
         pump166(30);
         QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
+
+    // 166e: Round 1 fixes (checksum exact match, OriginMenu_Worksheet no dup Alt+D,
+    //       Ctrl+Q on Matrix, MatrixValuesDialog & TableDialog JA, ErrDialog/UpdateAvailableDialog sizing)
+    {
+        const QString dummySha =
+                QStringLiteral("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
+        const QString decoySha =
+                QStringLiteral("fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210");
+        const QString trickyManifest = QStringLiteral(
+                "%1  ToriGraph-1.1.0-win64.zip.sig\n%1  old_ToriGraph-1.1.0-win64.zip\n%2  ToriGraph-1.1.0-win64.zip\n")
+                                               .arg(decoySha, dummySha);
+        CHECK166(AutoUpdater::extractSha256FromChecksumsText(
+                         trickyManifest, QStringLiteral("ToriGraph-1.1.0-win64.zip"))
+                         == dummySha,
+                 "e: extractSha256FromChecksumsText must match exact filename token");
+        const QString onlySuperstrings = QStringLiteral(
+                "%1  ToriGraph-1.1.0-win64.zip.sig\n%1  old_ToriGraph-1.1.0-win64.zip\n")
+                                                 .arg(decoySha);
+        CHECK166(AutoUpdater::extractSha256FromChecksumsText(
+                         onlySuperstrings, QStringLiteral("ToriGraph-1.1.0-win64.zip"))
+                         .isEmpty(),
+                 "e: extractSha256FromChecksumsText must reject prefix/suffix superstring filenames");
+
+        AppWinGuard166 w(new ApplicationWindow());
+        w->switchToJapanese();
+        pump166(20);
+
+        Table *tbl = w->newTable(QStringLiteral("T166_MenuChk"), 3, 2);
+        w->activateSubWindow(tbl);
+        pump166(20);
+        if (QMenu *wsMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Worksheet"))) {
+            int dMnemonicCount = 0;
+            for (QAction *a : wsMenu->actions()) {
+                if (!a || !a->isVisible() || a->isSeparator())
+                    continue;
+                const QString t = a->text();
+                const int amp = t.indexOf(QLatin1Char('&'));
+                if (amp >= 0 && amp + 1 < t.size() && t.at(amp + 1).toUpper() == QLatin1Char('D'))
+                    ++dMnemonicCount;
+            }
+            CHECK166(dMnemonicCount <= 1,
+                     "e: OriginMenu_Worksheet JA must not have duplicate Alt+D mnemonic");
+        }
+        if (TableView *tv = qobject_cast<TableView *>(tbl)) {
+            QComboBox *fmtBox = tv->findChild<QComboBox *>(QStringLiteral("format_box"));
+            QCheckBox *thCheck = tv->findChild<QCheckBox *>(QStringLiteral("thousands_check"));
+            CHECK166(fmtBox && fmtBox->findText(QString::fromUtf8("有効桁数 (n)")) >= 0,
+                     "e: TableDialog format_box missing JA '有効桁数 (n)'");
+            CHECK166(thCheck && thCheck->text() == QString::fromUtf8("桁区切り記号を使用 (1,000)"),
+                     "e: TableDialog thousands_check missing JA translation");
+        }
+
+        w->switchToEnglish();
+        pump166(20);
+        if (QMenu *wsMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Worksheet"))) {
+            int dMnemonicCount = 0;
+            for (QAction *a : wsMenu->actions()) {
+                if (!a || !a->isVisible() || a->isSeparator())
+                    continue;
+                const QString t = a->text();
+                const int amp = t.indexOf(QLatin1Char('&'));
+                if (amp >= 0 && amp + 1 < t.size() && t.at(amp + 1).toUpper() == QLatin1Char('D'))
+                    ++dMnemonicCount;
+            }
+            CHECK166(dMnemonicCount <= 1,
+                     "e: OriginMenu_Worksheet EN must not have duplicate Alt+D mnemonic");
+        }
+
+        // Ctrl+Q on Matrix & MatrixValuesDialog JA translation
+        w->switchToJapanese();
+        pump166(20);
+        Matrix *mat = w->newMatrix(QStringLiteral("M166_CtrlQ"), 4, 4);
+        w->activateSubWindow(mat);
+        pump166(20);
+        QAction *colPropsAct = w->findChild<QAction *>(QStringLiteral("OriginActColProperties"));
+        CHECK166(colPropsAct && colPropsAct->isEnabled() && w->actions().contains(colPropsAct),
+                 "e: OriginActColProperties (Ctrl+Q) must be attached to main window and enabled on Matrix");
+        colPropsAct->trigger();
+        pump166(20);
+        QDialog *mvDlg = mat->findChild<QDialog *>(QStringLiteral("MatrixValuesDialog"));
+        CHECK166(mvDlg != nullptr, "e: Ctrl+Q action failed to open MatrixValuesDialog");
+        if (mvDlg) {
+            auto *addBtn = mvDlg->findChild<QPushButton *>(QStringLiteral("matrixValuesAddFuncBtn"));
+            auto *grp = mvDlg->findChild<QGroupBox *>(QStringLiteral("matrixValuesVarGuideGroup"));
+            CHECK166(addBtn && addBtn->text() == QString::fromUtf8("関数を挿入"),
+                     "e: matrixValuesAddFuncBtn JA text must be '関数を挿入'");
+            CHECK166(grp && grp->title() == QString::fromUtf8("行列座標と変数"),
+                     "e: MatrixValuesDialog group title must be JA '行列座標と変数'");
+            mvDlg->close();
+        }
+
+        // ErrDialog combo width & UpdateAvailableDialog asset summary no clipping
+        {
+            InteractiveGuard166 ig(w.w);
+            ErrDialog errDlg(w.w);
+            QList<MyWidget *> *tbls = w->tableList();
+            errDlg.setSrcTables(tbls);
+            errDlg.resize(errDlg.sizeHint());
+            errDlg.show();
+            pump166(20);
+            for (QComboBox *cb : errDlg.findChildren<QComboBox *>()) {
+                if (cb->currentText() == tbl->name()) {
+                    const int tw = cb->fontMetrics().horizontalAdvance(tbl->name());
+                    CHECK166(cb->width() >= tw + 24,
+                             "e: ErrDialog table QComboBox clipped table name");
+                }
+            }
+            errDlg.close();
+
+            AutoUpdater::ReleaseInfo info;
+            info.version = QStringLiteral("1.1.0");
+            info.assetName = QStringLiteral("ToriGraph-1.1.0-win64-setup.exe");
+            info.assetSize = 58762199; // ~56.04 MB
+            info.expectedSha256 = dummySha;
+            UpdateAvailableDialog updDlg(info, QStringLiteral("1.0.0"), w.w, w.w);
+            updDlg.show();
+            pump166(20);
+            for (QLabel *lbl : updDlg.findChildren<QLabel *>()) {
+                if (lbl->text().contains(QStringLiteral("56."))) {
+                    CHECK166(lbl->width() >= lbl->fontMetrics().horizontalAdvance(lbl->text()),
+                             "e: UpdateAvailableDialog asset summary clipped");
+                }
+            }
+            updDlg.close();
+        }
     }
 
     if (g166Failures == 0) {

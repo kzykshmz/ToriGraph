@@ -8697,3 +8697,26 @@ Points of Window	ウィンドウ点数
 Paste Transposed (Ctrl+T)	転置貼り付け (Ctrl+T)	OriginStyleUiManager
 row index out of range	行の番号が範囲外です
 row or column count out of range	行数または列数が範囲外です
+Dimensio&ns	行数・列数の設定(&N)
+Significant Digits (n)	有効桁数 (n)
+Significant Digits:	有効桁数:
+Use thousands separator (1,000)	桁区切り記号を使用 (1,000)
+Use thousands separator in numeric display	数値表示で桁区切り記号を使用
+Set Matrix Values Dialog	行列値の設定ダイアログ
+Set Matrix Values - %1	行列値の設定 - %1
+Matrix Coordinates and Variables	行列座標と変数
+Matrix Coordinates and Variables Guide	行列座標と変数ガイド
+Matrix Formula Variables Reference	行列数式の変数リファレンス
+Dimensions: %1 rows x %2 cols | X range: [%3, %4] | Y range: [%5, %6]	サイズ: %1 行 x %2 列 | X範囲: [%3, %4] | Y範囲: [%5, %6]
+<b>Variables:</b><br><code>x</code> = X coordinate along columns (<code>xStart</code>..<code>xEnd</code>)<br><code>y</code> = Y coordinate along rows (<code>yStart</code>..<code>yEnd</code>)<br><code>i</code> / <code>row</code> = 1-based row index (1..%1)<br><code>j</code> / <code>col</code> = 1-based column index (1..%2)<br><code>cell(i, j)</code> = value at row <code>i</code>, column <code>j</code>	<b>変数:</b><br><code>x</code> = 列方向の X 座標 (<code>xStart</code>..<code>xEnd</code>)<br><code>y</code> = 行方向の Y 座標 (<code>yStart</code>..<code>yEnd</code>)<br><code>i</code> / <code>row</code> = 1 始まりの行番号 (1..%1)<br><code>j</code> / <code>col</code> = 1 始まりの列番号 (1..%2)<br><code>cell(i, j)</code> = 行 <code>i</code>、列 <code>j</code> の値
+Insert x coordinate variable	X 座標変数 x を挿入
+Insert y coordinate variable	Y 座標変数 y を挿入
+Insert 1-based row index i	1 始まりの行番号 i を挿入
+Insert 1-based column index j	1 始まりの列番号 j を挿入
+Insert cell(i, j) reference	cell(i, j) 参照を挿入
+Matrix Formula Function Selector	行列数式の関数選択
+Insert Function	関数を挿入	Matrix
+Insert Selected Function	選択した関数を挿入
+Matrix Formula Label	行列数式ラベル
+Matrix Values Formula Editor	行列値の数式エディタ
+Matrix: %1	行列: %1

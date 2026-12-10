@@ -1210,16 +1210,61 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
         const int xOffset = qMax(4, qRound(5.0 * devScale));
         const int yOffset = qMax(4, qRound(5.0 * devScale));
         const int pad = qMax(2, qRound(2.0 * devScale));
+        // Share collision history across ALL curves so Curve 1 labels do not collide
+        // with Curve 0 labels or with visible error bar stems/caps.
+        QList<QRectF> placed;
+        QList<QRectF> errorBarObstacles;
+        for (int ci = 0; ci < nCurves; ++ci) {
+            if (g->curveType(ci) != Graph::ErrorBars)
+                continue;
+            const auto *eb = dynamic_cast<const QwtErrorPlotCurve *>(g->curve(ci));
+            if (!eb || !eb->isVisible() || eb->isBand())
+                continue;
+            const QwtScaleMap &exMap = map[eb->xAxis()];
+            const QwtScaleMap &eyMap = map[eb->yAxis()];
+            const bool vert = (eb->direction() == QwtErrorPlotCurve::Vertical);
+            const double halfCap = qMax(2.0, 0.5 * double(eb->capLength()) * devScale);
+            const QwtArray<double> &errs = eb->errors();
+            const int nErr = qMin(eb->dataSize(), errs.size());
+            for (int ei = 0; ei < nErr; ++ei) {
+                const double exv = eb->x(ei);
+                const double eyv = eb->y(ei);
+                const double ev = errs.at(ei);
+                if (!std::isfinite(exv) || !std::isfinite(eyv) || !std::isfinite(ev))
+                    continue;
+                if (vert) {
+                    const double px = exMap.xTransform(exv);
+                    const double yHi = eb->plusSide() ? eyv + ev : eyv;
+                    const double yLo = eb->minusSide() ? eyv - ev : eyv;
+                    const double py1 = eyMap.xTransform(yHi);
+                    const double py2 = eyMap.xTransform(yLo);
+                    if (!std::isfinite(px) || !std::isfinite(py1) || !std::isfinite(py2))
+                        continue;
+                    errorBarObstacles.append(QRectF(px - halfCap, qMin(py1, py2), 2.0 * halfCap,
+                                                    qAbs(py2 - py1)));
+                } else {
+                    const double py = eyMap.xTransform(eyv);
+                    const double xHi = eb->plusSide() ? exv + ev : exv;
+                    const double xLo = eb->minusSide() ? exv - ev : exv;
+                    const double px1 = exMap.xTransform(xHi);
+                    const double px2 = exMap.xTransform(xLo);
+                    if (!std::isfinite(py) || !std::isfinite(px1) || !std::isfinite(px2))
+                        continue;
+                    errorBarObstacles.append(QRectF(qMin(px1, px2), py - halfCap, qAbs(px2 - px1),
+                                                    2.0 * halfCap));
+                }
+            }
+        }
         for (int ci = 0; ci < nCurves; ++ci) {
             const Graph::CurveLabelSpec spec = g->curveLabelSpec(ci);
             if (!spec.enabled)
                 continue;
-            const QwtPlotCurve *cv = g->curve(ci);
+            QwtPlotCurve *cv = g->curve(ci);
             if (!cv || !cv->isVisible() || cv->dataSize() <= 0)
                 continue;
             if (g->curveType(ci) == Graph::ErrorBars)
                 continue;
-            const DataCurve *dc = dynamic_cast<const DataCurve *>(cv);
+            DataCurve *dc = dynamic_cast<DataCurve *>(cv);
 
             QFont fnt = painter->font();
             if (!spec.fontFamily.trimmed().isEmpty())
@@ -1254,7 +1299,6 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
             const QwtScaleMap &xMap = map[cv->xAxis()];
             const QwtScaleMap &yMap = map[cv->yAxis()];
             const int nPts = cv->dataSize();
-            QList<QRectF> placed;
 
             for (int pi = 0; pi < nPts; ++pi) {
                 if (dc && dc->isPointMasked(pi))
@@ -1301,55 +1345,120 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                     text = QString::number(yv, 'g', 5);
                 }
 
-                const QRect br = fm.boundingRect(text);
-                double tx = px - 0.5 * double(br.width());
-                double ty = py - yOffset - double(br.height());
-                switch (spec.position) {
-                case Graph::CurveLabelSpec::PosAbove:
-                    tx = px - 0.5 * double(br.width());
-                    ty = py - yOffset - double(br.height());
-                    break;
-                case Graph::CurveLabelSpec::PosBelow:
-                    tx = px - 0.5 * double(br.width());
-                    ty = py + yOffset;
-                    break;
-                case Graph::CurveLabelSpec::PosLeft:
-                    tx = px - xOffset - double(br.width());
-                    ty = py - 0.5 * double(br.height());
-                    break;
-                case Graph::CurveLabelSpec::PosRight:
-                    tx = px + xOffset;
-                    ty = py - 0.5 * double(br.height());
-                    break;
-                case Graph::CurveLabelSpec::PosCenter:
-                    tx = px - 0.5 * double(br.width());
-                    ty = py - 0.5 * double(br.height());
-                    break;
-                case Graph::CurveLabelSpec::PosAutoAbove:
-                default:
-                    if (ty < double(rect.top() + 2))
-                        ty = py + yOffset;
-                    break;
-                }
-                tx += double(spec.offsetX) * devScale;
-                ty += double(spec.offsetY) * devScale;
-                tx = qBound(double(rect.left() + 2), tx,
-                            qMax(double(rect.left() + 2), double(rect.right() - br.width() - 2)));
-                ty = qBound(double(rect.top() + 2), ty,
-                            qMax(double(rect.top() + 2), double(rect.bottom() - br.height() - 2)));
-                const QRectF labelRect(tx, ty, double(br.width()), double(br.height()));
-                const QRectF padded = labelRect.adjusted(-pad, -pad, pad, pad);
-                bool overlaps = false;
-                for (const QRectF &prev : placed) {
-                    if (prev.intersects(padded)) {
-                        overlaps = true;
-                        break;
+                // Clear any attached non-band error bar extents at this point
+                double anchorTopY = py;
+                double anchorBotY = py;
+                double anchorLeftX = px;
+                double anchorRightX = px;
+                if (dc) {
+                    for (DataCurve *ebBase : dc->errorBarsList()) {
+                        const auto *eb = dynamic_cast<const QwtErrorPlotCurve *>(ebBase);
+                        if (!eb || !eb->isVisible() || eb->isBand())
+                            continue;
+                        const QwtArray<double> &errs = eb->errors();
+                        if (pi >= eb->dataSize() || pi >= errs.size())
+                            continue;
+                        const double ev = errs.at(pi);
+                        if (!std::isfinite(ev))
+                            continue;
+                        if (eb->direction() == QwtErrorPlotCurve::Vertical) {
+                            const double ey = eb->y(pi);
+                            if (std::isfinite(ey)) {
+                                const double yHi = eb->plusSide() ? ey + ev : ey;
+                                const double yLo = eb->minusSide() ? ey - ev : ey;
+                                const double py1 = yMap.xTransform(yHi);
+                                const double py2 = yMap.xTransform(yLo);
+                                if (std::isfinite(py1) && std::isfinite(py2)) {
+                                    anchorTopY = qMin(anchorTopY, qMin(py1, py2));
+                                    anchorBotY = qMax(anchorBotY, qMax(py1, py2));
+                                }
+                            }
+                        } else {
+                            const double ex = eb->x(pi);
+                            if (std::isfinite(ex)) {
+                                const double xHi = eb->plusSide() ? ex + ev : ex;
+                                const double xLo = eb->minusSide() ? ex - ev : ex;
+                                const double px1 = xMap.xTransform(xHi);
+                                const double px2 = xMap.xTransform(xLo);
+                                if (std::isfinite(px1) && std::isfinite(px2)) {
+                                    anchorLeftX = qMin(anchorLeftX, qMin(px1, px2));
+                                    anchorRightX = qMax(anchorRightX, qMax(px1, px2));
+                                }
+                            }
+                        }
                     }
                 }
-                if (overlaps)
+
+                const QRect br = fm.boundingRect(text);
+                auto hasOverlap = [&](const QRectF &cand) -> bool {
+                    const QRectF padded = cand.adjusted(-pad, -pad, pad, pad);
+                    for (const QRectF &prev : placed) {
+                        if (prev.intersects(padded))
+                            return true;
+                    }
+                    for (const QRectF &er : errorBarObstacles) {
+                        if (er.intersects(cand.adjusted(-1.0, -1.0, 1.0, 1.0)))
+                            return true;
+                    }
+                    return false;
+                };
+                auto clampAndCheck = [&](double candX, double candY, QRectF *outRect) -> bool {
+                    const double bx = qBound(
+                            double(rect.left() + 2), candX + double(spec.offsetX) * devScale,
+                            qMax(double(rect.left() + 2), double(rect.right() - br.width() - 2)));
+                    const double by = qBound(
+                            double(rect.top() + 2), candY + double(spec.offsetY) * devScale,
+                            qMax(double(rect.top() + 2), double(rect.bottom() - br.height() - 2)));
+                    const QRectF lr(bx, by, double(br.width()), double(br.height()));
+                    if (hasOverlap(lr))
+                        return false;
+                    *outRect = lr;
+                    return true;
+                };
+
+                const double tx = px - 0.5 * double(br.width());
+                QRectF labelRect;
+                bool okPlace = false;
+                switch (spec.position) {
+                case Graph::CurveLabelSpec::PosAbove:
+                    okPlace = clampAndCheck(tx, anchorTopY - yOffset - double(br.height()),
+                                            &labelRect);
+                    break;
+                case Graph::CurveLabelSpec::PosBelow:
+                    okPlace = clampAndCheck(tx, anchorBotY + yOffset, &labelRect);
+                    break;
+                case Graph::CurveLabelSpec::PosLeft:
+                    okPlace = clampAndCheck(anchorLeftX - xOffset - double(br.width()),
+                                            py - 0.5 * double(br.height()), &labelRect);
+                    break;
+                case Graph::CurveLabelSpec::PosRight:
+                    okPlace = clampAndCheck(anchorRightX + xOffset, py - 0.5 * double(br.height()),
+                                            &labelRect);
+                    break;
+                case Graph::CurveLabelSpec::PosCenter:
+                    okPlace = clampAndCheck(tx, py - 0.5 * double(br.height()), &labelRect);
+                    break;
+                case Graph::CurveLabelSpec::PosAutoAbove:
+                default: {
+                    const double aboveY = anchorTopY - yOffset - double(br.height());
+                    if (aboveY >= double(rect.top() + 2) && clampAndCheck(tx, aboveY, &labelRect)) {
+                        okPlace = true;
+                    } else if (clampAndCheck(tx, anchorBotY + yOffset, &labelRect)) {
+                        okPlace = true;
+                    } else if (clampAndCheck(anchorRightX + xOffset, py - 0.5 * double(br.height()),
+                                             &labelRect)) {
+                        okPlace = true;
+                    } else if (clampAndCheck(anchorLeftX - xOffset - double(br.width()),
+                                             py - 0.5 * double(br.height()), &labelRect)) {
+                        okPlace = true;
+                    }
+                    break;
+                }
+                }
+                if (!okPlace)
                     continue;
 
-                painter->drawText(QPointF(tx, ty + fm.ascent()), text);
+                painter->drawText(QPointF(labelRect.left(), labelRect.top() + fm.ascent()), text);
                 placed.append(labelRect);
             }
         }

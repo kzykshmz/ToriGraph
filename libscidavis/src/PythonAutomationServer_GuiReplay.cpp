@@ -1218,8 +1218,10 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
                         availW = btn->height() - 6;
                     } else {
                         availW = btn->contentsRect().width() - 4;
-                        if (!btn->icon().isNull())
+                        if (!btn->icon().isNull()
+                            && !(tbBtn && tbBtn->toolButtonStyle() == Qt::ToolButtonTextUnderIcon)) {
                             availW -= btn->iconSize().width() + 4;
+                        }
                         if (qobject_cast<const QCheckBox *>(btn)
                             || qobject_cast<const QRadioButton *>(btn)) {
                             availW -= 20;

@@ -383,7 +383,7 @@ void QwtErrorPlotCurve::drawErrorBars(QPainter *painter, const QwtScaleMap &xMap
     }
 }
 
-double QwtErrorPlotCurve::errorValue(int i)
+double QwtErrorPlotCurve::errorValue(int i) const
 {
     if (i >= 0 && i < dataSize() && i < static_cast<int>(err.size()))
         return err[i];

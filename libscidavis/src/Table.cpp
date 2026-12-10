@@ -2444,7 +2444,10 @@ void Table::clearCell(int row, int col)
             colPtr->setInvalid(row, false);
         }
     } else {
-        future::Table::setMixedCellText(colPtr, row, QString());
+        if (d_future_table)
+            d_future_table->setMixedCellTextWithUndo(colPtr, row, QString());
+        else
+            future::Table::setMixedCellText(colPtr, row, QString());
         colPtr->setInvalid(row, true);
     }
     if (d_future_table)
@@ -2515,7 +2518,16 @@ void Table::clearSelection()
                         empties << QString();
                     colPtr->replaceTexts(i.start(), empties);
                 } else {
+                    for (int r = i.start(); r <= i.end(); ++r)
+                        d_future_table->setMixedCellTextWithUndo(colPtr, r, QString());
                     colPtr->setInvalid(i, true);
+                }
+            }
+            if (!formulaMode) {
+                const int maxSelRow = qMin(lastRow + 1, numRows());
+                for (int r = qMax(0, firstRow); r < maxSelRow; ++r) {
+                    if (isCellSelected(r, c) && future::Table::hasMixedCellText(colPtr, r))
+                        d_future_table->setMixedCellTextWithUndo(colPtr, r, QString());
                 }
             }
         }
@@ -2524,7 +2536,9 @@ void Table::clearSelection()
         getCurrentCell(&curRow, &curCol);
         if (curRow >= 0 && curRow < numRows() && curCol >= 0 && curCol < numCols()) {
             Column *colPtr = column(curCol);
-            if (colPtr && curRow < colPtr->rowCount()) {
+            if (colPtr
+                && (curRow < colPtr->rowCount()
+                    || future::Table::hasMixedCellText(colPtr, curRow))) {
                 if (formulaModeActive())
                     colPtr->setFormula(curRow, QString());
                 else
@@ -3834,10 +3848,14 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
                 for (int r = 0; r < dataRowCount; ++r) {
                     const QString &cellStr = cells.at(r);
-                    if (invalid[r] && !isMissingToken(cellStr) && !cellStr.trimmed().isEmpty())
-                        future::Table::setMixedCellText(colPtr, startRow + r, cellStr);
+                    const QString nextMixed =
+                            (invalid[r] && !isMissingToken(cellStr) && !cellStr.trimmed().isEmpty())
+                            ? cellStr
+                            : QString();
+                    if (d_future_table)
+                        d_future_table->setMixedCellTextWithUndo(colPtr, startRow + r, nextMixed);
                     else
-                        future::Table::setMixedCellText(colPtr, startRow + r, QString());
+                        future::Table::setMixedCellText(colPtr, startRow + r, nextMixed);
                 }
                 colPtr->replaceValues(startRow, values);
                 markInvalidRuns(colPtr, startRow, invalid);
@@ -4433,9 +4451,12 @@ void Table::setCell(int row, int col, double val)
     Column *colPtr = column(col);
     if (!colPtr)
         return;
-    if (d_future_table)
+    if (d_future_table) {
         d_future_table->beginMacro(tr("%1: change cell value(s)").arg(name()));
-    future::Table::setMixedCellText(colPtr, row, QString());
+        d_future_table->setMixedCellTextWithUndo(colPtr, row, QString());
+    } else {
+        future::Table::setMixedCellText(colPtr, row, QString());
+    }
     colPtr->setValueAt(row, val);
     if (d_future_table)
         d_future_table->endMacro();

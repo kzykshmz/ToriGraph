@@ -1146,7 +1146,7 @@ void Matrix::showMatrixValuesDialog()
             fnCombo->addItems(scriptEnv->mathFunctions());
         insertRow->addWidget(fnCombo, 1);
 
-        auto *fnAddBtn = new QPushButton(tr("Add Function"), dlg);
+        auto *fnAddBtn = new QPushButton(tr("Insert Function"), dlg);
         fnAddBtn->setObjectName(QStringLiteral("matrixValuesAddFuncBtn"));
         fnAddBtn->setAccessibleName(tr("Insert Selected Function"));
         connect(fnAddBtn, &QPushButton::clicked, dlg, [dlg, fnCombo]() {

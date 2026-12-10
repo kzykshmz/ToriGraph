@@ -595,6 +595,7 @@ void Graph::setCurveType(int curve_index, CurveType type, bool update)
         new_curve->setSymbolSkip(old_curve->symbolSkip());
         new_curve->setStackOffset(old_curve->stackOffsetX(), old_curve->stackOffsetY());
         new_curve->setStackNormalize01(old_curve->stackNormalize01());
+        new_curve->setDropLineFlags(old_curve->dropLineFlags());
         old_curve->clearErrorBars();
         curve_index = plotItemIndex(old_curve);
         if (curve_index < 0 || curve_index >= n_curves || curve_index >= c_type.size()) {
@@ -620,6 +621,10 @@ void Graph::setCurveType(int curve_index, CurveType type, bool update)
         d_plot->removeCurve(oldKey);
         old_curve = nullptr;
         c_keys[curve_index] = d_plot->insertCurve(new_curve);
+        if (d_curve_label_specs.contains(long(oldKey))) {
+            const CurveLabelSpec savedLblSpec = d_curve_label_specs.take(long(oldKey));
+            d_curve_label_specs.insert(long(c_keys[curve_index]), savedLblSpec);
+        }
         if (wasHighlighted)
             d_plot->setHighlightedCurveKey(c_keys[curve_index]);
         new_curve->setVisible(wasVisible);

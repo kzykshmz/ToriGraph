@@ -83,15 +83,17 @@ void QwtBarCurve::setStacked(bool on)
     }
 }
 
-void QwtBarCurve::setStackMode(StackMode mode)
+void QwtBarCurve::setStackMode(StackMode mode, bool reloadErrorBars)
 {
     d_stack_mode = mode;
     d_stacked = (mode != StackNone);
     if (d_stacked)
         bar_offset = 0;
-    for (DataCurve *eb : errorBarsList()) {
-        if (eb)
-            eb->loadData();
+    if (reloadErrorBars) {
+        for (DataCurve *eb : errorBarsList()) {
+            if (eb)
+                eb->loadData();
+        }
     }
 }
 

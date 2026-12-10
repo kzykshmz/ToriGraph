@@ -509,6 +509,9 @@ void GraphInspectorDock::refreshAll(bool allowTabSwitch)
             const QString displayTarget = !bookName.isEmpty() ? bookName : d_target_table->name();
             d_header_target_lbl->setText(displayTarget);
             d_header_target_lbl->setToolTip(d_target_table->name());
+        } else if (Matrix *activeMat = d_app ? qobject_cast<Matrix *>(d_app->d_workspace.activeSubWindow()) : nullptr) {
+            d_header_target_lbl->setText(tr("Matrix: %1").arg(activeMat->name()));
+            d_header_target_lbl->setToolTip(activeMat->name());
         } else {
             d_header_target_lbl->setText(tr("(No Active Graph)"));
             d_header_target_lbl->setToolTip(QString());

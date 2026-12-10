@@ -1898,6 +1898,9 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     if (d_is_ternary)
         setupTernaryPlot(d_ternary_labels[0], d_ternary_labels[1], d_ternary_labels[2]);
 
+    // Two passes: assign all sibling stack modes before reloading error bars so
+    // stackedValueRange sees every sibling bar curve in its final stack mode.
+    QList<QwtBarCurve *> stackedDstBars;
     for (int bi = 0; bi < srcToDstIdx.size(); ++bi) {
         const int dstIdx = srcToDstIdx[bi];
         if (dstIdx < 0 || dstIdx >= n_curves)
@@ -1905,9 +1908,16 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         const QwtBarCurve *srcBc = dynamic_cast<const QwtBarCurve *>(g->curve(bi));
         QwtBarCurve *dstBc = dynamic_cast<QwtBarCurve *>(curve(dstIdx));
         if (srcBc && dstBc && srcBc->isStacked()) {
-            dstBc->setStackMode(srcBc->stackMode());
+            dstBc->setStackMode(srcBc->stackMode(), false);
             dstBc->setGap(srcBc->gap());
             dstBc->setOffset(0);
+            stackedDstBars.append(dstBc);
+        }
+    }
+    for (QwtBarCurve *dstBc : stackedDstBars) {
+        for (DataCurve *eb : dstBc->errorBarsList()) {
+            if (eb)
+                eb->loadData();
         }
     }
 

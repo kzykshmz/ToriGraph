@@ -104,7 +104,11 @@ ErrDialog::ErrDialog(QWidget *parent, Qt::WindowFlags fl)
     gridLayout->addWidget(columnBox, 0, 0);
 
     colNamesBox = new QComboBox();
+    colNamesBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    colNamesBox->setMinimumContentsLength(10);
     tableNamesBox = new QComboBox();
+    tableNamesBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    tableNamesBox->setMinimumContentsLength(8);
 
     QHBoxLayout *comboBoxes = new QHBoxLayout();
     comboBoxes->addWidget(tableNamesBox);

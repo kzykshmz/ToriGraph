@@ -45,11 +45,11 @@ public:
 
     QwtDoubleRect boundingRect() const;
 
-    double errorValue(int i);
-    QwtArray<double> errors() { return err; };
+    double errorValue(int i) const;
+    const QwtArray<double> &errors() const { return err; };
     void setErrors(const QwtArray<double> &data) { err = data; };
 
-    int capLength() { return cap; };
+    int capLength() const { return cap; };
     void setCapLength(int t) { cap = t; };
 
     int width() { return pen().width(); };
@@ -60,7 +60,7 @@ public:
     QColor color() { return pen().color(); };
     void setColor(const QColor &c);
 
-    int direction() { return type; };
+    int direction() const { return type; };
     void setDirection(int o) { type = o; };
 
     bool xErrors();
@@ -69,10 +69,10 @@ public:
     bool throughSymbol() { return through; };
     void drawThroughSymbol(bool yes) { through = yes; };
 
-    bool plusSide() { return plus; };
+    bool plusSide() const { return plus; };
     void drawPlusSide(bool yes) { plus = yes; };
 
-    bool minusSide() { return minus; };
+    bool minusSide() const { return minus; };
     void drawMinusSide(bool yes) { minus = yes; };
 
     //! E11: draw the errors as a translucent band around the master curve instead of bars.

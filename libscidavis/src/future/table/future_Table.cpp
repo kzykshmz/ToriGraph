@@ -58,6 +58,8 @@
 #include <QStyle>
 #include <QColor>
 #include <QHash>
+#include <QUndoCommand>
+#include <QUndoStack>
 #include <functional>
 #include <qwt_plot.h>
 #include "ApplicationWindow.h"
@@ -2081,7 +2083,7 @@ void Table::clearSelectedCells()
                 col_ptr->setFormula(i, QString());
             else if (i.end() == rows - 1) {
                 for (int r = i.start(); r <= i.end(); ++r)
-                    setMixedCellText(col_ptr, r, QString());
+                    setMixedCellTextWithUndo(col_ptr, r, QString());
                 col_ptr->removeRows(i.start(), i.size());
             } else if (col_ptr->columnMode() == SciDAVis::ColumnMode::Text) {
                 QStringList empties;
@@ -2090,8 +2092,15 @@ void Table::clearSelectedCells()
                 col_ptr->replaceTexts(i.start(), empties);
             } else {
                 for (int r = i.start(); r <= i.end(); ++r)
-                    setMixedCellText(col_ptr, r, QString());
+                    setMixedCellTextWithUndo(col_ptr, r, QString());
                 col_ptr->setInvalid(i, true);
+            }
+        }
+        if (!formulaMode) {
+            const int lastSel = d_view->lastSelectedRow();
+            for (int r = qMax(0, first); r <= lastSel; ++r) {
+                if (d_view->isCellSelected(r, colIdx) && hasMixedCellText(col_ptr, r))
+                    setMixedCellTextWithUndo(col_ptr, r, QString());
             }
         }
     }
@@ -2348,7 +2357,7 @@ void Table::createActions()
     actionManager()->addAction(action_go_to_cell, "go_to_cell");
 
     action_dimensions_dialog = new QAction(IconLoader::duotoneIcon("table-dimensions"),
-                                           tr("&Dimensions", "table size"), this);
+                                           tr("Dimensio&ns", "table size"), this);
     action_dimensions_dialog->setToolTip(tr("change the table size"));
     actionManager()->addAction(action_dimensions_dialog, "dimensions_dialog");
 
@@ -2625,7 +2634,7 @@ void Table::translateActionsStrings()
     action_reimport_source->setText(tr("Re-&import from Source"));
     action_sort_table->setText(tr("&Sort Table"));
     action_go_to_cell->setText(tr("&Go to Cell"));
-    action_dimensions_dialog->setText(tr("&Dimensions", "table size"));
+    action_dimensions_dialog->setText(tr("Dimensio&ns", "table size"));
     action_insert_columns->setText(tr("&Insert Empty Columns"));
     action_remove_columns->setText(tr("Remo&ve Columns"));
     action_clear_columns->setText(tr("Clea&r Columns"));
@@ -3082,18 +3091,21 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
     const bool usesAlphaPosStyle = tableUsesStyle(isUpperAlphaName, letterIndex);
     const bool usesDigitPosStyle = tableUsesStyle(isDigitName, digitIndex);
 
-    auto findOldColByExactShortOrLong = [&](const QString &name) -> int {
+    auto findOldColByExactShort = [&](const QString &name) -> int {
         for (int i = 0; i < oldColCount; ++i) {
             const Column *c = d_table_private.column(i);
             if (c && c->name() == name)
                 return i;
         }
+        return -1;
+    };
+    auto findOldColByLongOrCI = [&](const QString &name) -> int {
         for (int i = 0; i < oldColCount; ++i) {
             const Column *c = d_table_private.column(i);
             if (c && !c->longName().isEmpty() && c->longName() == name)
                 return i;
         }
-        // Unambiguous case-insensitive match
+        // Unambiguous case-insensitive short, then long name match
         int ciIdx = -1;
         int ciCount = 0;
         for (int i = 0; i < oldColCount; ++i) {
@@ -3151,17 +3163,16 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
     enum class TokenRewriteKind { Unchanged, Rewritten, Deleted };
     auto resolveColTokenChange = [&](const QString &key, bool quoted,
                                      QString *newTokenOut) -> TokenRewriteKind {
-        const int namedIdx = findOldColByExactShortOrLong(key);
-        if (namedIdx >= 0) {
-            if (removedOldColIndices.contains(namedIdx)
+        // Match Table::column() priority: (1) exact short -> (2) positional -> (3) long / CI
+        const int exactShortIdx = findOldColByExactShort(key);
+        if (exactShortIdx >= 0) {
+            if (removedOldColIndices.contains(exactShortIdx)
                 && (isUpperAlphaName(key) || isDigitName(key)))
                 return TokenRewriteKind::Deleted;
             return TokenRewriteKind::Unchanged;
         }
-        if (namedIdx == -2)
-            return TokenRewriteKind::Unchanged;
 
-        // Positional resolution (when not matched by name)
+        // Positional resolution (when not matched by exact short name)
         int oldPosIdx = -1;
         bool isAlphaPos = false;
         if (isUpperAlphaName(key) && !usesAlphaPosStyle) {
@@ -3177,19 +3188,27 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
                 isAlphaPos = false;
             }
         }
-        if (oldPosIdx < 0)
+        if (oldPosIdx >= 0) {
+            if (removedOldColIndices.contains(oldPosIdx))
+                return TokenRewriteKind::Deleted;
+
+            const int newIdx = oldToNewColIdx.value(oldPosIdx, oldPosIdx);
+            if (newIdx == oldPosIdx)
+                return TokenRewriteKind::Unchanged;
+
+            if (newTokenOut)
+                *newTokenOut = isAlphaPos ? originColumnLetter(newIdx) : QString::number(newIdx + 1);
+            return TokenRewriteKind::Rewritten;
+        }
+
+        const int namedIdx = findOldColByLongOrCI(key);
+        if (namedIdx >= 0) {
+            if (removedOldColIndices.contains(namedIdx)
+                && (isUpperAlphaName(key) || isDigitName(key)))
+                return TokenRewriteKind::Deleted;
             return TokenRewriteKind::Unchanged;
-
-        if (removedOldColIndices.contains(oldPosIdx))
-            return TokenRewriteKind::Deleted;
-
-        const int newIdx = oldToNewColIdx.value(oldPosIdx, oldPosIdx);
-        if (newIdx == oldPosIdx)
-            return TokenRewriteKind::Unchanged;
-
-        if (newTokenOut)
-            *newTokenOut = isAlphaPos ? originColumnLetter(newIdx) : QString::number(newIdx + 1);
-        return TokenRewriteKind::Rewritten;
+        }
+        return TokenRewriteKind::Unchanged;
     };
 
     auto rewriteColToken = [&](const QString &rawArg, bool isBareIdent, bool isSelfTarget,
@@ -4070,7 +4089,7 @@ void Table::selectAll()
 void Table::handleModeChange(const AbstractColumn *col)
 {
     Column *c = const_cast<Column *>(static_cast<const Column *>(col));
-    if (c && c->columnMode() != SciDAVis::ColumnMode::Numeric)
+    if (c && c->columnMode() != SciDAVis::ColumnMode::Numeric && !::Table::isUndoRedoReplaying())
         clearMixedCellTexts(c);
     int index = columnIndex(c);
     if (index != -1)
@@ -4198,6 +4217,133 @@ void Table::clearMixedCellTexts(Column *col)
 {
     if (col)
         col->setProperty("_tg_mixed_texts", QVariant());
+}
+
+namespace {
+class TableMixedCellTextCmd : public QUndoCommand
+{
+public:
+    TableMixedCellTextCmd(future::Table *table, Column *col, int row, const QString &oldText,
+                          const QString &newText)
+        : QUndoCommand(QObject::tr("Change cell text")),
+          d_table(table),
+          d_col(col),
+          d_row(row),
+          d_old(oldText),
+          d_new(newText)
+    {
+    }
+
+    void redo() override { apply(d_new); }
+    void undo() override { apply(d_old); }
+
+private:
+    void apply(const QString &val)
+    {
+        if (!d_col)
+            return;
+        future::Table::setMixedCellText(d_col, d_row, val);
+        if (d_table) {
+            const int ci = d_table->columnIndex(d_col);
+            if (ci >= 0)
+                d_table->notifyMixedCellDataChanged(d_row, ci);
+        }
+    }
+
+    QPointer<future::Table> d_table;
+    QPointer<Column> d_col;
+    int d_row;
+    QString d_old;
+    QString d_new;
+};
+
+class TableClearMixedTextsCmd : public QUndoCommand
+{
+public:
+    TableClearMixedTextsCmd(future::Table *table, Column *col, const QVariantMap &saved)
+        : QUndoCommand(QObject::tr("Clear mixed cell text")),
+          d_table(table),
+          d_col(col),
+          d_saved(saved)
+    {
+    }
+
+    void redo() override
+    {
+        if (!d_col)
+            return;
+        future::Table::clearMixedCellTexts(d_col);
+        notifySavedRows();
+    }
+
+    void undo() override
+    {
+        if (!d_col)
+            return;
+        d_col->setProperty("_tg_mixed_texts", d_saved.isEmpty() ? QVariant() : QVariant(d_saved));
+        notifySavedRows();
+    }
+
+private:
+    void notifySavedRows()
+    {
+        if (!d_table || !d_col)
+            return;
+        const int ci = d_table->columnIndex(d_col);
+        if (ci < 0)
+            return;
+        for (auto it = d_saved.constBegin(); it != d_saved.constEnd(); ++it) {
+            bool ok = false;
+            const int r = it.key().toInt(&ok);
+            if (ok && r >= 0)
+                d_table->notifyMixedCellDataChanged(r, ci);
+        }
+    }
+
+    QPointer<future::Table> d_table;
+    QPointer<Column> d_col;
+    QVariantMap d_saved;
+};
+} // namespace
+
+void Table::setMixedCellTextWithUndo(Column *col, int row, const QString &text)
+{
+    if (!col || row < 0)
+        return;
+    const QString oldText = mixedCellText(col, row);
+    if (oldText == text)
+        return;
+    if (QUndoStack *us = undoStack()) {
+        us->push(new TableMixedCellTextCmd(this, col, row, oldText, text));
+    } else {
+        setMixedCellText(col, row, text);
+        const int ci = columnIndex(col);
+        if (ci >= 0)
+            notifyMixedCellDataChanged(row, ci);
+    }
+}
+
+void Table::clearMixedCellTextsWithUndo(Column *col)
+{
+    if (!col)
+        return;
+    const QVariantMap saved = mixedCellTextsMap(col);
+    if (saved.isEmpty())
+        return;
+    if (QUndoStack *us = undoStack()) {
+        us->push(new TableClearMixedTextsCmd(this, col, saved));
+    } else {
+        clearMixedCellTexts(col);
+        const int ci = columnIndex(col);
+        if (ci >= 0) {
+            for (auto it = saved.constBegin(); it != saved.constEnd(); ++it) {
+                bool ok = false;
+                const int r = it.key().toInt(&ok);
+                if (ok && r >= 0)
+                    notifyMixedCellDataChanged(r, ci);
+            }
+        }
+    }
 }
 
 void Table::shiftMixedCellTextsOnRowsInserted(Column *col, int before, int count)

@@ -63,7 +63,7 @@ public:
     void setStacked(bool on);
     bool isStacked() const { return d_stacked || d_stack_mode != StackNone; }
 
-    void setStackMode(StackMode mode);
+    void setStackMode(StackMode mode, bool reloadErrorBars = true);
     StackMode stackMode() const { return d_stack_mode; }
 
     QVector<QRectF> barRects(const QwtScaleMap &xMap, const QwtScaleMap &yMap,

@@ -413,6 +413,8 @@ public:
     static QVariantMap mixedCellTextsMap(const Column *col);
     static void setMixedCellText(Column *col, int row, const QString &text);
     static void clearMixedCellTexts(Column *col);
+    void setMixedCellTextWithUndo(Column *col, int row, const QString &text);
+    void clearMixedCellTextsWithUndo(Column *col);
     static void shiftMixedCellTextsOnRowsInserted(Column *col, int before, int count);
     static void shiftMixedCellTextsOnRowsRemoved(Column *col, int first, int count);
     void notifyMixedCellDataChanged(int row, int col);

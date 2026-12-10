@@ -814,8 +814,8 @@ UpdateAvailableDialog::~UpdateAvailableDialog()
 
 void UpdateAvailableDialog::initUi()
 {
-    setMinimumSize(580, 480);
-    resize(620, 520);
+    setMinimumSize(620, 490);
+    resize(660, 540);
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
     setWindowIcon(IconLoader::duotoneIcon(QStringLiteral("update-check"), 24));
 
@@ -929,17 +929,18 @@ void UpdateAvailableDialog::initUi()
                            "  border: 1px solid #E2E8F0;"
                            "  border-radius: 8px;"
                            "}"));
-    auto *pkgRow = new QHBoxLayout(d_packageCard);
-    pkgRow->setContentsMargins(12, 8, 12, 8);
-    pkgRow->setSpacing(10);
+    auto *pkgCol = new QVBoxLayout(d_packageCard);
+    pkgCol->setContentsMargins(12, 8, 12, 8);
+    pkgCol->setSpacing(6);
 
     d_lblAssetSummary = new QLabel(d_packageCard);
+    d_lblAssetSummary->setWordWrap(true);
     d_lblAssetSummary->setStyleSheet(
             QStringLiteral("color: #334155; font-size: 9pt; border: none;"));
-    pkgRow->addWidget(d_lblAssetSummary, 1);
+    pkgCol->addWidget(d_lblAssetSummary);
 
     d_lblShaBadge = new QLabel(d_packageCard);
-    pkgRow->addWidget(d_lblShaBadge, 0, Qt::AlignRight);
+    pkgCol->addWidget(d_lblShaBadge, 0, Qt::AlignLeft);
 
     rootLayout->addWidget(d_packageCard);
 
@@ -2144,7 +2145,14 @@ QString AutoUpdater::extractSha256FromChecksumsText(const QString &checksumsText
             const QRegularExpressionMatch m = hex64Re.match(line);
             if (!m.hasMatch())
                 continue;
-            if (line.contains(targetBase, Qt::CaseInsensitive))
+            QString rem = line;
+            rem.remove(m.capturedStart(1), m.capturedLength(1));
+            rem = rem.trimmed();
+            if (rem.startsWith(QLatin1String("SHA256"), Qt::CaseInsensitive))
+                rem = rem.mid(6).trimmed();
+            rem.remove(QRegularExpression(QStringLiteral("^[\\s*:=()]+|[\\s*:=()]+$")));
+            const QString lineBase = QFileInfo(rem).fileName();
+            if (!lineBase.isEmpty() && lineBase.compare(targetBase, Qt::CaseInsensitive) == 0)
                 return m.captured(1).toLower();
         }
     }

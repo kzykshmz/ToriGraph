@@ -2127,6 +2127,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 qDeleteAll(stCols);
                 throwRpcRuntime(QStringLiteral("Failed to create backing table for stacked bars."));
             }
+            stTbl->setWindowLabel(QStringLiteral("StackedBars"));
 
             MultiLayer *ml = d_app->newGraph(d_app->generateUniqueName(QStringLiteral("Graph")));
             if (!ml)
@@ -2151,7 +2152,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             // (because each insertCurve auto-staggers previously inserted bar curves).
             for (int ci = 0; ci < g->curves(); ++ci) {
                 if (auto *bc = dynamic_cast<QwtBarCurve *>(g->curve(ci)))
-                    invokeBarCurveSetStacked(bc, true);
+                    bc->setStackMode(QwtBarCurve::StackPrecomputed);
                 g->setBarsGap(ci, barGap, barOffset);
             }
 
@@ -2620,6 +2621,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     }
                 }
             }
+            if (!g->isAxisColorManual(QwtPlot::yRight) && !g->hasColorScaleOnAxis(QwtPlot::yRight))
+                g->setAxisColorAuto(QwtPlot::yRight, true);
         }
         if (g->plotWidget()) {
             bool anyLocked = false;

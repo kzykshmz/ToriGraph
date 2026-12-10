@@ -2910,8 +2910,8 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     const double zoomRel = (baseZoom > 1e-12 && std::isfinite(sp->zoom() / baseZoom))
             ? qBound(0.35, sp->zoom() / baseZoom, 2.5)
             : 1.0;
-    const double viewR = qMin(w * (legendOn ? 0.78 : 0.92), double(h) * 0.88) * 0.38 * zoomRel;
-    const double centerX = w * (legendOn ? 0.44 : 0.50) + sp->xViewportShift() * w * 0.4;
+    const double viewR = qMin(w * (legendOn ? 0.72 : 0.92), double(h) * 0.88) * 0.38 * zoomRel;
+    const double centerX = w * (legendOn ? 0.41 : 0.50) + sp->xViewportShift() * w * 0.4;
     const double centerY = h * 0.54 - sp->yViewportShift() * h * 0.4;
 
     struct ProjPt {
@@ -3154,9 +3154,19 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                labels.size() > 2 ? labels.at(2) : QStringLiteral("Z"));
 
     if (legendOn) {
+        p.setFont(numF);
+        p.setPen(effNum);
+        const QString hiText = fmtNum(zHi);
+        const QString loText = fmtNum(zLo);
+        const QFontMetricsF cbFm(numF);
+        const double textW = qMax(
+                54.0 * renderScale,
+                qMax(cbFm.horizontalAdvance(hiText), cbFm.horizontalAdvance(loText))
+                        + 4.0 * renderScale);
+        const double rightMargin = 10.0 * renderScale;
         const int barW = qMax(14, qRound(16 * renderScale));
         const int barH = qMax(80, qRound(h * 0.44));
-        const int barX = w - barW - qRound(64 * renderScale);
+        const int barX = qMax(8, w - barW - qRound(textW + 6.0 * renderScale + rightMargin));
         const int barY = (h - barH) / 2;
         for (int py = 0; py < barH; ++py) {
             const double frac = 1.0 - double(py) / double(qMax(1, barH - 1));
@@ -3167,14 +3177,12 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(effAxes, qMax(1.0, renderScale)));
         p.drawRect(barX, barY, barW, barH);
-        p.setFont(numF);
-        p.setPen(effNum);
-        p.drawText(QRectF(barX + barW + 6 * renderScale, barY - 8 * renderScale, 54 * renderScale,
-                          18 * renderScale),
-                   Qt::AlignLeft | Qt::AlignVCenter, fmtNum(zHi));
-        p.drawText(QRectF(barX + barW + 6 * renderScale, barY + barH - 10 * renderScale,
-                          54 * renderScale, 18 * renderScale),
-                   Qt::AlignLeft | Qt::AlignVCenter, fmtNum(zLo));
+        const double textH = qMax(18.0 * renderScale, cbFm.height() + 2.0 * renderScale);
+        p.drawText(QRectF(barX + barW + 6 * renderScale, barY - 0.45 * textH, textW, textH),
+                   Qt::AlignLeft | Qt::AlignVCenter, hiText);
+        p.drawText(
+                QRectF(barX + barW + 6 * renderScale, barY + barH - 0.55 * textH, textW, textH),
+                Qt::AlignLeft | Qt::AlignVCenter, loText);
     }
 
     if (!title.trimmed().isEmpty()) {

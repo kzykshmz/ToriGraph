@@ -2174,6 +2174,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                 // that are not numbers ("OVER") are invalid cells of the numeric column.
                 QVector<qreal> nums(dataRowCount, std::numeric_limits<double>::quiet_NaN());
                 QVector<int> invalidRows;
+                QVector<bool> strayMixedRows(dataRowCount, false);
                 int validNum = 0, strayNonNum = 0;
                 for (int r = 0; r < dataRowCount; ++r) {
                     const QString trimmed = texts[r].trimmed();
@@ -2186,6 +2187,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                     } else {
                         nums[r] = std::numeric_limits<double>::quiet_NaN();
                         invalidRows.append(r);
+                        strayMixedRows[r] = true;
                         ++strayNonNum;
                     }
                 }
@@ -2198,11 +2200,21 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                                 Interval<int>(startRowOffset, startRowOffset + dataRowCount - 1),
                                 false);
                         col->replaceValues(startRowOffset, nums);
+                        for (int r = 0; r < dataRowCount; ++r) {
+                            const QString nextMixed = strayMixedRows[r] ? texts.at(r) : QString();
+                            if (t->d_future_table)
+                                t->d_future_table->setMixedCellTextWithUndo(
+                                        col, startRowOffset + r, nextMixed);
+                            else
+                                future::Table::setMixedCellText(col, startRowOffset + r, nextMixed);
+                        }
                         for (int r : invalidRows)
                             col->setInvalid(startRowOffset + r, true);
                     }
                 } else {
                     // the rows that are not pasted over keep their numbers exactly
+                    if (t->d_future_table)
+                        t->d_future_table->clearMixedCellTextsWithUndo(col);
                     convertNumericColumnToTextExactly(col);
                     if (dataRowCount > 0)
                         col->replaceTexts(startRowOffset, texts);

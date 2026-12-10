@@ -1285,8 +1285,8 @@ void GraphInspectorDock::applyCollapsedGeometry()
     }
 
     if (d_collapsed_rail) {
-        // Always keep a visible clickable vertical rail wide enough for 58px buttons + margins.
-        const int targetW = 64;
+        // Always keep a visible clickable vertical rail wide enough for 62px buttons + margins.
+        const int targetW = 68;
         setMinimumWidth(targetW);
         setMaximumWidth(targetW);
         resize(targetW, height());
@@ -1717,20 +1717,18 @@ void GraphInspectorDock::buildUi()
 
     d_header_bar = new QFrame(d_expanded_panel);
     d_header_bar->setObjectName(QStringLiteral("InspectorHeaderBar"));
-    QHBoxLayout *hdrLayout = new QHBoxLayout(d_header_bar);
-    hdrLayout->setContentsMargins(6, 4, 4, 4);
-    hdrLayout->setSpacing(4);
+    QVBoxLayout *hdrCol = new QVBoxLayout(d_header_bar);
+    hdrCol->setContentsMargins(6, 4, 4, 4);
+    hdrCol->setSpacing(1);
+
+    QHBoxLayout *hdrTopRow = new QHBoxLayout();
+    hdrTopRow->setContentsMargins(0, 0, 0, 0);
+    hdrTopRow->setSpacing(4);
 
     d_header_title_lbl = new QLabel(d_header_bar);
     d_header_title_lbl->setObjectName(QStringLiteral("InspectorHeaderTitle"));
     d_header_title_lbl->setMinimumWidth(0);
-    hdrLayout->addWidget(d_header_title_lbl);
-
-    d_header_target_lbl = new QLabel(d_header_bar);
-    d_header_target_lbl->setObjectName(QStringLiteral("InspectorHeaderTarget"));
-    d_header_target_lbl->setMinimumWidth(0);
-    d_header_target_lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    hdrLayout->addWidget(d_header_target_lbl, 1);
+    hdrTopRow->addWidget(d_header_title_lbl, 1);
 
     d_btn_pin = new QToolButton(d_header_bar);
     d_btn_pin->setCheckable(true);
@@ -1741,7 +1739,7 @@ void GraphInspectorDock::buildUi()
         d_user_pinned = checked;
         emit userPinToggled(checked);
     });
-    hdrLayout->addWidget(d_btn_pin);
+    hdrTopRow->addWidget(d_btn_pin);
 
     d_btn_collapse = new QToolButton(d_header_bar);
     d_btn_collapse->setAutoRaise(true);
@@ -1751,7 +1749,14 @@ void GraphInspectorDock::buildUi()
         setUserPinned(false);
         setCollapsedRail(true);
     });
-    hdrLayout->addWidget(d_btn_collapse);
+    hdrTopRow->addWidget(d_btn_collapse);
+    hdrCol->addLayout(hdrTopRow);
+
+    d_header_target_lbl = new QLabel(d_header_bar);
+    d_header_target_lbl->setObjectName(QStringLiteral("InspectorHeaderTarget"));
+    d_header_target_lbl->setMinimumWidth(0);
+    d_header_target_lbl->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    hdrCol->addWidget(d_header_target_lbl);
 
     expLayout->addWidget(d_header_bar);
 
@@ -2049,7 +2054,7 @@ void GraphInspectorDock::buildUi()
         b->setAutoRaise(true);
         if (!iconId.isEmpty()) {
             b->setObjectName(QStringLiteral("InspectorRailTabBtn"));
-            b->setFixedSize(58, 40);
+            b->setFixedSize(62, 42);
             b->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
             b->setIcon(IconLoader::duotoneIcon(iconId, 16));
             b->setIconSize(QSize(16, 16));
@@ -3498,8 +3503,14 @@ void GraphInspectorDock::retranslateUi()
     if (d_lbl_img_filename)
         d_lbl_img_filename->setText(tr("File: (none)"));
     if (!d_target_ml) {
-        if (d_header_target_lbl)
-            d_header_target_lbl->setText(tr("(No Active Graph)"));
+        if (d_header_target_lbl) {
+            if (d_origin_object_mgr_mode && d_target_table)
+                d_header_target_lbl->setText(d_target_table->name());
+            else if (Matrix *activeMat = d_app ? qobject_cast<Matrix *>(d_app->d_workspace.activeSubWindow()) : nullptr)
+                d_header_target_lbl->setText(tr("Matrix: %1").arg(activeMat->name()));
+            else
+                d_header_target_lbl->setText(tr("(No Active Graph)"));
+        }
         if (d_lbl_active_curve_name)
             d_lbl_active_curve_name->setText(tr("(No Curve Selected)"));
         if (d_lbl_legend_target)

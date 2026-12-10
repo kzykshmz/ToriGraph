@@ -2,14 +2,19 @@
 // Covers: S-10, S-11/B-112, S-12, S-16, A-28, A-29, A-31, A-37, A-47, B-04, B-31, B-63.
 #include "ole_test_common.h"
 
+#include "Graph3D.h"
 #include "ImageMarker.h"
 #include "PlotDialog.h"
+#include "PythonAutomationServer.h"
 #include "QwtBarCurve.h"
+#include "QwtErrorPlotCurve.h"
 #include "Spectrogram.h"
 
 #include <QCheckBox>
 #include <QClipboard>
 #include <QFontComboBox>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QMimeData>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -865,6 +870,114 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                     }
                 }
                 cleanupReader165(reloaded);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 165m: Round 1 fixes (setCurveType labels/droplines, Graph::copy stacked bars+err,
+    //       plot.stacked_bars StackPrecomputed, 3D colorbar export)
+    // -------------------------------------------------------------------------
+    {
+        AppGuard165 w;
+
+        // (a) Graph::setCurveType preserves curveLabelSpec and dropLineFlags
+        Table *t = w->newTable("T165_M_Tbl", 4, 3);
+        for (int r = 0; r < 4; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, 2.0 * (r + 1));
+            t->setCell(r, 2, 0.5);
+        }
+        MultiLayer *ml = w->multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        CHECK165(g && g->curves() == 1, "165m: failed to create LineSymbols curve");
+        if (g && g->curves() == 1) {
+            if (auto *pc = dynamic_cast<PlotCurve *>(g->curve(0)))
+                pc->setDropLineFlags(PlotCurve::DropLineVertical);
+            Graph::CurveLabelSpec lbl;
+            lbl.enabled = true;
+            lbl.format = 0;
+            g->setCurveLabelSpec(0, lbl);
+            g->setCurveType(0, Graph::Line);
+            CHECK165(g->curveLabelSpec(0).enabled,
+                     "165m: setCurveType dropped CurveLabelSpec");
+            auto *pcAfter = dynamic_cast<PlotCurve *>(g->curve(0));
+            CHECK165(pcAfter && pcAfter->dropLineFlags() == PlotCurve::DropLineVertical,
+                     "165m: setCurveType dropped dropLineFlags");
+        }
+
+        // (b) Graph::copy preserves stacked bar error bar Y offsets across sibling curves
+        Table *st = w->newTable("T165_M_StackErr", 3, 4);
+        for (int r = 0; r < 3; ++r) {
+            st->setCell(r, 0, double(r + 1));
+            st->setCell(r, 1, 20.0);
+            st->setCell(r, 2, 30.0);
+            st->setCell(r, 3, 5.0);
+        }
+        MultiLayer *mlS = w->multilayerPlot(st, QStringList() << st->colName(1) << st->colName(2),
+                                            Graph::VerticalBars);
+        Graph *gS = mlS ? mlS->activeGraph() : nullptr;
+        CHECK165(gS && gS->curves() >= 2, "165m: failed to create stacked bar graph");
+        if (gS && gS->curves() >= 2) {
+            for (int ci = 0; ci < 2; ++ci) {
+                if (auto *bc = dynamic_cast<QwtBarCurve *>(gS->curve(ci)))
+                    bc->setStackMode(QwtBarCurve::StackPercent100);
+            }
+            gS->addErrorBars(st->colName(1), st, st->colName(3), int(QwtErrorPlotCurve::Vertical));
+            gS->updatePlot();
+            auto *origEb = dynamic_cast<QwtErrorPlotCurve *>(gS->curve(2));
+            CHECK165(origEb != nullptr, "165m: missing original error bar curve");
+
+            MultiLayer *clonedMl = qobject_cast<MultiLayer *>(w->clone(mlS));
+            pump165(4);
+            CHECK165(clonedMl && clonedMl->activeGraph(), "165m: cloned stacked bar MultiLayer missing");
+            if (origEb && clonedMl && clonedMl->activeGraph()) {
+                auto *cloneEb = dynamic_cast<QwtErrorPlotCurve *>(clonedMl->activeGraph()->curve(2));
+                CHECK165(cloneEb && cloneEb->dataSize() > 0
+                                 && std::abs(cloneEb->y(0) - origEb->y(0)) < 1e-6,
+                         "165m: cloned stacked bar error bar Y corrupted (orig="
+                                 << origEb->y(0) << ", clone=" << (cloneEb ? cloneEb->y(0) : -1.0)
+                                 << ")");
+            }
+        }
+
+        // (c) plot.stacked_bars RPC keeps StackPrecomputed and 0..100% bounds
+        Table *rpcTbl = w->newTable("T165_M_RpcStack", 2, 3);
+        rpcTbl->setColName(0, QStringLiteral("Cat"));
+        rpcTbl->setColName(1, QStringLiteral("A"));
+        rpcTbl->setColName(2, QStringLiteral("B"));
+        rpcTbl->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        rpcTbl->setText(0, 0, QStringLiteral("C1"));
+        rpcTbl->setText(1, 0, QStringLiteral("C2"));
+        rpcTbl->setCell(0, 1, 20.0);
+        rpcTbl->setCell(0, 2, 60.0);
+        rpcTbl->setCell(1, 1, 50.0);
+        rpcTbl->setCell(1, 2, 50.0);
+        PythonAutomationServer srv(w);
+        QJsonObject req;
+        req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+        req[QStringLiteral("id")] = 1;
+        req[QStringLiteral("method")] = QStringLiteral("plot.stacked_bars");
+        req[QStringLiteral("params")] = QJsonObject {
+            { QStringLiteral("table"), rpcTbl->name() },
+            { QStringLiteral("x"), QStringLiteral("Cat") },
+            { QStringLiteral("ys"), QJsonArray { QStringLiteral("A"), QStringLiteral("B") } },
+            { QStringLiteral("percent_100"), true }
+        };
+        const QJsonObject resp = srv.handleRpcRequest(req);
+        CHECK165(resp.contains(QStringLiteral("result")), "165m: plot.stacked_bars RPC failed");
+        const QString stackWinName = resp.value(QStringLiteral("result")).toObject().value(QStringLiteral("name")).toString();
+        MultiLayer *rpcMl = qobject_cast<MultiLayer *>(w->window(stackWinName));
+        Graph *rpcG = rpcMl ? rpcMl->activeGraph() : nullptr;
+        CHECK165(rpcG && rpcG->curves() == 2, "165m: plot.stacked_bars graph missing curves");
+        if (rpcG && rpcG->curves() == 2) {
+            for (int ci = 0; ci < 2; ++ci) {
+                auto *bc = dynamic_cast<QwtBarCurve *>(rpcG->curve(ci));
+                double baseVal = 0.0, topVal = 0.0;
+                CHECK165(bc && bc->stackMode() == QwtBarCurve::StackPrecomputed,
+                         "165m: plot.stacked_bars bar curve must use StackPrecomputed");
+                CHECK165(bc && bc->stackedValueRange(0, baseVal, topVal) && topVal <= 100.0 + 1e-6,
+                         "165m: plot.stacked_bars percent_100 bar top exceeded 100%: " << topVal);
             }
         }
     }

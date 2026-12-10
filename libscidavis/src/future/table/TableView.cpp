@@ -2289,8 +2289,12 @@ void TableView::applyType()
     }
     case SciDAVis::ColumnMode::Text:
         foreach (Column *col, list) {
+            col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
             const QVariantMap savedMixed = future::Table::mixedCellTextsMap(col);
-            future::Table::clearMixedCellTexts(col);
+            if (d_table)
+                d_table->clearMixedCellTextsWithUndo(col);
+            else
+                future::Table::clearMixedCellTexts(col);
             col->setColumnMode(new_mode);
             if (!savedMixed.isEmpty()) {
                 for (auto it = savedMixed.constBegin(); it != savedMixed.constEnd(); ++it) {
@@ -2302,6 +2306,7 @@ void TableView::applyType()
                     }
                 }
             }
+            col->endMacro();
         }
         break;
     case SciDAVis::ColumnMode::Month:
@@ -2336,6 +2341,8 @@ void TableView::applyType()
             default:
                 break;
             }
+            if (d_table)
+                d_table->clearMixedCellTextsWithUndo(col);
             col->setColumnMode(new_mode, converter);
             {
                 auto filter = dynamic_cast<DateTime2StringFilter *>(col->outputFilter());
