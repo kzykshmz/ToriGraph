@@ -8734,3 +8734,43 @@ Insert Selected Function	選択した関数を挿入
 Matrix Formula Label	行列数式ラベル
 Matrix Values Formula Editor	行列値の数式エディタ
 Matrix: %1	行列: %1
+Attach designated X/Y error columns to selected Y curves	選択した Y 列に指定済みの X/Y 誤差列を自動付帯	ApplicationWindow
+Y / Data Columns	Y / データ列	ApplicationWindow
+Plot Setup Buttons	作図セットアップボタン	ApplicationWindow
+Save...	保存...	XFunctionDialogFrame
+Manage...	管理...	XFunctionDialogFrame
+Manual	手動	XFunctionDialogFrame
+<Dialog Default>	<既定設定>	XFunctionDialogFrame
+Rows From:	開始行:	XFunctionDialogFrame
+To:	終了行:	XFunctionDialogFrame
+Xmin:	X最小値:	XFunctionDialogFrame
+Xmax:	X最大値:	XFunctionDialogFrame
+Select Range on Graph	グラフ上で範囲を選択	XFunctionDialogFrame
+Output	出力	XFunctionDialogFrame
+(Row Index)	(行番号)	XFunctionDialogFrame
+Apparent Fit (in transformed axis scale)	見かけのフィット (変換後の軸スケール上)	LinearFitXDialog
+2-Point Fit Curve	2点フィット曲線	LinearFitXDialog
+Show Fit Results Box on Graph	グラフにフィット結果ボックスを表示	LinearFitXDialog
+Please enter valid X limits that satisfy Xmin < Xmax.	X最小値 < X最大値 を満たす有効な X 範囲を入力してください。	LinearFitXDialog
+Linear Fit of %1	%1 の線形フィット	LinearFitXDialog
+Interpolation:	補間:	IntegrationXDialog
+Add Integral Summary to Graph	グラフに積分結果サマリーを追加	IntegrationXDialog
+Please enter valid X limits that satisfy Xmin < Xmax.	X最小値 < X最大値 を満たす有効な X 範囲を入力してください。	IntegrationXDialog
+Integration Result	積分結果	IntegrationXDialog
+To x	終了 x	IntegrationXDialog
+Please enter valid X limits that satisfy Xmin < Xmax.	X最小値 < X最大値 を満たす有効な X 範囲を入力してください。	DifferentiationXDialog
+Derivative dY/dX	導関数 dY/dX	DifferentiationXDialog
+Curve Color	曲線の色	PolynomFitDialog
+Show formula on graph	グラフに数式を表示	PolynomFitDialog
+Interpolation Method	補間方法	InterpolationDialog
+Number of Points	点数	InterpolationDialog
+Curve Color	曲線の色	InterpolationDialog
+&Interpolate	補間(&I)	InterpolationDialog
+Smooth Method	平滑化手法	SmoothCurveDialog
+LOWESS	LOWESS 平滑化	SmoothCurveDialog
+Whittaker	Whittaker 平滑化	SmoothCurveDialog
+Curve Color	曲線の色	SmoothCurveDialog
+\s[relaxed 2–85% UTS]	\s[緩和: 2–85% UTS]	QObject
+Plot 0.2% offset construction line && yield marker	0.2% オフセット基準線と降伏点マーカーを作図	QObject
+Create Considere (θ && σt vs εt) Plot	Considere 解析 (θ と σt vs εt) グラフを作成	QObject
+Strip Kα2 Doublet (Rachinger, per-anode wavelengths)	Kα2 二重線の除去 (Rachinger 法、対陰極別波長)	QObject

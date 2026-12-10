@@ -13,6 +13,7 @@
 
 #include "AutoUpdater.h"
 #include "ConfigDialog.h"
+#include "CurveMathTools.h"
 #include "ErrDialog.h"
 #include "FitDialog.h"
 #include "Folder.h"
@@ -39,6 +40,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDialog>
 #include <QElapsedTimer>
 #include <QFontMetrics>
 #include <QGroupBox>
@@ -60,6 +62,7 @@
 #include <QTableView>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <iostream>
@@ -1050,6 +1053,156 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
                                  << (useJa ? "JA" : "EN") << " tab=" << int(tabIdx)
                                  << " problem_count=" << probCnt);
             }
+        }
+    }
+
+    // ---- i. JA analysis & setup dialog ui_lint + translation + unlayouted-widget check ----
+    {
+        AppWinGuard166 w(new ApplicationWindow());
+        InteractiveGuard166 ig(w.w);
+        w->setUiStyleByName(QStringLiteral("origin"), false);
+        w->switchToJapanese();
+        pump166(40);
+
+        Table *t = w->newTable(QStringLiteral("Book166I"), 8, 4);
+        CHECK166(t != nullptr, "i: failed to create Book166I");
+        if (t) {
+            t->setColPlotDesignation(0, SciDAVis::X);
+            t->setColPlotDesignation(1, SciDAVis::Y);
+            t->setColPlotDesignation(2, SciDAVis::yErr);
+            t->setColPlotDesignation(3, SciDAVis::noDesignation);
+            for (int r = 0; r < 8; ++r) {
+                t->setCell(r, 0, 0.01 * double(r));
+                t->setCell(r, 1, 100.0 + 40.0 * double(r));
+                t->setCell(r, 2, 2.0);
+                t->setCell(r, 3, double(r));
+            }
+            w->activateSubWindow(t);
+            pump166(30);
+
+            PythonAutomationServer srv(w.w);
+            auto checkDialogLint = [&](const QString &winName, const char *label) {
+                QJsonObject req;
+                req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+                req[QStringLiteral("id")] = 1;
+                req[QStringLiteral("method")] = QStringLiteral("gui.ui_lint");
+                req[QStringLiteral("params")] = QJsonObject {
+                    { QStringLiteral("window"), winName },
+                    { QStringLiteral("check_mnemonics"), true },
+                    { QStringLiteral("check_context_menus"), true }
+                };
+                const QJsonObject res =
+                        srv.handleRpcRequest(req).value(QStringLiteral("result")).toObject();
+                const int probCnt = res.value(QStringLiteral("problem_count")).toInt(-1);
+                if (probCnt != 0) {
+                    std::cerr << "  [166i ui_lint " << label << "] probs="
+                              << QJsonDocument(res.value(QStringLiteral("problems")).toArray())
+                                         .toJson(QJsonDocument::Compact)
+                                         .toStdString()
+                              << "\n";
+                }
+                CHECK166(res.value(QStringLiteral("clean")).toBool() && probCnt == 0,
+                         "i: " << label << " gui.ui_lint failed (problem_count=" << probCnt
+                               << ")");
+            };
+
+            // (i1) Tensile & Rp0.2 dialog with no graphs open: cbSourceMode must be hidden
+            bool sawTensileModal = false;
+            QTimer::singleShot(120, w.w, [&]() {
+                QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (dlg && dlg->objectName() == QLatin1String("TensileAnalysisDialog")) {
+                    sawTensileModal = true;
+                    QComboBox *cbSrc =
+                            dlg->findChild<QComboBox *>(QStringLiteral("TensileSourceModeCombo"));
+                    CHECK166(cbSrc && !cbSrc->isVisible(),
+                             "i1: TensileSourceModeCombo must be hidden when no graph exists");
+                    for (QObject *ch : dlg->children()) {
+                        if (QWidget *cw = qobject_cast<QWidget *>(ch)) {
+                            if (cw->isVisible() && cw->pos() == QPoint(0, 0)
+                                && !cw->inherits("QSizeGrip")) {
+                                CHECK166(false,
+                                         "i1: visible orphan widget at (0,0) in Tensile dialog: "
+                                                 << cw->metaObject()->className());
+                            }
+                        }
+                    }
+                    checkDialogLint(QStringLiteral("TensileAnalysisDialog"), "TensileDialog");
+                    dlg->reject();
+                }
+            });
+            CurveMathTools::showTensileYieldDialog(w.w);
+            pump166(30);
+            CHECK166(sawTensileModal, "i1: TensileAnalysisDialog did not open");
+
+            // (i2) OriginPlotSetupDialog JA checkbox translation + ui_lint
+            QSettings &st166i = ApplicationWindow::getSettings();
+            const QVariant prevAutoPlot =
+                    st166i.value(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"));
+            st166i.setValue(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"), false);
+            bool sawPlotSetupModal = false;
+            QTimer::singleShot(120, w.w, [&]() {
+                QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+                if (dlg && dlg->objectName() == QLatin1String("OriginPlotSetupDialog")) {
+                    sawPlotSetupModal = true;
+                    QCheckBox *chkErr = dlg->findChild<QCheckBox *>(
+                            QStringLiteral("OriginPlotSetup_AttachErrCheck"));
+                    CHECK166(chkErr
+                                     && chkErr->text().contains(QString::fromUtf8("誤差列")),
+                             "i2: OriginPlotSetup_AttachErrCheck not translated to JA: "
+                                     << (chkErr ? chkErr->text().toStdString() : "<null>"));
+                    checkDialogLint(QStringLiteral("OriginPlotSetupDialog"),
+                                    "OriginPlotSetupDialog");
+                    dlg->reject();
+                }
+            });
+            w->plotColumnsFromTable(t, Graph::LineSymbols);
+            pump166(30);
+            if (prevAutoPlot.isValid())
+                st166i.setValue(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"), prevAutoPlot);
+            else
+                st166i.remove(QStringLiteral("/Origin/AutoPlotAllYWhenUnselected"));
+            CHECK166(sawPlotSetupModal, "i2: OriginPlotSetupDialog did not open");
+
+            // (i3) LinearFitXDialog JA translations + ui_lint
+            LinearFitXDialog linDlg(w.w, nullptr, t, w.w);
+            linDlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+            linDlg.show();
+            pump166(40);
+            auto *cbTheme = linDlg.findChild<QComboBox *>(QStringLiteral("xfThemeCombo_LinearFit"));
+            auto *btnManage =
+                    linDlg.findChild<QPushButton *>(QStringLiteral("xfManageThemeBtn_LinearFit"));
+            auto *chkApparent =
+                    linDlg.findChild<QCheckBox *>(QStringLiteral("linFitApparentCheck"));
+            auto *chkTwoPts = linDlg.findChild<QCheckBox *>(QStringLiteral("linFitTwoPtsCheck"));
+            auto *chkSumBox =
+                    linDlg.findChild<QCheckBox *>(QStringLiteral("linFitSummaryBoxCheck"));
+            auto *gbOut = linDlg.findChild<QGroupBox *>(QStringLiteral("xfOutputGroup_LinearFit"));
+            CHECK166(cbTheme && cbTheme->itemText(0) == QString::fromUtf8("<既定設定>"),
+                     "i3: xfThemeCombo_LinearFit default item not JA: "
+                             << (cbTheme ? cbTheme->itemText(0).toStdString() : "<null>"));
+            CHECK166(btnManage && btnManage->text() == QString::fromUtf8("管理..."),
+                     "i3: xfManageThemeBtn_LinearFit not JA: "
+                             << (btnManage ? btnManage->text().toStdString() : "<null>"));
+            CHECK166(chkApparent
+                             && chkApparent->text().contains(
+                                     QString::fromUtf8("見かけのフィット")),
+                     "i3: linFitApparentCheck not JA");
+            CHECK166(chkTwoPts && chkTwoPts->text() == QString::fromUtf8("2点フィット曲線"),
+                     "i3: linFitTwoPtsCheck not JA");
+            CHECK166(chkSumBox
+                             && chkSumBox->text()
+                                        == QString::fromUtf8("グラフにフィット結果ボックスを表示"),
+                     "i3: linFitSummaryBoxCheck not JA");
+            CHECK166(gbOut && gbOut->title() == QString::fromUtf8("出力"),
+                     "i3: xfOutputGroup_LinearFit title not JA");
+            bool foundRowsFromJa = false;
+            for (QLabel *lbl : linDlg.findChildren<QLabel *>()) {
+                if (lbl->text() == QString::fromUtf8("開始行:"))
+                    foundRowsFromJa = true;
+            }
+            CHECK166(foundRowsFromJa, "i3: 'Rows From:' label not translated to '開始行:'");
+            checkDialogLint(QStringLiteral("LinearFitXDialog"), "LinearFitXDialog");
+            linDlg.close();
         }
     }
 

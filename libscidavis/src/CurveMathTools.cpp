@@ -5635,11 +5635,14 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
     }
 
     QDialog dlg(app);
+    dlg.setObjectName(QStringLiteral("TensileAnalysisDialog"));
     dlg.setWindowTitle(QObject::tr("Tensile / 0.2% Proof Stress Analyzer"));
     dlg.setMinimumWidth(420);
     QFormLayout *form = new QFormLayout();
 
     QComboBox *cbSourceMode = new QComboBox(&dlg);
+    cbSourceMode->setObjectName(QStringLiteral("TensileSourceModeCombo"));
+    cbSourceMode->setAccessibleName(QObject::tr("Data Source"));
     if (!graphs.isEmpty())
         cbSourceMode->addItem(QObject::tr("Active Graph Curve"), 0);
     if (!tables.isEmpty())
@@ -6074,6 +6077,8 @@ void CurveMathTools::showTensileYieldDialog(ApplicationWindow *app)
 
     if (cbSourceMode->count() > 1)
         form->addRow(QObject::tr("Data Source:"), cbSourceMode);
+    else
+        cbSourceMode->hide();
     form->addRow(lblGraph, cbGraph);
     form->addRow(lblCurve, cbCurve);
     form->addRow(lblTable, cbTable);
@@ -10004,11 +10009,14 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
     }
 
     QDialog dlg(app);
+    dlg.setObjectName(QStringLiteral("WorkHardeningAnalysisDialog"));
     dlg.setWindowTitle(QObject::tr("Kocks-Mecking Work-Hardening & Considere Necking Analyzer"));
     dlg.setMinimumWidth(520);
     QFormLayout *form = new QFormLayout(&dlg);
 
     QComboBox *cbSourceMode = new QComboBox(&dlg);
+    cbSourceMode->setObjectName(QStringLiteral("WorkHardeningSourceModeCombo"));
+    cbSourceMode->setAccessibleName(QObject::tr("Data Source"));
     if (!graphs.isEmpty())
         cbSourceMode->addItem(QObject::tr("Active Graph Curve"), 0);
     if (!tables.isEmpty())
@@ -10237,6 +10245,8 @@ void CurveMathTools::showWorkHardeningDialog(ApplicationWindow *app)
 
     if (cbSourceMode->count() > 1)
         form->addRow(QObject::tr("Data Source:"), cbSourceMode);
+    else
+        cbSourceMode->hide();
     form->addRow(lblGraph, cbGraph);
     form->addRow(lblCurve, cbCurve);
     form->addRow(lblTable, cbTable);
@@ -12366,11 +12376,14 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
     }
 
     QDialog dlg(app);
+    dlg.setObjectName(QStringLiteral("XrdAnalysisDialog"));
     dlg.setWindowTitle(QObject::tr("XRD Peak, Scherrer & Williamson-Hall Analyzer"));
     dlg.setMinimumWidth(540);
     QFormLayout *form = new QFormLayout();
 
     QComboBox *cbSource = new QComboBox(&dlg);
+    cbSource->setObjectName(QStringLiteral("XrdSourceModeCombo"));
+    cbSource->setAccessibleName(QObject::tr("Data Source"));
     if (!graphs.isEmpty())
         cbSource->addItem(QObject::tr("Active Graph Curve"), 0);
     if (!tables.isEmpty())
@@ -12579,6 +12592,8 @@ void CurveMathTools::showXRDAnalyzerDialog(ApplicationWindow *app)
 
     if (cbSource->count() > 1)
         form->addRow(QObject::tr("Data Source:"), cbSource);
+    else
+        cbSource->hide();
     form->addRow(lblG, cbGraph);
     form->addRow(lblC, cbCurve);
     form->addRow(lblT, cbTable);
