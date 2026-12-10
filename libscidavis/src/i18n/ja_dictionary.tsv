@@ -8172,6 +8172,7 @@ Show/Hide Control Tabs	コントロールタブの表示/非表示
 Worksheet Dimensions...	ワークシートのサイズ...
 Set Column Values...	列値の設定...
 Set Column Values / Formula...	列値の設定...
+Set Matrix Values / Formula...	行列値の設定...
 Set Column Values (F(x)=)	列値の設定
 Add New Columns	新規列を追加
 Sort Ascending	昇順で並べ替え
@@ -8634,6 +8635,18 @@ Enable Data Point Labels	データ点ラベルを表示
 Y Value	Y 値
 (X, Y)	(X, Y)
 Row Index	行番号
+Label Column	ラベル列
+Auto (Label Column)	自動 (ラベル列)
+Auto Above	自動 (上)
+Offset X / Y (px)	オフセット X / Y (px)
+Offset X (px)	オフセット X (px)
+Offset Y (px)	オフセット Y (px)
+Above	上	PlotDialog
+Below	下	PlotDialog
+Left	左	PlotDialog
+Right	右	PlotDialog
+Center	中央	PlotDialog
+Decimal Places (n)	小数点以下の桁数 (n)
 Spl&ine	スプライン曲線(&I)	OriginStyleUiManager
 Color-Mapped S&catter (Z)...	カラーマップ散布図(Z 値で色分け)(&C)...	OriginStyleUiManager
 Pole &Figure (XRD)...	極点図(XRD)(&F)...	OriginStyleUiManager

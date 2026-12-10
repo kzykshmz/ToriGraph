@@ -458,6 +458,25 @@ bool MatrixView::eventFilter(QObject *watched, QEvent *event)
         const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
         if (mods == Qt::ControlModifier && ke->key() == Qt::Key_Q) {
             if (event->type() == QEvent::ShortcutOverride) {
+                QWidget *topWin = d_view_widget ? d_view_widget->window() : nullptr;
+                QMenu *matMenu = topWin
+                        ? topWin->findChild<QMenu *>(QStringLiteral("OriginMenu_Matrix"))
+                        : nullptr;
+                QAction *matAct = nullptr;
+                if (matMenu) {
+                    for (QAction *a : matMenu->actions()) {
+                        if (a && a->objectName() == QLatin1String("OriginActMatrixFormula")) {
+                            matAct = a;
+                            break;
+                        }
+                    }
+                }
+                if (matAct && matAct->isEnabled()
+                    && matAct->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Q)) {
+                    // Let Qt's QShortcutMap dispatch Ctrl+Q to OriginActMatrixFormula directly
+                    // (works for both real key events and gui.replay qt_sendShortcutOverrideEvent).
+                    return false;
+                }
                 event->accept();
                 return true;
             }

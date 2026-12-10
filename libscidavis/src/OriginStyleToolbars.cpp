@@ -1606,9 +1606,12 @@ void OriginStyleUiManager::updateFormulaButtonState(WindowKind kind, bool hasCol
     const QString baseTip = isMatrix ? tr("Set Matrix Values / Formula...")
                                      : tr("Set Column Values / Formula...");
     QString fullTip = baseTip;
-    if (d_act_col_props && !d_act_col_props->shortcut().isEmpty()) {
+    QAction *scAct = isMatrix ? d_act_mat_formula.data() : d_act_col_props;
+    if (scAct && !scAct->shortcut().isEmpty()) {
         fullTip += QStringLiteral(" (%1)")
-                           .arg(d_act_col_props->shortcut().toString(QKeySequence::NativeText));
+                           .arg(scAct->shortcut().toString(QKeySequence::NativeText));
+    } else if (enabled) {
+        fullTip += QStringLiteral(" (Ctrl+Q)");
     }
     d_col_btn_formula->setEnabled(enabled);
     d_col_btn_formula->setAccessibleName(baseTip);

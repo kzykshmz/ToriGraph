@@ -1229,6 +1229,7 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
     d_menu_matrix->clear();
     d_last_mat_menu_matrix = mat;
 
+    d_act_mat_formula.clear();
     if (mat && mat->d_future_matrix) {
         mat->d_future_matrix->fillProjectMenu(d_menu_matrix);
         for (QAction *ma : d_menu_matrix->actions()) {
@@ -1250,8 +1251,13 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
                 ma->setText(tr("Im&port Image"));
             }
             if (ma->shortcut() == QKeySequence(Qt::ALT | Qt::Key_Q)
-                || ma->shortcut() == QKeySequence(tr("Alt+Q"))) {
-                ma->setShortcut(QKeySequence());
+                || ma->shortcut() == QKeySequence(tr("Alt+Q"))
+                || ma->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Q)
+                || ma->objectName() == QLatin1String("OriginActMatrixFormula")) {
+                d_act_mat_formula = ma;
+                ma->setObjectName(QStringLiteral("OriginActMatrixFormula"));
+                ma->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
+                ma->setShortcutContext(Qt::WindowShortcut);
             }
         }
         d_menu_matrix->setTitle(tr("&Matrix"));
@@ -2203,10 +2209,19 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
         refreshActionTooltipWithShortcut(act, derivedTip);
     };
 
-    // Ctrl+Q opens Set Column Values on a Worksheet / Matrix in GUI 1.0.0 instead of quitting.
+    // Ctrl+Q opens Set Column Values on a Worksheet, or Assign Formula on a Matrix (no duplicate shortcut).
     if (d_app->actionCloseAllWindows)
         d_app->actionCloseAllWindows->setShortcut(QKeySequence());
-    setOriginKey(d_act_col_props, QKeySequence(Qt::CTRL | Qt::Key_Q));
+    if (kind == WindowKind::Matrix && d_act_mat_formula) {
+        if (d_act_col_props)
+            d_act_col_props->setShortcut(QKeySequence());
+        d_act_mat_formula->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
+        d_act_mat_formula->setShortcutContext(Qt::WindowShortcut);
+    } else {
+        if (d_act_mat_formula)
+            d_act_mat_formula->setShortcut(QKeySequence());
+        setOriginKey(d_act_col_props, QKeySequence(Qt::CTRL | Qt::Key_Q));
+    }
 
     // A-02: Ctrl+Shift+Z -> Redo (frees Ctrl+Y for Nonlinear Curve Fit).
     if (d_app->actionRedo) {
@@ -2367,6 +2382,8 @@ void OriginStyleUiManager::restoreClassicShortcuts()
         if (a)
             a->setShortcut(QKeySequence());
     }
+    if (d_act_mat_formula)
+        d_act_mat_formula->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Q));
     if (d_app->actionReimportData)
         d_app->actionReimportData->setShortcut(QKeySequence());
     if (d_app->actionRedo) {

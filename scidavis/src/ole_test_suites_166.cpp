@@ -903,7 +903,7 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
         }
         pump166(30);
         if (auto *cb = w->findChild<QComboBox *>(QStringLiteral("InspectorLegendFontFamily"))) {
-            CHECK166(cb->minimumWidth() >= 134,
+            CHECK166(cb->minimumWidth() >= 162,
                      "f: InspectorLegendFontFamily minimumWidth too small (" << cb->minimumWidth()
                                                                             << ")");
             if (cb->isVisible() && !cb->currentText().isEmpty()) {
@@ -913,6 +913,77 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
                                                                           << cb->width() << "px)");
             }
         }
+
+        // ---- g. Clean Streak R1 fixes: Matrix JA tooltip & menu Ctrl+Q, GuiReplay viewport, JA labels ----
+        w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        w->switchToJapanese();
+        w->activateSubWindow(mat);
+        pump166(30);
+        if (formulaBtn) {
+            CHECK166(formulaBtn->toolTip().contains(QString::fromUtf8("行列値の設定..."))
+                             && formulaBtn->toolTip().contains(QStringLiteral("Ctrl+Q")),
+                     "g: OriginTbCol_FormulaBtn JA Matrix tooltip mismatch: "
+                             << formulaBtn->toolTip().toStdString());
+        }
+        QAction *matActFound = nullptr;
+        if (QMenu *matMenu = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Matrix"))) {
+            for (QAction *a : matMenu->actions()) {
+                if (a && a->objectName() == QLatin1String("OriginActMatrixFormula")) {
+                    matActFound = a;
+                    break;
+                }
+            }
+        }
+        if (matActFound) {
+            CHECK166(matActFound->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Q),
+                     "g: OriginMenu_Matrix formula action must display Ctrl+Q");
+        } else {
+            CHECK166(false, "g: OriginActMatrixFormula missing in OriginMenu_Matrix");
+        }
+        if (matVp) {
+            matVp->setFocus(Qt::MouseFocusReason);
+            pump166(10);
+            QJsonObject rec;
+            rec[QStringLiteral("format")] = QStringLiteral("torigraph-gui-recording");
+            rec[QStringLiteral("version")] = 1;
+            rec[QStringLiteral("events")] = QJsonArray {
+                QJsonObject { { QStringLiteral("t"), 0.0 },
+                              { QStringLiteral("type"), QStringLiteral("key_press") },
+                              { QStringLiteral("target"), GuiEventRecorder::describeWidget(matVp, w.w) },
+                              { QStringLiteral("key"), int(Qt::Key_Q) },
+                              { QStringLiteral("mods"), QJsonArray { QStringLiteral("ctrl") } } }
+            };
+            GuiReplayOptions ropt;
+            ropt.speed = 0.0;
+            ropt.settleMs = 20;
+            ropt.timeoutMs = 5000;
+            ropt.shortcuts = true;
+            const GuiReplayResult rep = GuiEventRecorder::replay(w.w, rec, ropt);
+            pump166(20);
+            QDialog *mvDlg = mat->findChild<QDialog *>(QStringLiteral("MatrixValuesDialog"));
+            CHECK166(rep.ok && mvDlg && mvDlg->isVisible(),
+                     "g: gui.replay Ctrl+Q on Matrix viewport must open MatrixValuesDialog: "
+                             << rep.error.toStdString());
+            if (mvDlg) {
+                mvDlg->reject();
+                pump166(10);
+            }
+        }
+        CHECK166(QCoreApplication::translate("TableView", "Decimal Places (n)")
+                         == QString::fromUtf8("小数点以下の桁数 (n)"),
+                 "g: TableView 'Decimal Places (n)' JA translation mismatch");
+        CHECK166(QCoreApplication::translate("PlotDialog", "Label Column")
+                         == QString::fromUtf8("ラベル列"),
+                 "g: PlotDialog 'Label Column' JA translation mismatch");
+        CHECK166(QCoreApplication::translate("PlotDialog", "Auto (Label Column)")
+                         == QString::fromUtf8("自動 (ラベル列)"),
+                 "g: PlotDialog 'Auto (Label Column)' JA translation mismatch");
+        CHECK166(QCoreApplication::translate("PlotDialog", "Auto Above")
+                         == QString::fromUtf8("自動 (上)"),
+                 "g: PlotDialog 'Auto Above' JA translation mismatch");
+        CHECK166(QCoreApplication::translate("PlotDialog", "Offset X / Y (px)")
+                         == QString::fromUtf8("オフセット X / Y (px)"),
+                 "g: PlotDialog 'Offset X / Y (px)' JA translation mismatch");
     }
 
     if (g166Failures == 0) {

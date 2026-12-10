@@ -2203,9 +2203,21 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                         ++strayNonNum;
                     }
                 }
+                int otherValidNum = 0;
+                const int pasteEnd = startRowOffset + dataRowCount;
+                for (int r = 0; r < col->rowCount(); ++r) {
+                    if (r >= startRowOffset && r < pasteEnd) {
+                        r = pasteEnd - 1;
+                        continue;
+                    }
+                    if (!col->isInvalid(r))
+                        ++otherValidNum;
+                }
+                const int totalValid = otherValidNum + validNum;
                 const bool staysNumeric = strayNonNum == 0
-                        || (validNum >= 5
-                            && qint64(validNum) * 10 >= qint64(validNum + strayNonNum) * 9);
+                        || (totalValid >= 5
+                            && (qint64(totalValid) * 10 >= qint64(totalValid + strayNonNum) * 9
+                                || (otherValidNum >= 5 && strayNonNum == 1)));
                 if (staysNumeric) {
                     if (dataRowCount > 0) {
                         col->setInvalid(

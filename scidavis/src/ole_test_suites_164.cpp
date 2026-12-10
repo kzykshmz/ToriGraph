@@ -887,6 +887,52 @@ int runSuite164SpecDataRegressions(ApplicationWindow *)
         }
     }
 
+    // ---- 164l (S-18 Clean Streak R1): 2-row paste_tsv with OVER+ND keeps 8-row numeric col ----
+    {
+        AppWinGuard164 guard(new ApplicationWindow());
+        ApplicationWindow *w = guard.app;
+        Table *t = w->newTable(QStringLiteral("Paste8Rows"), 10, 3);
+        for (int r = 0; r < 8; ++r) {
+            t->setCell(r, 0, double(r));
+            t->setCell(r, 1, 0.1 * (r + 1));
+            t->setCell(r, 2, 0.2 * (r + 1));
+        }
+        PythonAutomationServer srv(w);
+        QJsonObject req;
+        req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+        req[QStringLiteral("id")] = 1;
+        req[QStringLiteral("method")] = QStringLiteral("table.paste_tsv");
+        req[QStringLiteral("params")] = QJsonObject {
+            { QStringLiteral("table"), QStringLiteral("Paste8Rows") },
+            { QStringLiteral("text"), QStringLiteral("8\tOVER\t0.1\n9\tND\t0.2") },
+            { QStringLiteral("header"), false },
+            { QStringLiteral("start_row"), 8 },
+            { QStringLiteral("start_col"), 0 }
+        };
+        const QJsonObject resp = srv.handleRpcRequest(req);
+        CHECK164(resp.contains(QStringLiteral("result")), "164l: paste_tsv RPC failed");
+        Column *colB = t->column(1);
+        CHECK164(colB && colB->columnMode() == SciDAVis::ColumnMode::Numeric,
+                 "164l: 8-row numeric col must stay Numeric after pasting OVER+ND");
+        CHECK164(colB && colB->isInvalid(8)
+                         && future::Table::mixedCellText(colB, 8) == QStringLiteral("OVER"),
+                 "164l: row 8 must store 'OVER' as mixed cell text");
+        CHECK164(colB && colB->isInvalid(9)
+                         && future::Table::mixedCellText(colB, 9).isEmpty(),
+                 "164l: row 9 missing token 'ND' must remain missing sentinel");
+
+        req[QStringLiteral("id")] = 2;
+        req[QStringLiteral("method")] = QStringLiteral("plot.xy");
+        req[QStringLiteral("params")] = QJsonObject {
+            { QStringLiteral("table"), QStringLiteral("Paste8Rows") },
+            { QStringLiteral("x"), t->colLabel(0) },
+            { QStringLiteral("ys"), QJsonArray { t->colLabel(1) } }
+        };
+        const QJsonObject plotResp = srv.handleRpcRequest(req);
+        CHECK164(plotResp.contains(QStringLiteral("result")),
+                 "164l: plot.xy on numeric col with mixed OVER+ND must succeed");
+    }
+
     std::cout << "Suite 164 PASS" << std::endl;
     return 0;
 }
