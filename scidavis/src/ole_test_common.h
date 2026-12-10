@@ -742,5 +742,6 @@ int runSuite160ScaleInvariantStatistics(ApplicationWindow *mw);
 int runSuite161RpcParamAndSdkHardening(ApplicationWindow *mw);
 int runSuite162CurveColumnBookkeeping(ApplicationWindow *mw);
 int runSuite163FuzzCampaignRegressions(ApplicationWindow *mw);
+int runSuite164SpecDataRegressions(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

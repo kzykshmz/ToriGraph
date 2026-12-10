@@ -73,6 +73,7 @@
 #include <mutex>
 #include <QRegularExpression>
 #include <QSet>
+#include <QSettings>
 #if QT_VERSION >= QT_VERSION_CHECK(5, 10, 0)
 #include <QRandomGenerator>
 #endif
@@ -245,6 +246,65 @@ QString Table::migrateLegacyLogToLn(const QString &formula)
     return out;
 }
 
+bool Table::migrateLegacyUserFunctionsInSettings(QSettings &settings)
+{
+    static const char *const kUserFunctionKeys[] = {
+        "FitFunctions",
+        "SurfaceFunctions",
+        "xFunctions",
+        "yFunctions",
+        "rFunctions",
+        "thetaFunctions",
+    };
+
+    settings.beginGroup(QStringLiteral("UserFunctions"));
+    if (settings.value(QStringLiteral("FormulaLogBase"), 0).toInt() >= 10) {
+        settings.endGroup();
+        return false;
+    }
+
+    bool anyChanged = false;
+    for (const char *rawKey : kUserFunctionKeys) {
+        const QString key = QString::fromLatin1(rawKey);
+        if (!settings.contains(key))
+            continue;
+        const QStringList entries = settings.value(key).toStringList();
+        if (entries.isEmpty())
+            continue;
+
+        QStringList updated;
+        updated.reserve(entries.size());
+        bool keyChanged = false;
+        for (const QString &entry : entries) {
+            QString migratedEntry = entry;
+            if (key == QLatin1String("FitFunctions")) {
+                const int eqPos = entry.indexOf(QLatin1Char('='));
+                if (eqPos >= 0) {
+                    const QString rhs = entry.mid(eqPos + 1);
+                    const QString migratedRhs = migrateLegacyLogToLn(rhs);
+                    if (migratedRhs != rhs)
+                        migratedEntry = entry.left(eqPos + 1) + migratedRhs;
+                } else {
+                    migratedEntry = migrateLegacyLogToLn(entry);
+                }
+            } else {
+                migratedEntry = migrateLegacyLogToLn(entry);
+            }
+            if (migratedEntry != entry)
+                keyChanged = true;
+            updated.append(migratedEntry);
+        }
+        if (keyChanged) {
+            settings.setValue(key, updated);
+            anyChanged = true;
+        }
+    }
+
+    settings.setValue(QStringLiteral("FormulaLogBase"), 10);
+    settings.endGroup();
+    return anyChanged;
+}
+
 QString Table::migrateLegacyCellArgs(const QString &formula)
 {
     if (formula.isEmpty() || !formula.contains(QLatin1String("cell")))
@@ -358,12 +418,14 @@ Table::Table(int rows, int columns, const QString &name)
     : AbstractPart(name), d_plot_menu(0), d_table_private(*this)
 #endif
 {
-    const bool originColNames =
-            qApp && qApp->property("_tg_origin_pro_ui_style").toBool();
-    // set initial number of rows and columns
+    // A-01: Default new-table column short names are A, B, C... across UI modes,
+    // while preserving legacy explicit 4-arg API calls (newTable(r, c, name, legend))
+    // when not in Origin mode.
+    const bool originStyle = qApp && qApp->property("_tg_origin_pro_ui_style").toBool();
+    const bool legacyExplicitApi = !originStyle && !name.isEmpty();
     QList<Column *> cols;
     for (int i = 0; i < columns; i++) {
-        const QString colName = originColNames ? originColumnLetter(i) : QString::number(i + 1);
+        const QString colName = legacyExplicitApi ? QString::number(i + 1) : originColumnLetter(i);
         Column *new_col = new Column(colName, SciDAVis::ColumnMode::Numeric);
         new_col->setPlotDesignation(i == 0 ? SciDAVis::X : SciDAVis::Y);
         cols << new_col;
@@ -462,14 +524,11 @@ Column *Table::column(const QString &name, bool legacy_kludge) const
         }
     }
 
-    // OriginPro-compatible fallback for formula lookup (!legacy_kludge):
-    // match Long Name or Excel/Origin column letter ("A"->0, "B"->1, ...) or 1-based index
+    // A-32 unified lookup order (!legacy_kludge):
+    // (1) exact short name (matched above)
+    // (2) positional index (Excel letter A/B/... or 1-based number 1/2/...)
+    // (3) exact long name, then unambiguous case-insensitive short/long name fallback
     if (!legacy_kludge && !name.isEmpty()) {
-        for (int i = 0; i < columnCount(); i++) {
-            Column *col = d_table_private.column(i);
-            if (!col->longName().isEmpty() && col->longName() == name)
-                return col;
-        }
         auto isUpperAlphaName = [](const QString &s) {
             if (s.isEmpty())
                 return false;
@@ -527,6 +586,29 @@ Column *Table::column(const QString &name, bool legacy_kludge) const
             return ok ? v : 0;
         };
 
+        if (isUpperAlphaName(name) && !tableHasPositionLikeName(isUpperAlphaName, letterIndex)) {
+            int alphaIdx = 0;
+            for (const QChar ch : name) {
+                alphaIdx = alphaIdx * 26 + (ch.unicode() - QLatin1Char('A').unicode() + 1);
+                if (alphaIdx > columnCount())
+                    break;
+            }
+            if (alphaIdx >= 1 && alphaIdx <= columnCount())
+                return d_table_private.column(alphaIdx - 1);
+        }
+
+        bool okNum = false;
+        const int oneBased = name.toInt(&okNum);
+        if (okNum && oneBased >= 1 && oneBased <= columnCount()
+            && !tableHasPositionLikeName(isDigitName, digitIndex))
+            return d_table_private.column(oneBased - 1);
+
+        for (int i = 0; i < columnCount(); i++) {
+            Column *col = d_table_private.column(i);
+            if (!col->longName().isEmpty() && col->longName() == name)
+                return col;
+        }
+
         // Unambiguous case-insensitive fallback for column short name, then long name (A-32).
         // If multiple columns share the case-insensitive name, refuse fallback cleanly.
         Column *ciShortMatch = nullptr;
@@ -557,23 +639,6 @@ Column *Table::column(const QString &name, bool legacy_kludge) const
             return ciLongMatch;
         if (ciLongCount > 1)
             return NULL;
-
-        if (isUpperAlphaName(name) && !tableHasPositionLikeName(isUpperAlphaName, letterIndex)) {
-            int alphaIdx = 0;
-            for (const QChar ch : name) {
-                alphaIdx = alphaIdx * 26 + (ch.unicode() - QLatin1Char('A').unicode() + 1);
-                if (alphaIdx > columnCount())
-                    break;
-            }
-            if (alphaIdx >= 1 && alphaIdx <= columnCount())
-                return d_table_private.column(alphaIdx - 1);
-        }
-
-        bool okNum = false;
-        const int oneBased = name.toInt(&okNum);
-        if (okNum && oneBased >= 1 && oneBased <= columnCount()
-            && !tableHasPositionLikeName(isDigitName, digitIndex))
-            return d_table_private.column(oneBased - 1);
     }
 
     return NULL;
@@ -660,6 +725,82 @@ private:
     bool d_first_redo = true;
     std::shared_ptr<QPointer<TableView>> d_started;
 };
+
+class ColumnMixedTextsMapCmd : public QUndoCommand
+{
+public:
+    ColumnMixedTextsMapCmd(Table *table, Column *col, const QVariantMap &oldMap,
+                           const QVariantMap &newMap)
+        : QUndoCommand(QObject::tr("Update mixed cell texts")),
+          d_table(table),
+          d_col(col),
+          d_old(oldMap),
+          d_new(newMap)
+    {
+    }
+    void redo() override { apply(d_new); }
+    void undo() override { apply(d_old); }
+
+private:
+    void apply(const QVariantMap &m)
+    {
+        if (!d_col)
+            return;
+        d_col->setProperty("_tg_mixed_texts", m.isEmpty() ? QVariant() : QVariant(m));
+        if (d_table) {
+            const int colIdx = d_table->columnIndex(d_col);
+            const int rows = d_table->rowCount();
+            if (colIdx >= 0 && rows > 0)
+                emit d_table->dataChanged(0, colIdx, rows - 1, colIdx);
+        }
+    }
+
+    QPointer<Table> d_table;
+    QPointer<Column> d_col;
+    QVariantMap d_old;
+    QVariantMap d_new;
+};
+
+void pushMixedTextsMapChange(Table *tbl, Column *col, const QVariantMap &oldMap,
+                             const QVariantMap &newMap)
+{
+    if (!col || oldMap == newMap)
+        return;
+    if (tbl && tbl->undoStack()) {
+        tbl->undoStack()->push(new ColumnMixedTextsMapCmd(tbl, col, oldMap, newMap));
+    } else {
+        col->setProperty("_tg_mixed_texts", newMap.isEmpty() ? QVariant() : QVariant(newMap));
+        if (tbl) {
+            const int colIdx = tbl->columnIndex(col);
+            const int rows = tbl->rowCount();
+            if (colIdx >= 0 && rows > 0)
+                emit tbl->dataChanged(0, colIdx, rows - 1, colIdx);
+        }
+    }
+}
+
+class MixedShiftSuppressMarkerCmd : public QUndoCommand
+{
+public:
+    MixedShiftSuppressMarkerCmd(Table *table, bool opening)
+        : d_table(table), d_opening(opening)
+    {
+    }
+    void redo() override
+    {
+        if (d_table)
+            d_table->adjustMixedShiftSuppressDepth(d_opening ? 1 : -1);
+    }
+    void undo() override
+    {
+        if (d_table)
+            d_table->adjustMixedShiftSuppressDepth(d_opening ? -1 : 1);
+    }
+
+private:
+    QPointer<Table> d_table;
+    bool d_opening;
+};
 } // namespace
 
 void Table::insertColumns(int before, QList<Column *> new_cols)
@@ -736,10 +877,23 @@ void Table::removeRows(int first, int count)
         return;
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: remove %2 row(s)").arg(name()).arg(count));
+    exec(new MixedShiftSuppressMarkerCmd(this, true));
     int end = d_table_private.columnCount();
-    for (int col = 0; col < end; col++)
-        d_table_private.column(col)->removeRows(first, count);
+    QVector<QPair<Column *, QVariantMap>> oldMixed;
+    oldMixed.reserve(end);
+    for (int col = 0; col < end; col++) {
+        Column *c = d_table_private.column(col);
+        oldMixed.append(qMakePair(c, mixedCellTextsMap(c)));
+        c->removeRows(first, count);
+        shiftMixedCellTextsOnRowsRemoved(c, first, count);
+    }
+    for (const auto &entry : oldMixed) {
+        const QVariantMap next = mixedCellTextsMap(entry.first);
+        if (next != entry.second)
+            pushMixedTextsMapChange(this, entry.first, entry.second, next);
+    }
     exec(new TableSetNumberOfRowsCmd(d_table_private, d_table_private.rowCount() - count));
+    exec(new MixedShiftSuppressMarkerCmd(this, false));
     endMacro();
     RESET_CURSOR;
 }
@@ -751,10 +905,23 @@ void Table::insertRows(int before, int count)
     WAIT_CURSOR;
     int new_row_count = rowCount() + count;
     beginMacro(QObject::tr("%1: insert %2 row(s)").arg(name()).arg(count));
+    exec(new MixedShiftSuppressMarkerCmd(this, true));
     int end = d_table_private.columnCount();
-    for (int col = 0; col < end; col++)
-        d_table_private.column(col)->insertRows(before, count);
+    QVector<QPair<Column *, QVariantMap>> oldMixed;
+    oldMixed.reserve(end);
+    for (int col = 0; col < end; col++) {
+        Column *c = d_table_private.column(col);
+        oldMixed.append(qMakePair(c, mixedCellTextsMap(c)));
+        c->insertRows(before, count);
+        shiftMixedCellTextsOnRowsInserted(c, before, count);
+    }
+    for (const auto &entry : oldMixed) {
+        const QVariantMap next = mixedCellTextsMap(entry.first);
+        if (next != entry.second)
+            pushMixedTextsMapChange(this, entry.first, entry.second, next);
+    }
     setRowCount(new_row_count);
+    exec(new MixedShiftSuppressMarkerCmd(this, false));
     endMacro();
     RESET_CURSOR;
 }
@@ -766,14 +933,29 @@ void Table::setRowCount(int new_size)
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: set the number of rows to %2").arg(name()).arg(new_size));
     if (new_size < d_table_private.rowCount()) {
+        exec(new MixedShiftSuppressMarkerCmd(this, true));
         int end = d_table_private.columnCount();
+        QVector<QPair<Column *, QVariantMap>> oldMixed;
+        oldMixed.reserve(end);
         for (int col = 0; col < end; col++) {
             Column *col_ptr = d_table_private.column(col);
-            if (col_ptr->rowCount() > new_size)
-                col_ptr->removeRows(new_size, col_ptr->rowCount() - new_size);
+            if (col_ptr->rowCount() > new_size) {
+                oldMixed.append(qMakePair(col_ptr, mixedCellTextsMap(col_ptr)));
+                const int removeCount = col_ptr->rowCount() - new_size;
+                col_ptr->removeRows(new_size, removeCount);
+                shiftMixedCellTextsOnRowsRemoved(col_ptr, new_size, removeCount);
+            }
         }
+        for (const auto &entry : oldMixed) {
+            const QVariantMap next = mixedCellTextsMap(entry.first);
+            if (next != entry.second)
+                pushMixedTextsMapChange(this, entry.first, entry.second, next);
+        }
+        exec(new TableSetNumberOfRowsCmd(d_table_private, new_size));
+        exec(new MixedShiftSuppressMarkerCmd(this, false));
+    } else {
+        exec(new TableSetNumberOfRowsCmd(d_table_private, new_size));
     }
-    exec(new TableSetNumberOfRowsCmd(d_table_private, new_size));
     endMacro();
     RESET_CURSOR;
 }
@@ -806,6 +988,7 @@ QStringList Table::nextSequentialColumnNames(int count) const
         return out;
     QSet<QString> existing;
     int maxNum = columnCount();
+    int digitCount = 0;
     int alphaCount = 0;
     int maxAlphaIdx = columnCount() - 1;
     auto parseAlphaIdx = [](const QString &nm) -> int {
@@ -827,8 +1010,11 @@ QStringList Table::nextSequentialColumnNames(int count) const
         existing.insert(nm);
         bool ok = false;
         const int v = nm.toInt(&ok);
-        if (ok && v > maxNum)
-            maxNum = v;
+        if (ok) {
+            ++digitCount;
+            if (v > maxNum)
+                maxNum = v;
+        }
         const int aIdx = parseAlphaIdx(nm);
         if (aIdx >= 0) {
             ++alphaCount;
@@ -836,8 +1022,8 @@ QStringList Table::nextSequentialColumnNames(int count) const
                 maxAlphaIdx = aIdx;
         }
     }
-    const bool originStyle = qApp && qApp->property("_tg_origin_pro_ui_style").toBool();
-    const bool useAlpha = originStyle || (columnCount() > 0 && alphaCount == columnCount());
+    Q_UNUSED(alphaCount);
+    const bool useAlpha = (columnCount() == 0) || (digitCount != columnCount());
     out.reserve(count);
     if (useAlpha) {
         int cand = qMax(0, maxAlphaIdx + 1);
@@ -1092,6 +1278,10 @@ void Table::copySelectionWithHeaders()
                                 static_cast<Double2StringFilter *>(col_ptr->outputFilter());
                         cellOut = noSeparators.toString(
                                 col_ptr->valueAt(r), copyNumberFormat(out_fltr->numericFormat()), 16);
+                    } else if (col_ptr->isInvalid(r)) {
+                        const QString mixed = mixedCellText(col_ptr, r);
+                        if (!mixed.isEmpty())
+                            cellOut = mixed;
                     }
                 } else if (!col_ptr->isInvalid(r) && col_ptr->rowCount() > r) {
                     cellOut = text(r, c);
@@ -2941,30 +3131,38 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
         inner.replace(QLatin1String("\\\\"), QLatin1String("\\"));
         return inner;
     };
+    auto encodeQuoted = [](const QString &raw) -> QString {
+        QString esc = raw;
+        esc.replace(QLatin1Char('\\'), QLatin1String("\\\\"));
+        esc.replace(QLatin1Char('"'), QLatin1String("\\\""));
+        return QLatin1Char('"') + esc + QLatin1Char('"');
+    };
+    const QString thisName = name();
+    const QString thisPath = path();
+    auto matchesThisTableName = [&](const QString &tableName) -> bool {
+        if (tableName.isEmpty() || thisName.isEmpty())
+            return false;
+        if (tableName == thisName)
+            return true;
+        if (tableName.contains(QLatin1Char('/')) && !thisPath.isEmpty()) {
+            return thisPath == tableName
+                    || thisPath.endsWith(QLatin1Char('/') + tableName);
+        }
+        return false;
+    };
 
-    auto rewriteColToken = [&](const QString &rawArg, bool isBareIdent) -> QString {
-        const QString trimmed = rawArg.trimmed();
-        if (trimmed.isEmpty())
-            return rawArg;
-
-        const bool quoted = !isBareIdent && trimmed.size() >= 2
-                && trimmed.startsWith(QLatin1Char('"')) && trimmed.endsWith(QLatin1Char('"'));
-        const QString key = quoted ? decodeQuoted(trimmed) : trimmed;
-        if (key.isEmpty() || key.contains(QLatin1Char('/')))
-            return rawArg;
-
+    enum class TokenRewriteKind { Unchanged, Rewritten, Deleted };
+    auto resolveColTokenChange = [&](const QString &key, bool quoted,
+                                     QString *newTokenOut) -> TokenRewriteKind {
         const int namedIdx = findOldColByExactShortOrLong(key);
         if (namedIdx >= 0) {
             if (removedOldColIndices.contains(namedIdx)
-                && (isUpperAlphaName(key) || isDigitName(key))) {
-                const QString deletedLit = QStringLiteral("\"__deleted_col_%1__\"").arg(key);
-                return isBareIdent ? (QStringLiteral("col(") + deletedLit + QLatin1Char(')'))
-                                   : deletedLit;
-            }
-            return rawArg;
+                && (isUpperAlphaName(key) || isDigitName(key)))
+                return TokenRewriteKind::Deleted;
+            return TokenRewriteKind::Unchanged;
         }
         if (namedIdx == -2)
-            return rawArg;
+            return TokenRewriteKind::Unchanged;
 
         // Positional resolution (when not matched by name)
         int oldPosIdx = -1;
@@ -2983,199 +3181,352 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
             }
         }
         if (oldPosIdx < 0)
-            return rawArg;
+            return TokenRewriteKind::Unchanged;
 
-        if (removedOldColIndices.contains(oldPosIdx)) {
-            const QString deletedLit = QStringLiteral("\"__deleted_col_%1__\"").arg(key);
-            return isBareIdent ? (QStringLiteral("col(") + deletedLit + QLatin1Char(')'))
-                               : deletedLit;
-        }
+        if (removedOldColIndices.contains(oldPosIdx))
+            return TokenRewriteKind::Deleted;
+
         const int newIdx = oldToNewColIdx.value(oldPosIdx, oldPosIdx);
         if (newIdx == oldPosIdx)
+            return TokenRewriteKind::Unchanged;
+
+        if (newTokenOut)
+            *newTokenOut = isAlphaPos ? originColumnLetter(newIdx) : QString::number(newIdx + 1);
+        return TokenRewriteKind::Rewritten;
+    };
+
+    auto rewriteColToken = [&](const QString &rawArg, bool isBareIdent, bool isSelfTarget,
+                               bool allowCrossTablePath) -> QString {
+        int leadLen = 0;
+        while (leadLen < rawArg.size() && rawArg.at(leadLen).isSpace())
+            ++leadLen;
+        int trailLen = 0;
+        while (trailLen < rawArg.size() - leadLen
+               && rawArg.at(rawArg.size() - 1 - trailLen).isSpace())
+            ++trailLen;
+        const QString leadWs = rawArg.left(leadLen);
+        const QString trailWs = rawArg.right(trailLen);
+        const QString trimmed = rawArg.mid(leadLen, rawArg.size() - leadLen - trailLen);
+        if (trimmed.isEmpty())
             return rawArg;
 
-        const QString newToken =
-                isAlphaPos ? originColumnLetter(newIdx) : QString::number(newIdx + 1);
-        return quoted ? (QLatin1Char('"') + newToken + QLatin1Char('"')) : newToken;
+        const bool quoted = !isBareIdent && trimmed.size() >= 2
+                && trimmed.startsWith(QLatin1Char('"')) && trimmed.endsWith(QLatin1Char('"'));
+        const QString key = quoted ? decodeQuoted(trimmed) : trimmed;
+        if (key.isEmpty())
+            return rawArg;
+
+        if (key.contains(QLatin1Char('/'))) {
+            if (!allowCrossTablePath || !quoted)
+                return rawArg;
+            const int slash = key.lastIndexOf(QLatin1Char('/'));
+            if (slash <= 0 || slash + 1 >= key.size())
+                return rawArg;
+            QString tablePrefix = key.left(slash);
+            const bool escapedSlash = tablePrefix.endsWith(QLatin1Char('\\'));
+            const QString logicalTable =
+                    escapedSlash ? tablePrefix.left(tablePrefix.size() - 1) : tablePrefix;
+            if (!matchesThisTableName(logicalTable))
+                return rawArg;
+            const QString colKey = key.mid(slash + 1);
+            QString newToken;
+            const TokenRewriteKind kind = resolveColTokenChange(colKey, true, &newToken);
+            if (kind == TokenRewriteKind::Unchanged)
+                return rawArg;
+            if (kind == TokenRewriteKind::Deleted) {
+                const QString deletedText = QStringLiteral("__deleted_col_%1__").arg(key);
+                return leadWs + encodeQuoted(deletedText) + trailWs;
+            }
+            const QString updatedPath = tablePrefix + QLatin1Char('/') + newToken;
+            return leadWs + encodeQuoted(updatedPath) + trailWs;
+        }
+
+        if (!isSelfTarget)
+            return rawArg;
+
+        QString newToken;
+        const TokenRewriteKind kind = resolveColTokenChange(key, quoted, &newToken);
+        if (kind == TokenRewriteKind::Unchanged)
+            return rawArg;
+        if (kind == TokenRewriteKind::Deleted) {
+            const QString deletedLit = encodeQuoted(QStringLiteral("__deleted_col_%1__").arg(key));
+            return leadWs
+                    + (isBareIdent ? (QStringLiteral("col(") + deletedLit + QLatin1Char(')'))
+                                   : deletedLit)
+                    + trailWs;
+        }
+        return leadWs + (quoted ? encodeQuoted(newToken) : newToken) + trailWs;
     };
 
-    std::function<QString(const QString &)> rewriteExpr = [&](const QString &expr) -> QString {
-        if (expr.isEmpty())
-            return expr;
-        QString out;
-        out.reserve(expr.size());
-        const int n = expr.size();
-        int i = 0;
-        QSet<QString> assignedVars;
+    auto rewriteExprForTable = [&](const QString &expr, bool isSelfTarget) -> QString {
+        std::function<QString(const QString &)> rewriteExpr = [&](const QString &subExpr) -> QString {
+            if (subExpr.isEmpty())
+                return subExpr;
+            QString out;
+            out.reserve(subExpr.size());
+            const int n = subExpr.size();
+            int i = 0;
+            QSet<QString> assignedVars;
 
-        while (i < n) {
-            const QChar c = expr.at(i);
-            if (c == QLatin1Char('"')) {
-                const int s = i++;
-                while (i < n) {
-                    if (expr.at(i) == QLatin1Char('\\') && i + 1 < n) {
-                        i += 2;
+            while (i < n) {
+                const QChar c = subExpr.at(i);
+                if (c == QLatin1Char('"')) {
+                    const int s = i++;
+                    while (i < n) {
+                        if (subExpr.at(i) == QLatin1Char('\\') && i + 1 < n) {
+                            i += 2;
+                            continue;
+                        }
+                        if (subExpr.at(i++) == QLatin1Char('"'))
+                            break;
+                    }
+                    out.append(subExpr.midRef(s, i - s));
+                    continue;
+                }
+                if (c == QLatin1Char('#')) {
+                    const int s = i;
+                    while (i < n && subExpr.at(i) != QLatin1Char('\n'))
+                        ++i;
+                    out.append(subExpr.midRef(s, i - s));
+                    continue;
+                }
+                if (c.isDigit()
+                    || (c == QLatin1Char('.') && i + 1 < n && subExpr.at(i + 1).isDigit())) {
+                    const int s = i;
+                    while (i < n
+                           && (subExpr.at(i).isDigit() || subExpr.at(i) == QLatin1Char('.')))
+                        ++i;
+                    if (i < n
+                        && (subExpr.at(i) == QLatin1Char('e')
+                            || subExpr.at(i) == QLatin1Char('E'))) {
+                        int j = i + 1;
+                        if (j < n
+                            && (subExpr.at(j) == QLatin1Char('+')
+                                || subExpr.at(j) == QLatin1Char('-')))
+                            ++j;
+                        if (j < n && subExpr.at(j).isDigit()) {
+                            i = j;
+                            while (i < n && subExpr.at(i).isDigit())
+                                ++i;
+                        }
+                    }
+                    out.append(subExpr.midRef(s, i - s));
+                    continue;
+                }
+                if (c.isLetter() || c == QLatin1Char('_')) {
+                    const int start = i++;
+                    while (i < n
+                           && (subExpr.at(i).isLetterOrNumber()
+                               || subExpr.at(i) == QLatin1Char('_')))
+                        ++i;
+                    const QString ident = subExpr.mid(start, i - start);
+                    int look = i;
+                    while (look < n && subExpr.at(look).isSpace())
+                        ++look;
+
+                    if (look < n && subExpr.at(look) == QLatin1Char('(')) {
+                        const bool isColFn = (ident == QLatin1String("col")
+                                              || ident == QLatin1String("column")
+                                              || ident == QLatin1String("column_")
+                                              || ident == QLatin1String("wcol")
+                                              || ident == QLatin1String("cell_"));
+                        const bool isTableColFn = (ident == QLatin1String("tablecol")
+                                                   || ident == QLatin1String("column__"));
+                        const bool isLowerCell = (ident == QLatin1String("cell"));
+                        const bool isCapCell = (ident == QLatin1String("Cell"));
+                        if (isColFn || isTableColFn || isLowerCell || isCapCell) {
+                            QStringList args;
+                            QString cur;
+                            int depth = 1;
+                            int pos = look + 1;
+                            int closePos = -1;
+                            while (pos < n && depth > 0) {
+                                const QChar ch = subExpr.at(pos);
+                                if (ch == QLatin1Char('"')) {
+                                    const int sStart = pos++;
+                                    while (pos < n) {
+                                        if (subExpr.at(pos) == QLatin1Char('\\') && pos + 1 < n) {
+                                            pos += 2;
+                                            continue;
+                                        }
+                                        if (subExpr.at(pos++) == QLatin1Char('"'))
+                                            break;
+                                    }
+                                    cur.append(subExpr.midRef(sStart, pos - sStart));
+                                    continue;
+                                }
+                                if (ch == QLatin1Char('(')) {
+                                    ++depth;
+                                    cur.append(ch);
+                                } else if (ch == QLatin1Char(')')) {
+                                    --depth;
+                                    if (depth == 0) {
+                                        closePos = pos;
+                                        break;
+                                    }
+                                    cur.append(ch);
+                                } else if (ch == QLatin1Char(',') && depth == 1) {
+                                    args.append(cur);
+                                    cur.clear();
+                                } else {
+                                    cur.append(ch);
+                                }
+                                ++pos;
+                            }
+                            if (closePos >= 0) {
+                                args.append(cur);
+                                if (isTableColFn && args.size() >= 2) {
+                                    const QString tblArgTrim = args.at(0).trimmed();
+                                    const bool tblQuoted = tblArgTrim.size() >= 2
+                                            && tblArgTrim.startsWith(QLatin1Char('"'))
+                                            && tblArgTrim.endsWith(QLatin1Char('"'));
+                                    const QString tblName = tblQuoted ? decodeQuoted(tblArgTrim)
+                                                                      : tblArgTrim;
+                                    const bool targetsThis = matchesThisTableName(tblName);
+                                    QStringList rewrittenArgs;
+                                    rewrittenArgs.reserve(args.size());
+                                    for (int ai = 0; ai < args.size(); ++ai) {
+                                        if (ai == 1) {
+                                            if (targetsThis)
+                                                rewrittenArgs.append(rewriteColToken(
+                                                        args.at(ai), false, true, false));
+                                            else if (args.at(ai).contains(QLatin1Char('(')))
+                                                rewrittenArgs.append(rewriteExpr(args.at(ai)));
+                                            else
+                                                rewrittenArgs.append(args.at(ai));
+                                        } else {
+                                            rewrittenArgs.append(rewriteExpr(args.at(ai)));
+                                        }
+                                    }
+                                    out.append(ident);
+                                    out.append(subExpr.midRef(i, look - i));
+                                    out.append(QLatin1Char('('));
+                                    out.append(rewrittenArgs.join(QLatin1Char(',')));
+                                    out.append(QLatin1Char(')'));
+                                    i = closePos + 1;
+                                    continue;
+                                }
+
+                                int colArgIdx = -1;
+                                if (isColFn && !args.isEmpty())
+                                    colArgIdx = 0;
+                                else if (isCapCell && args.size() == 2)
+                                    colArgIdx = 1;
+                                else if (isLowerCell && args.size() == 2)
+                                    colArgIdx = args.at(0).trimmed().startsWith(QLatin1Char('"'))
+                                            ? 0
+                                            : 1;
+
+                                if (colArgIdx >= 0) {
+                                    QStringList rewrittenArgs;
+                                    rewrittenArgs.reserve(args.size());
+                                    for (int ai = 0; ai < args.size(); ++ai) {
+                                        if (ai == colArgIdx)
+                                            rewrittenArgs.append(rewriteColToken(
+                                                    args.at(ai), false, isSelfTarget, true));
+                                        else
+                                            rewrittenArgs.append(rewriteExpr(args.at(ai)));
+                                    }
+                                    out.append(ident);
+                                    out.append(subExpr.midRef(i, look - i));
+                                    out.append(QLatin1Char('('));
+                                    out.append(rewrittenArgs.join(QLatin1Char(',')));
+                                    out.append(QLatin1Char(')'));
+                                    i = closePos + 1;
+                                    continue;
+                                }
+                            }
+                        }
+                        out.append(ident);
                         continue;
                     }
-                    if (expr.at(i++) == QLatin1Char('"'))
-                        break;
-                }
-                out.append(expr.midRef(s, i - s));
-                continue;
-            }
-            if (c == QLatin1Char('#')) {
-                const int s = i;
-                while (i < n && expr.at(i) != QLatin1Char('\n'))
-                    ++i;
-                out.append(expr.midRef(s, i - s));
-                continue;
-            }
-            if (c.isDigit()
-                || (c == QLatin1Char('.') && i + 1 < n && expr.at(i + 1).isDigit())) {
-                const int s = i;
-                while (i < n && (expr.at(i).isDigit() || expr.at(i) == QLatin1Char('.')))
-                    ++i;
-                if (i < n && (expr.at(i) == QLatin1Char('e') || expr.at(i) == QLatin1Char('E'))) {
-                    int j = i + 1;
-                    if (j < n && (expr.at(j) == QLatin1Char('+') || expr.at(j) == QLatin1Char('-')))
-                        ++j;
-                    if (j < n && expr.at(j).isDigit()) {
-                        i = j;
-                        while (i < n && expr.at(i).isDigit())
-                            ++i;
+
+                    if (isSelfTarget && look < n && subExpr.at(look) == QLatin1Char('=')
+                        && (look + 1 >= n || subExpr.at(look + 1) != QLatin1Char('='))) {
+                        assignedVars.insert(ident);
+                        out.append(ident);
+                        continue;
                     }
-                }
-                out.append(expr.midRef(s, i - s));
-                continue;
-            }
-            if (c.isLetter() || c == QLatin1Char('_')) {
-                const int start = i++;
-                while (i < n
-                       && (expr.at(i).isLetterOrNumber() || expr.at(i) == QLatin1Char('_')))
-                    ++i;
-                const QString ident = expr.mid(start, i - start);
-                int look = i;
-                while (look < n && expr.at(look).isSpace())
-                    ++look;
 
-                if (look < n && expr.at(look) == QLatin1Char('(')) {
-                    const bool isColFn = (ident == QLatin1String("col")
-                                          || ident == QLatin1String("column")
-                                          || ident == QLatin1String("column_")
-                                          || ident == QLatin1String("wcol")
-                                          || ident == QLatin1String("cell_"));
-                    const bool isLowerCell = (ident == QLatin1String("cell"));
-                    const bool isCapCell = (ident == QLatin1String("Cell"));
-                    if (isColFn || isLowerCell || isCapCell) {
-                        QStringList args;
-                        QString cur;
-                        int depth = 1;
-                        int pos = look + 1;
-                        int closePos = -1;
-                        while (pos < n && depth > 0) {
-                            const QChar ch = expr.at(pos);
-                            if (ch == QLatin1Char('"')) {
-                                const int sStart = pos++;
-                                while (pos < n) {
-                                    if (expr.at(pos) == QLatin1Char('\\') && pos + 1 < n) {
-                                        pos += 2;
-                                        continue;
-                                    }
-                                    if (expr.at(pos++) == QLatin1Char('"'))
-                                        break;
-                                }
-                                cur.append(expr.midRef(sStart, pos - sStart));
-                                continue;
-                            }
-                            if (ch == QLatin1Char('(')) {
-                                ++depth;
-                                cur.append(ch);
-                            } else if (ch == QLatin1Char(')')) {
-                                --depth;
-                                if (depth == 0) {
-                                    closePos = pos;
-                                    break;
-                                }
-                                cur.append(ch);
-                            } else if (ch == QLatin1Char(',') && depth == 1) {
-                                args.append(cur);
-                                cur.clear();
-                            } else {
-                                cur.append(ch);
-                            }
-                            ++pos;
-                        }
-                        if (closePos >= 0) {
-                            args.append(cur);
-                            int colArgIdx = -1;
-                            if (isColFn && !args.isEmpty())
-                                colArgIdx = 0;
-                            else if (isCapCell && args.size() == 2)
-                                colArgIdx = 1;
-                            else if (isLowerCell && args.size() == 2)
-                                colArgIdx = args.at(0).trimmed().startsWith(QLatin1Char('"')) ? 0
-                                                                                              : 1;
-
-                            if (colArgIdx >= 0) {
-                                QStringList rewrittenArgs;
-                                rewrittenArgs.reserve(args.size());
-                                for (int ai = 0; ai < args.size(); ++ai) {
-                                    if (ai == colArgIdx)
-                                        rewrittenArgs.append(rewriteColToken(args.at(ai), false));
-                                    else
-                                        rewrittenArgs.append(rewriteExpr(args.at(ai)));
-                                }
-                                out.append(ident);
-                                out.append(expr.midRef(i, look - i));
-                                out.append(QLatin1Char('('));
-                                out.append(rewrittenArgs.join(QLatin1Char(',')));
-                                out.append(QLatin1Char(')'));
-                                i = closePos + 1;
-                                continue;
-                            }
-                        }
+                    if (isSelfTarget && !assignedVars.contains(ident)
+                        && ident != QLatin1String("i") && ident != QLatin1String("j")
+                        && ident != QLatin1String("pi") && ident != QLatin1String("Pi")
+                        && ident != QLatin1String("PI") && ident != QLatin1String("e")) {
+                        out.append(rewriteColToken(ident, true, true, false));
+                        continue;
                     }
                     out.append(ident);
                     continue;
                 }
-
-                if (look < n && expr.at(look) == QLatin1Char('=')
-                    && (look + 1 >= n || expr.at(look + 1) != QLatin1Char('='))) {
-                    assignedVars.insert(ident);
-                    out.append(ident);
-                    continue;
-                }
-
-                if (!assignedVars.contains(ident) && ident != QLatin1String("i")
-                    && ident != QLatin1String("j") && ident != QLatin1String("pi")
-                    && ident != QLatin1String("Pi") && ident != QLatin1String("PI")
-                    && ident != QLatin1String("e")) {
-                    out.append(rewriteColToken(ident, true));
-                    continue;
-                }
-                out.append(ident);
-                continue;
+                out.append(c);
+                ++i;
             }
-            out.append(c);
-            ++i;
-        }
-        return out;
+            return out;
+        };
+        return rewriteExpr(expr);
     };
 
-    for (int ci = 0; ci < oldColCount; ++ci) {
-        if (removedOldColIndices.contains(ci))
-            continue;
-        Column *colObj = d_table_private.column(ci);
-        if (!colObj)
-            continue;
-        const QList<Interval<int>> intervals = colObj->formulaIntervals();
-        for (const Interval<int> &iv : intervals) {
-            const QString oldFormula = colObj->formula(iv.start());
-            if (oldFormula.isEmpty())
+    auto rewriteTableFormulas = [&](Table *targetTable, int colLimit, bool isSelfTarget) {
+        if (!targetTable)
+            return;
+        struct PendingFormulaEdit
+        {
+            Column *col = nullptr;
+            Interval<int> iv;
+            QString formula;
+        };
+        QVector<PendingFormulaEdit> edits;
+        const int count = qMin(colLimit, targetTable->columnCount());
+        for (int ci = 0; ci < count; ++ci) {
+            if (isSelfTarget && removedOldColIndices.contains(ci))
                 continue;
-            const QString newFormula = rewriteExpr(oldFormula);
-            if (newFormula != oldFormula)
-                colObj->setFormula(iv, newFormula);
+            Column *colObj = targetTable->d_table_private.column(ci);
+            if (!colObj)
+                continue;
+            const QList<Interval<int>> intervals = colObj->formulaIntervals();
+            for (const Interval<int> &iv : intervals) {
+                const QString oldFormula = colObj->formula(iv.start());
+                if (oldFormula.isEmpty())
+                    continue;
+                const QString newFormula = rewriteExprForTable(oldFormula, isSelfTarget);
+                if (newFormula != oldFormula)
+                    edits.push_back({ colObj, iv, newFormula });
+            }
+        }
+        if (edits.isEmpty())
+            return;
+
+        if (isSelfTarget) {
+            for (const PendingFormulaEdit &e : edits)
+                e.col->setFormula(e.iv, e.formula);
+            return;
+        }
+
+        ::Table *legacyTarget = qobject_cast<::Table *>(targetTable->d_view);
+        const bool prevAutoGuard = legacyTarget ? legacyTarget->d_in_auto_recalc : false;
+        if (legacyTarget)
+            legacyTarget->d_in_auto_recalc = true;
+        const bool separateMacro =
+                targetTable->undoStack() && targetTable->undoStack() != undoStack();
+        if (separateMacro) {
+            targetTable->beginMacro(
+                    QObject::tr("Update formula references to %1").arg(name()));
+        }
+        for (const PendingFormulaEdit &e : edits)
+            e.col->setFormula(e.iv, e.formula);
+        if (separateMacro)
+            targetTable->endMacro();
+        if (legacyTarget)
+            legacyTarget->d_in_auto_recalc = prevAutoGuard;
+    };
+
+    rewriteTableFormulas(this, oldColCount, true);
+    if (Project *proj = project()) {
+        const QList<AbstractAspect *> allAspects = proj->descendantsThatInherit("future::Table");
+        for (AbstractAspect *asp : allAspects) {
+            Table *other = qobject_cast<Table *>(asp);
+            if (other && other != this)
+                rewriteTableFormulas(other, other->columnCount(), false);
         }
     }
 }
@@ -3230,6 +3581,9 @@ void Table::copy(Table *other)
             if (auto *dstD2S = dynamic_cast<Double2StringFilter *>(new_col->outputFilter())) {
                 dstD2S->setNumericFormat(srcD2S->numericFormat());
                 dstD2S->setNumDigits(srcD2S->numDigits());
+                dstD2S->setDisplayOptions(srcD2S->isDefaultFormat(),
+                                          srcD2S->isEngineeringNotation(),
+                                          srcD2S->thousandsSeparator());
             }
         }
         if (auto *srcDT2S = dynamic_cast<DateTime2StringFilter *>(src_col->outputFilter())) {
@@ -3253,6 +3607,8 @@ void Table::copy(Table *other)
         new_col->setComment(src_col->comment());
         if (src_col->property("_tg_label_role").isValid())
             new_col->setProperty("_tg_label_role", src_col->property("_tg_label_role"));
+        if (src_col->property("_tg_mixed_texts").isValid())
+            new_col->setProperty("_tg_mixed_texts", src_col->property("_tg_mixed_texts"));
         QList<Interval<int>> masks = src_col->maskedIntervals();
         foreach (Interval<int> iv, masks)
             new_col->setMasked(iv);
@@ -3597,6 +3953,26 @@ void applySortPermutation(Column *col, const QVector<int> &perm)
     // the square of the rows when the sort scattered the masked rows (96 s and over 120 s for
     // 100000 rows with 50000 masked). Rows 0..outRows-1 were rewritten above; the rows the
     // sort does not rewrite keep their state.
+    const QVariantMap oldMixed = Table::mixedCellTextsMap(col);
+    if (!oldMixed.isEmpty()) {
+        QVariantMap nextMixed = oldMixed;
+        for (int r = 0; r < outRows; ++r)
+            nextMixed.remove(QString::number(r));
+        for (int k = 0; k < outRows; ++k) {
+            const int src = perm.at(k);
+            if (src >= 0 && src < outRows) {
+                const QString txt = oldMixed.value(QString::number(src)).toString();
+                if (!txt.isEmpty())
+                    nextMixed.insert(QString::number(k), txt);
+            }
+        }
+        if (nextMixed != oldMixed) {
+            Table *owner = nullptr;
+            if (AbstractAspect *p = col->parentAspect())
+                owner = qobject_cast<Table *>(p);
+            pushMixedTextsMapChange(owner, col, oldMixed, nextMixed);
+        }
+    }
     if (newInvalid.contains(true))
         col->replaceInvalidIntervals(
                 intervalsAfterSort(newInvalid, col->invalidIntervals(), outRows));
@@ -3755,7 +4131,7 @@ void Table::handleRowsAboutToBeInserted(const AbstractColumn *col, int before, i
 
 void Table::handleRowsInserted(const AbstractColumn *col, int before, int count)
 {
-    if (!::Table::isUndoRedoReplaying()) {
+    if (d_mixed_shift_suppress_depth == 0 && !::Table::isUndoRedoReplaying()) {
         shiftMixedCellTextsOnRowsInserted(
                 const_cast<Column *>(static_cast<const Column *>(col)), before, count);
     }
@@ -3776,7 +4152,7 @@ void Table::handleRowsAboutToBeRemoved(const AbstractColumn *col, int first, int
 
 void Table::handleRowsRemoved(const AbstractColumn *col, int first, int count)
 {
-    if (!::Table::isUndoRedoReplaying()) {
+    if (d_mixed_shift_suppress_depth == 0 && !::Table::isUndoRedoReplaying()) {
         shiftMixedCellTextsOnRowsRemoved(
                 const_cast<Column *>(static_cast<const Column *>(col)), first, count);
     }
@@ -3997,6 +4373,27 @@ void Table::save(QXmlStreamWriter *writer) const
         writer->writeCharacters(QString::number(columnWidth(col)));
         writer->writeEndElement();
     }
+    for (int col = 0; col < cols; col++) {
+        const QVariantMap mixed = mixedCellTextsMap(column(col));
+        if (mixed.isEmpty())
+            continue;
+        QList<int> rowsList;
+        rowsList.reserve(mixed.size());
+        for (auto it = mixed.constBegin(); it != mixed.constEnd(); ++it) {
+            bool ok = false;
+            const int r = it.key().toInt(&ok);
+            if (ok && r >= 0 && !it.value().toString().isEmpty())
+                rowsList.append(r);
+        }
+        std::sort(rowsList.begin(), rowsList.end());
+        for (int r : rowsList) {
+            writer->writeStartElement("mixed_text");
+            writer->writeAttribute("column", QString::number(col));
+            writer->writeAttribute("row", QString::number(r));
+            writer->writeCharacters(mixed.value(QString::number(r)).toString());
+            writer->writeEndElement();
+        }
+    }
     writer->writeEndElement(); // "table"
 }
 
@@ -4094,6 +4491,16 @@ bool Table::load(XmlStreamReader *reader)
                 } else if (reader->name() == "column_width") {
                     if (!readColumnWidthElement(reader))
                         return false;
+                } else if (reader->name() == "mixed_text") {
+                    bool okCol = false;
+                    bool okRow = false;
+                    const int mCol = reader->readAttributeInt("column", &okCol);
+                    const int mRow = reader->readAttributeInt("row", &okRow);
+                    const QString mText = reader->readElementText();
+                    if (okCol && okRow && mCol >= 0 && mCol < columnCount() && mRow >= 0
+                        && mRow < rowCount() && !mText.isEmpty()) {
+                        setMixedCellText(column(mCol), mRow, mText);
+                    }
                 } else // unknown element
                 {
                     reader->raiseWarning(tr("unknown element '%1'").arg(reader->name().toString()));

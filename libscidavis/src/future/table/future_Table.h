@@ -47,6 +47,7 @@ class QMenu;
 class Column;
 class QPoint;
 class QAction;
+class QSettings;
 class AbstractColumn;
 class ActionManager;
 class TableStatistics;
@@ -114,6 +115,8 @@ public:
     {
         return migrateLegacyCellArgs(migrateLegacyLogToLn(formula));
     }
+    //! One-time migration for /UserFunctions in QSettings containing legacy log( calls.
+    static bool migrateLegacyUserFunctionsInSettings(QSettings &settings);
     //! Return a new context menu.
     /**
      * The caller takes ownership of the menu.
@@ -684,11 +687,17 @@ public:
         int d_current_column;
     };
 
+    void adjustMixedShiftSuppressDepth(int delta)
+    {
+        d_mixed_shift_suppress_depth = qMax(0, d_mixed_shift_suppress_depth + delta);
+    }
+
 private:
     Private d_table_private;
     bool d_auto_recalc_formulas = true;
     int d_formula_recalc_defer_depth = 0;
     int d_masking_change_depth = 0;
+    int d_mixed_shift_suppress_depth = 0;
     QString d_import_source_path;
     QString d_import_source_sheet;
     QString d_import_source_separator;

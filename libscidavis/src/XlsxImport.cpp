@@ -1520,8 +1520,10 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         return cols;
     }
 
+    const bool keepOriginShortNames = AsciiTableImportFilter::defaultKeepOriginShortNames();
     QSet<QString> usedNames;
     QVector<bool> colIsNumeric;
+    int outColIdx = 0;
     for (int c : targetCols) {
         int nums = 0, dates = 0, texts = 0, missingTexts = 0;
         bool datePart = false, timePart = false;
@@ -1600,8 +1602,13 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
             if (!isBlank(cmc))
                 commentText = cellDisplayText(cmc, date1904).trimmed();
         }
-        if (shortName.trimmed().isEmpty())
+        if (keepOriginShortNames) {
+            if (longName.isEmpty() && !shortName.trimmed().isEmpty())
+                longName = shortName.trimmed();
+            shortName = future::Table::originColumnLetter(outColIdx);
+        } else if (shortName.trimmed().isEmpty()) {
             shortName = excelColumnLetters(c);
+        }
         shortName.replace(QRegularExpression(QStringLiteral("\\s+")), QStringLiteral("_"));
         if (usedNames.contains(shortName)) {
             int k = 2;
@@ -1694,6 +1701,7 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
             col->setComment(commentText);
         colIsNumeric << (mode != SciDAVis::ColumnMode::Text);
         cols << col;
+        ++outColIdx;
     }
 
     // Plot designations as for CSV files: a text first column followed by numbers keeps no

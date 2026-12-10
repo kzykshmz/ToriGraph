@@ -286,9 +286,38 @@ QwtPlotCurve *createNormalizedCurveOnGraph(ApplicationWindow *app, Graph *g,
     return dc;
 }
 
+bool hasStaleMarker(const QString &label)
+{
+    static const QRegularExpression kStaleRx(
+            QStringLiteral("\\[Stale(?:\\s*-\\s*[^\\]]*)?\\]"),
+            QRegularExpression::CaseInsensitiveOption);
+    return kStaleRx.match(label).hasMatch();
+}
+
+QString stripStaleMarker(const QString &label)
+{
+    static const QRegularExpression kStaleStripRx(
+            QStringLiteral("\\s*\\[Stale(?:\\s*-\\s*[^\\]]*)?\\]"),
+            QRegularExpression::CaseInsensitiveOption);
+    QString out = label;
+    out.remove(kStaleStripRx);
+    return out.trimmed();
+}
+
+void clearStaleMarker(Table *tbl)
+{
+    if (!tbl)
+        return;
+    tbl->setProperty("torigraph_recalc_stale", false);
+    const QString lbl = tbl->windowLabel();
+    if (!lbl.isEmpty() && hasStaleMarker(lbl))
+        tbl->setWindowLabel(stripStaleMarker(lbl));
+}
+
 void updateFitSummaryTable(Table *resultTable, const QStringList &names,
                            const std::vector<double> &vals, const std::vector<double> &errs,
-                           double r2)
+                           double r2, double chi2dof = std::numeric_limits<double>::quiet_NaN(),
+                           int dof = -1, double rss = std::numeric_limits<double>::quiet_NaN())
 {
     if (!resultTable || vals.empty())
         return;
@@ -313,14 +342,27 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
             resultTable->column(2)->setValueAt(i, errs[static_cast<size_t>(i)]);
         }
     }
-    if (resultTable->numRows() > p && resultTable->column(1)
+    if (resultTable->column(0)
+        && resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text
+        && resultTable->column(1)
         && resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
-        if (resultTable->column(0)
-            && resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text) {
-            QString lbl = resultTable->column(0)->textAt(p);
-            if (lbl.contains(QStringLiteral("R^2"), Qt::CaseInsensitive) || lbl.isEmpty()) {
-                resultTable->column(0)->setTextAt(p, QStringLiteral("R^2"));
-                resultTable->column(1)->setValueAt(p, r2);
+        for (int r = p; r < resultTable->numRows(); ++r) {
+            const QString lbl = resultTable->column(0)->textAt(r);
+            if (r == p && (lbl.contains(QStringLiteral("R^2"), Qt::CaseInsensitive) || lbl.isEmpty())) {
+                if (lbl.isEmpty())
+                    resultTable->column(0)->setTextAt(r, QObject::tr("R^2 (COD)"));
+                resultTable->column(1)->setValueAt(r, r2);
+            } else if (lbl.contains(QStringLiteral("Chi^2"), Qt::CaseInsensitive)
+                       && std::isfinite(chi2dof)) {
+                resultTable->column(1)->setValueAt(r, chi2dof);
+            } else if ((lbl.contains(QStringLiteral("Degrees of Freedom"), Qt::CaseInsensitive)
+                        || lbl.compare(QStringLiteral("DOF"), Qt::CaseInsensitive) == 0)
+                       && dof >= 0) {
+                resultTable->column(1)->setValueAt(r, double(dof));
+            } else if ((lbl.contains(QStringLiteral("Residual Sum"), Qt::CaseInsensitive)
+                        || lbl.compare(QStringLiteral("RSS"), Qt::CaseInsensitive) == 0)
+                       && std::isfinite(rss)) {
+                resultTable->column(1)->setValueAt(r, rss);
             }
         }
     }
@@ -405,6 +447,7 @@ RecalcManager *RecalcManager::instance(ApplicationWindow *app)
 
     RecalcManager *mgr = new RecalcManager(app);
     reg.perWindow.insert(app, mgr);
+    future::Table::migrateLegacyUserFunctionsInSettings(ApplicationWindow::getSettings());
     // Release the manager together with its window. The links only hold QPointers, so nothing
     // dangles while the window is being torn down.
     QObject::connect(static_cast<QObject *>(app), &QObject::destroyed, mgr, [app, mgr]() {
@@ -426,24 +469,44 @@ void RecalcManager::endDeferAutoRecalc()
     --d_defer_auto_depth;
     if (d_defer_auto_depth == 0 && d_has_deferred_dirty) {
         d_has_deferred_dirty = false;
-        if (d_mode == Auto && !Table::isUndoRedoReplaying())
-            recalculateAll();
+        if (!Table::isUndoRedoReplaying()) {
+            QVector<int> autoDirtyIds;
+            for (const RecalcLink &lnk : d_links) {
+                if (isLinkAlive(lnk) && lnk.dirty && lnk.mode == Auto)
+                    autoDirtyIds.append(lnk.id);
+            }
+            for (int id : autoDirtyIds)
+                executeLinkById(id);
+            QList<Graph *> graphs;
+            for (const RecalcLink &lnk : d_links) {
+                if (lnk.graph && !graphs.contains(lnk.graph.data()))
+                    graphs.append(lnk.graph.data());
+            }
+            for (Graph *g : graphs)
+                updateLockBadge(g);
+        }
     }
+}
+
+bool RecalcManager::isLinkAlive(const RecalcLink &lnk) const
+{
+    return !lnk.srcTable.isNull() && (!lnk.app.isNull() || !d_app.isNull())
+            && (!lnk.graph.isNull() || !lnk.resultTable.isNull());
 }
 
 void RecalcManager::pruneDeadLinks()
 {
     for (int i = d_links.size() - 1; i >= 0; --i) {
-        if (d_links[i].graph.isNull() || d_links[i].srcTable.isNull()
-            || (d_links[i].app.isNull() && d_app.isNull())) {
+        if (!isLinkAlive(d_links[i]))
             d_links.removeAt(i);
-        }
     }
 }
 
 void RecalcManager::setRecalcMode(RecalcMode mode)
 {
     d_mode = mode;
+    for (RecalcLink &lnk : d_links)
+        lnk.mode = mode;
     pruneDeadLinks();
 
     if (d_mode == Auto && hasDirtyLinks())
@@ -456,6 +519,25 @@ void RecalcManager::setRecalcMode(RecalcMode mode)
     }
     for (Graph *g : graphs)
         updateLockBadge(g);
+}
+
+RecalcManager::RecalcMode RecalcManager::linkRecalcMode(int linkId) const
+{
+    const int idx = findLinkIndexById(linkId);
+    return idx >= 0 ? d_links[idx].mode : d_mode;
+}
+
+void RecalcManager::setLinkRecalcMode(int linkId, RecalcMode mode)
+{
+    const int idx = findLinkIndexById(linkId);
+    if (idx < 0)
+        return;
+    d_links[idx].mode = mode;
+    QPointer<Graph> g = d_links[idx].graph;
+    if (mode == Auto && d_links[idx].dirty)
+        executeLinkById(linkId);
+    if (g)
+        updateLockBadge(g.data());
 }
 
 int RecalcManager::findLinkIndexById(int id) const
@@ -520,7 +602,7 @@ void RecalcManager::reportLinkFailure(const RecalcLink &link, const QString &mes
 QString RecalcManager::lastError(Graph *g) const
 {
     for (const RecalcLink &lnk : d_links) {
-        if (lnk.graph.isNull() || lnk.srcTable.isNull())
+        if (!isLinkAlive(lnk))
             continue;
         if (g && lnk.graph.data() != g)
             continue;
@@ -536,7 +618,7 @@ QString RecalcManager::lastErrorForLink(int linkId) const
     return idx >= 0 ? d_links[idx].lastError : QString();
 }
 
-void RecalcManager::connectLinkSources(Graph *g, Table *srcTable)
+void RecalcManager::connectLinkSources(Graph *g, Table *srcTable, Table *resultTable)
 {
     if (srcTable)
         connect(srcTable, &Table::modifiedData, this, &RecalcManager::onTableDataModified,
@@ -544,21 +626,25 @@ void RecalcManager::connectLinkSources(Graph *g, Table *srcTable)
     if (g)
         connect(g, &QObject::destroyed, this, &RecalcManager::onGraphDestroyed,
                 Qt::UniqueConnection);
+    if (resultTable)
+        connect(resultTable, &QObject::destroyed, this, &RecalcManager::onGraphDestroyed,
+                Qt::UniqueConnection);
 }
 
 int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTable,
                                 const QString &srcCurveTitle, const QString &outCurveTitle,
-                                OpType op, const QVariantMap &params, Table *resultTable)
+                                OpType op, const QVariantMap &params, Table *resultTable,
+                                RecalcMode mode)
 {
     ApplicationWindow *effApp = app ? app : d_app.data();
     if (effApp)
         d_app = effApp;
-    if (!effApp || !g)
+    if (!effApp || (!g && (!srcTable || !resultTable)))
         return -1;
 
     // Never reallocate or prune d_links re-entrantly while executeLink is running
     if (d_recalculating) {
-        const QString resolvedSrc = resolveCurveForRegistration(g, srcCurveTitle);
+        const QString resolvedSrc = g ? resolveCurveForRegistration(g, srcCurveTitle) : srcCurveTitle;
         for (RecalcLink &existing : d_links) {
             if (existing.graph == g && existing.op == op
                 && (existing.srcCurveTitle == resolvedSrc || existing.srcTable == srcTable)) {
@@ -566,6 +652,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
                     existing.outCurveTitle = outCurveTitle;
                 if (resultTable)
                     existing.resultTable = resultTable;
+                existing.mode = mode;
                 return existing.id;
             }
         }
@@ -574,40 +661,48 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
 
     pruneDeadLinks();
 
-    // A source curve that cannot be found is an error; never fall back to another curve.
-    QString resolvedSrc = resolveCurveForRegistration(g, srcCurveTitle);
-    if (resolvedSrc.isEmpty())
-        return -1;
+    QString resolvedSrc = srcCurveTitle;
     Table *effSrcTable = srcTable;
-    if (!effSrcTable) {
-        if (auto *dc = dynamic_cast<DataCurve *>(g->curve(resolvedSrc)))
-            effSrcTable = dc->table();
+    if (g) {
+        // A source curve that cannot be found is an error; never fall back to another curve.
+        resolvedSrc = resolveCurveForRegistration(g, srcCurveTitle);
+        if (resolvedSrc.isEmpty())
+            return -1;
+        if (!effSrcTable) {
+            if (auto *dc = dynamic_cast<DataCurve *>(g->curve(resolvedSrc)))
+                effSrcTable = dc->table();
+        }
     }
     if (!effSrcTable)
         return -1;
 
     const QString effOut = outCurveTitle;
 
-    connectLinkSources(g, effSrcTable);
+    connectLinkSources(g, effSrcTable, resultTable);
 
     QPointer<Graph> gGuard(g);
 
     // Update in place if an identical link already exists
     for (int i = 0; i < d_links.size(); ++i) {
         RecalcLink &existing = d_links[i];
-        if (existing.graph == g && existing.srcTable == effSrcTable
-            && existing.srcCurveTitle == resolvedSrc && existing.op == op
-            && (effOut.isEmpty() || existing.outCurveTitle == effOut
-                || existing.desiredOutTitle == outCurveTitle)) {
+        const bool sameTarget = g
+                ? (existing.graph == g && existing.srcTable == effSrcTable
+                   && existing.srcCurveTitle == resolvedSrc && existing.op == op
+                   && (effOut.isEmpty() || existing.outCurveTitle == effOut
+                       || existing.desiredOutTitle == outCurveTitle))
+                : (existing.graph.isNull() && existing.srcTable == effSrcTable
+                   && existing.resultTable == resultTable && existing.op == op);
+        if (sameTarget) {
             const int existingId = existing.id;
             existing.app = effApp;
             existing.params = params;
             existing.resultTable = resultTable;
+            existing.mode = mode;
             if (!outCurveTitle.isEmpty())
                 existing.desiredOutTitle = outCurveTitle;
             if (!effOut.isEmpty())
                 existing.outCurveTitle = effOut;
-            const bool needExec = (d_mode == Auto
+            const bool needExec = (g && mode == Auto
                                    && (existing.outCurveTitle.isEmpty()
                                        || g->curve(existing.outCurveTitle) == nullptr));
             if (needExec)
@@ -629,21 +724,31 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     link.op = op;
     link.params = params;
     link.resultTable = resultTable;
+    link.mode = mode;
     link.dirty = false;
 
     const int newId = link.id;
-    const bool isSheetOnlyOp = (op == OpIntegrate
-                                && !params.value(QStringLiteral("plotResult"), false).toBool())
+    const bool isSheetOnlyOp = !g
+            || (op == OpIntegrate
+                && !params.value(QStringLiteral("plotResult"), false).toBool())
             || op == OpDifferentiate;
-    const bool needExec = (d_mode == Auto
+    const bool needExec = (g && mode == Auto
                            && !(isSheetOnlyOp && resultTable != nullptr)
                            && (link.outCurveTitle.isEmpty() || g->curve(link.outCurveTitle) == nullptr));
     d_links.append(link);
-    connect(g, &QObject::destroyed, this, [this, newId]() {
-        const int idx = findLinkIndexById(newId);
-        if (idx >= 0)
-            d_links.removeAt(idx);
-    });
+    if (g) {
+        connect(g, &QObject::destroyed, this, [this, newId]() {
+            const int idx = findLinkIndexById(newId);
+            if (idx >= 0)
+                d_links.removeAt(idx);
+        });
+    } else if (resultTable) {
+        connect(resultTable, &QObject::destroyed, this, [this, newId]() {
+            const int idx = findLinkIndexById(newId);
+            if (idx >= 0)
+                d_links.removeAt(idx);
+        });
+    }
 
     // If caller registered a live link before running the operation, materialize the output curve immediately in Auto mode
     if (needExec)
@@ -666,7 +771,7 @@ void RecalcManager::removeLinksForGraph(Graph *g)
     if (!g)
         return;
     for (int i = d_links.size() - 1; i >= 0; --i) {
-        if (d_links[i].graph == g || d_links[i].graph.isNull())
+        if (d_links[i].graph == g || !isLinkAlive(d_links[i]))
             d_links.removeAt(i);
     }
     updateLockBadge(g);
@@ -676,7 +781,7 @@ int RecalcManager::activeLinkCount(Graph *g) const
 {
     int count = 0;
     for (const RecalcLink &lnk : d_links) {
-        if (lnk.graph.isNull() || lnk.srcTable.isNull())
+        if (!isLinkAlive(lnk))
             continue;
         if (!g || lnk.graph == g)
             ++count;
@@ -687,7 +792,7 @@ int RecalcManager::activeLinkCount(Graph *g) const
 bool RecalcManager::hasDirtyLinks(Graph *g) const
 {
     for (const RecalcLink &lnk : d_links) {
-        if (lnk.graph.isNull() || lnk.srcTable.isNull() || (lnk.app.isNull() && d_app.isNull()))
+        if (!isLinkAlive(lnk))
             continue;
         if ((!g || lnk.graph == g) && lnk.dirty)
             return true;
@@ -708,7 +813,7 @@ int RecalcManager::recalculateAll(Graph *filterGraph)
     QVector<int> linkIds;
     linkIds.reserve(d_links.size());
     for (const RecalcLink &lnk : d_links) {
-        if (!lnk.graph || !lnk.srcTable || (!lnk.app && !d_app))
+        if (!isLinkAlive(lnk) || lnk.mode == Disabled)
             continue;
         if (filterGraph && lnk.graph != filterGraph)
             continue;
@@ -717,10 +822,8 @@ int RecalcManager::recalculateAll(Graph *filterGraph)
 
     for (int id : linkIds) {
         const int idx = findLinkIndexById(id);
-        if (idx < 0 || !d_links[idx].graph || !d_links[idx].srcTable
-            || (!d_links[idx].app && !d_app)) {
+        if (idx < 0 || !isLinkAlive(d_links[idx]) || d_links[idx].mode == Disabled)
             continue;
-        }
         QPointer<Graph> gPtr = d_links[idx].graph;
         if (executeLinkById(id)) {
             const int postIdx = findLinkIndexById(id);
@@ -744,7 +847,7 @@ int RecalcManager::recalculateAll(Graph *filterGraph)
 
 void RecalcManager::onTableDataModified(Table *t, const QString &colName)
 {
-    if (d_recalculating || d_mode == Disabled || !t)
+    if (d_recalculating || !t)
         return;
 
     pruneDeadLinks();
@@ -755,7 +858,7 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
         if (!srcTbl)
             return;
         for (const RecalcLink &lnk : d_links) {
-            if (lnk.srcTable != srcTbl || lnk.graph.isNull() || lnk.resultTable == srcTbl)
+            if (!isLinkAlive(lnk) || lnk.srcTable != srcTbl || lnk.resultTable == srcTbl)
                 continue;
             if (!queuedIds.contains(lnk.id)) {
                 queuedIds.insert(lnk.id);
@@ -770,7 +873,7 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
     for (int qi = 0; qi < queue.size(); ++qi) {
         const int id = queue[qi];
         const int idx = findLinkIndexById(id);
-        if (idx < 0 || d_links[idx].srcTable.isNull() || d_links[idx].graph.isNull()
+        if (idx < 0 || !isLinkAlive(d_links[idx])
             || d_links[idx].resultTable == d_links[idx].srcTable)
             continue;
 
@@ -779,25 +882,31 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
             g->updateCurvesData(t, colName);
 
         const int curIdx = findLinkIndexById(id);
-        if (curIdx < 0 || !g)
+        if (curIdx < 0 || !isLinkAlive(d_links[curIdx]))
             continue;
 
-        if (undoReplay || d_mode == Manual || d_defer_auto_depth > 0) {
+        const RecalcMode effMode = d_links[curIdx].mode;
+        if (effMode == Disabled)
+            continue;
+
+        if (undoReplay || effMode == Manual || d_defer_auto_depth > 0) {
             // Never push commands onto d_project->undoStack() while an Undo/Redo replay runs,
             // and coalesce Auto recalculations while deferred.
             d_links[curIdx].dirty = true;
-            if (d_defer_auto_depth > 0)
+            if (d_defer_auto_depth > 0 && effMode == Auto)
                 d_has_deferred_dirty = true;
-            if (!touchedGraphs.contains(g))
+            if (g && !touchedGraphs.contains(g))
                 touchedGraphs.append(g);
             // Also mark downstream chained links dirty (cycle-guarded by queuedIds).
             if (Table *resTbl = d_links[curIdx].resultTable.data())
                 enqueueForTable(resTbl);
-            if (QwtPlotCurve *oc = g->curve(d_links[curIdx].outCurveTitle)) {
-                if (auto *dc = dynamic_cast<DataCurve *>(oc))
-                    enqueueForTable(dc->table());
+            if (g) {
+                if (QwtPlotCurve *oc = g->curve(d_links[curIdx].outCurveTitle)) {
+                    if (auto *dc = dynamic_cast<DataCurve *>(oc))
+                        enqueueForTable(dc->table());
+                }
             }
-        } else if (d_mode == Auto) {
+        } else if (effMode == Auto) {
             if (executeLinkById(id)) {
                 const int postIdx = findLinkIndexById(id);
                 if (postIdx >= 0) {
@@ -829,10 +938,7 @@ void RecalcManager::onGraphDestroyed(QObject *obj)
     Q_UNUSED(obj);
     // Per-link destroyed lambdas remove links by ID without invoking QPointer<Graph>::data()
     // during QWidget::~QWidget() after ~Graph() has already run.
-    for (int i = d_links.size() - 1; i >= 0; --i) {
-        if (d_links[i].graph.isNull())
-            d_links.removeAt(i);
-    }
+    pruneDeadLinks();
 }
 
 bool RecalcManager::executeLink(RecalcLink &link)
@@ -843,92 +949,103 @@ bool RecalcManager::executeLink(RecalcLink &link)
     ApplicationWindow *app = link.app ? link.app.data() : d_app.data();
     Graph *g = link.graph.data();
     Table *srcTbl = link.srcTable.data();
-    if (!app || !g || !srcTbl) {
+    const bool worksheetOnly = (!g && !link.resultTable.isNull());
+    if (!app || !srcTbl || (!g && !worksheetOnly)) {
         link.lastError = tr("The graph or the source table of the link no longer exists.");
         return false;
     }
 
     QScopedValueRollback<bool> recalcGuard(d_recalculating, true);
     ScopedProjectUndoSuppressor undoSuppress(app->project());
-    ScopedMultiLayerUndoSuppressor mlUndoSuppress(g->multiLayerParent());
+    ScopedMultiLayerUndoSuppressor mlUndoSuppress(g ? g->multiLayerParent() : nullptr);
     QScopedValueRollback<bool> logGuard(app->writeFitResultsToLog, false);
     QScopedValueRollback<bool> pasteGuard(app->pasteFitResultsToPlot, false);
 
-    // Refresh all DataCurves on g backed by srcTbl so Fit/Filter sees up-to-date X/Y values
-    for (int c = 0; c < srcTbl->numCols(); ++c)
-        g->updateCurvesData(srcTbl, srcTbl->colName(c));
-
-    // Strict lookup: if the source curve is gone (removed or renamed) the link must not be
-    // re-bound to some other curve. Leave the old output alone and report the problem.
-    const QString srcCurve = resolveGraphCurveTitle(g, link.srcCurveTitle);
-    if (srcCurve.isEmpty() || !g->curve(srcCurve)) {
-        link.lastError =
-                tr("Source curve \"%1\" was not found on the graph.").arg(link.srcCurveTitle);
-        return false;
-    }
-    link.srcCurveTitle = srcCurve;
-
-    // The previous output (curves and hidden tables) stays on the graph until the new
-    // fit/filter result exists. Curves are tracked by pointer because the new output may get the
-    // same title as the old one.
+    QString srcCurve;
     QList<QwtPlotCurve *> beforePtrs;
-    for (int i = 0; i < g->curves(); ++i) {
-        if (QwtPlotCurve *c = g->curve(i))
-            beforePtrs.append(c);
-    }
-    QwtPlotCurve *srcCurvePtr = g->curve(srcCurve);
-
-    const QString oldOutTitle = link.outCurveTitle;
-    QwtPlotCurve *oldOutCurve = oldOutTitle.isEmpty() ? nullptr : g->curve(oldOutTitle);
-    if (oldOutCurve == srcCurvePtr)
-        oldOutCurve = nullptr; // never delete the source
+    QwtPlotCurve *srcCurvePtr = nullptr;
+    QString oldOutTitle;
+    QwtPlotCurve *oldOutCurve = nullptr;
     bool hasSavedPen = false;
     QPen savedPen;
     QString oldLegendLabel;
-    if (oldOutCurve) {
-        savedPen = oldOutCurve->pen();
-        hasSavedPen = true;
-        if (Legend *leg = g->legend()) {
-            const int oldIdx = indexOfCurvePtr(g, oldOutCurve);
-            if (oldIdx >= 0) {
-                const QString nStr = QString::number(oldIdx + 1);
-                const QStringList legLines = leg->text().split(QLatin1Char('\n'));
-                for (const QString &ln : legLines) {
-                    const QString cPfx = QStringLiteral("\\c{%1}").arg(nStr);
-                    const QString pPfx = QStringLiteral("\\p{%1}").arg(nStr);
-                    const QString lPfx = QStringLiteral("\\l(%1)").arg(nStr);
-                    if (ln.startsWith(cPfx)) {
-                        oldLegendLabel = ln.mid(cPfx.length());
-                        break;
-                    }
-                    if (ln.startsWith(pPfx)) {
-                        oldLegendLabel = ln.mid(pPfx.length());
-                        break;
-                    }
-                    if (ln.startsWith(lPfx)) {
-                        oldLegendLabel = ln.mid(lPfx.length());
-                        break;
+    QList<QwtPlotCurve *> oldExtraCurves;
+
+    if (g) {
+        // Refresh all DataCurves on g backed by srcTbl so Fit/Filter sees up-to-date X/Y values
+        for (int c = 0; c < srcTbl->numCols(); ++c)
+            g->updateCurvesData(srcTbl, srcTbl->colName(c));
+
+        // Strict lookup: if the source curve is gone (removed or renamed) the link must not be
+        // re-bound to some other curve. Leave the old output alone and report the problem.
+        srcCurve = resolveGraphCurveTitle(g, link.srcCurveTitle);
+        if (srcCurve.isEmpty() || !g->curve(srcCurve)) {
+            link.lastError =
+                    tr("Source curve \"%1\" was not found on the graph.").arg(link.srcCurveTitle);
+            return false;
+        }
+        link.srcCurveTitle = srcCurve;
+
+        // The previous output (curves and hidden tables) stays on the graph until the new
+        // fit/filter result exists. Curves are tracked by pointer because the new output may get the
+        // same title as the old one.
+        for (int i = 0; i < g->curves(); ++i) {
+            if (QwtPlotCurve *c = g->curve(i))
+                beforePtrs.append(c);
+        }
+        srcCurvePtr = g->curve(srcCurve);
+
+        oldOutTitle = link.outCurveTitle;
+        oldOutCurve = oldOutTitle.isEmpty() ? nullptr : g->curve(oldOutTitle);
+        if (oldOutCurve == srcCurvePtr)
+            oldOutCurve = nullptr; // never delete the source
+        if (oldOutCurve) {
+            savedPen = oldOutCurve->pen();
+            hasSavedPen = true;
+            if (Legend *leg = g->legend()) {
+                const int oldIdx = indexOfCurvePtr(g, oldOutCurve);
+                if (oldIdx >= 0) {
+                    const QString nStr = QString::number(oldIdx + 1);
+                    const QStringList legLines = leg->text().split(QLatin1Char('\n'));
+                    for (const QString &ln : legLines) {
+                        const QString cPfx = QStringLiteral("\\c{%1}").arg(nStr);
+                        const QString pPfx = QStringLiteral("\\p{%1}").arg(nStr);
+                        const QString lPfx = QStringLiteral("\\l(%1)").arg(nStr);
+                        if (ln.startsWith(cPfx)) {
+                            oldLegendLabel = ln.mid(cPfx.length());
+                            break;
+                        }
+                        if (ln.startsWith(pPfx)) {
+                            oldLegendLabel = ln.mid(pPfx.length());
+                            break;
+                        }
+                        if (ln.startsWith(lPfx)) {
+                            oldLegendLabel = ln.mid(lPfx.length());
+                            break;
+                        }
                     }
                 }
             }
         }
-    }
-    QList<QwtPlotCurve *> oldExtraCurves;
-    for (const QString &extraTitle : link.extraCurveTitles) {
-        QwtPlotCurve *ec = extraTitle.isEmpty() ? nullptr : g->curve(extraTitle);
-        if (ec && ec != srcCurvePtr && ec != oldOutCurve && !oldExtraCurves.contains(ec))
-            oldExtraCurves.append(ec);
+        for (const QString &extraTitle : link.extraCurveTitles) {
+            QwtPlotCurve *ec = extraTitle.isEmpty() ? nullptr : g->curve(extraTitle);
+            if (ec && ec != srcCurvePtr && ec != oldOutCurve && !oldExtraCurves.contains(ec))
+                oldExtraCurves.append(ec);
+        }
     }
 
     QStringList fitParamNames;
     std::vector<double> fitVals;
     std::vector<double> fitErrs;
     double fitR2 = 0.0;
+    double fitChi2 = std::numeric_limits<double>::quiet_NaN();
+    int fitDof = -1;
+    double fitRss = std::numeric_limits<double>::quiet_NaN();
     QString summaryBoxText;
 
     QString errMsg = tr("The fit/filter could not be computed for curve \"%1\" "
                         "(not enough valid data or invalid settings).")
-                             .arg(srcCurve);
+                             .arg(srcCurve.isEmpty() ? link.srcCurveTitle : srcCurve);
 
     double integArea = std::numeric_limits<double>::quiet_NaN();
     double integFrom = 0.0;
@@ -937,9 +1054,19 @@ bool RecalcManager::executeLink(RecalcLink &link)
     bool hasIntegResult = false;
     std::vector<double> diffOutX;
     std::vector<double> diffOutY;
-    const bool allowNoCurve = (link.op == OpIntegrate
-                               && !link.params.value(QStringLiteral("plotResult"), false).toBool())
+    std::vector<double> interpOutX;
+    std::vector<double> interpOutY;
+    std::vector<double> smoothOutX;
+    std::vector<double> smoothOutY;
+    const bool allowNoCurve = worksheetOnly
+            || (link.op == OpIntegrate
+                && !link.params.value(QStringLiteral("plotResult"), false).toBool())
             || (link.op == OpDifferentiate);
+
+    const QString wsXCol = link.params.value(QStringLiteral("xCol")).toString();
+    const QString wsYCol = link.params.value(QStringLiteral("yCol")).toString();
+    const int wsStartRow = link.params.value(QStringLiteral("startRow"), 0).toInt();
+    const int wsEndRow = link.params.value(QStringLiteral("endRow"), -1).toInt();
 
     auto runOp = [&]() -> bool {
     struct NonInteractiveScopeGuard
@@ -972,23 +1099,32 @@ bool RecalcManager::executeLink(RecalcLink &link)
         LinearFit fitter(app, g);
         fitter.setSilent(true);
         fitter.setApparentFit(link.params.value(QStringLiteral("apparent"), false).toBool());
-        const bool dataOk = (hasRange && xFrom < xTo)
-                ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
-                : fitter.setDataFromCurve(srcCurve);
+        bool dataOk = false;
+        if (g) {
+            dataOk = (hasRange && xFrom < xTo)
+                    ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
+                    : fitter.setDataFromCurve(srcCurve);
+        } else {
+            dataOk = fitter.setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, xFrom,
+                                             xTo);
+        }
         if (!dataOk || fitter.error())
             return false;
         int pts = link.params.value(QStringLiteral("points"),
                                     app->d_2_linear_fit_points ? 2 : std::max(2, app->fitPoints))
                           .toInt();
-        bool genFn = link.params.value(QStringLiteral("generateFunction"), true).toBool();
+        bool genFn = g && link.params.value(QStringLiteral("generateFunction"), true).toBool();
         fitter.scaleErrors(app->fit_scale_errors);
         fitter.setOutputPrecision(app->fit_output_precision);
         fitter.generateFunction(genFn, std::max(2, pts));
         fitter.fit();
-        fitParamNames = QStringList{ QStringLiteral("B"), QStringLiteral("A") };
+        fitParamNames = fitter.parameterNames();
         fitVals = fitter.results();
         fitErrs = fitter.errors();
         fitR2 = fitter.rSquare();
+        fitChi2 = fitter.reducedChiSquare();
+        fitDof = fitter.degreesOfFreedom();
+        fitRss = fitter.rss();
         summaryBoxText = fitter.formatFitSummaryBoxText();
         break;
     }
@@ -1001,13 +1137,21 @@ bool RecalcManager::executeLink(RecalcLink &link)
         QString cTitle = srcCurve;
         PolynomialFit fitter(app, g, order, false);
         fitter.setSilent(true);
-        const bool dataOk = (hasRange && xFrom < xTo)
-                ? fitter.setDataFromCurve(cTitle, xFrom, xTo)
-                : fitter.setDataFromCurve(cTitle);
+        if (!g)
+            fitter.suppressCurveOutput(true);
+        bool dataOk = false;
+        if (g) {
+            dataOk = (hasRange && xFrom < xTo)
+                    ? fitter.setDataFromCurve(cTitle, xFrom, xTo)
+                    : fitter.setDataFromCurve(cTitle);
+        } else {
+            dataOk = fitter.setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, xFrom,
+                                             xTo);
+        }
         if (!dataOk || fitter.error())
             return false;
         int pts = std::max(2, link.params.value(QStringLiteral("points"), app->fitPoints).toInt());
-        bool genFn = link.params.value(QStringLiteral("generateFunction"), true).toBool();
+        bool genFn = g && link.params.value(QStringLiteral("generateFunction"), true).toBool();
         fitter.scaleErrors(app->fit_scale_errors);
         fitter.setOutputPrecision(app->fit_output_precision);
         fitter.generateFunction(genFn, pts);
@@ -1016,6 +1160,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
         fitVals = fitter.results();
         fitErrs = fitter.errors();
         fitR2 = fitter.rSquare();
+        fitChi2 = fitter.reducedChiSquare();
+        fitDof = fitter.degreesOfFreedom();
+        fitRss = fitter.rss();
         summaryBoxText = fitter.formatFitSummaryBoxText();
         break;
     }
@@ -1096,9 +1243,22 @@ bool RecalcManager::executeLink(RecalcLink &link)
         int method = link.params
                              .value(QStringLiteral("method"), int(SmoothFilter::SavitzkyGolay))
                              .toInt();
-        SmoothFilter sf(app, g, srcCurve, method);
-        sf.setSilent(true);
-        if (sf.error())
+        std::unique_ptr<SmoothFilter> sf;
+        if (g) {
+            sf.reset(new SmoothFilter(app, g, srcCurve, method));
+        } else {
+            const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
+                    && link.params.contains(QStringLiteral("xTo"));
+            const double xFrom = link.params.value(QStringLiteral("xFrom"), 0.0).toDouble();
+            const double xTo = link.params.value(QStringLiteral("xTo"), 0.0).toDouble();
+            sf.reset(new SmoothFilter(app, method));
+            sf->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow,
+                                 (hasRange && xFrom < xTo) ? xFrom : 0.0,
+                                 (hasRange && xFrom < xTo) ? xTo : 0.0);
+            sf->setPlotResult(false);
+        }
+        sf->setSilent(true);
+        if (sf->error())
             return false;
         int pts = std::max(1, link.params.value(QStringLiteral("points"), 5).toInt());
         if (method == int(SmoothFilter::SavitzkyGolay)) {
@@ -1108,25 +1268,29 @@ bool RecalcManager::executeLink(RecalcLink &link)
             int leftPts = link.params.contains(QStringLiteral("leftPoints"))
                     ? std::max(1, link.params.value(QStringLiteral("leftPoints")).toInt())
                     : rightPts;
-            sf.setSmoothPoints(rightPts, leftPts);
+            sf->setSmoothPoints(rightPts, leftPts);
             const int maxOrder = std::max(1, leftPts + rightPts - 1);
-            sf.setPolynomOrder(
+            sf->setPolynomOrder(
                     std::clamp(link.params.value(QStringLiteral("polyOrder"), 2).toInt(), 0, maxOrder));
         } else if (method == int(SmoothFilter::LOWESS)) {
-            sf.setLowessSpan(
+            sf->setLowessSpan(
                     std::clamp(link.params.value(QStringLiteral("lowessSpan"), 0.2).toDouble(), 0.01, 1.0));
         } else if (method == int(SmoothFilter::Whittaker)) {
-            sf.setWhittakerLambda(
+            sf->setWhittakerLambda(
                     std::max(0.01, link.params.value(QStringLiteral("whittakerLambda"), 100.0).toDouble()));
         } else {
-            sf.setSmoothPoints(std::max(1, pts), 0);
+            sf->setSmoothPoints(std::max(1, pts), 0);
         }
-        if (!sf.run())
+        if (!sf->run())
             return false;
+        if (!g) {
+            smoothOutX = sf->lastOutputX();
+            smoothOutY = sf->lastOutputY();
+        }
         break;
     }
     case OpNormalize: {
-        if (!createNormalizedCurveOnGraph(app, g, srcCurve, link.params))
+        if (!g || !createNormalizedCurveOnGraph(app, g, srcCurve, link.params))
             return false;
         break;
     }
@@ -1135,10 +1299,17 @@ bool RecalcManager::executeLink(RecalcLink &link)
                 && link.params.contains(QStringLiteral("xTo"));
         const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
         const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
-        std::unique_ptr<Differentiation> diff(
-                (hasRange && xFrom < xTo)
-                        ? new Differentiation(app, g, srcCurve, xFrom, xTo)
-                        : new Differentiation(app, g, srcCurve));
+        std::unique_ptr<Differentiation> diff;
+        if (g) {
+            diff.reset((hasRange && xFrom < xTo)
+                               ? new Differentiation(app, g, srcCurve, xFrom, xTo)
+                               : new Differentiation(app, g, srcCurve));
+        } else {
+            diff.reset(new Differentiation(app, static_cast<Graph *>(nullptr)));
+            diff->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow,
+                                   (hasRange && xFrom < xTo) ? xFrom : 0.0,
+                                   (hasRange && xFrom < xTo) ? xTo : 0.0);
+        }
         diff->setSilent(true);
         diff->setPlotResult(false);
         if (diff->error() || !diff->run())
@@ -1382,29 +1553,48 @@ bool RecalcManager::executeLink(RecalcLink &link)
                 && link.params.contains(QStringLiteral("xTo"));
         double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
         double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
-        std::unique_ptr<Interpolation> interp(
-                (hasRange && xFrom < xTo)
-                        ? new Interpolation(app, g, srcCurve, xFrom, xTo, method)
-                        : new Interpolation(app, g, srcCurve, method));
+        std::unique_ptr<Interpolation> interp;
+        if (g) {
+            interp.reset((hasRange && xFrom < xTo)
+                                 ? new Interpolation(app, g, srcCurve, xFrom, xTo, method)
+                                 : new Interpolation(app, g, srcCurve, method));
+        } else {
+            interp.reset(new Interpolation(app, method));
+            interp->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow,
+                                     (hasRange && xFrom < xTo) ? xFrom : 0.0,
+                                     (hasRange && xFrom < xTo) ? xTo : 0.0);
+            interp->setPlotResult(false);
+        }
         interp->setSilent(true);
         if (interp->error())
             return false;
         interp->setOutputPoints(pts);
         if (!interp->run())
             return false;
+        if (!g) {
+            interpOutX = interp->lastOutputX();
+            interpOutY = interp->lastOutputY();
+        }
         break;
     }
     case OpIntegrate: {
         int method = std::clamp(link.params.value(QStringLiteral("method"), 0).toInt(), 0, 2);
-        bool plotRes = link.params.value(QStringLiteral("plotResult"), false).toBool();
+        bool plotRes = g && link.params.value(QStringLiteral("plotResult"), false).toBool();
         const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
                 && link.params.contains(QStringLiteral("xTo"));
         double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
         double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
-        std::unique_ptr<Integration> integ(
-                (hasRange && xFrom < xTo)
-                        ? new Integration(app, g, srcCurve, xFrom, xTo)
-                        : new Integration(app, g, srcCurve));
+        std::unique_ptr<Integration> integ;
+        if (g) {
+            integ.reset((hasRange && xFrom < xTo)
+                                ? new Integration(app, g, srcCurve, xFrom, xTo)
+                                : new Integration(app, g, srcCurve));
+        } else {
+            integ.reset(new Integration(app, static_cast<Graph *>(nullptr)));
+            integ->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow,
+                                    (hasRange && xFrom < xTo) ? xFrom : 0.0,
+                                    (hasRange && xFrom < xTo) ? xTo : 0.0);
+        }
         integ->setSilent(true);
         integ->setMethod(static_cast<Integration::InterpolationMethod>(method));
         integ->setPlotResult(plotRes);
@@ -1427,10 +1617,12 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     // Curves created by this run (pointer diff, in graph order).
     QList<QwtPlotCurve *> addedCurves;
-    for (int i = 0; i < g->curves(); ++i) {
-        QwtPlotCurve *c = g->curve(i);
-        if (c && !beforePtrs.contains(c))
-            addedCurves.append(c);
+    if (g) {
+        for (int i = 0; i < g->curves(); ++i) {
+            QwtPlotCurve *c = g->curve(i);
+            if (c && !beforePtrs.contains(c))
+                addedCurves.append(c);
+        }
     }
 
     // True if any curve on any graph in the project (other than `ignore`) or another link uses table t.
@@ -1503,12 +1695,14 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     if (!opOk || (addedCurves.isEmpty() && !allowNoCurve)) {
         // Failure: discard whatever the failed run left behind and keep the old output intact.
-        for (int k = addedCurves.size() - 1; k >= 0; --k)
-            retireCurve(addedCurves[k], QList<Table *>(), false);
+        if (g) {
+            for (int k = addedCurves.size() - 1; k >= 0; --k)
+                retireCurve(addedCurves[k], QList<Table *>(), false);
+            g->replot();
+        }
         link.lastError = opOk ? tr("The operation produced no output curve for \"%1\".")
-                                        .arg(srcCurve)
+                                        .arg(srcCurve.isEmpty() ? link.srcCurveTitle : srcCurve)
                               : errMsg;
-        g->replot();
         return false;
     }
 
@@ -1536,8 +1730,12 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     if (addedCurves.isEmpty() && allowNoCurve) {
         link.lastError.clear();
-        if (link.resultTable && hasIntegResult && link.resultTable->numCols() >= 2
-            && link.resultTable->numRows() >= 4) {
+        clearStaleMarker(link.resultTable.data());
+        if (link.resultTable && !fitVals.empty()) {
+            updateFitSummaryTable(link.resultTable.data(), fitParamNames, fitVals, fitErrs, fitR2,
+                                  fitChi2, fitDof, fitRss);
+        } else if (link.resultTable && hasIntegResult && link.resultTable->numCols() >= 2
+                   && link.resultTable->numRows() >= 4) {
             if (link.resultTable->column(1)
                 && link.resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
                 link.resultTable->column(1)->setValueAt(0, integArea);
@@ -1547,8 +1745,13 @@ bool RecalcManager::executeLink(RecalcLink &link)
             }
         } else if (link.resultTable && link.op == OpDifferentiate && !diffOutX.empty()) {
             syncXYResultTable(link.resultTable.data(), diffOutX, diffOutY);
+        } else if (link.resultTable && link.op == OpInterpolate && !interpOutX.empty()) {
+            syncXYResultTable(link.resultTable.data(), interpOutX, interpOutY);
+        } else if (link.resultTable && link.op == OpSmooth && !smoothOutX.empty()) {
+            syncXYResultTable(link.resultTable.data(), smoothOutX, smoothOutY);
         }
-        g->replot();
+        if (g)
+            g->replot();
         return true;
     }
 
@@ -1667,18 +1870,22 @@ bool RecalcManager::executeLink(RecalcLink &link)
             sumMrk->setText(summaryBoxText);
     }
 
-    if (link.resultTable && !fitVals.empty())
-        updateFitSummaryTable(link.resultTable.data(), fitParamNames, fitVals, fitErrs, fitR2);
-    else if (link.resultTable && hasIntegResult && link.resultTable->numCols() >= 2
-             && link.resultTable->numRows() >= 4
-             && link.resultTable->column(1)
-             && link.resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+    if (link.resultTable && !fitVals.empty()) {
+        clearStaleMarker(link.resultTable.data());
+        updateFitSummaryTable(link.resultTable.data(), fitParamNames, fitVals, fitErrs, fitR2,
+                              fitChi2, fitDof, fitRss);
+    } else if (link.resultTable && hasIntegResult && link.resultTable->numCols() >= 2
+               && link.resultTable->numRows() >= 4
+               && link.resultTable->column(1)
+               && link.resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+        clearStaleMarker(link.resultTable.data());
         link.resultTable->column(1)->setValueAt(0, integArea);
         link.resultTable->column(1)->setValueAt(1, integFrom);
         link.resultTable->column(1)->setValueAt(2, integTo);
         link.resultTable->column(1)->setValueAt(3, double(integPts));
     } else if (link.resultTable && newPrimary && newPrimary->dataSize() > 0
                && (link.op == OpSmooth || link.op == OpDifferentiate || link.op == OpInterpolate)) {
+        clearStaleMarker(link.resultTable.data());
         const int nPts = newPrimary->dataSize();
         std::vector<double> xv(static_cast<size_t>(nPts), 0.0);
         std::vector<double> yv(static_cast<size_t>(nPts), 0.0);
@@ -1687,6 +1894,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
             yv[size_t(i)] = newPrimary->y(i);
         }
         syncXYResultTable(link.resultTable.data(), xv, yv);
+    } else if (link.resultTable) {
+        clearStaleMarker(link.resultTable.data());
     }
 
     g->replot();
@@ -1703,7 +1912,19 @@ void RecalcManager::updateLockBadge(Graph *g)
                                                    Qt::FindDirectChildrenOnly);
 
     const int nActive = activeLinkCount(g);
-    if (nActive <= 0 || d_mode == Disabled) {
+    bool anyEnabled = false;
+    bool anyAuto = false;
+    bool allManual = true;
+    for (const RecalcLink &lnk : d_links) {
+        if (!isLinkAlive(lnk) || lnk.graph != g || lnk.mode == Disabled)
+            continue;
+        anyEnabled = true;
+        if (lnk.mode == Auto) {
+            anyAuto = true;
+            allManual = false;
+        }
+    }
+    if (nActive <= 0 || !anyEnabled) {
         if (badge)
             badge->hide();
         g->setProperty("recalcLockBadgeText", QString());
@@ -1725,19 +1946,31 @@ void RecalcManager::updateLockBadge(Graph *g)
                 recalculateAll(grp);
                 return;
             }
+            bool curAnyEnabled = false;
+            bool curAnyAuto = false;
+            bool curAllManual = true;
+            for (const RecalcLink &lnk : d_links) {
+                if (!isLinkAlive(lnk) || lnk.graph != grp || lnk.mode == Disabled)
+                    continue;
+                curAnyEnabled = true;
+                if (lnk.mode == Auto) {
+                    curAnyAuto = true;
+                    curAllManual = false;
+                }
+            }
             QPointer<RecalcManager> self(this);
             QPointer<QMenu> menu = new QMenu(grp);
             QAction *actNow = menu->addAction(QObject::tr("Recalculate Layer Now"));
             menu->addSeparator();
             QAction *actAuto = menu->addAction(QObject::tr("Auto Recalculate (Green Lock)"));
             actAuto->setCheckable(true);
-            actAuto->setChecked(d_mode == Auto);
+            actAuto->setChecked(curAnyAuto);
             QAction *actManual = menu->addAction(QObject::tr("Manual Recalculate"));
             actManual->setCheckable(true);
-            actManual->setChecked(d_mode == Manual);
+            actManual->setChecked(!curAnyAuto && curAllManual);
             QAction *actDisable = menu->addAction(QObject::tr("Disable Recalculation"));
             actDisable->setCheckable(true);
-            actDisable->setChecked(d_mode == Disabled);
+            actDisable->setChecked(!curAnyEnabled);
             menu->addSeparator();
             QAction *actClear = menu->addAction(QObject::tr("Remove Recalculation Links on Graph"));
 
@@ -1793,7 +2026,7 @@ void RecalcManager::updateLockBadge(Graph *g)
                 "QPushButton { background-color: rgba(230, 175, 25, 235); color: #181818; "
                 "font-weight: bold; font-size: 9pt; border: 1px solid #8a6400; "
                 "border-radius: 4px; padding: 2px 6px; }");
-    } else if (d_mode == Auto) {
+    } else if (anyAuto) {
         text = QStringLiteral("[Auto \xE2\x9C\x93]");
         state = QStringLiteral("Auto");
         style = QStringLiteral(
@@ -1846,6 +2079,7 @@ QString RecalcManager::saveLinksXmlForGraph(const Graph *g) const
         any = true;
         w.writeStartElement(QStringLiteral("Link"));
         w.writeAttribute(QStringLiteral("op"), QString::number(static_cast<int>(lnk.op)));
+        w.writeAttribute(QStringLiteral("mode"), QString::number(static_cast<int>(lnk.mode)));
         w.writeAttribute(QStringLiteral("srcTable"), lnk.srcTable->name());
         w.writeAttribute(QStringLiteral("srcCurve"), lnk.srcCurveTitle);
         w.writeAttribute(QStringLiteral("outCurve"), lnk.outCurveTitle);
@@ -1895,6 +2129,12 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
 
         RecalcLink link;
         link.op = static_cast<OpType>(opInt);
+        bool modeOk = false;
+        const int modeInt = a.value(QLatin1String("mode")).toString().toInt(&modeOk);
+        if (modeOk && modeInt >= int(Auto) && modeInt <= int(Disabled))
+            link.mode = static_cast<RecalcMode>(modeInt);
+        else
+            link.mode = d_mode;
         link.srcCurveTitle = a.value(QLatin1String("srcCurve")).toString();
         link.outCurveTitle = a.value(QLatin1String("outCurve")).toString();
         link.desiredOutTitle = a.value(QLatin1String("desiredOut")).toString();
@@ -2614,9 +2854,11 @@ void RecalcManager::markStaticResultTable(Table *srcTable, Table *outTable, cons
                          const QString baseTitle = safeOut->windowLabel().isEmpty()
                                  ? safeOut->name()
                                  : safeOut->windowLabel();
-                         if (!baseTitle.contains(QStringLiteral("[Stale]"))) {
-                             safeOut->setWindowLabel(
-                                     QObject::tr("%1 [Stale - %2]").arg(baseTitle, opLabel));
+                         if (!hasStaleMarker(baseTitle)) {
+                             const QString suffix = opLabel.isEmpty()
+                                     ? QStringLiteral("[Stale]")
+                                     : QObject::tr("[Stale - %1]").arg(opLabel);
+                             safeOut->setWindowLabel(QStringLiteral("%1 %2").arg(baseTitle, suffix));
                          }
                      },
                      Qt::UniqueConnection);
@@ -3679,8 +3921,6 @@ void LinearFitXDialog::accept()
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("LinearFit"), settings);
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
-    if (RecalcManager *mgr = RecalcManager::instance(d_app))
-        mgr->setRecalcMode(rMode);
 
     Graph *g = d_frame->graph();
     Table *srcTbl = d_frame->selectedTable();
@@ -3743,33 +3983,47 @@ void LinearFitXDialog::accept()
     }
 
     bool linkRegistered = false;
-    if (g && rMode != RecalcManager::Disabled) {
-        const QStringList curvesAfter = g->curvesList();
-        QString outCurveTitle;
-        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
-            if (!curvesBefore.contains(curvesAfter[i])) {
-                outCurveTitle = curvesAfter[i];
-                break;
+    if (rMode != RecalcManager::Disabled && srcTbl) {
+        QVariantMap linkParams;
+        linkParams.insert(QStringLiteral("points"), pts);
+        linkParams.insert(QStringLiteral("apparent"), d_apparent_check->isChecked());
+        linkParams.insert(QStringLiteral("xFrom"), xFrom);
+        linkParams.insert(QStringLiteral("xTo"), xTo);
+        if (g) {
+            const QStringList curvesAfter = g->curvesList();
+            QString outCurveTitle;
+            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+                if (!curvesBefore.contains(curvesAfter[i])) {
+                    outCurveTitle = curvesAfter[i];
+                    break;
+                }
             }
-        }
-        if (srcTbl && !outCurveTitle.isEmpty()) {
-            QVariantMap linkParams;
-            linkParams.insert(QStringLiteral("points"), pts);
-            linkParams.insert(QStringLiteral("apparent"), d_apparent_check->isChecked());
-            linkParams.insert(QStringLiteral("xFrom"), xFrom);
-            linkParams.insert(QStringLiteral("xTo"), xTo);
-            const int linkId = RecalcManager::instance(d_app)->registerLink(
-                    d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpLinearFit,
-                    linkParams, outSheet);
-            linkRegistered = (linkId > 0);
-            if (linkId > 0 && sumMrk) {
-                for (int k : g->textMarkerKeys()) {
-                    if (g->textMarker(k) == sumMrk) {
-                        RecalcManager::instance(d_app)->setLinkSummaryMarkerId(linkId, k);
-                        break;
+            if (!outCurveTitle.isEmpty()) {
+                const int linkId = RecalcManager::instance(d_app)->registerLink(
+                        d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpLinearFit,
+                        linkParams, outSheet, rMode);
+                linkRegistered = (linkId > 0);
+                if (linkId > 0 && sumMrk) {
+                    for (int k : g->textMarkerKeys()) {
+                        if (g->textMarker(k) == sumMrk) {
+                            RecalcManager::instance(d_app)->setLinkSummaryMarkerId(linkId, k);
+                            break;
+                        }
                     }
                 }
             }
+        } else if (outSheet) {
+            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
+            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
+            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
+            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
+            const QString wsLabel = QStringLiteral("%1:%2")
+                                            .arg(d_frame->selectedXColumnName(),
+                                                 d_frame->selectedYColumnName());
+            const int linkId = RecalcManager::instance(d_app)->registerLink(
+                    d_app, nullptr, srcTbl, wsLabel, QString(), RecalcManager::OpLinearFit,
+                    linkParams, outSheet, rMode);
+            linkRegistered = (linkId > 0);
         }
     }
     if (!linkRegistered && srcTbl && outSheet)
@@ -3860,8 +4114,6 @@ void IntegrationXDialog::accept()
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("Integrate"), settings);
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
-    if (RecalcManager *mgr = RecalcManager::instance(d_app))
-        mgr->setRecalcMode(rMode);
 
     Graph *g = d_frame->graph();
     Table *srcTbl = d_frame->selectedTable();
@@ -3927,24 +4179,41 @@ void IntegrationXDialog::accept()
         g->replot();
     }
 
-    if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
-        const QStringList curvesAfter = g->curvesList();
-        QString outCurveTitle;
-        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
-            if (!curvesBefore.contains(curvesAfter[i])) {
-                outCurveTitle = curvesAfter[i];
-                break;
-            }
-        }
+    bool linkRegistered = false;
+    if (rMode != RecalcManager::Disabled && srcTbl) {
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("method"), method);
         linkParams.insert(QStringLiteral("plotResult"), plotCurve);
         linkParams.insert(QStringLiteral("xFrom"), xFrom);
         linkParams.insert(QStringLiteral("xTo"), xTo);
-        RecalcManager::instance(d_app)->registerLink(
-                d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpIntegrate,
-                linkParams, outSheet);
-    } else if (srcTbl && outSheet) {
+        if (g && !curveTitle.isEmpty()) {
+            const QStringList curvesAfter = g->curvesList();
+            QString outCurveTitle;
+            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+                if (!curvesBefore.contains(curvesAfter[i])) {
+                    outCurveTitle = curvesAfter[i];
+                    break;
+                }
+            }
+            const int linkId = RecalcManager::instance(d_app)->registerLink(
+                    d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpIntegrate,
+                    linkParams, outSheet, rMode);
+            linkRegistered = (linkId > 0);
+        } else if (!g && outSheet) {
+            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
+            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
+            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
+            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
+            const QString wsLabel = QStringLiteral("%1:%2")
+                                            .arg(d_frame->selectedXColumnName(),
+                                                 d_frame->selectedYColumnName());
+            const int linkId = RecalcManager::instance(d_app)->registerLink(
+                    d_app, nullptr, srcTbl, wsLabel, QString(), RecalcManager::OpIntegrate,
+                    linkParams, outSheet, rMode);
+            linkRegistered = (linkId > 0);
+        }
+    }
+    if (!linkRegistered && srcTbl && outSheet) {
         RecalcManager::instance(d_app)->markStaticResultTable(srcTbl, outSheet, tr("Integrate"));
     }
 
@@ -4012,8 +4281,6 @@ void DifferentiationXDialog::accept()
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("Differentiate"), settings);
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
-    if (RecalcManager *mgr = RecalcManager::instance(d_app))
-        mgr->setRecalcMode(rMode);
 
     Graph *g = d_frame->graph();
     Table *srcTbl = d_frame->selectedTable();
@@ -4058,22 +4325,36 @@ void DifferentiationXDialog::accept()
     }
 
     bool linkRegistered = false;
-    if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
-        const QStringList curvesAfter = g->curvesList();
-        QString outCurveTitle;
-        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
-            if (!curvesBefore.contains(curvesAfter[i])) {
-                outCurveTitle = curvesAfter[i];
-                break;
-            }
-        }
+    if (rMode != RecalcManager::Disabled && srcTbl) {
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("xFrom"), xFrom);
         linkParams.insert(QStringLiteral("xTo"), xTo);
-        const int linkId = RecalcManager::instance(d_app)->registerLink(
-                d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpDifferentiate,
-                linkParams, outSheet);
-        linkRegistered = (linkId >= 0);
+        if (g && !curveTitle.isEmpty()) {
+            const QStringList curvesAfter = g->curvesList();
+            QString outCurveTitle;
+            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+                if (!curvesBefore.contains(curvesAfter[i])) {
+                    outCurveTitle = curvesAfter[i];
+                    break;
+                }
+            }
+            const int linkId = RecalcManager::instance(d_app)->registerLink(
+                    d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpDifferentiate,
+                    linkParams, outSheet, rMode);
+            linkRegistered = (linkId > 0);
+        } else if (!g && outSheet) {
+            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
+            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
+            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
+            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
+            const QString wsLabel = QStringLiteral("%1:%2")
+                                            .arg(d_frame->selectedXColumnName(),
+                                                 d_frame->selectedYColumnName());
+            const int linkId = RecalcManager::instance(d_app)->registerLink(
+                    d_app, nullptr, srcTbl, wsLabel, QString(), RecalcManager::OpDifferentiate,
+                    linkParams, outSheet, rMode);
+            linkRegistered = (linkId > 0);
+        }
     }
     if (!linkRegistered && srcTbl && outSheet)
         RecalcManager::instance(d_app)->markStaticResultTable(srcTbl, outSheet, tr("Differentiate"));

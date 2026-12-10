@@ -229,6 +229,8 @@ public slots:
     QString formula();
     //! Set the matrix forumla
     void setFormula(const QString &s);
+    //! Open or raise the Matrix Values formula dialog (Ctrl+Q)
+    void showMatrixValuesDialog();
 
     //! Format the matrix format in a string to save it in a template file
     QString saveAsTemplate(const QString &info);
@@ -327,6 +329,7 @@ private:
 
     //! Stores the matrix data only before the user opens the matrix dialog in order to avoid data loses during number format changes.
     double **dMatrix;
+    QPointer<QDialog> d_values_dialog;
 
     Matrix(future::Matrix *future_matrix, ScriptingEnv *env, int r, int c, const QString &label,
            QWidget *parent = 0, const char *name = 0, Qt::WindowFlags f = Qt::Widget);

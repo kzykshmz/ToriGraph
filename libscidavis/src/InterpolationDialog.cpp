@@ -168,8 +168,6 @@ void InterpolationDialog::interpolate()
     const QVariantMap settings = currentSettings();
     RecalcManager::recordLastAnalysisTool(QStringLiteral("Interpolate"), settings);
     const RecalcManager::RecalcMode rMode = d_frame->selectedRecalcMode();
-    if (RecalcManager *mgr = RecalcManager::instance(app))
-        mgr->setRecalcMode(rMode);
 
     Graph *g = d_frame->graph();
     Table *srcTbl = d_frame->selectedTable();
@@ -217,25 +215,39 @@ void InterpolationDialog::interpolate()
     }
 
     bool linkRegistered = false;
-    if (g && rMode != RecalcManager::Disabled && srcTbl && !curveTitle.isEmpty()) {
-        const QStringList curvesAfter = g->curvesList();
-        QString outCurveTitle;
-        for (int i = curvesAfter.size() - 1; i >= 0; --i) {
-            if (!curvesBefore.contains(curvesAfter[i])) {
-                outCurveTitle = curvesAfter[i];
-                break;
-            }
-        }
+    if (rMode != RecalcManager::Disabled && srcTbl) {
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("method"), method);
         linkParams.insert(QStringLiteral("points"), nPts);
         linkParams.insert(QStringLiteral("xFrom"), xFrom);
         linkParams.insert(QStringLiteral("xTo"), xTo);
         linkParams.insert(QStringLiteral("color"), color.name());
-        if (!outCurveTitle.isEmpty()) {
+        if (g && !curveTitle.isEmpty()) {
+            const QStringList curvesAfter = g->curvesList();
+            QString outCurveTitle;
+            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
+                if (!curvesBefore.contains(curvesAfter[i])) {
+                    outCurveTitle = curvesAfter[i];
+                    break;
+                }
+            }
+            if (!outCurveTitle.isEmpty()) {
+                const int linkId = RecalcManager::instance(app)->registerLink(
+                        app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpInterpolate,
+                        linkParams, outSheet, rMode);
+                linkRegistered = (linkId > 0);
+            }
+        } else if (!g && outSheet) {
+            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
+            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
+            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
+            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
+            const QString wsLabel = QStringLiteral("%1:%2")
+                                            .arg(d_frame->selectedXColumnName(),
+                                                 d_frame->selectedYColumnName());
             const int linkId = RecalcManager::instance(app)->registerLink(
-                    app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpInterpolate,
-                    linkParams, outSheet);
+                    app, nullptr, srcTbl, wsLabel, QString(), RecalcManager::OpInterpolate,
+                    linkParams, outSheet, rMode);
             linkRegistered = (linkId > 0);
         }
     }

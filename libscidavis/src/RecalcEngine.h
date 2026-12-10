@@ -88,12 +88,14 @@ public:
 
     void setRecalcMode(RecalcMode mode);
     RecalcMode recalcMode() const { return d_mode; }
+    RecalcMode linkRecalcMode(int linkId) const;
+    void setLinkRecalcMode(int linkId, RecalcMode mode);
     bool isRecalculating() const { return d_recalculating; }
 
     int registerLink(ApplicationWindow *app, Graph *g, Table *srcTable,
                      const QString &srcCurveTitle, const QString &outCurveTitle,
                      OpType op, const QVariantMap &params = QVariantMap(),
-                     Table *resultTable = nullptr);
+                     Table *resultTable = nullptr, RecalcMode mode = Auto);
     void setLinkSummaryMarkerId(int linkId, long markerId);
     void removeLinksForGraph(Graph *g);
     int activeLinkCount(Graph *g = nullptr) const;
@@ -186,15 +188,17 @@ private:
         QVariantMap params;
         QPointer<Table> resultTable;
         long summaryMarkerId = -1;
+        RecalcMode mode = Auto;
         bool dirty = false;
         QString lastError;
     };
 
+    bool isLinkAlive(const RecalcLink &lnk) const;
     int findLinkIndexById(int id) const;
     bool executeLinkById(int id);
     bool executeLink(RecalcLink &link);
     void reportLinkFailure(const RecalcLink &link, const QString &message);
-    void connectLinkSources(Graph *g, Table *srcTable);
+    void connectLinkSources(Graph *g, Table *srcTable, Table *resultTable = nullptr);
     void pruneDeadLinks();
 
     QPointer<ApplicationWindow> d_app;
