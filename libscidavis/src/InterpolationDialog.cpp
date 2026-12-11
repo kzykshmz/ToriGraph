@@ -219,8 +219,8 @@ void InterpolationDialog::interpolate()
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("method"), method);
         linkParams.insert(QStringLiteral("points"), nPts);
-        linkParams.insert(QStringLiteral("xFrom"), xFrom);
-        linkParams.insert(QStringLiteral("xTo"), xTo);
+        // An X range left at its default is stored as automatic (N1-05).
+        d_frame->writeRangeParams(linkParams, xFrom, xTo, g == nullptr);
         linkParams.insert(QStringLiteral("color"), color.name());
         if (g && !curveTitle.isEmpty()) {
             const QStringList curvesAfter = g->curvesList();
@@ -238,10 +238,6 @@ void InterpolationDialog::interpolate()
                 linkRegistered = (linkId > 0);
             }
         } else if (!g && outSheet) {
-            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
-            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
-            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
-            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
             const QString wsLabel = QStringLiteral("%1:%2")
                                             .arg(d_frame->selectedXColumnName(),
                                                  d_frame->selectedYColumnName());

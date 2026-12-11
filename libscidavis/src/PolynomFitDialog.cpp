@@ -211,8 +211,8 @@ void PolynomFitDialog::fit()
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("order"), order);
         linkParams.insert(QStringLiteral("showFormula"), showLegend);
-        linkParams.insert(QStringLiteral("xFrom"), start);
-        linkParams.insert(QStringLiteral("xTo"), end);
+        // An X range left at its default is stored as automatic (N1-05).
+        d_frame->writeRangeParams(linkParams, start, end, g == nullptr);
         linkParams.insert(QStringLiteral("color"), color.name());
         if (g && !curveTitle.isEmpty()) {
             const QStringList curvesAfter = g->curvesList();
@@ -230,10 +230,6 @@ void PolynomFitDialog::fit()
                 linkRegistered = (linkId > 0);
             }
         } else if (!g && outSheet) {
-            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
-            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
-            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
-            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
             const QString wsLabel = QStringLiteral("%1:%2")
                                             .arg(d_frame->selectedXColumnName(),
                                                  d_frame->selectedYColumnName());

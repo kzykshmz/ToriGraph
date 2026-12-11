@@ -1474,15 +1474,21 @@ void FitDialog::setSourceTable(Table *t)
     }
     if (t && !tables.contains(t))
         tables.prepend(t);
-    int selectIdx = -1;
+    // Opened with neither a graph nor a worksheet: the input stays empty until the user picks a
+    // worksheet, instead of silently taking the first table of the list (N1-09).
+    if (!t) {
+        inputTableBox->addItem(tr("(Select a worksheet)"), QVariant());
+    }
+    const int offset = inputTableBox->count();
+    int selectIdx = t ? -1 : 0;
     for (int i = 0; i < tables.size(); ++i) {
         inputTableBox->addItem(tables[i]->objectName(),
                                QVariant::fromValue(static_cast<QObject *>(tables[i])));
         if (tables[i] == t)
-            selectIdx = i;
+            selectIdx = offset + i;
     }
     if (selectIdx < 0 && !tables.isEmpty())
-        selectIdx = 0;
+        selectIdx = offset;
     if (selectIdx >= 0)
         inputTableBox->setCurrentIndex(selectIdx);
     onInputTableChanged(selectIdx);

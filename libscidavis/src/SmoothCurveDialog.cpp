@@ -332,6 +332,9 @@ void SmoothCurveDialog::smooth()
         linkParams.insert(QStringLiteral("lowessSpan"), boxLowessSpan->value());
         linkParams.insert(QStringLiteral("whittakerLambda"), boxWhittakerLambda->value());
         linkParams.insert(QStringLiteral("color"), btnColor->color().name());
+        // The X range is stored for the graph input too, so that a recalculation smooths the
+        // same part of the curve (N1-07); a range left at its default is automatic (N1-05).
+        d_frame->writeRangeParams(linkParams, xFrom, xTo, g == nullptr);
         if (g && !curveTitle.isEmpty()) {
             const QStringList curvesAfter = g->curvesList();
             QString outCurveTitle;
@@ -348,12 +351,6 @@ void SmoothCurveDialog::smooth()
                 linkRegistered = (linkId > 0);
             }
         } else if (!g && outSheet) {
-            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
-            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
-            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
-            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
-            linkParams.insert(QStringLiteral("xFrom"), xFrom);
-            linkParams.insert(QStringLiteral("xTo"), xTo);
             const QString wsLabel = QStringLiteral("%1:%2")
                                             .arg(d_frame->selectedXColumnName(),
                                                  d_frame->selectedYColumnName());

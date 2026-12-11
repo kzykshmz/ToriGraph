@@ -1204,9 +1204,12 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                         diff->lastOutputY(), false);
             }
             if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled && srcTbl) {
+                // The derivative is drawn on a graph of its own; the link keeps its hidden table
+                // up to date (N1-03).
                 RecalcManager::instance(this)->registerLink(
                         this, g, srcTbl, curveTitle, outCurveTitle,
-                        RecalcManager::OpDifferentiate, QVariantMap(), outSheet);
+                        RecalcManager::OpDifferentiate, QVariantMap(), outSheet,
+                        RecalcManager::Auto, diff->lastPlotTable());
             } else if (srcTbl && outSheet) {
                 RecalcManager::instance(this)->markStaticResultTable(srcTbl, outSheet,
                                                                     tr("Differentiate"));
