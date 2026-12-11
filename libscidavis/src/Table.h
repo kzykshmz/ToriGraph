@@ -325,8 +325,10 @@ public:
     //! Whether pasted lines without tab, comma or ';' are split into columns at their blanks
     //! (R8X-02): only when every token of every line is a number (read as the paste reads
     //! numbers, decimal commas included) or a missing-value token ("", NaN, --, #N/A, ...) and
-    //! at least one line has two tokens. Otherwise each line is one cell ("2026-12-11
-    //! 10:20:30.000", "hello world"). Lines starting with '#' are comments and not looked at.
+    //! at least one line has two tokens. A non-numeric first line is a header and split with
+    //! them when it has as many tokens as the widest data line ("Time Stress\n0 1.2").
+    //! Otherwise each line is one cell ("2026-12-11 10:20:30.000", "hello world", "x y z\n1 2").
+    //! Lines starting with '#' are comments and not looked at.
     //! Shared by the GUI paste and table.paste_tsv.
     static bool pastedLinesSplitAtBlanks(const QStringList &lines);
 

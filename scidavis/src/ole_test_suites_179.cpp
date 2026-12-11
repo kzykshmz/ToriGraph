@@ -17,7 +17,9 @@
 // line was already kept as one cell). Both now use Table::pastedLinesSplitAtBlanks.
 //
 // 179a Table::pastedLinesSplitAtBlanks itself: numbers / missing tokens split, dates, clock
-//      times and words do not, '#' lines are skipped, decimal commas count as numbers.
+//      times and words do not, '#' lines are skipped, decimal commas count as numbers; a
+//      header line above the numbers splits with them when it has as many words as the widest
+//      data line ("Time Stress\n0 1.2"), not when the counts differ ("x y z\n1 2").
 // 179b GUI: copy a date/time column (4 rows) and paste it back onto itself and into another
 //      "DT + Val" worksheet: the times stay, Val stays 10..40 and numeric; one Undo restores.
 // 179c RPC table.paste_tsv of the same clipboard text: the same, one Undo restores.
@@ -25,6 +27,8 @@
 // 179e Blank-separated numbers ("1 2 3\n4 5 6") still give three columns (GUI and RPC).
 // 179f Numbers mixed with missing tokens (NaN, --, #N/A) still split; the missing ones are
 //      empty cells (GUI and RPC).
+// 179g A header line above blank-separated numbers ("Time Stress\n0 1.2\n1 2.3", as copied from
+//      a text file) gives two named columns as before R8X-02 (GUI and RPC).
 
 #include "ole_test_common.h"
 
@@ -371,7 +375,18 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             { "2026-12-11 10:20:30.000", false },
             { "hello world", false },
             { "hello world\nfoo bar baz", false },
-            { "x y\n1 2\n3 4", false },
+            { "x y\n1 2\n3 4", true },
+            { "Time Stress\n0 1.2\n1 2.3", true },
+            { "x y\n1 2", true },
+            { "x y\n1 NaN\n-- 2", true },
+            { "# comment\nx y\n1 2", true },
+            { "x y z\n1 2", false }, // the header names more columns than the data has
+            { "x y\n1 2\n3 4 5", false }, // the widest data line is wider than the header
+            { "Stress\n1 2\n3 4", false }, // a one-word title above two columns
+            { "hello world\n1", false },
+            { "x y\n1 2\nfoo bar", false },
+            { "Time Value\n2026-12-11 10:20:30.000", false },
+            { "Time Value\n2026-12-11 10:20:30.000\n2026-12-12 10:20:30.000", false },
             { "1 2\n3 apple", false },
             { "10:20 30", false },
             { "42", false },
@@ -554,6 +569,61 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
                 CHECK179(rpc.pasteTsv(r, text), "f: table.paste_tsv failed");
                 CHECK179(gridIs179(r, want, &why),
                          "f: table.paste_tsv of numbers and NaN/--/#N/A: " << why);
+            }
+        }
+
+        // ---- 179g: a header line above blank-separated numbers -------------------------------
+        {
+            const QString text = QStringLiteral("Time Stress\n0 1.2\n1 2.3");
+            const QVector<QVector<double>> want { { 0, 1.2 }, { 1, 2.3 } };
+            // the header names the columns: short name (RPC) or long name (GUI paste, which
+            // keeps the short names A, B of an existing worksheet)
+            auto named = [](Table *t, int c, const QString &n) {
+                return t->colLabel(c) == n || t->column(c)->longName() == n;
+            };
+            auto namesOk = [&named](Table *t) {
+                return t && t->numCols() == 2 && named(t, 0, QStringLiteral("Time"))
+                        && named(t, 1, QStringLiteral("Stress"));
+            };
+            Table *g = w->newTable(QStringLiteral("R8X179HdrGui"), 2, 1);
+            Table *r = w->newTable(QStringLiteral("R8X179HdrRpc"), 2, 1);
+            CHECK179(g && r, "g: worksheets");
+            if (g && r) {
+                QUndoStack *us = undoOf179(g);
+                us->clear();
+                g->deselectAll();
+                g->setCellsSelected(0, 0, 0, 0, true);
+                g->pasteText(text);
+                QCoreApplication::processEvents();
+                CHECK179(gridIs179(g, want, &why) && namesOk(g),
+                         "g: GUI paste of 'Time Stress' over two number columns: "
+                                 << why << ", columns " << g->numCols() << " named '"
+                                 << g->colLabel(0).toStdString() << "'");
+                us->undo();
+                QCoreApplication::processEvents();
+                CHECK179(g->numCols() == 1 && g->column(0)->isInvalid(0),
+                         "g: Undo did not take the pasted columns away");
+
+                // table.paste_tsv at the first cell reads the first line as the header
+                const QJsonObject res = rpc.call(QStringLiteral("table.paste_tsv"),
+                                                 QJsonObject { { "table", r->name() },
+                                                               { "text", text } });
+                QCoreApplication::processEvents();
+                CHECK179(res.contains(QStringLiteral("result")), "g: table.paste_tsv failed");
+                CHECK179(gridIs179(r, want, &why) && namesOk(r),
+                         "g: table.paste_tsv of 'Time Stress' over two number columns: "
+                                 << why << ", columns " << r->numCols() << " named '"
+                                 << r->colLabel(0).toStdString() << "'");
+            }
+            // "x y\n1 2" without the header: two columns too
+            Table *g2 = w->newTable(QStringLiteral("R8X179HdrGui2"), 2, 1);
+            if (g2) {
+                g2->deselectAll();
+                g2->setCellsSelected(0, 0, 0, 0, true);
+                g2->pasteText(QStringLiteral("x y\n1 2"));
+                QCoreApplication::processEvents();
+                CHECK179(g2->numCols() == 2, "g: GUI paste of 'x y\\n1 2' gave "
+                                                     << g2->numCols() << " column(s)");
             }
         }
     }

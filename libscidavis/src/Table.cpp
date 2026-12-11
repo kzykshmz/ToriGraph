@@ -144,7 +144,20 @@ bool parseTableDoubleToken(const QString &s, double &outVal)
 bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
 {
     static const QRegularExpression kBlanks(QStringLiteral("\\s+"));
-    bool anyLineWithSeveralTokens = false;
+    auto isNumberOrMissing = [](QString tok) -> bool {
+        if (tok.size() >= 2 && tok.startsWith(QLatin1Char('"')) && tok.endsWith(QLatin1Char('"')))
+            tok = tok.mid(1, tok.size() - 2).trimmed();
+        if (AsciiTableImportFilter::isMissingDataToken(tok)
+            || AsciiTableImportFilter::isOverflowNumberToken(tok))
+            return true;
+        double v = 0.0;
+        return parseTableDoubleToken(tok, v);
+    };
+
+    bool firstLine = true;
+    int headerTokens = 0; // tokens of a non-numeric first line, 0 while there is none
+    int maxDataTokens = 0;
+    int dataLines = 0;
     for (const QString &line : lines) {
         const QString tl = line.trimmed();
         if (tl.isEmpty() || tl.startsWith(QLatin1Char('#')))
@@ -154,20 +167,25 @@ bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
 #else
         const QStringList tokens = tl.split(kBlanks, QString::SkipEmptyParts);
 #endif
-        if (tokens.size() >= 2)
-            anyLineWithSeveralTokens = true;
-        for (QString tok : tokens) {
-            if (tok.size() >= 2 && tok.startsWith(QLatin1Char('"')) && tok.endsWith(QLatin1Char('"')))
-                tok = tok.mid(1, tok.size() - 2).trimmed();
-            if (AsciiTableImportFilter::isMissingDataToken(tok)
-                || AsciiTableImportFilter::isOverflowNumberToken(tok))
+        const bool allNumeric = std::all_of(tokens.cbegin(), tokens.cend(), isNumberOrMissing);
+        if (firstLine) {
+            firstLine = false;
+            if (!allNumeric) {
+                // a header line ("Time Stress", "x y") above blank-separated numbers
+                headerTokens = tokens.size();
                 continue;
-            double v = 0.0;
-            if (!parseTableDoubleToken(tok, v))
-                return false;
+            }
+        } else if (!allNumeric) {
+            return false; // a date/time, a word or a formula below the first line
         }
+        ++dataLines;
+        maxDataTokens = std::max(maxDataTokens, int(tokens.size()));
     }
-    return anyLineWithSeveralTokens;
+    if (maxDataTokens < 2)
+        return false;
+    // The header is split with the numbers only when it names exactly as many columns as the
+    // widest data line: "x y z" over "1 2" or "Stress" over "1 2" is a title, not column names.
+    return headerTokens == 0 || (dataLines > 0 && headerTokens == maxDataTokens);
 }
 
 namespace {
@@ -3371,7 +3389,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     }
 
     // Without tab, comma or ';' the lines are split at their blanks only when they are all
-    // numbers / missing values ("1 2 3"); a copied date/time column ("2026-12-11 10:20:30.000"),
+    // numbers / missing values ("1 2 3"), under a header line of as many words ("x y\n1 2");
+    // a copied date/time column ("2026-12-11 10:20:30.000"),
     // a text cell ("hello world") or a formula stays one cell per line (R8X-02).
     if (!keepSingleColumn && !hasTab && !hasComma && !hasSemicolon
         && !pastedLinesSplitAtBlanks(lines))
