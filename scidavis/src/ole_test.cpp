@@ -148,6 +148,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 175, "runSuite175FormulaIntoDateColumns", &runSuite175FormulaIntoDateColumns },
     { 176, "runSuite176ProjectCutAtWindowBoundary", &runSuite176ProjectCutAtWindowBoundary },
     { 177, "runSuite177FitWeightingAndErrorScaling", &runSuite177FitWeightingAndErrorScaling },
+    { 178, "runSuite178GraphExportFormatOverride", &runSuite178GraphExportFormatOverride },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

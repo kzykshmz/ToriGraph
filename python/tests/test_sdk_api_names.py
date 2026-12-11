@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -203,6 +204,62 @@ def test_plot_xy_worksheet_mode_unchanged(app: Session, rec: RecordingTransport)
     assert rec.methods() == ["plot.xy"]
     p = rec.sent[0]["params"]
     assert p["table"] == "Data1" and p["x_col"] == "Strain" and p["y_cols"] == ["Stress"]
+
+
+def test_graph_export_leaves_dpi_to_the_server_and_sends_absolute_paths(
+    app: Session, rec: RecordingTransport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R8X-04: GraphProxy.export used to send dpi=300 always (1004 px on a 600-dpi isij_85mm page
+    instead of 2008 px) and relative paths as given (written to ToriGraph.exe's folder)."""
+    monkeypatch.chdir(tmp_path)
+    g = app.graph("G1")
+    assert inspect.signature(GraphProxy.export).parameters["dpi"].default is None
+
+    g.export("f4.png")
+    assert rec.sent[-1]["method"] == "graph.export"
+    p = rec.sent[-1]["params"]
+    assert "dpi" not in p
+    assert p["path"] == str(tmp_path / "f4.png")
+    assert os.path.isabs(p["path"])
+
+    g.export(Path("sub") / "f5.pdf", dpi=600, format="pdf")
+    p = rec.sent[-1]["params"]
+    assert p["dpi"] == 600 and p["format"] == "pdf"
+    assert p["path"] == str(tmp_path / "sub" / "f5.pdf")
+
+    abs_target = str(tmp_path / "abs.png")
+    g.export(abs_target)
+    assert rec.sent[-1]["params"]["path"] == abs_target
+
+
+def test_other_sdk_writers_send_absolute_paths(
+    app: Session, rec: RecordingTransport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R8X-04: the other methods that make ToriGraph write a file resolve relative paths here."""
+    monkeypatch.chdir(tmp_path)
+    g = app.graph("G1")
+
+    g.export_ole("o.emf")
+    assert rec.sent[-1]["params"]["emf_path"] == str(tmp_path / "o.emf")
+    app.export_ole("G1", "o2.emf")
+    assert rec.sent[-1]["params"]["emf_path"] == str(tmp_path / "o2.emf")
+    g.export_ole()
+    assert "emf_path" not in rec.sent[-1]["params"]
+
+    app.save_project("p.tgp")
+    assert rec.sent[-1]["method"] == "app.save_project"
+    assert rec.sent[-1]["params"]["path"] == str(tmp_path / "p.tgp")
+    app.save_project()
+    assert "path" not in rec.sent[-1]["params"]
+
+    app.table("T1").export_csv("t.csv")
+    assert rec.sent[-1]["method"] == "table.export_csv"
+    assert rec.sent[-1]["params"]["path"] == str(tmp_path / "t.csv")
+
+    g.to_python("s.py")
+    assert rec.sent[-1]["params"]["output_path"] == str(tmp_path / "s.py")
+    app.to_python("G1", "s2.py")
+    assert rec.sent[-1]["params"]["output_path"] == str(tmp_path / "s2.py")
 
 
 def test_launch_does_not_change_language_by_default() -> None:

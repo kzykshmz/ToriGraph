@@ -1899,7 +1899,7 @@ class TableProxy:
         return self.session.call(
             "table.export_csv",
             table=self.name,
-            path=os.fspath(path),
+            path=os.path.abspath(os.fspath(path)),
             separator=separator,
             header=use_header,
             with_labels=use_header,
@@ -3159,7 +3159,7 @@ class GraphProxy:
     def export(
         self,
         path: Union[str, os.PathLike[str]],
-        dpi: int = 300,
+        dpi: Optional[int] = None,
         transparent: bool = False,
         *,
         format: Optional[str] = None,
@@ -3172,10 +3172,17 @@ class GraphProxy:
         ``.pdf``, ``.svg``, ``.eps``, ``.emf``) unless ``format`` is given.
 
         Args:
-            path: output file; missing folders are created.
-            dpi: resolution for raster formats (36-2400, default 300).
+            path: output file; missing folders are created. A relative path is taken
+                relative to the current directory of this Python process (it is made
+                absolute before it is sent, so ToriGraph's own working folder does not matter).
+            dpi: resolution for raster formats (36-2400). When omitted ToriGraph uses the
+                graph's page dpi (e.g. 600 for the ``isij_85mm`` preset), the same as the GUI;
+                300 for a page without one.
             transparent: transparent background for PNG/TIFF.
-            format: force the format (e.g. ``"png"``) regardless of the extension.
+            format: force the format (e.g. ``"pdf"`` or ``"emf"``) regardless of the
+                extension; the file is checked to really be in that format. ``"eps"``/``"ps"``
+                are written as PDF to ``path + ".pdf"`` (Qt5 has no PostScript engine; the
+                result then carries ``warning`` and ``actual_path``).
             quality: JPEG quality 1-100 (default 100).
 
         Returns:
@@ -3184,8 +3191,8 @@ class GraphProxy:
         return self.session.call(
             "graph.export",
             graph=self.name,
-            path=os.fspath(path),
-            dpi=dpi,
+            path=os.path.abspath(os.fspath(path)),
+            dpi=(int(dpi) if dpi is not None else None),
             transparent=transparent,
             format=format,
             quality=quality,
@@ -3205,7 +3212,7 @@ class GraphProxy:
         return self.session.call(
             "graph.export_ole",
             graph=self.name,
-            emf_path=(os.fspath(emf_path) if emf_path is not None else None),
+            emf_path=(os.path.abspath(os.fspath(emf_path)) if emf_path is not None else None),
             dpi=int(dpi),
             include_base64=include_base64,
             skip_project_stream=skip_project_stream,
@@ -3223,7 +3230,7 @@ class GraphProxy:
     ) -> Dict[str, Any]:
         """Generate a reproducible Python script dict for this graph (`graph.to_python`)."""
         out_p = output_path if output_path is not None else path
-        out_str = os.fspath(out_p) if out_p is not None else None
+        out_str = os.path.abspath(os.fspath(out_p)) if out_p is not None else None
         res = self.session.call(
             "graph.to_python",
             graph=self.name,
@@ -3970,7 +3977,7 @@ class Session:
     ) -> Dict[str, Any]:
         return self.call(
             "app.save_project",
-            path=os.fspath(path) if path is not None else None,
+            path=os.path.abspath(os.fspath(path)) if path is not None else None,
             compress=compress,
             snapshot=(True if snapshot else None),
         )
@@ -5188,7 +5195,7 @@ class Session:
         return self.call(
             "graph.export_ole",
             graph=_name_of(graph),
-            emf_path=(os.fspath(emf_path) if emf_path is not None else None),
+            emf_path=(os.path.abspath(os.fspath(emf_path)) if emf_path is not None else None),
             dpi=int(dpi),
             include_base64=include_base64,
             skip_project_stream=skip_project_stream,
@@ -5206,7 +5213,7 @@ class Session:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         out_p = output_path if output_path is not None else path
-        out_str = os.fspath(out_p) if out_p is not None else None
+        out_str = os.path.abspath(os.fspath(out_p)) if out_p is not None else None
         res = self.call(
             "graph.to_python",
             graph=_name_of(graph),
