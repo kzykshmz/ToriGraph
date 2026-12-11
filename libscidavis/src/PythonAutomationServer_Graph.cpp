@@ -4947,6 +4947,73 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             QDir().mkpath(fi.dir().absolutePath());
         const QString absPath = fi.absoluteFilePath();
         const QString ext = fi.suffix().toLower();
+        // R8X-01: an explicit 'format' wins over the extension of 'path'. The exporters below
+        // (MultiLayer::exportVector / exportToFile / exportImage, Graph3D::export*) decide the
+        // format from the file name, so every temporary file must carry the effective extension,
+        // and the result is checked against the magic bytes of that format before it replaces
+        // the destination (format="pdf" on "f.png" used to write the printer driver's spool,
+        // format="emf" a PNG, and both answered ok).
+        const QString fmtParam =
+                optionalJsonString(params, QStringLiteral("format")).trimmed().toLower();
+        const QString effExt = !fmtParam.isEmpty() ? fmtParam : ext;
+        const auto withEffectiveSuffix = [&effExt](const QString &leaf) {
+            if (effExt.isEmpty() || leaf.endsWith(QLatin1Char('.') + effExt, Qt::CaseInsensitive))
+                return leaf;
+            return leaf + QLatin1Char('.') + effExt;
+        };
+        // True when the first bytes of 'file' match 'fmt' (formats without a known signature
+        // pass). 'what' receives a short description of what was found.
+        const auto exportMagicMatches = [](const QString &file, const QString &fmt,
+                                           QString *what) -> bool {
+            QFile f(file);
+            if (!f.open(QIODevice::ReadOnly)) {
+                *what = QStringLiteral("an unreadable file");
+                return false;
+            }
+            const QByteArray b = f.read(65536);
+            f.close();
+            const auto le32 = [&b](int off) -> quint32 {
+                if (b.size() < off + 4)
+                    return 0;
+                const auto *u = reinterpret_cast<const unsigned char *>(b.constData() + off);
+                return quint32(u[0]) | (quint32(u[1]) << 8) | (quint32(u[2]) << 16)
+                        | (quint32(u[3]) << 24);
+            };
+            bool match = true;
+            if (fmt == QLatin1String("pdf")) {
+                match = b.startsWith("%PDF");
+            } else if (fmt == QLatin1String("eps") || fmt == QLatin1String("ps")) {
+                match = b.startsWith("%!PS") || le32(0) == 0xC6D3D0C5u;
+            } else if (fmt == QLatin1String("svg")) {
+                const QByteArray t = b.trimmed();
+                match = (t.startsWith("<?xml") || t.startsWith("<svg")) && b.contains("<svg");
+            } else if (fmt == QLatin1String("emf")) {
+                match = le32(0) == 1u && b.mid(40, 4) == QByteArray(" EMF");
+            } else if (fmt == QLatin1String("png")) {
+                match = b.startsWith("\x89PNG\r\n\x1a\n");
+            } else if (fmt == QLatin1String("jpg") || fmt == QLatin1String("jpeg")) {
+                match = b.startsWith("\xFF\xD8\xFF");
+            } else if (fmt == QLatin1String("bmp")) {
+                match = b.startsWith("BM");
+            } else if (fmt == QLatin1String("tif") || fmt == QLatin1String("tiff")) {
+                match = b.startsWith(QByteArray("II*\0", 4))
+                        || b.startsWith(QByteArray("MM\0*", 4));
+            } else if (fmt == QLatin1String("gif")) {
+                match = b.startsWith("GIF8");
+            }
+            if (!match) {
+                if (b.startsWith("%PDF"))
+                    *what = QStringLiteral("PDF data");
+                else if (b.startsWith("\x89PNG"))
+                    *what = QStringLiteral("PNG data");
+                else if (le32(0) == 1u && b.mid(40, 4) == QByteArray(" EMF"))
+                    *what = QStringLiteral("EMF data");
+                else
+                    *what = QStringLiteral("data starting with 0x%1")
+                                    .arg(QString::fromLatin1(b.left(8).toHex()));
+            }
+            return match;
+        };
 
         // Check if target is Graph3D (either explicitly named or active window)
         Graph3D *targetG3D = nullptr;
@@ -4963,7 +5030,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         if (targetG3D) {
             // Never delete the existing destination up-front: render into a sibling temp file
             // and atomically replace the target only after a non-empty result was produced.
-            const bool is3dEmf = (ext == QStringLiteral("emf"));
+            const bool is3dEmf = (effExt == QStringLiteral("emf"));
             QString tmp3d;
             if (!is3dEmf) {
                 if (!ApplicationWindow::probeExportWritableNoTruncate(absPath)) {
@@ -4975,8 +5042,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 for (int attempt = 0; attempt < 16 && tmp3d.isEmpty(); ++attempt) {
                     const QString hex8 = QStringLiteral("%1").arg(
                             QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
-                    const QString cand =
-                            dst3d.filePath(QStringLiteral(".tgrpc_%1_%2").arg(hex8, fi.fileName()));
+                    const QString cand = dst3d.filePath(QStringLiteral(".tgrpc_%1_%2").arg(
+                            hex8, withEffectiveSuffix(fi.fileName())));
                     if (!QFileInfo::exists(cand))
                         tmp3d = cand;
                 }
@@ -4993,11 +5060,11 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 targetG3D->sp->makeCurrent();
                 (void)targetG3D->sp->grabFramebuffer();
             }
-            if (ext == QStringLiteral("pdf")) {
+            if (effExt == QStringLiteral("pdf")) {
                 targetG3D->exportPDF(tmp3d);
-            } else if (ext == QStringLiteral("svg") || ext == QStringLiteral("eps")
-                       || ext == QStringLiteral("ps")) {
-                targetG3D->exportVector(tmp3d, ext);
+            } else if (effExt == QStringLiteral("svg") || effExt == QStringLiteral("eps")
+                       || effExt == QStringLiteral("ps")) {
+                targetG3D->exportVector(tmp3d, effExt);
             } else if (is3dEmf) {
 #ifdef Q_OS_WIN
                 QImage fb;
@@ -5050,6 +5117,13 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                     throwRpcRuntime(
                             QStringLiteral("Failed to export 3D graph to '%1'.").arg(absPath));
                 }
+                QString found3d;
+                if (!exportMagicMatches(tmp3d, effExt, &found3d)) {
+                    cleanup3dTemp();
+                    throwRpcRuntime(QStringLiteral("Failed to export 3D graph to '%1': %2 was "
+                                                   "requested but the exporter produced %3.")
+                                            .arg(absPath, effExt.toUpper(), found3d));
+                }
                 if (!ApplicationWindow::commitExportTempFile(tmp3d, absPath)) {
                     cleanup3dTemp();
                     throwRpcRuntime(
@@ -5063,9 +5137,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             outResult[QStringLiteral("ok")] = true;
             outResult[QStringLiteral("path")] = absPath;
             outResult[QStringLiteral("bytes")] = QFileInfo(absPath).size();
-            if (ext == QStringLiteral("png") || ext == QStringLiteral("jpg")
-                || ext == QStringLiteral("jpeg") || ext == QStringLiteral("bmp")
-                || ext == QStringLiteral("tif") || ext == QStringLiteral("tiff")) {
+            if (effExt == QStringLiteral("png") || effExt == QStringLiteral("jpg")
+                || effExt == QStringLiteral("jpeg") || effExt == QStringLiteral("bmp")
+                || effExt == QStringLiteral("tif") || effExt == QStringLiteral("tiff")) {
                 QImage img(absPath);
                 if (!img.isNull()) {
                     outResult[QStringLiteral("width_px")] = img.width();
@@ -5083,23 +5157,23 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         const int dpi = parseBoundedInt(params, QStringLiteral("dpi"), defaultDpi, 36, 2400);
         const bool transparent = optionalJsonBool(params, QStringLiteral("transparent"), false);
         const int quality = parseBoundedInt(params, QStringLiteral("quality"), 100, 1, 100);
-        const QString fmtParam = optionalJsonString(params, QStringLiteral("format")).trimmed().toLower();
-        const QString effExt = !fmtParam.isEmpty() ? fmtParam : ext;
 
         const bool isVectorPsRequest =
                 (effExt == QStringLiteral("eps") || effExt == QStringLiteral("ps"));
-        const bool hasPsFileSuffix =
-                absPath.endsWith(QStringLiteral(".eps"), Qt::CaseInsensitive)
-                || absPath.endsWith(QStringLiteral(".ps"), Qt::CaseInsensitive);
 #if QT_VERSION >= 0x050000
-        const bool expectsQt5PdfFallback =
-                (isVectorPsRequest || effExt == QStringLiteral("pdf")) && hasPsFileSuffix;
+        // Qt5 has no PostScript engine: an eps/ps request (by extension or by 'format') is
+        // written as PDF next to the request ('path' + ".pdf") with a warning, the same way the
+        // GUI exports "*.eps".
+        const bool expectsQt5PdfFallback = isVectorPsRequest;
 #else
         const bool expectsQt5PdfFallback = false;
 #endif
+        const QString fallbackPdfPath =
+                absPath.endsWith(QStringLiteral(".pdf"), Qt::CaseInsensitive)
+                ? absPath
+                : (absPath + QStringLiteral(".pdf"));
 
-        const QString expectedTargetPath =
-                expectsQt5PdfFallback ? (absPath + QStringLiteral(".pdf")) : absPath;
+        const QString expectedTargetPath = expectsQt5PdfFallback ? fallbackPdfPath : absPath;
         if (!ApplicationWindow::probeExportWritableNoTruncate(expectedTargetPath)) {
             throwRpcRuntime(
                     QStringLiteral("Failed to export graph to '%1': destination is not writable.")
@@ -5107,19 +5181,16 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         }
 
         const QDir dstDir = fi.dir();
-        QString baseLeaf = fi.fileName();
-        if (!fmtParam.isEmpty() && !isVectorPsRequest && effExt != QStringLiteral("pdf")
-            && effExt != QStringLiteral("svg") && effExt != QStringLiteral("emf")
-            && !baseLeaf.endsWith(QLatin1Char('.') + effExt, Qt::CaseInsensitive)) {
-            baseLeaf += QLatin1Char('.') + effExt;
-        }
+        // The exporters pick the format from the temporary file's extension, so it must be the
+        // effective one for every format (pdf / svg / emf / eps included).
+        const QString baseLeaf = withEffectiveSuffix(fi.fileName());
         QString tmpPath;
         for (int attempt = 0; attempt < 16; ++attempt) {
             const QString hex8 = QStringLiteral("%1").arg(
                     QRandomGenerator::global()->generate(), 8, 16, QLatin1Char('0'));
             QString candLeaf = QStringLiteral(".tgrpc_%1_%2").arg(hex8, baseLeaf);
             if (dstDir.absolutePath().size() + 1 + candLeaf.size() > 240) {
-                const QString keepSfx = hasPsFileSuffix ? ext : (!effExt.isEmpty() ? effExt : ext);
+                const QString &keepSfx = effExt;
                 candLeaf = keepSfx.isEmpty() ? QStringLiteral(".tgrpc_%1.tmp").arg(hex8)
                                              : QStringLiteral(".tgrpc_%1.%2").arg(hex8, keepSfx);
             }
@@ -5156,12 +5227,10 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         QString finalOutPath = absPath;
         QString fallbackWarning;
 #if QT_VERSION >= 0x050000
-        if ((expectsQt5PdfFallback
-             || (isVectorPsRequest
-                 && (!QFileInfo::exists(tmpPath) || QFileInfo(tmpPath).size() <= 0)))
-            && QFileInfo::exists(tmpPdfPath) && QFileInfo(tmpPdfPath).size() > 0) {
+        if (expectsQt5PdfFallback && QFileInfo::exists(tmpPdfPath)
+            && QFileInfo(tmpPdfPath).size() > 0) {
             producedTmpPath = tmpPdfPath;
-            finalOutPath = absPath + QStringLiteral(".pdf");
+            finalOutPath = fallbackPdfPath;
             fallbackWarning = QStringLiteral(
                     "PostScript/EPS output is not available in Qt5; exported as PDF to '%1'.")
                                       .arg(finalOutPath);
@@ -5180,6 +5249,21 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         if (producedTmpPath.isEmpty()) {
             cleanupRpcExportTemps();
             throwRpcRuntime(QStringLiteral("Failed to export graph to '%1'.").arg(absPath));
+        }
+        {
+            // eps/ps: PDF is the documented Qt5 fallback, real PostScript is fine as well.
+            const QString producedFmt =
+                    (producedTmpPath == tmpPdfPath) ? QStringLiteral("pdf") : effExt;
+            QString found;
+            bool magicOk = exportMagicMatches(producedTmpPath, producedFmt, &found);
+            if (!magicOk && isVectorPsRequest)
+                magicOk = exportMagicMatches(producedTmpPath, QStringLiteral("pdf"), &found);
+            if (!magicOk) {
+                cleanupRpcExportTemps();
+                throwRpcRuntime(QStringLiteral("Failed to export graph to '%1': %2 was requested "
+                                               "but the exporter produced %3.")
+                                        .arg(absPath, effExt.toUpper(), found));
+            }
         }
         if (!ApplicationWindow::commitExportTempFile(producedTmpPath, finalOutPath)) {
             cleanupRpcExportTemps();

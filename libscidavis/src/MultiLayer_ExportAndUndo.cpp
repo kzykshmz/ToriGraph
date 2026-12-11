@@ -704,6 +704,11 @@ bool MultiLayer::exportVectorImpl(const QString &fileName, int res, bool color, 
     ScopedUnzoomForExport unzoomGuard(this);
 
     QPrinter printer;
+    // R8X-01: QPrinter only switches to PDF by itself for a ".pdf" file name; any other name
+    // (e.g. a temporary "x.png" handed in by graph.export format="pdf") kept NativeFormat and
+    // wrote the default printer driver's spool. This function only ever produces PDF in Qt5,
+    // so set the format explicitly (before the file name) instead of relying on the extension.
+    printer.setOutputFormat(QPrinter::PdfFormat);
     printer.setDocName(this->name());
     printer.setCreator("ToriGraph");
     printer.setFullPage(true);
