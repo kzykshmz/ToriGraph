@@ -3144,6 +3144,8 @@ void ApplicationWindow::updateCurves(Table *t, const QString &name)
                 g3->updateData(t);
         }
     }
+    // R6T-01: Graph::updateCurvesData() does not report the change as modifiedGraph.
+    emit graphSourceTableChanged(t);
 }
 
 void ApplicationWindow::showCurvesDialog()

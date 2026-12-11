@@ -932,6 +932,107 @@ int runSuite128InspectorEditing(ApplicationWindow *)
         }
     }
 
+    // ---------------------------------------------------------------------------------------
+    // R6T-01: with the graph in front, renaming a column, changing its Long Name or editing a
+    // cell updates the curve rows of the object list (they kept the old name until the user
+    // switched windows), also when the legend and axis titles were typed by hand so that the
+    // graph itself does not change. Edits to a table the graph does not use leave the list
+    // alone, and none of it adds a graph Undo step.
+    // ---------------------------------------------------------------------------------------
+    if (ready) {
+        Table *src = table128(window, QStringLiteral("Src128"));
+        Table *other = table128(window, QStringLiteral("Other128"));
+        MultiLayer *srcPage = src ? window->multilayerPlot(src,
+                                                           QStringList() << src->colName(1)
+                                                                         << src->colName(2),
+                                                           Graph::LineSymbols)
+                                  : nullptr;
+        Graph *gs = srcPage ? srcPage->activeGraph() : nullptr;
+        CHECK128(other && gs && dataCurveCount128(gs) == 2, "R6T-01: source graph missing");
+        if (other && gs && dataCurveCount128(gs) == 2) {
+            window->activateSubWindow(srcPage);
+            srcPage->show();
+            dock->setTargetMultiLayer(srcPage, true);
+            pump128(150);
+            QTreeWidget *tree = dock->objectTree();
+            // Read the row text at once: a rebuild deletes the row items.
+            auto rowText = [tree](int ci) {
+                QTreeWidgetItem *it = findTreeItem128(tree, Graph::GraphSelection::Curve, 1, ci);
+                return it ? it->text(0) : QStringLiteral("<no row>");
+            };
+            // Long enough for the 16 ms coalesced refresh, short of any window switch.
+            const int waitMs = int(qMax<qint64>(300, 30LL * kTestTimingScale));
+            CHECK128(rowText(0) == src->column(1)->name() && rowText(1) == src->column(2)->name(),
+                     "R6T-01: curve rows should start as the column names, got '"
+                             << rowText(0).toStdString() << "' / '" << rowText(1).toStdString()
+                             << "'");
+
+            src->setColName(1, QStringLiteral("Cnew"));
+            pump128(waitMs);
+            CHECK128(rowText(0) == QLatin1String("Cnew"),
+                     "R6T-01: renamed column, curve row still shows '" << rowText(0).toStdString()
+                                                                       << "'");
+
+            // Legend and axis titles typed by hand: the graph no longer changes with the table.
+            gs = srcPage->activeGraph();
+            gs->setAxisTitle(QwtPlot::xBottom, QStringLiteral("Typed X"));
+            gs->setAxisTitle(QwtPlot::yLeft, QStringLiteral("Typed Y"));
+            if (!gs->legend())
+                gs->newLegend();
+            CHECK128(gs->legend() != nullptr, "R6T-01: legend missing");
+            if (gs->legend())
+                gs->legend()->setText(QStringLiteral("\\l(1) Hand A\n\\l(2) Hand B"));
+            pump128(150);
+            const int undoBefore = srcPage->undoStack()->index();
+
+            src->setColName(2, QStringLiteral("Dnew"));
+            pump128(waitMs);
+            CHECK128(rowText(1) == QLatin1String("Dnew"),
+                     "R6T-01: renamed column under a typed legend, curve row still shows '"
+                             << rowText(1).toStdString() << "'");
+
+            src->setColLongName(1, QStringLiteral("Stress"));
+            pump128(waitMs);
+            CHECK128(rowText(0) == QLatin1String("Stress"),
+                     "R6T-01: Long Name under a typed legend, curve row still shows '"
+                             << rowText(0).toStdString() << "'");
+            CHECK128(gs->legend()
+                             && gs->legend()->text()
+                                     == QLatin1String("\\l(1) Hand A\n\\l(2) Hand B"),
+                     "R6T-01: the typed legend must stay as typed");
+
+            int cellRebuilds = 0;
+            {
+                TreeRebuildWatch128 watch(tree);
+                src->setCell(0, 2, 42.0);
+                pump128(waitMs);
+                cellRebuilds = watch.count();
+            }
+            CHECK128(cellRebuilds == 1, "R6T-01: a cell edit rebuilt the object list "
+                                                << cellRebuilds << " times (expected once)");
+            CHECK128(rowText(0) == QLatin1String("Stress") && rowText(1) == QLatin1String("Dnew"),
+                     "R6T-01: curve rows wrong after a cell edit: '"
+                             << rowText(0).toStdString() << "' / '" << rowText(1).toStdString()
+                             << "'");
+
+            int otherRebuilds = 0;
+            {
+                TreeRebuildWatch128 watch(tree);
+                other->setCell(0, 1, 7.0);
+                other->setColName(3, QStringLiteral("Zz"));
+                other->setColLongName(2, QStringLiteral("Unrelated"));
+                pump128(waitMs);
+                otherRebuilds = watch.count();
+            }
+            CHECK128(otherRebuilds == 0, "R6T-01: edits to a table the graph does not use "
+                                         "rebuilt the object list "
+                                                 << otherRebuilds << " times");
+            CHECK128(srcPage->undoStack()->index() == undoBefore,
+                     "R6T-01: table edits added graph Undo steps ("
+                             << undoBefore << " -> " << srcPage->undoStack()->index() << ")");
+        }
+    }
+
     qApp->setProperty("torigraph_noninteractive", true);
     window->savedProject();
     window->setOleEmbeddedMode(true);

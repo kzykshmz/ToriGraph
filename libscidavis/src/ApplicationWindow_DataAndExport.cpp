@@ -389,6 +389,8 @@ void ApplicationWindow::updateTableNames(const QString &oldName, const QString &
     }
     refreshAllGraphsAutoAxisTitles();
     RecalcManager::instance(this)->notifyTableRenamed(oldName, newName);
+    // R6T-01: views listing the curves by column name (Graph Inspector) follow the rename.
+    emit graphSourceTableChanged(renamedTable);
 }
 
 void ApplicationWindow::updateColNames(const QString &oldName, const QString &newName)
@@ -462,6 +464,10 @@ void ApplicationWindow::updateColNames(const QString &oldName, const QString &ne
         }
     }
     refreshAllGraphsAutoAxisTitles();
+    // R6T-01: a graph whose legend and axis titles were typed by hand does not change with the
+    // rename (no modifiedGraph), but its curve rows in the Graph Inspector must.
+    Table *owner = table(newName);
+    emit graphSourceTableChanged(owner ? owner : table(oldName));
 }
 
 void ApplicationWindow::changeMatrixName(const QString &oldName, const QString &newName)
