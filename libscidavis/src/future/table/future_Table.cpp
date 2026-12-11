@@ -1583,8 +1583,11 @@ void Table::fillSelectedCellsWithRowNumbers()
         case SciDAVis::ColumnMode::Numeric: {
             QVector<qreal> run;
             auto flushRun = [&]() {
-                if (runStart >= 0 && !run.isEmpty())
+                if (runStart >= 0 && !run.isEmpty()) {
                     col_ptr->replaceValues(runStart, run);
+                    // the rows written hold a value now: a text left there before goes (R2A-02)
+                    dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
+                }
                 runStart = -1;
                 run.clear();
             };
@@ -1653,8 +1656,11 @@ void Table::fillSelectedCellsWithRandomNumbers()
         case SciDAVis::ColumnMode::Numeric: {
             QVector<qreal> run;
             auto flushRun = [&]() {
-                if (runStart >= 0 && !run.isEmpty())
+                if (runStart >= 0 && !run.isEmpty()) {
                     col_ptr->replaceValues(runStart, run);
+                    // the rows written hold a value now: a text left there before goes (R2A-02)
+                    dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
+                }
                 runStart = -1;
                 run.clear();
             };
@@ -4492,6 +4498,50 @@ void Table::dropMixedCellTextsOfValidRows(Column *col, int firstRow, int lastRow
     }
     if (next != oldMap)
         pushMixedTextsMapChange(this, col, oldMap, next);
+}
+
+void Table::dropMixedCellTextsInRows(Column *col, int firstRow, int lastRow)
+{
+    if (!col || lastRow < firstRow)
+        return;
+    const QVariantMap oldMap = mixedCellTextsMap(col);
+    if (oldMap.isEmpty())
+        return;
+    QVariantMap next = oldMap;
+    for (auto it = oldMap.constBegin(); it != oldMap.constEnd(); ++it) {
+        bool ok = false;
+        const int r = it.key().toInt(&ok);
+        if (ok && r >= firstRow && r <= lastRow)
+            next.remove(it.key());
+    }
+    if (next != oldMap)
+        pushMixedTextsMapChange(this, col, oldMap, next);
+}
+
+void Table::changeColumnModeKeepingMixed(Column *col, SciDAVis::ColumnMode mode,
+                                         AbstractFilter *conversionFilter)
+{
+    if (!col)
+        return;
+    if (mode == SciDAVis::ColumnMode::Text && col->columnMode() != SciDAVis::ColumnMode::Text) {
+        convertColumnToTextKeepingMixed(col);
+        return;
+    }
+    if (mode == col->columnMode() || mode == SciDAVis::ColumnMode::Numeric
+        || mixedCellTextsMap(col).isEmpty()) {
+        col->setColumnMode(mode, conversionFilter);
+        return;
+    }
+    Table *owner = nullptr;
+    if (AbstractAspect *p = col->parentAspect())
+        owner = qobject_cast<Table *>(p);
+    col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
+    if (owner)
+        owner->clearMixedCellTextsWithUndo(col);
+    else
+        clearMixedCellTexts(col);
+    col->setColumnMode(mode, conversionFilter);
+    col->endMacro();
 }
 
 void Table::convertColumnToTextKeepingMixed(Column *col, bool exactNumbers)

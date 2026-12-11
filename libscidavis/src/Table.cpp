@@ -685,7 +685,7 @@ void Table::setColumnTypes(const QStringList &ctl)
             column(i)->setColumnMode(SciDAVis::ColumnMode::Numeric);
             break;
         case 1:
-            column(i)->setColumnMode(SciDAVis::ColumnMode::Text);
+            future::Table::convertColumnToTextKeepingMixed(column(i));
             break;
         case 2:
         case 3:
@@ -997,9 +997,11 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
             }
-            // a value computed over a text left in the cell replaces the text (D1-01)
+            // The formula owns the rows start_row..end_row: a value computed over a text left in
+            // the cell replaces the text (D1-01), and so does an empty result (R2A-02), or the
+            // old text would show again in the cell the formula left empty.
             if (d_future_table && !isUndoRedoReplaying())
-                d_future_table->dropMixedCellTextsOfValidRows(col_ptr, start_row, end_row);
+                d_future_table->dropMixedCellTextsInRows(col_ptr, start_row, end_row);
             break;
         }
         default: {
@@ -3349,7 +3351,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             otherNumbers = true;
                     }
                     if (!otherNumbers && colPtr->formulaIntervals().isEmpty()) {
-                        colPtr->setColumnMode(SciDAVis::ColumnMode::Text);
+                        // the texts left in the other empty cells stay, with Undo (R2A-01)
+                        future::Table::convertColumnToTextKeepingMixed(colPtr);
                     } else {
                         droppedTextCells += rowsList.size();
                         dropAsInvalid = true;
@@ -3368,6 +3371,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             QVector<qreal> vals(span, parsedNum);
                             colPtr->replaceValues(iv.start(), vals);
                         }
+                        // the pasted cells drop a text left in them before (R2A-02)
+                        d_future_table->dropMixedCellTextsInRows(colPtr, iv.start(), iv.end());
                     } else if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
                         QStringList strs;
                         strs.reserve(span);
@@ -3859,22 +3864,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             otherNumbers = true;
                     }
                     if (!otherNumbers && colPtr->formulaIntervals().isEmpty()) {
-                        const QVariantMap savedMixed = future::Table::mixedCellTextsMap(colPtr);
-                        if (d_future_table)
-                            d_future_table->clearMixedCellTextsWithUndo(colPtr);
-                        else
-                            future::Table::clearMixedCellTexts(colPtr);
-                        colPtr->setColumnMode(SciDAVis::ColumnMode::Text);
-                        for (auto it = savedMixed.constBegin(); it != savedMixed.constEnd(); ++it) {
-                            bool okRow = false;
-                            const int r = it.key().toInt(&okRow);
-                            if (!okRow || r < 0)
-                                continue;
-                            if (r >= startRow && r < startRow + dataRowCount)
-                                continue;
-                            colPtr->setTextAt(r, it.value().toString());
-                            colPtr->setInvalid(r, false);
-                        }
+                        // the texts left in the empty cells outside the pasted rows stay, with
+                        // Undo; the pasted rows are overwritten below (R2A-01)
+                        future::Table::convertColumnToTextKeepingMixed(colPtr);
                     } else {
                         droppedTextCells += textCells;
                     }
@@ -4216,7 +4208,7 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
     d_future_table->beginMacro(tr("%1: replace").arg(name()));
     for (int c : colsToConvertToText) {
         if (Column *col = column(c))
-            col->setColumnMode(SciDAVis::ColumnMode::Text);
+            future::Table::convertColumnToTextKeepingMixed(col); // keeps the texts left (R2A-01)
     }
     for (const PlannedEdit &pe : edits) {
         Column *col = column(pe.col);
@@ -4359,7 +4351,7 @@ void Table::showFindReplaceDialog(bool replace)
                         if (canApply && nextStr != curRaw) {
                             d_future_table->beginMacro(tr("%1: replace").arg(name()));
                             if (convertColToText)
-                                col->setColumnMode(SciDAVis::ColumnMode::Text);
+                                future::Table::convertColumnToTextKeepingMixed(col);
                             if (formulaMode) {
                                 col->setFormula(curRow, nextStr);
                                 col->setInvalid(curRow, false);
@@ -5011,14 +5003,14 @@ void Table::setColumnTypes(QList<SciDAVis::ColumnMode> ctl)
     const int n = qMin(ctl.size(), d_future_table->columnCount());
     for (int i = 0; i < n; i++) {
         if (Column *c = column(i))
-            c->setColumnMode(ctl.at(i));
+            future::Table::changeColumnModeKeepingMixed(c, ctl.at(i));
     }
 }
 
 void Table::setColumnType(int col, SciDAVis::ColumnMode mode)
 {
     if (Column *c = column(col))
-        c->setColumnMode(mode);
+        future::Table::changeColumnModeKeepingMixed(c, mode);
 }
 
 QString Table::columnFormat(int col)
@@ -5710,7 +5702,7 @@ void Table::showColumnPropertiesDialog(int col)
         if (newPd != cp->plotDesignation())
             cp->setPlotDesignation(newPd);
         if (modeChanged)
-            cp->setColumnMode(newMode);
+            future::Table::changeColumnModeKeepingMixed(cp, newMode);
 
         if (fxChanged) {
             if (!newFx.isEmpty()) {
