@@ -15,7 +15,9 @@
                            set_column_meta to date/time, month or day and
                            paste_tsv to Text keep them for Undo, and one
                            text pasted into many numeric cells is kept
-                           (R3A-01..03).
+                           (R3A-01..03). paste_tsv over every row of a
+                           numeric column drops the texts left in the rows
+                           it writes, with Undo (R4A-01).
  ***************************************************************************/
 
 #include "ole_test_common.h"
@@ -708,6 +710,77 @@ int runSuite167MixedTextFormulaRefsMatrixValues(ApplicationWindow *)
                 pump167();
                 checkPasted("g: Redo of one text pasted into B1 and B2");
             }
+        }
+
+        // (4) R4A-01: paste_tsv over every row of a numeric column with 'BelowDL' left in B2.
+        //     No data is left outside the pasted rows, so the column takes the numbers as a
+        //     fresh import does; the rows written must drop the old text, with Undo.
+        struct FullPasteCase167
+        {
+            const char *tag;
+            QString text;
+            bool midEmpty; //!< B2 pasted empty (else 2)
+        };
+        const FullPasteCase167 fullCases[] = {
+            { "empty middle", QStringLiteral("1\n\n3"), true },
+            { "all numbers", QStringLiteral("1\n2\n3"), false },
+        };
+        for (int k = 0; k < 2; ++k) {
+            const FullPasteCase167 &fc = fullCases[k];
+            const std::string what = std::string("g: paste_tsv over all rows (") + fc.tag + ")";
+            Table *t = makeMixedTable167(w, QStringLiteral("R4gPasteAll%1").arg(k), 1,
+                                         QStringLiteral("BelowDL"));
+            Column *b = t->column(1);
+            TableModel *m = modelOf167(t);
+            QUndoStack *us = t->d_future_table->undoStack();
+            CHECK167(future::Table::mixedCellText(b, 1) == QStringLiteral("BelowDL")
+                             && shown167(m, 1, 1) == QStringLiteral("BelowDL"),
+                     what + ": B2 must hold the text 'BelowDL' first");
+            const QJsonObject resp = callRpc167(
+                    srv, QStringLiteral("table.paste_tsv"),
+                    QJsonObject{ { QStringLiteral("table"), t->name() },
+                                 { QStringLiteral("text"), fc.text },
+                                 { QStringLiteral("start_row"), 0 },
+                                 { QStringLiteral("start_col"), 1 },
+                                 { QStringLiteral("header"), false } });
+            pump167();
+            CHECK167(resp.contains(QStringLiteral("result")), what + " failed");
+            auto checkPasted = [&](const std::string &label) {
+                CHECK167(b->columnMode() == SciDAVis::ColumnMode::Numeric,
+                         label + " must keep the column numeric");
+                CHECK167(!b->isInvalid(0) && std::abs(b->valueAt(0) - 1.0) < 1e-12
+                                 && !b->isInvalid(2) && std::abs(b->valueAt(2) - 3.0) < 1e-12
+                                 && shown167(m, 0, 1) == QStringLiteral("1")
+                                 && shown167(m, 2, 1) == QStringLiteral("3"),
+                         label + " must write 1 and 3 in B1 and B3 (shown '"
+                                 + shown167(m, 0, 1).toStdString() + "', '"
+                                 + shown167(m, 2, 1).toStdString() + "')");
+                if (fc.midEmpty) {
+                    // an empty numeric cell shows the missing-value mark '--' (OriginPro style)
+                    CHECK167(b->isInvalid(1) && shown167(m, 1, 1) == QStringLiteral("--"),
+                             label + " must leave B2 empty (shown '"
+                                     + shown167(m, 1, 1).toStdString() + "')");
+                } else {
+                    CHECK167(!b->isInvalid(1) && std::abs(b->valueAt(1) - 2.0) < 1e-12
+                                     && shown167(m, 1, 1) == QStringLiteral("2"),
+                             label + " must write 2 in B2 (shown '"
+                                     + shown167(m, 1, 1).toStdString() + "')");
+                }
+                CHECK167(!future::Table::hasMixedCellText(b, 1)
+                                 && future::Table::mixedCellTextsMap(b).isEmpty(),
+                         label + " must drop the text 'BelowDL' left in B2 (kept '"
+                                 + future::Table::mixedCellText(b, 1).toStdString() + "')");
+            };
+            checkPasted(what);
+            us->undo();
+            pump167();
+            checkUndoneToNumeric167(t, what);
+            CHECK167(std::abs(b->valueAt(0) - 10.0) < 1e-12 && shown167(m, 0, 1) == QStringLiteral("10")
+                             && shown167(m, 2, 1) == QStringLiteral("30"),
+                     "Undo of " + what + " must show 10 and 30 again");
+            us->redo();
+            pump167();
+            checkPasted("Redo of " + what);
         }
     }
 

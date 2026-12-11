@@ -4308,11 +4308,24 @@ static QByteArray suite52BuildSingleEntryStoreZip(const QByteArray &entryName,
     suite52AppendU16LE(zip, 0);       // comment len
     return zip;
 }
+
+//! The windows Suite 52 creates set the application-wide UI style flag (their constructors and
+//! applyUserSettings); it is put back when the suite ends, also on an early return of a failed
+//! check, so later suites (59b2) do not run under the OriginPro style (P4-01).
+struct UiStyleFlagGuard52
+{
+    QVariant prevOriginStyle;
+    UiStyleFlagGuard52() : prevOriginStyle(qApp->property("_tg_origin_pro_ui_style")) { }
+    ~UiStyleFlagGuard52() { qApp->setProperty("_tg_origin_pro_ui_style", prevOriginStyle); }
+    UiStyleFlagGuard52(const UiStyleFlagGuard52 &) = delete;
+    UiStyleFlagGuard52 &operator=(const UiStyleFlagGuard52 &) = delete;
+};
 } // namespace
 
 int runSuite52Phase12OpjuApiGraphMathAndGuiGate(ApplicationWindow *mw)
 {
     std::cout << "[INFO] Running Suite 52: Phase 12 .opju Importer, Graph/Math Bug-Fix Regression & Modern UI/Ribbon Polish Gate...\n";
+    const UiStyleFlagGuard52 uiStyleFlagGuard52;
     CHECK_COND(mw != nullptr, "ApplicationWindow is null in Suite 52");
 
     QTemporaryDir tmpDir52;
