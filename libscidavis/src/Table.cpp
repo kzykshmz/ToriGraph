@@ -189,9 +189,58 @@ bool Table::pastedQuoteOpensCell(const QString &s, int i)
     if (i + 1 >= n)
         return false;
     const QChar next = s.at(i + 1);
-    // a blank, a tab or a line break: the ditto mark ("A 1\n\" 2\n\" 3", "\" 1 \" 2")
-    if (next.isSpace())
+    auto isBreak = [](QChar c) { return c == QLatin1Char('\n') || c == QLatin1Char('\r'); };
+    auto isSep = [](QChar c) {
+        return c == QLatin1Char('\t') || c == QLatin1Char(',') || c == QLatin1Char(';');
+    };
+    // a tab (the separator): the ditto mark ("x\ty\n1\t2\n\"\t3")
+    if (next == QLatin1Char('\t'))
         return false;
+    if (next.isSpace()) {
+        // A blank or a line break: the ditto mark ("A 1\n\" 2\n\" 3", "\" 1 \" 2"), unless a
+        // closing quote follows that ends a cell: a quoted cell that starts with a blank, as
+        // R's write.csv and LibreOffice write it ("\" a, b\",1", "\" a\"\t1", "\" a b\" 1",
+        // "A\t\" \"\nB\t1"), read as in 9db7c1e0 (R12Z-01). The closing quote is followed by a
+        // separator, the end of the line or of the text, or a blank after a character that is
+        // not one ("\" 1 \" 2" and "\" 2 \"" in blank-separated lines stay ditto marks).
+        // Over line breaks (an Excel cell of several lines that starts with a blank or a line
+        // break, "\" indented\nline2\"\t1", "\"\nline2\"\t1") only in tab-separated text: no tab
+        // inside, the closing quote after a character other than a line break, a tab after it
+        // (or the end of the line when a tab is before the opening quote). A ditto mark that a
+        // line break follows ("1\t\"\n2\t\"", "Name\nA\n\"\n\"\nB") is not joined to the next.
+        const bool sepBefore = i > 0 && isSep(s.at(i - 1));
+        bool crossed = false;
+        for (int p = i + 1; p < n; ++p) {
+            const QChar c = s.at(p);
+            if (isBreak(c)) {
+                crossed = true;
+                continue;
+            }
+            // a tab inside: the '"' is the ditto mark of a tab-separated line ("\" \t2")
+            if (c == QLatin1Char('\t'))
+                return false;
+            if (c != QLatin1Char('"'))
+                continue;
+            if (p + 1 < n && s.at(p + 1) == QLatin1Char('"')) {
+                ++p;
+                continue;
+            }
+            const QChar prev = s.at(p - 1);
+            const bool atEnd = p + 1 == n || isBreak(s.at(p + 1));
+            if (crossed) {
+                if (isBreak(prev))
+                    return false;
+                return (p + 1 < n && s.at(p + 1) == QLatin1Char('\t'))
+                        || (atEnd && i > 0 && s.at(i - 1) == QLatin1Char('\t'));
+            }
+            if (p + 1 < n && isSep(s.at(p + 1)))
+                return true;
+            if (atEnd)
+                return !prev.isSpace() || sepBefore;
+            return s.at(p + 1).isSpace() && !prev.isSpace();
+        }
+        return false;
+    }
     if (next != QLatin1Char(',') && next != QLatin1Char(';'))
         return true;
     // ',' or ';': the ditto mark in a CSV ("A,1\n\",2\n\",3"), unless the quote closes on the
