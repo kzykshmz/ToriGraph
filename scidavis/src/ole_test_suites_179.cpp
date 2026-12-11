@@ -70,6 +70,13 @@
 // them joined the lines between them and a row was lost ("Name Value\nA 1\n\" 2\n\" 3"); it is
 // a value now (Table::pastedQuoteOpensCell), in the GUI paste and in table.paste_tsv.
 // 179a checks the rule, the tokens and the records, 179h the pastes.
+// R12Z-01: R11V-02 took every '"' that a blank or a line break follows for the ditto mark, so
+// quoted cells that start with a blank (R's write.csv, LibreOffice "quote all text cells":
+// "\" a, b\",1", "\" a\"\t1", "\" a b\" 1", "A\t\" \"\nB\t1") kept their quotes or were split
+// at the ',' inside, and Excel cells of several lines that start with a blank or a line break
+// ("\" indented\nline2\"\t1") split into two records. Such a '"' opens a quoted cell again
+// when a closing quote ends a cell after it, as in 9db7c1e0; the ditto marks of R11V-02 stay
+// values. 179a checks the rule and the records, 179h the pastes.
 
 #include "ole_test_common.h"
 
@@ -578,6 +585,9 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             { "\" 2", { "\"", "2" } },
             { "\" 2 \"x\"", { "\"", "2", "\"x\"" } },
             { "5\" pipe", { "5\"", "pipe" } },
+            // R12Z-01: a quoted cell that starts with a blank is one cell, as in 9db7c1e0
+            { "\" a b\" 1", { "\" a b\"", "1" } },
+            { "\" 1 \" 2", { "\"", "1", "\"", "2" } },
         };
         for (const Tokens179 &k : tokens) {
             const QStringList got = Table::splitPastedLineAtBlanks(QString::fromUtf8(k.line));
@@ -605,12 +615,62 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             { "Name\nA\n\"\n\"\nB", { "Name", "A", "\"", "\"", "B" } },
             { "a,\",\"\nb,\";\"", { "a,\",\"", "b,\";\"" } },
             { "Size\n5\"\n6\"", { "Size", "5\"", "6\"" } },
+            // R12Z-01: an Excel cell of several lines that starts with a blank or a line break
+            { "Name\tValue\n\" indented\nline2\"\t1\nB\t2",
+              { "Name\tValue", "\" indented\nline2\"\t1", "B\t2" } },
+            { "Name\tValue\n\"\nline2\"\t1\nB\t2", { "Name\tValue", "\"\nline2\"\t1", "B\t2" } },
+            { "Name\tValue\nA\t\"\nline2\"\nB\t2", { "Name\tValue", "A\t\"\nline2\"", "B\t2" } },
+            // ... but ditto marks in tab-separated lines are not joined
+            { "x\ty\n1\t2\n\"\t3\n4\t5\n\"\t6", { "x\ty", "1\t2", "\"\t3", "4\t5", "\"\t6" } },
+            { "x\ty\n1\t\"\n2\t\"\n3\t4", { "x\ty", "1\t\"", "2\t\"", "3\t4" } },
+            { "\" 2\n\" 3", { "\" 2", "\" 3" } },
         };
         for (const Records179 &k : records) {
             const QStringList got = Table::splitPastedRecords(QString::fromUtf8(k.text));
             CHECK179(got == k.records,
                      "a: '" << k.text << "' gave the records '"
                             << got.join(QStringLiteral("|")).toStdString() << "'");
+        }
+
+        // R12Z-01: a '"' that a blank or a line break follows opens a quoted cell when a closing
+        // quote ends a cell after it (R's write.csv, LibreOffice "quote all text cells", Excel
+        // cells of several lines), as in 9db7c1e0; otherwise it is the ditto mark (R11V-02)
+        struct Opens179
+        {
+            const char *text;
+            int at;
+            bool opens;
+        };
+        const Opens179 opens[] = {
+            { "\" leading space\",1", 0, true },
+            { "\" a, b\",1", 0, true },
+            { "\" a; b\";1", 0, true },
+            { "\" a\"\t1", 0, true },
+            { "\" a b\" 1", 0, true },
+            { "\" a\"", 0, true },
+            { "A\t\" \"\nB\t1", 2, true },
+            { "\" indented\nline2\"\t1", 0, true },
+            { "\"\nline2\"\t1", 0, true },
+            { "A\t\"\nline2\"\nB\t2", 2, true },
+            { "\"\t2", 0, false },
+            { "\" 2\n\" 3", 0, false },
+            { "\" 1 \" 2", 0, false },
+            { "A 1 a\n\" 2 \"", 6, false },
+            { "\" 2 \"x\"", 0, false },
+            { "\" \t2", 0, false },
+            { "\" a b \" 1", 0, false },
+            { "1\t\"\n2\t\"", 2, false },
+            { "x\ty\n\"\n\"\t3", 4, false },
+            { "Name\nA\n\"\n\"\nB", 7, false },
+            { "A\n\"\nline2\"\nB", 2, false },
+            { "\" 2", 0, false },
+            { "\"", 0, false },
+        };
+        for (const Opens179 &k : opens) {
+            const QString s = QString::fromUtf8(k.text);
+            CHECK179(Table::pastedQuoteOpensCell(s, k.at) == k.opens,
+                     "a: the '\"' at " << k.at << " of '" << k.text << "' should "
+                                      << (k.opens ? "" : "not ") << "open a quoted cell");
         }
     }
 
@@ -1469,6 +1529,80 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
               "3 cols ; 1|A|||Name,A,\" ; 1|B|||Value,1,2 ; 1|C|||Note,a,\"",
               "3 cols ; 0|A|Name||-,-,13 ; 0|B|Value||1,2,23 ; 0|C|Note||-,-,33",
               "3 cols ; 1|A|||Name,A,\" ; 1|B|||Value,1,2 ; 1|C|||Note,a,\"" },
+            // R12Z-01: quoted cells that start with a blank (R's write.csv, LibreOffice "quote all
+            // text cells") and Excel cells of several lines that start with a blank or a line break
+            // kept their quotes, split at the ',' inside or split into two records; they give what
+            // 9db7c1e0 gave again. The last three texts are ditto marks (R11V-02), not from the
+            // 9db7c1e0 build: two of them in a tab-separated column do not join the lines between.
+            { "\" leading space\",1\n\" x\",2",
+              "2 cols ; 1|A|||leading space,x ; 0|B|||1,2",
+              "2 cols ; 1|leading space||| x ; 0|1|||2",
+              "2 cols ; 1|A||| leading space, x ; 0|B|||1,2",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A||| leading space, x,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33" },
+            { "Name\tValue\n\" indented\nline2\"\t1\nB\t2",
+              "2 cols ; 1|A|Name||indented\nline2,B ; 0|B|Value||1,2",
+              "2 cols ; 1|Name||| indented\nline2,B ; 0|Value|||1,2",
+              "2 cols ; 1|A|||Name, indented\nline2,B ; 1|B|||Value,1,2",
+              "3 cols ; 0|A|Name||-,-,13 ; 0|B|Value||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name, indented\nline2,B ; 1|B|||Value,1,2 ; 0|C|||31,32,33" },
+            { "Name\tValue\n\"\nline2\"\t1\nB\t2",
+              "2 cols ; 1|A|Name||line2,B ; 0|B|Value||1,2",
+              "2 cols ; 1|Name|||\nline2,B ; 0|Value|||1,2",
+              "2 cols ; 1|A|||Name,\nline2,B ; 1|B|||Value,1,2",
+              "3 cols ; 0|A|Name||-,-,13 ; 0|B|Value||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,\nline2,B ; 1|B|||Value,1,2 ; 0|C|||31,32,33" },
+            { "\" a, b\",1\n\" c, d\",2",
+              "2 cols ; 1|A|||a, b,c, d ; 0|B|||1,2",
+              "2 cols ; 1|a, b||| c, d ; 0|1|||2",
+              "2 cols ; 1|A||| a, b, c, d ; 0|B|||1,2",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A||| a, b, c, d,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33" },
+            { "\" a; b\";1\n\" c; d\";2",
+              "2 cols ; 1|A|||a; b,c; d ; 0|B|||1,2",
+              "2 cols ; 1|a; b||| c; d ; 0|1|||2",
+              "2 cols ; 1|A||| a; b, c; d ; 0|B|||1,2",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A||| a; b, c; d,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33" },
+            { "\" a\"\t1\n\" b\"\t2",
+              "2 cols ; 1|A|||a,b ; 0|B|||1,2",
+              "2 cols ; 1|a||| b ; 0|1|||2",
+              "2 cols ; 1|A||| a, b ; 0|B|||1,2",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A||| a, b,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: the GUI reads the quoted cell as one cell, as table.paste_tsv does
+            //   9db7c1e0 gui: '4 cols ; 1|A|||"," ; 1|B|||a,c ; 1|C|||b",d" ; 0|D|||1,2'
+            //   9db7c1e0 guiv: '4 cols ; 0|A|||-,-,13 ; 0|B|||-,-,23 ; 0|C|||-,-,33 ; 0|D|||1,2'
+            { "\" a b\" 1\n\" c d\" 2",
+              "2 cols ; 1|A|||a b,c d ; 0|B|||1,2",
+              "2 cols ; 1|a b||| c d ; 0|1|||2",
+              "2 cols ; 1|A||| a b, c d ; 0|B|||1,2",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A||| a b, c d,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33" },
+            { "A\t\" \"\nB\t1",
+              "2 cols ; 1|A|A||B ; 0|B|||1",
+              "2 cols ; 1|A|||B ; 0|2|||1",
+              "2 cols ; 1|A|||A,B ; 0|B|||-,1",
+              "3 cols ; 0|A|A||-,12,13 ; 0|B|||1,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,B,13 ; 0|B|||-,1,23 ; 0|C|||31,32,33" },
+            { "x\ty\n1\t2\n\"\t3\n4\t5\n\"\t6",
+              "2 cols ; 1|A|x||1,\",4,\" ; 0|B|y||2,3,5,6",
+              "2 cols ; 1|x|||1,\",4,\" ; 0|y|||2,3,5,6",
+              "2 cols ; 1|A|||x,1,\",4,\" ; 1|B|||y,2,3,5,6",
+              "3 cols ; 1|A|x||1,\",4,\" ; 0|B|y||2,3,5,6 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,\",4,\" ; 1|B|||y,2,3,5,6 ; 0|C|||31,32,33" },
+            { "x\ty\n1\t\"\n2\t\"\n3\t4",
+              "2 cols ; 0|A|x||1,2,3 ; 1|B|y||\",\",4",
+              "2 cols ; 0|x|||1,2,3 ; 1|y|||\",\",4",
+              "2 cols ; 1|A|||x,1,2,3 ; 1|B|||y,\",\",4",
+              "3 cols ; 0|A|x||1,2,3 ; 1|B|y||\",\",4 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,2,3 ; 1|B|||y,\",\",4 ; 0|C|||31,32,33" },
+            { "\" 2\n\" 3",
+              "2 cols ; 1|A|||\",\" ; 0|B|||2,3",
+              "2 cols ; 1|\"|||\" ; 0|2|||3",
+              "2 cols ; 1|A|||\",\" ; 0|B|||2,3",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||2,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||\",\",13 ; 0|B|||2,3,23 ; 0|C|||31,32,33" },
             };
             int n = 0;
             for (const Was179 &k : cases) {
