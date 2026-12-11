@@ -901,11 +901,85 @@ ImportOPJU::OriginAxisValueKind ImportOPJ::originAxisKind(const Origin::GraphAxi
     return ImportOPJU::OriginAxisValueKind::Plain;
 }
 
-std::pair<double, double> ImportOPJ::axisPlotRange(const Origin::GraphAxis &ax)
+ImportOPJU::OriginAxisValueKind ImportOPJ::originColumnKind(const Origin::SpreadColumn *column,
+                                                            const Column *imported)
 {
-    const ImportOPJU::OriginAxisValueKind kind = originAxisKind(ax);
+    using Kind = ImportOPJU::OriginAxisValueKind;
+    if (imported && imported->columnMode() != SciDAVis::ColumnMode::DateTime)
+        return Kind::Plain; // numbers / text: the cells hold the values as they are
+    if (column) {
+        if (column->valueType == Origin::Date)
+            return Kind::Date;
+        if (column->valueType == Origin::Time)
+            return Kind::Time;
+        return Kind::Plain;
+    }
+    if (!imported)
+        return Kind::Plain;
+    // importSpreadsheet gives every Origin::Date column a format with a day, month or year
+    // ("dd.MM.yyyy", "MMM d", "yyyy") and every Origin::Time column one without ("hh:mm", "mm:ss")
+    QString format;
+    if (auto *filter = dynamic_cast<DateTime2StringFilter *>(imported->outputFilter()))
+        format = filter->format();
+    const bool hasDate = format.contains(QLatin1Char('d')) || format.contains(QLatin1Char('M'))
+            || format.contains(QLatin1Char('y'));
+    return hasDate ? Kind::Date : Kind::Time;
+}
+
+ImportOPJU::OriginAxisValueKind
+ImportOPJ::layerAxisKind(const Origin::GraphLayer &layer, bool xAxis,
+                         const std::vector<Origin::SpreadSheet> &sheets,
+                         const ImportedColumnLookup &importedColumn)
+{
+    // the column name without the "Book1_" a curve may carry (importGraphs drops it as well)
+    auto shortName = [](const std::string &s) {
+        const std::string::size_type p = s.find_last_of('_');
+        return p == std::string::npos ? s : s.substr(p + 1);
+    };
+    for (const Origin::GraphCurve &curve : layer.curves) {
+        if (curve.dataName.size() < 3 || (curve.dataName[0] != 'T' && curve.dataName[0] != 'E'))
+            continue; // a function curve ('F') or a matrix has no worksheet column
+        const std::string &colName = xAxis ? curve.xColumnName : curve.yColumnName;
+        if (colName.empty())
+            continue;
+        const std::string sheetName = curve.dataName.substr(2);
+        const Origin::SpreadColumn *source = nullptr;
+        for (const Origin::SpreadSheet &sheet : sheets) {
+            if (sheet.name != sheetName)
+                continue;
+            for (const Origin::SpreadColumn &c : sheet.columns) {
+                if (c.name == colName) {
+                    source = &c;
+                    break;
+                }
+            }
+            if (!source) {
+                for (const Origin::SpreadColumn &c : sheet.columns) {
+                    if (shortName(c.name) == shortName(colName)) {
+                        source = &c;
+                        break;
+                    }
+                }
+            }
+            break;
+        }
+        const Column *imported = importedColumn ? importedColumn(curve, xAxis) : nullptr;
+        if (source || imported)
+            return originColumnKind(source, imported);
+    }
+    return originAxisKind(xAxis ? layer.xAxis : layer.yAxis);
+}
+
+std::pair<double, double> ImportOPJ::axisPlotRange(const Origin::GraphAxis &ax,
+                                                   ImportOPJU::OriginAxisValueKind kind)
+{
     return std::make_pair(ImportOPJU::originAxisValueToPlotCoordinate(ax.min, kind),
                           ImportOPJU::originAxisValueToPlotCoordinate(ax.max, kind));
+}
+
+std::pair<double, double> ImportOPJ::axisPlotRange(const Origin::GraphAxis &ax)
+{
+    return axisPlotRange(ax, originAxisKind(ax));
 }
 
 bool ImportOPJ::importGraphs(const OriginFile &opj)
@@ -913,6 +987,29 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
     double pi = 3.141592653589793;
     int visible_count = 0;
     int tickTypeMap[] = { 0, 3, 1, 2 };
+    // The worksheets' column names and types (no cells) under the names curves use for them
+    // (findDataByIndex: "T_Book1", "E_Book2", "E_Book2@2"), for layerAxisKind.
+    std::vector<Origin::SpreadSheet> originSheets;
+    auto addOriginSheet = [&originSheets](const Origin::SpreadSheet &s, const std::string &name) {
+        Origin::SpreadSheet header(name);
+        header.columns.reserve(s.columns.size());
+        for (const Origin::SpreadColumn &c : s.columns) {
+            Origin::SpreadColumn hc(c.name, c.index);
+            hc.type = c.type;
+            hc.valueType = c.valueType;
+            hc.valueTypeSpecification = c.valueTypeSpecification;
+            header.columns.push_back(hc);
+        }
+        originSheets.push_back(std::move(header));
+    };
+    for (unsigned int s = 0; s < opj.spreadCount(); ++s)
+        addOriginSheet(opj.spread(s), opj.spread(s).name);
+    for (unsigned int s = 0; s < opj.excelCount(); ++s) {
+        const Origin::Excel &book = opj.excel(s);
+        for (unsigned int j = 0; j < book.sheets.size(); ++j)
+            addOriginSheet(book.sheets[j],
+                           j == 0 ? book.name : book.name + "@" + std::to_string(j + 1));
+    }
     for (unsigned int g = 0; g < opj.graphCount(); ++g) {
         Origin::Graph _graph = opj.graph(g);
         MultiLayer *ml = mw->multilayerPlot(decodeMbcs(_graph.name.c_str())); //, 0);
@@ -1284,10 +1381,25 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
                 if (!resolvedTxt.trimmed().isEmpty())
                     graph->newLegend(resolvedTxt);
             }
-            // An axis whose tick labels are dates or times holds Origin date / time values; the
-            // curves sit at the astronomical Julian day of the cell's wall clock (axisPlotRange).
-            const auto xr = axisPlotRange(layer.xAxis);
-            const auto yr = axisPlotRange(layer.yAxis);
+            // An axis plotting a Date / Time column holds Origin date / time values; the curves
+            // sit at the astronomical Julian day of the cell's wall clock (axisPlotRange). The
+            // plotted column decides, not the tick labels: a numeric column shown as times keeps
+            // its numbers, a Time column with numeric labels is still converted (as for .opju).
+            auto importedColumn = [this](const Origin::GraphCurve &curve,
+                                         bool xAxis) -> const Column * {
+                const QString data = decodeMbcs(curve.dataName.c_str());
+                Table *table = resolveImportedOriginTable(mw, data.mid(2));
+                if (!table)
+                    return nullptr;
+                QString colName =
+                        decodeMbcs((xAxis ? curve.xColumnName : curve.yColumnName).c_str());
+                colName.replace(QRegExp(".*_"), "");
+                return colName.isEmpty() ? nullptr : table->column(colName);
+            };
+            const auto xr = axisPlotRange(
+                    layer.xAxis, layerAxisKind(layer, true, originSheets, importedColumn));
+            const auto yr = axisPlotRange(
+                    layer.yAxis, layerAxisKind(layer, false, originSheets, importedColumn));
             if (style == Graph::HorizontalBars) {
                 graph->setScale(0, xr.first, xr.second, layer.xAxis.step, layer.xAxis.majorTicks,
                                 layer.xAxis.minorTicks, layer.xAxis.scale);
