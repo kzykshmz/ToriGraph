@@ -955,7 +955,15 @@ int runSuite168StackedBarsMarkersPresets(ApplicationWindow * /*mw*/)
             pump168(2);
             CHECK168(!g->isAxisRangeUserFixed(QwtPlot::yLeft),
                      "g: a range set by the program counts as user-fixed");
-            // Double-click the top end of the Y axis and type the new maximum.
+            // Double-click the top end of the Y axis and type the new maximum. The press of a
+            // real double-click activates the graph's window first. Without that the window of
+            // the grid table made last is the active one, and the focus the editor takes
+            // activates the graph's window, which gives the focus back to its canvas and closes
+            // the still unchanged editor. That happened only where the test window really is
+            // the foreground window (the CI runner): QWidget::isActiveWindow() then asks
+            // Windows, so QApplication::setActiveWindow(nullptr) did not keep focus events away.
+            w->activateSubWindow(ml);
+            pump168(4);
             QwtScaleWidget *yw = pl->axisWidget(QwtPlot::yLeft);
             QLineEdit *ed = nullptr;
             if (yw && g->scalePicker) {
@@ -973,6 +981,12 @@ int runSuite168StackedBarsMarkersPresets(ApplicationWindow * /*mw*/)
                 // unchanged editor) as soon as events are processed.
                 ed = yw->findChild<QLineEdit *>(QStringLiteral("InlineAxisScaleEdit"));
             }
+            if (!(ed != nullptr && ed->isVisible()))
+                std::cerr << "[DEBUG 168g] editor " << (ed ? "hidden" : "missing")
+                          << ", graph visible " << g->isVisible() << ", window visible "
+                          << ml->isVisible() << " status " << int(ml->status())
+                          << ", main visible " << w->isVisible() << ", "
+                          << oleTestKeyboardStateText() << "\n";
             CHECK168(ed != nullptr && ed->isVisible(), "g: the inline axis-end editor did not open");
             if (ed) {
                 ed->setText(QStringLiteral("10"));

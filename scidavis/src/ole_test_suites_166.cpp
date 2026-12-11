@@ -879,12 +879,16 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
         if (matVp) {
             matVp->setFocus(Qt::MouseFocusReason);
             pump166(10);
+            const std::string kbState = oleTestKeyboardStateText();
             QKeyEvent ov(QEvent::ShortcutOverride, Qt::Key_Q, Qt::ControlModifier);
             QApplication::sendEvent(matVp, &ov);
             QKeyEvent kp(QEvent::KeyPress, Qt::Key_Q, Qt::ControlModifier);
             QApplication::sendEvent(matVp, &kp);
             pump166(20);
             QDialog *mvDlg = mat->findChild<QDialog *>(QStringLiteral("MatrixValuesDialog"));
+            if (!(mvDlg && mvDlg->isVisible()))
+                std::cerr << "[DEBUG 166f] dialog " << (mvDlg ? "hidden" : "missing")
+                          << ", before the key: " << kbState << "\n";
             CHECK166(mvDlg && mvDlg->isVisible(),
                      "f: Ctrl+Q sent to focused Matrix viewport must open MatrixValuesDialog");
             if (mvDlg) {

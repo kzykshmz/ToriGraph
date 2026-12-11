@@ -830,6 +830,12 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
             CHECK165(cb->mimeData() && cb->mimeData()->hasImage(),
                      "B-63: OS clipboard did not accept QImage");
 
+            const std::string kbState = oleTestKeyboardStateText();
+            // This main window is never shown, so the press is for this graph alone. Qt offers a
+            // sent press to the shortcuts of the active window first: a window another suite
+            // left shown and active took Ctrl+V for its own Paste (CI). No active window, as on
+            // a PC where this suite runs on its own.
+            QApplication::setActiveWindow(nullptr);
             QKeyEvent pasteKey(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
             pasteKey.setAccepted(false);
             QCoreApplication::sendEvent(ml, &pasteKey);
@@ -857,7 +863,8 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                 std::cerr << "[DEBUG B-63] keyAccepted=" << keyAccepted
                           << " activeGraph=" << (g != nullptr)
                           << " cbHasImage=" << (cb->mimeData() && cb->mimeData()->hasImage())
-                          << " cbImgNull=" << cb->image().isNull() << "\n";
+                          << " cbImgNull=" << cb->image().isNull() << " "
+                          << kbState << "\n";
             }
             CHECK165(imgKeys.size() == 1, "B-63: Ctrl+V did not paste clipboard QImage as ImageMarker");
             if (!imgKeys.isEmpty()) {
