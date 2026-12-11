@@ -6334,15 +6334,42 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             sep = rawText.contains(QLatin1Char('\t'))
                     ? QStringLiteral("\t")
                     : autoDetectCsvSeparator(rawText, 0, QString());
-            // lines without tab, comma or ';' are split at their blanks only when they are all
-            // numbers / missing values (under a header line of as many words), with the GUI
-            // paste's rule (Table::pastedLinesSplitAtBlanks):
-            // a copied date/time column ("2026-12-11 10:20:30.000"), "Al 7075" or "hello world"
-            // stays one cell per line (an explicit separator=" " still splits it) (R8X-02)
-            if (sep == QLatin1String(" ")) {
+            // Lines without tab, comma or ';' are split at their blanks as the GUI paste splits
+            // them (Table::pastedLinesSplitAtBlanks / splitPastedLineAtBlanks): any run of
+            // Unicode spaces (U+3000, no-break space, leading blanks of aligned columns) is one
+            // separator, a date and its clock time stay one cell ("2026-12-11 10:20:30.000 5");
+            // words without a number ("hello world") or a title over one column stay one cell
+            // per line (R8X-02, R9P-01, R9P-02). An explicit separator=" " splits at every blank.
+            const bool noDelimiter = !rawText.contains(QLatin1Char('\t'))
+                    && !rawText.contains(QLatin1Char(',')) && !rawText.contains(QLatin1Char(';'));
+            if (sep == QLatin1String(" ") || (noDelimiter && sep == QLatin1String(","))) {
                 static const QRegularExpression kLineBreaks(QStringLiteral("\\r\\n|\\r|\\n"));
-                if (!Table::pastedLinesSplitAtBlanks(rawText.split(kLineBreaks)))
-                    sep = QStringLiteral("\t");
+                const QStringList lines = rawText.split(kLineBreaks);
+                if (Table::pastedLinesSplitAtBlanks(lines)) {
+                    // the cells, written back as tab-separated text for the parser below
+                    QStringList tsvLines;
+                    bool preamble = true; // leading '#' lines, skipped by the parser
+                    for (const QString &line : lines) {
+                        if (preamble && line.trimmed().startsWith(QLatin1Char('#'))) {
+                            tsvLines << line;
+                            continue;
+                        }
+                        preamble = false;
+                        QStringList cells = Table::splitPastedLineAtBlanks(line);
+                        for (QString &cell : cells) {
+                            const bool quoted = cell.size() >= 2
+                                    && cell.startsWith(QLatin1Char('"'))
+                                    && cell.endsWith(QLatin1Char('"'));
+                            if (!quoted && cell.contains(QLatin1Char('"')))
+                                cell = QLatin1Char('"')
+                                        + cell.replace(QLatin1String("\""), QLatin1String("\"\""))
+                                        + QLatin1Char('"');
+                        }
+                        tsvLines << cells.join(QLatin1Char('\t'));
+                    }
+                    rawText = tsvLines.join(QLatin1Char('\n'));
+                }
+                sep = QStringLiteral("\t");
             }
         }
 

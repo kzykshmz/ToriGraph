@@ -141,51 +141,143 @@ bool parseTableDoubleToken(const QString &s, double &outVal)
 }
 } // namespace
 
+namespace {
+// A date as the date/time columns write it or read it (String2DateTimeFilter::date_formats):
+// "2026-12-11", "2026/12/11", "11.12.2026", "12/11/26".
+const QRegularExpression &pastedDateRx()
+{
+    static const QRegularExpression rx(QStringLiteral(
+            "^(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2}[-/.](?:\\d{4}|\\d{2}))$"));
+    return rx;
+}
+
+// A clock time: "10:20", "10:20:30", "10:20:30.000", "10:20:30,5", "10:20:30:000".
+const QRegularExpression &pastedTimeRx()
+{
+    static const QRegularExpression rx(
+            QStringLiteral("^\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,:]\\d+)?)?$"));
+    return rx;
+}
+
+// A date, a clock time, or a date and a time joined by splitPastedLineAtBlanks().
+bool isPastedDateOrTimeToken(const QString &tok)
+{
+    const int blank = tok.indexOf(QLatin1Char(' '));
+    return pastedDateRx().match(blank < 0 ? tok : tok.left(blank)).hasMatch()
+            || pastedTimeRx().match(tok).hasMatch();
+}
+
+// A number (read as the paste reads numbers: decimal commas, full-width digits, Fortran
+// exponents) or a date/time: the data of a pasted table, as opposed to words. Missing-value
+// tokens ("--", "NaN" written as a word aside) are not counted: "hello - world" is a sentence.
+bool isPastedDataToken(QString tok)
+{
+    if (tok.size() >= 2 && tok.startsWith(QLatin1Char('"')) && tok.endsWith(QLatin1Char('"')))
+        tok = tok.mid(1, tok.size() - 2).trimmed();
+    if (tok.isEmpty())
+        return false;
+    if (isPastedDateOrTimeToken(tok))
+        return true;
+    double v = 0.0;
+    return parseTableDoubleToken(tok, v);
+}
+} // namespace
+
+QStringList Table::splitPastedLineAtBlanks(const QString &line)
+{
+    // QChar::isSpace(): ASCII blanks and tabs, U+3000, U+00A0 and the other Unicode spaces, as
+    // QString::trimmed() and the QRegExp("\\s+") split used before R8X-02 (R9P-02)
+    QStringList raw;
+    const int n = line.size();
+    int i = 0;
+    while (i < n) {
+        while (i < n && line.at(i).isSpace())
+            ++i;
+        if (i >= n)
+            break;
+        int end = -1;
+        if (line.at(i) == QLatin1Char('"')) {
+            // "a b": up to the closing quote ("" is a quote inside) when a blank or the end of
+            // the line follows it; an unclosed quote is an ordinary character
+            int p = i + 1;
+            while (p < n) {
+                if (line.at(p) == QLatin1Char('"')) {
+                    if (p + 1 < n && line.at(p + 1) == QLatin1Char('"')) {
+                        p += 2;
+                        continue;
+                    }
+                    if (p + 1 == n || line.at(p + 1).isSpace())
+                        end = p + 1;
+                    break;
+                }
+                ++p;
+            }
+        }
+        if (end < 0) {
+            end = i;
+            while (end < n && !line.at(end).isSpace())
+                ++end;
+        }
+        raw << line.mid(i, end - i);
+        i = end;
+    }
+
+    // A date followed by a clock time is one cell (R9P-01): what a date/time column puts on the
+    // clipboard ("2026-12-11 10:20:30.000"), with an am/pm word ("10:20 PM") or a weekday note
+    // between them ("2024/01/02 (Tue) 10:00") as the date/time columns read it.
+    static const QRegularExpression kNote(QStringLiteral("^(?:\\(.*\\)|\\x{FF08}.*\\x{FF09})$"));
+    static const QRegularExpression kAmPm(QStringLiteral("^[AaPp]\\.?[Mm]\\.?$"));
+    QStringList cells;
+    for (int k = 0; k < raw.size(); ++k) {
+        if (pastedDateRx().match(raw.at(k)).hasMatch()) {
+            int t = k + 1;
+            if (t + 1 < raw.size() && kNote.match(raw.at(t)).hasMatch())
+                ++t;
+            if (t < raw.size() && pastedTimeRx().match(raw.at(t)).hasMatch()) {
+                if (t + 1 < raw.size() && kAmPm.match(raw.at(t + 1)).hasMatch())
+                    ++t;
+                cells << raw.mid(k, t - k + 1).join(QLatin1Char(' '));
+                k = t;
+                continue;
+            }
+        }
+        cells << raw.at(k);
+    }
+    return cells;
+}
+
 bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
 {
-    static const QRegularExpression kBlanks(QStringLiteral("\\s+"));
-    auto isNumberOrMissing = [](QString tok) -> bool {
-        if (tok.size() >= 2 && tok.startsWith(QLatin1Char('"')) && tok.endsWith(QLatin1Char('"')))
-            tok = tok.mid(1, tok.size() - 2).trimmed();
-        if (AsciiTableImportFilter::isMissingDataToken(tok)
-            || AsciiTableImportFilter::isOverflowNumberToken(tok))
-            return true;
-        double v = 0.0;
-        return parseTableDoubleToken(tok, v);
-    };
-
-    bool firstLine = true;
-    int headerTokens = 0; // tokens of a non-numeric first line, 0 while there is none
-    int maxDataTokens = 0;
-    int dataLines = 0;
+    QVector<QStringList> rows;
+    int maxTokens = 0;
     for (const QString &line : lines) {
         const QString tl = line.trimmed();
         if (tl.isEmpty() || tl.startsWith(QLatin1Char('#')))
             continue;
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-        const QStringList tokens = tl.split(kBlanks, Qt::SkipEmptyParts);
-#else
-        const QStringList tokens = tl.split(kBlanks, QString::SkipEmptyParts);
-#endif
-        const bool allNumeric = std::all_of(tokens.cbegin(), tokens.cend(), isNumberOrMissing);
-        if (firstLine) {
-            firstLine = false;
-            if (!allNumeric) {
-                // a header line ("Time Stress", "x y") above blank-separated numbers
-                headerTokens = tokens.size();
-                continue;
-            }
-        } else if (!allNumeric) {
-            return false; // a date/time, a word or a formula below the first line
-        }
-        ++dataLines;
-        maxDataTokens = std::max(maxDataTokens, int(tokens.size()));
+        rows << splitPastedLineAtBlanks(tl);
+        maxTokens = std::max(maxTokens, int(rows.last().size()));
     }
-    if (maxDataTokens < 2)
+    // one token per line (a copied date/time column, "2026-12-11 10:20:30.000"): one cell each
+    if (maxTokens < 2)
         return false;
-    // The header is split with the numbers only when it names exactly as many columns as the
-    // widest data line: "x y z" over "1 2" or "Stress" over "1 2" is a title, not column names.
-    return headerTokens == 0 || (dataLines > 0 && headerTokens == maxDataTokens);
+    auto hasData = [](const QStringList &cells) {
+        return std::any_of(cells.cbegin(), cells.cend(), isPastedDataToken);
+    };
+    const auto firstData = std::find_if(rows.cbegin(), rows.cend(), hasData);
+    // words or sentences without a number ("hello world"): one cell per line (R8X-02)
+    if (firstData == rows.cend())
+        return false;
+    // Up to three lines without numbers (name, unit, comment) over data lines of one token each
+    // are the title of one column ("Stress (MPa)\n1\n2"), as before R8X-02.
+    const int headerLines = int(firstData - rows.cbegin());
+    if (headerLines >= 1 && headerLines <= 3
+        && std::all_of(firstData, rows.cend(),
+                       [](const QStringList &cells) { return cells.size() <= 1; }))
+        return false;
+    // Everything else is split at its blanks, as before R8X-02 (R9P-01): two header lines
+    // ("Time Stress\ns MPa"), units with blanks ("Strain (%)"), a text column ("A 1.2 3.4"), a
+    // text cell among numbers ("5 x"), a header with fewer words than the data ("Stress\n1 2").
+    return true;
 }
 
 namespace {
@@ -3388,10 +3480,10 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             return false;
     }
 
-    // Without tab, comma or ';' the lines are split at their blanks only when they are all
-    // numbers / missing values ("1 2 3"), under a header line of as many words ("x y\n1 2");
-    // a copied date/time column ("2026-12-11 10:20:30.000"),
-    // a text cell ("hello world") or a formula stays one cell per line (R8X-02).
+    // Without tab, comma or ';' the lines are split at their blanks (any Unicode space), a date
+    // and its clock time staying one cell ("2026-12-11 10:20:30.000 5": two cells); words
+    // without a number ("hello world") or a title over one column stay one cell per line
+    // (R8X-02, R9P-01, R9P-02). The same rule as table.paste_tsv.
     if (!keepSingleColumn && !hasTab && !hasComma && !hasSemicolon
         && !pastedLinesSplitAtBlanks(lines))
         keepSingleColumn = true;
@@ -3410,16 +3502,11 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         } else if (keepSingleColumn) {
             rowCells << line.trimmed();
         } else {
-            QString trimmedLine = line.trimmed();
-            if (trimmedLine.isEmpty()) {
+            const QString trimmedLine = line.trimmed();
+            if (trimmedLine.isEmpty())
                 rowCells << QString();
-            } else {
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-                rowCells = trimmedLine.split(QRegExp("\\s+"), Qt::SkipEmptyParts);
-#else
-                rowCells = trimmedLine.split(QRegExp("\\s+"), QString::SkipEmptyParts);
-#endif
-            }
+            else
+                rowCells = splitPastedLineAtBlanks(trimmedLine);
         }
         for (int i = 0; i < rowCells.size(); ++i) {
             QString cell = usedDelimitedSplit ? rowCells[i].trimmed() : unquoteCellTrim(rowCells[i]);

@@ -3,10 +3,12 @@
     Project              : ToriGraph
     --------------------------------------------------------------------
     Description          : Regression suite 179: a paste without tab, comma
-                           or ';' is split at its blanks only when every
-                           token is a number or a missing value; a copied
-                           date/time column pasted back keeps its times and
-                           leaves the next column alone (R8X-02).
+                           or ';' is split at its blanks (Unicode spaces)
+                           except words without numbers and a title over
+                           one column; a date and its time stay one cell,
+                           so a copied date/time column pasted back keeps
+                           its times and leaves the next column alone
+                           (R8X-02, R9P-01, R9P-02).
  ***************************************************************************/
 
 // R8X-02: the GUI paste (Table::pasteText) split every line without tab / comma / ';' at its
@@ -16,10 +18,10 @@
 // next column, which became a text column. table.paste_tsv did the same for several lines (one
 // line was already kept as one cell). Both now use Table::pastedLinesSplitAtBlanks.
 //
-// 179a Table::pastedLinesSplitAtBlanks itself: numbers / missing tokens split, dates, clock
-//      times and words do not, '#' lines are skipped, decimal commas count as numbers; a
-//      header line above the numbers splits with them when it has as many words as the widest
-//      data line ("Time Stress\n0 1.2"), not when the counts differ ("x y z\n1 2").
+// 179a Table::pastedLinesSplitAtBlanks itself: numbers / missing tokens split, a date/time
+//      column and words do not, '#' lines are skipped, decimal commas count as numbers; a
+//      header line above the numbers splits with them ("Time Stress\n0 1.2"). (R9P-01 below
+//      changed the cases that R8X-02 had kept as one cell.)
 // 179b GUI: copy a date/time column (4 rows) and paste it back onto itself and into another
 //      "DT + Val" worksheet: the times stay, Val stays 10..40 and numeric; one Undo restores.
 // 179c RPC table.paste_tsv of the same clipboard text: the same, one Undo restores.
@@ -29,6 +31,23 @@
 //      empty cells (GUI and RPC).
 // 179g A header line above blank-separated numbers ("Time Stress\n0 1.2\n1 2.3", as copied from
 //      a text file) gives two named columns as before R8X-02 (GUI and RPC).
+//
+// R9P-01: the R8X-02 rule (every token a number) left whole tables as one text column: two
+// header lines (name / unit), units with blanks ("Strain (%)"), a text column ("A 1.2 3.4"), one
+// text cell among the numbers ("5 x") or a header with fewer words than the data ("Stress\n1 2").
+// The rule is turned round: lines are split at their blanks as before R8X-02 (9db7c1e0) unless
+// they hold no number at all (words, sentences) or are a title over one column; a date followed
+// by a clock time stays one cell, so a date/time column next to numbers splits right.
+// R9P-02: the full-width space (U+3000) and the no-break space split as the ASCII blank.
+//
+// 179a also the tokens of Table::splitPastedLineAtBlanks (date + time one cell, quotes, U+3000).
+// 179h The R9P-01 inputs give, through the GUI and table.paste_tsv, the columns, types, values,
+//      names and units that 9db7c1e0 gave (the strings below were taken from a 9db7c1e0 build).
+// 179i "1<U+3000>2\n3<U+3000>4" and the no-break space give two numeric columns (GUI and RPC).
+// 179j "2026-12-11 10:20:30.000 5" lines fill the date/time column and the number column next to
+//      it (GUI and RPC, '-' and '/' dates); one Undo restores.
+// 179k table.paste_tsv of blank-aligned lines with leading blanks ("  1.0   2.0") gives two
+//      columns, not empty cells for every extra blank.
 
 #include "ole_test_common.h"
 
@@ -312,6 +331,28 @@ Table *makeTextNum179(ApplicationWindow *w, const QString &name)
     return t;
 }
 
+//! Column count, then per column: type | short name | long name | unit | the cells ('-' empty).
+QString describe179(Table *t)
+{
+    if (!t)
+        return QStringLiteral("<no table>");
+    QStringList parts;
+    parts << QStringLiteral("%1 cols").arg(t->numCols());
+    for (int c = 0; c < t->numCols(); ++c) {
+        Column *col = t->column(c);
+        QStringList cells;
+        for (int r = 0; r < t->numRows(); ++r)
+            cells << (col->isInvalid(r) ? QStringLiteral("-") : t->text(r, c));
+        while (!cells.isEmpty() && cells.last() == QLatin1String("-"))
+            cells.removeLast();
+        parts << QStringLiteral("%1|%2|%3|%4|%5")
+                         .arg(int(col->columnMode()))
+                         .arg(t->colLabel(c), col->longName(), col->units(),
+                              cells.join(QLatin1Char(',')));
+    }
+    return parts.join(QStringLiteral(" ; "));
+}
+
 bool gridIs179(Table *t, const QVector<QVector<double>> &want, std::string *why)
 {
     const int rows = want.size();
@@ -380,15 +421,39 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             { "x y\n1 2", true },
             { "x y\n1 NaN\n-- 2", true },
             { "# comment\nx y\n1 2", true },
-            { "x y z\n1 2", false }, // the header names more columns than the data has
-            { "x y\n1 2\n3 4 5", false }, // the widest data line is wider than the header
-            { "Stress\n1 2\n3 4", false }, // a one-word title above two columns
+            // R9P-01: split again, as before R8X-02
+            { "x y z\n1 2", true },
+            { "x y\n1 2\n3 4 5", true },
+            { "Stress\n1 2\n3 4", true },
+            { "Stress\n1 2", true },
+            { "x y\n1 2 3", true },
+            { "x y\n1 2\nfoo bar", true },
+            { "1 2\n3 apple", true },
+            { "1 2\n3 4\n5 x", true },
+            { "1 2 A", true },
+            { "A 1.2 3.4\nB 5.6 7.8", true },
+            { "Time Stress\ns MPa\n0 1.2", true },
+            { "Strain (%) Stress (MPa)\n0.1 100", true },
+            { "10:20 30", true },
+            // R9P-02: full-width space, no-break space
+            { "1\xE3\x80\x80"
+              "2\n3\xE3\x80\x80"
+              "4",
+              true },
+            { "1\xC2\xA0"
+              "2",
+              true },
+            // a date/time next to a number
+            { "2026-12-11 10:20:30.000 5\n2026-12-12 10:20:30.000 6", true },
+            { "Time Value\n2026-12-11 10:20:30.000 5", true },
+            // not split: a title over one column, words only, one token per line
             { "hello world\n1", false },
-            { "x y\n1 2\nfoo bar", false },
+            { "Stress (MPa)\n1\n2", false },
+            { "Name\nUnit\nsample A\n1\n2", false },
+            { "hello world\nthis is a sentence\nend of text", false },
             { "Time Value\n2026-12-11 10:20:30.000", false },
             { "Time Value\n2026-12-11 10:20:30.000\n2026-12-12 10:20:30.000", false },
-            { "1 2\n3 apple", false },
-            { "10:20 30", false },
+            { "2026/12/11 10:20 PM\n2026/12/12 10:20 AM", false },
             { "42", false },
             { "42\n43", false },
             { "", false },
@@ -398,6 +463,38 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             CHECK179(Table::pastedLinesSplitAtBlanks(lines) == k.split,
                      "a: '" << k.text << "' should " << (k.split ? "" : "not ")
                             << "be split at its blanks");
+        }
+
+        struct Tokens179
+        {
+            const char *line;
+            QStringList cells;
+        };
+        const Tokens179 tokens[] = {
+            { "2026-12-11 10:20:30.000 5", { "2026-12-11 10:20:30.000", "5" } },
+            { "5 2026-12-11 10:20:30.000", { "5", "2026-12-11 10:20:30.000" } },
+            { "2026/12/11 10:20 PM 3", { "2026/12/11 10:20 PM", "3" } },
+            { "2024/01/02 (Tue) 10:00 7", { "2024/01/02 (Tue) 10:00", "7" } },
+            { "11.12.2026 10:20:30 1.5", { "11.12.2026 10:20:30", "1.5" } },
+            { "2026-12-11 10:20:30:123 4", { "2026-12-11 10:20:30:123", "4" } },
+            { "2026-12-11 5", { "2026-12-11", "5" } },
+            { "10:20 30", { "10:20", "30" } },
+            { "  1.0   2.0", { "1.0", "2.0" } },
+            { "1\xE3\x80\x80"
+              "2",
+              { "1", "2" } },
+            { "1\xC2\xA0\xC2\xA0"
+              "2",
+              { "1", "2" } },
+            { "\"a b\" 1", { "\"a b\"", "1" } },
+            { "\"abc 1", { "\"abc", "1" } },
+            { "hello world", { "hello", "world" } },
+        };
+        for (const Tokens179 &k : tokens) {
+            const QStringList got = Table::splitPastedLineAtBlanks(QString::fromUtf8(k.line));
+            CHECK179(got == k.cells,
+                     "a: '" << k.line << "' gave the cells '"
+                            << got.join(QStringLiteral("|")).toStdString() << "'");
         }
     }
 
@@ -624,6 +721,187 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
                 QCoreApplication::processEvents();
                 CHECK179(g2->numCols() == 2, "g: GUI paste of 'x y\\n1 2' gave "
                                                      << g2->numCols() << " column(s)");
+            }
+        }
+
+        // ---- 179h: the R9P-01 inputs paste as they did before R8X-02 -------------------------
+        {
+            struct Was179
+            {
+                const char *text;
+                const char *gui; // describe179() after the GUI paste, from a 9db7c1e0 build
+                const char *rpc; // the same after table.paste_tsv (header read at row 0)
+            };
+            const Was179 cases[] = {
+                { "Time Stress\ns MPa\n0 1.2",
+                  "2 cols ; 0|A|Time|s|0 ; 0|B|Stress|MPa|1.2",
+                  "2 cols ; 0|Time|Time|s|0 ; 0|Stress|Stress|MPa|1.2" },
+                { "Strain (%) Stress (MPa)\n0.1 100",
+                  "4 cols ; 0|A|Strain||0.1 ; 0|B|(%)||100 ; 0|C|Stress|| ; 0|D|(MPa)||",
+                  "4 cols ; 0|Strain|||0.1 ; 0|(%)|||100 ; 0|Stress||| ; 0|(MPa)|||" },
+                { "A 1.2 3.4\nB 5.6 7.8",
+                  "3 cols ; 1|A|||A,B ; 0|B|||1.2,5.6 ; 0|C|||3.4,7.8",
+                  "3 cols ; 1|A|||B ; 0|1.2|||5.6 ; 0|3.4|||7.8" },
+                // 9db7c1e0's table.paste_tsv kept any single line as one cell ("1|1 2 A"); the
+                // shared rule splits it as the GUI paste did, and paste_tsv at row 0 reads the
+                // one line as the header
+                { "1 2 A", "3 cols ; 0|A|||1 ; 0|B|||2 ; 1|C|||A",
+                  "3 cols ; 0|1||| ; 0|2||| ; 0|A|||" },
+                { "1 2\n3 4\n5 x",
+                  "2 cols ; 0|A|||1,3,5 ; 1|B|||2,4,x",
+                  "2 cols ; 0|1|||3,5 ; 1|2|||4,x" },
+                { "x y\n1 2 3",
+                  "3 cols ; 0|A|x||1 ; 0|B|y||2 ; 0|C|||3",
+                  "3 cols ; 0|x|||1 ; 0|y|||2 ; 0|3|||3" },
+                { "Stress\n1 2",
+                  "2 cols ; 0|A|Stress||1 ; 0|B|||2",
+                  "2 cols ; 0|Stress|||1 ; 0|2|||2" },
+                { "Stress\n1 2\n3 4",
+                  "2 cols ; 0|A|Stress||1,3 ; 0|B|||2,4",
+                  "2 cols ; 0|Stress|||1,3 ; 0|2|||2,4" },
+                { "Time Stress\n0 1.2\n1 2.3",
+                  "2 cols ; 0|A|Time||0,1 ; 0|B|Stress||1.2,2.3",
+                  "2 cols ; 0|Time|||0,1 ; 0|Stress|||1.2,2.3" },
+                { "1 2 3\n4 5 6",
+                  "3 cols ; 0|A|||1,4 ; 0|B|||2,5 ; 0|C|||3,6",
+                  "3 cols ; 0|1|||4 ; 0|2|||5 ; 0|3|||6" },
+            };
+            int n = 0;
+            for (const Was179 &k : cases) {
+                const QString text = QString::fromUtf8(k.text);
+                Table *g = w->newTable(QStringLiteral("R9P179G%1").arg(n), 2, 1);
+                Table *r = w->newTable(QStringLiteral("R9P179R%1").arg(n), 2, 1);
+                ++n;
+                CHECK179(g && r, "h: worksheets");
+                if (!g || !r)
+                    continue;
+                g->deselectAll();
+                g->setCellsSelected(0, 0, 0, 0, true);
+                g->pasteText(text);
+                QCoreApplication::processEvents();
+                const QJsonObject res = rpc.call(QStringLiteral("table.paste_tsv"),
+                                                 QJsonObject { { "table", r->name() },
+                                                               { "text", text } });
+                QCoreApplication::processEvents();
+                CHECK179(res.contains(QStringLiteral("result")),
+                         "h: table.paste_tsv of '" << k.text << "' failed");
+                const QString gotGui = describe179(g);
+                const QString gotRpc = describe179(r);
+                CHECK179(gotGui == QString::fromUtf8(k.gui),
+                         "h: GUI paste of '" << k.text << "' gave '" << gotGui.toStdString()
+                                             << "', before R8X-02 '" << k.gui << "'");
+                CHECK179(gotRpc == QString::fromUtf8(k.rpc),
+                         "h: table.paste_tsv of '" << k.text << "' gave '"
+                                                   << gotRpc.toStdString()
+                                                   << "', before R8X-02 '" << k.rpc << "'");
+            }
+        }
+
+        // ---- 179i: full-width and no-break spaces split as the ASCII blank -------------------
+        {
+            const QVector<QVector<double>> want { { 1, 2 }, { 3, 4 } };
+            const QString texts[] = {
+                QStringLiteral("1") + QChar(0x3000) + QStringLiteral("2\n3") + QChar(0x3000)
+                        + QStringLiteral("4"),
+                QStringLiteral("1") + QChar(0x00A0) + QStringLiteral("2\n3") + QChar(0x00A0)
+                        + QStringLiteral("4"),
+                QStringLiteral("1") + QChar(0x3000) + QStringLiteral("  2\n") + QChar(0x3000)
+                        + QStringLiteral("3 4"),
+            };
+            int n = 0;
+            for (const QString &text : texts) {
+                Table *g = w->newTable(QStringLiteral("R9P179WG%1").arg(n), 2, 1);
+                Table *r = w->newTable(QStringLiteral("R9P179WR%1").arg(n), 2, 1);
+                ++n;
+                CHECK179(g && r, "i: worksheets");
+                if (!g || !r)
+                    continue;
+                g->deselectAll();
+                g->setCellsSelected(0, 0, 0, 0, true);
+                g->pasteText(text);
+                QCoreApplication::processEvents();
+                CHECK179(gridIs179(g, want, &why),
+                         "i: GUI paste of blank variant " << n << ": " << why);
+                CHECK179(rpc.pasteTsv(r, text), "i: table.paste_tsv failed");
+                CHECK179(gridIs179(r, want, &why),
+                         "i: table.paste_tsv of blank variant " << n << ": " << why);
+            }
+        }
+
+        // ---- 179j: a date/time column next to a number column --------------------------------
+        {
+            auto fresh = [](int r) {
+                return r < 2 ? src179(r) : old179(r);
+            };
+            auto check = [&](Table *t, const char *how) {
+                std::string why2;
+                bool ok = t && t->numCols() == 2
+                        && t->column(0)->columnMode() == SciDAVis::ColumnMode::DateTime
+                        && t->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric;
+                if (!ok)
+                    why2 = "columns " + describe179(t).toStdString();
+                for (int r = 0; ok && r < 4; ++r) {
+                    const double v = r < 2 ? double(5 + r) : double((r + 1) * 10);
+                    if (t->column(0)->isInvalid(r) || t->column(0)->dateTimeAt(r) != fresh(r)) {
+                        ok = false;
+                        why2 = "DT row " + std::to_string(r + 1) + " is " + dt179(t->column(0), r);
+                    } else if (t->column(1)->isInvalid(r)
+                               || std::abs(t->column(1)->valueAt(r) - v) > 1e-12) {
+                        ok = false;
+                        why2 = "Val row " + std::to_string(r + 1) + " is '"
+                                + t->text(r, 1).toStdString() + "'";
+                    }
+                }
+                CHECK179(ok, "j: " << how << ": " << why2);
+            };
+            const QString texts[] = {
+                QStringLiteral("2026-12-11 10:20:30.000 5\n2026-12-12 10:20:30.000 6"),
+                QStringLiteral("2026/12/11 10:20:30 5\n2026/12/12 10:20:30 6"),
+            };
+            int n = 0;
+            for (const QString &text : texts) {
+                Table *g = makeDtVal179(w.win, QStringLiteral("R9P179DG%1").arg(n), false);
+                Table *r = makeDtVal179(w.win, QStringLiteral("R9P179DR%1").arg(n), false);
+                ++n;
+                QUndoStack *us = undoOf179(g);
+                CHECK179(g && r && us, "j: worksheets");
+                if (!g || !r || !us)
+                    continue;
+                us->clear();
+                g->deselectAll();
+                g->setCellsSelected(0, 0, 0, 0, true);
+                g->pasteText(text);
+                QCoreApplication::processEvents();
+                check(g, n == 1 ? "GUI paste of '-' dates and numbers"
+                                : "GUI paste of '/' dates and numbers");
+                CHECK179(us->index() == 1,
+                         "j: the paste made " << us->index() << " Undo steps (want 1)");
+                us->undo();
+                QCoreApplication::processEvents();
+                CHECK179(dtValIntact179(g, old179, &why), "j: after Undo: " << why);
+                CHECK179(rpc.pasteTsv(r, text), "j: table.paste_tsv failed");
+                check(r, n == 1 ? "table.paste_tsv of '-' dates and numbers"
+                                : "table.paste_tsv of '/' dates and numbers");
+            }
+        }
+
+        // ---- 179k: leading and repeated blanks through table.paste_tsv -----------------------
+        {
+            const QString text = QStringLiteral("  1.0   2.0\n  3.0   4.0\n");
+            const QVector<QVector<double>> want { { 1, 2 }, { 3, 4 } };
+            Table *g = w->newTable(QStringLiteral("R9P179AlignG"), 2, 1);
+            Table *r = w->newTable(QStringLiteral("R9P179AlignR"), 2, 1);
+            CHECK179(g && r, "k: worksheets");
+            if (g && r) {
+                g->deselectAll();
+                g->setCellsSelected(0, 0, 0, 0, true);
+                g->pasteText(text);
+                QCoreApplication::processEvents();
+                CHECK179(gridIs179(g, want, &why), "k: GUI paste of aligned columns: " << why);
+                CHECK179(rpc.pasteTsv(r, text), "k: table.paste_tsv failed");
+                CHECK179(gridIs179(r, want, &why),
+                         "k: table.paste_tsv of aligned columns: " << why << " ("
+                                 << describe179(r).toStdString() << ")");
             }
         }
     }
