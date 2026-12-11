@@ -90,6 +90,9 @@ constexpr qint64 kMaxMatrixCells = 25000000LL; // 25M cells (~200 MB max)
 constexpr int kMaxWorksheetCols = 100000;
 constexpr int kMaxWorksheetRows = 25000000;
 constexpr qint64 kMaxWorksheetCells = 25000000LL;
+// Origin keeps dates as Julian days; a DateTime column reads a number as days since
+// 1970-01-01 00:00 (NumericDateTimeBaseFilter), which is Julian day 2440587.5.
+constexpr double kJulianDayUnixEpoch = 2440587.5;
 // Cells (values and text cells) one .opju file may decode to in all: each dataset or column is
 // capped at kMaxWorksheetRows, but a file of many small ones expanded without bound (~400 MB).
 constexpr qint64 kMaxOpjuParseCells = 50000000LL;
@@ -2646,6 +2649,15 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
         if (!ws.label.isEmpty())
             table->setWindowLabel(ws.label);
 
+        // Fill the sheet with automatic recalculation off, and keep it off when the sheet has
+        // column formulas: they are Origin's LabTalk, and evaluating them on import emptied the
+        // columns ToriGraph cannot parse (and replaced random values). The file's values stay
+        // until the user recalculates (same as importOPJ.cpp).
+        const bool prevAutoRecalc = table->autoRecalcFormulas();
+        if (prevAutoRecalc)
+            table->setAutoRecalcFormulas(false);
+        bool sheetHasFormula = false;
+
         for (int j = 0; j < colCount; ++j) {
             const OpjuColumn &src = ws.columns[j];
             Column *col = table->column(j);
@@ -2660,8 +2672,10 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                 col->setUnits(src.units);
             if (!src.comment.isEmpty())
                 col->setComment(src.comment);
-            if (!src.formula.isEmpty())
+            if (!src.formula.isEmpty()) {
                 col->setFormula(Interval<int>(0, std::max(0, maxRows - 1)), src.formula);
+                sheetHasFormula = true;
+            }
             if (src.widthPixels > 0)
                 table->setColumnWidth(j, src.widthPixels);
 
@@ -2678,10 +2692,14 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
             if (isDateLike && src.hasNumeric && !src.numericValues.isEmpty()) {
                 col->setColumnMode(SciDAVis::ColumnMode::Numeric);
                 const int nRows = std::min(src.numericValues.size(), maxRows);
+                // Date / DateTime cells are Julian days; a Time cell is a fraction of a day
+                // (on 1970-01-01, as before).
+                const double dayOffset =
+                        (src.dataType == OpjuDataType::Time) ? 0.0 : kJulianDayUnixEpoch;
                 for (int r = 0; r < nRows; ++r) {
                     const double v = src.numericValues[r];
                     if (!isOriginMissingDouble(v))
-                        col->setValueAt(r, v);
+                        col->setValueAt(r, v - dayOffset);
                 }
                 col->setColumnMode(SciDAVis::ColumnMode::DateTime);
                 if (auto *dt2s = qobject_cast<DateTime2StringFilter *>(col->outputFilter()))
@@ -2765,6 +2783,8 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                 }
             }
         }
+        if (prevAutoRecalc && !sheetHasFormula)
+            table->setAutoRecalcFormulas(true);
 
         if (ws.hidden) {
             mw->hideWindow(table);
