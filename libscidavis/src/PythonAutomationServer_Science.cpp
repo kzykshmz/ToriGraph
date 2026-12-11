@@ -2882,6 +2882,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("ks_d")] = safeJsonDouble(nr.ksD);
         outResult[QStringLiteral("ks_p")] = safeJsonDouble(nr.ksP);
         outResult[QStringLiteral("anderson_darling_a2")] = safeJsonDouble(nr.andersonDarlingA2);
+        // Stephens / nortest::ad.test p as in the GUI report; null below 8 values.
+        outResult[QStringLiteral("anderson_darling_p")] = safeJsonDouble(nr.andersonDarlingP);
         outResult[QStringLiteral("is_normal")] = nr.isNormalAt005;
         if (nr.reportTable)
             outResult[QStringLiteral("table")] = nr.reportTable->name();
@@ -2927,6 +2929,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("statistic")] = safeJsonDouble(ot.primaryStatistic);
         outResult[QStringLiteral("critical_value")] = safeJsonDouble(ot.criticalValue);
         outResult[QStringLiteral("p_value")] = safeJsonDouble(ot.pValue);
+        // When only a bound is known (Dixon Q below the tabulated 10 % point) p_value is null and
+        // the bound is given here ("p > 0.10"), as in the GUI report; empty otherwise.
+        outResult[QStringLiteral("p_value_note")] = ot.pValueNote;
         if (ot.reportTable)
             outResult[QStringLiteral("table")] = ot.reportTable->name();
         return true;
@@ -3138,93 +3143,10 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                     + ((vPool > 0.0 && dfPool > 0.0) ? vPool * vPool / dfPool : 0.0);
         };
 
-        // Studentized Range upper-tail probability P(Q_{k, nu} >= q) via Hartley-Tukey quadrature
-        auto studentizedRangeP = [](double q, int k, double nu) -> double {
-            if (!(q > 0.0) || k < 2 || !(nu > 0.0))
-                return 1.0;
-            auto normalRangeCdf = [](double w, int m) -> double {
-                if (w <= 0.0)
-                    return 0.0;
-                constexpr int kStepsZ = 128;
-                constexpr double zLo = -8.5, zHi = 8.5;
-                const double hz = (zHi - zLo) / double(kStepsZ);
-                constexpr double invSqrt2Pi = 0.39894228040143267794;
-                double acc = 0.0;
-                for (int iz = 0; iz < kStepsZ; ++iz) {
-                    const double z = zLo + (double(iz) + 0.5) * hz;
-                    const double phi = invSqrt2Pi * std::exp(-0.5 * z * z);
-                    const double diff =
-                            std::max(0.0, gsl_cdf_ugaussian_P(z + w) - gsl_cdf_ugaussian_P(z));
-                    acc += phi * std::pow(diff, m - 1);
-                }
-                return std::clamp(double(m) * acc * hz, 0.0, 1.0);
-            };
-            const double halfNu = 0.5 * nu;
-            const double logConst = std::log(2.0) + halfNu * std::log(halfNu) - gsl_sf_lngamma(halfNu);
-            const double sdU = 1.0 / std::sqrt(2.0 * nu);
-            const double uLo = std::max(1e-4, 1.0 - 7.5 * sdU);
-            const double uHi = 1.0 + 7.5 * sdU;
-            constexpr int kStepsU = 72;
-            const double hu = (uHi - uLo) / double(kStepsU);
-            double cdf = 0.0;
-            double wNorm = 0.0;
-            for (int iu = 0; iu < kStepsU; ++iu) {
-                const double u = uLo + (double(iu) + 0.5) * hu;
-                const double fu = std::exp(logConst + (nu - 1.0) * std::log(u) - halfNu * u * u);
-                wNorm += fu * hu;
-                cdf += fu * normalRangeCdf(q * u, k) * hu;
-            }
-            if (wNorm > 0.0)
-                cdf /= wNorm;
-            return std::clamp(1.0 - cdf, 0.0, 1.0);
-        };
-
-        // Exact two-sided Dunnett upper-tail probability for common control n0 vs treatment sizes trtSizes
-        auto dunnettTwoSidedP = [](double tAbs, double nu, int n0,
-                                   const std::vector<int> &trtSizes) -> double {
-            if (!(tAbs > 0.0) || trtSizes.empty() || !(nu > 0.0) || n0 < 1)
-                return 1.0;
-            const double halfNu = 0.5 * nu;
-            const double logConst = std::log(2.0) + halfNu * std::log(halfNu) - gsl_sf_lngamma(halfNu);
-            const double sdU = 1.0 / std::sqrt(2.0 * nu);
-            const double uLo = std::max(1e-4, 1.0 - 7.5 * sdU);
-            const double uHi = 1.0 + 7.5 * sdU;
-            constexpr int kStepsU = 56;
-            constexpr int kStepsZ = 96;
-            constexpr double zLo = -8.0, zHi = 8.0;
-            const double hu = (uHi - uLo) / double(kStepsU);
-            const double hz = (zHi - zLo) / double(kStepsZ);
-            constexpr double invSqrt2Pi = 0.39894228040143267794;
-            const double sqrtN0 = std::sqrt(double(n0));
-            double cdf = 0.0;
-            double wNorm = 0.0;
-            for (int iu = 0; iu < kStepsU; ++iu) {
-                const double u = uLo + (double(iu) + 0.5) * hu;
-                const double fu = std::exp(logConst + (nu - 1.0) * std::log(u) - halfNu * u * u);
-                wNorm += fu * hu;
-                double inner = 0.0;
-                for (int iz = 0; iz < kStepsZ; ++iz) {
-                    const double z0 = zLo + (double(iz) + 0.5) * hz;
-                    const double phi0 = invSqrt2Pi * std::exp(-0.5 * z0 * z0);
-                    double prod = 1.0;
-                    for (int nj : trtSizes) {
-                        const double shift = std::sqrt(double(nj)) * z0 / sqrtN0;
-                        const double halfSpan =
-                                tAbs * u * std::sqrt(double(nj + n0)) / sqrtN0;
-                        const double pr = std::max(
-                                0.0,
-                                gsl_cdf_ugaussian_P(shift + halfSpan)
-                                        - gsl_cdf_ugaussian_P(shift - halfSpan));
-                        prod *= pr;
-                    }
-                    inner += phi0 * prod * hz;
-                }
-                cdf += fu * inner * hu;
-            }
-            if (wNorm > 0.0)
-                cdf /= wNorm;
-            return std::clamp(1.0 - cdf, 0.0, 1.0);
-        };
+        // Tukey HSD / Games-Howell and Dunnett adjusted p come from the same functions as the
+        // GUI report (GraphStatsAndSurfaceFit): the integrals over the chi scale are Simpson in
+        // u = ln s there. The ones this method used to carry missed the mass near s = 0 at
+        // df < 2 (k = 3, df = 1.08: 0.0514 instead of 0.0500, scipy studentized_range.sf).
 
         struct PairwiseCompRow
         {
@@ -3240,10 +3162,10 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
         std::vector<PairwiseCompRow> comps;
 
         if (canonicalPosthoc == QStringLiteral("dunnett")) {
-            std::vector<int> trtSizes;
+            QVector<double> trtSizes;
             for (int gi = 0; gi < kGroups; ++gi) {
                 if (gi != controlIdx)
-                    trtSizes.push_back(static_cast<int>(groups[size_t(gi)].vals.size()));
+                    trtSizes.push_back(double(groups[size_t(gi)].vals.size()));
             }
             const auto &ctrlG = groups[size_t(controlIdx)];
             const int n0 = static_cast<int>(ctrlG.vals.size());
@@ -3261,7 +3183,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                         ? (2.0 * gsl_cdf_tdist_Q(tStat, double(df2)))
                         : ((diff == 0.0) ? 1.0 : 0.0);
                 const double pAdj = (se > 0.0 && df2 > 0)
-                        ? dunnettTwoSidedP(tStat, double(df2), n0, trtSizes)
+                        ? GraphStatsAndSurfaceFit::dunnettTwoSidedSurvival(
+                                  tStat, double(df2), trtSizes, double(n0))
                         : pRaw;
                 comps.push_back({ trtG.label, ctrlG.label, diff, se, tStat, double(df2), pRaw,
                                   pAdj });
@@ -3284,7 +3207,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                 ? (2.0 * gsl_cdf_tdist_Q(tStat, double(df2)))
                                 : ((diff == 0.0) ? 1.0 : 0.0);
                         const double pAdj = (seQ > 0.0 && df2 > 0)
-                                ? studentizedRangeP(qStat, kGroups, double(df2))
+                                ? GraphStatsAndSurfaceFit::studentizedRangeSurvival(
+                                          qStat, kGroups, double(df2))
                                 : pRaw;
                         comps.push_back({ ga.label, gb.label, diff, seQ, qStat, double(df2), pRaw,
                                           pAdj });
@@ -3303,7 +3227,8 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                                 ? (2.0 * gsl_cdf_tdist_Q(tStat, dfW))
                                 : ((diff == 0.0) ? 1.0 : 0.0);
                         const double pAdj = (seQ > 0.0 && dfW > 0.0)
-                                ? studentizedRangeP(qStat, kGroups, dfW)
+                                ? GraphStatsAndSurfaceFit::studentizedRangeSurvival(
+                                          qStat, kGroups, dfW)
                                 : pRaw;
                         comps.push_back({ ga.label, gb.label, diff, seQ, qStat, dfW, pRaw, pAdj });
                     } else {
