@@ -1615,6 +1615,18 @@ bool Graph::focusNextPrevChild(bool next)
 {
     if (d_in_set_selection)
         return false;
+    // P4-02: Qt also calls focusNextPrevChild() when the widget holding the focus is hidden
+    // (QWidgetPrivate::hide_helper), e.g. when QMdiSubWindow restores a maximized subwindow on
+    // StyleChange during QApplication::setStyleSheet(). That is not Tab navigation: moving the
+    // focus to another pane here put it into another MDI subwindow and activated it in the
+    // middle of the repolish, and ApplicationWindow::customMenu() then deleted menus Qt was
+    // still iterating over (access violation in QWidget::style()). Leave the focus where it is;
+    // the widget comes back when the subwindow is shown again.
+    {
+        const QWidget *fw = QApplication::focusWidget();
+        if (!isVisible() || (fw && !fw->isVisible()))
+            return false;
+    }
     QVector<GraphSelection> targets;
     targets.reserve(n_curves + d_texts.size() + d_lines.size() + d_images.size()
                     + d_ref_lines.size() + 10);
