@@ -41,7 +41,7 @@
 // R9P-02: the full-width space (U+3000) and the no-break space split as the ASCII blank.
 //
 // 179a also the tokens of Table::splitPastedLineAtBlanks (date + time one cell, quotes, U+3000).
-// 179h 249 texts give, through the GUI and table.paste_tsv (header at row 0 and header=false),
+// 179h 309 texts give, through the GUI and table.paste_tsv (header at row 0 and header=false),
 //      into an empty worksheet and over a worksheet of numbers, the columns, types, values,
 //      names and units that 9db7c1e0 gave (the strings were taken from a 9db7c1e0 build),
 //      except where the paste changed on purpose (each noted with the 9db7c1e0 string).
@@ -87,6 +87,16 @@
 // the R11V-02 / R12Z-01 rule. table.paste_tsv writes the lines of a one-column paste as quoted
 // cells. 179a checks the rule and the separator; 179h holds every text of the R11V, R12Z and
 // R13Y comparisons with a 9db7c1e0 build.
+// R14K-01: R13Y-01 took a closing quote at the start of a line, or right after a separator over
+// a line break, for the start of a later cell, so a cell whose text ends with a line break
+// (Excel's Alt+Enter at the end, R and LibreOffice "...\n": "1\t\"first\nsecond\n\"\t10")
+// split and its row shifted into the next columns. That reading is kept for a '"' that only
+// blanks follow up to the end of its line or to a separator (the ditto mark); after text the
+// quote closes the cell, as in 70aa2ac7 and 9db7c1e0.
+// R14K-02: an inch mark at the end of a later line ("Item\tSize\nA\t5\"\nB\t\"\nC\t6\"") closed
+// the ditto mark of "B" as a quote, and the row "C" was lost into the cell. A '"' that ends its
+// line is the ditto mark when a separator comes on a later line before the next '"' and none
+// follows that '"'. 179a checks the rule; 179h holds the 60 texts of the R14K comparison.
 
 #include "ole_test_common.h"
 
@@ -694,6 +704,27 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             { "Name\tVal\nA\t1\n\" \t2\n\" \t3", 13, false },
             { "1\t\"\r\n2\t\"", 2, false },
             { "\"abc\"x\t1", 0, false },
+            // R14K-01: a cell whose text ends with a line break (Excel's Alt+Enter, R and
+            // LibreOffice "...\n") is a quoted cell: its closing quote at the start of a line or
+            // after a separator over a line break closes it
+            { "\"abc\n\"\t1", 0, true },
+            { "A\tB\n\"a\n\n\"\t1", 4, true },
+            { "x,y\n\"Tottori,\nJapan,\",1", 4, true },
+            { "\"x\n\",1", 0, true },
+            { "\"x\n\",\"1\"", 0, true },
+            { "x;y\n\"a\n\";1", 4, true },
+            { "id\tmemo\tv\n1\t\"first\nsecond\n\"\t10", 12, true },
+            { "A\tB\r\n\"abc\n\"\t1", 5, true },
+            { "\"a\tb\nc\"\t1", 0, true },
+            { "\"Tottori,\nJapan\",1", 0, true },
+            // R14K-02: a ditto mark at the end of its line, and a separator on a later line
+            // before the next '"' (an inch mark at the end of a later line): a value
+            { "Item\tSize\nA\t5\"\nB\t\"\nC\t6\"", 17, false },
+            { "B,\"\nC,6\"", 2, false },
+            { "B\t\"\nC\t10\", sch40", 2, false },
+            // ... but a cell that starts with a line break and ends before the separator stays
+            // quoted, as in 9db7c1e0
+            { "x\ty\n\"\n1\t2\"\t3", 4, true },
         };
         for (const Opens179 &k : opens) {
             // the '"' read by the rule of the separator that the paste finds (R13Y-01)
@@ -2767,6 +2798,479 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
               "2 cols ; 1|A|||T,2026-12-11 10:20,2026-12-12 11:00 ; 1|B|||v, x,y ",
               "3 cols ; 1|A|||T,2026-12-11 10:20,2026-12-12 11:00 ; 1|B|||v,x,y ; 0|C|||31,32,33",
               "3 cols ; 1|A|||T,2026-12-11 10:20,2026-12-12 11:00 ; 1|B|||v, x,y  ; 0|C|||31,32,33" },
+            // R14K: the texts of the R14K comparison (separator detection, quotes closed by
+            // any separator, ditto marks, R / LibreOffice / Excel / pandas output, cells whose
+            // text ends with a line break), the strings from the build of R14K-01..02: what
+            // 9db7c1e0 gave (where no 9db7c1e0 build was run, what 70aa2ac7 gave), or the
+            // changes made on purpose (noted).
+            { "Name;Wert\nA;1,5\nB;2,5",
+              "2 cols ; 1|A|Name;Wert||A;1,B;2 ; 0|B|||5,5",
+              "2 cols ; 1|Name|||A,B ; 0|Wert|||1.5,2.5",
+              "2 cols ; 1|A|||Name,A,B ; 1|B|||Wert,1,5,2,5",
+              "3 cols ; 0|A|Name;Wert||-,-,13 ; 0|B|||5,5,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,B ; 1|B|||Wert,1,5,2,5 ; 0|C|||31,32,33" },
+            { "\"Name\";\"Wert\"\n\"A\";1,5\n\"B\";2,5",
+              "2 cols ; 1|A|Name;\"Wert\"||A;1,B;2 ; 0|B|||5,5",
+              "2 cols ; 1|Name|||A,B ; 0|Wert|||1.5,2.5",
+              "2 cols ; 1|A|||Name,A,B ; 1|B|||Wert,1,5,2,5",
+              "3 cols ; 0|A|Name;\"Wert\"||-,-,13 ; 0|B|||5,5,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,B ; 1|B|||Wert,1,5,2,5 ; 0|C|||31,32,33" },
+            { "Probe;Temp;Druck\n1;20,5;1013,2\n2;21,0;1012,8",
+              "3 cols ; 1|A|Probe;Temp;Druck||1;20,2;21 ; 1|B|||5;1013,0;1012 ; 0|C|||2,8",
+              "3 cols ; 0|Probe|||1,2 ; 0|Temp|||20.5,21 ; 0|Druck|||1013.2,1012.8",
+              "3 cols ; 1|A|||Probe,1,2 ; 1|B|||Temp,20,5,21,0 ; 1|C|||Druck,1013,2,1012,8",
+              "3 cols ; 0|A|Probe;Temp;Druck||-,-,13 ; 0|B|||-,-,23 ; 0|C|||2,8,33",
+              "3 cols ; 1|A|||Probe,1,2 ; 1|B|||Temp,20,5,21,0 ; 1|C|||Druck,1013,2,1012,8" },
+            { "\"x, mm\"\t\"y, N\"\n1\t2\n3\t4",
+              "2 cols ; 0|A|x, mm||1,3 ; 0|B|y, N||2,4",
+              "2 cols ; 0|x, mm|||1,3 ; 0|y, N|||2,4",
+              "2 cols ; 1|A|||x, mm,1,3 ; 1|B|||y, N,2,4",
+              "3 cols ; 0|A|x, mm||1,3,13 ; 0|B|y, N||2,4,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x, mm,1,3 ; 1|B|||y, N,2,4 ; 0|C|||31,32,33" },
+            { "x, mm\ty, N\n1\t2\n3\t4",
+              "2 cols ; 0|A|x, mm||1,3 ; 0|B|y, N||2,4",
+              "2 cols ; 0|x, mm|||1,3 ; 0|y, N|||2,4",
+              "2 cols ; 1|A|||x, mm,1,3 ; 1|B|||y, N,2,4",
+              "3 cols ; 0|A|x, mm||1,3,13 ; 0|B|y, N||2,4,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x, mm,1,3 ; 1|B|||y, N,2,4 ; 0|C|||31,32,33" },
+            { "Load\n1,234\n2,345\n12,500",
+              "1 cols ; 0|A|Load||1234,2345,12500",
+              "2 cols ; 0|Load|||1,2,12 ; 0|2|||234,345,500",
+              "2 cols ; 1|A|||Load,1,2,12 ; 0|B|||-,234,345,500",
+              "3 cols ; 0|A|Load||1234,2345,12500 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Load,1,2,12 ; 0|B|||-,234,345,500 ; 0|C|||31,32,33" },
+            { "Load\n1,234\n2,345\n\"12,500\"",
+              "1 cols ; 0|A|Load||1234,2345,12500",
+              "2 cols ; 1|Load|||1,2,12,500 ; 0|2|||234,345",
+              "2 cols ; 1|A|||Load,1,2,12,500 ; 0|B|||-,234,345",
+              "3 cols ; 0|A|Load||1234,2345,12500 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Load,1,2,12,500 ; 0|B|||-,234,345 ; 0|C|||31,32,33" },
+            { "a b c\n1 2 3\n4,5 6 7",
+              "2 cols ; 0|A|a b c|1 2 3|4 ; 1|B|||5 6 7",
+              "2 cols ; 0|a b c|a b c|1 2 3|4 ; 1|2|||5 6 7",
+              "2 cols ; 1|A|||a b c,1 2 3,4 ; 1|B|||,,5 6 7",
+              "3 cols ; 0|A|a b c|1 2 3|4,12,13 ; 0|B|||-,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||a b c,1 2 3,4 ; 1|B|||,,5 6 7 ; 0|C|||31,32,33" },
+            { "x\ty,z\n1\t2,5\n3\t4,5",
+              "2 cols ; 0|A|x||1,3 ; 0|B|y,z||2.5,4.5",
+              "2 cols ; 0|x|||1,3 ; 1|y,z|||2,5,4,5",
+              "2 cols ; 1|A|||x,1,3 ; 1|B|||y,z,2,5,4,5",
+              "3 cols ; 0|A|x||1,3,13 ; 0|B|y,z||2.5,4.5,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,3 ; 1|B|||y,z,2,5,4,5 ; 0|C|||31,32,33" },
+            { "x,y\n\"1\t2\",3\n4,5",
+              "2 cols ; 1|A|x||1\t2,4 ; 0|B|y||3,5",
+              "1 cols ; 1|x,y|||1\t2,3,4,5",
+              "1 cols ; 1|A|||x,y,1\t2,3,4,5",
+              "3 cols ; 0|A|x||-,4,13 ; 0|B|y||3,5,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,y,1\t2,3,4,5 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "x;y\n\"a,b\";1\n\"c,d\";2",
+              "2 cols ; 1|A|x||a,b,c,d ; 0|B|y||1,2",
+              "2 cols ; 1|x|||a,b,c,d ; 0|y|||1,2",
+              "2 cols ; 1|A|||x,a,b,c,d ; 1|B|||y,1,2",
+              "3 cols ; 0|A|x||-,-,13 ; 0|B|y||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,a,b,c,d ; 1|B|||y,1,2 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: the GUI reads the quoted cell as one cell, as table.paste_tsv does
+            //   9db7c1e0 gui: '3 cols ; 1|A|Name||"Smith,,"Doe, ; 1|B|Value||J",A" ; 0|C|||1,2'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|Name||-,-,13 ; 0|B|Value||-,-,23 ; 0|C|||1,2,33'
+            { "Name Value\n\"Smith, J\" 1\n\"Doe, A\" 2",
+              "2 cols ; 1|A|Name||Smith, J,Doe, A ; 0|B|Value||1,2",
+              "2 cols ; 1|Name|||Smith, J,Doe, A ; 0|Value|||1,2",
+              "2 cols ; 1|A|||Name,Smith, J,Doe, A ; 1|B|||Value,1,2",
+              "3 cols ; 0|A|Name||-,-,13 ; 0|B|Value||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,Smith, J,Doe, A ; 1|B|||Value,1,2 ; 0|C|||31,32,33" },
+            { "x;y\n\"a;b\";\"1,5\"\n\"c\";\"2,5\"",
+              "2 cols ; 1|A|x||a;b,c ; 0|B|y||1.5,2.5",
+              "2 cols ; 1|x|||a;b,c ; 1|y|||1,5,2,5",
+              "2 cols ; 1|A|||x,a;b,c ; 1|B|||y,1,5,2,5",
+              "3 cols ; 0|A|x||-,-,13 ; 0|B|y||1.5,2.5,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,a;b,c ; 1|B|||y,1,5,2,5 ; 0|C|||31,32,33" },
+            { "x\ty\n\"a\",b\t1\n\"c\";d\t2",
+              "2 cols ; 1|A|x||a,b,c;d ; 0|B|y||1,2",
+              "2 cols ; 1|x|||a,b,c;d ; 0|y|||1,2",
+              "2 cols ; 1|A|||x,a,b,c;d ; 1|B|||y,1,2",
+              "3 cols ; 0|A|x||-,-,13 ; 0|B|y||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,a,b,c;d ; 1|B|||y,1,2 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Item,Pipe A,Pipe B ; 1|B|||Size,12", 3/4",Pipe C\t10,sch40'
+            //   9db7c1e0 rpc: '2 cols ; 1|Item|||Pipe A,Pipe B ; 1|Size|||12", 3/4",\nPipe C\t10,sch40'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Item,Pipe A,Pipe B ; 1|B|||Size,12", 3/4",\nPipe C\t10,sch40'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Item,Pipe A,Pipe B ; 1|B|||Size,12", 3/4",Pipe C\t10,sch40 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Item,Pipe A,Pipe B ; 1|B|||Size,12", 3/4",\nPipe C\t10,sch40 ; 0|C|||31,32,33'
+            { "Item\tSize\nPipe A\t12\", 3/4\"\nPipe B\t\"\nPipe C\t10\", sch40",
+              "2 cols ; 1|A|||Item,Pipe A,Pipe B,Pipe C ; 1|B|||Size,12\", 3/4\",\",10\", sch40",
+              "2 cols ; 1|Item|||Pipe A,Pipe B,Pipe C ; 1|Size|||12\", 3/4\",\",10\", sch40",
+              "2 cols ; 1|A|||Item,Pipe A,Pipe B,Pipe C ; 1|B|||Size,12\", 3/4\",\",10\", sch40",
+              "3 cols ; 1|A|||Item,Pipe A,Pipe B,Pipe C ; 1|B|||Size,12\", 3/4\",\",10\", sch40 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Item,Pipe A,Pipe B,Pipe C ; 1|B|||Size,12\", 3/4\",\",10\", sch40 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Item,A ; 1|B|||Note,B\t5;x'
+            //   9db7c1e0 rpc: '2 cols ; 1|Item|||A ; 1|Note|||\nB\t5;x'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Item,A ; 1|B|||Note,\nB\t5;x'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|||-,-,13 ; 0|B|||-,-,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Item,A,13 ; 1|B|||Note,\nB\t5;x,23 ; 0|C|||31,32,33'
+            { "Item\tNote\nA\t\"\nB\t5\";x",
+              "2 cols ; 1|A|||Item,A,B ; 1|B|||Note,\",5\";x",
+              "2 cols ; 1|Item|||A,B ; 1|Note|||\",5\";x",
+              "2 cols ; 1|A|||Item,A,B ; 1|B|||Note,\",5\";x",
+              "3 cols ; 1|A|||Item,A,B ; 1|B|||Note,\",5\";x ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Item,A,B ; 1|B|||Note,\",5\";x ; 0|C|||31,32,33" },
+            { "a,b\n\"x\"\ty,1\n2,3",
+              "2 cols ; 0|A|a,b|x|2.3 ; 0|B||y,1|",
+              "2 cols ; 1|a,b|||x,2,3 ; 1|2|||y,1,",
+              "2 cols ; 1|A|||a,b,x,2,3 ; 1|B|||,y,1,",
+              "3 cols ; 0|A|a,b|x|2.3,12,13 ; 0|B||y,1|-,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||a,b,x,2,3 ; 1|B|||,y,1, ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|Name||A,,2\nB,3 ; 0|B|Value||1,4'
+            //   9db7c1e0 rpc: '2 cols ; 1|Name|||A,,2\nB,3\n ; 0|Value|||1,4'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Name,A,,2\nB,3\n ; 1|B|||Value,1,4'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|Name||-,-,13 ; 0|B|Value||1,4,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,A,,2\nB,3\n ; 1|B|||Value,1,4 ; 0|C|||31,32,33'
+            { "Name,Value\nA,1\n\",2\nB,3\n\",4",
+              "2 cols ; 1|A|Name||A,\",B,\" ; 0|B|Value||1,2,3,4",
+              "2 cols ; 1|Name|||A,\",B,\" ; 0|Value|||1,2,3,4",
+              "2 cols ; 1|A|||Name,A,\",B,\" ; 1|B|||Value,1,2,3,4",
+              "3 cols ; 1|A|Name||A,\",B,\" ; 0|B|Value||1,2,3,4 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,\",B,\" ; 1|B|||Value,1,2,3,4 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|Name||A,;2 ; 0|B|Value||1,3'
+            //   9db7c1e0 rpc: '2 cols ; 1|Name|||A,;2\n ; 0|Value|||1,3'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Name,A,;2\n ; 1|B|||Value,1,3'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|Name||-,-,13 ; 0|B|Value||1,3,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,A,;2\n ; 1|B|||Value,1,3 ; 0|C|||31,32,33'
+            { "Name;Value\nA;1\n\";2\n\";3",
+              "2 cols ; 1|A|Name||A,\",\" ; 0|B|Value||1,2,3",
+              "2 cols ; 1|Name|||A,\",\" ; 0|Value|||1,2,3",
+              "2 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,2,3",
+              "3 cols ; 1|A|Name||A,\",\" ; 0|B|Value||1,2,3 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,2,3 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '3 cols ; 0|A|x||1 ; 1|B|y||3\n4 ; 0|C|z||6'
+            //   9db7c1e0 rpc: '3 cols ; 0|x|||1 ; 1|y|||\t3\n4\t ; 0|z|||6'
+            //   9db7c1e0 rpcf: '3 cols ; 1|A|||x,1 ; 1|B|||y,\t3\n4\t ; 1|C|||z,6'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|x||1,12,13 ; 0|B|y||-,22,23 ; 0|C|z||6,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||x,1,13 ; 1|B|||y,\t3\n4\t,23 ; 1|C|||z,6,33'
+            { "x\ty\tz\n1\t\"\t3\n4\t\"\t6",
+              "3 cols ; 0|A|x||1,4 ; 1|B|y||\",\" ; 0|C|z||3,6",
+              "3 cols ; 0|x|||1,4 ; 1|y|||\",\" ; 0|z|||3,6",
+              "3 cols ; 1|A|||x,1,4 ; 1|B|||y,\",\" ; 1|C|||z,3,6",
+              "3 cols ; 0|A|x||1,4,13 ; 0|B|y||-,-,23 ; 0|C|z||3,6,33",
+              "3 cols ; 1|A|||x,1,4 ; 1|B|||y,\",\" ; 1|C|||z,3,6" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 rpc: '2 cols ; 1|Name|||A,\t,\t3 ; 0|Value|||1'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Name,A,\t,\t3 ; 1|B|||Value,1,,'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,A,\t,\t3 ; 1|B|||Value,1,, ; 0|C|||31,32,33'
+            { "Name\tValue\nA\t1\n\"\t\"\n\"\t3",
+              "2 cols ; 1|A|Name||A,\",\" ; 1|B|Value||1,\",3",
+              "2 cols ; 1|Name|||A,\",\" ; 1|Value|||1,\",3",
+              "2 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,\",3",
+              "3 cols ; 1|A|Name||A,\",\" ; 1|B|Value||1,\",3 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,\",3 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Length,5"," ; 1|B|||,,6"'
+            //   9db7c1e0 rpc: '1 cols ; 0|Length|Length|5"|6'
+            //   9db7c1e0 rpcf: '1 cols ; 1|A|||Length,5",\n6'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Length,5"," ; 1|B|||,,6" ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Length,5",\n6 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "Length\n5\"\n\"\n6\"",
+              "1 cols ; 1|A|||Length,5\",\",6\"",
+              "1 cols ; 1|Length|||5\",\",6\"",
+              "1 cols ; 1|A|||Length,5\",\",6\"",
+              "3 cols ; 1|A|||Length,5\",\",6\" ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Length,5\",\",6\" ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: words without a number stay one cell per line
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Name,A,B,C ; 1|B|||Value,5",6","'
+            //   9db7c1e0 rpc: '2 cols ; 1|Name|||A,B,C ; 1|Value|||5",6",'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Name,A,B,C ; 1|B|||Value,5",6",'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Name,A,B,C ; 1|B|||Value,5",6"," ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,A,B,C ; 1|B|||Value,5",6", ; 0|C|||31,32,33'
+            { "Name Value\nA 5\"\nB 6\"\nC \"",
+              "1 cols ; 1|A|||Name Value,A 5\",B 6\",C \"",
+              "1 cols ; 1|Name Value|||A 5\",B 6\",C \"",
+              "1 cols ; 1|A|||Name Value,A 5\",B 6\",C \"",
+              "3 cols ; 1|A|||Name Value,A 5\",B 6\",C \" ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name Value,A 5\",B 6\",C \" ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|a||x,1\ny ; 0|B|b||2'
+            //   9db7c1e0 rpc: '2 cols ; 1|a|||x,1\ny ; 0|b|||2'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||a,x,1\ny ; 1|B|||b,2'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|a||-,12,13 ; 0|B|b||2,22,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||a,x,1\ny,13 ; 1|B|||b,2,23 ; 0|C|||31,32,33'
+            { "a,b\n\"x,1\n\"y,2",
+              "2 cols ; 1|A|a||\"x,\"y ; 0|B|b||1,2",
+              "2 cols ; 1|a|||\"x,\"y ; 0|b|||1,2",
+              "2 cols ; 1|A|||a,\"x,\"y ; 1|B|||b,1,2",
+              "3 cols ; 0|A|a||-,-,13 ; 0|B|b||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||a,\"x,\"y ; 1|B|||b,1,2 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|x||abc\t1\ndef ; 0|B|y||2'
+            //   9db7c1e0 rpc: '2 cols ; 1|x|||abc\t1\ndef ; 0|y|||2'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||x,abc\t1\ndef ; 1|B|||y,2'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|x||-,12,13 ; 0|B|y||2,22,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||x,abc\t1\ndef,13 ; 1|B|||y,2,23 ; 0|C|||31,32,33'
+            { "x\ty\n\"abc\t1\n\"def\t2",
+              "2 cols ; 1|A|x||\"abc,\"def ; 0|B|y||1,2",
+              "2 cols ; 1|x|||\"abc,\"def ; 0|y|||1,2",
+              "2 cols ; 1|A|||x,\"abc,\"def ; 1|B|||y,1,2",
+              "3 cols ; 0|A|x||-,-,13 ; 0|B|y||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,\"abc,\"def ; 1|B|||y,1,2 ; 0|C|||31,32,33" },
+            { "\"\",\"x\",\"y\",\"label\"\n\"1\",1.5,2,\"a b\"\n\"2\",NA,3,\"c, d\"\n\"3\",4.25,5,\"say \"\"hi\"\"\"",
+              "4 cols ; 0|A|||1,2,3 ; 0|B|x||1.5,-,4.25 ; 0|C|y||2,3,5 ; 1|D|label||a b,c, d,say \"hi\"",
+              "4 cols ; 0|1|||1,2,3 ; 0|x|||1.5,-,4.25 ; 0|y|||2,3,5 ; 1|label|||a b,c, d,say \"hi\"",
+              "4 cols ; 0|A|||-,1,2,3 ; 1|B|||x,1.5,NA,4.25 ; 1|C|||y,2,3,5 ; 1|D|||label,a b,c, d,say \"hi\"",
+              "4 cols ; 0|A|||1,2,3 ; 0|B|x||1.5,-,4.25 ; 0|C|y||2,3,5 ; 1|D|label||a b,c, d,say \"hi\"",
+              "4 cols ; 0|A|||-,1,2,3 ; 1|B|||x,1.5,NA,4.25 ; 1|C|||y,2,3,5 ; 1|D|||label,a b,c, d,say \"hi\"" },
+            { "\"\",\"note\",\"v\"\n\"1\",\"line1\nline2\",1\n\"2\",\"\",2",
+              "3 cols ; 0|A|||1,2 ; 1|B|note||line1\nline2, ; 0|C|v||1,2",
+              "3 cols ; 0|1|||1,2 ; 1|note|||line1\nline2, ; 0|v|||1,2",
+              "3 cols ; 0|A|||-,1,2 ; 1|B|||note,line1\nline2, ; 1|C|||v,1,2",
+              "3 cols ; 0|A|||1,2,13 ; 0|B|note||-,-,23 ; 0|C|v||1,2,33",
+              "3 cols ; 0|A|||-,1,2 ; 1|B|||note,line1\nline2, ; 1|C|||v,1,2" },
+            { "\"Sample\",\"Temp\",\"Note\"\n\"S1\",\"20.5\",\"ok\"\n\"S2\",\"21.0\",\"\"\n\"S3\",\"\",\"a \"\"b\"\"\"",
+              "3 cols ; 1|A|Sample||S1,S2,S3 ; 0|B|Temp||20.5,21 ; 1|C|Note||ok,,a \"b\"",
+              "3 cols ; 1|Sample|||S1,S2,S3 ; 0|Temp|||20.5,21 ; 1|Note|||ok,,a \"b\"",
+              "3 cols ; 1|A|||Sample,S1,S2,S3 ; 1|B|||Temp,20.5,21.0, ; 1|C|||Note,ok,,a \"b\"",
+              "3 cols ; 1|A|Sample||S1,S2,S3 ; 0|B|Temp||20.5,21 ; 1|C|Note||ok,,a \"b\"",
+              "3 cols ; 1|A|||Sample,S1,S2,S3 ; 1|B|||Temp,20.5,21.0, ; 1|C|||Note,ok,,a \"b\"" },
+            { "\"Probe\";\"Wert\"\n\"A\";\"1,5\"\n\"B\";\"2,5\"",
+              "2 cols ; 1|A|Probe||A,B ; 0|B|Wert||1.5,2.5",
+              "2 cols ; 1|Probe|||A,B ; 1|Wert|||1,5,2,5",
+              "2 cols ; 1|A|||Probe,A,B ; 1|B|||Wert,1,5,2,5",
+              "3 cols ; 0|A|Probe||-,-,13 ; 0|B|Wert||1.5,2.5,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Probe,A,B ; 1|B|||Wert,1,5,2,5 ; 0|C|||31,32,33" },
+            { "A\tB\n\"abc\n\"\t1\n2\t3",
+              "2 cols ; 1|A|A||abc,2 ; 0|B|B||1,3",
+              "2 cols ; 1|A|||abc\n,2 ; 0|B|||1,3",
+              "2 cols ; 1|A|||A,abc\n,2 ; 1|B|||B,1,3",
+              "3 cols ; 0|A|A||-,2,13 ; 0|B|B||1,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,abc\n,2 ; 1|B|||B,1,3 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 0|A|A||-,2 ; 0|B|B||1,3'
+            //   9db7c1e0 rpc: '2 cols ; 0|A|||-,2 ; 0|B|||1,3'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||A,\n,2 ; 1|B|||B,1,3'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|A||-,2,13 ; 0|B|B||1,3,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||A,\n,2 ; 1|B|||B,1,3 ; 0|C|||31,32,33'
+            { "A\tB\n\"\n\"\t1\n2\t3",
+              "2 cols ; 1|A|A|\"|\",2 ; 0|B|B||1,3",
+              "2 cols ; 1|A|A|\"|\",2 ; 0|B|||1,3",
+              "2 cols ; 1|A|||A,\",\",2 ; 1|B|||B,,1,3",
+              "3 cols ; 0|A|A|\"|-,2,13 ; 0|B|B||1,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,\",\",2 ; 1|B|||B,,1,3 ; 0|C|||31,32,33" },
+            { "A\tB\tC\n1\t\" x\n y\"\t2\n3\t\"\n\nz\"\t4",
+              "3 cols ; 0|A|A||1,3 ; 1|B|B||x\n y,z ; 0|C|C||2,4",
+              "3 cols ; 0|A|||1,3 ; 1|B||| x\n y,\n\nz ; 0|C|||2,4",
+              "3 cols ; 1|A|||A,1,3 ; 1|B|||B, x\n y,\n\nz ; 1|C|||C,2,4",
+              "3 cols ; 0|A|A||1,3,13 ; 0|B|B||-,-,23 ; 0|C|C||2,4,33",
+              "3 cols ; 1|A|||A,1,3 ; 1|B|||B, x\n y,\n\nz ; 1|C|||C,2,4" },
+            { "A\tB\n\"he said \"\"hi\"\"\nbye\"\t1\n2\t3",
+              "2 cols ; 1|A|A||he said \"hi\"\nbye,2 ; 0|B|B||1,3",
+              "2 cols ; 1|A|||he said \"hi\"\nbye,2 ; 0|B|||1,3",
+              "2 cols ; 1|A|||A,he said \"hi\"\nbye,2 ; 1|B|||B,1,3",
+              "3 cols ; 0|A|A||-,2,13 ; 0|B|B||1,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,he said \"hi\"\nbye,2 ; 1|B|||B,1,3 ; 0|C|||31,32,33" },
+            { "x,y\n\"Tottori,\nJapan,\",1\n2,3",
+              "2 cols ; 1|A|x||Tottori,\nJapan,,2 ; 0|B|y||1,3",
+              "2 cols ; 1|x|||Tottori,\nJapan,,2 ; 0|y|||1,3",
+              "2 cols ; 1|A|||x,Tottori,\nJapan,,2 ; 1|B|||y,1,3",
+              "3 cols ; 0|A|x||-,2,13 ; 0|B|y||1,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,Tottori,\nJapan,,2 ; 1|B|||y,1,3 ; 0|C|||31,32,33" },
+            { "A\tB\n\"a\n\n\"\t1\n2\t3",
+              "2 cols ; 1|A|A||a,2 ; 0|B|B||1,3",
+              "2 cols ; 1|A|||a\n\n,2 ; 0|B|||1,3",
+              "2 cols ; 1|A|||A,a\n\n,2 ; 1|B|||B,1,3",
+              "3 cols ; 0|A|A||-,2,13 ; 0|B|B||1,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,a\n\n,2 ; 1|B|||B,1,3 ; 0|C|||31,32,33" },
+            { "Time\tStress\tStrain\ns\tMPa\t%\nsample1\tAl\tAl\n0\t0\t0\n1\t10.5\t0.1",
+              "3 cols ; 0|A|Time|s|0,1 ; 0|B|Stress|MPa|0,10.5 ; 0|C|Strain|%|0,0.1",
+              "3 cols ; 1|Time|||s,sample1,0,1 ; 1|Stress|||MPa,Al,0,10.5 ; 1|Strain|||%,Al,0,0.1",
+              "3 cols ; 1|A|||Time,s,sample1,0,1 ; 1|B|||Stress,MPa,Al,0,10.5 ; 1|C|||Strain,%,Al,0,0.1",
+              "3 cols ; 0|A|Time|s|0,1,13 ; 0|B|Stress|MPa|0,10.5,23 ; 0|C|Strain|%|0,0.1,33",
+              "3 cols ; 1|A|||Time,s,sample1,0,1 ; 1|B|||Stress,MPa,Al,0,10.5 ; 1|C|||Strain,%,Al,0,0.1" },
+            { "Time\tLoad\nsec\tkN\nrun \"A\"\trun \"B\"\n0\t1\n1\t2",
+              "2 cols ; 0|A|Time|sec|0,1 ; 0|B|Load|kN|1,2",
+              "2 cols ; 1|Time|||sec,run \"A\",0,1 ; 1|Load|||kN,run \"B\",1,2",
+              "2 cols ; 1|A|||Time,sec,run \"A\",0,1 ; 1|B|||Load,kN,run \"B\",1,2",
+              "3 cols ; 0|A|Time|sec|0,1,13 ; 0|B|Load|kN|1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Time,sec,run \"A\",0,1 ; 1|B|||Load,kN,run \"B\",1,2 ; 0|C|||31,32,33" },
+            { "\tx\ty\n0\t1.5\ta\n1\t2.5\tb",
+              "3 cols ; 0|A|||0,1 ; 0|B|x||1.5,2.5 ; 1|C|y||a,b",
+              "3 cols ; 0|1|||0,1 ; 0|x|||1.5,2.5 ; 1|y|||a,b",
+              "3 cols ; 0|A|||-,0,1 ; 1|B|||x,1.5,2.5 ; 1|C|||y,a,b",
+              "3 cols ; 0|A|||0,1,13 ; 0|B|x||1.5,2.5,23 ; 0|C|y||-,-,33",
+              "3 cols ; 0|A|||-,0,1 ; 1|B|||x,1.5,2.5 ; 1|C|||y,a,b" },
+            { "\tname\tv\n0\ta, b\t1\n1\t\"\"\"q\"\"\"\t2",
+              "3 cols ; 0|A|||0,1 ; 1|B|name||a, b,\"q\" ; 0|C|v||1,2",
+              "3 cols ; 0|1|||0,1 ; 1|name|||a, b,\"q\" ; 0|v|||1,2",
+              "3 cols ; 0|A|||-,0,1 ; 1|B|||name,a, b,\"q\" ; 1|C|||v,1,2",
+              "3 cols ; 0|A|||0,1,13 ; 0|B|name||-,-,23 ; 0|C|v||1,2,33",
+              "3 cols ; 0|A|||-,0,1 ; 1|B|||name,a, b,\"q\" ; 1|C|||v,1,2" },
+            { "\tnote\tv\n0\t\"a\nb\"\t1\n1\tc\t2",
+              "3 cols ; 0|A|||0,1 ; 1|B|note||a\nb,c ; 0|C|v||1,2",
+              "3 cols ; 0|1|||0,1 ; 1|note|||a\nb,c ; 0|v|||1,2",
+              "3 cols ; 0|A|||-,0,1 ; 1|B|||note,a\nb,c ; 1|C|||v,1,2",
+              "3 cols ; 0|A|||0,1,13 ; 0|B|note||-,-,23 ; 0|C|v||1,2,33",
+              "3 cols ; 0|A|||-,0,1 ; 1|B|||note,a\nb,c ; 1|C|||v,1,2" },
+            { "A\tB\n\"x\n\"\t\"y\n\"\n1\t2",
+              "2 cols ; 0|A|A|x|1 ; 0|B|B|y|2",
+              "2 cols ; 0|A|A|x|1 ; 0|B|B|y|2",
+              "2 cols ; 1|A|||A,x\n,1 ; 1|B|||B,y\n,2",
+              "3 cols ; 0|A|A|x|1,12,13 ; 0|B|B|y|2,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,x\n,1 ; 1|B|||B,y\n,2 ; 0|C|||31,32,33" },
+            { "x,y\n\"a\n\",1\n2,3",
+              "2 cols ; 1|A|x||a,2 ; 0|B|y||1,3",
+              "2 cols ; 1|x|||a\n,2 ; 0|y|||1,3",
+              "2 cols ; 1|A|||x,a\n,2 ; 1|B|||y,1,3",
+              "3 cols ; 0|A|x||-,2,13 ; 0|B|y||1,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,a\n,2 ; 1|B|||y,1,3 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: words without a number stay one cell per line; R13Y-03: a one-column table.paste_tsv reads its lines as quoted cells
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Note,a,plain ; 1|B|||,b,'
+            //   9db7c1e0 rpc: '1 cols ; 1|Note|||a"b",plain'
+            //   9db7c1e0 rpcf: '1 cols ; 1|A|||Note,a"b",plain'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Note,a,plain ; 1|B|||,b, ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Note,a"b",plain ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "Note\n\"a\" \"b\"\nplain",
+              "1 cols ; 1|A|||Note,a\" \"b,plain",
+              "1 cols ; 1|Note|||a\" \"b,plain",
+              "1 cols ; 1|A|||Note,a\" \"b,plain",
+              "3 cols ; 1|A|||Note,a\" \"b,plain ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Note,a\" \"b,plain ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: the GUI reads the quoted cell as one cell, as table.paste_tsv does
+            //   9db7c1e0 gui: '3 cols ; 1|A|||Comment,"He,ok ; 1|B|||,said, ; 1|C|||,"yes",'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Comment,"He,ok ; 1|B|||,said, ; 1|C|||,"yes",'
+            { "Comment\n\"He said \"\"yes\"\"\"\nok",
+              "1 cols ; 1|A|||Comment,He said \"yes\",ok",
+              "1 cols ; 1|Comment|||He said \"yes\",ok",
+              "1 cols ; 1|A|||Comment,He said \"yes\",ok",
+              "3 cols ; 1|A|||Comment,He said \"yes\",ok ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Comment,He said \"yes\",ok ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "# meta \"q\"\nName\n5\"\n6\"",
+              "1 cols ; 1|A|||Name,5\",6\"",
+              "1 cols ; 1|Name|||5\",6\"",
+              "1 cols ; 1|A|||Name,5\",6\"",
+              "3 cols ; 1|A|||Name,5\",6\" ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,5\",6\" ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: the GUI reads the quoted cell as one cell, as table.paste_tsv does
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Name,"Smith,,"Doe, ; 1|B|||,J",A"'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Name,"Smith,,"Doe, ; 1|B|||,J",A" ; 0|C|||31,32,33'
+            { "Name\n\"Smith, J\"\n\"Doe, A\"",
+              "1 cols ; 1|A|||Name,Smith, J,Doe, A",
+              "1 cols ; 1|Name|||Smith, J,Doe, A",
+              "1 cols ; 1|A|||Name,Smith, J,Doe, A",
+              "3 cols ; 1|A|||Name,Smith, J,Doe, A ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,Smith, J,Doe, A ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: the GUI reads the quoted cell as one cell, as table.paste_tsv does; R13Y-03: a one-column table.paste_tsv reads its lines as quoted cells
+            //   9db7c1e0 gui: '3 cols ; 1|A|||"a ; 1|B|||b" ; 0|C|||1'
+            //   9db7c1e0 rpc: '1 cols ; 0|a b1|||'
+            //   9db7c1e0 rpcf: '1 cols ; 1|A|||a b1'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|||-,12,13 ; 0|B|||-,22,23 ; 0|C|||1,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||a b1,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "\"a b\" 1",
+              "2 cols ; 1|A|||a b ; 0|B|||1",
+              "1 cols ; 0|\"a b\" 1|||",
+              "1 cols ; 1|A|||\"a b\" 1",
+              "3 cols ; 0|A|||-,12,13 ; 0|B|||1,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||\"a b\" 1,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Item,A,B ; 1|B|||Size,5",C\t6'
+            //   9db7c1e0 rpc: '2 cols ; 1|Item|||A,B ; 1|Size|||5",\nC\t6'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Item,A,B ; 1|B|||Size,5",\nC\t6'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Item,A,B ; 1|B|||Size,5",C\t6 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Item,A,B ; 1|B|||Size,5",\nC\t6 ; 0|C|||31,32,33'
+            { "Item\tSize\nA\t5\"\nB\t\"\nC\t6\"",
+              "2 cols ; 1|A|||Item,A,B,C ; 1|B|||Size,5\",\",6\"",
+              "2 cols ; 1|Item|||A,B,C ; 1|Size|||5\",\",6\"",
+              "2 cols ; 1|A|||Item,A,B,C ; 1|B|||Size,5\",\",6\"",
+              "3 cols ; 1|A|||Item,A,B,C ; 1|B|||Size,5\",\",6\" ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Item,A,B,C ; 1|B|||Size,5\",\",6\" ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Item,A,B ; 1|B|||Size,5",C,6'
+            //   9db7c1e0 rpc: '2 cols ; 1|Item|||A,B ; 1|Size|||5",\nC,6'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Item,A,B ; 1|B|||Size,5",\nC,6'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Item,A,B ; 1|B|||Size,5",C,6 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Item,A,B ; 1|B|||Size,5",\nC,6 ; 0|C|||31,32,33'
+            { "Item,Size\nA,\"5\"\"\"\nB,\"\nC,6\"",
+              "2 cols ; 1|A|||Item,A,B,C ; 1|B|||Size,5\",\",6\"",
+              "2 cols ; 1|Item|||A,B,C ; 1|Size|||5\",\",6\"",
+              "2 cols ; 1|A|||Item,A,B,C ; 1|B|||Size,5\",\",6\"",
+              "3 cols ; 1|A|||Item,A,B,C ; 1|B|||Size,5\",\",6\" ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Item,A,B,C ; 1|B|||Size,5\",\",6\" ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "A\tB\n1\t\"abc\n\"\n2\t3",
+              "2 cols ; 0|A|A||1,2 ; 1|B|B||abc,3",
+              "2 cols ; 0|A|||1,2 ; 1|B|||abc\n,3",
+              "2 cols ; 1|A|||A,1,2 ; 1|B|||B,abc\n,3",
+              "3 cols ; 0|A|A||1,2,13 ; 0|B|B||-,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,1,2 ; 1|B|||B,abc\n,3 ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "A,B\n\"x\n\",1\n\"y\n\",2",
+              "2 cols ; 1|A|A||x,y ; 0|B|B||1,2",
+              "2 cols ; 1|A|||x\n,y\n ; 0|B|||1,2",
+              "2 cols ; 1|A|||A,x\n,y\n ; 1|B|||B,1,2",
+              "3 cols ; 0|A|A||-,-,13 ; 0|B|B||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,x\n,y\n ; 1|B|||B,1,2 ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "A\tB\n\"  abc\n  \"\t1\n2\t3",
+              "2 cols ; 1|A|A||abc,2 ; 0|B|B||1,3",
+              "2 cols ; 1|A|||  abc\n  ,2 ; 0|B|||1,3",
+              "2 cols ; 1|A|||A,  abc\n  ,2 ; 1|B|||B,1,3",
+              "3 cols ; 0|A|A||-,2,13 ; 0|B|B||1,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,  abc\n  ,2 ; 1|B|||B,1,3 ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "A\tB\r\n\"abc\n\"\t1\r\n2\t3",
+              "2 cols ; 1|A|A||abc,2 ; 0|B|B||1,3",
+              "2 cols ; 1|A|||abc\n,2 ; 0|B|||1,3",
+              "2 cols ; 1|A|||A,abc\n,2 ; 1|B|||B,1,3",
+              "3 cols ; 0|A|A||-,2,13 ; 0|B|B||1,3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||A,abc\n,2 ; 1|B|||B,1,3 ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "\"a\",\"b\"\n\"x\n\",\"1\"\n\"y\",\"2\"",
+              "2 cols ; 1|A|a||x,y ; 0|B|b||1,2",
+              "2 cols ; 1|a|||x\n,y ; 0|b|||1,2",
+              "2 cols ; 1|A|||a,x\n,y ; 1|B|||b,1,2",
+              "3 cols ; 0|A|a||-,-,13 ; 0|B|b||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||a,x\n,y ; 1|B|||b,1,2 ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "x;y\n\"a\n\";1\n\"b\";2",
+              "2 cols ; 1|A|x||a,b ; 0|B|y||1,2",
+              "2 cols ; 1|x|||a\n,b ; 0|y|||1,2",
+              "2 cols ; 1|A|||x,a\n,b ; 1|B|||y,1,2",
+              "3 cols ; 0|A|x||-,-,13 ; 0|B|y||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,a\n,b ; 1|B|||y,1,2 ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "\"id\",\"list\"\n1,\"a,\nb,\"\n2,\"c\"",
+              "2 cols ; 0|A|id||1,2 ; 1|B|list||a,\nb,,c",
+              "2 cols ; 0|id|||1,2 ; 1|list|||a,\nb,,c",
+              "2 cols ; 1|A|||id,1,2 ; 1|B|||list,a,\nb,,c",
+              "3 cols ; 0|A|id||1,2,13 ; 0|B|list||-,-,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||id,1,2 ; 1|B|||list,a,\nb,,c ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "Name\r\n5\"\r\n6\"\r\n",
+              "1 cols ; 1|A|||Name,5\",6\"",
+              "1 cols ; 1|Name|||5\",6\"",
+              "1 cols ; 1|A|||Name,5\",6\"",
+              "3 cols ; 1|A|||Name,5\",6\" ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,5\",6\" ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "Note\n\"a\nb\"\nc",
+              "1 cols ; 1|A|||Note,a\nb,c",
+              "1 cols ; 1|Note|||a\nb,c",
+              "1 cols ; 1|A|||Note,a\nb,c",
+              "3 cols ; 1|A|||Note,a\nb,c ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Note,a\nb,c ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "id\tmemo\tv\n1\t\"first\nsecond\n\"\t10\n2\tplain\t20\n3\t\"x\"\t30",
+              "3 cols ; 0|A|id||1,2,3 ; 1|B|memo||first\nsecond,plain,x ; 0|C|v||10,20,30",
+              "3 cols ; 0|id|||1,2,3 ; 1|memo|||first\nsecond\n,plain,x ; 0|v|||10,20,30",
+              "3 cols ; 1|A|||id,1,2,3 ; 1|B|||memo,first\nsecond\n,plain,x ; 1|C|||v,10,20,30",
+              "3 cols ; 0|A|id||1,2,3 ; 1|B|memo||first\nsecond,plain,x ; 0|C|v||10,20,30",
+              "3 cols ; 1|A|||id,1,2,3 ; 1|B|||memo,first\nsecond\n,plain,x ; 1|C|||v,10,20,30" },
+            // not from the 9db7c1e0 build: as 70aa2ac7 gave it (R14K-01)
+            { "Sample\tComment\tLoad\nS1\t\"crack at\nedge\n\"\t12.5\nS2\tok\t13.1",
+              "3 cols ; 1|A|Sample||S1,S2 ; 1|B|Comment||crack at\nedge,ok ; 0|C|Load||12.5,13.1",
+              "3 cols ; 1|Sample|||S1,S2 ; 1|Comment|||crack at\nedge\n,ok ; 0|Load|||12.5,13.1",
+              "3 cols ; 1|A|||Sample,S1,S2 ; 1|B|||Comment,crack at\nedge\n,ok ; 1|C|||Load,12.5,13.1",
+              "3 cols ; 0|A|Sample||-,-,13 ; 0|B|Comment||-,-,23 ; 0|C|Load||12.5,13.1,33",
+              "3 cols ; 1|A|||Sample,S1,S2 ; 1|B|||Comment,crack at\nedge\n,ok ; 1|C|||Load,12.5,13.1" },
             };
             int n = 0;
             for (const Was179 &k : cases) {

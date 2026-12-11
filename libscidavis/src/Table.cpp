@@ -277,9 +277,11 @@ bool Table::pastedQuoteOpensCell(const QString &s, int i, QChar sep)
     //  (b) when no closing quote ends a cell after it. The closing quote is the first '"'
     //      after it (not ""); it ends a cell when blanks and then a separator (tab, ',' or ';'
     //      as in 9db7c1e0, or the separator of the text), a line break or the end of the text
-    //      follow it, and it is neither at the start of a line nor, over a line break, right
-    //      after a separator: there it starts a cell of a later line
-    //      ("1\t\"\n2\t\"", "x\ty\n\"\n\"\t3", "B\t\"\nC\t6" are ditto marks). While the
+    //      follow it. When only blanks follow the '"' up to the end of its line or to a
+    //      separator, a closing quote at the start of a line or, over a line break, right after
+    //      a separator starts a cell of a later line, and so does one that a separator on a
+    //      later line comes before and no separator follows ("1\t\"\n2\t\"",
+    //      "x\ty\n\"\n\"\t3", "B\t\"\nC\t6\"" are ditto marks; R14K-01, R14K-02). While the
     //      separator is looked for, a blank after the closing quote also ends the cell (the
     //      text may be split at its blanks: "\"a, b\" 1").
     // Cells that start with a blank or a line break (R's write.csv, LibreOffice, Excel cells of
@@ -294,7 +296,18 @@ bool Table::pastedQuoteOpensCell(const QString &s, int i, QChar sep)
     const bool sepNext = isSep(next);
     if (sepNext && next == QLatin1Char('\t'))
         return false; // (a)
+    // Whether the '"' is followed by blanks only up to the end of its line or to a separator:
+    // a ditto mark that ends its cell ("B\t\"\nC\t6\"", "\" \t2\n\" \t3") rather than a quoted
+    // cell that starts with text ("\"abc\n\"\t1", "\"Tottori,\nJapan,\",1"; R14K-01).
+    bool blankCell = true;
+    for (int p = i + 1; p < n && !isBreak(s.at(p)) && !isSep(s.at(p)); ++p) {
+        if (s.at(p) != QLatin1Char(' ')) {
+            blankCell = false;
+            break;
+        }
+    }
     bool crossed = false;
+    bool sepAfterBreak = false;
     for (int p = i + 1; p < n; ++p) {
         const QChar c = s.at(p);
         if (isBreak(c)) {
@@ -303,19 +316,32 @@ bool Table::pastedQuoteOpensCell(const QString &s, int i, QChar sep)
             crossed = true;
             continue;
         }
+        if (crossed && isSep(c))
+            sepAfterBreak = true;
         if (c != QLatin1Char('"'))
             continue;
         if (p + 1 < n && s.at(p + 1) == QLatin1Char('"')) {
             ++p;
             continue;
         }
-        // (b): the closing quote
+        // (b): the closing quote. At the start of a line or, over a line break, right after a
+        // separator it starts a cell of a later line when the '"' ended its cell (the ditto
+        // mark: "1\t\"\n2\t\"", "x\ty\n\"\n\"\t3"); after text it closes the cell, whose
+        // text ends with a line break (Excel's Alt+Enter, R and LibreOffice: "\"abc\n\"\t1",
+        // "\"a\n\n\"\t1", "\"x\n\",1"; R14K-01).
         const QChar prev = s.at(p - 1);
-        if (isBreak(prev) || (crossed && isSep(prev)))
+        if (blankCell && (isBreak(prev) || (crossed && isSep(prev))))
             return false;
         int q = p + 1;
         while (q < n && s.at(q) == QLatin1Char(' '))
             ++q;
+        // A separator on a later line before it, and no separator after it: the ditto mark,
+        // and the quote is an inch mark at the end of a later line ("B\t\"\nC\t6\"",
+        // "B,\"\nC,6\"", "B\t\"\nC\t10\", sch40"; R14K-02). A cell of several lines that
+        // starts with a line break stays quoted when no separator is inside ("\"\nline2\"\t1",
+        // "1;\"\nx\";2") or the separator follows its closing quote ("\"\n1\t2\"\t3").
+        if (blankCell && sepAfterBreak && !(q < n && isSep(s.at(q))))
+            return false;
         if (q == n || isBreak(s.at(q)) || isSep(s.at(q)) || isAnySep(s.at(q)))
             return true;
         return sep.isNull() && !sepNext && q > p + 1;
