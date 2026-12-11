@@ -323,14 +323,22 @@ public slots:
     bool pasteText(const QString &text, bool transposed = false);
 public:
     //! Whether pasted lines without tab, comma or ';' are split into columns at their blanks
-    //! (R8X-02): only when every token of every line is a number (read as the paste reads
-    //! numbers, decimal commas included) or a missing-value token ("", NaN, --, #N/A, ...) and
-    //! at least one line has two tokens. A non-numeric first line is a header and split with
-    //! them when it has as many tokens as the widest data line ("Time Stress\n0 1.2").
-    //! Otherwise each line is one cell ("2026-12-11 10:20:30.000", "hello world", "x y z\n1 2").
+    //! (R8X-02, R9P-01). They are, with splitPastedLineAtBlanks(), unless
+    //!  - no line holds a number or a date/time: words or sentences ("hello world") stay one
+    //!    cell per line;
+    //!  - up to three leading lines without numbers (name, unit, comment) stand above data
+    //!    lines of one token each: a title over one column ("Stress (MPa)\n1\n2");
+    //!  - no line has two tokens (a copied date/time column, "2026-12-11 10:20:30.000", is one
+    //!    token per line).
     //! Lines starting with '#' are comments and not looked at.
     //! Shared by the GUI paste and table.paste_tsv.
     static bool pastedLinesSplitAtBlanks(const QStringList &lines);
+    //! The cells of one pasted line split at its blanks (any Unicode white space: the
+    //! full-width space U+3000 and the no-break space included, R9P-02). A date followed by a
+    //! clock time ("2026-12-11 10:20:30.000", "2026/12/11 10:20 PM", "2024/01/02 (Tue) 10:00")
+    //! stays one cell, so "2026-12-11 10:20:30.000 5" gives two cells. A token in double quotes
+    //! ("\"a b\"") is one cell; its quotes are kept for the caller to remove.
+    static QStringList splitPastedLineAtBlanks(const QString &line);
 
 public slots:
     //! Fill the rest of the selection with the values of its first row (Ctrl+D).
