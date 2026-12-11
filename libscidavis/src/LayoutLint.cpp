@@ -1245,14 +1245,29 @@ void addDeveloperMenuActions(QMenu *helpMenu, QObject *owner)
     act->setCheckable(true);
     act->setChecked(overlayEnabled());
     QObject::connect(act, &QAction::toggled, act, [](bool on) { setOverlayEnabled(on); });
-    QObject::connect(dev, &QMenu::aboutToShow, act, [act, dev]() {
-        dev->setTitle(tl("Developer"));
-        act->setText(tl("Show Layout Problems (Red Boxes)"));
+    QObject::connect(dev, &QMenu::aboutToShow, act, [act, helpMenu]() {
+        retranslateDeveloperMenuActions(helpMenu);
         act->setChecked(overlayEnabled());
     });
     QObject::connect(helpMenu, &QMenu::aboutToShow, dev,
                      [dev]() { dev->setTitle(tl("Developer")); });
     dev->addAction(act);
+}
+
+void retranslateDeveloperMenuActions(QMenu *helpMenu)
+{
+    if (!helpMenu)
+        return;
+    QMenu *dev = helpMenu->findChild<QMenu *>(QStringLiteral("DeveloperMenu"),
+                                              Qt::FindDirectChildrenOnly);
+    if (!dev)
+        return;
+    dev->setTitle(tl("Developer"));
+    // The toggle belongs to the owner passed to addDeveloperMenuActions, not to the menu.
+    for (QAction *act : dev->actions()) {
+        if (act && act->objectName() == QLatin1String("actionLayoutLintOverlay"))
+            act->setText(tl("Show Layout Problems (Red Boxes)"));
+    }
 }
 
 } // namespace LayoutLint

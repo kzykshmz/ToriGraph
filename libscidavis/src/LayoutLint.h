@@ -99,6 +99,9 @@ void setOverlayEnabled(bool on);
 //! Adds the "Developer" submenu (created once, object name "DeveloperMenu") with the overlay
 //! toggle to \a helpMenu.
 void addDeveloperMenuActions(QMenu *helpMenu, QObject *owner);
+//! Sets the "Developer" title and the overlay toggle text of \a helpMenu again in the current
+//! UI language (ApplicationWindow::insertTranslatedStrings after a language switch).
+void retranslateDeveloperMenuActions(QMenu *helpMenu);
 
 } // namespace LayoutLint
 

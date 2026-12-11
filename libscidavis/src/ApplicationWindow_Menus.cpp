@@ -673,6 +673,50 @@ void ApplicationWindow::retranslateOpenModelessDialogs()
     }
 }
 
+// Menu entries that keep the language they were built in unless they are set again here:
+// actions created inline with tr() in initMainMenu() (no QAction member), the Window menu
+// (windowsMenuAboutToShow() fills it with tr() texts) and Help > Developer (its texts are set
+// on aboutToShow). Without this they were Japanese only when the UI started in Japanese
+// (Japanese Windows locale); switching to Japanese at run time - or starting on an English
+// Windows, as on the CI runners - left them in English (Suite 20).
+void ApplicationWindow::retranslateInlineMenuEntries()
+{
+    if (graph) {
+        if (QMenu *newLayerSub = graph->findChild<QMenu *>(QStringLiteral("Menu_Graph_NewLayer"),
+                                                           Qt::FindDirectChildrenOnly))
+            newLayerSub->setTitle(tr("New Layer (A&xes)"));
+        static const struct
+        {
+            const char *objectName;
+            const char *text;
+        } inlineGraphActions[] = {
+            { "actionGraphLinkedTopX", QT_TR_NOOP("Linked: &Top X") },
+            { "actionGraphLinkedRightY", QT_TR_NOOP("Linked: &Right Y") },
+            { "actionGraphIndependentRightY", QT_TR_NOOP("Independent: Ri&ght Y") },
+            { "actionGraphIndependentTopX", QT_TR_NOOP("Independent: T&op X") },
+            { "actionGraphIndependentTopRight", QT_TR_NOOP("Independent: &Both (Top X + Right Y)") },
+            { "actionGraphExtractToGraph", QT_TR_NOOP("Extract to &Graph") },
+            { "actionGraphExtractToLayers", QT_TR_NOOP("Extract to La&yers") },
+        };
+        for (const auto &entry : inlineGraphActions) {
+            if (QAction *act = graph->findChild<QAction *>(QLatin1String(entry.objectName)))
+                act->setText(tr(entry.text));
+        }
+    }
+
+    // Rebuild a Window menu that was already filled. The OriginPro UI style shares these
+    // actions with its own Window menu and rebuilds both in customMenu(), which
+    // insertTranslatedStrings() calls; rebuilding here as well would strand the shared
+    // actions (windowsMenuAboutToShow() cannot delete actions another menu still shows).
+    if (windowsMenu && !windowsMenu->actions().isEmpty() && !isOriginProUiStyle())
+        windowsMenuAboutToShow();
+
+    if (help) {
+        LayoutLint::retranslateDeveloperMenuActions(help);
+        GuiEventRecorder::retranslateDeveloperMenu(help);
+    }
+}
+
 void ApplicationWindow::insertTranslatedStrings()
 {
     struct ScopedInInsertTranslated {
@@ -823,6 +867,7 @@ void ApplicationWindow::insertTranslatedStrings()
     format->setTitle(tr("F&ormat"));
     windowsMenu->setTitle(tr("&Windows"));
     help->setTitle(tr("&Help"));
+    retranslateInlineMenuEntries();
     if (colorPaletteMenu) {
         colorPaletteMenu->setTitle(tr("Apply &Color Palette"));
         for (QAction *palAct : colorPaletteMenu->actions()) {
@@ -1250,20 +1295,28 @@ void ApplicationWindow::initMainMenu()
         newLayerSub->setFont(appFont);
         newLayerSub->addAction(actionAddLayer);
         newLayerSub->addSeparator();
-        newLayerSub->addAction(tr("Linked: &Top X"), this, SLOT(addLinkedTopXLayer()));
-        newLayerSub->addAction(tr("Linked: &Right Y"), this, SLOT(addLinkedRightYLayer()));
+        // Object names: insertTranslatedStrings() finds these inline actions to retranslate them.
+        newLayerSub->addAction(tr("Linked: &Top X"), this, SLOT(addLinkedTopXLayer()))
+                ->setObjectName(QStringLiteral("actionGraphLinkedTopX"));
+        newLayerSub->addAction(tr("Linked: &Right Y"), this, SLOT(addLinkedRightYLayer()))
+                ->setObjectName(QStringLiteral("actionGraphLinkedRightY"));
         newLayerSub->addAction(actionAddLinkedLayer);
         newLayerSub->addSeparator();
         newLayerSub->addAction(tr("Independent: Ri&ght Y"), this,
-                               SLOT(addIndependentRightYLayer()));
-        newLayerSub->addAction(tr("Independent: T&op X"), this, SLOT(addIndependentTopXLayer()));
+                               SLOT(addIndependentRightYLayer()))
+                ->setObjectName(QStringLiteral("actionGraphIndependentRightY"));
+        newLayerSub->addAction(tr("Independent: T&op X"), this, SLOT(addIndependentTopXLayer()))
+                ->setObjectName(QStringLiteral("actionGraphIndependentTopX"));
         newLayerSub->addAction(tr("Independent: &Both (Top X + Right Y)"), this,
-                               SLOT(addIndependentTopRightLayer()));
+                               SLOT(addIndependentTopRightLayer()))
+                ->setObjectName(QStringLiteral("actionGraphIndependentTopRight"));
         newLayerSub->addSeparator();
         newLayerSub->addAction(actionAddInsetLayer);
     }
-    graph->addAction(tr("Extract to &Graph"), this, SLOT(extractToGraph()));
-    graph->addAction(tr("Extract to La&yers"), this, SLOT(extractToLayers()));
+    graph->addAction(tr("Extract to &Graph"), this, SLOT(extractToGraph()))
+            ->setObjectName(QStringLiteral("actionGraphExtractToGraph"));
+    graph->addAction(tr("Extract to La&yers"), this, SLOT(extractToLayers()))
+            ->setObjectName(QStringLiteral("actionGraphExtractToLayers"));
     if (actionMergeGraphs)
         graph->addAction(actionMergeGraphs);
     graph->addAction(actionDeleteLayer);
