@@ -19,6 +19,8 @@
 //      a metadata preamble above the header; a Rigaku .ras keeps its fixed names.
 // 172c the status-bar text of a paste that keeps texts in a numeric column says so (scalar
 //      paste into several cells, and a column paste), in English and in Japanese.
+// 172d app.import_xlsx names the columns after the header in both UI styles (R3E-04); the drop
+//      / dialog import keeps following the window's style (A, B in the OriginPro style).
 
 #include "ole_test_common.h"
 
@@ -26,6 +28,7 @@
 #include "I18nJapanese.h"
 #include "PythonAutomationServer.h"
 #include "Table.h"
+#include "XlsxImport.h"
 #include "core/column/Column.h"
 #include "future/table/AsciiTableImportFilter.h"
 #include "future/table/TableView.h"
@@ -215,6 +218,45 @@ Table *findTable172(ApplicationWindow *aw, const QString &name)
             return qobject_cast<Table *>(w);
     }
     return nullptr;
+}
+
+// One-sheet workbook "Data": header "Time (s)" / "Force (N)" and three rows of numbers.
+QByteArray workbook172()
+{
+    const QByteArray contentTypes =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\"/>";
+    const QByteArray rootRels =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>"
+            "</Relationships>";
+    const QByteArray workbook =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" "
+            "xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">"
+            "<sheets><sheet name=\"Data\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>";
+    const QByteArray wbRels =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+            "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>"
+            "</Relationships>";
+    const QByteArray sheet =
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+            "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\"><sheetData>"
+            "<row r=\"1\"><c r=\"A1\" t=\"inlineStr\"><is><t>Time (s)</t></is></c>"
+            "<c r=\"B1\" t=\"inlineStr\"><is><t>Force (N)</t></is></c></row>"
+            "<row r=\"2\"><c r=\"A2\"><v>0</v></c><c r=\"B2\"><v>1.5</v></c></row>"
+            "<row r=\"3\"><c r=\"A3\"><v>1</v></c><c r=\"B3\"><v>2.5</v></c></row>"
+            "<row r=\"4\"><c r=\"A4\"><v>2</v></c><c r=\"B4\"><v>3.5</v></c></row>"
+            "</sheetData></worksheet>";
+    QList<Suite64ZipEntry> entries;
+    entries << Suite64ZipEntry { "[Content_Types].xml", contentTypes, false }
+            << Suite64ZipEntry { "_rels/.rels", rootRels, false }
+            << Suite64ZipEntry { "xl/workbook.xml", workbook, true }
+            << Suite64ZipEntry { "xl/_rels/workbook.xml.rels", wbRels, false }
+            << Suite64ZipEntry { "xl/worksheets/sheet1.xml", sheet, true };
+    return suite64BuildZip(entries);
 }
 
 } // namespace
@@ -502,6 +544,131 @@ int runSuite172DecimalCommaHeaderRpcNamesPasteStatus(ApplicationWindow *)
             }
         }
         std::cout << "  [OK] 172c paste status text matches the kept texts\n";
+    }
+
+    // ---- 172d (R3E-04): app.import_xlsx names the columns after the header in both styles;
+    //      the dialog / drop import keeps following the window's UI style ----
+    {
+        QTemporaryDir tmp;
+        CHECK172(tmp.isValid(), "d: temporary directory");
+        const QString xlsxPath = tmp.filePath(QStringLiteral("r3e04.xlsx"));
+        CHECK172(suite59WriteFile(xlsxPath, workbook172()), "d: write xlsx");
+
+        auto names = [](Table *t) -> QStringList {
+            QStringList n;
+            for (int c = 0; t && c < t->numCols(); ++c)
+                n << t->column(c)->name();
+            return n;
+        };
+        auto longNames = [](Table *t) -> QStringList {
+            QStringList n;
+            for (int c = 0; t && c < t->numCols(); ++c)
+                n << t->column(c)->longName();
+            return n;
+        };
+        auto units = [](Table *t) -> QStringList {
+            QStringList n;
+            for (int c = 0; t && c < t->numCols(); ++c)
+                n << t->column(c)->units();
+            return n;
+        };
+        const QStringList timeForce { QStringLiteral("Time"), QStringLiteral("Force") };
+        const QStringList sN { QStringLiteral("s"), QStringLiteral("N") };
+        const QStringList letters { QStringLiteral("A"), QStringLiteral("B") };
+
+        for (const bool originPro : { false, true }) {
+            AppWinGuard172 guard(new ApplicationWindow());
+            ApplicationWindow *w = guard.app;
+            w->setUiStyle(originPro ? ApplicationWindow::UiStyle::OriginPro
+                                    : ApplicationWindow::UiStyle::ToriGraph,
+                          false);
+            pump172();
+            const std::string style = originPro ? "OriginPro" : "classic";
+            PythonAutomationServer *srv = w->pythonAutomationServer();
+            CHECK172(srv != nullptr, "d: pythonAutomationServer null");
+            if (!srv)
+                continue;
+
+            // d1: RPC, whole file (one workbook) and one sheet as a separate worksheet
+            for (const bool oneSheet : { false, true }) {
+                QJsonObject params { { "path", xlsxPath } };
+                if (oneSheet) {
+                    params[QStringLiteral("sheet")] = QStringLiteral("Data");
+                    params[QStringLiteral("workbook")] = false;
+                }
+                const QJsonObject r =
+                        callRpc172(*srv, QStringLiteral("app.import_xlsx"), params);
+                const QJsonArray tables = r.value(QStringLiteral("result"))
+                                                  .toObject()
+                                                  .value(QStringLiteral("tables"))
+                                                  .toArray();
+                CHECK172(r.contains(QStringLiteral("result")) && tables.size() == 1,
+                         "d1 " << style << (oneSheet ? " sheet" : " file")
+                               << ": app.import_xlsx failed");
+                Table *t = tables.isEmpty() ? nullptr
+                                            : findTable172(w, tables.first().toString());
+                CHECK172(names(t) == timeForce && units(t) == sN,
+                         "d1 " << style << (oneSheet ? " sheet" : " file") << ": RPC names "
+                               << names(t).join(',').toStdString() << " units "
+                               << units(t).join(',').toStdString());
+                CHECK172(t && t->numRows() == 3 && t->column(1)
+                                 && std::abs(t->column(1)->valueAt(2) - 3.5) < 1e-12,
+                         "d1 " << style << ": RPC values");
+            }
+
+            // d2: the drop / dialog import follows the window's UI style (unchanged)
+            {
+                QString summary;
+                const int before = w->windowsList().size();
+                CHECK172(XlsxImport::importDroppedFile(w, xlsxPath, &summary),
+                         "d2 " << style << ": drop import failed");
+                Table *t = nullptr;
+                const QList<MyWidget *> wins = w->windowsList();
+                for (int i = wins.size() - 1; i >= before && !t; --i)
+                    t = qobject_cast<Table *>(wins.at(i));
+                if (originPro) {
+                    CHECK172(names(t) == letters && longNames(t) == timeForce,
+                             "d2 OriginPro: drop names " << names(t).join(',').toStdString()
+                                                         << " long names "
+                                                         << longNames(t).join(',').toStdString());
+                } else {
+                    CHECK172(names(t) == timeForce,
+                             "d2 classic: drop names " << names(t).join(',').toStdString());
+                }
+                CHECK172(units(t) == sN, "d2 " << style << ": drop units "
+                                               << units(t).join(',').toStdString());
+            }
+
+            // d3: importIntoProject's default and explicit namings
+            {
+                QString err;
+                XlsxImport::ImportResult res;
+                CHECK172(XlsxImport::importIntoProject(w, xlsxPath, QString(), &err, &res, false),
+                         "d3 " << style << ": default import " << err.toStdString());
+                Table *t = res.tables.isEmpty() ? nullptr : findTable172(w, res.tables.first());
+                CHECK172(names(t) == (originPro ? letters : timeForce),
+                         "d3 " << style << ": default names " << names(t).join(',').toStdString());
+
+                XlsxImport::ImportResult resH;
+                CHECK172(XlsxImport::importIntoProject(w, xlsxPath, QString(), &err, &resH, false,
+                                                       false, XlsxImport::ColumnNaming::Header),
+                         "d3 " << style << ": header import " << err.toStdString());
+                Table *tH = resH.tables.isEmpty() ? nullptr : findTable172(w, resH.tables.first());
+                CHECK172(names(tH) == timeForce,
+                         "d3 " << style << ": Header names " << names(tH).join(',').toStdString());
+
+                XlsxImport::ImportResult resO;
+                CHECK172(XlsxImport::importIntoProject(w, xlsxPath, QString(), &err, &resO, false,
+                                                       false,
+                                                       XlsxImport::ColumnNaming::OriginLetters),
+                         "d3 " << style << ": letters import " << err.toStdString());
+                Table *tO = resO.tables.isEmpty() ? nullptr : findTable172(w, resO.tables.first());
+                CHECK172(names(tO) == letters && longNames(tO) == timeForce,
+                         "d3 " << style << ": OriginLetters names "
+                               << names(tO).join(',').toStdString());
+            }
+        }
+        std::cout << "  [OK] 172d app.import_xlsx column names follow the header in both styles\n";
     }
 
     if (g172Failures == 0)
