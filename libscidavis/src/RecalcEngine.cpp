@@ -338,6 +338,43 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
                            && resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text)
             ? resultTable->column(0)
             : nullptr;
+
+    // Sheets written by writeFitResultSheet() have a fixed layout: the p parameters, then
+    // R^2, reduced chi^2, RSS and the degrees of freedom. The layout counts as untouched when
+    // the sheet still has that many rows and the four statistic rows still carry their labels,
+    // in English, in the current language or in Japanese (the labels are translated in the
+    // Japanese GUI, N1-04). A sheet whose rows were moved by the user (a row inserted above R^2,
+    // R2C-03; a parameter row inserted or deleted, R3C-01) fails this check.
+    auto labelIs = [](const QString &lbl, const char *en) {
+        const QString t = lbl.trimmed();
+        if (t.isEmpty())
+            return false;
+        const QString enStr = QString::fromLatin1(en);
+        if (t.compare(enStr, Qt::CaseInsensitive) == 0
+            || t.compare(QObject::tr(en), Qt::CaseInsensitive) == 0)
+            return true;
+        const QString ja = ToriGraphFullJapaneseTranslator::lookupJapanese(enStr);
+        return !ja.isEmpty() && t.compare(ja, Qt::CaseInsensitive) == 0;
+    };
+    auto isR2Label = [](const QString &lbl) {
+        return lbl.contains(QStringLiteral("R^2"), Qt::CaseInsensitive);
+    };
+    const QVariant layoutParams = resultTable->property("torigraph_fit_summary_params");
+    const bool ownLayout = layoutParams.isValid() && layoutParams.toInt() == p;
+    const bool layoutKnown = (ownLayout && resultTable->numRows() >= p + 4)
+            // A sheet read back from a project file has lost the property.
+            || resultTable->numRows() == p + 4;
+    const bool fixedLayout = paramLblCol && layoutKnown && isR2Label(paramLblCol->textAt(p))
+            && labelIs(paramLblCol->textAt(p + 1), "Reduced Chi^2")
+            && labelIs(paramLblCol->textAt(p + 2), "RSS")
+            && labelIs(paramLblCol->textAt(p + 3), "Degrees of freedom");
+    // No row was deleted (the sheet still has all p + 4 rows, layoutKnown for the parameters):
+    // a value that finds no row here sits under a label the user rewrote, so the sheet is
+    // flagged as stale below (R4C-01). With fewer rows the user removed a row on purpose and
+    // the missing value is not flagged.
+    const bool allRowsPresent = resultTable->numRows() >= p + 4;
+    bool staleRows = false;
+
     QSet<int> paramRows;
     QSet<QString> paramNameSet;
     for (int i = 0; i < p; ++i) {
@@ -363,10 +400,21 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
                 // A row added for a new parameter (the sheet was shorter) is still empty.
                 if (row < 0 && emptyRow && !paramRows.contains(i))
                     row = i;
+                // R4C-01: on an untouched layout a parameter row the user relabelled (A ->
+                // "slope" in Japanese) is still the row of parameter i: write it by position and keep the
+                // user's label. The rows of a moved layout are never written by position.
+                // When the user rewrote the statistic labels as well, the layout can no longer
+                // be told apart from one moved by an insert/delete, so the relabelled row is
+                // left alone and the sheet is flagged as stale instead.
+                if (row < 0 && fixedLayout && !paramRows.contains(i))
+                    row = i;
             }
         }
-        if (row < 0)
+        if (row < 0) {
+            if (paramLblCol && layoutKnown)
+                staleRows = true;
             continue;
+        }
         paramRows.insert(row);
         if (paramLblCol && paramLblCol->textAt(row).trimmed().isEmpty())
             paramLblCol->setTextAt(row, nm);
@@ -384,37 +432,11 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
         && resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text
         && resultTable->column(1)
         && resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
-        // Sheets written by writeFitResultSheet() have a fixed layout: the p parameters, then
-        // R^2, reduced chi^2, RSS and the degrees of freedom. The rows are written by position
-        // only when their labels still say so, in English, in the current language or in
-        // Japanese (the labels are translated in the Japanese GUI, N1-04). A sheet whose rows
-        // were moved by the user (a row inserted above R^2, R2C-03) falls back to the search
-        // by label, so no value lands in a row the user typed.
-        auto labelIs = [](const QString &lbl, const char *en) {
-            const QString t = lbl.trimmed();
-            if (t.isEmpty())
-                return false;
-            const QString enStr = QString::fromLatin1(en);
-            if (t.compare(enStr, Qt::CaseInsensitive) == 0
-                || t.compare(QObject::tr(en), Qt::CaseInsensitive) == 0)
-                return true;
-            const QString ja = ToriGraphFullJapaneseTranslator::lookupJapanese(enStr);
-            return !ja.isEmpty() && t.compare(ja, Qt::CaseInsensitive) == 0;
-        };
-        auto isR2Label = [](const QString &lbl) {
-            return lbl.contains(QStringLiteral("R^2"), Qt::CaseInsensitive);
-        };
+        // The statistic rows are written by position only on an untouched layout (fixedLayout
+        // above). A sheet whose rows were moved by the user (a row inserted above R^2, R2C-03)
+        // falls back to the search by label, so no value lands in a row the user typed.
         Column *lblCol = resultTable->column(0);
         Column *valCol = resultTable->column(1);
-        const QVariant layoutParams = resultTable->property("torigraph_fit_summary_params");
-        const bool layoutKnown = (layoutParams.isValid() && layoutParams.toInt() == p
-                                  && resultTable->numRows() >= p + 4)
-                // A sheet read back from a project file has lost the property.
-                || resultTable->numRows() == p + 4;
-        const bool fixedLayout = layoutKnown && isR2Label(lblCol->textAt(p))
-                && labelIs(lblCol->textAt(p + 1), "Reduced Chi^2")
-                && labelIs(lblCol->textAt(p + 2), "RSS")
-                && labelIs(lblCol->textAt(p + 3), "Degrees of freedom");
         auto setOrInvalid = [&](int row, double v) {
             if (std::isfinite(v))
                 valCol->setValueAt(row, v);
@@ -427,39 +449,67 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
             setOrInvalid(p + 2, rss);
             if (dof >= 0)
                 valCol->setValueAt(p + 3, double(dof));
-            return;
-        }
-        // Search by label over the whole sheet (a deleted parameter row moves R^2 above row p,
-        // R3C-01), skipping the parameter rows found above.
-        int r2Row = -1;
-        for (int r = 0; r < resultTable->numRows(); ++r) {
-            if (paramRows.contains(r) || paramNameSet.contains(lblCol->textAt(r).trimmed()))
-                continue;
-            const QString lbl = lblCol->textAt(r);
-            if (labelIs(lbl, "Reduced Chi^2")
-                || lbl.contains(QStringLiteral("Chi^2"), Qt::CaseInsensitive)) {
-                if (std::isfinite(chi2dof))
-                    valCol->setValueAt(r, chi2dof);
-            } else if (labelIs(lbl, "RSS")
-                       || lbl.contains(QStringLiteral("Residual Sum"), Qt::CaseInsensitive)) {
-                if (std::isfinite(rss))
-                    valCol->setValueAt(r, rss);
-            } else if (labelIs(lbl, "Degrees of freedom")
-                       || lbl.contains(QStringLiteral("Degrees of Freedom"), Qt::CaseInsensitive)
-                       || lbl.trimmed().compare(QStringLiteral("DOF"), Qt::CaseInsensitive) == 0) {
-                if (dof >= 0)
-                    valCol->setValueAt(r, double(dof));
-            } else if (r2Row < 0 && isR2Label(lbl)) {
-                r2Row = r;
-                valCol->setValueAt(r, r2);
+        } else {
+            // Search by label over the whole sheet (a deleted parameter row moves R^2 above row
+            // p, R3C-01), skipping the parameter rows found above.
+            int r2Row = -1;
+            bool chi2Found = false, rssFound = false, dofFound = false;
+            for (int r = 0; r < resultTable->numRows(); ++r) {
+                if (paramRows.contains(r) || paramNameSet.contains(lblCol->textAt(r).trimmed()))
+                    continue;
+                const QString lbl = lblCol->textAt(r);
+                if (labelIs(lbl, "Reduced Chi^2")
+                    || lbl.contains(QStringLiteral("Chi^2"), Qt::CaseInsensitive)) {
+                    chi2Found = true;
+                    if (std::isfinite(chi2dof))
+                        valCol->setValueAt(r, chi2dof);
+                } else if (labelIs(lbl, "RSS")
+                           || lbl.contains(QStringLiteral("Residual Sum"), Qt::CaseInsensitive)) {
+                    rssFound = true;
+                    if (std::isfinite(rss))
+                        valCol->setValueAt(r, rss);
+                } else if (labelIs(lbl, "Degrees of freedom")
+                           || lbl.contains(QStringLiteral("Degrees of Freedom"),
+                                           Qt::CaseInsensitive)
+                           || lbl.trimmed().compare(QStringLiteral("DOF"), Qt::CaseInsensitive)
+                                   == 0) {
+                    dofFound = true;
+                    if (dof >= 0)
+                        valCol->setValueAt(r, double(dof));
+                } else if (r2Row < 0 && isR2Label(lbl)) {
+                    r2Row = r;
+                    valCol->setValueAt(r, r2);
+                }
             }
+            // A sheet without any R^2 row: the row right after the parameters takes it, but
+            // only when the user left that row empty.
+            if (r2Row < 0 && p < resultTable->numRows() && !paramRows.contains(p)
+                && lblCol->textAt(p).trimmed().isEmpty() && valCol->isInvalid(p)) {
+                lblCol->setTextAt(p, QObject::tr("R^2 (COD)"));
+                valCol->setValueAt(p, r2);
+                r2Row = p;
+            }
+            // R4C-01: a sheet of ours (the layout property is set) that still has all its rows
+            // but whose statistic labels were rewritten by the user: the values found no row,
+            // so they are stale. Sheets of other layouts may simply lack a statistic row and
+            // are not flagged.
+            if (ownLayout && allRowsPresent
+                && (r2Row < 0 || (!chi2Found && std::isfinite(chi2dof))
+                    || (!rssFound && std::isfinite(rss)) || (!dofFound && dof >= 0)))
+                staleRows = true;
         }
-        // A sheet without any R^2 row: the row right after the parameters takes it, but only
-        // when the user left that row empty.
-        if (r2Row < 0 && p < resultTable->numRows() && !paramRows.contains(p)
-            && lblCol->textAt(p).trimmed().isEmpty() && valCol->isInvalid(p)) {
-            lblCol->setTextAt(p, QObject::tr("R^2 (COD)"));
-            valCol->setValueAt(p, r2);
+    }
+
+    // R4C-01: some values found no row although no row was deleted (the user rewrote their
+    // labels and the layout could not be confirmed). Flag the sheet like a static result whose
+    // source changed, instead of keeping the old values silently. Every recalculation clears
+    // the flag first (clearStaleMarker), so it goes away once all values land again.
+    if (staleRows) {
+        resultTable->setProperty("torigraph_recalc_stale", true);
+        const QString lbl = resultTable->windowLabel();
+        if (!hasStaleMarker(lbl)) {
+            resultTable->setWindowLabel(lbl.isEmpty() ? QStringLiteral("[Stale]")
+                                                      : QStringLiteral("%1 [Stale]").arg(lbl));
         }
     }
 }
