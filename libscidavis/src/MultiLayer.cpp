@@ -431,7 +431,13 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     pillLayout->addWidget(d_add_layer_btn);
 
     d_quick_columns_btn = new QToolButton(d_layer_pill_frame);
-    d_quick_columns_btn->setText(tr("Plotted Columns") + QStringLiteral(" \u25BE"));
+    d_quick_columns_btn->setObjectName(QStringLiteral("MultiLayerQuickColumnsButton"));
+    d_quick_columns_btn->setAccessibleName(tr("Toggle Plotted Columns on Active Layer"));
+    // Short label: this button shares the header strip with the page status pill (size, DPI,
+    // font). "Plotted Columns" took 155 px in English against 99 px for the Japanese label,
+    // so at the default split-view graph width the English pill fell back to the size alone.
+    // The tooltip keeps the full description.
+    d_quick_columns_btn->setText(tr("Columns") + QStringLiteral(" \u25BE"));
     d_quick_columns_btn->setToolTip(tr("Toggle Plotted Columns on Active Layer"));
     d_quick_columns_btn->setFocusPolicy(Qt::NoFocus);
     d_quick_columns_btn->setFixedHeight(LayerButton::btnSize());
@@ -2329,8 +2335,9 @@ void MultiLayer::changeEvent(QEvent *event)
         if (d_add_layer_btn)
             d_add_layer_btn->setToolTip(tr("Add Layer"));
         if (d_quick_columns_btn) {
-            d_quick_columns_btn->setText(tr("Plotted Columns") + QStringLiteral(" \u25BE"));
+            d_quick_columns_btn->setText(tr("Columns") + QStringLiteral(" \u25BE"));
             d_quick_columns_btn->setToolTip(tr("Toggle Plotted Columns on Active Layer"));
+            d_quick_columns_btn->setAccessibleName(tr("Toggle Plotted Columns on Active Layer"));
         }
         refreshLayerButtonBadges();
         updateCanvasStatusPill();
