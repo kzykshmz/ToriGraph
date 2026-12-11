@@ -311,10 +311,10 @@ double inverseStandardNormalCDF(double p)
 
 void ApplicationWindow::plot3DRibbon()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table"))
+    if (!activeWindow() || !activeWindow()->inherits("Table"))
         return;
 
-    Table *table = static_cast<Table *>(d_workspace.activeSubWindow());
+    Table *table = static_cast<Table *>(activeWindow());
     if (table->selectedColumns().count() == 1) {
         if (!validFor3DPlot(table))
             return;
@@ -346,7 +346,7 @@ void ApplicationWindow::plot3DWireSurface()
 
 void ApplicationWindow::plot3DBars()
 {
-    MyWidget *w = (MyWidget *)d_workspace.activeSubWindow();
+    MyWidget *w = (MyWidget *)activeWindow();
     if (!w)
         return;
 
@@ -366,7 +366,7 @@ void ApplicationWindow::plot3DBars()
 
 void ApplicationWindow::plot3DScatter()
 {
-    MyWidget *w = (MyWidget *)d_workspace.activeSubWindow();
+    MyWidget *w = (MyWidget *)activeWindow();
     if (!w)
         return;
 
@@ -386,7 +386,7 @@ void ApplicationWindow::plot3DScatter()
 
 void ApplicationWindow::plot3DTrajectory()
 {
-    MyWidget *w = (MyWidget *)d_workspace.activeSubWindow();
+    MyWidget *w = (MyWidget *)activeWindow();
     if (!w)
         return;
 
@@ -405,10 +405,10 @@ void ApplicationWindow::plot3DTrajectory()
 
 void ApplicationWindow::plotPie()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table"))
+    if (!activeWindow() || !activeWindow()->inherits("Table"))
         return;
 
-    Table *table = static_cast<Table *>(d_workspace.activeSubWindow());
+    Table *table = static_cast<Table *>(activeWindow());
 
     QStringList s = table->selectedColumns();
     if (s.isEmpty() && !table->YColumns().isEmpty())
@@ -436,10 +436,10 @@ void ApplicationWindow::plotPie()
 
 void ApplicationWindow::plotVectXYXY()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table"))
+    if (!activeWindow() || !activeWindow()->inherits("Table"))
         return;
 
-    Table *table = static_cast<Table *>(d_workspace.activeSubWindow());
+    Table *table = static_cast<Table *>(activeWindow());
 
     if (!validFor2DPlot(table, Graph::VectXYXY))
         return;
@@ -455,10 +455,10 @@ void ApplicationWindow::plotVectXYXY()
 
 void ApplicationWindow::plotVectXYAM()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table"))
+    if (!activeWindow() || !activeWindow()->inherits("Table"))
         return;
 
-    Table *table = static_cast<Table *>(d_workspace.activeSubWindow());
+    Table *table = static_cast<Table *>(activeWindow());
 
     if (!validFor2DPlot(table, Graph::VectXYAM))
         return;
@@ -474,7 +474,7 @@ void ApplicationWindow::plotVectXYAM()
 
 void ApplicationWindow::plotDoubleY()
 {
-    MyWidget *w = qobject_cast<MyWidget *>(d_workspace.activeSubWindow());
+    MyWidget *w = qobject_cast<MyWidget *>(activeWindow());
     if (!w) {
         showUxHint(tr("Double-Y plot requires at least two Y columns or a graph with two or more curves."));
         return;
@@ -689,7 +689,7 @@ void ApplicationWindow::plotDoubleY()
 
 void ApplicationWindow::plotYOffsetStack()
 {
-    MyWidget *w = qobject_cast<MyWidget *>(d_workspace.activeSubWindow());
+    MyWidget *w = qobject_cast<MyWidget *>(activeWindow());
     if (!w)
         return;
 
@@ -743,7 +743,7 @@ void ApplicationWindow::plotYOffsetStack()
 
 void ApplicationWindow::plotViolin()
 {
-    MyWidget *w = qobject_cast<MyWidget *>(d_workspace.activeSubWindow());
+    MyWidget *w = qobject_cast<MyWidget *>(activeWindow());
     if (!w)
         return;
 
@@ -795,7 +795,7 @@ void ApplicationWindow::plotViolin()
 
 void ApplicationWindow::plotPareto()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table")) {
+    if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Plot error"),
                                  tr("Please activate a Table and select a column for a Pareto chart!"));
@@ -803,7 +803,7 @@ void ApplicationWindow::plotPareto()
         return;
     }
 
-    Table *srcTable = static_cast<Table *>(d_workspace.activeSubWindow());
+    Table *srcTable = static_cast<Table *>(activeWindow());
     QStringList selCols = srcTable->selectedYColumns();
     if (selCols.isEmpty())
         selCols = srcTable->selectedColumns();
@@ -915,7 +915,7 @@ void ApplicationWindow::plotPareto()
 
 void ApplicationWindow::plotQQ()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table")) {
+    if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(
                     this, tr("Plot error"),
@@ -924,7 +924,7 @@ void ApplicationWindow::plotQQ()
         return;
     }
 
-    Table *srcTable = static_cast<Table *>(d_workspace.activeSubWindow());
+    Table *srcTable = static_cast<Table *>(activeWindow());
     QStringList selCols = srcTable->selectedYColumns();
     if (selCols.isEmpty())
         selCols = srcTable->selectedColumns();
@@ -1028,7 +1028,7 @@ void ApplicationWindow::plotQQ()
 
 void ApplicationWindow::plotTernary()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("Table")) {
+    if (!activeWindow() || !activeWindow()->inherits("Table")) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(
                     this, tr("Plot error"),
@@ -1037,7 +1037,7 @@ void ApplicationWindow::plotTernary()
         return;
     }
 
-    Table *srcTable = static_cast<Table *>(d_workspace.activeSubWindow());
+    Table *srcTable = static_cast<Table *>(activeWindow());
     QStringList selCols = srcTable->selectedColumns();
     if (selCols.count() < 3 && srcTable->numCols() >= 3) {
         selCols.clear();
@@ -3591,10 +3591,10 @@ void ApplicationWindow::showCurvePlotDialog()
 
 void ApplicationWindow::showAllCurves()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    if (!activeWindow() || !activeWindow()->inherits("MultiLayer"))
         return;
 
-    MultiLayer *ml = static_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    MultiLayer *ml = static_cast<MultiLayer *>(activeWindow());
     Graph *g = ml->activeGraph();
     if (!g)
         return;
@@ -7382,7 +7382,7 @@ void ApplicationWindow::plotGroupedBox()
 
 void ApplicationWindow::plotPolarData()
 {
-    QPointer<Table> safeT = qobject_cast<Table *>(d_workspace.activeSubWindow());
+    QPointer<Table> safeT = qobject_cast<Table *>(activeWindow());
     if (!safeT) {
         for (MyWidget *w : (current_folder ? current_folder->windowsList() : windowsList())) {
             if (Table *cand = qobject_cast<Table *>(w)) {

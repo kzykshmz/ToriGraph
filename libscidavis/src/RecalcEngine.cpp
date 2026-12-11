@@ -51,6 +51,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QSet>
 #include <QIODevice>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -328,19 +329,55 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
     if (resultTable->numCols() < 2)
         resultTable->setNumCols(3);
 
+    // Parameter rows (R3C-01): a row is written by position only when its label is the name of
+    // the parameter (or the row is still empty). Otherwise the row carrying that name is looked
+    // up; a parameter whose row the user removed is not written at all. This keeps a row the
+    // user inserted above the parameters, and the R^2 row that moved up after a parameter row
+    // was deleted, out of reach (same rule as the statistic rows below).
+    Column *paramLblCol = (resultTable->column(0)
+                           && resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text)
+            ? resultTable->column(0)
+            : nullptr;
+    QSet<int> paramRows;
+    QSet<QString> paramNameSet;
     for (int i = 0; i < p; ++i) {
-        if (i < names.size() && resultTable->column(0)) {
-            if (resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text)
-                resultTable->column(0)->setTextAt(i, names[i]);
+        const QString nm = (i < names.size()) ? names[i] : QStringLiteral("p%1").arg(i + 1);
+        paramNameSet.insert(nm.trimmed());
+        int row = -1;
+        if (!paramLblCol) {
+            // No label column to check against: legacy behaviour, by position.
+            row = i;
+        } else {
+            const QString lbl = paramLblCol->textAt(i).trimmed();
+            const bool emptyRow = lbl.isEmpty()
+                    && (!resultTable->column(1) || resultTable->column(1)->isInvalid(i));
+            if (!paramRows.contains(i) && lbl == nm.trimmed()) {
+                row = i;
+            } else {
+                for (int r = 0; r < resultTable->numRows(); ++r) {
+                    if (!paramRows.contains(r) && paramLblCol->textAt(r).trimmed() == nm.trimmed()) {
+                        row = r;
+                        break;
+                    }
+                }
+                // A row added for a new parameter (the sheet was shorter) is still empty.
+                if (row < 0 && emptyRow && !paramRows.contains(i))
+                    row = i;
+            }
         }
+        if (row < 0)
+            continue;
+        paramRows.insert(row);
+        if (paramLblCol && paramLblCol->textAt(row).trimmed().isEmpty())
+            paramLblCol->setTextAt(row, nm);
         if (resultTable->column(1)
             && resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
-            resultTable->column(1)->setValueAt(i, vals[static_cast<size_t>(i)]);
+            resultTable->column(1)->setValueAt(row, vals[static_cast<size_t>(i)]);
         }
         if (resultTable->numCols() >= 3 && resultTable->column(2)
             && resultTable->column(2)->columnMode() == SciDAVis::ColumnMode::Numeric
             && i < static_cast<int>(errs.size())) {
-            resultTable->column(2)->setValueAt(i, errs[static_cast<size_t>(i)]);
+            resultTable->column(2)->setValueAt(row, errs[static_cast<size_t>(i)]);
         }
     }
     if (resultTable->column(0)
@@ -392,8 +429,12 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
                 valCol->setValueAt(p + 3, double(dof));
             return;
         }
+        // Search by label over the whole sheet (a deleted parameter row moves R^2 above row p,
+        // R3C-01), skipping the parameter rows found above.
         int r2Row = -1;
-        for (int r = p; r < resultTable->numRows(); ++r) {
+        for (int r = 0; r < resultTable->numRows(); ++r) {
+            if (paramRows.contains(r) || paramNameSet.contains(lblCol->textAt(r).trimmed()))
+                continue;
             const QString lbl = lblCol->textAt(r);
             if (labelIs(lbl, "Reduced Chi^2")
                 || lbl.contains(QStringLiteral("Chi^2"), Qt::CaseInsensitive)) {
@@ -415,8 +456,8 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
         }
         // A sheet without any R^2 row: the row right after the parameters takes it, but only
         // when the user left that row empty.
-        if (r2Row < 0 && p < resultTable->numRows() && lblCol->textAt(p).trimmed().isEmpty()
-            && valCol->isInvalid(p)) {
+        if (r2Row < 0 && p < resultTable->numRows() && !paramRows.contains(p)
+            && lblCol->textAt(p).trimmed().isEmpty() && valCol->isInvalid(p)) {
             lblCol->setTextAt(p, QObject::tr("R^2 (COD)"));
             valCol->setValueAt(p, r2);
         }
