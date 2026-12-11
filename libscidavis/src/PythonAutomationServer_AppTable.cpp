@@ -1115,11 +1115,9 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
         t->setColComment(colIdx, newComment);
 
     if (hasNewMode && col->columnMode() != targetMode) {
-        // to Text: the texts left in empty numeric cells become the cell text, with Undo (D1-02)
-        if (targetMode == SciDAVis::ColumnMode::Text)
-            future::Table::convertColumnToTextKeepingMixed(col);
-        else
-            col->setColumnMode(targetMode);
+        // to Text the texts left in empty numeric cells become the cell text (D1-02); to
+        // date/time, month or day they are cleared with Undo, so Undo brings them back (R3A-01)
+        future::Table::changeColumnModeKeepingMixed(col, targetMode);
     }
 
     if (hasNewPd) {
@@ -2152,6 +2150,16 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                 }
                 keepType = !col->isInvalid(r);
             }
+            // a text left in an empty cell outside the pasted rows is data too (R3A-02)
+            if (!keepType) {
+                const QVariantMap mixed = future::Table::mixedCellTextsMap(col);
+                for (auto it = mixed.constBegin(); !keepType && it != mixed.constEnd(); ++it) {
+                    bool ok = false;
+                    const int r = it.key().toInt(&ok);
+                    keepType = ok && r >= 0 && (r < startRowOffset || r >= pasteEnd)
+                            && !it.value().toString().isEmpty();
+                }
+            }
         }
         if (keepType) {
             QStringList texts;
@@ -2308,8 +2316,12 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
             }
 
             if (useText) {
-                if (col->columnMode() != SciDAVis::ColumnMode::Text)
-                    col->setColumnMode(SciDAVis::ColumnMode::Text);
+                // the rows that are not pasted over keep their numbers exactly and the texts
+                // left in their empty cells, with Undo (R3A-02)
+                if (col->columnMode() == SciDAVis::ColumnMode::Numeric && dstCol < colsBeforeImport)
+                    convertNumericColumnToTextExactly(col);
+                else if (col->columnMode() != SciDAVis::ColumnMode::Text)
+                    future::Table::convertColumnToTextKeepingMixed(col);
                 if (dataRowCount > 0) {
                     QStringList texts;
                     texts.reserve(dataRowCount);
