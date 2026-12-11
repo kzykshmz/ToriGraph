@@ -835,6 +835,19 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
             QCoreApplication::sendEvent(ml, &pasteKey);
             pump165(4);
             const bool keyAccepted = pasteKey.isAccepted();
+            // A key press sent to a widget becomes QGuiApplication::keyboardModifiers() (Qt
+            // stores the modifiers when it offers the press as a shortcut first); a sent release
+            // does not undo that. Ctrl then stayed "held" for the rest of the process, and a
+            // later suite (107f) saw its graph resizes as Ctrl+resize, which scales the fonts.
+            // A press without modifiers on a throwaway widget puts the state back.
+            {
+                QWidget keyReset;
+                QKeyEvent resetKey(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier);
+                QCoreApplication::sendEvent(&keyReset, &resetKey);
+            }
+            pump165(2);
+            CHECK165(QGuiApplication::keyboardModifiers() == Qt::NoModifier,
+                     "B-63: Ctrl still reported as held after the paste key was released");
             if (!keyAccepted)
                 w->pasteSelection();
 

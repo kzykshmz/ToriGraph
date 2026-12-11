@@ -3269,6 +3269,7 @@ Graph::AxisViewportState Graph::captureAxisViewportState() const
         st.inverted[a] =
                 (se && se->testAttribute(QwtScaleEngine::Inverted)) || (div && b1 > b2);
         st.userLocked[a] = isToriAxisUserLocked(d_plot, a);
+        st.userRangeFixed[a] = isAxisRangeUserFixed(a);
     }
     return st;
 }
@@ -3320,6 +3321,10 @@ void Graph::applyAxisViewportState(const AxisViewportState &st)
         }
         d_plot->setAxisScaleDiv(a, div);
         setToriAxisUserLocked(d_plot, a, st.userLocked[a]);
+        // Unlocking already cleared the user-range mark; a locked axis gets back the mark it
+        // had, so a zoom undone to a program-chosen range lets presets widen it again.
+        if (st.userLocked[a])
+            setAxisRangeUserFixed(a, st.userRangeFixed[a]);
 
         if (hasBreak) {
             const double bf = qMin(d_axis_breaks[a].breakFrom, d_axis_breaks[a].breakTo);
@@ -3496,6 +3501,7 @@ bool Graph::nudgeSelectedElement(int dx, int dy)
             mrk = dynamic_cast<Legend *>(d_plot->marker(selectedMarker));
         if (mrk) {
             mrk->setOrigin(mrk->rect().topLeft() + QPoint(dx, dy));
+            mrk->setAutoCallout(false); // nudged by hand: presets leave it alone
             if (mrk == legend())
                 d_plot->setProperty("_toriLegendAnchor", QVariant());
             if (d_markers_selector)

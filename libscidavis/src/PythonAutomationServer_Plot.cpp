@@ -557,7 +557,8 @@ void applyPlotLevelConvenienceParams(Graph *g, const QJsonObject &params)
                             .arg(key));
         g->setScale(qwtAxis, std::min(lo, hi), std::max(lo, hi), g->axisStep(qwtAxis), maj,
                     (scType == 1) ? 8 : 1, scType, lo > hi);
-        g->setAxisUserLocked(qwtAxis, true);
+        // xlim / ylim are the caller's range: a style preset must not widen it.
+        g->setAxisRangeUserFixed(qwtAxis, true);
     };
     applyLimArray(QwtPlot::xBottom, QStringLiteral("xlim"));
     applyLimArray(QwtPlot::yLeft, QStringLiteral("ylim"));

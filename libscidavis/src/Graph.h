@@ -1154,6 +1154,8 @@ public:
         bool isLog[4] = { false, false, false, false };
         bool inverted[4] = { false, false, false, false };
         bool userLocked[4] = { false, false, false, false };
+        //! isAxisRangeUserFixed() at the time: back / forward restore it with the range.
+        bool userRangeFixed[4] = { false, false, false, false };
         bool autoscale = true;
     };
     void recordZoomHistorySnapshot();
