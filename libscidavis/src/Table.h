@@ -337,28 +337,40 @@ public:
     //! cell ("#1 100", R10Q-03). Blank lines are not looked at.
     //! Shared by the GUI paste and table.paste_tsv.
     static bool pastedLinesSplitAtBlanks(const QStringList &lines);
+    //! The separator of pasted text: a tab, else ',', else ';' outside quoted cells, else ' '
+    //! (the text is split at its blanks). The quotes are read while it is looked for by
+    //! pastedQuoteOpensCell() with a null separator (any of tab, ',' and ';'). Shared by the GUI
+    //! paste and splitPastedRecords() (R13Y-01).
+    static QChar pastedSeparator(const QString &text);
     //! The records of pasted text (CR LF, CR and LF line breaks): a line break inside a quoted
     //! cell ("\"a\nb\" 1") belongs to the cell; quotes left open at the end of the text are
     //! ordinary characters, and so is a lone '"' (pastedQuoteOpensCell(): the ditto mark,
-    //! "A 1\n\" 2\n\" 3" is three records, R11V-02). Shared by the GUI paste and
-    //! table.paste_tsv (R10Q-03).
-    static QStringList splitPastedRecords(const QString &text);
+    //! "A 1\n\" 2\n\" 3" is three records, R11V-02). The quotes are read by the rule of sep
+    //! (' ': split at blanks); a null sep is pastedSeparator() of the text. Shared by the GUI
+    //! paste and table.paste_tsv (R10Q-03).
+    static QStringList splitPastedRecords(const QString &text, QChar sep = QChar());
     //! The cells of one pasted line split at its blanks (any Unicode white space: the
     //! full-width space U+3000 and the no-break space included, R9P-02). A date followed by a
     //! clock time ("2026-12-11 10:20:30.000", "2026/12/11 10:20 PM", "2024/01/02 (Tue) 10:00")
     //! stays one cell, so "2026-12-11 10:20:30.000 5" gives two cells. A token in double quotes
     //! ("\"a b\"") is one cell; its quotes are kept for the caller to remove.
     static QStringList splitPastedLineAtBlanks(const QString &line);
-    //! Whether the '"' at index i of pasted text, at the start of a cell, opens a quoted cell.
-    //! It does not when a tab or the end of the text follows it, nor when a blank, a line
-    //! break, ',' or ';' follows it and no closing quote ends a cell after it: such a '"' is
-    //! a value of its own, the ditto mark ("A 1\n\" 2\n\" 3", "A,1\n\",2\n\",3", "\" 1 \" 2"),
-    //! and two of them must not join the lines between them into one cell (R11V-02). A quoted
-    //! ',' ("x,\",\",y") and a quoted cell that starts with a blank ("\" a, b\",1", "\" a\"\t1",
-    //! "\" a b\" 1", "A\t\" \"\nB\t1"; over line breaks only in tab-separated text,
-    //! "\"\nline2\"\t1") are still one cell (R12Z-01). Shared by the GUI paste and
-    //! table.paste_tsv.
-    static bool pastedQuoteOpensCell(const QString &s, int i);
+    //! Whether the '"' at index i of pasted text, at the start of a cell, opens a quoted cell,
+    //! by the rule of the separator sep (R13Y-01):
+    //!  - tab, ',', ';' or another character: as in 9db7c1e0 (RFC 4180), unless the separator
+    //!    follows the '"' (a quoted ',' or ';' that closes on the same line aside:
+    //!    "x,\",\",y") or no closing quote ends a cell after it (the first '"' after it, not
+    //!    at the start of a line nor, over a line break, right after a separator, followed by
+    //!    blanks and the separator, a line break or the end of the text). Such a '"' is a value
+    //!    of its own, the ditto mark ("x\ty\n\"\t3", "A,1\n\",2\n\",3", "1\t\"\n2\t\""),
+    //!    and two of them must not join the lines between them into one cell (R11V-02);
+    //!  - a null sep (the separator is being looked for, pastedSeparator()): any of tab, ','
+    //!    and ';' is the separator, and a blank after the closing quote also ends the cell;
+    //!  - ' ' (text split at its blanks): a '"' that a blank or a line break follows is the
+    //!    ditto mark ("A 1\n\" 2\n\" 3", "\" 1 \" 2") unless a closing quote on the line
+    //!    ends a cell ("\" a b\" 1", "\" a\"", R12Z-01).
+    //! Shared by the GUI paste and table.paste_tsv.
+    static bool pastedQuoteOpensCell(const QString &s, int i, QChar sep);
 
 public slots:
     //! Fill the rest of the selection with the values of its first row (Ctrl+D).

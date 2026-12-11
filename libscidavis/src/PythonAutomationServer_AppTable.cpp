@@ -6349,7 +6349,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             const bool singleLine =
                     !oneLine.contains(QLatin1Char('\n')) && !oneLine.contains(QLatin1Char('\r'));
             if (sep == QLatin1String(" ") || (noDelimiter && sep == QLatin1String(","))) {
-                const QStringList lines = Table::splitPastedRecords(rawText);
+                const QStringList lines = Table::splitPastedRecords(rawText, QLatin1Char(' '));
                 if (!singleLine && Table::pastedLinesSplitAtBlanks(lines)) {
                     // the cells, written back as tab-separated text for the parser below
                     QStringList tsvLines;
@@ -6371,6 +6371,35 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                                         + QLatin1Char('"');
                         }
                         tsvLines << cells.join(QLatin1Char('\t'));
+                    }
+                    rawText = tsvLines.join(QLatin1Char('\n'));
+                } else if (rawText.contains(QLatin1Char('"'))) {
+                    // One cell per line, as the GUI paste keeps them: a line in quotes is the
+                    // quoted value ("x\n\" a \"\n1" gives ' a ', as in 9db7c1e0), any other line
+                    // holding a '"' is the value as it stands ("5\" pipe", a ditto mark '"'), each
+                    // written as a quoted cell for the parser below (R13Y-03).
+                    QStringList tsvLines;
+                    bool preamble = true; // leading '#' lines, skipped by the parser
+                    for (const QString &line : lines) {
+                        if (preamble && line.trimmed().startsWith(QLatin1Char('#'))) {
+                            tsvLines << line;
+                            continue;
+                        }
+                        preamble = false;
+                        if (!line.contains(QLatin1Char('"'))) {
+                            tsvLines << line;
+                            continue;
+                        }
+                        QString cell = line.trimmed();
+                        if (cell.size() >= 2 && cell.startsWith(QLatin1Char('"'))
+                            && cell.endsWith(QLatin1Char('"')))
+                            cell = cell.mid(1, cell.size() - 2)
+                                           .replace(QLatin1String("\"\""), QLatin1String("\""));
+                        else
+                            cell = line;
+                        tsvLines << QLatin1Char('"')
+                                        + cell.replace(QLatin1String("\""), QLatin1String("\"\""))
+                                        + QLatin1Char('"');
                     }
                     rawText = tsvLines.join(QLatin1Char('\n'));
                 }
@@ -6404,7 +6433,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     atCellStart = true;
                 } else if (atCellStart && ch == QLatin1Char('"')) {
                     atCellStart = false;
-                    if (Table::pastedQuoteOpensCell(rawText, i)) {
+                    if (Table::pastedQuoteOpensCell(rawText, i, sepCh)) {
                         inQuotes = true;
                         out.append(ch);
                         continue;
