@@ -68,10 +68,11 @@ constexpr qint64 kMaxMatrixCells = 25000000LL; // 25M cells (~200 MB max)
 constexpr int kMaxSpreadsheetCols = 100000;
 constexpr int kMaxSpreadsheetRows = 25000000;
 constexpr qint64 kMaxSpreadsheetCells = 25000000LL;
-// Origin keeps dates as Julian days; a DateTime column reads a number as days since
-// 1970-01-01 00:00 (NumericDateTimeBaseFilter), which is Julian day 2440587.5. Writing the
-// Julian day itself put 2000-01-01 in the year 8682.
-constexpr double kJulianDayUnixEpoch = 2440587.5;
+// Origin keeps dates as Julian day numbers whose days start at midnight (LabTalk
+// date(1/1/2000) = 2451545 = 2000-01-01 00:00, so 1970-01-01 00:00 is 2440588), while a
+// DateTime column reads a number as days since 1970-01-01 00:00 (NumericDateTimeBaseFilter). Writing the Julian day itself put 2000-01-01 in the year 8682;
+// the astronomical 2440587.5 would shift every time by 12 hours.
+constexpr double kJulianDayUnixEpoch = 2440588.0;
 } // namespace
 
 bool ImportOPJ::setCodec(const QString &codecName)

@@ -90,9 +90,10 @@ constexpr qint64 kMaxMatrixCells = 25000000LL; // 25M cells (~200 MB max)
 constexpr int kMaxWorksheetCols = 100000;
 constexpr int kMaxWorksheetRows = 25000000;
 constexpr qint64 kMaxWorksheetCells = 25000000LL;
-// Origin keeps dates as Julian days; a DateTime column reads a number as days since
-// 1970-01-01 00:00 (NumericDateTimeBaseFilter), which is Julian day 2440587.5.
-constexpr double kJulianDayUnixEpoch = 2440587.5;
+// Origin keeps dates as Julian day numbers whose days start at midnight (2451545 =
+// 2000-01-01 00:00, so 1970-01-01 00:00 is 2440588), while a DateTime column
+// reads a number as days since 1970-01-01 00:00 (NumericDateTimeBaseFilter).
+constexpr double kJulianDayUnixEpoch = 2440588.0;
 // Cells (values and text cells) one .opju file may decode to in all: each dataset or column is
 // capped at kMaxWorksheetRows, but a file of many small ones expanded without bound (~400 MB).
 constexpr qint64 kMaxOpjuParseCells = 50000000LL;

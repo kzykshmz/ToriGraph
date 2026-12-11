@@ -8,9 +8,9 @@
 
 // 174a .opju (XML, written to a temp file): Date / DateTime cells are Julian days. They were
 //      written to a numeric column and converted with the 1970-01-01 base, so 2451545
-//      (2000-01-01) became 8682-02-07 and 2440587.5 became 8652-02-07. Now JD - 2440587.5 days
-//      after 1970-01-01 00:00 (the Julian day convention of the rest of ToriGraph: plotting,
-//      fitting, axes). Time cells stay a fraction of a day.
+//      (2000-01-01) became 8682-02-07 and 2440587.5 became 8652-02-07. Now JD - 2440588 days
+//      after 1970-01-01 00:00 (Origin's Julian day numbers start at midnight:
+//      date(1/1/2000) = 2451545). Time cells stay a fraction of a day.
 // 174b .opju column formulas in Origin's LabTalk (Col(B)*10, data(1,5), normal(3)) were evaluated
 //      on import (automatic recalculation): the columns ToriGraph cannot parse were emptied and
 //      the random column got new numbers. The sheet now keeps automatic recalculation off, the
@@ -133,7 +133,7 @@ QString sourceFile174(const QString &rel)
 QDateTime wallFromJulian174(double jd)
 {
     return QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)
-            .addMSecs(std::llround((jd - 2440587.5) * 86400000.0));
+            .addMSecs(std::llround((jd - 2440588.0) * 86400000.0));
 }
 
 bool sameWall174(const QDateTime &got, const QDateTime &want)
@@ -244,7 +244,7 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
                 "<OriginProject name=\"P174\">\n"
                 "  <Spreadsheet name=\"Book174\">\n"
                 "    <Column name=\"A\" type=\"X\" dataType=\"date\"><Data>"
-                "<Cell>2451545</Cell><Cell>2440587.5</Cell><Cell>2451545.25</Cell></Data></Column>\n"
+                "<Cell>2451545</Cell><Cell>2440588</Cell><Cell>2451545.25</Cell></Data></Column>\n"
                 "    <Column name=\"B\" type=\"Y\"><Data>"
                 "<Cell>1</Cell><Cell>2</Cell><Cell>3</Cell></Data></Column>\n"
                 "    <Column name=\"C\" type=\"Y\" formula=\"Col(B)*10\"><Data>"
@@ -256,7 +256,7 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
                 "    <Column name=\"F\" type=\"Y\" formula=\"col(B)*2\"><Data>"
                 "<Cell>7</Cell><Cell>7</Cell><Cell>7</Cell></Data></Column>\n"
                 "    <Column name=\"G\" type=\"Y\" dataType=\"datetime\"><Data>"
-                "<Cell>2459580.75</Cell><Cell>2440588</Cell><Cell>2451544.5</Cell></Data></Column>\n"
+                "<Cell>2459581.25</Cell><Cell>2440588</Cell><Cell>2451544.5</Cell></Data></Column>\n"
                 "    <Column name=\"H\" type=\"Y\" dataType=\"time\"><Data>"
                 "<Cell>0.5</Cell><Cell>0.25</Cell><Cell>0.75</Cell></Data></Column>\n"
                 "  </Spreadsheet>\n"
@@ -284,7 +284,7 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
             CHECK174(a >= 0 && t->column(a)->columnMode() == SciDAVis::ColumnMode::DateTime,
                      "174a: column A is not a date/time column");
             if (a >= 0) {
-                const double jd[] = { 2451545.0, 2440587.5, 2451545.25 };
+                const double jd[] = { 2451545.0, 2440588.0, 2451545.25 };
                 for (int r = 0; r < 3; ++r) {
                     const QDateTime got = t->column(a)->dateTimeAt(r);
                     const QDateTime want = wallFromJulian174(jd[r]);
@@ -298,7 +298,7 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
                                  << wallStr174(t->column(a)->dateTimeAt(0)));
                 CHECK174(sameWall174(t->column(a)->dateTimeAt(1),
                                      QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)),
-                         "174a: JD 2440587.5 is not 1970-01-01 00:00 but "
+                         "174a: JD 2440588 is not 1970-01-01 00:00 but "
                                  << wallStr174(t->column(a)->dateTimeAt(1)));
             }
             // DateTime column G
@@ -308,10 +308,10 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
             if (g >= 0) {
                 const QDateTime want0(QDate(2022, 1, 1), QTime(6, 0), Qt::UTC);
                 CHECK174(sameWall174(t->column(g)->dateTimeAt(0), want0),
-                         "174a: G row 0 (JD 2459580.75) is "
+                         "174a: G row 0 (JD 2459581.25) is "
                                  << wallStr174(t->column(g)->dateTimeAt(0))
                                  << ", expected 2022-01-01 06:00");
-                const double jd[] = { 2459580.75, 2440588.0, 2451544.5 };
+                const double jd[] = { 2459581.25, 2440588.0, 2451544.5 };
                 for (int r = 0; r < 3; ++r) {
                     const QDateTime got = t->column(g)->dateTimeAt(r);
                     CHECK174(sameWall174(got, wallFromJulian174(jd[r])),
