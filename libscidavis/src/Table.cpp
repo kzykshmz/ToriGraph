@@ -40,6 +40,7 @@
 #include "core/datatypes/Double2StringFilter.h"
 #include "core/datatypes/String2DoubleFilter.h"
 #include "core/datatypes/DateTime2StringFilter.h"
+#include "core/datatypes/Double2DateTimeFilter.h"
 #include "table/AsciiTableImportFilter.h"
 #include "table/TableDoubleHeaderView.h"
 #include "XlsxImport.h"
@@ -872,6 +873,60 @@ bool Table::recalculate(int col, bool only_selected_rows)
     return ok;
 }
 
+namespace {
+//! Whether the result of a formula is a number (not a text, not empty).
+bool isFormulaNumber(const QVariant &v)
+{
+    switch (static_cast<QMetaType::Type>(v.userType())) {
+    case QMetaType::Double:
+    case QMetaType::Float:
+    case QMetaType::Int:
+    case QMetaType::UInt:
+    case QMetaType::LongLong:
+    case QMetaType::ULongLong:
+        return true;
+    default:
+        return false;
+    }
+}
+
+//! The number `value` a formula gave for a cell of the date/time, month or day column `column`,
+//! as the cell content: the inverse of what col() hands to the formula (MuParserScript.cpp,
+//! formulaCellValue()). A date/time is the offset from the column's numeric base (days since
+//! 1970-01-01 00:00 by default), a month its number (January = 1, as Double2MonthFilter), a day
+//! of the week its number (Monday = 1, as Double2DayOfWeekFilter). A value that is not finite or
+//! out of range gives an invalid date/time (an empty cell). R5E-03: the number was written as the
+//! text "19844", which the date/time input filter could not read, so every row became empty.
+QDateTime formulaNumberToDateTime(const Column *column, double value)
+{
+    if (!std::isfinite(value))
+        return QDateTime();
+    switch (column->columnMode()) {
+    case SciDAVis::ColumnMode::DateTime: {
+        if (const NumericDateTimeBaseFilter *base = column->numericDateTimeBaseFilter())
+            return base->makeDateTime(value);
+        return Double2DateTimeFilter(NumericDateTimeBaseFilter::UnitInterval::Day,
+                                     NumericDateTimeBaseFilter::zeroOffsetDate)
+                .makeDateTime(value);
+    }
+    case SciDAVis::ColumnMode::Month: {
+        if (std::fabs(value) > 1e6)
+            return QDateTime();
+        const QDate d = QDate(1900, 1, 1).addMonths(qRound(value - 1.0));
+        return d.isValid() ? QDateTime(d, QTime(0, 0, 0, 0)) : QDateTime();
+    }
+    case SciDAVis::ColumnMode::Day: {
+        if (std::fabs(value) > 1e8)
+            return QDateTime();
+        const QDate d = QDate(1900, 1, 1).addDays(qRound(value - 1.0));
+        return d.isValid() ? QDateTime(d, QTime(0, 0, 0, 0)) : QDateTime();
+    }
+    default:
+        return QDateTime();
+    }
+}
+} // namespace
+
 bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool silentErrors,
                                       QString *errorOut)
 {
@@ -1002,6 +1057,84 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             // old text would show again in the cell the formula left empty.
             if (d_future_table && !isUndoRedoReplaying())
                 d_future_table->dropMixedCellTextsInRows(col_ptr, start_row, end_row);
+            break;
+        }
+        case SciDAVis::ColumnMode::DateTime:
+        case SciDAVis::ColumnMode::Month:
+        case SciDAVis::ColumnMode::Day: {
+            // R5E-03: a number (col() of a date/time cell, col(A)+1, a plain number) becomes the
+            // date/time it stands for; an empty result an empty cell; a text is read by the
+            // column's input filter as before.
+            const int span = end_row - start_row + 1;
+            QList<QDateTime> dates;
+            dates.reserve(span);
+            QVector<bool> isText(span, false);
+            QStringList texts;
+            bool anyNumber = false;
+            bool anyText = false;
+            for (int i = start_row; i <= end_row; i++) {
+                colscript->setInt(i + 1, "i");
+                ret = colscript->eval();
+                if (!ret.isValid()) {
+                    delete colscript;
+                    return false;
+                }
+                QString text;
+                if (isFormulaNumber(ret)) {
+                    dates << formulaNumberToDateTime(col_ptr, ret.toDouble());
+                    anyNumber = true;
+                } else {
+                    dates << QDateTime();
+                    if (ret.canConvert(QVariant::String))
+                        text = ret.toString();
+                    if (!text.isEmpty()) {
+                        isText[i - start_row] = true;
+                        anyText = true;
+                    }
+                }
+                texts << text;
+            }
+            if (!anyNumber) {
+                // only texts or empty results: the text path as before
+                bool anyChanged = (col_ptr->rowCount() <= end_row);
+                for (int k = 0; !anyChanged && k < texts.size(); ++k)
+                    anyChanged = col_ptr->asStringColumn()->textAt(start_row + k) != texts.at(k);
+                if (anyChanged)
+                    col_ptr->asStringColumn()->replaceTexts(start_row, texts);
+                break;
+            }
+            bool anyChanged = anyText || (col_ptr->rowCount() <= end_row);
+            for (int k = 0; !anyChanged && k < span; ++k) {
+                const int r = start_row + k;
+                const bool newInvalid = !dates.at(k).isValid();
+                if (col_ptr->isInvalid(r) != newInvalid
+                    || (!newInvalid && col_ptr->dateTimeAt(r) != dates.at(k)))
+                    anyChanged = true;
+            }
+            if (!anyChanged)
+                break;
+            const bool macro = anyText && d_future_table;
+            if (macro)
+                d_future_table->beginMacro(
+                        tr("%1: apply formula to column").arg(name()));
+            col_ptr->replaceDateTimes(start_row, dates);
+            if (anyText) {
+                int k = 0;
+                while (k < span) {
+                    if (!isText[k]) {
+                        ++k;
+                        continue;
+                    }
+                    int kEnd = k;
+                    while (kEnd + 1 < span && isText[kEnd + 1])
+                        ++kEnd;
+                    col_ptr->asStringColumn()->replaceTexts(start_row + k,
+                                                            texts.mid(k, kEnd - k + 1));
+                    k = kEnd + 1;
+                }
+            }
+            if (macro)
+                d_future_table->endMacro();
             break;
         }
         default: {

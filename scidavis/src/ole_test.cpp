@@ -145,6 +145,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 172, "runSuite172DecimalCommaHeaderRpcNamesPasteStatus", &runSuite172DecimalCommaHeaderRpcNamesPasteStatus },
     { 173, "runSuite173StatsPValuesSmallSamples", &runSuite173StatsPValuesSmallSamples },
     { 174, "runSuite174OriginDateAndFormulaImport", &runSuite174OriginDateAndFormulaImport },
+    { 175, "runSuite175FormulaIntoDateColumns", &runSuite175FormulaIntoDateColumns },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)
