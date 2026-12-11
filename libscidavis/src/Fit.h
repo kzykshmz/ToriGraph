@@ -259,6 +259,10 @@ public:
             d_result_errors.clear();
         }
     }
+    //! Whether the reported parameter errors are scaled with sqrt(chi_2/dof): always without
+    //! known Y errors (unweighted fit), otherwise only when scaleErrors(true) was asked for.
+    //! Same test as effectiveCovarScale().
+    bool errorsScaled() const { return d_y_error_source == UnknownErrors || d_scale_errors; }
 
     Table *parametersTable(const QString &tableName);
     Matrix *covarianceMatrix(const QString &matrixName);

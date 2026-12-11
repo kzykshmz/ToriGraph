@@ -5318,6 +5318,7 @@ class Session:
         weighting: Optional[str] = None,
         scale_errors: Optional[bool] = None,
         apparent: Optional[bool] = None,
+        weight_col: Optional[Union[int, str]] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """Straight-line least-squares fit ``y = a + b x`` (RPC ``analysis.fit_linear``).
@@ -5331,15 +5332,26 @@ class Session:
                 not given is the end of the data.
             plot_curve: draw the fitted line on the graph (default ``True``).
             fit_label: name of the fit curve / result entry.
-            weighting: ``"none"`` (default), ``"instrumental"`` (1/error-bar^2),
-                ``"statistical"``, ``"proportional"`` or ``"dataset"``.
-            scale_errors: scale parameter errors by sqrt(reduced chi^2) (default ``True``).
+            weighting: how the points are weighted. Not given: ``"instrumental"``
+                (1/sigma^2 from the curve's Y error bars) when the fitted curve has Y error
+                bars, otherwise ``"none"`` (unweighted). An explicit value always applies
+                (``"none"`` fits unweighted even with error bars); one of ``"none"``,
+                ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
+                ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
+            weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
+                optionally, the error column for ``"instrumental"``).
+            scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
+                given: ``False`` for a weighted fit (errors from the weights alone, like
+                ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
+                always scaled, whatever this says.
             apparent: report the "apparent" fit statistics.
             **kwargs: further RPC parameters (see ``app.describe_api("analysis.fit_linear")``).
 
         Returns:
             dict with ``slope``, ``intercept``, ``slope_se``, ``intercept_se``, ``r2``,
-            ``adj_r2``, ``pearson_r``, ``p_value`` and ``n``.
+            ``adj_r2``, ``pearson_r``, ``p_value``, ``n``, ``weighting`` (the weighting actually used, e.g. ``"instrumental"`` when error bars
+            were picked up on their own) and ``errors_scaled`` (whether the standard errors
+            were scaled by sqrt(reduced chi^2)).
         """
         return self.call(
             "analysis.fit_linear",
@@ -5355,6 +5367,7 @@ class Session:
             weighting=weighting,
             scale_errors=scale_errors,
             apparent=apparent,
+            weight_col=weight_col,
             **kwargs,
         )
 
@@ -5380,8 +5393,50 @@ class Session:
             **kwargs,
         )
 
-    def fit_polynomial(self, order: int = 2, **kwargs: Any) -> Dict[str, Any]:
-        return self.call("analysis.fit_polynomial", order=order, **kwargs)
+    def fit_polynomial(
+        self,
+        order: int = 2,
+        *,
+        weighting: Optional[str] = None,
+        weight_col: Optional[Union[int, str]] = None,
+        scale_errors: Optional[bool] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Polynomial least-squares fit of degree ``order`` (RPC ``analysis.fit_polynomial``).
+
+        Give the data as for :meth:`fit_linear` (``graph`` / ``curve`` or ``table`` /
+        ``x_col`` / ``y_col`` in ``kwargs``).
+
+        Args:
+            order: polynomial degree, 1..9 (default 2).
+            weighting: how the points are weighted. Not given: ``"instrumental"``
+                (1/sigma^2 from the curve's Y error bars) when the fitted curve has Y error
+                bars, otherwise ``"none"`` (unweighted). An explicit value always applies
+                (``"none"`` fits unweighted even with error bars); one of ``"none"``,
+                ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
+                ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
+            weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
+                optionally, the error column for ``"instrumental"``).
+            scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
+                given: ``False`` for a weighted fit (errors from the weights alone, like
+                ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
+                always scaled, whatever this says.
+            **kwargs: further RPC parameters (``app.describe_api("analysis.fit_polynomial")``).
+
+        Returns:
+            dict with ``params`` (coefficients a0, a1, ...), ``errors``, ``param_names``,
+            ``r2``, ``adj_r2``, ``chi2_dof``, ``aic``, ``aicc``, ``bic``, ``weighting`` (the weighting actually used, e.g. ``"instrumental"`` when error bars
+            were picked up on their own) and ``errors_scaled`` (whether the standard errors
+            were scaled by sqrt(reduced chi^2)).
+        """
+        return self.call(
+            "analysis.fit_polynomial",
+            order=order,
+            weighting=weighting,
+            weight_col=weight_col,
+            scale_errors=scale_errors,
+            **kwargs,
+        )
 
     def fit_nonlinear(
         self,
@@ -5404,6 +5459,7 @@ class Session:
         points: Optional[int] = None,
         weighting: Optional[str] = None,
         weight_col: Optional[Union[int, str]] = None,
+        scale_errors: Optional[bool] = None,
         algorithm: Optional[str] = None,
         conf_band: Optional[bool] = None,
         plot_curve: Optional[bool] = None,
@@ -5427,9 +5483,18 @@ class Session:
             x_min, x_max: fit range in x; a side that is not given is the end of the data.
             max_iter: iteration limit (default 1000); tolerance: default 1e-7.
             points: number of points of the drawn fit curve (default 200).
-            weighting, weight_col: weighting method (``"none"``, ``"instrumental"``,
-                ``"statistical"``, ``"proportional"``, ``"dataset"``) and, for ``"dataset"``,
-                the weight column.
+            weighting: how the points are weighted. Not given: ``"instrumental"``
+                (1/sigma^2 from the curve's Y error bars) when the fitted curve has Y error
+                bars, otherwise ``"none"`` (unweighted). An explicit value always applies
+                (``"none"`` fits unweighted even with error bars); one of ``"none"``,
+                ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
+                ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
+            weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
+                optionally, the error column for ``"instrumental"``).
+            scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
+                given: ``False`` for a weighted fit (errors from the weights alone, like
+                ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
+                always scaled, whatever this says.
             algorithm: Levenberg-Marquardt (default), ``"lm_unscaled"`` or ``"simplex"``.
             conf_band: also draw the confidence band.
             plot_curve: draw the fitted curve (default ``True``).
@@ -5437,10 +5502,13 @@ class Session:
 
         Returns:
             dict with ``params`` / ``param_names`` / ``param_values``, ``errors``, ``chi2``,
-            ``chi2_dof``, ``r2``, ``adj_r2``, ``aic``, ``bic``, ``converged`` and
-            ``convergence_message`` (statistics that are not defined, e.g. ``adj_r2`` without
-            residual degrees of freedom, are ``None``), plus ``notes`` when there is something to
-            report (e.g. a parameter that ended on its bound). Unknown parameter names in
+            ``chi2_dof``, ``r2``, ``adj_r2``, ``aic``, ``bic``, ``converged``,
+            ``convergence_message``, ``weighting`` (the weighting actually used, e.g.
+            ``"instrumental"`` when error bars were picked up on their own) and
+            ``errors_scaled`` (whether the standard errors were scaled by sqrt(reduced chi^2));
+            statistics that are not defined (e.g. ``adj_r2`` without residual degrees of
+            freedom) are ``None``. Also ``notes`` when there is something to report (e.g. a
+            parameter that ended on its bound). Unknown parameter names in
             ``init_params`` / ``bounds`` / ``fixed`` raise an invalid-params error.
         """
         eff_fixed: Optional[Union[List[Any], Dict[str, bool]]] = None
@@ -5471,6 +5539,7 @@ class Session:
             points=points,
             weighting=weighting,
             weight_col=weight_col,
+            scale_errors=scale_errors,
             algorithm=algorithm,
             conf_band=conf_band,
             plot_curve=plot_curve,
