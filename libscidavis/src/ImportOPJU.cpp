@@ -2631,9 +2631,9 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
     int xoffset = 0;
     QHash<QString, Table *> tableMap;
     QVector<QPair<MyWidget *, QString>> windowFolderAssignments;
-    // Date / DateTime columns: an axis plotting them holds Origin date values (see
-    // kOriginDateAxisShift).
-    QSet<const Column *> originDateCols;
+    // Date / DateTime / Time columns: an axis plotting them holds Origin date or time values
+    // (see kOriginDateAxisShift, ImportOPJU::originAxisValueToPlotCoordinate).
+    QHash<const Column *, ImportOPJU::OriginAxisValueKind> originDateCols;
 
     // 1. Import Worksheets / Tables
     int tableVisCount = 0;
@@ -2703,8 +2703,12 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     : ((src.dataType == OpjuDataType::Time) ? QStringLiteral("hh:mm:ss")
                                                             : QStringLiteral("yyyy-MM-dd hh:mm:ss"));
             bool populatedDate = false;
-            if (src.dataType == OpjuDataType::Date || src.dataType == OpjuDataType::DateTime)
-                originDateCols.insert(col);
+            if (src.dataType == OpjuDataType::Date)
+                originDateCols.insert(col, ImportOPJU::OriginAxisValueKind::Date);
+            else if (src.dataType == OpjuDataType::DateTime)
+                originDateCols.insert(col, ImportOPJU::OriginAxisValueKind::DateTime);
+            else if (src.dataType == OpjuDataType::Time)
+                originDateCols.insert(col, ImportOPJU::OriginAxisValueKind::Time);
             if (isDateLike && src.hasNumeric && !src.numericValues.isEmpty()) {
                 col->setColumnMode(SciDAVis::ColumnMode::Numeric);
                 const int nRows = std::min(src.numericValues.size(), maxRows);
@@ -3050,14 +3054,17 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
             if (!layer.title.isEmpty())
                 graph->setTitle(resolveLegendPlaceholders(layer.title, layer.curves, mw, tableMap));
 
-            // Axis scales (Linear / Log10). An axis plotting a Date / DateTime column holds
-            // Origin date values; the curves sit at the astronomical Julian day, 0.5 later.
-            auto isOriginDateCol = [&](const Column *c) {
-                return c && c->columnMode() == SciDAVis::ColumnMode::DateTime
-                        && originDateCols.contains(c);
+            // Axis scales (Linear / Log10). An axis plotting a Date / DateTime / Time column
+            // holds Origin date or time values; the curves sit at the astronomical Julian day of
+            // the cell's wall clock (ImportOPJU::originAxisValueToPlotCoordinate).
+            using AxisKind = ImportOPJU::OriginAxisValueKind;
+            auto originAxisKind = [&](const Column *c) {
+                if (!c || c->columnMode() != SciDAVis::ColumnMode::DateTime)
+                    return AxisKind::Plain;
+                return originDateCols.value(c, AxisKind::Plain);
             };
-            const bool xDate = isOriginDateCol(firstXCol);
-            const bool yDate = isOriginDateCol(firstYCol);
+            const AxisKind xKind = originAxisKind(firstXCol);
+            const AxisKind yKind = originAxisKind(firstYCol);
             auto applyAxisScale = [&](int qwtAxis, const OpjuAxis &ax) {
                 if (!ax.configured)
                     return;
@@ -3068,11 +3075,10 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                         st = 0; // guard log10 against non-positive bounds
                     const bool horizontal =
                             (qwtAxis == QwtPlot::xBottom || qwtAxis == QwtPlot::xTop);
-                    const bool isDate = (st == 0) && (horizontal ? xDate : yDate);
-                    const double lo =
-                            isDate ? ImportOPJU::originDateToPlotCoordinate(ax.minVal) : ax.minVal;
-                    const double hi =
-                            isDate ? ImportOPJU::originDateToPlotCoordinate(ax.maxVal) : ax.maxVal;
+                    const AxisKind kind =
+                            (st == 0) ? (horizontal ? xKind : yKind) : AxisKind::Plain;
+                    const double lo = ImportOPJU::originAxisValueToPlotCoordinate(ax.minVal, kind);
+                    const double hi = ImportOPJU::originAxisValueToPlotCoordinate(ax.maxVal, kind);
                     graph->setScale(qwtAxis, lo, hi, ax.step, ax.majorTicks, ax.minorTicks, st,
                                     ax.inverted);
                 } else if (ax.scaleType == 1) {
@@ -4128,6 +4134,23 @@ double ImportOPJU::originDateToPlotCoordinate(double originDate)
     if (!cell.isValid())
         return originDate + kOriginDateAxisShift;
     return cell.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+}
+
+double ImportOPJU::originAxisValueToPlotCoordinate(double value, OriginAxisValueKind kind)
+{
+    switch (kind) {
+    case OriginAxisValueKind::Date:
+    case OriginAxisValueKind::DateTime:
+        // the cell holds value - 2440587 (days since 1970-01-01 00:00 on the wall clock)
+        return originDateToPlotCoordinate(value);
+    case OriginAxisValueKind::Time:
+        // a Time cell holds the fraction of a day as it is, i.e. that time on 1970-01-01
+        // (.opju numeric and text cells, importOPJ's Origin::Time column)
+        return originDateToPlotCoordinate(value + kJulianDayUnixEpoch);
+    case OriginAxisValueKind::Plain:
+        break;
+    }
+    return value;
 }
 
 bool ImportOPJU::isZipOpjuFile(const QString &fileName)

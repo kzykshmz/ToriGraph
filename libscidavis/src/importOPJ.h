@@ -32,8 +32,11 @@
 #define IMPORTOPJ_H
 
 #include "ApplicationWindow.h"
+#include "ImportOPJU.h"
 #include <OriginFile.h>
 #include <QTextCodec>
+
+#include <utility>
 
 //! Origin project import class
 class ImportOPJ
@@ -47,6 +50,13 @@ public:
     bool importNotes(const OriginFile &opj);
     bool importSpreadsheet(const OriginFile &opj, const Origin::SpreadSheet &spread);
     int error() { return parse_error; };
+
+    //! What the from / to of an Origin graph axis stand for, from its tick labels: Origin date
+    //! values (Origin::Date), time values (Origin::Time, a fraction of a day) or plain numbers.
+    static ImportOPJU::OriginAxisValueKind originAxisKind(const Origin::GraphAxis &ax);
+    //! The axis's from / to as plot coordinates, where the curves put the cells importSpreadsheet
+    //! writes for those values (ImportOPJU::originAxisValueToPlotCoordinate).
+    static std::pair<double, double> axisPlotRange(const Origin::GraphAxis &ax);
 
 private:
     bool setCodec(const QString &codecName);

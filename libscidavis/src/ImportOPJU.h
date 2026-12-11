@@ -50,6 +50,17 @@ public:
     //! of imported date axes (.opj and .opju); in UTC it is originDate + 0.5.
     static double originDateToPlotCoordinate(double originDate);
 
+    //! What the from / to of an imported Origin axis stand for: plain numbers, Origin date values
+    //! (a Date or DateTime column / tick labels) or Origin time values (a Time column / tick
+    //! labels: a fraction of a day, which the import writes as that time on 1970-01-01).
+    enum class OriginAxisValueKind { Plain, Date, DateTime, Time };
+
+    //! The plot coordinate of an Origin axis from / to of the given kind: where a curve puts the
+    //! cell the import writes for that Origin value. Date / DateTime: originDateToPlotCoordinate;
+    //! Time: the same for that time on 1970-01-01 (value + 2440587); Plain: the value. The one
+    //! place .opj and .opju convert date and time axis ranges.
+    static double originAxisValueToPlotCoordinate(double value, OriginAxisValueKind kind);
+
     //! Fast magic-bytes probe: returns true if the file begins with a ZIP signature.
     static bool isZipOpjuFile(const QString &fileName);
 

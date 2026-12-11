@@ -888,6 +888,26 @@ Table *resolveImportedOriginTable(ApplicationWindow *mw, const QString &rawName)
 
 } // namespace
 
+ImportOPJU::OriginAxisValueKind ImportOPJ::originAxisKind(const Origin::GraphAxis &ax)
+{
+    // importSpreadsheet writes an Origin::Date cell as value - 2440587 and an Origin::Time cell
+    // as it is (that time on 1970-01-01); liborigin has no separate DateTime type.
+    for (const Origin::GraphAxisTick &tick : ax.tickAxis) {
+        if (tick.valueType == Origin::Date)
+            return ImportOPJU::OriginAxisValueKind::Date;
+        if (tick.valueType == Origin::Time)
+            return ImportOPJU::OriginAxisValueKind::Time;
+    }
+    return ImportOPJU::OriginAxisValueKind::Plain;
+}
+
+std::pair<double, double> ImportOPJ::axisPlotRange(const Origin::GraphAxis &ax)
+{
+    const ImportOPJU::OriginAxisValueKind kind = originAxisKind(ax);
+    return std::make_pair(ImportOPJU::originAxisValueToPlotCoordinate(ax.min, kind),
+                          ImportOPJU::originAxisValueToPlotCoordinate(ax.max, kind));
+}
+
 bool ImportOPJ::importGraphs(const OriginFile &opj)
 {
     double pi = 3.141592653589793;
@@ -1264,18 +1284,10 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
                 if (!resolvedTxt.trimmed().isEmpty())
                     graph->newLegend(resolvedTxt);
             }
-            // An axis whose tick labels are dates holds Origin date values (astronomical Julian
-            // day - 0.5); the curves sit at the astronomical Julian day of the cell's wall clock
-            // (ImportOPJU::originDateToPlotCoordinate).
-            auto axisRange = [](const Origin::GraphAxis &ax) {
-                if (ax.tickAxis[0].valueType == Origin::Date
-                    || ax.tickAxis[1].valueType == Origin::Date)
-                    return std::make_pair(ImportOPJU::originDateToPlotCoordinate(ax.min),
-                                          ImportOPJU::originDateToPlotCoordinate(ax.max));
-                return std::make_pair(ax.min, ax.max);
-            };
-            const auto xr = axisRange(layer.xAxis);
-            const auto yr = axisRange(layer.yAxis);
+            // An axis whose tick labels are dates or times holds Origin date / time values; the
+            // curves sit at the astronomical Julian day of the cell's wall clock (axisPlotRange).
+            const auto xr = axisPlotRange(layer.xAxis);
+            const auto yr = axisPlotRange(layer.yAxis);
             if (style == Graph::HorizontalBars) {
                 graph->setScale(0, xr.first, xr.second, layer.xAxis.step, layer.xAxis.majorTicks,
                                 layer.xAxis.minorTicks, layer.xAxis.scale);
