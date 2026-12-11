@@ -298,6 +298,11 @@ private:
     QPointer<future::Table> d_bound_table_future;
     QVector<QPointer<Graph>> d_bound_layers;
     QTimer *d_coalesce_refresh_timer = nullptr;
+    // Set when the page reports a change (modifiedPlot) and cleared by refreshObjectTree(). An
+    // inspector edit both emits modifiedPlot and rebuilds the object list itself, so the
+    // coalesced refresh that follows ~16 ms later only rebuilds the list if something changed
+    // after that rebuild (R4T-01).
+    bool d_object_tree_stale = false;
 
     bool d_origin_object_mgr_mode = false;
     bool d_origin_inspector_expanded = false;

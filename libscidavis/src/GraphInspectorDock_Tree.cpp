@@ -559,6 +559,7 @@ void GraphInspectorDock::refreshObjectTree()
 {
     if (!d_object_tree)
         return;
+    d_object_tree_stale = false;
 
     if (d_scope_strip)
         d_scope_strip->setVisible(d_target_ml && d_target_ml->layers() > 1);

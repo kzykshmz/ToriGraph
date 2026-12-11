@@ -1003,7 +1003,10 @@ GraphInspectorDock::GraphInspectorDock(ApplicationWindow *app, QWidget *parent)
         for (Graph *g : d_target_ml->layersList())
             bindLayerSignals(g);
         if (!d_syncing_props && !d_syncing_tree) {
-            refreshObjectTree();
+            // A rebuild deletes every row (and whatever the user is pressing on), so skip it
+            // when the list was already rebuilt after the change that started this timer.
+            if (d_object_tree_stale)
+                refreshObjectTree();
             syncInspectorFromSelection(false);
         }
     });
@@ -1633,6 +1636,7 @@ void GraphInspectorDock::connectMultiLayerSignals(MultiLayer *ml)
         if (!d_target_ml || d_target_ml->isRestoringSnapshot())
             return;
         if (!d_syncing_props && !d_syncing_tree && d_coalesce_refresh_timer) {
+            d_object_tree_stale = true;
             if (!d_coalesce_refresh_timer->isActive())
                 d_coalesce_refresh_timer->start();
         }

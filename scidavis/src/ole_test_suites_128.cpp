@@ -22,6 +22,7 @@
 #include <QUndoStack>
 
 #include <cmath>
+#include <functional>
 #include <iostream>
 
 // Suite 128: inspector editing (graph operation improvements, docs/ToriGraph_グラフ操作改善候補_2026-12-07.md).
@@ -76,67 +77,130 @@ QTreeWidgetItem *findTreeItem128(QTreeWidget *tree, Graph::GraphSelection::Kind 
     return nullptr;
 }
 
-// A real mouse click (press + release) on an object list row, with Ctrl / Shift if asked.
-bool clickTreeItem128(QTreeWidget *tree, QTreeWidgetItem *item,
-                      Qt::KeyboardModifiers mods = Qt::NoModifier)
+// Watches the object list for rebuilds. GraphInspectorDock::refreshObjectTree() clears the list
+// (QTreeWidget::clear() resets the model) and deletes every QTreeWidgetItem, so a row pointer
+// must never be kept across event processing. The model's reset signal is not blocked by the
+// dock's QSignalBlocker on the tree widget, so it reports every rebuild.
+class TreeRebuildWatch128
 {
-    if (!tree || !item)
+public:
+    explicit TreeRebuildWatch128(QTreeWidget *tree)
+    {
+        d_quiet.start();
+        if (tree && tree->model()) {
+            d_conn = QObject::connect(tree->model(), &QAbstractItemModel::modelReset,
+                                      [this]() {
+                                          d_quiet.restart();
+                                          ++d_count;
+                                      });
+        }
+    }
+    ~TreeRebuildWatch128() { QObject::disconnect(d_conn); }
+    TreeRebuildWatch128(const TreeRebuildWatch128 &) = delete;
+    TreeRebuildWatch128 &operator=(const TreeRebuildWatch128 &) = delete;
+    qint64 quietMs() const { return d_quiet.elapsed(); }
+    int count() const { return d_count; }
+
+private:
+    QElapsedTimer d_quiet;
+    QMetaObject::Connection d_conn;
+    int d_count = 0;
+};
+
+// A real mouse click (press + release) on an object list row, with Ctrl / Shift if asked.
+// `findRow` looks the row up afresh; `done` says whether the click took effect (normally: the
+// re-found row is selected). The old helper took a row pointer, waited 30 ms and then read the
+// row's rectangle: a rebuild in that wait had already deleted the row (use after free, not seen
+// by ASan because Qt itself is not instrumented). So, within a time limit: wait until the list
+// has not been rebuilt for 200 ms, look the row up, click it with no event processing between
+// the lookup and the click, then wait for `done` with the list settled; if it does not come,
+// click again.
+bool clickRow128(QTreeWidget *tree, const std::function<QTreeWidgetItem *()> &findRow,
+                 const std::function<bool()> &done, Qt::KeyboardModifiers mods = Qt::NoModifier)
+{
+    if (!tree)
         return false;
-    tree->expandAll();
-    tree->scrollToItem(item);
-    pump128(30);
-    const QRect r = tree->visualItemRect(item);
-    if (!r.isValid() || r.isEmpty())
-        return false;
-    const QPoint pos = r.center();
-    QMouseEvent press(QEvent::MouseButtonPress, pos, Qt::LeftButton, Qt::LeftButton, mods);
-    QApplication::sendEvent(tree->viewport(), &press);
-    QMouseEvent release(QEvent::MouseButtonRelease, pos, Qt::LeftButton, Qt::NoButton, mods);
-    QApplication::sendEvent(tree->viewport(), &release);
-    pump128(120);
-    return true;
+    const qint64 limitMs = 5000LL * kTestTimingScale;
+    const qint64 quietNeededMs = 200;
+    const qint64 settleMs = 1000LL * kTestTimingScale;
+    TreeRebuildWatch128 watch(tree);
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < limitMs) {
+        if (watch.quietMs() < quietNeededMs) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            continue;
+        }
+        // No events are processed from the lookup until the rectangle is read, so the row
+        // pointer is valid there; it is not used after that.
+        QRect r;
+        if (QTreeWidgetItem *item = findRow()) {
+            tree->expandAll();
+            tree->scrollToItem(item);
+            r = tree->visualItemRect(item);
+        }
+        if (!r.isValid() || r.isEmpty()) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            continue;
+        }
+        const QPoint pos = r.center();
+        QMouseEvent press(QEvent::MouseButtonPress, pos, Qt::LeftButton, Qt::LeftButton, mods);
+        QApplication::sendEvent(tree->viewport(), &press);
+        QMouseEvent release(QEvent::MouseButtonRelease, pos, Qt::LeftButton, Qt::NoButton, mods);
+        QApplication::sendEvent(tree->viewport(), &release);
+
+        QElapsedTimer settle;
+        settle.start();
+        while (settle.elapsed() < settleMs && timer.elapsed() < limitMs) {
+            QApplication::processEvents(QEventLoop::AllEvents, 20);
+            if (watch.quietMs() >= quietNeededMs && done())
+                return true;
+        }
+        // The list never settled, but the click may still have taken effect: do not click
+        // again then (a second Ctrl-click would drop the row from the selection).
+        if (done())
+            return true;
+    }
+    return done();
 }
 
-// Clicks a curve row. The object list is rebuilt asynchronously after graph / selection
-// changes, so a fixed number of event-loop passes was not enough under load (ASan): the row was
-// not there yet or not laid out ("could not click the first curve row"). Wait (bounded) until
-// the row exists with a valid rectangle, click it, then wait until the rebuilt list shows it
-// selected. The row is looked up again after the click: the rebuild deletes the old items.
+bool rowSelected128(QTreeWidget *tree, Graph::GraphSelection::Kind kind, int layerOneBased,
+                    int primaryId = -999)
+{
+    QTreeWidgetItem *now = findTreeItem128(tree, kind, layerOneBased, primaryId);
+    return now && now->isSelected();
+}
+
+// Clicks an object list row (see clickRow128) and waits until it shows selected.
+bool clickTreeRow128(QTreeWidget *tree, Graph::GraphSelection::Kind kind, int layerOneBased,
+                     int primaryId = -999)
+{
+    return clickRow128(
+            tree, [=]() { return findTreeItem128(tree, kind, layerOneBased, primaryId); },
+            [=]() { return rowSelected128(tree, kind, layerOneBased, primaryId); });
+}
+
+// Clicks a curve row. A plain click must also make that curve the graph's current selection.
 bool clickCurve128(GraphInspectorDock *dock, int layerOneBased, int curveIndex,
                    Qt::KeyboardModifiers mods = Qt::NoModifier)
 {
     QTreeWidget *tree = dock ? dock->objectTree() : nullptr;
     if (!tree)
         return false;
-    const qint64 limitMs = 5000LL * kTestTimingScale;
-    auto findRow = [&]() {
-        return findTreeItem128(tree, Graph::GraphSelection::Curve, layerOneBased, curveIndex);
+    const auto kind = Graph::GraphSelection::Curve;
+    auto done = [=]() {
+        if (!rowSelected128(tree, kind, layerOneBased, curveIndex))
+            return false;
+        if (mods & (Qt::ControlModifier | Qt::ShiftModifier))
+            return true;
+        MultiLayer *ml = dock->targetMultiLayer();
+        Graph *g = ml ? ml->layer(layerOneBased) : nullptr;
+        return g && g->currentSelection().kind == kind
+                && g->currentSelection().primaryId == curveIndex;
     };
-    QElapsedTimer timer;
-    timer.start();
-    QTreeWidgetItem *item = nullptr;
-    while (timer.elapsed() < limitMs) {
-        item = findRow();
-        if (item) {
-            tree->expandAll();
-            tree->scrollToItem(item);
-            const QRect r = tree->visualItemRect(item);
-            if (r.isValid() && !r.isEmpty())
-                break;
-        }
-        QApplication::processEvents(QEventLoop::AllEvents, 20);
-        item = nullptr;
-    }
-    if (!clickTreeItem128(tree, item, mods))
-        return false;
-    timer.restart();
-    while (timer.elapsed() < limitMs) {
-        QTreeWidgetItem *now = findRow();
-        if (now && now->isSelected())
-            break;
-        QApplication::processEvents(QEventLoop::AllEvents, 20);
-    }
-    return true;
+    return clickRow128(
+            tree, [=]() { return findTreeItem128(tree, kind, layerOneBased, curveIndex); }, done,
+            mods);
 }
 
 void typeText128(QWidget *w, const QString &text)
@@ -334,8 +398,18 @@ int runSuite128InspectorEditing(ApplicationWindow *)
         const double w0 = g->curve(0)->pen().widthF();
         const double w1 = g->curve(1)->pen().widthF();
         const double target = (std::fabs(w0 - 3.5) < 0.01) ? 4.0 : 3.5;
-        lineWidth->setValue(target);
-        pump128();
+        int rebuilds = 0;
+        {
+            TreeRebuildWatch128 watch(dock->objectTree());
+            lineWidth->setValue(target);
+            pump128(qMax<qint64>(300, 30LL * kTestTimingScale));
+            rebuilds = watch.count();
+        }
+        // R4T-01: the edit rebuilds the object list once; the coalesced refresh that the
+        // page's modifiedPlot starts must not rebuild it again (that second rebuild deleted the
+        // rows a click was about to use).
+        CHECK128(rebuilds == 1, "one line width edit rebuilt the object list "
+                                        << rebuilds << " times (expected once)");
         g = page->activeGraph();
         CHECK128(std::fabs(g->curve(0)->pen().widthF() - target) < 0.01
                          && std::fabs(g->curve(1)->pen().widthF() - target) < 0.01,
@@ -675,9 +749,8 @@ int runSuite128InspectorEditing(ApplicationWindow *)
                 return out;
             };
 
-            QTreeWidgetItem *legItem =
-                    findTreeItem128(dock->objectTree(), Graph::GraphSelection::LegendBox, 1);
-            CHECK128(clickTreeItem128(dock->objectTree(), legItem), "could not click the legend row");
+            CHECK128(clickTreeRow128(dock->objectTree(), Graph::GraphSelection::LegendBox, 1),
+                     "could not click the legend row");
             auto *legendPt = dock->findChild<QDoubleSpinBox *>(QStringLiteral("InspectorLegendFontSize"));
             CHECK128(legendPt != nullptr, "legend size field missing");
             CHECK128(labelShown128(dock, tr128("Legend / Note Size:")), "legend pt label missing");
@@ -699,8 +772,8 @@ int runSuite128InspectorEditing(ApplicationWindow *)
             }
 
             // Item 20: the legend header follows typing after a short pause.
-            legItem = findTreeItem128(dock->objectTree(), Graph::GraphSelection::LegendBox, 1);
-            CHECK128(clickTreeItem128(dock->objectTree(), legItem), "could not click the legend row again");
+            CHECK128(clickTreeRow128(dock->objectTree(), Graph::GraphSelection::LegendBox, 1),
+                     "could not click the legend row again");
             auto *legHeader = dock->findChild<QLineEdit *>(QStringLiteral("InspectorLegendHeaderEdit"));
             if (legHeader && legHeader->isVisibleTo(dock) && two->layersList().value(0)) {
                 const QString legBefore = two->layersList().value(0)->legend()->text();
