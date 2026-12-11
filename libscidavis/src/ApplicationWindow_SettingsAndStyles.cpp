@@ -238,6 +238,7 @@ using namespace std;
 #include <QCryptographicHash>
 #include <QScreen>
 #include <QFrame>
+#include <QLibraryInfo>
 #include <QScopedValueRollback>
 
 #ifdef Q_OS_WIN
@@ -253,6 +254,41 @@ using namespace std;
 using namespace std;
 using namespace Qwt3D;
 using namespace ApplicationWindowInternal;
+
+namespace {
+
+// Loads Qt's own strings (qtbase: "Close Tab" on MDI tabs, standard dialog buttons, ...).
+// windeployqt and the installer put them next to our catalogue as translations/qt_<lang>.qm;
+// a development run finds them in the Qt installation (qt_<lang>.qm there is a meta catalogue
+// that pulls in qtbase_<lang>.qm). The old code only looked in "<qmPath>/qt", where nothing is
+// shipped, so Qt's strings stayed in English.
+bool loadQtBaseTranslator(QTranslator *translator, const QString &qmPath, const QStringList &langs)
+{
+    if (!translator)
+        return false;
+    QStringList dirs;
+    auto addDir = [&dirs](const QString &d) {
+        if (!d.isEmpty() && !dirs.contains(d))
+            dirs << d;
+    };
+    addDir(qmPath);
+    addDir(qmPath + QStringLiteral("/qt"));
+    addDir(QCoreApplication::applicationDirPath() + QStringLiteral("/translations"));
+    addDir(QLibraryInfo::location(QLibraryInfo::TranslationsPath));
+    for (const QString &lang : langs) {
+        if (lang.isEmpty() || lang == QLatin1String("en"))
+            continue;
+        for (const QString &dir : dirs) {
+            if (translator->load(QStringLiteral("qt_") + lang, dir))
+                return true;
+            if (translator->load(QStringLiteral("qtbase_") + lang, dir))
+                return true;
+        }
+    }
+    return false;
+}
+
+} // anonymous namespace
 
 namespace ApplicationWindowInternal {
 
@@ -846,7 +882,7 @@ void registerApplicationWindowJapaneseStrings()
         add("&Activate Window", "ウィンドウをアクティブ化(&A)");
         add("Mi&nimize Window", "ウィンドウを最小化(&N)");
         add("Ma&ximize Window", "ウィンドウを最大化(&X)");
-        add("Re&size Window...", "ウィンドウサイズ変更(&S)...");
+        add("Resize Wind&ow...", "ウィンドウサイズ変更(&O)...");
         add("&Print Window", "ウィンドウを印刷(&P)");
         add("&About ToriGraph", "ToriGraph について(&A)");
         add("&Choose Help Folder...", "ヘルプフォルダを選択(&C)...");
@@ -1822,7 +1858,10 @@ void registerApplicationWindowJapaneseStrings()
 
 namespace {
 
-static void sanitizeUiTableFont(QFont &f)
+// japaneseUi: the UI language is Japanese. Then the automatic Arial UI / worksheet font gets
+// BIZ UDPGothic as its fallback for kana and kanji (Latin text stays Arial); a font the user
+// picked (any other primary family) is left alone. See ModernUiTheme::applyJapaneseUiFontFallback.
+static void sanitizeUiTableFont(QFont &f, bool japaneseUi)
 {
     const QString fam = f.family().trimmed();
     const bool isLegacyBitmapUiFont = fam.isEmpty()
@@ -1844,17 +1883,24 @@ static void sanitizeUiTableFont(QFont &f)
     if (curPt < 12.0)
         f.setPointSizeF(12.0);
     f.setStyleStrategy(QFont::PreferAntialias);
+    ModernUiTheme::applyJapaneseUiFontFallback(f, japaneseUi);
+}
+
+static bool isJapaneseUiLanguage(const QString &lang)
+{
+    return lang.startsWith(QLatin1String("ja"), Qt::CaseInsensitive);
 }
 
 } // anonymous namespace
 
 void ApplicationWindow::initFonts()
 {
-    sanitizeUiTableFont(appFont);
+    const bool jaUi = isJapaneseUiLanguage(appLanguage);
+    sanitizeUiTableFont(appFont, jaUi);
     tableTextFont = appFont;
     tableHeaderFont = appFont;
-    sanitizeUiTableFont(tableTextFont);
-    sanitizeUiTableFont(tableHeaderFont);
+    sanitizeUiTableFont(tableTextFont, jaUi);
+    sanitizeUiTableFont(tableHeaderFont, jaUi);
     plotAxesFont = QFont("Arial", 22, QFont::Normal);
     plotNumbersFont = QFont("Arial", 20);
     plotLegendFont = QFont("Arial", 18);
@@ -2047,10 +2093,16 @@ void ApplicationWindow::changeAppFont(const QFont &f)
 
 void ApplicationWindow::updateAppFonts()
 {
-    sanitizeUiTableFont(appFont);
-    if (qApp->font() != appFont)
-        qApp->setFont(appFont);
-    this->setFont(appFont);
+    sanitizeUiTableFont(appFont, isJapaneseUiLanguage(appLanguage));
+    // The BIZ UDPGothic fallback of the Japanese UI goes to the UI widget classes and the
+    // chrome below, never to the application default font or the main window (the ancestor of
+    // the graph windows): graph text is painted with fonts resolved against those, and its
+    // Japanese glyphs must not change (see ModernUiTheme::applyJapaneseUiClassFonts).
+    const QFont plainUiFont = ModernUiTheme::withoutJapaneseUiFontFallback(appFont);
+    if (qApp->font() != plainUiFont || qApp->font().families() != plainUiFont.families())
+        qApp->setFont(plainUiFont);
+    ModernUiTheme::applyJapaneseUiClassFonts(appFont);
+    this->setFont(plainUiFont);
     if (menuBar())
         menuBar()->setFont(appFont);
     if (statusBar())
@@ -2407,7 +2459,8 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     if (applicationFont.size() == 4)
         appFont = parseSavedFont(applicationFont[0], applicationFont[1], applicationFont[2],
                                  applicationFont[3]);
-    sanitizeUiTableFont(appFont);
+    const bool appFontWasSaved = applicationFont.size() == 4;
+    sanitizeUiTableFont(appFont, isJapaneseUiLanguage(appLanguage));
 
     settings.beginGroup("/Dialogs");
     d_extended_open_dialog = settings.value("/ExtendedOpenDialog", true).toBool();
@@ -2513,14 +2566,15 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     settings.beginGroup("/Tables");
     d_show_table_comments = settings.value("/DisplayComments", true).toBool();
     QStringList tableFonts = settings.value("/Fonts").toStringList();
-    if (tableFonts.size() == 8) {
+    const bool tableFontsWereSaved = tableFonts.size() == 8;
+    if (tableFontsWereSaved) {
         tableTextFont =
                 parseSavedFont(tableFonts[0], tableFonts[1], tableFonts[2], tableFonts[3]);
         tableHeaderFont =
                 parseSavedFont(tableFonts[4], tableFonts[5], tableFonts[6], tableFonts[7]);
     }
-    sanitizeUiTableFont(tableTextFont);
-    sanitizeUiTableFont(tableHeaderFont);
+    sanitizeUiTableFont(tableTextFont, isJapaneseUiLanguage(appLanguage));
+    sanitizeUiTableFont(tableHeaderFont, isJapaneseUiLanguage(appLanguage));
 
     settings.beginGroup("/Colors");
     tableBkgdColor = QColor(COLORVALUE(settings.value("/Background", "#ffffffff").toString()));
@@ -2566,6 +2620,30 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
         upgradeAutoYuGothicToArial(appFont);
         upgradeAutoYuGothicToArial(tableTextFont);
         upgradeAutoYuGothicToArial(tableHeaderFont);
+    }
+    // v10: 日本語 UI の既定 UI / テーブルフォントは欧文 Arial＋和文 BIZ UDPGothic
+    // (2026-12-10 の方針)。既定のまま (保存値なし、または v9 で Yu Gothic UI から移した Arial)
+    // のフォントだけが対象で、和文の代替に BIZ UDPGothic を付ける (下の
+    // applyJapaneseUiFontFallback)。保存値の無いフォントはシステムの書体のままにせず Arial に
+    // 揃える。利用者が選んだ他の書体 (v9 以降に選んだ Yu Gothic UI を含む) は変えない。
+    // BIZ UDPGothic が無い PC では Arial のまま (従来どおり Windows の代替) になる。
+    const bool migrateJapaneseUiFace = toriStyleVersion < 10;
+    if (migrateJapaneseUiFace) {
+        auto adoptAutoUiFace = [](QFont &f, bool wasSaved) {
+            if (!wasSaved
+                && QFontDatabase().families().contains(QStringLiteral("Arial"),
+                                                       Qt::CaseInsensitive))
+                f.setFamily(QStringLiteral("Arial"));
+        };
+        adoptAutoUiFace(appFont, appFontWasSaved);
+        adoptAutoUiFace(tableTextFont, tableFontsWereSaved);
+        adoptAutoUiFace(tableHeaderFont, tableFontsWereSaved);
+    }
+    {
+        const bool jaUi = isJapaneseUiLanguage(appLanguage);
+        ModernUiTheme::applyJapaneseUiFontFallback(appFont, jaUi);
+        ModernUiTheme::applyJapaneseUiFontFallback(tableTextFont, jaUi);
+        ModernUiTheme::applyJapaneseUiFontFallback(tableHeaderFont, jaUi);
     }
     if (migratePhase8DockAndWorksheet) {
         d_show_table_comments = true;
@@ -3163,7 +3241,7 @@ void ApplicationWindow::saveSettings()
     }
     settings.endGroup(); // LastGraphSettings
 
-    settings.setValue("/ToriGraphStyleVersion", 9);
+    settings.setValue("/ToriGraphStyleVersion", 10);
     settings.endGroup();
     /* ----------------- end group 2D Plots -------- */
 
@@ -3368,12 +3446,7 @@ void ApplicationWindow::createLanguagesList()
                     if (!appTranslator->load("scidavis_" + lng))
                         if (!appTranslator->load("scidavis_" + slng, qmPath))
                             appTranslator->load("scidavis_" + slng);
-        if (!qtTranslator->load("qt_" + appLanguage, qmPath + "/qt"))
-            if (!qtTranslator->load("qt_" + appLanguage))
-                if (!qtTranslator->load("qt_" + lng, qmPath + "/qt"))
-                    if (!qtTranslator->load("qt_" + lng))
-                        if (!qtTranslator->load("qt_" + slng, qmPath + "/qt"))
-                            qtTranslator->load("qt_" + slng);
+        loadQtBaseTranslator(qtTranslator, qmPath, QStringList{ appLanguage, lng, slng });
     }
 
     // Install built-in full Japanese translator LAST so it has top priority in Qt's LIFO stack
@@ -3426,8 +3499,7 @@ void ApplicationWindow::switchToLanguage(const QString &locale)
     if (appLanguage != "en") {
         if (!appTranslator->load("scidavis_" + appLanguage, qmPath))
             appTranslator->load("scidavis_" + appLanguage);
-        if (!qtTranslator->load("qt_" + appLanguage, qmPath + "/qt"))
-            qtTranslator->load("qt_" + appLanguage);
+        loadQtBaseTranslator(qtTranslator, qmPath, QStringList{ appLanguage });
     }
     qApp->installTranslator(appTranslator);
     qApp->installTranslator(qtTranslator);
@@ -3447,6 +3519,44 @@ void ApplicationWindow::switchToLanguage(const QString &locale)
     }
 
     insertTranslatedStrings();
+
+    // The automatic Arial UI / worksheet font takes BIZ UDPGothic for Japanese text only while
+    // the UI is Japanese; refresh it for the new language (user-picked faces stay as they are).
+    // Only the fallback changes: sizes and the fonts other code set on the chrome are kept, so
+    // this does not go through updateAppFonts().
+    {
+        const bool jaUi = isJapaneseUiLanguage(appLanguage);
+        const bool hadUiFallback = ModernUiTheme::hasJapaneseUiFontFallback(appFont);
+        const bool hadTextFallback = ModernUiTheme::hasJapaneseUiFontFallback(tableTextFont);
+        const bool hadHeaderFallback = ModernUiTheme::hasJapaneseUiFontFallback(tableHeaderFont);
+        ModernUiTheme::applyJapaneseUiFontFallback(appFont, jaUi);
+        ModernUiTheme::applyJapaneseUiFontFallback(tableTextFont, jaUi);
+        ModernUiTheme::applyJapaneseUiFontFallback(tableHeaderFont, jaUi);
+        if (hadUiFallback != ModernUiTheme::hasJapaneseUiFontFallback(appFont)) {
+            ModernUiTheme::applyJapaneseUiClassFonts(appFont);
+            QList<QWidget *> chrome{ menuBar(), statusBar(), &explorerWindow, &folders, &lv,
+                                     &logWindow };
+            if (results)
+                chrome << results;
+            for (QWidget *wd : chrome) {
+                if (!wd || !wd->testAttribute(Qt::WA_SetFont))
+                    continue;
+                QFont f = wd->font();
+                ModernUiTheme::applyJapaneseUiFontFallback(f, jaUi);
+                if (f.families() != wd->font().families())
+                    wd->setFont(f);
+            }
+        }
+        if (hadTextFallback != ModernUiTheme::hasJapaneseUiFontFallback(tableTextFont)
+            || hadHeaderFallback != ModernUiTheme::hasJapaneseUiFontFallback(tableHeaderFont)) {
+            for (MyWidget *w : windowsList()) {
+                if (auto *t = qobject_cast<Table *>(w)) {
+                    t->setTextFont(tableTextFont);
+                    t->setHeaderFont(tableHeaderFont);
+                }
+            }
+        }
+    }
 }
 
 void ApplicationWindow::switchToJapanese()

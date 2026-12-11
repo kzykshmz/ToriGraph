@@ -745,5 +745,6 @@ int runSuite163FuzzCampaignRegressions(ApplicationWindow *mw);
 int runSuite164SpecDataRegressions(ApplicationWindow *mw);
 int runSuite165SpecPlotRegressions(ApplicationWindow *mw);
 int runSuite166Gui100AndUpdater(ApplicationWindow *mw);
+int runSuite171JapaneseUiFontMenusAndOleFonts(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

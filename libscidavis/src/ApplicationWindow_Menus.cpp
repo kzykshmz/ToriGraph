@@ -4308,7 +4308,7 @@ void ApplicationWindow::createActions()
     actionMaximizeWindow = new QAction(tr("Maximi&ze Window"), this);
     connect(actionMaximizeWindow, SIGNAL(triggered()), this, SLOT(maximizeWindow()));
 
-    actionResizeWindow = new QAction(IconLoader::load("fit-page"), tr("Re&size Window..."), this);
+    actionResizeWindow = new QAction(IconLoader::load("fit-page"), tr("Resize Wind&ow..."), this);
     connect(actionResizeWindow, SIGNAL(triggered()), this, SLOT(resizeWindow()));
 
     actionPrintWindow = new QAction(IconLoader::load("print"), tr("&Print Window"), this);
@@ -5859,7 +5859,7 @@ void ApplicationWindow::translateActionsStrings()
     actionActivateWindow->setText(tr("&Activate Window"));
     actionMinimizeWindow->setText(tr("Mi&nimize Window"));
     actionMaximizeWindow->setText(tr("Maximi&ze Window"));
-    actionResizeWindow->setText(tr("Re&size Window..."));
+    actionResizeWindow->setText(tr("Resize Wind&ow..."));
     actionPrintWindow->setText(tr("&Print Window"));
     actionShowPlotGeometryDialog->setText(tr("&Layer Geometry"));
     actionEditSurfacePlot->setText(tr("&Surface..."));
