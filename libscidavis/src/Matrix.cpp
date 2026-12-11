@@ -695,8 +695,12 @@ bool Matrix::recalculate()
     int endRow = lastSelectedRow(false);
     int startCol = firstSelectedColumn(false);
     int endCol = lastSelectedColumn(false);
+    // A single cell is where the cursor stands after a click, not a selection: Set Matrix Values
+    // then fills the whole matrix, as the table's Set Column Values does for less than two
+    // selected rows (D1-04).
     const bool hasSelection =
-            (startRow >= 0 && endRow >= startRow && startCol >= 0 && endCol >= startCol);
+            (startRow >= 0 && endRow >= startRow && startCol >= 0 && endCol >= startCol)
+            && !(startRow == endRow && startCol == endCol);
     if (!hasSelection) {
         startRow = 0;
         endRow = nRows - 1;

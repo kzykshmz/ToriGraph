@@ -997,6 +997,9 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
             }
+            // a value computed over a text left in the cell replaces the text (D1-01)
+            if (d_future_table && !isUndoRedoReplaying())
+                d_future_table->dropMixedCellTextsOfValidRows(col_ptr, start_row, end_row);
             break;
         }
         default: {
@@ -4018,6 +4021,23 @@ void Table::fillSelectionDown()
         }
         if (srcInvalid)
             col->setInvalid(Interval<int>(fillFrom, lastRow), true);
+        // the filled cells take the source cell as it is shown: its number replaces a text left
+        // in them, an empty source with a text left in it fills that text (D1-01)
+        if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            const QVariantMap oldMixed = future::Table::mixedCellTextsMap(col);
+            const QString srcMixed =
+                    srcInvalid ? future::Table::mixedCellText(col, srcRow) : QString();
+            if (!oldMixed.isEmpty() || !srcMixed.isEmpty()) {
+                QVariantMap nextMixed = oldMixed;
+                for (int r = fillFrom; r <= lastRow; ++r) {
+                    if (srcMixed.isEmpty())
+                        nextMixed.remove(QString::number(r));
+                    else
+                        nextMixed.insert(QString::number(r), srcMixed);
+                }
+                d_future_table->setMixedCellTextsMapWithUndo(col, nextMixed);
+            }
+        }
     }
     d_future_table->endMacro();
 }

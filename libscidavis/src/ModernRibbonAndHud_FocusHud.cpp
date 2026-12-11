@@ -978,7 +978,7 @@ bool FocusTableDrawer::setCellValueFromDrawer(int row, int col, const QString &t
                     }
                 }
                 if (!hasAnyFinite) {
-                    colObj->setColumnMode(SciDAVis::ColumnMode::Text);
+                    future::Table::convertColumnToTextKeepingMixed(colObj);
                     colObj->setTextAt(row, trimmed);
                 } else {
                     tbl->setText(row, col, trimmed);

@@ -139,6 +139,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 166, "runSuite166Gui100AndUpdater", &runSuite166Gui100AndUpdater },
     { 169, "runSuite169RecalcLinkIntegrity", &runSuite169RecalcLinkIntegrity },
     { 170, "runSuite170SchemaHeaderAndTcpPreAuth", &runSuite170SchemaHeaderAndTcpPreAuth },
+    { 167, "runSuite167MixedTextFormulaRefsMatrixValues", &runSuite167MixedTextFormulaRefsMatrixValues },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

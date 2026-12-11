@@ -747,5 +747,6 @@ int runSuite165SpecPlotRegressions(ApplicationWindow *mw);
 int runSuite166Gui100AndUpdater(ApplicationWindow *mw);
 int runSuite169RecalcLinkIntegrity(ApplicationWindow *mw);
 int runSuite170SchemaHeaderAndTcpPreAuth(ApplicationWindow *mw);
+int runSuite167MixedTextFormulaRefsMatrixValues(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H
