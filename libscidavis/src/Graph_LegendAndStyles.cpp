@@ -358,6 +358,7 @@ void Graph::copyMarker()
         QRect rect = mrkI->rect();
         auxMrkEnd = rect.bottomRight();
         auxMrkFileName = mrkI->fileName();
+        auxMrkPixmap = mrkI->pixmap();
         selectedMarkerType = Image;
     } else
         selectedMarkerType = Text;
@@ -382,7 +383,10 @@ void Graph::pasteMarker()
         mrkL->setHeadAngle(auxArrowHeadAngle);
         mrkL->fillArrowHead(auxFilledArrowHead);
     } else if (selectedMarkerType == Image) {
-        ImageMarker *mrk = new ImageMarker(auxMrkFileName);
+        // Embedded (clipboard) images have no file to reload: rebuild from the copied pixels,
+        // as addImage(ImageMarker *) does.
+        ImageMarker *mrk = !auxMrkPixmap.isNull() ? new ImageMarker(auxMrkPixmap, auxMrkFileName)
+                                                  : new ImageMarker(auxMrkFileName);
         int imagesOnPlot = d_images.size();
         d_images.resize(++imagesOnPlot);
         d_images[imagesOnPlot - 1] = d_plot->insertMarker(mrk);
@@ -444,6 +448,7 @@ QVector<Graph::MarkerCopySpec> Graph::captureSelectedMarkers() const
                 spec.start = mrkI->origin();
                 spec.end = mrkI->rect().bottomRight();
                 spec.fileName = mrkI->fileName();
+                spec.pixmap = mrkI->pixmap();
                 specs.append(spec);
             }
         } else if (d_texts.contains(k)) {
@@ -493,7 +498,8 @@ QList<long> Graph::pasteCopiedMarkers(const QVector<MarkerCopySpec> &specs, cons
             mrkL->fillArrowHead(spec.filledHead);
             pastedKeys.append(key);
         } else if (spec.type == Image) {
-            ImageMarker *mrk = new ImageMarker(spec.fileName);
+            ImageMarker *mrk = !spec.pixmap.isNull() ? new ImageMarker(spec.pixmap, spec.fileName)
+                                                     : new ImageMarker(spec.fileName);
             const long key = d_plot->insertMarker(mrk);
             int imagesOnPlot = static_cast<int>(d_images.size());
             d_images.resize(imagesOnPlot + 1);

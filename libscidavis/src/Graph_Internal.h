@@ -204,10 +204,20 @@ inline bool isToriAxisUserLocked(const QwtPlot *plot, int axis)
             && plot->property(toriUserLockedAxisProp(axis).constData()).toBool();
 }
 
+inline QByteArray toriUserRangeAxisProp(int axis)
+{
+    return QByteArray("_toriUserRangeAxis_") + QByteArray::number(axis);
+}
+
 inline void setToriAxisUserLocked(QwtPlot *plot, int axis, bool locked)
 {
-    if (plot && axis >= 0 && axis < QwtPlot::axisCnt)
+    if (plot && axis >= 0 && axis < QwtPlot::axisCnt) {
         plot->setProperty(toriUserLockedAxisProp(axis).constData(), locked);
+        // Back to automatic: the range is no longer one the user fixed
+        // (Graph::isAxisRangeUserFixed).
+        if (!locked && plot->property(toriUserRangeAxisProp(axis).constData()).toBool())
+            plot->setProperty(toriUserRangeAxisProp(axis).constData(), false);
+    }
 }
 
 class PiecewiseBreakScaleEngine : public QwtLinearScaleEngine

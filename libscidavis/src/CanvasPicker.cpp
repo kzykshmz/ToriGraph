@@ -1294,7 +1294,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                     plotWidget->setAxisScaleDiv(axis, div);
                     if (hasBreak)
                         plotWidget->applyBreakIndicator(axis);
-                    g->setAxisUserLocked(axis, true);
+                    g->setAxisRangeUserFixed(axis, true);
                     plotWidget->syncMirrorAxisIfNeeded(axis);
                 };
 

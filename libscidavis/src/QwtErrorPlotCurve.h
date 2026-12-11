@@ -100,6 +100,13 @@ public:
     bool updateData(Table *t, const QString &colName);
     virtual bool loadData();
 
+    //! On a stacked bar master (cumulative / 100 %) the bar tops and the 100 % scale depend on
+    //! the other bars of the stack: their values, visibility, axes and removal. loadData()
+    //! caches them, so after a change to another series the bars would stay at the old tops.
+    //! Re-reads the tops (and the 100 % error scale) from the live stack without touching the
+    //! tables; Plot::replot() calls it before the autoscale. Returns true if anything moved.
+    bool syncStackedTops();
+
 private:
     virtual void draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap, int from,
                       int to) const;
@@ -114,6 +121,8 @@ private:
 
     //! Stores the error bar values
     QwtArray<double> err;
+    //! Error values before the per-category 100 % stack scale (see syncStackedTops()).
+    QwtArray<double> d_raw_err;
 
     //! Orientation of the bars: Horizontal or Vertical
     int type;

@@ -1025,16 +1025,21 @@ QString Graph::saveToString(bool saveAsTemplate)
 
         int lockMask = 0;
         int autoMask = 0;
+        int userRangeMask = 0;
         for (int a = 0; a < 4; ++a) {
             if (isAxisUserLocked(a))
                 lockMask |= (1 << a);
             if (d_plot && d_plot->axisAutoScale(a))
                 autoMask |= (1 << a);
+            if (isAxisRangeUserFixed(a))
+                userRangeMask |= (1 << a);
         }
-        s += QString("<ToriAxisLocks mask=\"%1\" autoscale=\"%2\" autoMask=\"%3\"/>\n")
+        s += QString("<ToriAxisLocks mask=\"%1\" autoscale=\"%2\" autoMask=\"%3\" "
+                     "userRange=\"%4\"/>\n")
                      .arg(lockMask)
                      .arg(m_autoscale ? 1 : 0)
-                     .arg(autoMask);
+                     .arg(autoMask)
+                     .arg(userRangeMask);
 
         // Major ticks set directly with a scale division (a style preset's tick cap, the
         // legend headroom keeping the preset's step) do not come back from re-dividing the
@@ -1881,6 +1886,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
             d_legend_rel_pos_valid = g->d_legend_rel_pos_valid;
         }
         if (Legend *dstMrk = textMarker(dstKey)) {
+            dstMrk->setAutoCallout(mrk->isAutoCallout());
             const QString remapped = remapLegendCurveTokens(dstMrk->text(), srcToDstIdx);
             if (remapped != dstMrk->text())
                 dstMrk->setText(remapped);
@@ -1944,8 +1950,11 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     }
 
     m_autoscale = g->m_autoscale;
-    for (i = 0; i < QwtPlot::axisCnt; ++i)
+    for (i = 0; i < QwtPlot::axisCnt; ++i) {
         setAxisUserLocked(i, g->isAxisUserLocked(i));
+        if (g->isAxisRangeUserFixed(i))
+            setAxisRangeUserFixed(i, true);
+    }
 
     for (int a = 0; a < 4; ++a) {
         if (!g->d_custom_tick_positions[a].isEmpty()) {
@@ -1986,10 +1995,12 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     d_template_curve_styles = g->d_template_curve_styles;
     d_group_spec = g->d_group_spec;
     d_curve_label_specs.clear();
-    const int nLblCopy = qMin(n_curves, g->curves());
-    for (int ci = 0; ci < nLblCopy; ++ci) {
-        if (g->hasCurveLabelSpec(ci))
-            setCurveLabelSpec(ci, g->curveLabelSpec(ci));
+    // The copy builds the error bars after all other curves ([A, errA, B] -> [A, B, errA]), so
+    // a source index is not the copy's index: map it through srcToDstIdx.
+    for (int ci = 0; ci < srcToDstIdx.size(); ++ci) {
+        const int dstIdx = srcToDstIdx[ci];
+        if (dstIdx >= 0 && dstIdx < n_curves && g->hasCurveLabelSpec(ci))
+            setCurveLabelSpec(dstIdx, g->curveLabelSpec(ci));
     }
 
     d_legend_visible = g->d_legend_visible;
@@ -3062,8 +3073,12 @@ bool Graph::restorePhase5Tag(const QString &line)
 
     if (s.startsWith("<ToriAxisLocks")) {
         const int mask = attrs.value("mask", "0").toInt();
-        for (int a = 0; a < 4; ++a)
+        const int userRangeMask = attrs.value("userRange", "0").toInt();
+        for (int a = 0; a < 4; ++a) {
             setAxisUserLocked(a, (mask & (1 << a)) != 0);
+            if ((mask & userRangeMask & (1 << a)) != 0)
+                setAxisRangeUserFixed(a, true);
+        }
         if (attrs.contains("autoscale")) {
             m_autoscale = (attrs.value("autoscale").toInt() != 0);
             if (d_plot)

@@ -100,6 +100,12 @@ public:
 
     int itemIndexAt(const QPoint &canvasPos) const;
 
+    //! True for a callout the program placed itself (fit / stats / gadget results, see
+    //! CurveMathTools::placeCalloutAutoAvoid). Style presets re-place only these; boxes the user
+    //! wrote or moved stay where they are. Moving the box by hand clears the mark.
+    bool isAutoCallout() const { return d_auto_callout; }
+    void setAutoCallout(bool on) { d_auto_callout = on; }
+
     void draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap, const QRect &r) const;
 
 private:
@@ -156,6 +162,9 @@ protected:
 
     int d_shadow_size_x, d_shadow_size_y;
     int d_num_columns;
+
+    //! See isAutoCallout().
+    bool d_auto_callout = false;
 };
 
 #endif
