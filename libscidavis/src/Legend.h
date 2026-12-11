@@ -103,8 +103,18 @@ public:
     //! True for a callout the program placed itself (fit / stats / gadget results, see
     //! CurveMathTools::placeCalloutAutoAvoid). Style presets re-place only these; boxes the user
     //! wrote or moved stay where they are. Moving the box by hand clears the mark.
-    bool isAutoCallout() const { return d_auto_callout; }
-    void setAutoCallout(bool on) { d_auto_callout = on; }
+    bool isAutoCallout() const { return d_auto_callout == AutoCalloutMark::Auto; }
+    void setAutoCallout(bool on)
+    {
+        d_auto_callout = on ? AutoCalloutMark::Auto : AutoCalloutMark::User;
+    }
+
+    //! Whether the box was placed by the program, by the user, or is not known: a box read from
+    //! a project written before the mark was saved. Only an unknown box may be judged by its
+    //! text (fit / stats results) when a style preset decides what to re-place.
+    enum class AutoCalloutMark { User = 0, Auto = 1, Unknown = 2 };
+    AutoCalloutMark autoCalloutMark() const { return d_auto_callout; }
+    void setAutoCalloutMark(AutoCalloutMark m) { d_auto_callout = m; }
 
     void draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap, const QRect &r) const;
 
@@ -164,7 +174,7 @@ protected:
     int d_num_columns;
 
     //! See isAutoCallout().
-    bool d_auto_callout = false;
+    AutoCalloutMark d_auto_callout = AutoCalloutMark::User;
 };
 
 #endif

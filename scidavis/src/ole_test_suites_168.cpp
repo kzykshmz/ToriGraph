@@ -12,21 +12,36 @@
                                  curve although error bars are rebuilt last;
                            168e  style presets leave a hand-placed legend, a user's framed
                                  note and a user-fixed Y range alone, while the program's own
-                                 fit callout is still marked and placed clear of the data.
+                                 fit callout is still marked and placed clear of the data;
+                           168f  (R2B-01) a fit callout the user dragged and a user note
+                                 reading "E = 70 ± 2 GPa" stay put under a preset, also after
+                                 undo / redo, duplication and save / reload; an untouched
+                                 callout is still re-placed; a project without the saved mark
+                                 falls back to the text test;
+                           168g  (R2B-02) a Y range typed into the inline axis-end editor or
+                                 given as plot.xy ylim is not widened by a preset;
+                           168h  (R2B-03) zoom history back / forward restores the
+                                 user-range mark with the range.
  ***************************************************************************/
 
 #include "ole_test_common.h"
 
 #include "ImageMarker.h"
 #include "PolynomialFit.h"
+#include "PythonAutomationServer.h"
 #include "QwtBarCurve.h"
 #include "QwtErrorPlotCurve.h"
+#include "ScalePicker.h"
 
 #include <QFile>
 #include <QImage>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QLineEdit>
 #include <QPixmap>
 #include <QRegularExpression>
 #include <QTemporaryDir>
+#include <QWheelEvent>
 #include <cmath>
 #include <iostream>
 #include <memory>
@@ -89,9 +104,8 @@ void pump168(int rounds = 6)
     }
 }
 
-std::unique_ptr<ApplicationWindow> saveAndReload168(ApplicationWindow *writer, const QString &tag)
+std::unique_ptr<ApplicationWindow> loadBytes168(const QByteArray &bytes, const QString &tag)
 {
-    const QByteArray bytes = writer->saveProjectToByteArray();
     const QString tmpPath = QDir::tempPath()
             + QStringLiteral("/torigraph_suite168_%1_%2.sciprj")
                       .arg(tag)
@@ -114,6 +128,135 @@ std::unique_ptr<ApplicationWindow> saveAndReload168(ApplicationWindow *writer, c
     CHECK168(ok, ": reload of the saved project failed (" << tag.toStdString() << ")");
     QFile::remove(tmpPath);
     return std::unique_ptr<ApplicationWindow>(r);
+}
+
+std::unique_ptr<ApplicationWindow> saveAndReload168(ApplicationWindow *writer, const QString &tag)
+{
+    return loadBytes168(writer->saveProjectToByteArray(), tag);
+}
+
+// The text box of a layer whose text equals `text` (the one placed last if several do).
+Legend *textBoxByText168(Graph *g, const QString &text)
+{
+    Legend *found = nullptr;
+    if (!g)
+        return nullptr;
+    for (int k : g->textMarkerKeys()) {
+        Legend *m = g->textMarker(k);
+        if (m && m != g->legend() && m->text() == text)
+            found = m;
+    }
+    return found;
+}
+
+// Data points of curve `ci` whose pixel falls inside the (padded) box.
+int dataHits168(Graph *g, Legend *box, int ci = 0)
+{
+    const QwtPlotCurve *cv = g ? g->curve(ci) : nullptr;
+    if (!cv || !box)
+        return -1;
+    const QRect padBox = box->rect().adjusted(-3, -3, 3, 3);
+    const QwtScaleMap xMap = g->plotWidget()->canvasMap(cv->xAxis());
+    const QwtScaleMap yMap = g->plotWidget()->canvasMap(cv->yAxis());
+    int hits = 0;
+    for (int pi = 0; pi < cv->dataSize(); ++pi) {
+        if (padBox.contains(QPoint(xMap.transform(cv->x(pi)), yMap.transform(cv->y(pi)))))
+            ++hits;
+    }
+    return hits;
+}
+
+void sendMouse168(QWidget *target, QEvent::Type type, const QPoint &pos, Qt::MouseButton button,
+                  Qt::MouseButtons buttons)
+{
+    QMouseEvent ev(type, pos, target->mapToGlobal(pos), button, buttons, Qt::NoModifier);
+    QCoreApplication::sendEvent(target, &ev);
+}
+
+// Drags a text box with the mouse as a user does: select it, then press / move / release on
+// the selection frame. Returns false when the frame could not be found.
+bool dragTextBox168(Graph *g, Legend *box, const QPoint &delta)
+{
+    long key = -1;
+    for (int k : g->textMarkerKeys()) {
+        if (g->textMarker(k) == box)
+            key = k;
+    }
+    if (key < 0)
+        return false;
+    g->setSelectedMarker(key, false);
+    pump168(2);
+    SelectionMoveResizer *sel =
+            g->plotWidget()->canvas()->findChild<SelectionMoveResizer *>();
+    if (!sel)
+        return false;
+    const QPoint p0 = box->rect().center();
+    sendMouse168(sel, QEvent::MouseButtonPress, p0, Qt::LeftButton, Qt::LeftButton);
+    sendMouse168(sel, QEvent::MouseMove, p0 + delta / 2, Qt::NoButton, Qt::LeftButton);
+    sendMouse168(sel, QEvent::MouseMove, p0 + delta, Qt::NoButton, Qt::LeftButton);
+    sendMouse168(sel, QEvent::MouseButtonRelease, p0 + delta, Qt::LeftButton, Qt::NoButton);
+    pump168(2);
+    g->deselectMarker();
+    pump168(2);
+    return true;
+}
+
+// A sent key press leaves its modifiers in QGuiApplication::keyboardModifiers() (a sent
+// release does not clear them); a press without modifiers on a throwaway widget puts the state
+// back so that later suites see no key held.
+void releaseModifiers168()
+{
+    QWidget keyReset;
+    QKeyEvent resetKey(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier);
+    QCoreApplication::sendEvent(&keyReset, &resetKey);
+}
+
+struct Rpc168
+{
+    PythonAutomationServer *srv = nullptr;
+    int id = 16800;
+    QJsonObject call(const QString &method, const QJsonObject &params)
+    {
+        QJsonObject req;
+        req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+        req[QStringLiteral("id")] = ++id;
+        req[QStringLiteral("method")] = method;
+        req[QStringLiteral("params")] = params;
+        const QJsonObject resp = srv->handleRpcRequest(req);
+        QCoreApplication::processEvents();
+        return resp;
+    }
+    static bool ok(const QJsonObject &resp) { return !resp.contains(QStringLiteral("error")); }
+};
+
+// A line+symbol curve plus a grid of points over the whole 0..10 x 0..10 canvas: no box can
+// avoid the data, so a preset that may widen the Y range does.
+MultiLayer *makeCrowdedGraph168(ApplicationWindow *w, const QString &name)
+{
+    Table *t = w->newTable(name, 11, 2);
+    for (int r = 0; r < 11; ++r) {
+        t->setCell(r, 0, double(r));
+        t->setCell(r, 1, double(r));
+    }
+    MultiLayer *ml = w->multilayerPlot(t, QStringList { name + QStringLiteral("_2") },
+                                       Graph::LineSymbols);
+    if (!ml || !ml->activeGraph())
+        return nullptr;
+    ml->resize(620, 480);
+    ml->show();
+    pump168();
+    Table *grid = w->newTable(name + QStringLiteral("G"), 21 * 21, 2);
+    for (int r = 0; r < 21 * 21; ++r) {
+        grid->setCell(r, 0, 0.5 * double(r % 21));
+        grid->setCell(r, 1, 0.5 * double(r / 21));
+    }
+    Graph *g = ml->activeGraph();
+    if (!g->insertCurve(grid, name + QStringLiteral("G_2"), Graph::Scatter))
+        return nullptr;
+    g->setScale(QwtPlot::xBottom, 0.0, 10.0);
+    g->replot();
+    pump168(2);
+    return ml;
 }
 
 void closeReader168(std::unique_ptr<ApplicationWindow> &r)
@@ -594,6 +737,386 @@ int runSuite168StackedBarsMarkersPresets(ApplicationWindow * /*mw*/)
             }
         }
     }
+
+    // -------------------------------------------------------------------------
+    // 168f (R2B-01): a dragged fit callout and a user's "E = 70 ± 2 GPa" note stay put
+    // -------------------------------------------------------------------------
+    {
+        AppGuard168 w;
+        // A falling line (top left to bottom right), dense enough that a box put on it covers
+        // points, while a box in the upper left still fits the smaller canvas of the preset
+        // (which keeps every box inside the canvas).
+        Table *t = w->newTable("T168_H", 19, 2);
+        for (int r = 0; r < 19; ++r) {
+            t->setCell(r, 0, 1.0 + 0.5 * double(r));
+            t->setCell(r, 1, 21.0 - 2.0 * (1.0 + 0.5 * double(r)));
+        }
+        MultiLayer *ml = w->multilayerPlot(t, QStringList { "T168_H_2" }, Graph::Scatter);
+        // A second graph whose fit callout nobody touches: the program may still re-place it.
+        MultiLayer *mlAuto = w->multilayerPlot(t, QStringList { "T168_H_2" }, Graph::Scatter);
+        CHECK168(ml && ml->activeGraph() && mlAuto && mlAuto->activeGraph() && ml->undoStack(),
+                 "f: failed to create plots");
+        if (ml && ml->activeGraph() && mlAuto && mlAuto->activeGraph() && ml->undoStack()) {
+            ml->resize(620, 460);
+            ml->show();
+            mlAuto->resize(620, 460);
+            mlAuto->show();
+            pump168();
+            Graph *gA = mlAuto->activeGraph();
+            LinearFit fitA(w, gA, gA->curve(0)->title().text());
+            fitA.fit();
+            Legend *autoBox = fitA.insertFitSummaryBoxOnGraph();
+            CHECK168(autoBox && autoBox->isAutoCallout(), "f: auto callout not marked");
+
+            Graph *g = ml->activeGraph();
+            LinearFit fit(w, g, g->curve(0)->title().text());
+            fit.fit();
+            Legend *callout = fit.insertFitSummaryBoxOnGraph();
+            CHECK168(callout && callout->isAutoCallout(), "f: fit callout not marked");
+            const QString noteText = QStringLiteral("E = 70 ± 2 GPa");
+            Legend *note = g->newLegend(noteText);
+            CHECK168(note && !note->isAutoCallout(), "f: user note missing or marked automatic");
+            if (callout && note && autoBox) {
+                const QString calloutText = callout->text();
+                Plot *pl = g->plotWidget();
+                QwtScaleMap xMap = pl->canvasMap(QwtPlot::xBottom);
+                QwtScaleMap yMap = pl->canvasMap(QwtPlot::yLeft);
+                // The note sits on the data line (the point x = 3.5, y = 14 just inside its top
+                // left corner), where only a re-placement would move it from.
+                note->setOrigin(QPoint(xMap.transform(3.5), yMap.transform(14.0)) - QPoint(8, 8));
+                g->replot();
+                pump168(2);
+
+                // Drag the callout by hand onto the data (the point x = 2, y = 17 inside its top
+                // left corner).
+                const QPoint target =
+                        QPoint(xMap.transform(2.0), yMap.transform(17.0)) - QPoint(8, 8);
+                CHECK168(dragTextBox168(g, callout, target - callout->rect().topLeft()),
+                         "f: could not drag the callout with the mouse");
+                CHECK168(!callout->isAutoCallout()
+                                 && callout->autoCalloutMark() == Legend::AutoCalloutMark::User,
+                         "f: dragging the callout by hand did not make it the user's");
+                CHECK168((callout->rect().topLeft() - target).manhattanLength() <= 4,
+                         "f: the drag did not move the callout onto the data");
+                CHECK168(dataHits168(g, callout) > 0 && dataHits168(g, note) > 0,
+                         "f: test setup: callout / note are expected to cover data points");
+
+                const double cx = callout->xValue(), cy = callout->yValue();
+                const double nx = note->xValue(), ny = note->yValue();
+                const int undo0 = ml->undoStack()->count();
+                ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                pump168(4);
+                CHECK168(near168(callout->xValue(), cx) && near168(callout->yValue(), cy),
+                         "f: preset moved the callout the user dragged (" << cx << ", " << cy
+                                 << ") -> (" << callout->xValue() << ", " << callout->yValue()
+                                 << ")");
+                CHECK168(near168(note->xValue(), nx) && near168(note->yValue(), ny),
+                         "f: preset moved the user's '± ' note (" << nx << ", " << ny << ") -> ("
+                                 << note->xValue() << ", " << note->yValue() << ")");
+                CHECK168(ml->undoStack()->count() == undo0 + 1, "f: preset did not push one undo");
+
+                // Undo the preset, then the drag: the program's mark comes back with the drag.
+                ml->undoStack()->undo();
+                pump168(4);
+                g = ml->activeGraph();
+                Legend *c1 = textBoxByText168(g, calloutText);
+                CHECK168(c1 && c1->autoCalloutMark() == Legend::AutoCalloutMark::User,
+                         "f: after undoing the preset the dragged callout is not the user's");
+                ml->undoStack()->undo();
+                pump168(4);
+                g = ml->activeGraph();
+                Legend *c2 = textBoxByText168(g, calloutText);
+                CHECK168(c2 && c2->isAutoCallout(),
+                         "f: undoing the drag did not give the callout back its auto mark");
+                ml->undoStack()->redo();
+                pump168(4);
+                g = ml->activeGraph();
+                Legend *c3 = textBoxByText168(g, calloutText);
+                CHECK168(c3 && c3->autoCalloutMark() == Legend::AutoCalloutMark::User
+                                 && near168(c3->xValue(), cx) && near168(c3->yValue(), cy),
+                         "f: redoing the drag did not restore the user's callout");
+                ml->undoStack()->redo();
+                pump168(4);
+                g = ml->activeGraph();
+
+                // Duplicate: the copy keeps who placed each box.
+                MultiLayer *dup = qobject_cast<MultiLayer *>(w->clone(ml));
+                CHECK168(dup && dup->activeGraph(), "f: duplicating the graph failed");
+                if (dup && dup->activeGraph()) {
+                    Legend *dc = textBoxByText168(dup->activeGraph(), calloutText);
+                    Legend *dn = textBoxByText168(dup->activeGraph(), noteText);
+                    CHECK168(dc && dn && dc->autoCalloutMark() == Legend::AutoCalloutMark::User
+                                     && dn->autoCalloutMark() == Legend::AutoCalloutMark::User,
+                             "f: the duplicate lost the user mark of the callout / note");
+                }
+
+                // Save / reload: marks survive; the preset leaves the user's boxes alone and
+                // still re-places the untouched callout.
+                const QByteArray bytes = w->saveProjectToByteArray();
+                std::unique_ptr<ApplicationWindow> rd = loadBytes168(bytes, QStringLiteral("mark"));
+                MultiLayer *mlR =
+                        rd ? qobject_cast<MultiLayer *>(rd->window(ml->objectName())) : nullptr;
+                MultiLayer *mlAR =
+                        rd ? qobject_cast<MultiLayer *>(rd->window(mlAuto->objectName())) : nullptr;
+                CHECK168(mlR && mlR->activeGraph() && mlAR && mlAR->activeGraph(),
+                         "f: reloaded graphs missing");
+                if (mlR && mlR->activeGraph() && mlAR && mlAR->activeGraph()) {
+                    Graph *gR = mlR->activeGraph();
+                    Legend *cR = textBoxByText168(gR, calloutText);
+                    Legend *nR = textBoxByText168(gR, noteText);
+                    CHECK168(cR && nR && cR->autoCalloutMark() == Legend::AutoCalloutMark::User
+                                     && nR->autoCalloutMark() == Legend::AutoCalloutMark::User,
+                             "f: after reload the callout / note are not marked as the user's");
+                    if (cR && nR) {
+                        const double rcx = cR->xValue(), rcy = cR->yValue();
+                        const double rnx = nR->xValue(), rny = nR->yValue();
+                        mlR->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                        pump168(4);
+                        CHECK168(near168(cR->xValue(), rcx) && near168(cR->yValue(), rcy)
+                                         && near168(nR->xValue(), rnx)
+                                         && near168(nR->yValue(), rny),
+                                 "f: after reload a preset moved the user's callout / note");
+                    }
+                    Graph *gAR = mlAR->activeGraph();
+                    Legend *aR = textBoxByText168(gAR, autoBox->text());
+                    CHECK168(aR && aR->isAutoCallout(),
+                             "f: the untouched callout lost its auto mark on reload");
+                    if (aR) {
+                        // Put it on the data (as an older layout could have): the preset must
+                        // still move it clear.
+                        const QwtScaleMap axm = gAR->plotWidget()->canvasMap(QwtPlot::xBottom);
+                        const QwtScaleMap aym = gAR->plotWidget()->canvasMap(QwtPlot::yLeft);
+                        aR->setOrigin(QPoint(axm.transform(5.0), aym.transform(11.0))
+                                      - QPoint(8, 8));
+                        gAR->replot();
+                        pump168(2);
+                        CHECK168(dataHits168(gAR, aR) > 0,
+                                 "f: test setup: the auto callout is expected on the data");
+                        mlAR->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                        pump168(4);
+                        CHECK168(dataHits168(gAR, aR) == 0,
+                                 "f: the preset no longer re-places the program's callout ("
+                                         << dataHits168(gAR, aR) << " points covered)");
+                    }
+                }
+                closeReader168(rd);
+
+                // A project saved before the mark existed: the boxes are of unknown origin and
+                // the fit text decides, as before.
+                QString legacy = QString::fromUtf8(bytes);
+                legacy.remove(QRegularExpression(QStringLiteral(" textAuto=\"[^\"]*\"")));
+                CHECK168(!legacy.contains(QLatin1String("textAuto=")),
+                         "f: test setup: could not strip the saved marks");
+                std::unique_ptr<ApplicationWindow> rl =
+                        loadBytes168(legacy.toUtf8(), QStringLiteral("legacy"));
+                MultiLayer *mlL =
+                        rl ? qobject_cast<MultiLayer *>(rl->window(ml->objectName())) : nullptr;
+                CHECK168(mlL && mlL->activeGraph(), "f: legacy reload missing");
+                if (mlL && mlL->activeGraph()) {
+                    Graph *gL = mlL->activeGraph();
+                    Legend *cL = textBoxByText168(gL, calloutText);
+                    CHECK168(cL && cL->autoCalloutMark() == Legend::AutoCalloutMark::Unknown,
+                             "f: a box from a project without marks is not of unknown origin");
+                    if (cL) {
+                        CHECK168(dataHits168(gL, cL) > 0,
+                                 "f: test setup: legacy callout expected on the data");
+                        // Where the user left it (the same place as in the marked project,
+                        // which the preset kept): an unknown fit box is re-placed instead.
+                        const double lx = cL->xValue(), ly = cL->yValue();
+                        mlL->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                        pump168(4);
+                        CHECK168(std::fabs(cL->xValue() - lx) > 0.05
+                                         || std::fabs(cL->yValue() - ly) > 0.05,
+                                 "f: a fit callout from an older project was not re-placed");
+                    }
+                }
+                closeReader168(rl);
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 168g (R2B-02): ranges from the inline axis-end editor and plot.xy ylim are the user's
+    // -------------------------------------------------------------------------
+    {
+        AppGuard168 w;
+        // The inline editor commits only on a graph that is on screen.
+        w->setHeadlessMode(false);
+        w->resize(1280, 860);
+        w->show();
+        pump168();
+        MultiLayer *ml = makeCrowdedGraph168(w, QStringLiteral("T168_I"));
+        CHECK168(ml && ml->activeGraph(), "g: failed to create crowded plot");
+        if (ml && ml->activeGraph()) {
+            Graph *g = ml->activeGraph();
+            Plot *pl = g->plotWidget();
+            g->setScale(QwtPlot::yLeft, 0.0, 12.0); // the program's range
+            g->replot();
+            pump168(2);
+            CHECK168(!g->isAxisRangeUserFixed(QwtPlot::yLeft),
+                     "g: a range set by the program counts as user-fixed");
+            // Double-click the top end of the Y axis and type the new maximum.
+            QwtScaleWidget *yw = pl->axisWidget(QwtPlot::yLeft);
+            QLineEdit *ed = nullptr;
+            if (yw && g->scalePicker) {
+                const QRect rc = g->scalePicker->scaleRect(yw);
+                const int topPx = yw->scaleDraw() ? int(yw->scaleDraw()->pos().y()) : rc.top();
+                const QPoint at(rc.center().x(), topPx + 6);
+                // Without an active window focus changes send no events: the test process'
+                // window would otherwise hand the focus back to the canvas, which closes the
+                // still unchanged editor before anything can be typed.
+                QApplication::setActiveWindow(nullptr);
+                QMouseEvent dbl(QEvent::MouseButtonDblClick, at, yw->mapToGlobal(at),
+                                Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+                QCoreApplication::sendEvent(yw, &dbl);
+                // Typed at once: a headless window may take the focus away (and close the
+                // unchanged editor) as soon as events are processed.
+                ed = yw->findChild<QLineEdit *>(QStringLiteral("InlineAxisScaleEdit"));
+            }
+            CHECK168(ed != nullptr && ed->isVisible(), "g: the inline axis-end editor did not open");
+            if (ed) {
+                ed->setText(QStringLiteral("10"));
+                QKeyEvent ret(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+                QCoreApplication::sendEvent(ed, &ret);
+                pump168(4);
+                const QwtScaleDiv *sd = pl->axisScaleDiv(QwtPlot::yLeft);
+                CHECK168(near168(std::max(sd->lowerBound(), sd->upperBound()), 10.0, 1e-9),
+                         "g: the inline editor did not set the Y maximum to 10");
+                CHECK168(g->isAxisRangeUserFixed(QwtPlot::yLeft),
+                         "g: a Y range typed into the inline editor is not marked as the user's");
+                ml->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                pump168(4);
+                const QwtScaleDiv *sd1 = pl->axisScaleDiv(QwtPlot::yLeft);
+                CHECK168(near168(std::min(sd1->lowerBound(), sd1->upperBound()), 0.0, 1e-9)
+                                 && near168(std::max(sd1->lowerBound(), sd1->upperBound()),
+                                            10.0, 1e-9),
+                         "g: preset widened the inline-edited Y range to ["
+                                 << sd1->lowerBound() << ", " << sd1->upperBound() << "]");
+            }
+        }
+
+        // plot.xy ylim
+        Rpc168 rpc;
+        rpc.srv = w->pythonAutomationServer();
+        CHECK168(rpc.srv != nullptr, "g: pythonAutomationServer null");
+        if (rpc.srv) {
+            QJsonArray xs, ys;
+            for (int r = 0; r < 21 * 21; ++r) {
+                xs.append(0.5 * double(r % 21));
+                ys.append(0.5 * double(r / 21));
+            }
+            const bool made =
+                    Rpc168::ok(rpc.call(QStringLiteral("table.create"),
+                                        QJsonObject { { "rows", 21 * 21 },
+                                                      { "cols", 2 },
+                                                      { "name", "T168_J" },
+                                                      { "col_names", QJsonArray { "x", "y" } } }))
+                    && Rpc168::ok(rpc.call(
+                            QStringLiteral("table.set_data_dict"),
+                            QJsonObject { { "table", "T168_J" },
+                                          { "data", QJsonObject { { "x", xs }, { "y", ys } } },
+                                          { "column_order", QJsonArray { "x", "y" } } }));
+            CHECK168(made, "g: RPC table failed");
+            const bool plotted = made
+                    && Rpc168::ok(rpc.call(QStringLiteral("plot.xy"),
+                                           QJsonObject { { "table", "T168_J" },
+                                                         { "x_col", "x" },
+                                                         { "y_cols", QJsonArray { "y" } },
+                                                         { "graph_name", "G168J" },
+                                                         { "xlim", QJsonArray { 0.0, 10.0 } },
+                                                         { "ylim", QJsonArray { 0.0, 10.0 } } }));
+            CHECK168(plotted, "g: plot.xy with ylim failed");
+            MultiLayer *mlP = plotted ? qobject_cast<MultiLayer *>(w->window("G168J")) : nullptr;
+            CHECK168(mlP && mlP->activeGraph(), "g: plot.xy graph not found");
+            if (mlP && mlP->activeGraph()) {
+                mlP->resize(620, 480);
+                mlP->show();
+                pump168();
+                Graph *g = mlP->activeGraph();
+                CHECK168(g->isAxisRangeUserFixed(QwtPlot::yLeft)
+                                 && g->isAxisRangeUserFixed(QwtPlot::xBottom),
+                         "g: plot.xy xlim / ylim are not marked as the user's range");
+                // A fit callout that cannot avoid the data asks the preset for headroom.
+                LinearFit fit(w, g, g->curve(0)->title().text());
+                fit.fit();
+                fit.insertFitSummaryBoxOnGraph();
+                pump168(2);
+                const QwtScaleDiv *sd0 = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+                const double lo0 = sd0->lowerBound(), hi0 = sd0->upperBound();
+                mlP->applyStylePreset(MultiLayer::StyleISIJJournal85mm);
+                pump168(4);
+                const QwtScaleDiv *sd1 = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+                CHECK168(near168(sd1->lowerBound(), lo0, 1e-9)
+                                 && near168(sd1->upperBound(), hi0, 1e-9),
+                         "g: preset widened the plot.xy ylim [" << lo0 << ", " << hi0 << "] -> ["
+                                 << sd1->lowerBound() << ", " << sd1->upperBound() << "]");
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 168h (R2B-03): zoom history back / forward restores the user-range mark
+    // -------------------------------------------------------------------------
+    {
+        AppGuard168 w;
+        Table *t = w->newTable("T168_K", 10, 2);
+        for (int r = 0; r < 10; ++r) {
+            t->setCell(r, 0, double(r + 1));
+            t->setCell(r, 1, double(3 * r + 2));
+        }
+        // case 0: the automatic range; case 1: a range the program set (locked, not the user's)
+        for (int kase = 0; kase < 2; ++kase) {
+            MultiLayer *ml =
+                    w->multilayerPlot(t, QStringList { "T168_K_2" }, Graph::LineSymbols);
+            CHECK168(ml && ml->activeGraph(), "h" << kase << ": failed to create plot");
+            if (!ml || !ml->activeGraph())
+                continue;
+            ml->resize(600, 450);
+            ml->show();
+            pump168();
+            Graph *g = ml->activeGraph();
+            Plot *pl = g->plotWidget();
+            QwtScaleWidget *yw = pl->axisWidget(QwtPlot::yLeft);
+            if (!yw || !g->scalePicker) {
+                CHECK168(false, "h" << kase << ": no Y scale widget / scale picker");
+                continue;
+            }
+            if (kase == 1) {
+                g->setScale(QwtPlot::yLeft, 0.0, 40.0);
+                pump168(2);
+                CHECK168(g->isAxisUserLocked(QwtPlot::yLeft),
+                         "h1: setup: the program's range is expected to lock the axis");
+            }
+            CHECK168(!g->isAxisRangeUserFixed(QwtPlot::yLeft),
+                     "h" << kase << ": setup: the Y range is already marked as the user's");
+            const QwtScaleDiv *sd0 = pl->axisScaleDiv(QwtPlot::yLeft);
+            const double lo0 = sd0->lowerBound(), hi0 = sd0->upperBound();
+
+            // Shift+wheel over the Y axis zooms it (the user's range)
+            const QPoint at = g->scalePicker->scaleRect(yw).center();
+            QWheelEvent we(QPointF(at), QPointF(yw->mapToGlobal(at)), QPoint(), QPoint(0, 120),
+                           Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(yw, &we);
+            g->scalePicker->flushPendingWheelUndo();
+            releaseModifiers168();
+            pump168(2);
+            CHECK168(g->isAxisRangeUserFixed(QwtPlot::yLeft),
+                     "h" << kase << ": Shift+wheel zoom did not mark the Y range as the user's");
+
+            CHECK168(g->stepZoomHistory(-1), "h" << kase << ": zoom back failed");
+            const QwtScaleDiv *sd1 = pl->axisScaleDiv(QwtPlot::yLeft);
+            CHECK168(near168(sd1->lowerBound(), lo0, 1e-9) && near168(sd1->upperBound(), hi0, 1e-9),
+                     "h" << kase << ": zoom back did not return to the range before the zoom");
+            CHECK168(!g->isAxisRangeUserFixed(QwtPlot::yLeft),
+                     "h" << kase << ": zoom back kept the user-range mark of the zoom");
+            CHECK168(g->stepZoomHistory(1), "h" << kase << ": zoom forward failed");
+            CHECK168(g->isAxisRangeUserFixed(QwtPlot::yLeft),
+                     "h" << kase << ": zoom forward to the zoomed range lost the user-range mark");
+        }
+    }
+
+    CHECK168(QGuiApplication::keyboardModifiers() == Qt::NoModifier,
+             ": a modifier key is still reported as held at the end of the suite");
 
     if (g168Failures > 0) {
         std::cerr << "[FAIL] Suite 168 completed with " << g168Failures << " failure(s).\n";

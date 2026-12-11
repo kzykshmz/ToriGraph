@@ -1723,10 +1723,14 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             const QString t = mrk->text().trimmed();
             if (t.isEmpty() || kPanelLabelMarkerRx.match(t).hasMatch())
                 continue;
-            // Re-place only callouts the program made (marked when it placed them; fit / stats
-            // text for boxes reloaded from a project). A framed box the user wrote or moved is
-            // the user's layout and keeps its place, font and the axis range.
-            const bool isCallout = mrk->isAutoCallout() || isFitCalloutText(t);
+            // Re-place only callouts the program made (marked when it placed them). The fit /
+            // stats text is consulted only for a box whose mark is unknown, i.e. one read from
+            // a project written before the mark was saved. A box the user wrote or moved (even
+            // one reading "E = 70 ± 2 GPa") is the user's layout and keeps its place, font and
+            // the axis range.
+            const bool isCallout = mrk->isAutoCallout()
+                    || (mrk->autoCalloutMark() == Legend::AutoCalloutMark::Unknown
+                        && isFitCalloutText(t));
             if (isCallout) {
                 double cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
                 int calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);

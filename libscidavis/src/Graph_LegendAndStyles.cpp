@@ -813,6 +813,9 @@ long Graph::insertTextMarker(const QStringList &list, int fileVersion)
 {
     QStringList fList = list;
     Legend *mrk = new Legend(d_plot);
+    // Read from a project: who placed the box is not known until the <ToriBackbones textAuto>
+    // line of the same layer says so (projects written before it was saved never do).
+    mrk->setAutoCalloutMark(Legend::AutoCalloutMark::Unknown);
     long key = d_plot->insertMarker(mrk);
 
     int texts = d_texts.size();
