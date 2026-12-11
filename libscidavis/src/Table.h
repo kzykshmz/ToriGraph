@@ -418,6 +418,12 @@ public slots:
     //! Live Worksheet F(x)= Formula Auto-Recalculation
     void setAutoRecalcFormulas(bool on);
     bool autoRecalcFormulas() const;
+    //! The sheet holds column formulas imported from Origin (LabTalk) together with the values
+    //! the file stored. Switching the recalculation mode to Auto leaves automatic recalculation
+    //! of such a sheet off (evaluating the formulas would empty the columns ToriGraph cannot
+    //! parse); a manual recalculation still evaluates them. Saved with the project.
+    bool originFormulasPending() const;
+    void setOriginFormulasPending(bool on);
     //! Evaluates only the formula columns `cols` of this worksheet, in dependency order and
     //! regardless of the recalculation mode. The dependency graph spans the formulas of every
     //! worksheet (manual ones included), so circular references -- also across worksheets -- get

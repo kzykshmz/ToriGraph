@@ -3,14 +3,16 @@
     Project              : ToriGraph
     --------------------------------------------------------------------
     Description          : Regression suite 174: Origin date columns and column
-                           formulas on .opj / .opju import (R5E-01, R5E-02).
+                           formulas on .opj / .opju import (R5E-01, R5E-02, R6I-01..03).
  ***************************************************************************/
 
-// 174a .opju (XML, written to a temp file): Date / DateTime cells are Julian days. They were
-//      written to a numeric column and converted with the 1970-01-01 base, so 2451545
-//      (2000-01-01) became 8682-02-07 and 2440587.5 became 8652-02-07. Now JD - 2440588 days
-//      after 1970-01-01 00:00 (Origin's Julian day numbers start at midnight:
-//      date(1/1/2000) = 2451545). Time cells stay a fraction of a day.
+// 174a .opju (XML, written to a temp file): Date / DateTime cells are Origin date values. They
+//      were written to a numeric column and converted with the 1970-01-01 base (the year 8682),
+//      and then read with 2440588 as 1970-01-01 (one day early). Origin's date value (@DSP=0) is
+//      the astronomical Julian day minus 0.5, days starting at midnight (OriginLab "Date and Time
+//      in Origin", FAQ-936, LabTalk date()): 2450975.890984 = 1998-06-11 21:23:01,
+//      2456721 = 2014-03-05 00:00, 2440587 = 1970-01-01 00:00, date(1/1/2000) = 2451544.
+//      Time cells stay a fraction of a day.
 // 174b .opju column formulas in Origin's LabTalk (Col(B)*10, data(1,5), normal(3)) were evaluated
 //      on import (automatic recalculation): the columns ToriGraph cannot parse were emptied and
 //      the random column got new numbers. The sheet now keeps automatic recalculation off, the
@@ -21,14 +23,23 @@
 //      reads from the file, the sheet keeps automatic recalculation off, and every Date column
 //      shows the date of the Julian day liborigin reads (none of the two files has one today;
 //      the check is reported as skipped then).
+// 174d R6I-02: the sheet keeps its imported Origin formulas pending. syncRecalcMenuState(), the
+//      Recalculation menus' aboutToShow and app.set_recalc_mode auto turned automatic
+//      recalculation back on for every sheet and evaluated the formulas, emptying C, D and E. Now
+//      they keep the file's values, also after the project is saved and opened again; a sheet
+//      without formulas follows the mode; once the sheet has no formula left the mark goes.
+// 174e R6I-03: an axis plotting a Date column took Origin's from / to as they are, half a day
+//      before the curves (which sit at the astronomical Julian day); now from / to + 0.5.
 
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
 #include "ImportOPJU.h"
+#include "PythonAutomationServer.h"
 #include "RecalcEngine.h"
 #include "Table.h"
 #include "core/column/Column.h"
+#include "future/core/datatypes/NumericDateTimeBaseFilter.h"
 #ifdef ORIGIN_IMPORT
 #include "importOPJ.h"
 #endif
@@ -38,7 +49,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonObject>
+#include <QMenu>
 #include <QTemporaryDir>
+
+#include <qwt_plot_curve.h>
+#include <qwt_scale_div.h>
 
 #include <cmath>
 #include <iostream>
@@ -129,11 +145,12 @@ QString sourceFile174(const QString &rel)
 #endif
 }
 
-// The date / time a Julian day stands for (wall clock, no time zone).
+// The date / time an Origin date value (astronomical Julian day - 0.5) stands for (wall clock,
+// no time zone).
 QDateTime wallFromJulian174(double jd)
 {
     return QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)
-            .addMSecs(std::llround((jd - 2440588.0) * 86400000.0));
+            .addMSecs(std::llround((jd - 2440587.0) * 86400000.0));
 }
 
 bool sameWall174(const QDateTime &got, const QDateTime &want)
@@ -237,6 +254,7 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
     QTemporaryDir tmp;
     CHECK174(tmp.isValid(), "174: temp dir");
 
+    const QString opjuPath = tmp.filePath(QStringLiteral("dates174.opju"));
     // ---------------- 174a / 174b: .opju ----------------
     {
         const QByteArray xml = QByteArray(
@@ -244,7 +262,7 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
                 "<OriginProject name=\"P174\">\n"
                 "  <Spreadsheet name=\"Book174\">\n"
                 "    <Column name=\"A\" type=\"X\" dataType=\"date\"><Data>"
-                "<Cell>2451545</Cell><Cell>2440588</Cell><Cell>2451545.25</Cell></Data></Column>\n"
+                "<Cell>2450975.890984</Cell><Cell>2456721</Cell><Cell>2440587</Cell></Data></Column>\n"
                 "    <Column name=\"B\" type=\"Y\"><Data>"
                 "<Cell>1</Cell><Cell>2</Cell><Cell>3</Cell></Data></Column>\n"
                 "    <Column name=\"C\" type=\"Y\" formula=\"Col(B)*10\"><Data>"
@@ -256,7 +274,7 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
                 "    <Column name=\"F\" type=\"Y\" formula=\"col(B)*2\"><Data>"
                 "<Cell>7</Cell><Cell>7</Cell><Cell>7</Cell></Data></Column>\n"
                 "    <Column name=\"G\" type=\"Y\" dataType=\"datetime\"><Data>"
-                "<Cell>2459581.25</Cell><Cell>2440588</Cell><Cell>2451544.5</Cell></Data></Column>\n"
+                "<Cell>2459580.25</Cell><Cell>2440587</Cell><Cell>2451543.5</Cell></Data></Column>\n"
                 "    <Column name=\"H\" type=\"Y\" dataType=\"time\"><Data>"
                 "<Cell>0.5</Cell><Cell>0.25</Cell><Cell>0.75</Cell></Data></Column>\n"
                 "  </Spreadsheet>\n"
@@ -265,15 +283,14 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
                 "    <Column name=\"B\" type=\"Y\"><Data><Cell>3</Cell><Cell>4</Cell></Data></Column>\n"
                 "  </Spreadsheet>\n"
                 "</OriginProject>\n");
-        const QString path = tmp.filePath(QStringLiteral("dates174.opju"));
-        QFile f(path);
+        QFile f(opjuPath);
         CHECK174(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "174a: cannot write .opju");
         f.write(makeStoreZip174(QStringLiteral("Project.xml"), xml));
         f.close();
 
         AppWinGuard174 app(new ApplicationWindow());
         QString err;
-        const bool ok = ImportOPJU::importFile(app, path, &err);
+        const bool ok = ImportOPJU::importFile(app, opjuPath, &err);
         QCoreApplication::processEvents();
         CHECK174(ok, "174a: ImportOPJU failed: " << err.toStdString());
         Table *t = app->table(QStringLiteral("Book174"));
@@ -284,22 +301,21 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
             CHECK174(a >= 0 && t->column(a)->columnMode() == SciDAVis::ColumnMode::DateTime,
                      "174a: column A is not a date/time column");
             if (a >= 0) {
-                const double jd[] = { 2451545.0, 2440588.0, 2451545.25 };
+                // OriginLab's own examples (the first one rounded to the second)
+                const QDateTime want[] = {
+                    QDateTime(QDate(1998, 6, 11), QTime(21, 23, 1), Qt::UTC),
+                    QDateTime(QDate(2014, 3, 5), QTime(0, 0), Qt::UTC),
+                    QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC),
+                };
+                const char *const src[] = { "2450975.890984", "2456721", "2440587" };
                 for (int r = 0; r < 3; ++r) {
                     const QDateTime got = t->column(a)->dateTimeAt(r);
-                    const QDateTime want = wallFromJulian174(jd[r]);
-                    CHECK174(sameWall174(got, want), "174a: A row " << r << " (JD " << jd[r]
-                                                                    << ") is " << wallStr174(got)
-                                                                    << ", expected "
-                                                                    << wallStr174(want));
+                    const QDateTime gotWall(got.date(), got.time(), Qt::UTC);
+                    const qint64 diffMs = got.isValid() ? gotWall.msecsTo(want[r]) : 1LL << 40;
+                    CHECK174(std::llabs(diffMs) <= 1000,
+                             "174a: A row " << r << " (" << src[r] << ") is " << wallStr174(got)
+                                            << ", expected " << wallStr174(want[r]));
                 }
-                CHECK174(t->column(a)->dateTimeAt(0).date() == QDate(2000, 1, 1),
-                         "174a: JD 2451545 is not 2000-01-01 but "
-                                 << wallStr174(t->column(a)->dateTimeAt(0)));
-                CHECK174(sameWall174(t->column(a)->dateTimeAt(1),
-                                     QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)),
-                         "174a: JD 2440588 is not 1970-01-01 00:00 but "
-                                 << wallStr174(t->column(a)->dateTimeAt(1)));
             }
             // DateTime column G
             const int g = colIndex174(t, QStringLiteral("G"));
@@ -308,10 +324,15 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
             if (g >= 0) {
                 const QDateTime want0(QDate(2022, 1, 1), QTime(6, 0), Qt::UTC);
                 CHECK174(sameWall174(t->column(g)->dateTimeAt(0), want0),
-                         "174a: G row 0 (JD 2459581.25) is "
+                         "174a: G row 0 (2459580.25) is "
                                  << wallStr174(t->column(g)->dateTimeAt(0))
                                  << ", expected 2022-01-01 06:00");
-                const double jd[] = { 2459581.25, 2440588.0, 2451544.5 };
+                const QDateTime want2(QDate(1999, 12, 31), QTime(12, 0), Qt::UTC);
+                CHECK174(sameWall174(t->column(g)->dateTimeAt(2), want2),
+                         "174a: G row 2 (2451543.5) is "
+                                 << wallStr174(t->column(g)->dateTimeAt(2))
+                                 << ", expected 1999-12-31 12:00");
+                const double jd[] = { 2459580.25, 2440587.0, 2451543.5 };
                 for (int r = 0; r < 3; ++r) {
                     const QDateTime got = t->column(g)->dateTimeAt(r);
                     CHECK174(sameWall174(got, wallFromJulian174(jd[r])),
@@ -485,6 +506,200 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
 #else
     std::cout << "[INFO] 174c: built without ORIGIN_IMPORT, .opj checks skipped\n";
 #endif
+
+    // ---------------- 174d: imported Origin formulas stay pending (R6I-02) ----------------
+    {
+        // C, D, E keep the file's values and the sheet stays off
+        auto checkKept = [](ApplicationWindow *app, const std::string &tag) {
+            Table *t = app->table(QStringLiteral("Book174"));
+            CHECK174(t != nullptr, "174d (" << tag << "): Book174 missing");
+            if (!t)
+                return;
+            CHECK174(t->originFormulasPending(),
+                     "174d (" << tag << "): the sheet lost the pending Origin formula mark");
+            CHECK174(!t->autoRecalcFormulas(),
+                     "174d (" << tag << "): automatic recalculation was turned back on");
+            struct Expect
+            {
+                const char *col;
+                double v[3];
+            };
+            const Expect ex[] = { { "C", { 10, 20, 30 } },
+                                  { "D", { 1, 2, 3 } },
+                                  { "E", { 0.25, -1.5, 0.75 } } };
+            for (const Expect &e : ex) {
+                const int c = colIndex174(t, QString::fromLatin1(e.col));
+                CHECK174(c >= 0, "174d (" << tag << "): column " << e.col << " missing");
+                if (c < 0)
+                    continue;
+                Column *col = t->column(c);
+                for (int r = 0; r < 3; ++r) {
+                    CHECK174(!col->isInvalid(r) && col->valueAt(r) == e.v[r],
+                             "174d (" << tag << "): column " << e.col << " row " << r << " is "
+                                      << (col->isInvalid(r) ? std::string("empty")
+                                                            : std::to_string(col->valueAt(r)))
+                                      << ", file value " << e.v[r]);
+                }
+            }
+            Table *plain = app->table(QStringLiteral("Plain174"));
+            CHECK174(plain && !plain->originFormulasPending(),
+                     "174d (" << tag << "): Plain174 missing or marked");
+        };
+        // every way the mode is shown or set
+        auto exercise = [&](ApplicationWindow *app, PythonAutomationServer &srv,
+                            const std::string &tag) {
+            app->syncRecalcMenuState();
+            QCoreApplication::processEvents();
+            checkKept(app, tag + ", syncRecalcMenuState");
+            CHECK174(app->recalcMenu != nullptr, "174d: no Recalculation menu");
+            if (app->recalcMenu) {
+                emit app->recalcMenu->aboutToShow();
+                QCoreApplication::processEvents();
+                checkKept(app, tag + ", Recalculation menu aboutToShow");
+            }
+            for (QMenu *m : app->findChildren<QMenu *>(QStringLiteral("OriginMenu_Recalculation"))) {
+                emit m->aboutToShow();
+                QCoreApplication::processEvents();
+                checkKept(app, tag + ", Origin Recalculation menu aboutToShow");
+            }
+            int id = 17400;
+            auto rpc = [&](const QString &mode) {
+                QJsonObject req;
+                req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+                req[QStringLiteral("id")] = ++id;
+                req[QStringLiteral("method")] = QStringLiteral("app.set_recalc_mode");
+                req[QStringLiteral("params")] = QJsonObject{ { QStringLiteral("mode"), mode } };
+                const QJsonObject resp = srv.handleRpcRequest(req);
+                QCoreApplication::processEvents();
+                CHECK174(!resp.contains(QStringLiteral("error")),
+                         "174d (" << tag << "): app.set_recalc_mode " << mode.toStdString()
+                                  << " failed");
+            };
+            rpc(QStringLiteral("manual"));
+            rpc(QStringLiteral("auto"));
+            checkKept(app, tag + ", app.set_recalc_mode auto");
+            Table *plain = app->table(QStringLiteral("Plain174"));
+            CHECK174(plain && plain->autoRecalcFormulas(),
+                     "174d (" << tag << "): Plain174 did not follow the Auto mode");
+            app->setRecalcModeAuto();
+            QCoreApplication::processEvents();
+            checkKept(app, tag + ", setRecalcModeAuto");
+        };
+
+        const QString prj = tmp.filePath(QStringLiteral("pending174.sciprj"));
+        {
+            AppWinGuard174 app(new ApplicationWindow());
+            PythonAutomationServer srv(app);
+            QString err;
+            CHECK174(ImportOPJU::importFile(app, opjuPath, &err),
+                     "174d: ImportOPJU failed: " << err.toStdString());
+            QCoreApplication::processEvents();
+            checkKept(app, "after import");
+            exercise(app, srv, "imported");
+            CHECK174(app->saveFolder(app->projectFolder(), prj), "174d: saving the project failed");
+            QFile f(prj);
+            CHECK174(f.open(QIODevice::ReadOnly)
+                             && f.readAll().contains("origin_formulas_pending=\"1\""),
+                     "174d: the saved project has no origin_formulas_pending mark");
+        }
+        {
+            AppWinGuard174 app(new ApplicationWindow());
+            PythonAutomationServer srv(app);
+            CHECK174(app->loadProject(prj), "174d: reopening the saved project failed");
+            QCoreApplication::processEvents();
+            checkKept(app, "reopened");
+            exercise(app, srv, "reopened");
+
+            // once no formula is left on the sheet, it follows the mode again
+            if (Table *t = app->table(QStringLiteral("Book174"))) {
+                for (int c = 0; c < t->numCols(); ++c)
+                    t->column(c)->clearFormulas();
+                app->setRecalcModeManual();
+                app->setRecalcModeAuto();
+                QCoreApplication::processEvents();
+                CHECK174(!t->originFormulasPending() && t->autoRecalcFormulas(),
+                         "174d: a sheet without formulas kept the mark / stayed off in Auto");
+            }
+        }
+    }
+
+    // ---------------- 174e: Date axis range (R6I-03) ----------------
+    {
+        const QByteArray xml = QByteArray(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                "<OriginProject name=\"P174e\">\n"
+                "  <Spreadsheet name=\"Dates174e\">\n"
+                "    <Column name=\"A\" type=\"X\" dataType=\"date\"><Data>"
+                "<Cell>2456721</Cell><Cell>2456722</Cell><Cell>2456723</Cell></Data></Column>\n"
+                "    <Column name=\"B\" type=\"Y\"><Data>"
+                "<Cell>1</Cell><Cell>2</Cell><Cell>3</Cell></Data></Column>\n"
+                "  </Spreadsheet>\n"
+                "  <Graph name=\"GDate174e\">\n"
+                "    <Layer>\n"
+                "      <Curve table=\"Dates174e\" x=\"A\" y=\"B\" type=\"line\"/>\n"
+                "      <XAxis from=\"2456721\" to=\"2456723\"/>\n"
+                "      <YAxis from=\"0\" to=\"4\"/>\n"
+                "    </Layer>\n"
+                "  </Graph>\n"
+                "</OriginProject>\n");
+        const QString path = tmp.filePath(QStringLiteral("dateaxis174.opju"));
+        QFile f(path);
+        CHECK174(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "174e: cannot write .opju");
+        f.write(makeStoreZip174(QStringLiteral("Project.xml"), xml));
+        f.close();
+
+        AppWinGuard174 app(new ApplicationWindow());
+        QString err;
+        CHECK174(ImportOPJU::importFile(app, path, &err),
+                 "174e: ImportOPJU failed: " << err.toStdString());
+        QCoreApplication::processEvents();
+        Graph *g = nullptr;
+        for (MyWidget *w : app->windowsList()) {
+            if (auto *ml = qobject_cast<MultiLayer *>(w)) {
+                if (ml->activeGraph() && ml->activeGraph()->curves() > 0) {
+                    g = ml->activeGraph();
+                    break;
+                }
+            }
+        }
+        CHECK174(g != nullptr, "174e: the date graph was not imported");
+        if (g && g->plotWidget()) {
+            QwtPlotCurve *cv = g->curve(0);
+            CHECK174(cv && cv->dataSize() == 3, "174e: the curve has no 3 points");
+            const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
+            CHECK174(sd != nullptr, "174e: no x scale");
+            if (cv && cv->dataSize() == 3 && sd) {
+                const double lo = std::min(sd->lowerBound(), sd->upperBound());
+                const double hi = std::max(sd->lowerBound(), sd->upperBound());
+                // the curve's first / last points are Origin's from / to, so they sit on the ends
+                CHECK174(std::fabs(cv->x(0) - lo) < 1e-6 && std::fabs(cv->x(2) - hi) < 1e-6,
+                         "174e: x axis " << std::fixed << lo << " .. " << hi << " but the curve x "
+                                         << cv->x(0) << " .. " << cv->x(2));
+                // 2014-03-05 00:00 as a cell in this PC's zone (2456721.5 in UTC)
+                const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(
+                        QDateTime(QDate(2014, 3, 5), QTime(0, 0), Qt::UTC));
+                const double want = cell.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+                CHECK174(std::fabs(lo - want) < 1e-6,
+                         "174e: x axis starts at " << std::fixed << lo << ", expected " << want
+                                                   << " (2014-03-05 00:00)");
+            }
+            // the conversion itself: + 0.5 in UTC, i.e. the zone offset of that date otherwise
+            for (const double v : { 2456721.0, 2450975.890984, 2440587.0, 2459580.25 }) {
+                const double got = ImportOPJU::originDateToPlotCoordinate(v);
+                const QDateTime wall = QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)
+                                               .addMSecs(std::llround((v - 2440587.0) * 86400000.0));
+                const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(wall);
+                const double want = v + 0.5 - cell.offsetFromUtc() / 86400.0;
+                CHECK174(std::fabs(got - want) < 1e-6,
+                         "174e: originDateToPlotCoordinate(" << std::fixed << v << ") = " << got
+                                                             << ", expected " << want);
+            }
+            const QwtScaleDiv *sy = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+            CHECK174(sy && std::fabs(std::min(sy->lowerBound(), sy->upperBound())) < 1e-9
+                             && std::fabs(std::max(sy->lowerBound(), sy->upperBound()) - 4.0) < 1e-9,
+                     "174e: the numeric y axis was shifted");
+        }
+    }
 
     if (g174Failures) {
         std::cerr << "[FAIL] Suite 174: " << g174Failures << " check(s) failed\n";

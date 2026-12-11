@@ -863,7 +863,13 @@ public slots:
     void setRecalcModeAuto();
     void setRecalcModeManual();
     void setRecalcModeDisabled();
+    //! Only updates the check marks of the recalculation actions (menu aboutToShow, AU
+    //! right-click); worksheets are not touched.
     void syncRecalcMenuState();
+    //! Applies the current recalculation mode to every worksheet (an explicit mode switch).
+    //! Switching to Auto recalculates the worksheets it turns on, except those whose imported
+    //! Origin formulas wait with the file's values (Table::originFormulasPending()).
+    void applyRecalcModeToTables();
     void recalculatePendingLinksNow();
     void repeatLinearFitForAllCurves();
     void repeatNormalizationForAllCurves();

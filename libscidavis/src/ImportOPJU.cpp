@@ -23,6 +23,7 @@
 #include "future/core/column/Column.h"
 #include "future/core/datatypes/DateTime2StringFilter.h"
 #include "future/core/datatypes/Double2StringFilter.h"
+#include "future/core/datatypes/NumericDateTimeBaseFilter.h"
 
 #include <qwt_plot_curve.h>
 #include <qwt_symbol.h>
@@ -90,10 +91,19 @@ constexpr qint64 kMaxMatrixCells = 25000000LL; // 25M cells (~200 MB max)
 constexpr int kMaxWorksheetCols = 100000;
 constexpr int kMaxWorksheetRows = 25000000;
 constexpr qint64 kMaxWorksheetCells = 25000000LL;
-// Origin keeps dates as Julian day numbers whose days start at midnight (2451545 =
-// 2000-01-01 00:00, so 1970-01-01 00:00 is 2440588), while a DateTime column
-// reads a number as days since 1970-01-01 00:00 (NumericDateTimeBaseFilter).
-constexpr double kJulianDayUnixEpoch = 2440588.0;
+// Origin's date value (the default @DSP=0) is the astronomical Julian day minus 0.5, so its days
+// start at midnight: 1998-06-11 21:23:01 = 2450975.890984, date(3/5/2014) = 2456721,
+// date(1/1/2000) = 2451544, and the Unix epoch 1970-01-01 00:00 is 2440587 (OriginLab:
+// "Date and Time in Origin", FAQ-936, LabTalk date(); liborigin's doubleToPosixTime() uses the same
+// origin). A DateTime column reads a number as days since 1970-01-01 00:00
+// (NumericDateTimeBaseFilter). A project saved with @DSP=1 stores the astronomical Julian day
+// (0.5 larger, days start at noon) and would come out 12 hours late; the Project.xml read here
+// carries no such setting, so the default is assumed.
+constexpr double kJulianDayUnixEpoch = 2440587.0;
+// Curves put a DateTime cell at the astronomical Julian day (PlotCurve, ScaleDraw), 0.5 more than
+// Origin's value (in UTC), so the from / to of an axis showing Date / DateTime values move with
+// them (ImportOPJU::originDateToPlotCoordinate).
+constexpr double kOriginDateAxisShift = 0.5;
 // Cells (values and text cells) one .opju file may decode to in all: each dataset or column is
 // capped at kMaxWorksheetRows, but a file of many small ones expanded without bound (~400 MB).
 constexpr qint64 kMaxOpjuParseCells = 50000000LL;
@@ -2621,6 +2631,9 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
     int xoffset = 0;
     QHash<QString, Table *> tableMap;
     QVector<QPair<MyWidget *, QString>> windowFolderAssignments;
+    // Date / DateTime columns: an axis plotting them holds Origin date values (see
+    // kOriginDateAxisShift).
+    QSet<const Column *> originDateCols;
 
     // 1. Import Worksheets / Tables
     int tableVisCount = 0;
@@ -2690,6 +2703,8 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     : ((src.dataType == OpjuDataType::Time) ? QStringLiteral("hh:mm:ss")
                                                             : QStringLiteral("yyyy-MM-dd hh:mm:ss"));
             bool populatedDate = false;
+            if (src.dataType == OpjuDataType::Date || src.dataType == OpjuDataType::DateTime)
+                originDateCols.insert(col);
             if (isDateLike && src.hasNumeric && !src.numericValues.isEmpty()) {
                 col->setColumnMode(SciDAVis::ColumnMode::Numeric);
                 const int nRows = std::min(src.numericValues.size(), maxRows);
@@ -2786,6 +2801,10 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
         }
         if (prevAutoRecalc && !sheetHasFormula)
             table->setAutoRecalcFormulas(true);
+        // also when the import ran in Manual mode: a later switch to Auto leaves this sheet off
+        // (ApplicationWindow::applyRecalcModeToTables)
+        if (sheetHasFormula)
+            table->setOriginFormulasPending(true);
 
         if (ws.hidden) {
             mw->hideWindow(table);
@@ -3031,7 +3050,14 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
             if (!layer.title.isEmpty())
                 graph->setTitle(resolveLegendPlaceholders(layer.title, layer.curves, mw, tableMap));
 
-            // Axis scales (Linear / Log10)
+            // Axis scales (Linear / Log10). An axis plotting a Date / DateTime column holds
+            // Origin date values; the curves sit at the astronomical Julian day, 0.5 later.
+            auto isOriginDateCol = [&](const Column *c) {
+                return c && c->columnMode() == SciDAVis::ColumnMode::DateTime
+                        && originDateCols.contains(c);
+            };
+            const bool xDate = isOriginDateCol(firstXCol);
+            const bool yDate = isOriginDateCol(firstYCol);
             auto applyAxisScale = [&](int qwtAxis, const OpjuAxis &ax) {
                 if (!ax.configured)
                     return;
@@ -3040,8 +3066,15 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     int st = ax.scaleType;
                     if (st == 1 && (ax.minVal <= 0.0 || ax.maxVal <= 0.0))
                         st = 0; // guard log10 against non-positive bounds
-                    graph->setScale(qwtAxis, ax.minVal, ax.maxVal, ax.step, ax.majorTicks,
-                                    ax.minorTicks, st, ax.inverted);
+                    const bool horizontal =
+                            (qwtAxis == QwtPlot::xBottom || qwtAxis == QwtPlot::xTop);
+                    const bool isDate = (st == 0) && (horizontal ? xDate : yDate);
+                    const double lo =
+                            isDate ? ImportOPJU::originDateToPlotCoordinate(ax.minVal) : ax.minVal;
+                    const double hi =
+                            isDate ? ImportOPJU::originDateToPlotCoordinate(ax.maxVal) : ax.maxVal;
+                    graph->setScale(qwtAxis, lo, hi, ax.step, ax.majorTicks, ax.minorTicks, st,
+                                    ax.inverted);
                 } else if (ax.scaleType == 1) {
                     // Log10 requested without explicit range: keep positive autoscale bounds
                     graph->setScale(qwtAxis, 0.1, 100.0, 0.0, ax.majorTicks, ax.minorTicks, 1,
@@ -4077,6 +4110,24 @@ void torigraphSetOpjuParseCellBudgetForTesting(qint64 cells);
 void torigraphSetOpjuParseCellBudgetForTesting(qint64 cells)
 {
     g_opjuParseCellBudget = cells > 0 ? cells : kMaxOpjuParseCells;
+}
+
+double ImportOPJU::originDateToPlotCoordinate(double originDate)
+{
+    // The wall-clock time the value stands for, as a DateTime cell holds it (local wall clock,
+    // NumericDateTimeBaseFilter::localWallClock), then PlotCurve's coordinate of that cell.
+    const double days = originDate - kJulianDayUnixEpoch;
+    if (!std::isfinite(days) || std::fabs(days) > 3.0e6)
+        return originDate + kOriginDateAxisShift;
+    const double whole = std::floor(days);
+    const qint64 ms = std::llround((days - whole) * 86400000.0);
+    const QDateTime wall = QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)
+                                   .addDays(static_cast<qint64>(whole))
+                                   .addMSecs(ms);
+    const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(wall);
+    if (!cell.isValid())
+        return originDate + kOriginDateAxisShift;
+    return cell.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
 }
 
 bool ImportOPJU::isZipOpjuFile(const QString &fileName)

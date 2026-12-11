@@ -8204,6 +8204,8 @@ AU: ON	自動: ON
 AU: OFF	自動: OFF
 AU: ON *	自動: ON *
 AU: OFF *	自動: OFF *
+AU: ON (sheet OFF)	自動: ON (シート OFF)
+Auto Recalculate is ON, but this worksheet keeps it off (its formulas were imported from Origin with the file's values). Use Recalculate Now to evaluate them.	自動再計算はオンですが、このワークシートはオフのままです (式はファイルの値とともに Origin から取り込まれました)。式を評価するには「今すぐ再計算」を使います。
 Active Window Indicator	アクティブウィンドウ表示
 Worksheet Selection Statistics	ワークシート選択統計
 Cursor or Cell Coordinate	カーソルまたはセル座標
