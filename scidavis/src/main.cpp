@@ -425,6 +425,9 @@ int main(int argc, char **argv)
         appIcon.addFile(QStringLiteral(":/appicon-128"), QSize(128, 128));
         app.setWindowIcon(appIcon);
     }
+    // Kana / kanji in Arial (and other Latin) graph text: BIZ UDPGothic instead of the Windows
+    // fallback, before any font is resolved (R8X-03, PDF ToUnicode of 日 / 力).
+    ModernUiTheme::installJapaneseGraphFontSubstitutes();
     ToriGraphCrash::installCrashHandler();
     ToriGraphCrash::runCrashSelfTestIfRequested(); // TORIGRAPH_CRASH_SELFTEST only
 

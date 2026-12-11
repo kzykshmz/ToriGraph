@@ -82,8 +82,21 @@ public:
     // default font or on an ancestor of a graph: QPainter resolves every font against the
     // application font (and on screen against the widget font), so a Japanese axis title in an
     // Arial graph would then also be drawn in BIZ UDPGothic, on screen and in exported figures.
+    // (Graph text now gets BIZ UDPGothic for kana / kanji through the font substitutes below,
+    // in every UI language, which keeps graph fonts themselves unchanged.)
     // Call it after every QApplication::setFont(font) (which clears the class fonts).
     static void applyJapaneseUiClassFonts(const QFont &uiFont);
+    // Graph text (R8X-03): registers BIZ UDPGothic as the font substitute of the Latin faces a
+    // graph uses (Arial, Times New Roman, ...), so kana and kanji in those faces are drawn in
+    // BIZ UDPGothic and Latin text keeps its own face. Without it Windows falls back to Yu
+    // Gothic UI, whose PDF ToUnicode map gives 日 / 力 as the Kangxi radicals U+2F47 / U+2F12
+    // (Qt picks the lowest code point of a shared glyph), so the PDF text cannot be searched.
+    // Call once after the QApplication is created and before any widget or font is used.
+    // Does nothing (returns an empty list) when BIZ UDPGothic is not installed; otherwise
+    // returns the faces that now have the substitute.
+    static QStringList installJapaneseGraphFontSubstitutes();
+    // The faces installJapaneseGraphFontSubstitutes() gives the substitute.
+    static QStringList japaneseGraphSubstitutedFamilies();
     // True while a keyboard-focus ring is shown around `w` (tests / diagnostics).
     static bool keyboardFocusRingTargets(const QWidget *w);
 
