@@ -118,6 +118,7 @@
 #include "QwtBarCurve.h"
 #include "QwtHistogram.h"
 #include "BoxCurve.h"
+#include "MenuDisposal.h"
 #include "QwtPieCurve.h"
 #include "RecalcEngine.h"
 #include "Table.h"
@@ -611,8 +612,7 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
             "}"));
     QMenu *statusMenu = new QMenu(d_canvas_status_pill);
     auto populateStatusMenu = [this, statusMenu]() {
-        qDeleteAll(statusMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-        statusMenu->clear();
+        MenuDisposal::clearWithSubmenusDeferred(statusMenu);
         QAction *actLockAspect = statusMenu->addAction(tr("Lock Aspect Ratio"));
         actLockAspect->setCheckable(true);
         actLockAspect->setChecked(d_keep_aspect_ratio);

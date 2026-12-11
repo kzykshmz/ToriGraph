@@ -15,6 +15,7 @@
 #include "GraphInspectorDock.h"
 #include "IconLoader.h"
 #include "Matrix.h"
+#include "MenuDisposal.h"
 #include "ModernUiTheme.h"
 #include "MultiLayer.h"
 #include "MyWidget.h"
@@ -267,7 +268,7 @@ void OriginStyleUiManager::buildOriginMenus()
             if (!d_app || !d_menu_recalc)
                 return;
             d_app->syncRecalcMenuState();
-            d_menu_recalc->clear();
+            MenuDisposal::clearDeferred(d_menu_recalc);
             if (!d_app->recalcMenu)
                 return;
             for (QAction *a : d_app->recalcMenu->actions()) {
@@ -605,8 +606,10 @@ void OriginStyleUiManager::buildOriginMenus()
     connect(d_menu_window, &QMenu::aboutToShow, this, [this]() {
         if (!d_app || !d_menu_window)
             return;
+        // Empty the Origin Window menu first: while it still shows the actions of the classic
+        // Window menu, windowsMenuAboutToShow() cannot delete them and they piled up.
+        MenuDisposal::clearDeferred(d_menu_window);
         d_app->windowsMenuAboutToShow();
-        d_menu_window->clear();
         if (d_app->windowsMenu)
             d_menu_window->addActions(d_app->windowsMenu->actions());
     });
@@ -645,8 +648,7 @@ void OriginStyleUiManager::populateFileMenu()
 {
     if (!d_app || !d_menu_file)
         return;
-    qDeleteAll(d_menu_file->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_file->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_file);
 
     QMenu *newSub = d_menu_file->addMenu(tr("&New"));
     newSub->setObjectName(QStringLiteral("OriginMenu_File_New"));
@@ -739,7 +741,7 @@ void OriginStyleUiManager::populateEditMenu()
 {
     if (!d_app || !d_menu_edit)
         return;
-    d_menu_edit->clear();
+    MenuDisposal::clearDeferred(d_menu_edit);
 
     if (d_app->actionUndo)
         d_menu_edit->addAction(d_app->actionUndo);
@@ -794,10 +796,10 @@ void OriginStyleUiManager::populateViewMenu()
 {
     if (!d_app || !d_menu_view)
         return;
-    d_menu_view->clear();
+    MenuDisposal::clearDeferred(d_menu_view);
 
     if (d_menu_toolbars) {
-        d_menu_toolbars->clear();
+        MenuDisposal::clearDeferred(d_menu_toolbars);
         for (QToolBar *tb : originToolBars()) {
             if (tb && tb->toggleViewAction())
                 d_menu_toolbars->addAction(tb->toggleViewAction());
@@ -859,7 +861,7 @@ void OriginStyleUiManager::populateDataMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_data)
         return;
-    d_menu_data->clear();
+    MenuDisposal::clearDeferred(d_menu_data);
 
     if (kind == WindowKind::Graph2D) {
         if (d_app->actionEditCurveRange)
@@ -899,8 +901,7 @@ void OriginStyleUiManager::populatePlotMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_plot)
         return;
-    qDeleteAll(d_menu_plot->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_plot->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_plot);
 
     auto makeSub = [this](const QString &objName, const QString &title) -> QMenu * {
         QMenu *sub = d_menu_plot->addMenu(title);
@@ -1045,8 +1046,7 @@ void OriginStyleUiManager::populateColumnMenu(Table *tbl)
         if (d_last_col_menu_table->d_future_table)
             disconnect(d_menu_column, nullptr, d_last_col_menu_table->d_future_table, nullptr);
     }
-    qDeleteAll(d_menu_column->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_column->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_column);
     d_last_col_menu_table = tbl;
 
     if (tbl && tbl->d_future_table) {
@@ -1068,8 +1068,7 @@ void OriginStyleUiManager::populateWorksheetMenu(Table *tbl)
         if (d_last_ws_menu_table->d_future_table)
             disconnect(d_menu_worksheet, nullptr, d_last_ws_menu_table->d_future_table, nullptr);
     }
-    qDeleteAll(d_menu_worksheet->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_worksheet->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_worksheet);
     d_last_ws_menu_table = tbl;
 
     if (tbl && tbl->d_future_table) {
@@ -1101,8 +1100,7 @@ void OriginStyleUiManager::populateGraphMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_graph)
         return;
-    qDeleteAll(d_menu_graph->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_graph->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_graph);
 
     if (kind == WindowKind::Graph3D) {
         if (d_act_replot)
@@ -1225,8 +1223,7 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
         if (d_last_mat_menu_matrix->d_future_matrix)
             disconnect(d_menu_matrix, nullptr, d_last_mat_menu_matrix->d_future_matrix, nullptr);
     }
-    qDeleteAll(d_menu_matrix->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_matrix->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_matrix);
     d_last_mat_menu_matrix = mat;
 
     d_act_mat_formula.clear();
@@ -1288,8 +1285,7 @@ void OriginStyleUiManager::populateFormatMenu(WindowKind kind, MyWidget *w)
 {
     if (!d_app || !d_menu_format)
         return;
-    qDeleteAll(d_menu_format->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_format->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_format);
 
     if (kind == WindowKind::Table) {
         // A-13: Column Properties lives in Column menu; Format keeps Type & Format and view/size items
@@ -1402,7 +1398,7 @@ void OriginStyleUiManager::populateInsertMenu()
 {
     if (!d_app || !d_menu_insert)
         return;
-    d_menu_insert->clear();
+    MenuDisposal::clearDeferred(d_menu_insert);
 
     if (d_app->actionAddText)
         d_menu_insert->addAction(d_app->actionAddText);
@@ -1428,8 +1424,7 @@ void OriginStyleUiManager::populateAnalysisMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_analysis)
         return;
-    qDeleteAll(d_menu_analysis->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_analysis->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_analysis);
 
     if (kind == WindowKind::Matrix) {
         if (d_app->actionMatrixFFT2D)
@@ -1508,8 +1503,7 @@ void OriginStyleUiManager::populateStatisticsMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_statistics)
         return;
-    qDeleteAll(d_menu_statistics->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_statistics->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_statistics);
 
     auto makeSub = [this](const QString &objName, const QString &title) -> QMenu * {
         QMenu *sub = d_menu_statistics->addMenu(title);
@@ -1570,7 +1564,7 @@ void OriginStyleUiManager::populateGadgetsMenu()
 {
     if (!d_app || !d_menu_gadgets)
         return;
-    d_menu_gadgets->clear();
+    MenuDisposal::clearDeferred(d_menu_gadgets);
     if (d_app->gadgetsMenu) {
         for (QAction *a : d_app->gadgetsMenu->actions())
             d_menu_gadgets->addAction(a);
@@ -1581,7 +1575,7 @@ void OriginStyleUiManager::populateConnectivityMenu()
 {
     if (!d_app || !d_menu_connectivity)
         return;
-    d_menu_connectivity->clear();
+    MenuDisposal::clearDeferred(d_menu_connectivity);
     if (d_app->actionOpenPythonConsole)
         d_menu_connectivity->addAction(d_app->actionOpenPythonConsole);
     if (d_app->actionRunPythonScript)
@@ -1607,7 +1601,7 @@ void OriginStyleUiManager::populateToolsMenu(WindowKind kind)
 {
     if (!d_app || !d_menu_tools)
         return;
-    d_menu_tools->clear();
+    MenuDisposal::clearDeferred(d_menu_tools);
 
     if (kind == WindowKind::Note) {
         if (d_app->actionNoteExecute)
@@ -1640,8 +1634,7 @@ void OriginStyleUiManager::populatePreferencesMenu()
 {
     if (!d_app || !d_menu_preferences)
         return;
-    qDeleteAll(d_menu_preferences->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    d_menu_preferences->clear();
+    MenuDisposal::clearWithSubmenusDeferred(d_menu_preferences);
 
     if (d_act_options)
         d_menu_preferences->addAction(d_act_options);
@@ -1672,7 +1665,7 @@ void OriginStyleUiManager::populateHelpMenu()
 {
     if (!d_app || !d_menu_help)
         return;
-    d_menu_help->clear();
+    MenuDisposal::clearDeferred(d_menu_help);
     if (d_app->help) {
         for (QAction *a : d_app->help->actions())
             d_menu_help->addAction(a);
@@ -1826,8 +1819,8 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     if (d_menu_window) {
         d_menu_window->setEnabled(true);
         if (d_app->windowsMenu) {
+            MenuDisposal::clearDeferred(d_menu_window);
             d_app->windowsMenuAboutToShow();
-            d_menu_window->clear();
             if (!d_app->windowsMenu->actions().isEmpty()) {
                 d_menu_window->addActions(d_app->windowsMenu->actions());
             } else {

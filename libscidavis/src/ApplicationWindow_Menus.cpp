@@ -266,6 +266,7 @@ using namespace std;
 #include "ApplicationWindow_Internal.h"
 #include "LayoutLint.h"
 #include "GuiEventRecorder.h"
+#include "MenuDisposal.h"
 
 using namespace std;
 using namespace Qwt3D;
@@ -1295,10 +1296,12 @@ void ApplicationWindow::initMainMenu()
     plot3DMenu->addAction(actionGrayMap);
 
     matrixMenu = new QMenu(this);
+    matrixMenu->setObjectName(QStringLiteral("ClassicMatrixMenu"));
     matrixMenu->setFont(appFont);
     matrixMenu->setTitle(tr("&Matrix"));
 
     tableMenu = new QMenu(this);
+    tableMenu->setObjectName(QStringLiteral("ClassicTableMenu"));
     tableMenu->setFont(appFont);
     tableMenu->setTitle(tr("&Table"));
 
@@ -1815,7 +1818,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
     if (scriptingMenu && scriptingMenu->menuAction())
         scriptingMenu->menuAction()->setVisible(true);
 
-    scriptingMenu->clear();
+    MenuDisposal::clearDeferred(scriptingMenu);
     if (actionOpenPythonConsole)
         scriptingMenu->addAction(actionOpenPythonConsole);
     if (actionRunPythonScript)
@@ -1868,7 +1871,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
             actionShowExportASCIIDialog->setEnabled(false);
             // file->setItemEnabled (closeID,true);
 
-            format->clear();
+            MenuDisposal::clearDeferred(format);
             format->addAction(actionShowPlotDialog);
             format->addSeparator();
             format->addAction(actionShowScaleDialog);
@@ -1925,7 +1928,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
                 actionCopyGraphOle->setEnabled(true);
             // file->setItemEnabled (closeID,true);
 
-            format->clear();
+            MenuDisposal::clearDeferred(format);
             format->addAction(actionShowPlotDialog);
             format->addAction(actionShowScaleDialog);
             format->addAction(actionShowAxisDialog);
@@ -1941,8 +1944,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
             exportPlot->setEnabled(false);
             // file->setItemEnabled (closeID,true);
 
-            qDeleteAll(tableMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-            tableMenu->clear();
+            MenuDisposal::clearWithSubmenusDeferred(tableMenu);
             static_cast<Table *>(w)->d_future_table->fillProjectMenu(tableMenu);
             for (QAction *ta : tableMenu->actions()) {
                 if (!ta)
@@ -1971,8 +1973,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
         } else if (w->inherits("Matrix")) {
             desiredMenus << plot3DMenu;
 
-            qDeleteAll(matrixMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-            matrixMenu->clear();
+            MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
             static_cast<Matrix *>(w)->d_future_matrix->fillProjectMenu(matrixMenu);
             for (QAction *ma : matrixMenu->actions()) {
                 if (!ma)
@@ -2814,7 +2815,7 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
 
 void ApplicationWindow::windowsMenuAboutToShow()
 {
-    windowsMenu->clear();
+    MenuDisposal::clearDeferred(windowsMenu);
     if (actionTabbedWorkspaceView) {
         actionTabbedWorkspaceView->setChecked(isTabbedWorkspaceView());
         windowsMenu->addAction(actionTabbedWorkspaceView);
@@ -6878,7 +6879,7 @@ void ApplicationWindow::rebuildFramePresetsMenu()
 {
     if (!framePresetsMenu)
         return;
-    framePresetsMenu->clear();
+    MenuDisposal::clearDeferred(framePresetsMenu);
     if (actionFrameBoxInward)
         framePresetsMenu->addAction(actionFrameBoxInward);
     if (actionFrameBoxPlain)
@@ -6909,8 +6910,7 @@ void ApplicationWindow::rebuildStylePresetsMenu()
 {
     if (!stylePresetsMenu)
         return;
-    qDeleteAll(stylePresetsMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    stylePresetsMenu->clear();
+    MenuDisposal::clearWithSubmenusDeferred(stylePresetsMenu);
     if (actionStyleISIJ)
         stylePresetsMenu->addAction(actionStyleISIJ);
     if (actionStyleSlide)
