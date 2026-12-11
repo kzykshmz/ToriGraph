@@ -22,17 +22,24 @@
 // 173e Dixon Q below the tabulated 10 % point: p is only "> 0.10" (NaN with a note), not
 //      1 - 0.9 q / c10 (n = 3, q = 0.6 gave 0.43; the true p is about 0.78). Above it the table
 //      interpolation is unchanged.
+// 173f The same p values through JSON-RPC (R4E-05): stats.anova_oneway had its own
+//      studentized-range / Dunnett integrals (k = 3, df = 1.08: 0.0514 instead of 0.0500) and
+//      now calls the GUI functions; stats.normality gives anderson_darling_p (null below 8
+//      values) and stats.outlier gives the Dixon p_value_note.
 
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
 #include "GraphStatsAndSurfaceFit.h"
+#include "PythonAutomationServer.h"
 #include "Table.h"
 #include "core/column/Column.h"
 
 #include <gsl/gsl_cdf.h>
 
 #include <QApplication>
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QVariant>
 
 #include <cmath>
@@ -366,6 +373,170 @@ int runSuite173StatsPValuesSmallSamples(ApplicationWindow *mw)
                              && o.outlierRows.size() == 1,
                      "173e: Dixon n=5 Q 0.8 must keep p " << pWant << " and flag 2.5, got "
                                                           << o.pValue);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // 173f JSON-RPC: stats.anova_oneway / stats.normality / stats.outlier
+    // ---------------------------------------------------------------------------------------
+    {
+        PythonAutomationServer *srv = mw->pythonAutomationServer();
+        CHECK173(srv != nullptr, "173f: pythonAutomationServer null");
+        int rpcId = 17300;
+        auto rpc = [&](const QString &method, const QJsonObject &params) -> QJsonObject {
+            QJsonObject req;
+            req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            req[QStringLiteral("id")] = ++rpcId;
+            req[QStringLiteral("method")] = method;
+            req[QStringLiteral("params")] = params;
+            const QJsonObject resp = srv->handleRpcRequest(req);
+            QCoreApplication::processEvents();
+            if (resp.contains(QStringLiteral("error")))
+                std::cerr << "[INFO] 173f " << method.toStdString() << " error: "
+                          << resp.value(QStringLiteral("error"))
+                                     .toObject()
+                                     .value(QStringLiteral("message"))
+                                     .toString()
+                                     .toStdString()
+                          << "\n";
+            return resp.value(QStringLiteral("result")).toObject();
+        };
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        auto num = [nan](const QJsonValue &v) { return v.isDouble() ? v.toDouble() : nan; };
+        auto compP = [&](const QJsonObject &res, const char *a, const char *b) -> double {
+            for (const QJsonValue &v : res.value(QLatin1String("comparisons")).toArray()) {
+                const QJsonObject c = v.toObject();
+                if (c.value(QLatin1String("group_a")).toString() == QLatin1String(a)
+                    && c.value(QLatin1String("group_b")).toString() == QLatin1String(b))
+                    return num(c.value(QLatin1String("p_adj")));
+            }
+            return nan;
+        };
+        struct Exp
+        {
+            const char *a;
+            const char *b;
+            double p;
+        };
+
+        if (srv) {
+            Table *t = makeTable173(mw, QStringLiteral("AnovaRpc173"),
+                                    QStringList() << "A" << "B" << "C",
+                                    { { 10.0, 12.0 }, { 15.5 }, { 24.0 } });
+            Table *g = makeTable173(mw, QStringLiteral("GamesHowellRpc173"),
+                                    QStringList() << "A" << "B" << "C",
+                                    { { 14.0, 15.0 },
+                                      { 4.0, 4.1, 4.2, 4.3, 4.4 },
+                                      { 5.0, 5.2, 5.4, 5.6, 5.8 } });
+            CHECK173(t && g, "173f: ANOVA tables not created");
+            if (t && g) {
+                const QJsonArray cols{ QStringLiteral("A"), QStringLiteral("B"),
+                                       QStringLiteral("C") };
+                // Tukey HSD, N - k = 1 (the scipy references of 173c).
+                QJsonObject r = rpc(QStringLiteral("stats.anova_oneway"),
+                                    QJsonObject{ { "table", t->name() },
+                                                 { "cols", cols },
+                                                 { "posthoc", "tukey" } });
+                const Exp tukey[] = { { "A", "B", 0.3448923539 },
+                                      { "A", "C", 0.1262071364 },
+                                      { "B", "C", 0.2191973651 } };
+                for (const Exp &e : tukey) {
+                    const double p = compP(r, e.a, e.b);
+                    std::cout << "[INFO] 173f RPC Tukey " << e.a << " vs " << e.b << ": " << p
+                              << " (scipy " << e.p << ")\n";
+                    CHECK173(near173(p, e.p, 1e-5), "173f: RPC Tukey (df 1) " << e.a << " vs "
+                                                                              << e.b << " p_adj "
+                                                                              << p << ", scipy "
+                                                                              << e.p);
+                }
+                // Dunnett against A, N - k = 1.
+                r = rpc(QStringLiteral("stats.anova_oneway"),
+                        QJsonObject{ { "table", t->name() },
+                                     { "cols", cols },
+                                     { "posthoc", "dunnett" },
+                                     { "control", "A" } });
+                const Exp dunnett[] = { { "B", "A", 0.3224971468 }, { "C", "A", 0.1173711789 } };
+                for (const Exp &e : dunnett) {
+                    const double p = compP(r, e.a, e.b);
+                    std::cout << "[INFO] 173f RPC Dunnett " << e.a << " vs " << e.b << ": " << p
+                              << " (scipy " << e.p << ")\n";
+                    CHECK173(near173(p, e.p, 1e-5), "173f: RPC Dunnett (df 1) "
+                                                            << e.a << " vs " << e.b << " p_adj "
+                                                            << p << ", scipy " << e.p);
+                }
+                // Games-Howell, Welch df 1.04 / 1.16 / 5.88.
+                r = rpc(QStringLiteral("stats.anova_oneway"),
+                        QJsonObject{ { "table", g->name() },
+                                     { "cols", cols },
+                                     { "posthoc", "games_howell" } });
+                const Exp gh[] = { { "A", "B", 0.04219392773 },
+                                   { "A", "C", 0.03685121173 },
+                                   { "B", "C", 0.0007286101639 } };
+                for (const Exp &e : gh) {
+                    const double p = compP(r, e.a, e.b);
+                    std::cout << "[INFO] 173f RPC Games-Howell " << e.a << " vs " << e.b << ": "
+                              << p << " (scipy " << e.p << ")\n";
+                    CHECK173(near173(p, e.p, 1e-5), "173f: RPC Games-Howell "
+                                                            << e.a << " vs " << e.b << " p_adj "
+                                                            << p << ", scipy " << e.p);
+                }
+            }
+
+            // stats.normality: anderson_darling_p (null below 8 values), ks_p null below 5.
+            Table *n3 = makeTable173(mw, QStringLiteral("NormRpc173_n3"), QStringList() << "X",
+                                     { { 1, 2, 10 } });
+            Table *n10 = makeTable173(mw, QStringLiteral("NormRpc173_n10"), QStringList() << "X",
+                                      { { 0.1, 0.2, 0.3, 0.5, 0.8, 1.3, 2.1, 3.4, 5.5, 8.9 } });
+            CHECK173(n3 && n10, "173f: normality tables not created");
+            if (n3 && n10) {
+                const QJsonObject a = rpc(QStringLiteral("stats.normality"),
+                                          QJsonObject{ { "table", n3->name() }, { "col", "X" } });
+                std::cout << "[INFO] 173f RPC normality n=3: ks_p "
+                          << (a.value("ks_p").isNull() ? "null" : "set") << ", anderson_darling_p "
+                          << (a.contains("anderson_darling_p")
+                                      ? (a.value("anderson_darling_p").isNull() ? "null" : "set")
+                                      : "missing")
+                          << "\n";
+                CHECK173(a.value("ok").toBool() && a.value("ks_p").isNull()
+                                 && a.contains("anderson_darling_p")
+                                 && a.value("anderson_darling_p").isNull()
+                                 && a.value("shapiro_wilk_p").isDouble(),
+                         "173f: RPC normality n=3 must give ks_p and anderson_darling_p null");
+                const QJsonObject b = rpc(QStringLiteral("stats.normality"),
+                                          QJsonObject{ { "table", n10->name() }, { "col", "X" } });
+                const double adP = num(b.value("anderson_darling_p"));
+                std::cout << "[INFO] 173f RPC normality n=10: anderson_darling_p " << adP
+                          << " (nortest 0.01482101581)\n";
+                CHECK173(nearRel173(adP, 0.01482101581, 1e-6)
+                                 && nearRel173(num(b.value("ks_p")), 0.1148515495, 1e-6),
+                         "173f: RPC normality n=10 anderson_darling_p " << adP
+                                                                        << ", nortest 0.01482");
+            }
+
+            // stats.outlier Dixon: below the 10 % point p_value is null with p_value_note.
+            Table *dx = makeTable173(mw, QStringLiteral("DixonRpc173"),
+                                     QStringList() << "S" << "O",
+                                     { { 0.0, 0.6, 1.0 }, { 1.0, 1.1, 1.2, 1.3, 2.5 } });
+            CHECK173(dx != nullptr, "173f: Dixon table not created");
+            if (dx) {
+                const QJsonObject s = rpc(QStringLiteral("stats.outlier"),
+                                          QJsonObject{ { "table", dx->name() },
+                                                       { "col", "S" },
+                                                       { "method", "dixon" } });
+                std::cout << "[INFO] 173f RPC Dixon n=3: p_value "
+                          << (s.value("p_value").isNull() ? "null" : "set") << ", note '"
+                          << s.value("p_value_note").toString().toStdString() << "'\n";
+                CHECK173(s.value("p_value").isNull()
+                                 && s.value("p_value_note").toString() == QLatin1String("p > 0.10"),
+                         "173f: RPC Dixon n=3 must give p_value null and p_value_note 'p > 0.10'");
+                const QJsonObject o = rpc(QStringLiteral("stats.outlier"),
+                                          QJsonObject{ { "table", dx->name() },
+                                                       { "col", "O" },
+                                                       { "method", "dixon" } });
+                CHECK173(o.value("p_value").isDouble() && o.contains("p_value_note")
+                                 && o.value("p_value_note").toString().isEmpty(),
+                         "173f: RPC Dixon n=5 must keep p_value and an empty p_value_note");
+            }
         }
     }
 
