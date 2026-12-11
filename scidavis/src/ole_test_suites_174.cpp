@@ -3,7 +3,7 @@
     Project              : ToriGraph
     --------------------------------------------------------------------
     Description          : Regression suite 174: Origin date columns and column
-                           formulas on .opj / .opju import (R5E-01, R5E-02, R6I-01..03).
+                           formulas on .opj / .opju import (R5E-01, R5E-02, R6I-01..03, R7R-01).
  ***************************************************************************/
 
 // 174a .opju (XML, written to a temp file): Date / DateTime cells are Origin date values. They
@@ -30,6 +30,11 @@
 //      without formulas follows the mode; once the sheet has no formula left the mark goes.
 // 174e R6I-03: an axis plotting a Date column took Origin's from / to as they are, half a day
 //      before the curves (which sit at the astronomical Julian day); now from / to + 0.5.
+//      R7R-01: an axis plotting a Time column (a fraction of a day, written as that time on
+//      1970-01-01) kept Origin's 0.25 .. 0.75 while the curve sat at 2440587.x, so every point
+//      fell outside it. Date, DateTime and Time .opju axes now end at the curve's first / last
+//      point; the .opj conversion (ImportOPJ::axisPlotRange from the tick label type) is checked
+//      on a built Origin::GraphAxis, as no .opj sample has a Time axis.
 
 #include "ole_test_common.h"
 
@@ -623,35 +628,70 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
         }
     }
 
-    // ---------------- 174e: Date axis range (R6I-03) ----------------
+    // ---------------- 174e: Date / DateTime / Time axis range (R6I-03, R7R-01) ----------------
+    // Where a curve puts a cell whose wall clock is `wall` (read in this PC's zone).
+    auto plotCoordOfWall174 = [](const QDateTime &wall) {
+        const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(wall);
+        return cell.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
+    };
+    using AxisKind174 = ImportOPJU::OriginAxisValueKind;
+    struct AxisCase174
     {
-        const QByteArray xml = QByteArray(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                "<OriginProject name=\"P174e\">\n"
-                "  <Spreadsheet name=\"Dates174e\">\n"
-                "    <Column name=\"A\" type=\"X\" dataType=\"date\"><Data>"
-                "<Cell>2456721</Cell><Cell>2456722</Cell><Cell>2456723</Cell></Data></Column>\n"
-                "    <Column name=\"B\" type=\"Y\"><Data>"
-                "<Cell>1</Cell><Cell>2</Cell><Cell>3</Cell></Data></Column>\n"
-                "  </Spreadsheet>\n"
-                "  <Graph name=\"GDate174e\">\n"
-                "    <Layer>\n"
-                "      <Curve table=\"Dates174e\" x=\"A\" y=\"B\" type=\"line\"/>\n"
-                "      <XAxis from=\"2456721\" to=\"2456723\"/>\n"
-                "      <YAxis from=\"0\" to=\"4\"/>\n"
-                "    </Layer>\n"
-                "  </Graph>\n"
-                "</OriginProject>\n");
-        const QString path = tmp.filePath(QStringLiteral("dateaxis174.opju"));
+        const char *tag;
+        const char *dataType;
+        const char *cells;
+        const char *from;
+        const char *to;
+        QDateTime wallFrom; // the wall clock Origin's from / to stand for
+        QDateTime wallTo;
+    };
+    const AxisCase174 axisCases174[] = {
+        { "date", "date",
+          "<Cell>2456721</Cell><Cell>2456722</Cell><Cell>2456723</Cell>", "2456721", "2456723",
+          QDateTime(QDate(2014, 3, 5), QTime(0, 0), Qt::UTC),
+          QDateTime(QDate(2014, 3, 7), QTime(0, 0), Qt::UTC) },
+        { "datetime", "datetime",
+          "<Cell>2456721.25</Cell><Cell>2456721.5</Cell><Cell>2456721.75</Cell>", "2456721.25",
+          "2456721.75", QDateTime(QDate(2014, 3, 5), QTime(6, 0), Qt::UTC),
+          QDateTime(QDate(2014, 3, 5), QTime(18, 0), Qt::UTC) },
+        // R7R-01: a Time cell is a fraction of a day, written as that time on 1970-01-01; the
+        // from / to stayed 0.25 .. 0.75 and every point fell outside the axis
+        { "time", "time", "<Cell>0.25</Cell><Cell>0.5</Cell><Cell>0.75</Cell>", "0.25", "0.75",
+          QDateTime(QDate(1970, 1, 1), QTime(6, 0), Qt::UTC),
+          QDateTime(QDate(1970, 1, 1), QTime(18, 0), Qt::UTC) },
+    };
+    for (const AxisCase174 &ac : axisCases174) {
+        const std::string tag = std::string("174e[") + ac.tag + "]";
+        const QByteArray xml = QByteArray("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                                          "<OriginProject name=\"P174e\">\n"
+                                          "  <Spreadsheet name=\"Dates174e\">\n"
+                                          "    <Column name=\"A\" type=\"X\" dataType=\"")
+                + ac.dataType + "\"><Data>" + ac.cells
+                + "</Data></Column>\n"
+                  "    <Column name=\"B\" type=\"Y\"><Data>"
+                  "<Cell>1</Cell><Cell>2</Cell><Cell>3</Cell></Data></Column>\n"
+                  "  </Spreadsheet>\n"
+                  "  <Graph name=\"GDate174e\">\n"
+                  "    <Layer>\n"
+                  "      <Curve table=\"Dates174e\" x=\"A\" y=\"B\" type=\"line\"/>\n"
+                  "      <XAxis from=\""
+                + ac.from + "\" to=\"" + ac.to
+                + "\"/>\n"
+                  "      <YAxis from=\"0\" to=\"4\"/>\n"
+                  "    </Layer>\n"
+                  "  </Graph>\n"
+                  "</OriginProject>\n";
+        const QString path =
+                tmp.filePath(QStringLiteral("dateaxis174_%1.opju").arg(QLatin1String(ac.tag)));
         QFile f(path);
-        CHECK174(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "174e: cannot write .opju");
+        CHECK174(f.open(QIODevice::WriteOnly | QIODevice::Truncate), tag << ": cannot write .opju");
         f.write(makeStoreZip174(QStringLiteral("Project.xml"), xml));
         f.close();
 
         AppWinGuard174 app(new ApplicationWindow());
         QString err;
         CHECK174(ImportOPJU::importFile(app, path, &err),
-                 "174e: ImportOPJU failed: " << err.toStdString());
+                 tag << ": ImportOPJU failed: " << err.toStdString());
         QCoreApplication::processEvents();
         Graph *g = nullptr;
         for (MyWidget *w : app->windowsList()) {
@@ -662,44 +702,98 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
                 }
             }
         }
-        CHECK174(g != nullptr, "174e: the date graph was not imported");
-        if (g && g->plotWidget()) {
-            QwtPlotCurve *cv = g->curve(0);
-            CHECK174(cv && cv->dataSize() == 3, "174e: the curve has no 3 points");
-            const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
-            CHECK174(sd != nullptr, "174e: no x scale");
-            if (cv && cv->dataSize() == 3 && sd) {
-                const double lo = std::min(sd->lowerBound(), sd->upperBound());
-                const double hi = std::max(sd->lowerBound(), sd->upperBound());
-                // the curve's first / last points are Origin's from / to, so they sit on the ends
-                CHECK174(std::fabs(cv->x(0) - lo) < 1e-6 && std::fabs(cv->x(2) - hi) < 1e-6,
-                         "174e: x axis " << std::fixed << lo << " .. " << hi << " but the curve x "
-                                         << cv->x(0) << " .. " << cv->x(2));
-                // 2014-03-05 00:00 as a cell in this PC's zone (2456721.5 in UTC)
-                const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(
-                        QDateTime(QDate(2014, 3, 5), QTime(0, 0), Qt::UTC));
-                const double want = cell.toMSecsSinceEpoch() / 86400000.0 + 2440587.5;
-                CHECK174(std::fabs(lo - want) < 1e-6,
-                         "174e: x axis starts at " << std::fixed << lo << ", expected " << want
-                                                   << " (2014-03-05 00:00)");
+        CHECK174(g != nullptr, tag << ": the graph was not imported");
+        if (!g || !g->plotWidget())
+            continue;
+        QwtPlotCurve *cv = g->curve(0);
+        CHECK174(cv && cv->dataSize() == 3, tag << ": the curve has no 3 points");
+        const QwtScaleDiv *sd = g->plotWidget()->axisScaleDiv(QwtPlot::xBottom);
+        CHECK174(sd != nullptr, tag << ": no x scale");
+        if (cv && cv->dataSize() == 3 && sd) {
+            const double lo = std::min(sd->lowerBound(), sd->upperBound());
+            const double hi = std::max(sd->lowerBound(), sd->upperBound());
+            double xmin = cv->x(0), xmax = cv->x(0);
+            for (int i = 1; i < 3; ++i) {
+                xmin = std::min(xmin, cv->x(i));
+                xmax = std::max(xmax, cv->x(i));
             }
-            // the conversion itself: + 0.5 in UTC, i.e. the zone offset of that date otherwise
-            for (const double v : { 2456721.0, 2450975.890984, 2440587.0, 2459580.25 }) {
-                const double got = ImportOPJU::originDateToPlotCoordinate(v);
-                const QDateTime wall = QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)
-                                               .addMSecs(std::llround((v - 2440587.0) * 86400000.0));
-                const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(wall);
-                const double want = v + 0.5 - cell.offsetFromUtc() / 86400.0;
-                CHECK174(std::fabs(got - want) < 1e-6,
-                         "174e: originDateToPlotCoordinate(" << std::fixed << v << ") = " << got
-                                                             << ", expected " << want);
-            }
-            const QwtScaleDiv *sy = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
-            CHECK174(sy && std::fabs(std::min(sy->lowerBound(), sy->upperBound())) < 1e-9
-                             && std::fabs(std::max(sy->lowerBound(), sy->upperBound()) - 4.0) < 1e-9,
-                     "174e: the numeric y axis was shifted");
+            // the curve's first / last points are Origin's from / to, so they sit on the ends
+            CHECK174(std::fabs(xmin - lo) < 1e-6 && std::fabs(xmax - hi) < 1e-6,
+                     tag << ": x axis " << std::fixed << lo << " .. " << hi << " but the curve x "
+                         << xmin << " .. " << xmax);
+            const double wantLo = plotCoordOfWall174(ac.wallFrom);
+            const double wantHi = plotCoordOfWall174(ac.wallTo);
+            CHECK174(std::fabs(lo - wantLo) < 1e-6 && std::fabs(hi - wantHi) < 1e-6,
+                     tag << ": x axis " << std::fixed << lo << " .. " << hi << ", expected "
+                         << wantLo << " .. " << wantHi);
         }
+        const QwtScaleDiv *sy = g->plotWidget()->axisScaleDiv(QwtPlot::yLeft);
+        CHECK174(sy && std::fabs(std::min(sy->lowerBound(), sy->upperBound())) < 1e-9
+                         && std::fabs(std::max(sy->lowerBound(), sy->upperBound()) - 4.0) < 1e-9,
+                 tag << ": the numeric y axis was shifted");
     }
+    // the conversions themselves: + 0.5 in UTC, i.e. the zone offset of that date otherwise
+    for (const double v : { 2456721.0, 2450975.890984, 2440587.0, 2459580.25 }) {
+        const double got = ImportOPJU::originDateToPlotCoordinate(v);
+        const QDateTime wall = QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)
+                                       .addMSecs(std::llround((v - 2440587.0) * 86400000.0));
+        const QDateTime cell = NumericDateTimeBaseFilter::localWallClock(wall);
+        const double want = v + 0.5 - cell.offsetFromUtc() / 86400.0;
+        CHECK174(std::fabs(got - want) < 1e-6,
+                 "174e: originDateToPlotCoordinate(" << std::fixed << v << ") = " << got
+                                                     << ", expected " << want);
+        CHECK174(ImportOPJU::originAxisValueToPlotCoordinate(v, AxisKind174::Date) == got
+                         && ImportOPJU::originAxisValueToPlotCoordinate(v, AxisKind174::DateTime)
+                                 == got
+                         && ImportOPJU::originAxisValueToPlotCoordinate(v, AxisKind174::Plain) == v,
+                 "174e: originAxisValueToPlotCoordinate(" << std::fixed << v
+                                                          << ") Date / DateTime / Plain differ");
+    }
+    // Time: a fraction of a day (also above one day) on 1970-01-01
+    for (const double v : { 0.0, 0.25, 0.5, 0.999, 1.5 }) {
+        const double got = ImportOPJU::originAxisValueToPlotCoordinate(v, AxisKind174::Time);
+        const double want = plotCoordOfWall174(QDateTime(QDate(1970, 1, 1), QTime(0, 0), Qt::UTC)
+                                                       .addMSecs(std::llround(v * 86400000.0)));
+        CHECK174(std::fabs(got - want) < 1e-6,
+                 "174e: originAxisValueToPlotCoordinate(" << std::fixed << v << ", Time) = " << got
+                                                          << ", expected " << want);
+    }
+#ifdef ORIGIN_IMPORT
+    // .opj: the kind comes from the axis's tick labels (Origin::Date / Origin::Time); the cells
+    // importSpreadsheet writes are the same as .opju's (Date: value - 2440587, Time: as it is)
+    {
+        auto opjAxis174 = [](Origin::ValueType vt, double mn, double mx) {
+            Origin::GraphAxis ax = Origin::GraphAxis();
+            ax.min = mn;
+            ax.max = mx;
+            ax.tickAxis[0].valueType = vt;
+            ax.tickAxis[1].valueType = Origin::Numeric;
+            return ax;
+        };
+        CHECK174(ImportOPJ::originAxisKind(opjAxis174(Origin::Time, 0.25, 0.75))
+                         == AxisKind174::Time,
+                 "174e[opj]: a Time axis was not recognised");
+        const auto tr = ImportOPJ::axisPlotRange(opjAxis174(Origin::Time, 0.25, 0.75));
+        const double wantLo =
+                plotCoordOfWall174(QDateTime(QDate(1970, 1, 1), QTime(6, 0), Qt::UTC));
+        const double wantHi =
+                plotCoordOfWall174(QDateTime(QDate(1970, 1, 1), QTime(18, 0), Qt::UTC));
+        CHECK174(std::fabs(tr.first - wantLo) < 1e-6 && std::fabs(tr.second - wantHi) < 1e-6,
+                 "174e[opj]: Time axis " << std::fixed << tr.first << " .. " << tr.second
+                                         << ", expected " << wantLo << " .. " << wantHi);
+        const auto dr = ImportOPJ::axisPlotRange(opjAxis174(Origin::Date, 2456721.0, 2456723.0));
+        CHECK174(std::fabs(dr.first - ImportOPJU::originDateToPlotCoordinate(2456721.0)) < 1e-9
+                         && std::fabs(dr.second - ImportOPJU::originDateToPlotCoordinate(2456723.0))
+                                 < 1e-9,
+                 "174e[opj]: Date axis " << std::fixed << dr.first << " .. " << dr.second);
+        Origin::GraphAxis dr2 = opjAxis174(Origin::Numeric, 2456721.0, 2456723.0);
+        dr2.tickAxis[1].valueType = Origin::Date; // top / right labels only
+        CHECK174(ImportOPJ::originAxisKind(dr2) == AxisKind174::Date,
+                 "174e[opj]: a Date axis (opposite labels) was not recognised");
+        const auto nr = ImportOPJ::axisPlotRange(opjAxis174(Origin::Numeric, 0.25, 0.75));
+        CHECK174(nr.first == 0.25 && nr.second == 0.75, "174e[opj]: a numeric axis was shifted");
+    }
+#endif
 
     if (g174Failures) {
         std::cerr << "[FAIL] Suite 174: " << g174Failures << " check(s) failed\n";
