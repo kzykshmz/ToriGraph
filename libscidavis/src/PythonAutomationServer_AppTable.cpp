@@ -6334,12 +6334,16 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             sep = rawText.contains(QLatin1Char('\t'))
                     ? QStringLiteral("\t")
                     : autoDetectCsvSeparator(rawText, 0, QString());
-            // one line without tab, comma or ';': a single cell ("2025-05-06 07:08", "Al 7075")
-            // is not split at its blanks (an explicit separator=" " still splits it)
-            const QString oneLine = rawText.trimmed();
-            if (sep == QLatin1String(" ") && !oneLine.contains(QLatin1Char('\n'))
-                && !oneLine.contains(QLatin1Char('\r')))
-                sep = QStringLiteral("\t");
+            // lines without tab, comma or ';' are split at their blanks only when they are all
+            // numbers / missing values (under a header line of as many words), with the GUI
+            // paste's rule (Table::pastedLinesSplitAtBlanks):
+            // a copied date/time column ("2026-12-11 10:20:30.000"), "Al 7075" or "hello world"
+            // stays one cell per line (an explicit separator=" " still splits it) (R8X-02)
+            if (sep == QLatin1String(" ")) {
+                static const QRegularExpression kLineBreaks(QStringLiteral("\\r\\n|\\r|\\n"));
+                if (!Table::pastedLinesSplitAtBlanks(rawText.split(kLineBreaks)))
+                    sep = QStringLiteral("\t");
+            }
         }
 
         int maxCols = 1;

@@ -139,6 +139,56 @@ bool parseTableDoubleToken(const QString &s, double &outVal)
     // and Fortran exponents ("1.0D+00").
     return AsciiTableImportFilter::parseNumberToken(s.trimmed(), outVal);
 }
+} // namespace
+
+bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
+{
+    static const QRegularExpression kBlanks(QStringLiteral("\\s+"));
+    auto isNumberOrMissing = [](QString tok) -> bool {
+        if (tok.size() >= 2 && tok.startsWith(QLatin1Char('"')) && tok.endsWith(QLatin1Char('"')))
+            tok = tok.mid(1, tok.size() - 2).trimmed();
+        if (AsciiTableImportFilter::isMissingDataToken(tok)
+            || AsciiTableImportFilter::isOverflowNumberToken(tok))
+            return true;
+        double v = 0.0;
+        return parseTableDoubleToken(tok, v);
+    };
+
+    bool firstLine = true;
+    int headerTokens = 0; // tokens of a non-numeric first line, 0 while there is none
+    int maxDataTokens = 0;
+    int dataLines = 0;
+    for (const QString &line : lines) {
+        const QString tl = line.trimmed();
+        if (tl.isEmpty() || tl.startsWith(QLatin1Char('#')))
+            continue;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+        const QStringList tokens = tl.split(kBlanks, Qt::SkipEmptyParts);
+#else
+        const QStringList tokens = tl.split(kBlanks, QString::SkipEmptyParts);
+#endif
+        const bool allNumeric = std::all_of(tokens.cbegin(), tokens.cend(), isNumberOrMissing);
+        if (firstLine) {
+            firstLine = false;
+            if (!allNumeric) {
+                // a header line ("Time Stress", "x y") above blank-separated numbers
+                headerTokens = tokens.size();
+                continue;
+            }
+        } else if (!allNumeric) {
+            return false; // a date/time, a word or a formula below the first line
+        }
+        ++dataLines;
+        maxDataTokens = std::max(maxDataTokens, int(tokens.size()));
+    }
+    if (maxDataTokens < 2)
+        return false;
+    // The header is split with the numbers only when it names exactly as many columns as the
+    // widest data line: "x y z" over "1 2" or "Stress" over "1 2" is a title, not column names.
+    return headerTokens == 0 || (dataLines > 0 && headerTokens == maxDataTokens);
+}
+
+namespace {
 
 void registerTableWorksheetTranslations()
 {
@@ -3338,35 +3388,13 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             return false;
     }
 
-    if (!keepSingleColumn && !hasTab && !hasComma && !hasSemicolon && lines.size() >= 2) {
-        const QString h0 = lines.at(0).trimmed();
-        double dummy0 = 0.0;
-        if (!h0.isEmpty() && !tryParseDouble(h0, dummy0)) {
-            int dataCheckStart = 1;
-            if (lines.size() >= 3) {
-                const QString h1 = lines.at(1).trimmed();
-                double dummy1 = 0.0;
-                if (!h1.isEmpty() && !tryParseDouble(h1, dummy1) && !isMissingToken(h1))
-                    dataCheckStart = 2;
-            }
-            bool allDataSingleToken = true;
-            bool anyDataNumeric = false;
-            for (int li = dataCheckStart; li < lines.size(); ++li) {
-                const QString tl = lines.at(li).trimmed();
-                if (tl.isEmpty())
-                    continue;
-                if (tl.contains(QRegularExpression(QStringLiteral("\\s")))) {
-                    allDataSingleToken = false;
-                    break;
-                }
-                double dv = 0.0;
-                if (tryParseDouble(tl, dv))
-                    anyDataNumeric = true;
-            }
-            if (allDataSingleToken && anyDataNumeric)
-                keepSingleColumn = true;
-        }
-    }
+    // Without tab, comma or ';' the lines are split at their blanks only when they are all
+    // numbers / missing values ("1 2 3"), under a header line of as many words ("x y\n1 2");
+    // a copied date/time column ("2026-12-11 10:20:30.000"),
+    // a text cell ("hello world") or a formula stays one cell per line (R8X-02).
+    if (!keepSingleColumn && !hasTab && !hasComma && !hasSemicolon
+        && !pastedLinesSplitAtBlanks(lines))
+        keepSingleColumn = true;
 
     const bool usedDelimitedSplit = hasTab || hasComma || hasSemicolon;
     QList<QStringList> grid;
