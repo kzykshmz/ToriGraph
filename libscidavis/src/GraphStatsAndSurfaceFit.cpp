@@ -1798,22 +1798,43 @@ void computeLillieforsKS(const std::vector<double> &sortedX, double mean, double
     }
     dOut = std::clamp(maxD, 0.0, 1.0);
 
-    // Dallal & Wilkinson (1986) analytic Lilliefors p-value approximation
-    double dAdj = dOut;
-    double nEff = std::max(5.0, dn);
-    if (dn > 100.0) {
-        dAdj = dOut * std::pow(dn / 100.0, 0.49);
-        nEff = 100.0;
-    }
-    const double sTerm = std::sqrt(nEff + 2.78019);
-    const double peakD = 2.99587 / (2.0 * 7.01256 * sTerm);
-    if (dAdj <= peakD) {
-        pOut = 1.0;
+    // p as in nortest::lillie.test (R): Dallal & Wilkinson (1986) where that gives p <= 0.1 (the
+    // range it was fitted for), Stephens' (1974) modified statistic D (sqrt(n) - 0.01
+    // + 0.85 / sqrt(n)) above it. The Dallal-Wilkinson curve alone exceeds 1 at moderate D and
+    // was clamped to 1 ([1, 2, 4, 7, 11, 16, 22]: p 1.0 instead of 0.762). Neither form is
+    // defined for n < 5 (nortest stops there); n = 3, 4 had been evaluated as n = 5 and could
+    // reject a sample whose true p is far above 0.05 ([1, 2, 10]: D 0.349, p 0.047 instead of
+    // about 0.19), so p is left out (NaN) below 5 values and the report says so.
+    if (n < 5) {
+        pOut = std::numeric_limits<double>::quiet_NaN();
         return;
     }
-    const double expo = -7.01256 * dAdj * dAdj * (nEff + 2.78019) + 2.99587 * dAdj * sTerm
-            - 0.122119 + 0.974598 / std::sqrt(nEff) + 1.67997 / nEff;
-    pOut = std::clamp(std::exp(std::clamp(expo, -700.0, 50.0)), 0.0, 1.0);
+    double kd = dOut;
+    double nd = dn;
+    if (n > 100) {
+        kd = dOut * std::pow(dn / 100.0, 0.49);
+        nd = 100.0;
+    }
+    const double expo = -7.01256 * kd * kd * (nd + 2.78019) + 2.99587 * kd * std::sqrt(nd + 2.78019)
+            - 0.122119 + 0.974598 / std::sqrt(nd) + 1.67997 / nd;
+    double p = std::exp(std::clamp(expo, -700.0, 50.0));
+    if (p > 0.1) {
+        const double kk = (std::sqrt(dn) - 0.01 + 0.85 / std::sqrt(dn)) * dOut;
+        const double k2 = kk * kk;
+        const double k3 = k2 * kk;
+        const double k4 = k3 * kk;
+        if (kk <= 0.302)
+            p = 1.0;
+        else if (kk <= 0.5)
+            p = 2.76773 - 19.828315 * kk + 80.709644 * k2 - 138.55152 * k3 + 81.218052 * k4;
+        else if (kk <= 0.9)
+            p = -4.901232 + 40.662806 * kk - 97.490286 * k2 + 94.029866 * k3 - 32.355711 * k4;
+        else if (kk <= 1.31)
+            p = 6.198765 - 19.558097 * kk + 23.186922 * k2 - 12.234627 * k3 + 2.423045 * k4;
+        else
+            p = 0.0;
+    }
+    pOut = std::clamp(p, 0.0, 1.0);
 }
 
 void computeAndersonDarlingStephens(const std::vector<double> &sortedX, double mean, double sd,
@@ -1843,8 +1864,17 @@ void computeAndersonDarlingStephens(const std::vector<double> &sortedX, double m
     const double a2Star = a2 * (1.0 + 0.75 / dn + 2.25 / (dn * dn));
     a2StarOut = a2Star;
 
+    // Stephens' p of the modified A*2 (D'Agostino & Stephens 1986) is fitted for n >= 8
+    // (nortest::ad.test stops below 8); at n = 3 the true 1 % point read p 0.059. Below 8 values
+    // p is left out (NaN) and the report says so.
+    if (n < 8) {
+        pOut = std::numeric_limits<double>::quiet_NaN();
+        return;
+    }
     double p = 1.0;
-    if (a2Star >= 0.6) {
+    if (a2Star >= 10.0) {
+        p = 3.7e-24; // nortest: the quadratic turns back up far out
+    } else if (a2Star >= 0.6) {
         p = std::exp(std::clamp(1.2937 - 5.709 * a2Star + 0.0186 * a2Star * a2Star, -700.0, 0.0));
     } else if (a2Star > 0.34) {
         p = std::exp(std::clamp(0.9177 - 4.279 * a2Star - 1.38 * a2Star * a2Star, -700.0, 0.0));
@@ -2537,6 +2567,49 @@ double normalRangeSurvival(double w, int kGroups)
     return std::clamp(static_cast<double>(kGroups) * (h / 3.0) * acc, 0.0, 1.0);
 }
 
+// E[f(s)] over s = sqrt(chi2_df / df), the ratio of the sample SD to sigma with df degrees of
+// freedom. The integral is taken in u = ln s, where the density is
+// exp(df (u - (e^{2u} - 1) / 2)) up to a constant: smooth for every df, with the mass near s = 0
+// of small df (half-normal at df = 1, a pole s^(df - 1) below 1) spread over a long, slowly
+// decaying left tail instead of being squeezed into the first steps of a grid in s. A grid of
+// 96 steps in s over [1e-6, mode + 12 / sqrt(2 df)] left p of Tukey / Games-Howell / Dunnett
+// too small at df < 2 (k = 3, df = 1, q = 26.98: 0.0433 instead of 0.0500; scipy
+// studentized_range). The limits are where the density falls to e^-46 of its peak, and the
+// composite Simpson steps are at most 0.1 in u (0.19 already gives |dp| < 1e-7 at df >= 0.5).
+template <typename CondSurv>
+double chiScaleMixture(double df, CondSurv &&condSurv)
+{
+    const auto logDens = [df](double u) { return df * (u - 0.5 * std::expm1(2.0 * u)); };
+    constexpr double kTail = 46.0;
+    double a = -kTail / df - 1.0, b = 0.0; // logDens(a) < -kTail <= logDens(0) = 0
+    for (int it = 0; it < 200 && b - a > 1e-12; ++it) {
+        const double m = 0.5 * (a + b);
+        (logDens(m) < -kTail ? a : b) = m;
+    }
+    const double uLo = a;
+    a = 0.0;
+    b = std::sqrt(kTail / df) + 1e-9; // logDens(u) <= -df u^2 for u > 0
+    for (int it = 0; it < 200 && b - a > 1e-12; ++it) {
+        const double m = 0.5 * (a + b);
+        (logDens(m) < -kTail ? b : a) = m;
+    }
+    const double uHi = b;
+
+    int nSteps = static_cast<int>(std::ceil((uHi - uLo) / 0.1));
+    nSteps = std::clamp(nSteps + (nSteps & 1), 256, 4096);
+    const double h = (uHi - uLo) / static_cast<double>(nSteps);
+    double numAcc = 0.0;
+    double denAcc = 0.0;
+    for (int i = 0; i <= nSteps; ++i) {
+        const double wSimp = (i == 0 || i == nSteps) ? 1.0 : ((i & 1) ? 4.0 : 2.0);
+        const double u = uLo + static_cast<double>(i) * h;
+        const double g = std::exp(logDens(u));
+        numAcc += wSimp * g * condSurv(std::exp(u));
+        denAcc += wSimp * g;
+    }
+    return (denAcc > 0.0) ? std::clamp(numAcc / denAcc, 0.0, 1.0) : condSurv(1.0);
+}
+
 double studentizedRangeUpperP(double q, int kGroups, double df)
 {
     if (!std::isfinite(q) || q <= 0.0 || kGroups < 2 || !std::isfinite(df) || df <= 0.0)
@@ -2545,37 +2618,7 @@ double studentizedRangeUpperP(double q, int kGroups, double df)
         return std::clamp(2.0 * gsl_cdf_tdist_Q(q / std::sqrt(2.0), df), 0.0, 1.0);
     if (df > 10000.0)
         return normalRangeSurvival(q, kGroups);
-
-    const double halfNu = 0.5 * df;
-    const double logNormConst =
-            std::log(2.0) + halfNu * std::log(halfNu) - gsl_sf_lngamma(halfNu);
-    const double sMode = (df > 1.0) ? std::sqrt((df - 1.0) / df) : 0.0;
-    const double sSpread = 12.0 / std::sqrt(std::max(0.5, 2.0 * df));
-    const double sLo = std::max(1e-6, sMode - sSpread);
-    const double sHi = std::max(sLo + 1.0, sMode + sSpread);
-
-    constexpr int nSteps = 96;
-    const double h = (sHi - sLo) / static_cast<double>(nSteps);
-
-    auto densityS = [&](double s) -> double {
-        const double lp = logNormConst + (df - 1.0) * std::log(s) - halfNu * s * s;
-        return (lp > -740.0) ? std::exp(lp) : 0.0;
-    };
-
-    double numAcc = 0.0;
-    double denAcc = 0.0;
-    for (int i = 0; i <= nSteps; ++i) {
-        const double wSimp = (i == 0 || i == nSteps) ? 1.0 : ((i & 1) ? 4.0 : 2.0);
-        const double s = sLo + static_cast<double>(i) * h;
-        const double gs = densityS(s);
-        if (gs > 0.0) {
-            numAcc += wSimp * gs * normalRangeSurvival(q * s, kGroups);
-            denAcc += wSimp * gs;
-        }
-    }
-    if (denAcc <= 0.0)
-        return normalRangeSurvival(q, kGroups);
-    return std::clamp(numAcc / denAcc, 0.0, 1.0);
+    return chiScaleMixture(df, [&](double s) { return normalRangeSurvival(q * s, kGroups); });
 }
 
 double dunnettConditionalSurvival(double cs, const std::vector<double> &aVec,
@@ -2635,40 +2678,24 @@ double dunnettTwoSidedUpperP(double absT, double df, const std::vector<double> &
 
     if (df > 10000.0)
         return dunnettConditionalSurvival(absT, aVec, bVec);
-
-    const double halfNu = 0.5 * df;
-    const double logNormConst =
-            std::log(2.0) + halfNu * std::log(halfNu) - gsl_sf_lngamma(halfNu);
-    const double sMode = (df > 1.0) ? std::sqrt((df - 1.0) / df) : 0.0;
-    const double sSpread = 12.0 / std::sqrt(std::max(0.5, 2.0 * df));
-    const double sLo = std::max(1e-6, sMode - sSpread);
-    const double sHi = std::max(sLo + 1.0, sMode + sSpread);
-
-    constexpr int nSteps = 96;
-    const double h = (sHi - sLo) / static_cast<double>(nSteps);
-
-    auto densityS = [&](double s) -> double {
-        const double lp = logNormConst + (df - 1.0) * std::log(s) - halfNu * s * s;
-        return (lp > -740.0) ? std::exp(lp) : 0.0;
-    };
-
-    double numAcc = 0.0;
-    double denAcc = 0.0;
-    for (int i = 0; i <= nSteps; ++i) {
-        const double wSimp = (i == 0 || i == nSteps) ? 1.0 : ((i & 1) ? 4.0 : 2.0);
-        const double s = sLo + static_cast<double>(i) * h;
-        const double gs = densityS(s);
-        if (gs > 0.0) {
-            numAcc += wSimp * gs * dunnettConditionalSurvival(absT * s, aVec, bVec);
-            denAcc += wSimp * gs;
-        }
-    }
-    if (denAcc <= 0.0)
-        return dunnettConditionalSurvival(absT, aVec, bVec);
-    return std::clamp(numAcc / denAcc, 0.0, 1.0);
+    return chiScaleMixture(df,
+                           [&](double s) { return dunnettConditionalSurvival(absT * s, aVec, bVec); });
 }
 
 } // namespace
+
+double GraphStatsAndSurfaceFit::studentizedRangeSurvival(double q, int k, double df)
+{
+    return studentizedRangeUpperP(q, k, df);
+}
+
+double GraphStatsAndSurfaceFit::dunnettTwoSidedSurvival(double absT, double df,
+                                                        const QVector<double> &treatSizes,
+                                                        double nCtrl)
+{
+    return dunnettTwoSidedUpperP(absT, df, std::vector<double>(treatSizes.begin(), treatSizes.end()),
+                                 nCtrl);
+}
 
 Table *GraphStatsAndSurfaceFit::runGroupComparisonAndAnnotate(ApplicationWindow *app,
                                                               Table *srcTable,
@@ -4739,6 +4766,10 @@ void GraphStatsAndSurfaceFit::showPCADialog(ApplicationWindow *app)
 // Normality Tests + Histogram PDF Overlay, Bland-Altman Plot, & Two-Way ANOVA
 // ============================================================================
 
+namespace {
+void registerPhase5StatsTranslationsOnce(); // defined with the phase-5 tools below
+} // namespace
+
 GraphStatsAndSurfaceFit::NormalityResult
 GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTable,
                                           const QString &colName,
@@ -4787,18 +4818,20 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
         res.ksD = 1.0;
         res.ksP = 0.0;
         res.andersonDarlingA2 = 1e6;
+        res.andersonDarlingP = 0.0;
         res.isNormalAt005 = false;
         return res;
     }
 
     computeShapiroWilkRoyston(vals, ss, res.shapiroWilkW, res.shapiroWilkP);
     computeLillieforsKS(vals, mean, sd, res.ksD, res.ksP);
-    double adP = 1.0;
-    computeAndersonDarlingStephens(vals, mean, sd, res.andersonDarlingA2, adP);
+    computeAndersonDarlingStephens(vals, mean, sd, res.andersonDarlingA2, res.andersonDarlingP);
+    const double adP = res.andersonDarlingP;
     res.isNormalAt005 = (res.shapiroWilkP >= 0.05);
 
     if (!app)
         return res;
+    registerPhase5StatsTranslationsOnce();
 
     // Create Normality Summary Table
     QString tblName =
@@ -4832,15 +4865,25 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
         repTbl->column(2)->setValueAt(1, res.shapiroWilkP);
         repTbl->column(3)->setTextAt(1, (res.shapiroWilkP >= 0.05) ? normalYes : normalNo);
 
+        // p of Lilliefors below 5 values and of Anderson-Darling below 8 is not defined (NaN):
+        // an empty cell and the reason instead of a decision.
+        auto setP = [&](int row, double p, const QString &whyMissing) {
+            if (std::isfinite(p)) {
+                repTbl->column(2)->setValueAt(row, p);
+                repTbl->column(3)->setTextAt(row, (p >= 0.05) ? normalYes : normalNo);
+            } else {
+                repTbl->column(2)->setInvalid(row, true);
+                repTbl->column(3)->setTextAt(row, whyMissing);
+            }
+        };
+
         repTbl->column(0)->setTextAt(2, QObject::tr("Kolmogorov-Smirnov (Lilliefors) D"));
         repTbl->column(1)->setValueAt(2, res.ksD);
-        repTbl->column(2)->setValueAt(2, res.ksP);
-        repTbl->column(3)->setTextAt(2, (res.ksP >= 0.05) ? normalYes : normalNo);
+        setP(2, res.ksP, QObject::tr("p not available (N < 5)"));
 
         repTbl->column(0)->setTextAt(3, QObject::tr("Anderson-Darling A*2"));
         repTbl->column(1)->setValueAt(3, res.andersonDarlingA2);
-        repTbl->column(2)->setValueAt(3, adP);
-        repTbl->column(3)->setTextAt(3, (adP >= 0.05) ? normalYes : normalNo);
+        setP(3, adP, QObject::tr("p not available (N < 8)"));
 
         res.reportTable = repTbl;
     }
@@ -5678,6 +5721,8 @@ void registerPhase5StatsTranslationsOnce()
         ToriGraphFullJapaneseTranslator::registerExtraTranslation(
                 QString::fromUtf8(en), QString::fromUtf8(ja));
     };
+    reg("p not available (N < 5)", "p値なし (N < 5)");
+    reg("p not available (N < 8)", "p値なし (N < 8)");
     reg("Weibull Probability Plot", "ワイブル確率プロット");
     reg("Weibull Probability Plot...", "ワイブル確率プロット...");
     reg("Outlier Test (Grubbs / ESD / Dixon)", "外れ値検定 (Grubbs / ESD / Dixon)");
@@ -6322,10 +6367,13 @@ void evalDixonQCritAndP(int n, double qObs, double alpha, double &qCritOut, doub
         qCritOut = std::clamp(c05 + t * (c01 - c05), 0.05, 0.9999);
     }
 
+    // The tables stop at the 10 % point, so below it p is only known to exceed 0.10. It was read
+    // off a line 1 - 0.9 q / c10 with no basis (n = 3, q = 0.6: 0.43; the true p is about
+    // 0.78); now p is left out (NaN) there and the report says "p > 0.10".
     if (qObs <= 0.0) {
         pValOut = 1.0;
     } else if (qObs < c10) {
-        pValOut = std::clamp(1.0 - 0.90 * (qObs / std::max(1e-9, c10)), 0.10, 1.0);
+        pValOut = std::numeric_limits<double>::quiet_NaN();
     } else if (qObs <= c05) {
         const double u = (qObs - c10) / std::max(1e-9, c05 - c10);
         pValOut = std::exp(l10 + u * (l05 - l10));
@@ -7382,6 +7430,8 @@ GraphStatsAndSurfaceFit::OutlierTestResult GraphStatsAndSurfaceFit::runOutlierTe
         res.testStatistic = qStat;
         res.criticalValue = qCrit;
         res.pValue = pVal;
+        if (!std::isfinite(pVal))
+            res.pValueNote = QStringLiteral("p > 0.10");
         if (qStat > qCrit) {
             res.outlierRows.append(cand.row);
             res.outlierValues.append(cand.val);
@@ -7418,11 +7468,21 @@ GraphStatsAndSurfaceFit::OutlierTestResult GraphStatsAndSurfaceFit::runOutlierTe
         repTbl->column(1)->setValueAt(0, static_cast<double>(n));
         repTbl->column(2)->setValueAt(0, res.testStatistic);
         repTbl->column(3)->setValueAt(0, res.criticalValue);
-        repTbl->column(4)->setValueAt(0, res.pValue);
-        repTbl->column(5)->setTextAt(0, res.outlierRows.isEmpty()
-                                                ? QStringLiteral("No Outliers")
-                                                : QStringLiteral("%1 Outlier(s)")
-                                                          .arg(res.outlierRows.size()));
+        // A p known only as a bound (Dixon below the 10 % point) is NaN: empty cell, bound in
+        // the decision text.
+        auto setPCell = [&](int row, double p) {
+            if (std::isfinite(p))
+                repTbl->column(4)->setValueAt(row, p);
+            else
+                repTbl->column(4)->setInvalid(row, true);
+        };
+        setPCell(0, res.pValue);
+        QString decision0 = res.outlierRows.isEmpty()
+                ? QStringLiteral("No Outliers")
+                : QStringLiteral("%1 Outlier(s)").arg(res.outlierRows.size());
+        if (!res.pValueNote.isEmpty())
+            decision0 += QStringLiteral(" (%1)").arg(res.pValueNote);
+        repTbl->column(5)->setTextAt(0, decision0);
 
         for (int k = 0; k < res.outlierRows.size(); ++k) {
             const int r = k + 1;
@@ -7436,7 +7496,7 @@ GraphStatsAndSurfaceFit::OutlierTestResult GraphStatsAndSurfaceFit::runOutlierTe
             repTbl->column(1)->setValueAt(r, static_cast<double>(res.outlierRows[k] + 1));
             repTbl->column(2)->setValueAt(r, res.outlierValues[k]);
             repTbl->column(3)->setValueAt(r, stepCrit);
-            repTbl->column(4)->setValueAt(r, stepPVal);
+            setPCell(r, stepPVal);
             repTbl->column(5)->setTextAt(r, maskDetectedOutliers ? QStringLiteral("Masked")
                                                                  : QStringLiteral("Detected"));
         }
