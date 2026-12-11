@@ -181,13 +181,12 @@ bool isPastedDataToken(QString tok)
     double v = 0.0;
     return parseTableDoubleToken(tok, v);
 }
-} // namespace
 
-bool Table::pastedQuoteOpensCell(const QString &s, int i)
+// pastedQuoteOpensCell() for text split at its blanks (no tab, ',' or ';' outside quotes): the
+// rule of R11V-02 and R12Z-01, kept as it was.
+bool pastedQuoteOpensBlankCell(const QString &s, int i)
 {
     const int n = s.size();
-    if (i + 1 >= n)
-        return false;
     const QChar next = s.at(i + 1);
     auto isBreak = [](QChar c) { return c == QLatin1Char('\n') || c == QLatin1Char('\r'); };
     auto isSep = [](QChar c) {
@@ -260,6 +259,69 @@ bool Table::pastedQuoteOpensCell(const QString &s, int i)
     }
     return false;
 }
+} // namespace
+
+bool Table::pastedQuoteOpensCell(const QString &s, int i, QChar sep)
+{
+    const int n = s.size();
+    if (i + 1 >= n)
+        return false;
+    if (sep == QLatin1Char(' '))
+        return pastedQuoteOpensBlankCell(s, i);
+    // Separated text (tab, ',', ';' or another character; a null sep stands for any of tab,
+    // ',' and ';' while the separator is looked for) is read as in 9db7c1e0 (RFC 4180): the
+    // '"' opens a quoted cell that runs to the next '"' ("" is a quote inside), line breaks
+    // included. The '"' is the ditto mark, a value of its own (R11V-02), only
+    //  (a) when the separator follows it ("x\ty\n1\t2\n\"\t3", "A,1\n\",2\n\",3"); after ','
+    //      or ';' not when the quote closes on the same line: a quoted separator ("x,\",\",y");
+    //  (b) when no closing quote ends a cell after it. The closing quote is the first '"'
+    //      after it (not ""); it ends a cell when blanks and then a separator (tab, ',' or ';'
+    //      as in 9db7c1e0, or the separator of the text), a line break or the end of the text
+    //      follow it, and it is neither at the start of a line nor, over a line break, right
+    //      after a separator: there it starts a cell of a later line
+    //      ("1\t\"\n2\t\"", "x\ty\n\"\n\"\t3", "B\t\"\nC\t6" are ditto marks). While the
+    //      separator is looked for, a blank after the closing quote also ends the cell (the
+    //      text may be split at its blanks: "\"a, b\" 1").
+    // Cells that start with a blank or a line break (R's write.csv, LibreOffice, Excel cells of
+    // several lines: "1,\" a\nb\",2", "1;\"\nx\";2", "1\t\" a\tb\"\t2") are quoted cells again,
+    // as in 9db7c1e0 (R12Z-01, R13Y-01, R13Y-02).
+    auto isBreak = [](QChar c) { return c == QLatin1Char('\n') || c == QLatin1Char('\r'); };
+    auto isAnySep = [](QChar c) {
+        return c == QLatin1Char('\t') || c == QLatin1Char(',') || c == QLatin1Char(';');
+    };
+    auto isSep = [sep, isAnySep](QChar c) { return sep.isNull() ? isAnySep(c) : c == sep; };
+    const QChar next = s.at(i + 1);
+    const bool sepNext = isSep(next);
+    if (sepNext && next == QLatin1Char('\t'))
+        return false; // (a)
+    bool crossed = false;
+    for (int p = i + 1; p < n; ++p) {
+        const QChar c = s.at(p);
+        if (isBreak(c)) {
+            if (sepNext)
+                return false; // (a): no quoted separator on the line ("\",3\n")
+            crossed = true;
+            continue;
+        }
+        if (c != QLatin1Char('"'))
+            continue;
+        if (p + 1 < n && s.at(p + 1) == QLatin1Char('"')) {
+            ++p;
+            continue;
+        }
+        // (b): the closing quote
+        const QChar prev = s.at(p - 1);
+        if (isBreak(prev) || (crossed && isSep(prev)))
+            return false;
+        int q = p + 1;
+        while (q < n && s.at(q) == QLatin1Char(' '))
+            ++q;
+        if (q == n || isBreak(s.at(q)) || isSep(s.at(q)) || isAnySep(s.at(q)))
+            return true;
+        return sep.isNull() && !sepNext && q > p + 1;
+    }
+    return false;
+}
 
 QStringList Table::splitPastedLineAtBlanks(const QString &line)
 {
@@ -274,7 +336,7 @@ QStringList Table::splitPastedLineAtBlanks(const QString &line)
         if (i >= n)
             break;
         int end = -1;
-        if (line.at(i) == QLatin1Char('"') && pastedQuoteOpensCell(line, i)) {
+        if (line.at(i) == QLatin1Char('"') && pastedQuoteOpensCell(line, i, QLatin1Char(' '))) {
             // "a b": up to the closing quote ("" is a quote inside) when a blank or the end of
             // the line follows it; an unclosed quote is an ordinary character, and so is a
             // quote followed by a blank (R11V-02)
@@ -381,7 +443,7 @@ namespace {
 // Whether the quotes of '\n'-separated pasted text are left open at its end. Excel copies a
 // cell that starts with a double quote but holds no line break as it is ("abc, 5" ...): such
 // quotes are ordinary characters and must not swallow the following cells and rows.
-bool pastedQuotesUnclosed(const QString &normalized)
+bool pastedQuotesUnclosed(const QString &normalized, QChar sep)
 {
     if (!normalized.contains(QLatin1Char('"')))
         return false;
@@ -401,7 +463,7 @@ bool pastedQuotesUnclosed(const QString &normalized)
                    || ch == QLatin1Char(';')) {
             atFieldStart = true;
         } else if (atFieldStart && ch == QLatin1Char('"')) {
-            inQuotes = Table::pastedQuoteOpensCell(normalized, i);
+            inQuotes = Table::pastedQuoteOpensCell(normalized, i, sep);
             atFieldStart = false;
         } else if (ch != QLatin1Char(' ')) {
             atFieldStart = false;
@@ -411,12 +473,54 @@ bool pastedQuotesUnclosed(const QString &normalized)
 }
 } // namespace
 
-QStringList Table::splitPastedRecords(const QString &text)
+QChar Table::pastedSeparator(const QString &text)
 {
     QString src = text;
     src.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
     src.replace(QLatin1Char('\r'), QLatin1Char('\n'));
-    if (pastedQuotesUnclosed(src) || !src.contains(QLatin1Char('"')))
+    const bool literalQuotes =
+            !src.contains(QLatin1Char('"')) || pastedQuotesUnclosed(src, QChar());
+    for (const QChar target : { QLatin1Char('\t'), QLatin1Char(','), QLatin1Char(';') }) {
+        if (!src.contains(target))
+            continue;
+        if (literalQuotes)
+            return target;
+        bool inQuotes = false;
+        bool atFieldStart = true;
+        const int n = src.size();
+        for (int i = 0; i < n; ++i) {
+            const QChar ch = src.at(i);
+            if (inQuotes) {
+                if (ch == QLatin1Char('"')) {
+                    if (i + 1 < n && src.at(i + 1) == QLatin1Char('"'))
+                        ++i;
+                    else
+                        inQuotes = false;
+                }
+            } else if (ch == target) {
+                return target;
+            } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t')
+                       || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
+                atFieldStart = true;
+            } else if (atFieldStart && ch == QLatin1Char('"')) {
+                inQuotes = pastedQuoteOpensCell(src, i, QChar());
+                atFieldStart = false;
+            } else if (ch != QLatin1Char(' ')) {
+                atFieldStart = false;
+            }
+        }
+    }
+    return QLatin1Char(' ');
+}
+
+QStringList Table::splitPastedRecords(const QString &text, QChar sep)
+{
+    QString src = text;
+    src.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    src.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    if (sep.isNull())
+        sep = pastedSeparator(src);
+    if (pastedQuotesUnclosed(src, sep) || !src.contains(QLatin1Char('"')))
         return src.split(QLatin1Char('\n'));
     QStringList out;
     int recStart = 0;
@@ -440,7 +544,7 @@ QStringList Table::splitPastedRecords(const QString &text)
             atFieldStart = true;
         } else if (atFieldStart && ch == QLatin1Char('"')) {
             // a lone '"' (the ditto mark) is a value, not an opening quote (R11V-02)
-            inQuotes = pastedQuoteOpensCell(src, i);
+            inQuotes = pastedQuoteOpensCell(src, i, sep);
             atFieldStart = false;
         } else if (ch != QLatin1Char(' ')) {
             atFieldStart = false;
@@ -3346,42 +3450,18 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     normalized.replace("\r\n", "\n");
     normalized.replace('\r', '\n');
 
+    // The separator first: a tab, else ',', else ';' outside quotes, else blanks. The quotes
+    // are read by its rule (pastedQuoteOpensCell): RFC 4180 in separated text, the ditto mark
+    // rule of R11V-02 in text split at its blanks (R13Y-01).
+    const QChar pasteSep = pastedSeparator(normalized);
+    bool hasTab = pasteSep == QLatin1Char('\t');
+    bool hasComma = pasteSep == QLatin1Char(',');
+    bool hasSemicolon = pasteSep == QLatin1Char(';');
+
     // Excel copies a cell that starts with a double quote but holds no line break as it is
     // ("abc, 5" ...). Such an unterminated quote must not swallow the following cells and rows
     // into one field: when the quotes do not close, they are read as ordinary characters.
-    const bool literalQuotes = pastedQuotesUnclosed(normalized);
-
-    auto hasUnquotedChar = [literalQuotes](const QString &src, QChar target) -> bool {
-        if (!src.contains(target))
-            return false;
-        if (literalQuotes || !src.contains(QLatin1Char('"')))
-            return true;
-        bool inQuotes = false;
-        bool atFieldStart = true;
-        const int n = src.size();
-        for (int i = 0; i < n; ++i) {
-            const QChar ch = src.at(i);
-            if (inQuotes) {
-                if (ch == QLatin1Char('"')) {
-                    if (i + 1 < n && src.at(i + 1) == QLatin1Char('"'))
-                        ++i;
-                    else
-                        inQuotes = false;
-                }
-            } else if (ch == target) {
-                return true;
-            } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t')
-                       || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
-                atFieldStart = true;
-            } else if (atFieldStart && ch == QLatin1Char('"')) {
-                inQuotes = pastedQuoteOpensCell(src, i);
-                atFieldStart = false;
-            } else if (ch != QLatin1Char(' ')) {
-                atFieldStart = false;
-            }
-        }
-        return false;
-    };
+    const bool literalQuotes = pastedQuotesUnclosed(normalized, pasteSep);
 
     auto splitDelimitedLine = [literalQuotes](const QString &line, QChar sep) -> QStringList {
         if (literalQuotes || !line.contains(QLatin1Char('"'))) {
@@ -3400,7 +3480,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 while (scan < n && line.at(scan) == QLatin1Char(' '))
                     ++scan;
             }
-            if (scan < n && line.at(scan) == QLatin1Char('"') && pastedQuoteOpensCell(line, scan)) {
+            if (scan < n && line.at(scan) == QLatin1Char('"')
+                && pastedQuoteOpensCell(line, scan, sep)) {
                 QString val;
                 int p = scan + 1;
                 while (p < n) {
@@ -3443,15 +3524,11 @@ bool Table::pasteText(const QString &rawText, bool transposed)
 
     // records: a line break inside a quoted cell belongs to the cell (shared with
     // table.paste_tsv, R10Q-03)
-    QStringList lines = splitPastedRecords(normalized);
+    QStringList lines = splitPastedRecords(normalized, pasteSep);
     while (!lines.isEmpty() && lines.last().isEmpty())
         lines.removeLast();
     if (lines.isEmpty())
         return false;
-
-    bool hasTab = hasUnquotedChar(normalized, QLatin1Char('\t'));
-    bool hasComma = !hasTab && hasUnquotedChar(normalized, QLatin1Char(','));
-    bool hasSemicolon = !hasTab && !hasComma && hasUnquotedChar(normalized, QLatin1Char(';'));
 
     // A number that overflows a double ("1e400") is a missing value, as in the text import;
     // read as text it would make a header of the first row or a text column of the column.
