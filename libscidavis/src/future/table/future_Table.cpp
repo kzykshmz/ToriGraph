@@ -2192,7 +2192,8 @@ bool Table::fillProjectMenu(QMenu *menu)
     menu->addMenu(submenuFill);
     menu->addSeparator();
 
-    connect(menu, SIGNAL(aboutToShow()), this, SLOT(adjustActionNames()));
+    // customMenu() refills the same project menu on every Table activation: keep one connection.
+    connect(menu, SIGNAL(aboutToShow()), this, SLOT(adjustActionNames()), Qt::UniqueConnection);
     menu->addAction(action_edit_column_labels_formula);
     menu->addAction(action_toggle_comments);
     menu->addAction(action_toggle_tabbar);
