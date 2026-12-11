@@ -245,12 +245,15 @@ switch ($Action) {
                 # Bucket 0 runs legacy inline suites (1..35) + all clipboard-using modular suites serially
                 $b0Out = Join-Path $logDir "bucket0.out.log"
                 $b0Err = Join-Path $logDir "bucket0.err.log"
-                $b0Cmd = "& `"$testExe`" --legacy-only"
+                # Both halves always run (a failure in 1..35 must not hide the clipboard suites);
+                # the bucket fails when either half failed.
+                $b0Cmd = "& `"$testExe`" --legacy-only; `$rcLegacy = `$LASTEXITCODE; `$rcClip = 0"
                 if ($bucket0Suites.Count -gt 0) {
                     $b0Csv = ($bucket0Suites -join ",")
-                    $b0Cmd += "; if (`$LASTEXITCODE -eq 0) { & `"$testExe`" --suite=$b0Csv }"
+                    $b0Cmd += "; & `"$testExe`" --suite=$b0Csv; `$rcClip = `$LASTEXITCODE"
                 }
-                $b0Cmd += "; exit `$LASTEXITCODE"
+                $b0Cmd += "; if (`$rcLegacy -ne 0) { Write-Host '[SUMMARY] Failed suites: legacy(1..35)' }"
+                $b0Cmd += "; if (`$rcLegacy -ne 0) { exit `$rcLegacy } else { exit `$rcClip }"
                 $b0Proc = Start-Process -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $b0Cmd) -NoNewWindow -PassThru -RedirectStandardOutput $b0Out -RedirectStandardError $b0Err
                 $null = $b0Proc.Handle
                 $jobsMeta += [PSCustomObject]@{
@@ -279,6 +282,7 @@ switch ($Action) {
                 }
 
                 $failed = $false
+                $failedSuiteIds = @()
                 foreach ($jm in $jobsMeta) {
                     $jm.Proc.WaitForExit()
                     $jm.Timer.Stop()
@@ -287,8 +291,24 @@ switch ($Action) {
                     if ($rc -ne 0) {
                         $failed = $true
                         Write-Host "[FAIL] $($jm.Name) rc=$rc (${sec}s)" -ForegroundColor Red
-                        if (Test-Path $jm.OutLog) { Get-Content -Path $jm.OutLog -Encoding UTF8 | Write-Host }
-                        if (Test-Path $jm.ErrLog) { Get-Content -Path $jm.ErrLog -Encoding UTF8 | Write-Host }
+                        $bucketIds = @()
+                        foreach ($logPath in @($jm.OutLog, $jm.ErrLog)) {
+                            if (-not (Test-Path $logPath)) { continue }
+                            $logLines = @(Get-Content -Path $logPath -Encoding UTF8)
+                            $logLines | Write-Host
+                            # scidavis_ole_test runs every suite of the bucket and ends with
+                            # "[SUMMARY] Failed suites: a,b,..."; collect those IDs.
+                            foreach ($ln in $logLines) {
+                                if ($ln -match '^\[SUMMARY\] Failed suites: ([^ ]+)') {
+                                    $bucketIds += @($matches[1] -split ',' | Where-Object { $_ })
+                                }
+                            }
+                        }
+                        if ($bucketIds.Count -eq 0) {
+                            # Crashed or aborted before the summary line: name the bucket instead.
+                            $bucketIds = @("?(" + $jm.Name + ")")
+                        }
+                        $failedSuiteIds += $bucketIds
                     } else {
                         Write-Host "[PASS] $($jm.Name) (${sec}s)" -ForegroundColor Green
                     }
@@ -296,7 +316,8 @@ switch ($Action) {
                 $swAll.Stop()
                 Write-Host ("==> Parallel C++ Suites Finished in {0:F1}s" -f $swAll.Elapsed.TotalSeconds) -ForegroundColor Cyan
                 if ($failed) {
-                    throw "One or more parallel C++ test buckets failed."
+                    Write-Host ("[SUMMARY] Failed suites ({0}): {1}" -f $failedSuiteIds.Count, ($failedSuiteIds -join ", ")) -ForegroundColor Red
+                    throw ("{0} C++ suite(s) failed: {1}" -f $failedSuiteIds.Count, ($failedSuiteIds -join ", "))
                 }
             } finally {
                 Remove-Item -Path $logDir -Recurse -Force -ErrorAction SilentlyContinue

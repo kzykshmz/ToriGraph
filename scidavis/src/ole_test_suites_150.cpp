@@ -127,6 +127,37 @@ void pump150(int ms = 40)
         QApplication::processEvents(QEventLoop::AllEvents, 10);
 }
 
+//! Waits (bounded) until the widget's size has not changed for quietMs. Deferred MDI clamps and
+//! layout passes can still resize a graph window after a fixed number of event-loop passes,
+//! which is slow to settle under load (ASan).
+QSize waitSizeSettled150(QWidget *wgt, int quietMs = 200)
+{
+    const qint64 limitMs = 3000LL * kTestTimingScale;
+    QElapsedTimer total, quiet;
+    total.start();
+    quiet.start();
+    QSize last = wgt->size();
+    while (total.elapsed() < limitMs && quiet.elapsed() < quietMs) {
+        QApplication::processEvents(QEventLoop::AllEvents, 10);
+        if (wgt->size() != last) {
+            last = wgt->size();
+            quiet.restart();
+        }
+    }
+    return wgt->size();
+}
+
+//! Waits (bounded) until the widget has the expected size; returns whether it got there.
+bool waitForSize150(QWidget *wgt, const QSize &expected)
+{
+    const qint64 limitMs = 3000LL * kTestTimingScale;
+    QElapsedTimer total;
+    total.start();
+    while (wgt->size() != expected && total.elapsed() < limitMs)
+        QApplication::processEvents(QEventLoop::AllEvents, 10);
+    return wgt->size() == expected;
+}
+
 } // namespace
 
 int runSuite150OriginGuiFixesWave1(ApplicationWindow * /*mw*/)
@@ -599,16 +630,19 @@ int runSuite150OriginGuiFixesWave1(ApplicationWindow * /*mw*/)
 
         // WF-01: Undo after snapshot in OriginPro mode does NOT shrink MDI subwindow
         ml->resize(920, 710);
-        pump150(20);
-        const QSize szBefore = ml->size();
+        const QSize szBefore = waitSizeSettled150(ml);
         const QString snap = ml->captureUndoSnapshot();
         g->setAxesLinewidth(2);
         ml->pushUndoSnapshot(QStringLiteral("ThickAxes"), snap);
         if (ml->undoStack() && ml->undoStack()->canUndo())
             ml->undoStack()->undo();
-        pump150(20);
-        CHECK150(ml->size() == szBefore,
-                 "h: WF-01 Undo in OriginPro mode preserved MDI subwindow size");
+        // Wait for the size to come back (bounded), then make sure it stays there.
+        waitForSize150(ml, szBefore);
+        const QSize szAfter = waitSizeSettled150(ml);
+        CHECK150(szAfter == szBefore,
+                 "h: WF-01 Undo in OriginPro mode preserved MDI subwindow size ("
+                         << szBefore.width() << "x" << szBefore.height() << " -> "
+                         << szAfter.width() << "x" << szAfter.height() << ")");
 
         // DPI-04 / DPI-06: PlotDialog NoFocus scroll area & capped width
         PlotDialog pd(true, w);

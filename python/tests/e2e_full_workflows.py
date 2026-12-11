@@ -1212,6 +1212,9 @@ def run_workflow_7_cli_run_python(runner: E2ERunner, tmp_dir: Path) -> None:
             REPO_ROOT / "build" / "scidavis" / "Release" / "ToriGraph.exe",
             REPO_ROOT / "build" / "scidavis" / "ToriGraph.exe",
         ]
+        # The executable under test (TORIGRAPH_EXE, e.g. a worker's build-xxx) comes first.
+        if os.environ.get("TORIGRAPH_EXE"):
+            exe_candidates.insert(0, Path(os.environ["TORIGRAPH_EXE"]))
         exe = next((p for p in exe_candidates if p.is_file()), None)
         assert exe is not None, f"ToriGraph.exe not found in {exe_candidates}"
 
@@ -1602,6 +1605,9 @@ def run_workflow_8b_named_pipe_cli(runner: E2ERunner, tmp_dir: Path) -> None:
             REPO_ROOT / "build" / "scidavis" / "Release" / "ToriGraph.exe",
             REPO_ROOT / "build" / "scidavis" / "ToriGraph.exe",
         ]
+        # The executable under test (TORIGRAPH_EXE, e.g. a worker's build-xxx) comes first.
+        if os.environ.get("TORIGRAPH_EXE"):
+            exe_candidates.insert(0, Path(os.environ["TORIGRAPH_EXE"]))
         exe = next((p for p in exe_candidates if p.is_file()), None)
         assert exe is not None, f"ToriGraph.exe not found in {exe_candidates}"
 
@@ -1624,43 +1630,75 @@ def run_workflow_8b_named_pipe_cli(runner: E2ERunner, tmp_dir: Path) -> None:
         deps_bin = REPO_ROOT / ".deps" / "Library" / "bin"
         env["PATH"] = f"{exe.parent}{os.pathsep}{deps_bin}{os.pathsep}{env.get('PATH', '')}"
 
-        proc = subprocess.Popen(
-            [str(exe), "--headless", "--rpc-pipe", pipe_name, "--rpc-port-file", str(ep_file)],
-            cwd=str(exe.parent),
-            env=env,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        )
-        try:
-            deadline = time.monotonic() + 15.0
-            ep_text = ""
-            while time.monotonic() < deadline:
-                if ep_file.is_file():
-                    ep_text = ep_file.read_text(encoding="utf-8").strip()
-                    if ep_text:
-                        break
-                assert proc.poll() is None, "ToriGraph --rpc-pipe exited prematurely!"
-                time.sleep(0.05)
+        # stdout / stderr go to files (a full pipe would block the app); the stderr tail is
+        # attached to any failure below.
+        out_log = tmp_dir / "named_pipe_stdout.log"
+        err_log = tmp_dir / "named_pipe_stderr.log"
+        # Start-up can take long on a loaded machine: same limit as the start-up smoke test.
+        startup_timeout = float(os.environ.get("TORIGRAPH_SMOKE_STARTUP_TIMEOUT", "90"))
 
-            assert ep_text == f"pipe://{pipe_name}", (
-                f"--rpc-pipe wrote {ep_text!r} instead of 'pipe://{pipe_name}'!"
+        def _stderr_tail(max_chars: int = 4000) -> str:
+            try:
+                text = err_log.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                return "(no stderr log)"
+            return text[-max_chars:] if text.strip() else "(stderr empty)"
+
+        with open(out_log, "wb") as out_fh, open(err_log, "wb") as err_fh:
+            proc = subprocess.Popen(
+                [str(exe), "--headless", "--rpc-pipe", pipe_name, "--rpc-port-file", str(ep_file)],
+                cwd=str(exe.parent),
+                env=env,
+                stdin=subprocess.DEVNULL,
+                stdout=out_fh,
+                stderr=err_fh,
             )
+            try:
+                t_start = time.monotonic()
+                deadline = t_start + startup_timeout
+                ep_text = ""
+                while time.monotonic() < deadline:
+                    if ep_file.is_file():
+                        ep_text = ep_file.read_text(encoding="utf-8").strip()
+                        if ep_text:
+                            break
+                    if proc.poll() is not None:
+                        break
+                    time.sleep(0.05)
 
-            with tg.connect(ep_text, timeout=5.0) as pipe_app:
-                assert pipe_app.ping().get("pong") is True
-                pt = pipe_app.create_table(rows=4, col_names=["X", "Y"], designations=["X", "Y"], name="PipeTbl")
-                pt.set_data_dict({"X": [1.0, 2.0, 3.0, 4.0], "Y": [10.0, 20.0, 30.0, 40.0]})
-                st = pt.stats("Y")
-                assert abs(st["mean"] - 25.0) < 1e-9
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
+                rc = proc.poll()
+                if rc is not None:
+                    raise AssertionError(
+                        f"ToriGraph --rpc-pipe exited prematurely (exit code {rc & 0xFFFFFFFF:#010x})."
+                        f"\n--- stderr tail ---\n{_stderr_tail()}"
+                    )
+                assert ep_text == f"pipe://{pipe_name}", (
+                    f"--rpc-pipe wrote {ep_text!r} instead of 'pipe://{pipe_name}' within "
+                    f"{time.monotonic() - t_start:.1f}s (limit {startup_timeout:.0f}s)."
+                    f"\n--- stderr tail ---\n{_stderr_tail()}"
+                )
+
                 try:
-                    proc.wait(timeout=5.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=2.0)
+                    with tg.connect(ep_text, timeout=5.0) as pipe_app:
+                        assert pipe_app.ping().get("pong") is True
+                        pt = pipe_app.create_table(
+                            rows=4, col_names=["X", "Y"], designations=["X", "Y"], name="PipeTbl"
+                        )
+                        pt.set_data_dict({"X": [1.0, 2.0, 3.0, 4.0], "Y": [10.0, 20.0, 30.0, 40.0]})
+                        st = pt.stats("Y")
+                        assert abs(st["mean"] - 25.0) < 1e-9
+                except (AssertionError, tg.ToriGraphError) as exc:
+                    raise AssertionError(
+                        f"named-pipe RPC failed: {exc}\n--- stderr tail ---\n{_stderr_tail()}"
+                    ) from exc
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=2.0)
 
     runner.check(
         "8.4 Win32 Named Pipe (`--rpc-pipe` + `--rpc-port-file` + `_LocalPipeTransport` Timeout)",

@@ -461,14 +461,19 @@ int runSuite119GraphMouseKeyboardInteraction(ApplicationWindow * /*mw*/)
             p->setAxisScale(QwtPlot::yLeft, -1.0, 11.0);
             p->replot();
             QApplication::processEvents();
-            const QPoint a(p->transform(QwtPlot::xBottom, 0.0), p->transform(QwtPlot::yLeft, 0.0));
-            const QPoint b(p->transform(QwtPlot::xBottom, 10.0), p->transform(QwtPlot::yLeft, 10.0));
-            const QPoint mid = (a + b) / 2;
-            CHECK119((mid - a).manhattanLength() > 60,
-                     "119f: precondition: points should be far apart on screen");
+            // Pixel positions are computed right before each click (as in 119e): under load the
+            // canvas can still be resized while the tool is activated, and positions computed
+            // earlier then point next to the data points.
+            auto pointPx = [&](double x, double y) {
+                return QPoint(p->transform(QwtPlot::xBottom, x), p->transform(QwtPlot::yLeft, y));
+            };
             g->setActiveTool(new DataPickerTool(g, w, DataPickerTool::Mask));
             QApplication::processEvents();
             QWidget *canvas = p->canvas();
+            const QPoint a = pointPx(0.0, 0.0);
+            const QPoint mid = (a + pointPx(10.0, 10.0)) / 2;
+            CHECK119((mid - a).manhattanLength() > 60,
+                     "119f: precondition: points should be far apart on screen");
             sendMouse119(canvas, QEvent::MouseButtonPress, mid, Qt::LeftButton, Qt::LeftButton);
             sendMouse119(canvas, QEvent::MouseButtonRelease, mid, Qt::LeftButton, Qt::NoButton);
             QApplication::processEvents();
@@ -479,6 +484,7 @@ int runSuite119GraphMouseKeyboardInteraction(ApplicationWindow * /*mw*/)
                          "119f: a click on the middle of the line masked a point "
                                  << (mid - a).manhattanLength() << " px away");
                 // Positive control: a click on a point does mask it.
+                const QPoint b = pointPx(10.0, 10.0);
                 sendMouse119(canvas, QEvent::MouseButtonPress, b, Qt::LeftButton, Qt::LeftButton);
                 sendMouse119(canvas, QEvent::MouseButtonRelease, b, Qt::LeftButton, Qt::NoButton);
                 QApplication::processEvents();

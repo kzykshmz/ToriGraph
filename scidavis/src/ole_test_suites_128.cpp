@@ -97,12 +97,46 @@ bool clickTreeItem128(QTreeWidget *tree, QTreeWidgetItem *item,
     return true;
 }
 
+// Clicks a curve row. The object list is rebuilt asynchronously after graph / selection
+// changes, so a fixed number of event-loop passes was not enough under load (ASan): the row was
+// not there yet or not laid out ("could not click the first curve row"). Wait (bounded) until
+// the row exists with a valid rectangle, click it, then wait until the rebuilt list shows it
+// selected. The row is looked up again after the click: the rebuild deletes the old items.
 bool clickCurve128(GraphInspectorDock *dock, int layerOneBased, int curveIndex,
                    Qt::KeyboardModifiers mods = Qt::NoModifier)
 {
-    QTreeWidgetItem *item = findTreeItem128(dock->objectTree(), Graph::GraphSelection::Curve,
-                                            layerOneBased, curveIndex);
-    return clickTreeItem128(dock->objectTree(), item, mods);
+    QTreeWidget *tree = dock ? dock->objectTree() : nullptr;
+    if (!tree)
+        return false;
+    const qint64 limitMs = 5000LL * kTestTimingScale;
+    auto findRow = [&]() {
+        return findTreeItem128(tree, Graph::GraphSelection::Curve, layerOneBased, curveIndex);
+    };
+    QElapsedTimer timer;
+    timer.start();
+    QTreeWidgetItem *item = nullptr;
+    while (timer.elapsed() < limitMs) {
+        item = findRow();
+        if (item) {
+            tree->expandAll();
+            tree->scrollToItem(item);
+            const QRect r = tree->visualItemRect(item);
+            if (r.isValid() && !r.isEmpty())
+                break;
+        }
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+        item = nullptr;
+    }
+    if (!clickTreeItem128(tree, item, mods))
+        return false;
+    timer.restart();
+    while (timer.elapsed() < limitMs) {
+        QTreeWidgetItem *now = findRow();
+        if (now && now->isSelected())
+            break;
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+    }
+    return true;
 }
 
 void typeText128(QWidget *w, const QString &text)

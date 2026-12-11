@@ -1068,7 +1068,8 @@ bool readWorkbook(const QString &path, Workbook &out, QString *outError, const Q
     return readWorkbookData(data, out, outError, onlySheet);
 }
 
-QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *outLayout)
+QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *outLayout,
+                               int keepOriginShortNamesMode)
 {
     SheetLayout layout;
     QList<Column *> cols;
@@ -1520,7 +1521,9 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         return cols;
     }
 
-    const bool keepOriginShortNames = AsciiTableImportFilter::defaultKeepOriginShortNames();
+    const bool keepOriginShortNames = keepOriginShortNamesMode >= 0
+            ? keepOriginShortNamesMode != 0
+            : AsciiTableImportFilter::defaultKeepOriginShortNames();
     QSet<QString> usedNames;
     QVector<bool> colIsNumeric;
     int outColIdx = 0;
@@ -1767,7 +1770,10 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
         result.uncachedFormulas += sh.uncachedFormulas;
         result.trimmedStrayCells += sh.trimmedStrayCells;
         SheetLayout layout;
-        QList<Column *> cols = sheetToColumns(sh, wb.date1904, &layout);
+        // Column naming follows the importing window's UI style, not the process-wide value
+        // (that one belongs to whichever window switched its style last).
+        QList<Column *> cols = sheetToColumns(sh, wb.date1904, &layout,
+                                              app->isOriginProUiStyle() ? 1 : 0);
         if (cols.isEmpty()) {
             if (layout.dataRows < 0 && oversizedSheetName.isEmpty())
                 oversizedSheetName = sh.name;

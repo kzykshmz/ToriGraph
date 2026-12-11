@@ -204,6 +204,23 @@ int runSuite64XlsxImport(ApplicationWindow *mw)
     CHECK_COND(suite59WriteFile(path, xlsx), "64d: write xlsx");
     QStringList created;
     {
+        // 64d checks Origin column naming (short names A, B, ...; the header becomes the Long
+        // Name). Column naming follows the importing window's UI style, so switch this window to
+        // the Origin style for the import and restore the suite baseline (ToriGraph) afterwards.
+        // Relying on the style a previous suite left behind made Suite 64 fail when run alone.
+        const ApplicationWindow::UiStyle prevStyle = mw->uiStyle();
+        struct RestoreStyle64
+        {
+            ApplicationWindow *w;
+            ApplicationWindow::UiStyle style;
+            ~RestoreStyle64()
+            {
+                if (w->uiStyle() != style)
+                    w->setUiStyle(style, false);
+            }
+        } restoreStyle64{ mw, prevStyle };
+        if (prevStyle != ApplicationWindow::UiStyle::OriginPro)
+            mw->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
         QString err;
         XlsxImport::ImportResult res;
         CHECK_COND(XlsxImport::importIntoProject(mw, path, QString(), &err, &res),
