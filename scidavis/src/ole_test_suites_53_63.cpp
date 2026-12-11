@@ -2804,9 +2804,18 @@ int runSuite61DistributionVersionAndUpdaterSafety(ApplicationWindow *mw)
         const int patch = m.captured(3).toInt();
         CHECK_COND(SciDAVis::version() == ((major << 16) | (minor << 8) | patch),
                    "61a: numeric version (project file schema) differs from the version string");
+        // The project/template header carries the schema version (>= 3.0.1), not the release
+        // version, so that SciDAVis 3.0.x reads the curve cap/join/dash fields and the relative
+        // 3D zoom of files written by ToriGraph 1.x (I1-02).
+        const int schema = SciDAVis::schemaFileVersion();
+        CHECK_COND(schema >= 0x030001 && schema >= SciDAVis::version(),
+                   "61a: schemaFileVersion is below 3.0.1 or below the release version");
         CHECK_COND(SciDAVis::schemaVersion()
-                           == QStringLiteral("SciDAVis %1.%2.%3").arg(major).arg(minor).arg(patch),
-                   "61a: schemaVersion differs from the version string");
+                           == QStringLiteral("SciDAVis %1.%2.%3")
+                                      .arg((schema >> 16) & 0xFF)
+                                      .arg((schema >> 8) & 0xFF)
+                                      .arg(schema & 0xFF),
+                   "61a: schemaVersion differs from schemaFileVersion");
         CHECK_COND(AutoUpdater::currentAppVersion()
                            == QStringLiteral("%1.%2.%3").arg(major).arg(minor).arg(patch),
                    "61a: AutoUpdater::currentAppVersion differs from the version string");
