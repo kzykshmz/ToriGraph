@@ -1481,7 +1481,7 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
             lg->setAxisBreak(ax, in.brk);
         else if (lg->axisBreak(ax).enabled)
             lg->clearAxisBreak(ax);
-        lg->setAxisUserLocked(ax, true);
+        lg->setAxisRangeUserFixed(ax, true);
         if (ml)
             syncLinkedChildrenOf(ml, lg);
     };

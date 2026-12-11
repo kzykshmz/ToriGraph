@@ -3025,7 +3025,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             g->setScale(ax, std::min(lo, hi), std::max(lo, hi), step, majorTicks, minorTicks,
                         scaleType, inv || (lo > hi));
             if (hasLim || hasMin || hasMax)
-                g->setAxisUserLocked(ax, true);
+                g->setAxisRangeUserFixed(ax, true);
         }
 
         if (params.contains(QStringLiteral("unit_format"))

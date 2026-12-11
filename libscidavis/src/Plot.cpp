@@ -1305,7 +1305,15 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                     continue;
                 double xv = cv->x(pi);
                 double yv = cv->y(pi);
+                // The label shows the point's own value; on a stacked bar only its position moves
+                // to the top of the stack (cumulative / 100 %), so keep the data values apart.
+                const double dataXv = xv;
+                const double dataYv = yv;
+                // A horizontal bar's value is its X (Y is the category).
+                double ownValue = dataYv;
                 if (const auto *bc = dynamic_cast<const QwtBarCurve *>(cv)) {
+                    if (bc->orientation() == QwtBarCurve::Horizontal)
+                        ownValue = dataXv;
                     if (bc->isStacked() && bc->stackMode() != QwtBarCurve::StackPrecomputed) {
                         double baseVal = 0.0, topVal = 0.0;
                         if (bc->stackedValueRange(pi, baseVal, topVal)) {
@@ -1328,7 +1336,8 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                 QString text;
                 if (spec.format == 1) {
                     text = QStringLiteral("(%1, %2)")
-                                   .arg(QString::number(xv, 'g', 5), QString::number(yv, 'g', 5));
+                                   .arg(QString::number(dataXv, 'g', 5),
+                                        QString::number(dataYv, 'g', 5));
                 } else if (spec.format == 2) {
                     text = QString::number(pi + 1);
                 } else if (spec.format == 3) {
@@ -1342,7 +1351,7 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
                     if (text.isEmpty())
                         continue;
                 } else {
-                    text = QString::number(yv, 'g', 5);
+                    text = QString::number(ownValue, 'g', 5);
                 }
 
                 // Clear any attached non-band error bar extents at this point
@@ -2448,6 +2457,18 @@ void Plot::printScale(QPainter *painter, int axisId, int startDist, int endDist,
 
 void Plot::replot()
 {
+    // Error bars on stacked bars follow the live stack: another series' value, visibility,
+    // axes or removal moves the tops they sit on (see QwtErrorPlotCurve::syncStackedTops).
+    {
+        const bool prevAutoReplot = autoReplot();
+        setAutoReplot(false);
+        const QList<QwtPlotItem *> items = curvesList();
+        for (QwtPlotItem *item : items) {
+            if (auto *eb = dynamic_cast<QwtErrorPlotCurve *>(item))
+                eb->syncStackedTops();
+        }
+        setAutoReplot(prevAutoReplot);
+    }
     auto isScaleDivSafe = [](const QwtScaleDiv *sd) -> bool {
         if (!sd || !sd->isValid())
             return true;
@@ -3454,7 +3475,7 @@ void Plot::zoomAxisAroundPos(int axis, int pixelPos, double factor)
     if (hasBreak)
         applyBreakIndicator(axis);
     if (g) {
-        g->setAxisUserLocked(axis, true);
+        g->setAxisRangeUserFixed(axis, true); // zoomed / panned by the user
         if (!g->repositionAnchoredOutsideRightLegend())
             g->repositionPinnedLegend();
     }
@@ -3576,7 +3597,7 @@ void Plot::panAxisByPixels(int axis, int startPixel, int endPixel)
     if (hasBreak)
         applyBreakIndicator(axis);
     if (g) {
-        g->setAxisUserLocked(axis, true);
+        g->setAxisRangeUserFixed(axis, true); // zoomed / panned by the user
         if (!g->repositionAnchoredOutsideRightLegend())
             g->repositionPinnedLegend();
     }

@@ -493,6 +493,8 @@ double placeStatsCalloutAutoAvoid(Graph *g, Legend *box, int marginPx = 14)
 {
     if (!g || !box)
         return 0.0;
+    // Only program-made callouts come through here; style presets may re-place them later.
+    box->setAutoCallout(true);
     Plot *pw = g->plotWidget();
     if (!pw || !pw->canvas())
         return 0.0;

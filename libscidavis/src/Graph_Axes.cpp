@@ -3048,6 +3048,21 @@ void Graph::setAxisUserLocked(int axis, bool locked)
     setToriAxisUserLocked(d_plot, axis, locked);
 }
 
+bool Graph::isAxisRangeUserFixed(int axis) const
+{
+    return isToriAxisUserLocked(d_plot, axis)
+            && d_plot->property(toriUserRangeAxisProp(axis).constData()).toBool();
+}
+
+void Graph::setAxisRangeUserFixed(int axis, bool fixed)
+{
+    if (!d_plot || axis < 0 || axis >= QwtPlot::axisCnt)
+        return;
+    if (fixed)
+        setToriAxisUserLocked(d_plot, axis, true);
+    d_plot->setProperty(toriUserRangeAxisProp(axis).constData(), fixed);
+}
+
 void Graph::cancelInlineScaleEditor()
 {
     if (scalePicker)

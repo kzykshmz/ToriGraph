@@ -1900,7 +1900,7 @@ void GraphInspectorDock::applyAxisScaleFromUi(int mergeId, bool fromRangeEdits)
         lg->enableAutoscaling(false);
         lg->setScale(d_active_axis, lo, hi, stp, lpw->axisMaxMajor(d_active_axis), minorSubdiv,
                      scaleType, inv);
-        lg->setAxisUserLocked(d_active_axis, true);
+        lg->setAxisRangeUserFixed(d_active_axis, true);
         syncLinkedChildrenOf(d_target_ml, lg);
         lg->replot();
     }

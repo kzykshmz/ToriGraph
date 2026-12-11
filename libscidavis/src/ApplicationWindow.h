@@ -1498,6 +1498,8 @@ public:
     QPoint auxMrkStart, auxMrkEnd;
     Qt::PenStyle auxMrkStyle;
     QString auxMrkFileName;
+    //! Pixels of the copied image marker (embedded clipboard images have no file).
+    QPixmap auxMrkPixmap;
     int auxMrkBkg, auxMrkWidth;
     //@}
 

@@ -71,6 +71,7 @@ void QwtErrorPlotCurve::copy(const QwtErrorPlotCurve *e)
     d_band_alpha = e->d_band_alpha;
     setPen(e->pen());
     err = e->err;
+    d_raw_err = e->d_raw_err;
 }
 
 QColor QwtErrorPlotCurve::bandFillColor() const
@@ -537,6 +538,7 @@ bool QwtErrorPlotCurve::loadData()
 
     QVector<double> xs(n), ys(n);
     QwtArray<double> es(n);
+    QwtArray<double> rawEs(n);
     QVector<int> rows(n);
     for (int i = 0; i < n; ++i) {
         double px = d_master_curve->x(i);
@@ -572,12 +574,14 @@ bool QwtErrorPlotCurve::loadData()
         }
         if (std::isfinite(e)) {
             e *= errScale;
+            rawEs[i] = e;
             if (isPct100
                 && ((isVertBar && type == Vertical) || (!isVertBar && type == Horizontal))) {
                 e *= barScale;
             }
         } else {
             e = std::numeric_limits<double>::quiet_NaN();
+            rawEs[i] = e;
         }
         es[i] = e;
     }
@@ -588,8 +592,59 @@ bool QwtErrorPlotCurve::loadData()
     // they show again as soon as the master's points have error values.
     setData(xs.data(), ys.data(), n);
     setErrors(es);
+    d_raw_err = rawEs;
     setRowMapping(rows, d_master_curve->gapBeforeIndices());
 
+    return true;
+}
+
+bool QwtErrorPlotCurve::syncStackedTops()
+{
+    const QwtBarCurve *bar = dynamic_cast<const QwtBarCurve *>(d_master_curve);
+    if (!bar || !bar->isStacked() || bar->stackMode() == QwtBarCurve::StackPrecomputed)
+        return false;
+    const int n = dataSize();
+    if (n <= 0 || n != bar->dataSize() || int(err.size()) != n || int(d_raw_err.size()) != n)
+        return false;
+
+    const bool isVert = (bar->orientation() == QwtBarCurve::Vertical);
+    const bool scaleErr = (bar->stackMode() == QwtBarCurve::StackPercent100)
+            && ((isVert && type == Vertical) || (!isVert && type == Horizontal));
+    auto differs = [](double a, double b) {
+        if (std::isnan(a) || std::isnan(b))
+            return std::isnan(a) != std::isnan(b);
+        return std::fabs(a - b) > 1e-12 * qMax(1.0, qMax(std::fabs(a), std::fabs(b)));
+    };
+
+    // Same values as loadData() computes, but the error comes from d_raw_err instead of the
+    // table, so a replot never reads the worksheet.
+    QVector<double> xs(n), ys(n);
+    QwtArray<double> es(n);
+    bool changed = false;
+    for (int i = 0; i < n; ++i) {
+        double px = bar->x(i);
+        double py = bar->y(i);
+        double barScale = 1.0;
+        double baseVal = 0.0, topVal = 0.0;
+        if (bar->stackedValueRange(i, baseVal, topVal, &barScale)) {
+            if (isVert)
+                py = topVal;
+            else
+                px = topVal;
+        }
+        double e = d_raw_err[i];
+        if (std::isfinite(e) && scaleErr)
+            e *= barScale;
+        xs[i] = px;
+        ys[i] = py;
+        es[i] = e;
+        if (!changed && (differs(px, x(i)) || differs(py, y(i)) || differs(e, err[i])))
+            changed = true;
+    }
+    if (!changed)
+        return false;
+    setData(xs.data(), ys.data(), n);
+    setErrors(es);
     return true;
 }
 

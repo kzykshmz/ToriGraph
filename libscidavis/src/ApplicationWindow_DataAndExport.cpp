@@ -3093,8 +3093,10 @@ void ApplicationWindow::copyMarker()
             }
         } else if (copiedMarkerType == Graph::Image) {
             ImageMarker *im = dynamic_cast<ImageMarker *>(g->selectedMarkerPtr());
-            if (im)
+            if (im) {
                 auxMrkFileName = im->fileName();
+                auxMrkPixmap = im->pixmap();
+            }
         }
     }
     copiedLayer = false;
@@ -3194,7 +3196,7 @@ void ApplicationWindow::pasteSelection()
                                              endArrowOn, arrowHeadLength, arrowHeadAngle,
                                              fillArrowHead);
                 if (copiedMarkerType == Graph::Image)
-                    g->setCopiedImageName(auxMrkFileName);
+                    g->setCopiedImage(auxMrkFileName, auxMrkPixmap);
                 g->pasteMarker();
             } else if (QClipboard *cb = QApplication::clipboard()) {
                 const QMimeData *md = cb->mimeData();
