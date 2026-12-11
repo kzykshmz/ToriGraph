@@ -127,6 +127,38 @@ def test_fit_linear_sends_names_for_proxies(app: Session, rec: RecordingTranspor
     assert rec.sent[-1]["params"] == {"graph": "G1", "x_min": 0.0, "x_max": 0.2}
 
 
+def test_fit_weighting_and_scale_errors_are_sent_by_all_three_fits(
+    app: Session, rec: RecordingTransport
+) -> None:
+    """R7N-01: fit_linear / fit_polynomial / fit_nonlinear all pass weighting and scale_errors."""
+    for func in (Session.fit_linear, Session.fit_polynomial, Session.fit_nonlinear):
+        sig = inspect.signature(func)
+        for name in ("weighting", "weight_col", "scale_errors"):
+            assert name in sig.parameters, f"{func.__qualname__} lacks {name}"
+            assert sig.parameters[name].annotation is not inspect.Parameter.empty
+        doc = func.__doc__ or ""
+        # The text must describe the real defaults and the reported fields.
+        assert "errors_scaled" in doc and "instrumental" in doc, func.__qualname__
+        assert '``"none"`` (default)' not in doc
+        assert "sqrt(reduced chi^2) (default ``True``)" not in doc
+
+    app.fit_linear(graph="G1", weighting="none", scale_errors=False)
+    assert rec.sent[-1]["params"] == {"graph": "G1", "weighting": "none", "scale_errors": False}
+    app.fit_polynomial(3, graph="G1", weighting="instrumental", scale_errors=True)
+    assert rec.sent[-1]["method"] == "analysis.fit_polynomial"
+    assert rec.sent[-1]["params"] == {
+        "order": 3,
+        "graph": "G1",
+        "weighting": "instrumental",
+        "scale_errors": True,
+    }
+    app.fit_nonlinear("Gauss", graph="G1", scale_errors=True)
+    assert rec.sent[-1]["params"] == {"model": "Gauss", "graph": "G1", "scale_errors": True}
+    # Not given -> not sent, so the server keeps its defaults.
+    app.fit_polynomial(2, graph="G1")
+    assert rec.sent[-1]["params"] == {"order": 2, "graph": "G1"}
+
+
 def test_smooth_lambda_keyword(app: Session, rec: RecordingTransport) -> None:
     app.smooth("whittaker", graph="G1", lambda_=50.0)
     assert rec.sent[-1]["params"] == {"method": "whittaker", "graph": "G1", "lambda": 50.0}
