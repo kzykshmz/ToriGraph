@@ -1575,6 +1575,33 @@ QFont ModernUiTheme::withoutJapaneseUiFontFallback(QFont f)
     return f;
 }
 
+QStringList ModernUiTheme::japaneseGraphSubstitutedFamilies()
+{
+    // Latin faces without kana / kanji that graphs use by default or that users commonly pick.
+    // Japanese faces and Segoe UI (the English UI face) are left to Windows.
+    return QStringList{
+        QStringLiteral("Arial"),       QStringLiteral("Arial Narrow"),
+        QStringLiteral("Helvetica"),   QStringLiteral("Times New Roman"),
+        QStringLiteral("Times"),       QStringLiteral("Courier New"),
+        QStringLiteral("Calibri"),     QStringLiteral("Cambria"),
+        QStringLiteral("Georgia"),     QStringLiteral("Verdana"),
+        QStringLiteral("Tahoma"),
+    };
+}
+
+QStringList ModernUiTheme::installJapaneseGraphFontSubstitutes()
+{
+    const QString jaFamily = japaneseUiFamily();
+    if (jaFamily.isEmpty())
+        return QStringList();
+    const QStringList families = japaneseGraphSubstitutedFamilies();
+    for (const QString &fam : families) {
+        // insertSubstitution() appends only when the substitute is not listed yet.
+        QFont::insertSubstitution(fam, jaFamily);
+    }
+    return families;
+}
+
 void ModernUiTheme::applyJapaneseUiClassFonts(const QFont &uiFont)
 {
     // None of these is an ancestor of a graph window (MultiLayer is a QMdiSubWindow and its

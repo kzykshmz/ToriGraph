@@ -149,6 +149,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 176, "runSuite176ProjectCutAtWindowBoundary", &runSuite176ProjectCutAtWindowBoundary },
     { 177, "runSuite177FitWeightingAndErrorScaling", &runSuite177FitWeightingAndErrorScaling },
     { 178, "runSuite178GraphExportFormatOverride", &runSuite178GraphExportFormatOverride },
+    { 180, "runSuite180JapaneseGraphTextInPdf", &runSuite180JapaneseGraphTextInPdf },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)
@@ -519,6 +520,8 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     else
         QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL, true);
     QApplication app(argc, argv);
+    // As in ToriGraph's main(): BIZ UDPGothic for kana / kanji in Latin graph faces (R8X-03).
+    ModernUiTheme::installJapaneseGraphFontSubstitutes();
     // No first-run guide (GUI improvement 11) on graphs created by the tests
     app.setProperty("torigraph_automated_test", true);
     QStringList args = app.arguments();

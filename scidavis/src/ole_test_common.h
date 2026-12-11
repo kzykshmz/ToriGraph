@@ -757,5 +757,6 @@ int runSuite175FormulaIntoDateColumns(ApplicationWindow *mw);
 int runSuite176ProjectCutAtWindowBoundary(ApplicationWindow *mw);
 int runSuite177FitWeightingAndErrorScaling(ApplicationWindow *mw);
 int runSuite178GraphExportFormatOverride(ApplicationWindow *mw);
+int runSuite180JapaneseGraphTextInPdf(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H
