@@ -5,6 +5,7 @@
                            status bar, and active window synchronization
  ***************************************************************************/
 
+#include "MenuDisposal.h"
 #include "OriginStyleUiManager.h"
 #include "OriginStyleSideRail.h"
 
@@ -337,6 +338,12 @@ void OriginStyleUiManager::deactivate()
     }
 
     updateStatusBarVisibility(false);
+
+    // The Origin Window menu still shows the classic windowsMenu actions. While it does,
+    // windowsMenuAboutToShow() cannot delete them (they look shared) and they pile up as
+    // children of windowsMenu at every style switch (R5M-01).
+    if (d_menu_window)
+        MenuDisposal::clearDeferred(d_menu_window);
 
     if (d_app->d_ribbon_toolbar)
         d_app->d_ribbon_toolbar->show();

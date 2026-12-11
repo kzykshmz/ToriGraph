@@ -4113,6 +4113,41 @@ int runSuite78ZeroBaseUxAndQualityGate(ApplicationWindow *mw)
                    << " -> " << QApplication::topLevelWidgets().size());
     }
 
+    // 78b R5M-01: leaving the OriginPro style must release the classic Window-menu actions
+    // that the Origin Window menu still shows; otherwise windowsMenuAboutToShow() keeps them
+    // (they look shared) and windowsMenu gains one set of children per style round trip.
+    {
+        Table *tWin = w78->newTable(3, 2, "T78WinMenuLeak", "WinMenuLeak");
+        CHECK_COND(tWin != nullptr, "78b R5M-01: failed to create table");
+        w78->activateSubWindow(tWin);
+        QMenu *winMenu = w78->findChild<QMenu *>(QStringLiteral("ClassicWindowsMenu"));
+        CHECK_COND(winMenu != nullptr, "78b R5M-01: ClassicWindowsMenu not found");
+        const ApplicationWindow::UiStyle styleBefore = w78->uiStyle();
+        auto flushWin = []() {
+            QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QCoreApplication::processEvents();
+        };
+        int childrenAfterFirst = -1;
+        for (int round = 0; round < 4 && winMenu; ++round) {
+            w78->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+            flushWin();
+            w78->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
+            flushWin();
+            QMetaObject::invokeMethod(w78, "windowsMenuAboutToShow", Qt::DirectConnection);
+            flushWin();
+            const int n = winMenu->children().size();
+            if (round == 0)
+                childrenAfterFirst = n;
+            else
+                CHECK_COND(n == childrenAfterFirst,
+                           "78b R5M-01: windowsMenu children grew " << childrenAfterFirst << " -> " << n
+                           << " after " << (round + 1) << " OriginPro/ToriGraph round trips");
+        }
+        w78->setUiStyle(styleBefore, false);
+        flushWin();
+    }
+
     // -------------------------------------------------------------------------
     // 78c: 300-DPI PNG zero ClearType chromatic leak & Table::clearCell on empty/Text columns
     // -------------------------------------------------------------------------

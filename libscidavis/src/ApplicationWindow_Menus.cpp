@@ -1586,6 +1586,7 @@ void ApplicationWindow::initMainMenu()
     scriptingMenu->setTitle(tr("&Scripting"));
 
     windowsMenu = new QMenu(this);
+    windowsMenu->setObjectName(QStringLiteral("ClassicWindowsMenu"));
     windowsMenu->setFont(appFont);
     windowsMenu->setTitle(tr("&Windows"));
     connect(windowsMenu, SIGNAL(aboutToShow()), this, SLOT(windowsMenuAboutToShow()));
