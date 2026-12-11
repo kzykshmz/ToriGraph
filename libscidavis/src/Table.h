@@ -359,11 +359,16 @@ public:
     //! by the rule of the separator sep (R13Y-01):
     //!  - tab, ',', ';' or another character: as in 9db7c1e0 (RFC 4180), unless the separator
     //!    follows the '"' (a quoted ',' or ';' that closes on the same line aside:
-    //!    "x,\",\",y") or no closing quote ends a cell after it (the first '"' after it, not
-    //!    at the start of a line nor, over a line break, right after a separator, followed by
-    //!    blanks and the separator, a line break or the end of the text). Such a '"' is a value
-    //!    of its own, the ditto mark ("x\ty\n\"\t3", "A,1\n\",2\n\",3", "1\t\"\n2\t\""),
-    //!    and two of them must not join the lines between them into one cell (R11V-02);
+    //!    "x,\",\",y") or no closing quote ends a cell after it (the first '"' after it,
+    //!    followed by blanks and the separator, a line break or the end of the text). When
+    //!    only blanks follow the '"' up to the end of its line or to a separator, a closing
+    //!    quote at the start of a line or, over a line break, right after a separator, or one
+    //!    that a separator on a later line comes before and no separator follows, also makes
+    //!    it a value (R14K-01, R14K-02). Such a
+    //!    '"' is a value of its own, the ditto mark ("x\ty\n\"\t3", "A,1\n\",2\n\",3",
+    //!    "1\t\"\n2\t\"", "B\t\"\nC\t6\""), and two of them must not join the lines between them
+    //!    into one cell (R11V-02); a cell whose text ends with a line break ("\"abc\n\"\t1")
+    //!    stays one cell;
     //!  - a null sep (the separator is being looked for, pastedSeparator()): any of tab, ','
     //!    and ';' is the separator, and a blank after the closing quote also ends the cell;
     //!  - ' ' (text split at its blanks): a '"' that a blank or a line break follows is the
