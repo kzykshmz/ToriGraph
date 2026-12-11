@@ -68,6 +68,10 @@ constexpr qint64 kMaxMatrixCells = 25000000LL; // 25M cells (~200 MB max)
 constexpr int kMaxSpreadsheetCols = 100000;
 constexpr int kMaxSpreadsheetRows = 25000000;
 constexpr qint64 kMaxSpreadsheetCells = 25000000LL;
+// Origin keeps dates as Julian days; a DateTime column reads a number as days since
+// 1970-01-01 00:00 (NumericDateTimeBaseFilter), which is Julian day 2440587.5. Writing the
+// Julian day itself put 2000-01-01 in the year 8682.
+constexpr double kJulianDayUnixEpoch = 2440587.5;
 } // namespace
 
 bool ImportOPJ::setCodec(const QString &codecName)
@@ -362,10 +366,15 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
     // Every cell is written with its own command; with automatic formula recalculation on,
     // each one re-evaluated the dependent / cross-table formulas (test/Histo.opj took minutes).
     // Recalculate once when the sheet is filled instead.
+    // A sheet with column formulas keeps automatic recalculation off: the formulas are Origin's
+    // LabTalk (Col(A)*2, data(1,5), normal(5)); evaluating them here emptied the columns ToriGraph
+    // cannot parse and replaced random values. The formulas are kept and the file's values stay
+    // until the user recalculates.
     struct AutoRecalcPause
     {
         QPointer<Table> t;
         bool prev;
+        bool keepOff = false;
         explicit AutoRecalcPause(Table *tbl) : t(tbl), prev(tbl->autoRecalcFormulas())
         {
             if (prev)
@@ -373,7 +382,7 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
         }
         ~AutoRecalcPause()
         {
-            if (prev && t)
+            if (prev && t && !keepOff)
                 t->setAutoRecalcFormulas(true);
         }
     } autoRecalcPause(table);
@@ -387,9 +396,11 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
 
         QString name(decodeMbcs(column.name.c_str()));
         scidavis_column->setName(name.replace(QRegExp(".*_"), ""));
-        if (column.command.size() > 0)
+        if (column.command.size() > 0) {
             scidavis_column->setFormula(Interval<int>(0, maxrows),
                                         QString(decodeMbcs(column.command.c_str())));
+            autoRecalcPause.keepOff = true;
+        }
         scidavis_column->setComment(QString(decodeMbcs(column.comment.c_str())));
         table->setColumnWidth(j, (int)column.width * SciDAVis_scaling_factor);
 
@@ -544,7 +555,7 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
                 if (column.data[i].type() == Origin::variant::V_DOUBLE) {
                     const double v = column.data[i].as_double();
                     if (v != _ONAN && std::isfinite(v))
-                        scidavis_column->setValueAt(i, v);
+                        scidavis_column->setValueAt(i, v - kJulianDayUnixEpoch);
                 }
             }
             table->column(j)->setColumnMode(SciDAVis::ColumnMode::DateTime);
