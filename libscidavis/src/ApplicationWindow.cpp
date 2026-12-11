@@ -2671,12 +2671,23 @@ struct ApplicationWindow::DeletedWindowRecord
     int status = MyWidget::Normal;
     QRect geometry; //!< position and frame size inside the workspace (normal state)
     QString snapshot; //!< MultiLayer::saveToString() of a graph
+    //! the graph's layers as the snapshot shows them (ids, curve keys): the restored layers take
+    //! them, so that curves held out of them (a table or column removed before the graph was
+    //! deleted) find their layer, their place and their error bars' curve again
+    QVector<MultiLayer::LayerIdentity> layerIds;
+    //! the graph's mark for those held curves (kHeldCurvesWindowProperty), given to the restored
+    //! window: they look their window up by it once the deleted one is gone
+    QVariant heldCurvesWindow;
     int activeLayer = -1;
     QString noteText;
     bool noteAutoExec = false;
 };
 
 namespace {
+//! Dynamic property of a graph window that curves held out of it (ApplicationWindow_Plots.cpp:
+//! HeldRemovedCurves, TakenCurvesUndoCommand) know it by; the same name is used there.
+constexpr const char *kHeldCurvesWindowProperty = "_tg_held_curves_window";
+
 //! Undo restores the deleted window; Redo (after an Undo) deletes it again. The first redo()
 //! (run by QUndoStack::push) does nothing: the window was already deleted.
 class WindowDeleteUndoCommand final : public QUndoCommand
@@ -2736,6 +2747,8 @@ bool ApplicationWindow::captureDeletedWindow(MyWidget *window, DeletedWindowReco
         rec.snapshot = ml->saveToString(QString());
         if (rec.snapshot.trimmed().isEmpty())
             return false;
+        rec.layerIds = ml->layerIdentities();
+        rec.heldCurvesWindow = ml->property(kHeldCurvesWindowProperty);
         rec.activeLayer = -1;
         if (Graph *ag = ml->activeGraph())
             rec.activeLayer = ml->layerWidgets().indexOf(ag);
@@ -2773,7 +2786,13 @@ MyWidget *ApplicationWindow::restoreDeletedWindow(const DeletedWindowRecord &rec
         auto *ml = new MultiLayer("", &d_workspace, 0);
         ml->setAttribute(Qt::WA_DeleteOnClose);
         initBareMultilayerPlot(ml, name);
-        ml->restoreSnapshotInPlace(this, rec.snapshot, rec.activeLayer, false);
+        // the layers stand for the deleted ones (their ids and curve keys), and the window takes
+        // the deleted one's mark: curves held out of it come back into it with their table or
+        // column (their removal's Undo), from wherever they are held
+        ml->restoreSnapshotInPlace(this, rec.snapshot, rec.activeLayer, false,
+                                   rec.layerIds.isEmpty() ? nullptr : &rec.layerIds);
+        if (rec.heldCurvesWindow.isValid())
+            ml->setProperty(kHeldCurvesWindowProperty, rec.heldCurvesWindow);
         // the restored graph starts a new history of its own
         if (ml->undoStack())
             ml->undoStack()->clear();

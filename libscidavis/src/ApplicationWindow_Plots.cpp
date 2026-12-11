@@ -2637,10 +2637,51 @@ void ApplicationWindow::removeCurves(const QString &name)
 
 namespace {
 
+//! Dynamic property that marks a graph window for the curves held out of it: a graph the user
+//! deletes and gets back by Undo is a new window (ApplicationWindow::restoreDeletedWindow()),
+//! which takes the deleted one's mark, and the held curves find it by that mark. The same name
+//! is used in ApplicationWindow.cpp.
+constexpr const char *kHeldCurvesWindowProperty = "_tg_held_curves_window";
+
+//! The mark of \a window (given on first use).
+qulonglong heldCurvesWindowMark(MultiLayer *window)
+{
+    static qulonglong lastMark = 0;
+    if (!window)
+        return 0;
+    const QVariant v = window->property(kHeldCurvesWindowProperty);
+    if (v.isValid() && v.toULongLong() != 0)
+        return v.toULongLong();
+    const qulonglong mark = ++lastMark;
+    window->setProperty(kHeldCurvesWindowProperty, mark);
+    return mark;
+}
+
+//! The window curves were taken from (\a window) while it is in the project (\a windows), or
+//! else the window that took its place: the same graph deleted by the user and restored by
+//! Undo, which has its mark (\a mark). \a window is updated to it. Null if neither is there.
+MultiLayer *heldCurvesWindow(QPointer<MultiLayer> &window, qulonglong mark,
+                             const QList<MyWidget *> &windows)
+{
+    if (window && windows.contains(window.data()))
+        return window.data();
+    if (mark == 0)
+        return nullptr;
+    for (MyWidget *w : windows) {
+        auto *ml = qobject_cast<MultiLayer *>(w);
+        if (ml && ml->property(kHeldCurvesWindowProperty).toULongLong() == mark) {
+            window = ml;
+            return ml;
+        }
+    }
+    return nullptr;
+}
+
 //! The layer of \a window with the id \a layerId (Graph::layerId()): the layer curves were taken
-//! from, or the layer the graph's Undo / Redo rebuilt for it (any number of times), which has
-//! their keys too. Null if the layer is gone (deleted by the user, or by the graph's Undo of
-//! the step that added it): its curves do not go into another layer.
+//! from, or the layer the graph's Undo / Redo rebuilt for it (any number of times), or the one
+//! the Undo of the graph's deletion rebuilt for it, which have their keys too. Null if the layer
+//! is gone (deleted by the user, or by the graph's Undo of the step that added it): its curves
+//! do not go into another layer.
 Graph *layerWithId(MultiLayer *window, int layerId)
 {
     if (!window)
@@ -2660,7 +2701,10 @@ Graph *layerWithId(MultiLayer *window, int layerId)
 class TakenCurvesUndoCommand : public QUndoCommand
 {
 public:
-    explicit TakenCurvesUndoCommand(const QString &text) : QUndoCommand(text) { }
+    TakenCurvesUndoCommand(ApplicationWindow *app, const QString &text)
+        : QUndoCommand(text), d_app(app)
+    {
+    }
     ~TakenCurvesUndoCommand() override
     {
         for (Layer &l : d_layers)
@@ -2669,14 +2713,15 @@ public:
 
     void add(MultiLayer *window, Graph *g, const Graph::TakenCurves &taken)
     {
-        d_layers.append({ window, g->layerId(), taken });
+        d_layers.append({ window, heldCurvesWindowMark(window), g->layerId(), taken });
     }
     bool isEmpty() const { return d_layers.isEmpty(); }
 
     void undo() override
     {
+        const QList<MyWidget *> windows = d_app ? d_app->windowsList() : QList<MyWidget *>();
         for (Layer &l : d_layers) {
-            if (Graph *g = layerWithId(l.window, l.layerId))
+            if (Graph *g = layerWithId(window(l, windows), l.layerId))
                 g->restoreTakenCurves(l.taken);
         }
     }
@@ -2687,8 +2732,9 @@ public:
             d_initial_redo_done = true; // taken when the command was made
             return;
         }
+        const QList<MyWidget *> windows = d_app ? d_app->windowsList() : QList<MyWidget *>();
         for (Layer &l : d_layers) {
-            if (Graph *g = layerWithId(l.window, l.layerId))
+            if (Graph *g = layerWithId(window(l, windows), l.layerId))
                 g->retakeCurves(l.taken);
         }
     }
@@ -2697,9 +2743,19 @@ private:
     struct Layer
     {
         QPointer<MultiLayer> window;
+        //! its mark (heldCurvesWindowMark()): the graph deleted and restored by Undo is found
+        //! again by it
+        qulonglong windowMark = 0;
         int layerId = 0;
         Graph::TakenCurves taken;
     };
+    MultiLayer *window(Layer &l, const QList<MyWidget *> &windows)
+    {
+        if (!d_app) // no project to look in: the window itself, if still there
+            return l.window.data();
+        return heldCurvesWindow(l.window, l.windowMark, windows);
+    }
+    QPointer<ApplicationWindow> d_app;
     QList<Layer> d_layers;
     bool d_initial_redo_done = false;
 };
@@ -2733,6 +2789,9 @@ public:
         //! restore), and the curves then go to the layer rebuilt for it (layerWithId()). A layer
         //! the user deleted is not rebuilt: its curves are deleted, not put into another layer.
         QPointer<MultiLayer> window;
+        //! the window's mark (heldCurvesWindowMark()): a graph the user deleted and got back by
+        //! Undo is a new window, found by it (heldCurvesWindow())
+        qulonglong windowMark = 0;
         int layerId = 0;
         Graph::TakenCurves taken;
         //! the table each curve reads (error bars: their error column's), which may be deleted
@@ -2792,6 +2851,7 @@ void takeCurvesInto(const QList<MyWidget *> &windows, QObject *owner, const QStr
             HeldRemovedCurves::Layer l;
             l.graph = g;
             l.window = ml;
+            l.windowMark = heldCurvesWindowMark(ml);
             l.layerId = g->layerId();
             l.taken = taken;
             for (const Graph::TakenCurve &tc : taken.curves) {
@@ -2828,6 +2888,7 @@ void takeSpectrogramsInto(const QList<MyWidget *> &windows, QObject *owner, Matr
             HeldRemovedCurves::Layer l;
             l.graph = g;
             l.window = ml;
+            l.windowMark = heldCurvesWindowMark(ml);
             l.layerId = g->layerId();
             l.taken = taken;
             for (const Graph::TakenCurve &tc : taken.curves)
@@ -2918,8 +2979,9 @@ bool heldCurvesColumnsBack(const HeldRemovedCurves *held)
     return true;
 }
 
-//! Puts the curves of the holder of \a owner back, once all their columns are back.
-void restoreHeldCurves(QObject *owner)
+//! Puts the curves of the holder of \a owner back into their layers among \a windows (the
+//! project's), once all their columns are back.
+void restoreHeldCurves(QObject *owner, const QList<MyWidget *> &windows)
 {
     HeldRemovedCurves *held = HeldRemovedCurves::of(owner);
     if (!held)
@@ -2937,9 +2999,10 @@ void restoreHeldCurves(QObject *owner)
     if (!heldCurvesColumnsBack(held))
         return;
     for (HeldRemovedCurves::Layer &l : held->layers) {
-        // its layer, or the one the graph's Undo / Redo rebuilt for it; not a layer taken out
-        // of the window (deleted by the user or replaced, and not yet destroyed)
-        Graph *g = layerWithId(l.window, l.layerId);
+        // its layer, or the one the graph's Undo / Redo (or the Undo of the graph's deletion)
+        // rebuilt for it; not a layer taken out of the window (deleted by the user or replaced,
+        // and not yet destroyed)
+        Graph *g = layerWithId(heldCurvesWindow(l.window, l.windowMark, windows), l.layerId);
         if (g && g != l.graph.data()) {
             // a rebuilt layer: without the curves it already has again (those it has under
             // their own keys are left out by restoreTakenCurves(); these are the same curves
@@ -3016,10 +3079,11 @@ void ApplicationWindow::restoreCurvesOfReaddedTable(Table *t)
         return;
     const QList<QPointer<QObject>> pending = owners;
     owners.clear();
+    const QList<MyWidget *> windows = windowsList();
     for (const QPointer<QObject> &o : pending) {
         if (!o)
             continue;
-        restoreHeldCurves(o.data());
+        restoreHeldCurves(o.data(), windows);
         if (HeldRemovedCurves::of(o.data()) && !owners.contains(o))
             owners.append(o); // still waiting for a column
     }
@@ -3039,7 +3103,7 @@ void ApplicationWindow::removeCurvesOfColumnsWithUndo(Table *t, int first, int c
     // pass then finds nothing left) and put the command that holds them in the removal's undo
     // macro ahead of the column commands: Undo runs it after the columns are back, Redo before
     // they go.
-    auto *cmd = new TakenCurvesUndoCommand(tr("Remove Curves"));
+    auto *cmd = new TakenCurvesUndoCommand(this, tr("Remove Curves"));
     const QList<MyWidget *> windows = windowsList();
     for (MyWidget *w : windows) {
         if (!w || !w->inherits("MultiLayer"))
