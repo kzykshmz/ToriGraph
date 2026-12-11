@@ -3,7 +3,8 @@
     Project              : ToriGraph
     --------------------------------------------------------------------
     Description          : Regression suite 174: Origin date columns and column
-                           formulas on .opj / .opju import (R5E-01, R5E-02, R6I-01..03, R7R-01).
+                           formulas on .opj / .opju import (R5E-01, R5E-02, R6I-01..03, R7R-01,
+                           R8W-01).
  ***************************************************************************/
 
 // 174a .opju (XML, written to a temp file): Date / DateTime cells are Origin date values. They
@@ -33,8 +34,13 @@
 //      R7R-01: an axis plotting a Time column (a fraction of a day, written as that time on
 //      1970-01-01) kept Origin's 0.25 .. 0.75 while the curve sat at 2440587.x, so every point
 //      fell outside it. Date, DateTime and Time .opju axes now end at the curve's first / last
-//      point; the .opj conversion (ImportOPJ::axisPlotRange from the tick label type) is checked
-//      on a built Origin::GraphAxis, as no .opj sample has a Time axis.
+//      point; the .opj conversion (ImportOPJ::axisPlotRange) is checked on a built
+//      Origin::GraphAxis, as no .opj sample has a Time axis.
+//      R8W-01: .opj chose the conversion from the tick labels alone: a numeric column shown with
+//      Time / Date labels was moved to 2440587.x while the curve kept 0.25, and a Time / Date
+//      column with numeric labels was not converted. ImportOPJ::layerAxisKind now takes the kind
+//      from the column the layer's first worksheet curve plots (built Origin::SpreadSheet /
+//      GraphLayer), on X and Y; the tick labels only without such a column.
 
 #include "ole_test_common.h"
 
@@ -44,6 +50,7 @@
 #include "RecalcEngine.h"
 #include "Table.h"
 #include "core/column/Column.h"
+#include "future/core/datatypes/DateTime2StringFilter.h"
 #include "future/core/datatypes/NumericDateTimeBaseFilter.h"
 #ifdef ORIGIN_IMPORT
 #include "importOPJ.h"
@@ -792,6 +799,146 @@ int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw)
                  "174e[opj]: a Date axis (opposite labels) was not recognised");
         const auto nr = ImportOPJ::axisPlotRange(opjAxis174(Origin::Numeric, 0.25, 0.75));
         CHECK174(nr.first == 0.25 && nr.second == 0.75, "174e[opj]: a numeric axis was shifted");
+
+        // R8W-01: the plotted column decides, not the tick labels. A numeric column shown with
+        // Time / Date labels was converted to 2440587.x while the curve kept 0.25; a Time / Date
+        // column with numeric labels was not converted while the curve sat at 2440587.x.
+        struct OpjLayerCase174
+        {
+            const char *tag;
+            Origin::ValueType column; // the X column (and, for the Y check, the Y column)
+            Origin::ValueType ticks; // the axis's tick labels
+            double from, to;
+            AxisKind174 want;
+        };
+        const OpjLayerCase174 layerCases174[] = {
+            { "numeric col + Time ticks", Origin::Numeric, Origin::Time, 0.25, 0.75,
+              AxisKind174::Plain },
+            { "numeric col + Date ticks", Origin::Numeric, Origin::Date, 2456721.0, 2456723.0,
+              AxisKind174::Plain },
+            { "Time col + Numeric ticks", Origin::Time, Origin::Numeric, 0.25, 0.75,
+              AxisKind174::Time },
+            { "Date col + Numeric ticks", Origin::Date, Origin::Numeric, 2456721.0, 2456723.0,
+              AxisKind174::Date },
+            { "Date col + Date ticks", Origin::Date, Origin::Date, 2456721.0, 2456723.0,
+              AxisKind174::Date },
+        };
+        for (const OpjLayerCase174 &lc : layerCases174) {
+            for (const bool onX : { true, false }) {
+                const std::string tag = std::string("174e[opj layer ") + (onX ? "X " : "Y ")
+                        + lc.tag + "]";
+                Origin::SpreadSheet sheet("Book174");
+                Origin::SpreadColumn colA("Book174_A", 0);
+                colA.type = Origin::SpreadColumn::X;
+                colA.valueType = onX ? lc.column : Origin::Numeric;
+                Origin::SpreadColumn colB("Book174_B", 1);
+                colB.type = Origin::SpreadColumn::Y;
+                colB.valueType = onX ? Origin::Numeric : lc.column;
+                sheet.columns.push_back(colA);
+                sheet.columns.push_back(colB);
+                const std::vector<Origin::SpreadSheet> sheets174 { sheet };
+
+                Origin::Graph graph("Graph174");
+                graph.layers.push_back(Origin::GraphLayer());
+                Origin::GraphLayer &layer = graph.layers.back();
+                Origin::GraphCurve curve {};
+                curve.type = Origin::GraphCurve::Line;
+                curve.dataName = "T_Book174";
+                curve.xColumnName = "Book174_A";
+                curve.yColumnName = "Book174_B";
+                layer.curves.push_back(curve);
+                Origin::GraphAxis &ax = onX ? layer.xAxis : layer.yAxis;
+                ax.min = lc.from;
+                ax.max = lc.to;
+                ax.tickAxis[0].valueType = lc.ticks;
+                ax.tickAxis[1].valueType = lc.ticks;
+                Origin::GraphAxis &other = onX ? layer.yAxis : layer.xAxis;
+                other.min = 0.0;
+                other.max = 4.0;
+                other.tickAxis[0].valueType = Origin::Numeric;
+                other.tickAxis[1].valueType = Origin::Numeric;
+
+                const AxisKind174 got = ImportOPJ::layerAxisKind(layer, onX, sheets174);
+                CHECK174(got == lc.want,
+                         tag << ": axis kind " << int(got) << ", expected " << int(lc.want));
+                const auto r = ImportOPJ::axisPlotRange(ax, got);
+                const double wantLo = ImportOPJU::originAxisValueToPlotCoordinate(lc.from, lc.want);
+                const double wantHi = ImportOPJU::originAxisValueToPlotCoordinate(lc.to, lc.want);
+                CHECK174(std::fabs(r.first - wantLo) < 1e-9 && std::fabs(r.second - wantHi) < 1e-9,
+                         tag << ": range " << std::fixed << r.first << " .. " << r.second
+                             << ", expected " << wantLo << " .. " << wantHi);
+                if (lc.want == AxisKind174::Plain)
+                    CHECK174(r.first == lc.from && r.second == lc.to,
+                             tag << ": a numeric column's range was converted");
+                // the other axis plots a numeric column and stays as it is
+                CHECK174(ImportOPJ::layerAxisKind(layer, !onX, sheets174) == AxisKind174::Plain,
+                         tag << ": the numeric other axis was converted");
+            }
+        }
+        // the ToriGraph column the curve plots: one imported as numbers / text holds the plain
+        // value even if the Origin column is a Date column; a DateTime column without the Origin
+        // column is a Date or Time column by its display format
+        {
+            Origin::SpreadSheet sheet("Book174b");
+            Origin::SpreadColumn colA("A", 0);
+            colA.valueType = Origin::Date;
+            sheet.columns.push_back(colA);
+            const std::vector<Origin::SpreadSheet> sheets174 { sheet };
+            Origin::GraphLayer layer;
+            Origin::GraphCurve curve {};
+            curve.dataName = "T_Book174b";
+            curve.xColumnName = "A";
+            curve.yColumnName = "B";
+            layer.curves.push_back(curve);
+            layer.xAxis.tickAxis[0].valueType = Origin::Numeric;
+            layer.xAxis.tickAxis[1].valueType = Origin::Numeric;
+
+            Column numCol(QStringLiteral("A"), SciDAVis::ColumnMode::Numeric);
+            const ImportOPJ::ImportedColumnLookup numLookup =
+                    [&numCol](const Origin::GraphCurve &, bool) -> const Column * {
+                return &numCol;
+            };
+            CHECK174(ImportOPJ::layerAxisKind(layer, true, sheets174, numLookup)
+                             == AxisKind174::Plain,
+                     "174e[opj]: a column imported as numbers was converted");
+            CHECK174(ImportOPJ::layerAxisKind(layer, true, sheets174) == AxisKind174::Date,
+                     "174e[opj]: the Origin Date column was not recognised");
+
+            Column timeCol(QStringLiteral("T"), SciDAVis::ColumnMode::DateTime);
+            if (auto *f = dynamic_cast<DateTime2StringFilter *>(timeCol.outputFilter()))
+                f->setFormat(QStringLiteral("hh:mm:ss"));
+            Column dateCol(QStringLiteral("D"), SciDAVis::ColumnMode::DateTime);
+            if (auto *f = dynamic_cast<DateTime2StringFilter *>(dateCol.outputFilter()))
+                f->setFormat(QStringLiteral("dd.MM.yyyy"));
+            CHECK174(ImportOPJ::originColumnKind(nullptr, &timeCol) == AxisKind174::Time
+                             && ImportOPJ::originColumnKind(nullptr, &dateCol) == AxisKind174::Date
+                             && ImportOPJ::originColumnKind(nullptr, &numCol)
+                                     == AxisKind174::Plain,
+                     "174e[opj]: a DateTime column's kind from its format was wrong");
+            // Y has no Origin column ("B" is not in the sheet): only the ToriGraph column decides
+            const ImportOPJ::ImportedColumnLookup timeLookup =
+                    [&timeCol](const Origin::GraphCurve &, bool x) -> const Column * {
+                return x ? nullptr : &timeCol;
+            };
+            CHECK174(ImportOPJ::layerAxisKind(layer, false, sheets174, timeLookup)
+                             == AxisKind174::Time,
+                     "174e[opj]: a Time column found only in ToriGraph was not recognised");
+        }
+        // no worksheet column: a function curve or no curve at all -> the tick labels decide
+        {
+            Origin::GraphLayer layer;
+            layer.xAxis.tickAxis[0].valueType = Origin::Time;
+            layer.yAxis.tickAxis[0].valueType = Origin::Date;
+            const std::vector<Origin::SpreadSheet> none;
+            CHECK174(ImportOPJ::layerAxisKind(layer, true, none) == AxisKind174::Time
+                             && ImportOPJ::layerAxisKind(layer, false, none) == AxisKind174::Date,
+                     "174e[opj]: a layer without curves did not fall back to the tick labels");
+            Origin::GraphCurve fn {};
+            fn.dataName = "F_f174";
+            layer.curves.push_back(fn);
+            CHECK174(ImportOPJ::layerAxisKind(layer, true, none) == AxisKind174::Time,
+                     "174e[opj]: a function curve's axis did not fall back to the tick labels");
+        }
     }
 #endif
 
