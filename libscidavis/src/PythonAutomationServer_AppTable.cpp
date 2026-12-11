@@ -2356,6 +2356,12 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                         col->setInvalid(Interval<int>(startR, endR), true);
                         ++k;
                     }
+                    // the rows written here drop the texts left in them, with Undo, as the
+                    // keepType path above does (R4A-01): an empty pasted cell must not show the
+                    // old text again, and a value must not keep it behind
+                    if (dstCol < colsBeforeImport && t->d_future_table)
+                        t->d_future_table->dropMixedCellTextsInRows(
+                                col, startRowOffset, startRowOffset + dataRowCount - 1);
                 } else if (startRowOffset == 0) {
                     col->setInvalid(Interval<int>(0, t->numRows() - 1), true);
                 }
