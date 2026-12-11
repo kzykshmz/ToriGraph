@@ -82,7 +82,8 @@ public:
     static QString enumValueToString(int key, const QString &enum_name);
     static int enumStringToValue(const QString &string, const QString &enum_name);
 
-    //! Return the SciDAVis version string ("SciDAVis x.y.z" without extra version) used in the project file
+    //! Return the "SciDAVis x.y.z" header used in project and template files. x.y.z is the schema
+    //! version (schemaFileVersion(), at least 3.0.1), not the ToriGraph release version.
     static QString schemaVersion();
     /// the user visible release version string (x.Dy usually)
     static QString versionString();
