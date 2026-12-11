@@ -148,8 +148,8 @@ void registerTableWorksheetTranslations()
                                                                       QString::fromUtf8(ja));
         };
         // paste (D2)
-        reg("%n pasted cell(s) were not numbers and were left empty.",
-            "数値でない %n 個のセルは空欄にしました。");
+        reg("%n pasted cell(s) were not numbers; their text is kept in the numeric column.",
+            "数値でない %n 個のセルは、文字のまま数値列に残しました。");
         // fill down / find & replace (D3)
         reg("%1: fill down", "%1: 下方向へコピー");
         reg("%1: replace", "%1: 置換");
@@ -3405,8 +3405,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 registerTableWorksheetTranslations();
                 if (ApplicationWindow *aw = owningApplicationWindowForTable(this)) {
                     aw->statusBar()->showMessage(
-                            tr("%n pasted cell(s) were not numbers and were left empty.", "",
-                               droppedTextCells),
+                            tr("%n pasted cell(s) were not numbers; their text is kept in the "
+                               "numeric column.",
+                               "", droppedTextCells),
                             10000);
                 }
             }
@@ -3953,8 +3954,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         registerTableWorksheetTranslations();
         if (ApplicationWindow *aw = owningApplicationWindowForTable(this))
             aw->statusBar()->showMessage(
-                    tr("%n pasted cell(s) were not numbers and were left empty.", "",
-                       droppedTextCells),
+                    tr("%n pasted cell(s) were not numbers; their text is kept in the "
+                       "numeric column.",
+                       "", droppedTextCells),
                     10000);
     }
     return true;

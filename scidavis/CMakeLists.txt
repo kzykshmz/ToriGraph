@@ -289,6 +289,7 @@ if( WIN32 )
     "src/ole_test_suites_167.cpp"
     "src/ole_test_suites_171.cpp"
     "src/ole_test_suites_168.cpp"
+    "src/ole_test_suites_172.cpp"
     "src/ole_test_common.h"
   )
   add_executable( scidavis_ole_test ${OLE_TEST_SRCS} "${RESOURCES}" )
@@ -315,7 +316,7 @@ if( WIN32 )
   foreach( _sid RANGE 36 139 )
     list( APPEND _ole_suite_ids ${_sid} )
   endforeach()
-  list( APPEND _ole_suite_ids 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 )
+  list( APPEND _ole_suite_ids 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 )
   foreach( _sid IN LISTS _ole_suite_ids )
     if( NOT _sid EQUAL 54 )
       add_test(
