@@ -259,7 +259,8 @@ def test_abs_path_helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     assert _abs_path("~/x.png") == str(tmp_path / "home" / "x.png")
-    assert _abs_path("~\\z.png") == str(tmp_path / "home" / "z.png")
+    if os.name == "nt":  # "\\" is a path separator only on Windows
+        assert _abs_path("~\\z.png") == str(tmp_path / "home" / "z.png")
     assert _abs_path("~") == str(tmp_path / "home")
     assert _abs_path(str(tmp_path / "home" / "y.png")) == str(tmp_path / "home" / "y.png")
     # R10Q-02: a file name that merely starts with "~" stays in the current folder
