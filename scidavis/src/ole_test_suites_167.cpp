@@ -8,7 +8,10 @@
                            positional formula references survive inserted
                            default-named columns (D1-03), and Set Matrix
                            Values with one clicked cell fills the matrix
-                           (D1-04).
+                           (D1-04). The column toolbar, Replace and paste
+                           also keep the texts when they make a column Text
+                           (R2A-01); a formula, row numbers and random values
+                           drop the texts of the rows they write (R2A-02).
  ***************************************************************************/
 
 #include "ole_test_common.h"
@@ -26,6 +29,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <QItemSelectionModel>
 #include <QJsonObject>
 #include <QMetaObject>
 #include <QTableView>
@@ -138,6 +142,37 @@ QToolButton *labelRoleButton167(Table *t)
             return b;
     }
     return nullptr;
+}
+
+//! B of a table from makeMixedTable167(.., 1, "BelowDL") after a conversion to Text.
+void checkKeptAsText167(Table *t, const std::string &what, const QString &first = QStringLiteral("10"),
+                        const QString &last = QStringLiteral("30"))
+{
+    Column *b = t->column(1);
+    CHECK167(b->columnMode() == SciDAVis::ColumnMode::Text, what + " must make the column Text");
+    CHECK167(b->textAt(1) == QStringLiteral("BelowDL") && !b->isInvalid(1),
+             what + " must keep 'BelowDL' as the text of B2 (got '" + b->textAt(1).toStdString()
+                     + "', invalid " + std::to_string(b->isInvalid(1)) + ")");
+    CHECK167(b->textAt(0) == first && b->textAt(2) == last,
+             what + " must give B1 '" + first.toStdString() + "' and B3 '" + last.toStdString()
+                     + "' (got '" + b->textAt(0).toStdString() + "', '"
+                     + b->textAt(2).toStdString() + "')");
+}
+
+//! The same table after Undo of the conversion: numeric again, 'BelowDL' left in B2.
+void checkUndoneToNumeric167(Table *t, const std::string &what)
+{
+    Column *b = t->column(1);
+    TableModel *m = modelOf167(t);
+    CHECK167(b->columnMode() == SciDAVis::ColumnMode::Numeric,
+             "Undo of " + what + " must bring back the numeric column");
+    CHECK167(future::Table::mixedCellText(b, 1) == QStringLiteral("BelowDL")
+                     && shown167(m, 1, 1) == QStringLiteral("BelowDL"),
+             "Undo of " + what + " must bring back 'BelowDL' (shown '"
+                     + shown167(m, 1, 1).toStdString() + "')");
+    CHECK167(!b->isInvalid(0) && !b->isInvalid(2) && std::abs(b->valueAt(0) - 10.0) < 1e-12
+                     && std::abs(b->valueAt(2) - 30.0) < 1e-12,
+             "Undo of " + what + " must bring back 10 and 30");
 }
 
 } // namespace
@@ -342,6 +377,146 @@ int runSuite167MixedTextFormulaRefsMatrixValues(ApplicationWindow *)
             t->d_future_table->undoStack()->undo();
             pump167();
             checkUndone(t, "set_column_meta plot_designation=label");
+        }
+    }
+
+    // ---- 167e (R2A-01): the other conversions to Text keep the texts with Undo ----
+    {
+        AppWinGuard167 guard(new ApplicationWindow());
+        ApplicationWindow *w = guard.app;
+        w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        pump167();
+
+        // (1) Set as Label of the Origin column toolbar
+        {
+            Table *t = makeMixedTable167(w, QStringLiteral("R2eTbLabel"), 1, QStringLiteral("BelowDL"));
+            w->activateSubWindow(t);
+            for (int k = 0; k < 10 && w->activeWindow() != t; ++k)
+                pump167(30);
+            CHECK167(w->activeWindow() == t, "e: the table must be the active window");
+            t->setCellsSelected(0, 1, 2, 1);
+            t->d_future_table->setCurrentColumn(1);
+            pump167();
+            QToolButton *btn = w->findChild<QToolButton *>(QStringLiteral("OriginTbCol_SetLabelBtn"));
+            CHECK167(btn != nullptr, "e: OriginTbCol_SetLabelBtn missing");
+            if (btn) {
+                btn->click();
+                pump167();
+                checkKeptAsText167(t, "e: Set as Label of the column toolbar");
+                CHECK167(shown167(modelOf167(t), 1, 1) == QStringLiteral("BelowDL"),
+                         "e: B2 must show 'BelowDL' after Set as Label (got '"
+                                 + shown167(modelOf167(t), 1, 1).toStdString() + "')");
+                t->d_future_table->undoStack()->undo();
+                pump167();
+                checkUndoneToNumeric167(t, "e: Set as Label of the column toolbar");
+            }
+        }
+        // (2) Replace All whose replacement is not a number: Convert to Text
+        {
+            Table *t = makeMixedTable167(w, QStringLiteral("R2eReplace"), 1, QStringLiteral("BelowDL"));
+            const int n = t->replaceAllCells(QStringLiteral("0"), QStringLiteral("0x"), false,
+                                             false, false);
+            pump167();
+            CHECK167(n == 2, "e: Replace All must replace 2 cells (got " + std::to_string(n) + ")");
+            checkKeptAsText167(t, "e: Replace All", QStringLiteral("10x"), QStringLiteral("30x"));
+            t->d_future_table->undoStack()->undo();
+            pump167();
+            checkUndoneToNumeric167(t, "e: Replace All");
+        }
+        // (3) one text pasted into two selected cells (B1 and B3) of a column with no other value
+        {
+            Table *t = makeMixedTable167(w, QStringLiteral("R2ePaste"), 1, QStringLiteral("BelowDL"));
+            TableViewWidget *tv = t->findChild<TableViewWidget *>();
+            CHECK167(tv && tv->selectionModel() && tv->model(), "e: table view missing");
+            if (tv && tv->selectionModel() && tv->model()) {
+                QItemSelectionModel *sm = tv->selectionModel();
+                sm->select(tv->model()->index(0, 1), QItemSelectionModel::ClearAndSelect);
+                sm->select(tv->model()->index(2, 1), QItemSelectionModel::Select);
+                pump167();
+                CHECK167(t->pasteText(QStringLiteral("abc")), "e: pasting 'abc' failed");
+                pump167();
+                checkKeptAsText167(t, "e: pasting one text into B1 and B3", QStringLiteral("abc"),
+                                   QStringLiteral("abc"));
+                t->d_future_table->undoStack()->undo();
+                pump167();
+                checkUndoneToNumeric167(t, "e: pasting one text into B1 and B3");
+            }
+        }
+    }
+
+    // ---- 167f (R2A-02): an operation that writes rows drops the texts left in them ----
+    {
+        AppWinGuard167 guard(new ApplicationWindow());
+        ApplicationWindow *w = guard.app;
+        w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        pump167();
+
+        // (1) B = [10, "abc", 30], A2 empty, B = col(A)*10: B2 is empty, not 'abc'
+        {
+            Table *t = makeMixedTable167(w, QStringLiteral("R2fFormula"), 1, QStringLiteral("abc"));
+            TableModel *m = modelOf167(t);
+            Column *a = t->column(0);
+            Column *b = t->column(1);
+            a->setInvalid(1, true);
+            CHECK167(shown167(m, 1, 1) == QStringLiteral("abc"), "f: B2 must show 'abc' first");
+            QUndoStack *us = t->d_future_table->undoStack();
+            t->setCommand(1, QStringLiteral("col(A)*10"));
+            CHECK167(t->recalculate(1, false), "f: recalculate of col(A)*10 failed");
+            pump167();
+            CHECK167(std::abs(b->valueAt(0) - 10.0) < 1e-9 && std::abs(b->valueAt(2) - 30.0) < 1e-9,
+                     "f: col(A)*10 must give 10 and 30");
+            CHECK167(b->isInvalid(1) && !future::Table::hasMixedCellText(b, 1)
+                             && shown167(m, 1, 1) == QStringLiteral("--"),
+                     "f: B2 must be empty ('--') where col(A) is empty, not the old text (got '"
+                             + shown167(m, 1, 1).toStdString() + "')");
+            us->undo();
+            pump167();
+            CHECK167(future::Table::mixedCellText(b, 1) == QStringLiteral("abc"),
+                     "f: Undo of the recalculation must bring back 'abc'");
+        }
+        // (2) Fill with row numbers over 'abc', then B2 emptied: the old text must not show
+        {
+            Table *t = makeMixedTable167(w, QStringLiteral("R2fRowNum"), 1, QStringLiteral("abc"));
+            TableModel *m = modelOf167(t);
+            Column *b = t->column(1);
+            QUndoStack *us = t->d_future_table->undoStack();
+            t->setCellsSelected(0, 1, 2, 1);
+            pump167();
+            t->d_future_table->fillSelectedCellsWithRowNumbers();
+            pump167();
+            CHECK167(!b->isInvalid(1) && std::abs(b->valueAt(1) - 2.0) < 1e-12
+                             && !future::Table::hasMixedCellText(b, 1),
+                     "f: row numbers must write 2 in B2 and drop 'abc'");
+            us->undo();
+            pump167();
+            CHECK167(future::Table::mixedCellText(b, 1) == QStringLiteral("abc")
+                             && shown167(m, 1, 1) == QStringLiteral("abc"),
+                     "f: Undo of row numbers must bring back 'abc' (shown '"
+                             + shown167(m, 1, 1).toStdString() + "')");
+            us->redo();
+            pump167();
+            b->setInvalid(1, true);
+            pump167();
+            CHECK167(shown167(m, 1, 1) == QStringLiteral("--"),
+                     "f: B2 emptied after row numbers must not show 'abc' again (got '"
+                             + shown167(m, 1, 1).toStdString() + "')");
+        }
+        // (3) Fill with random values over 'abc', then B2 emptied
+        {
+            Table *t = makeMixedTable167(w, QStringLiteral("R2fRandom"), 1, QStringLiteral("abc"));
+            TableModel *m = modelOf167(t);
+            Column *b = t->column(1);
+            t->setCellsSelected(0, 1, 2, 1);
+            pump167();
+            t->d_future_table->fillSelectedCellsWithRandomNumbers();
+            pump167();
+            CHECK167(!b->isInvalid(1) && !future::Table::hasMixedCellText(b, 1),
+                     "f: random values must write B2 and drop 'abc'");
+            b->setInvalid(1, true);
+            pump167();
+            CHECK167(shown167(m, 1, 1) == QStringLiteral("--"),
+                     "f: B2 emptied after random values must not show 'abc' again (got '"
+                             + shown167(m, 1, 1).toStdString() + "')");
         }
     }
 
