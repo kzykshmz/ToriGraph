@@ -2044,6 +2044,7 @@ private:
     static bool isInternalHelperWindow(const MyWidget *w);
     void updateExplorerFolderPaneVisibility();
     void retranslateOpenModelessDialogs();
+    void retranslateInlineMenuEntries();
     bool d_suppress_explorer_user_track = false;
     bool d_explorer_user_shown_in_narrow_split = false;
     bool d_explorer_auto_collapsed_for_split = false;

@@ -513,6 +513,17 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
                       .arg(QCoreApplication::applicationPid() ? QCoreApplication::applicationPid()
                                                               : qint64(GetCurrentProcessId()));
     QFile::remove(testIniPath);
+    // The fresh settings file has no /General/Language, so ApplicationWindow starts in the
+    // language of the Windows user locale (QLocale::system()): Japanese on most development
+    // PCs, English on the GitHub runners. Suite 20 passed locally and failed on CI because of
+    // that. TORIGRAPH_TEST_LANGUAGE=en|ja starts the run in the given language instead, so
+    // either start can be reproduced on any PC.
+    const QString initialLanguage = qEnvironmentVariable("TORIGRAPH_TEST_LANGUAGE").trimmed();
+    if (!initialLanguage.isEmpty()) {
+        QSettings seed(testIniPath, QSettings::IniFormat);
+        seed.setValue(QStringLiteral("/General/Language"), initialLanguage);
+        seed.sync();
+    }
     qputenv("TORIGRAPH_SETTINGS_INI", testIniPath.toLocal8Bit());
     if (qEnvironmentVariableIsEmpty("QT_FONT_DPI"))
         qputenv("QT_FONT_DPI", "96");
