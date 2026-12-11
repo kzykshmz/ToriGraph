@@ -326,9 +326,11 @@ public:
     //! (R8X-02, R9P-01). They are, with splitPastedLineAtBlanks(), unless
     //!  - no line holds a number or a date/time: words or sentences ("hello world") stay one
     //!    cell per line;
-    //!  - one to three leading lines, none of them a single value, stand above data lines of
-    //!    one token each: a title over one column ("Stress (MPa)\n1\n2", "Sample 1\n1.2",
-    //!    "Al 7075\nMPa\n1.2"), as in 9db7c1e0 (R10Q-01);
+    //!  - one to three leading lines, each holding a word (a token that is not a number, a
+    //!    date/time or a missing value), stand above data lines of one token each: a title over
+    //!    one column ("Stress (MPa)\n1\n2", "Sample 1\n1.2", "Al 7075\nMPa\n1.2"), as in
+    //!    9db7c1e0 (R10Q-01). Lines of values only are data ("Time Load\n0 1\n1 2\n2" is
+    //!    split, R11V-01);
     //!  - no line has two tokens (a copied date/time column, "2026-12-11 10:20:30.000", is one
     //!    token per line).
     //! Leading lines starting with '#' are comments and not looked at; a '#' further down is a
@@ -337,7 +339,9 @@ public:
     static bool pastedLinesSplitAtBlanks(const QStringList &lines);
     //! The records of pasted text (CR LF, CR and LF line breaks): a line break inside a quoted
     //! cell ("\"a\nb\" 1") belongs to the cell; quotes left open at the end of the text are
-    //! ordinary characters. Shared by the GUI paste and table.paste_tsv (R10Q-03).
+    //! ordinary characters, and so is a lone '"' (pastedQuoteOpensCell(): the ditto mark,
+    //! "A 1\n\" 2\n\" 3" is three records, R11V-02). Shared by the GUI paste and
+    //! table.paste_tsv (R10Q-03).
     static QStringList splitPastedRecords(const QString &text);
     //! The cells of one pasted line split at its blanks (any Unicode white space: the
     //! full-width space U+3000 and the no-break space included, R9P-02). A date followed by a
@@ -345,6 +349,13 @@ public:
     //! stays one cell, so "2026-12-11 10:20:30.000 5" gives two cells. A token in double quotes
     //! ("\"a b\"") is one cell; its quotes are kept for the caller to remove.
     static QStringList splitPastedLineAtBlanks(const QString &line);
+    //! Whether the '"' at index i of pasted text, at the start of a cell, opens a quoted cell.
+    //! It does not when a blank, a tab, a line break or the end of the text follows it, nor
+    //! when ',' or ';' follows it and no closing quote follows on the same line: such a '"' is
+    //! a value of its own, the ditto mark ("A 1\n\" 2\n\" 3", "A,1\n\",2\n\",3"), and two of
+    //! them must not join the lines between them into one cell (R11V-02). A quoted ','
+    //! ("x,\",\",y") is still one cell. Shared by the GUI paste and table.paste_tsv.
+    static bool pastedQuoteOpensCell(const QString &s, int i);
 
 public slots:
     //! Fill the rest of the selection with the values of its first row (Ctrl+D).

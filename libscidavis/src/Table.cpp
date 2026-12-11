@@ -183,6 +183,35 @@ bool isPastedDataToken(QString tok)
 }
 } // namespace
 
+bool Table::pastedQuoteOpensCell(const QString &s, int i)
+{
+    const int n = s.size();
+    if (i + 1 >= n)
+        return false;
+    const QChar next = s.at(i + 1);
+    // a blank, a tab or a line break: the ditto mark ("A 1\n\" 2\n\" 3", "\" 1 \" 2")
+    if (next.isSpace())
+        return false;
+    if (next != QLatin1Char(',') && next != QLatin1Char(';'))
+        return true;
+    // ',' or ';': the ditto mark in a CSV ("A,1\n\",2\n\",3"), unless the quote closes on the
+    // same line before a separator, a blank or the end: a quoted ',' ("x,\",\",y")
+    for (int p = i + 1; p < n; ++p) {
+        const QChar c = s.at(p);
+        if (c == QLatin1Char('\n') || c == QLatin1Char('\r'))
+            return false;
+        if (c != QLatin1Char('"'))
+            continue;
+        if (p + 1 < n && s.at(p + 1) == QLatin1Char('"')) {
+            ++p;
+            continue;
+        }
+        return p + 1 == n || s.at(p + 1).isSpace() || s.at(p + 1) == QLatin1Char(',')
+                || s.at(p + 1) == QLatin1Char(';');
+    }
+    return false;
+}
+
 QStringList Table::splitPastedLineAtBlanks(const QString &line)
 {
     // QChar::isSpace(): ASCII blanks and tabs, U+3000, U+00A0 and the other Unicode spaces, as
@@ -196,9 +225,10 @@ QStringList Table::splitPastedLineAtBlanks(const QString &line)
         if (i >= n)
             break;
         int end = -1;
-        if (line.at(i) == QLatin1Char('"')) {
+        if (line.at(i) == QLatin1Char('"') && pastedQuoteOpensCell(line, i)) {
             // "a b": up to the closing quote ("" is a quote inside) when a blank or the end of
-            // the line follows it; an unclosed quote is an ordinary character
+            // the line follows it; an unclosed quote is an ordinary character, and so is a
+            // quote followed by a blank (R11V-02)
             int p = i + 1;
             while (p < n) {
                 if (line.at(p) == QLatin1Char('"')) {
@@ -273,18 +303,19 @@ bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
     if (std::none_of(rows.cbegin(), rows.cend(), hasData))
         return false;
     // A title of one to three lines over one column of data lines of one token each is not
-    // split, whatever the title holds ("Stress (MPa)\n1\n2", "Sample 1\n1.2\n1.3",
-    // "Al 7075\nMPa\n1.2"), as in 9db7c1e0 (R10Q-01). A title line is not one value: "1\n2 3\n4"
-    // and "Stress\n1\n2 3\n4" are split as there.
-    auto isOneValue = [](const QStringList &cells) {
-        if (cells.size() != 1)
-            return false;
-        const QString &tok = cells.first();
-        return isPastedDataToken(tok) || AsciiTableImportFilter::isMissingDataToken(tok)
-                || AsciiTableImportFilter::isOverflowNumberToken(tok);
+    // split, whatever else the title holds ("Stress (MPa)\n1\n2", "Sample 1\n1.2\n1.3",
+    // "Al 7075\nMPa\n1.2"), as in 9db7c1e0 (R10Q-01). A title line holds a word: a token that is
+    // not a number, a date/time or a missing value. Lines of values only are data, however
+    // many cells the last of them has: "1\n2 3\n4", "Stress\n1\n2 3\n4", "Time Load\n0 1\n1 2\n2",
+    // "1 2\n3\n4" and "x\n1 2\n3" are split as there (R11V-01).
+    auto isTitleLine = [](const QStringList &cells) {
+        return std::any_of(cells.cbegin(), cells.cend(), [](const QString &tok) {
+            return !isPastedDataToken(tok) && !AsciiTableImportFilter::isMissingDataToken(tok)
+                    && !AsciiTableImportFilter::isOverflowNumberToken(tok);
+        });
     };
     for (int h = 1; h <= 3 && h < rows.size(); ++h) {
-        if (isOneValue(rows.at(h - 1)))
+        if (!isTitleLine(rows.at(h - 1)))
             break;
         const auto data = rows.cbegin() + h;
         if (std::all_of(data, rows.cend(), [](const QStringList &cells) { return cells.size() <= 1; })
@@ -321,7 +352,7 @@ bool pastedQuotesUnclosed(const QString &normalized)
                    || ch == QLatin1Char(';')) {
             atFieldStart = true;
         } else if (atFieldStart && ch == QLatin1Char('"')) {
-            inQuotes = true;
+            inQuotes = Table::pastedQuoteOpensCell(normalized, i);
             atFieldStart = false;
         } else if (ch != QLatin1Char(' ')) {
             atFieldStart = false;
@@ -359,7 +390,8 @@ QStringList Table::splitPastedRecords(const QString &text)
         } else if (ch == QLatin1Char('\t') || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
             atFieldStart = true;
         } else if (atFieldStart && ch == QLatin1Char('"')) {
-            inQuotes = true;
+            // a lone '"' (the ditto mark) is a value, not an opening quote (R11V-02)
+            inQuotes = pastedQuoteOpensCell(src, i);
             atFieldStart = false;
         } else if (ch != QLatin1Char(' ')) {
             atFieldStart = false;
@@ -3293,7 +3325,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                        || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
                 atFieldStart = true;
             } else if (atFieldStart && ch == QLatin1Char('"')) {
-                inQuotes = true;
+                inQuotes = pastedQuoteOpensCell(src, i);
                 atFieldStart = false;
             } else if (ch != QLatin1Char(' ')) {
                 atFieldStart = false;
@@ -3319,7 +3351,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 while (scan < n && line.at(scan) == QLatin1Char(' '))
                     ++scan;
             }
-            if (scan < n && line.at(scan) == QLatin1Char('"')) {
+            if (scan < n && line.at(scan) == QLatin1Char('"') && pastedQuoteOpensCell(line, scan)) {
                 QString val;
                 int p = scan + 1;
                 while (p < n) {

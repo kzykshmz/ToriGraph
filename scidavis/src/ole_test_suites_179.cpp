@@ -41,7 +41,7 @@
 // R9P-02: the full-width space (U+3000) and the no-break space split as the ASCII blank.
 //
 // 179a also the tokens of Table::splitPastedLineAtBlanks (date + time one cell, quotes, U+3000).
-// 179h 58 texts give, through the GUI and table.paste_tsv (header at row 0 and header=false),
+// 179h 81 texts give, through the GUI and table.paste_tsv (header at row 0 and header=false),
 //      into an empty worksheet and over a worksheet of numbers, the columns, types, values,
 //      names and units that 9db7c1e0 gave (the strings were taken from a 9db7c1e0 build),
 //      except where the paste changed on purpose (each noted with the 9db7c1e0 string).
@@ -62,6 +62,14 @@
 // (Table::splitPastedRecords). And a '#' below the first line ("#1 100") was skipped as a
 // comment, leaving "Sample Stress\n#1 100\n#2 200" one text column; only leading '#' lines are
 // comments now. 179a checks the rule and the records, 179h the pastes.
+// R11V-01: the R10Q-01 title test took any line that was not one value for a title line, so a
+// table whose last line had fewer values ("Time Load\n0 1\n1 2\n2", "1 2\n3 4\n5 6\n7") became
+// one text column, and "Strain Stress\n% MPa\n0.1 100\n0.2" lost "0.1 100" into the title. A
+// title line now holds a word (a token that is not a number, date/time or missing value).
+// R11V-02: a '"' alone at the start of a cell (the ditto mark) opened a quoted cell, so two of
+// them joined the lines between them and a row was lost ("Name Value\nA 1\n\" 2\n\" 3"); it is
+// a value now (Table::pastedQuoteOpensCell), in the GUI paste and in table.paste_tsv.
+// 179a checks the rule, the tokens and the records, 179h the pastes.
 
 #include "ole_test_common.h"
 
@@ -509,8 +517,19 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
               "1\n1.2\n1.3",
               false },
             { "Name x\nUnit y\nComment z\n1\n2", false },
-            { "1 2\n3\n4", false },
-            { "x\n1 2\n3", false },
+            // R11V-01: a title line holds a word; lines of values only are data and split
+            { "1 2\n3\n4", true },
+            { "x\n1 2\n3", true },
+            { "Time Load\n0 1\n1 2\n2", true },
+            { "1 2\n3 4\n5 6\n7", true },
+            { "x y z\n1 2 3\n4 5 6\n7", true },
+            { "x y\n1 2\n3 4\n5\n6\n7", true },
+            { "Temp Res\n300 1.2\n301 1.3\n302", true },
+            { "Strain Stress\n% MPa\n0.1 100\n0.2", true },
+            { "0.0 1.5\n0.1 1.6\n0.2", true },
+            { "x y\n1 2\n3", true },
+            { "Time Load\n0 1\n1 2\nNaN", true },
+            { "Sample 1\nMPa\n1.2", false },
             // ... but not when a title line is one value, nor over two tokens, as in 9db7c1e0
             { "1\n2 3\n4", true },
             { "Stress\n1\n2 3\n4", true },
@@ -555,6 +574,10 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             { "\"a b\" 1", { "\"a b\"", "1" } },
             { "\"abc 1", { "\"abc", "1" } },
             { "hello world", { "hello", "world" } },
+            // R11V-02: a '"' followed by a blank is a value (the ditto mark)
+            { "\" 2", { "\"", "2" } },
+            { "\" 2 \"x\"", { "\"", "2", "\"x\"" } },
+            { "5\" pipe", { "5\"", "pipe" } },
         };
         for (const Tokens179 &k : tokens) {
             const QStringList got = Table::splitPastedLineAtBlanks(QString::fromUtf8(k.line));
@@ -575,6 +598,13 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             { "1 2\r3 4\n", { "1 2", "3 4", "" } },
             { "\"abc 1\n2 3", { "\"abc 1", "2 3" } }, // an unclosed quote is a character
             { "x\t\"p\nq\"\n1\t2", { "x\t\"p\nq\"", "1\t2" } },
+            // R11V-02: two lone '"' (ditto marks) do not join the lines between them
+            { "Name Value\nA 1\n\" 2\n\" 3", { "Name Value", "A 1", "\" 2", "\" 3" } },
+            { "x y\n1 2\n\" 3\n4 5\n\" 6", { "x y", "1 2", "\" 3", "4 5", "\" 6" } },
+            { "Name\tValue\nA\t1\n\"\t2\n\"\t3", { "Name\tValue", "A\t1", "\"\t2", "\"\t3" } },
+            { "Name\nA\n\"\n\"\nB", { "Name", "A", "\"", "\"", "B" } },
+            { "a,\",\"\nb,\";\"", { "a,\",\"", "b,\";\"" } },
+            { "Size\n5\"\n6\"", { "Size", "5\"", "6\"" } },
         };
         for (const Records179 &k : records) {
             const QStringList got = Table::splitPastedRecords(QString::fromUtf8(k.text));
@@ -1107,12 +1137,18 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
               "1 cols ; 0|A|||42,43",
               "3 cols ; 0|A|||42,43,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
               "3 cols ; 0|A|||42,43,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0 (R11V-01): lines of values only are data, not a title
+            //   9db7c1e0 gui: '1 cols ; 0|A|1 2||3,4'
+            //   9db7c1e0 rpc: '1 cols ; 0|1 2|||3,4'
+            //   9db7c1e0 rpcf: '1 cols ; 1|A|||1 2,3,4'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|1 2||3,4,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||1 2,3,4 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
             { "1 2\n3\n4",
-              "1 cols ; 0|A|1 2||3,4",
-              "1 cols ; 0|1 2|||3,4",
-              "1 cols ; 1|A|||1 2,3,4",
-              "3 cols ; 0|A|1 2||3,4,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
-              "3 cols ; 1|A|||1 2,3,4 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+              "2 cols ; 0|A|||1,3,4 ; 0|B|||2",
+              "2 cols ; 0|1|||3,4 ; 0|2|||",
+              "2 cols ; 0|A|||1,3,4 ; 0|B|||2",
+              "3 cols ; 0|A|||1,3,4 ; 0|B|||2 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,3,4 ; 0|B|||2 ; 0|C|||31,32,33" },
             // on purpose not as 9db7c1e0: paste_tsv follows the GUI rule
             //   9db7c1e0 rpc: '1 cols ; 0|1|1|2 3|4'
             //   9db7c1e0 rpcf: '1 cols ; 1|A|||1,2 3,4'
@@ -1123,12 +1159,18 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
               "2 cols ; 0|A|||1,2,4 ; 0|B|||-,3",
               "3 cols ; 0|A|||1,2,4 ; 0|B|||-,3 ; 0|C|||31,32,33",
               "3 cols ; 0|A|||1,2,4 ; 0|B|||-,3 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0 (R11V-01): "1 2" is data, not a unit line
+            //   9db7c1e0 gui: '1 cols ; 0|A|x|1 2|3'
+            //   9db7c1e0 rpc: '1 cols ; 0|x|x|1 2|3'
+            //   9db7c1e0 rpcf: '1 cols ; 1|A|||x,1 2,3'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|x|1 2|3,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||x,1 2,3 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
             { "x\n1 2\n3",
-              "1 cols ; 0|A|x|1 2|3",
-              "1 cols ; 0|x|x|1 2|3",
-              "1 cols ; 1|A|||x,1 2,3",
-              "3 cols ; 0|A|x|1 2|3,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
-              "3 cols ; 1|A|||x,1 2,3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+              "2 cols ; 0|A|x||1,3 ; 0|B|||2",
+              "2 cols ; 0|x|||1,3 ; 0|2|||2",
+              "2 cols ; 1|A|||x,1,3 ; 0|B|||-,2",
+              "3 cols ; 0|A|x||1,3,13 ; 0|B|||2,-,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,3 ; 0|B|||-,2 ; 0|C|||31,32,33" },
             { "Stress\nMPa\n1\n2",
               "1 cols ; 0|A|Stress|MPa|1,2",
               "1 cols ; 0|Stress|Stress|MPa|1,2",
@@ -1238,6 +1280,195 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
               "1 cols ; 1|A|||Sample 1,1.2,1.3",
               "3 cols ; 0|A|Sample 1||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
               "3 cols ; 1|A|||Sample 1,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // R11V-01: a last line with fewer values than the others ("Time Load\n0 1\n1 2\n2")
+            // made the lines above it a title of up to three lines, and the whole table one text
+            // column (paste_tsv too). Title lines hold a word now; these give what 9db7c1e0 gave.
+            // R11V-02: two lone '"' (ditto marks, "Name Value\nA 1\n\" 2\n\" 3") were read as one
+            // quoted cell over the lines between them: a row was lost and its value moved to the
+            // name column (9db7c1e0 also joined them). A '"' that a blank, a tab or a line break
+            // follows (',' / ';' with no closing quote on the line) is now the value '"', and
+            // no row is lost; unclosed quotes ("5\" pipe", "Size\n5\"\n6\"", "1 2\n\"3 4") are
+            // read as before. The last three texts are not from the 9db7c1e0 build: their
+            // strings are the R11V-02 rule (a quoted ',' stays one cell).
+            { "Time Load\n0 1\n1 2\n2",
+              "2 cols ; 0|A|Time||0,1,2 ; 0|B|Load||1,2",
+              "2 cols ; 0|Time|||0,1,2 ; 0|Load|||1,2",
+              "2 cols ; 1|A|||Time,0,1,2 ; 1|B|||Load,1,2,",
+              "3 cols ; 0|A|Time||0,1,2 ; 0|B|Load||1,2 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Time,0,1,2 ; 1|B|||Load,1,2, ; 0|C|||31,32,33" },
+            { "1 2\n3 4\n5 6\n7",
+              "2 cols ; 0|A|||1,3,5,7 ; 0|B|||2,4,6",
+              "2 cols ; 0|1|||3,5,7 ; 0|2|||4,6",
+              "2 cols ; 0|A|||1,3,5,7 ; 0|B|||2,4,6",
+              "3 cols ; 0|A|||1,3,5,7 ; 0|B|||2,4,6 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,3,5,7 ; 0|B|||2,4,6 ; 0|C|||31,32,33" },
+            { "Time Load\n0 1\n1 2\n2\n3",
+              "2 cols ; 0|A|Time||0,1,2,3 ; 0|B|Load||1,2",
+              "2 cols ; 0|Time|||0,1,2,3 ; 0|Load|||1,2",
+              "2 cols ; 1|A|||Time,0,1,2,3 ; 1|B|||Load,1,2,,",
+              "3 cols ; 0|A|Time||0,1,2,3 ; 0|B|Load||1,2 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Time,0,1,2,3 ; 1|B|||Load,1,2,, ; 0|C|||31,32,33" },
+            { "Time Load\ns N\n0 1\n2",
+              "2 cols ; 0|A|Time|s|0,2 ; 0|B|Load|N|1",
+              "2 cols ; 0|Time|Time|s|0,2 ; 0|Load|Load|N|1",
+              "2 cols ; 1|A|||Time,s,0,2 ; 1|B|||Load,N,1,",
+              "3 cols ; 0|A|Time|s|0,2,13 ; 0|B|Load|N|1,-,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Time,s,0,2 ; 1|B|||Load,N,1, ; 0|C|||31,32,33" },
+            { "x y z\n1 2 3\n4 5 6\n7",
+              "3 cols ; 0|A|x||1,4,7 ; 0|B|y||2,5 ; 0|C|z||3,6",
+              "3 cols ; 0|x|||1,4,7 ; 0|y|||2,5 ; 0|z|||3,6",
+              "3 cols ; 1|A|||x,1,4,7 ; 1|B|||y,2,5, ; 1|C|||z,3,6,",
+              "3 cols ; 0|A|x||1,4,7 ; 0|B|y||2,5 ; 0|C|z||3,6",
+              "3 cols ; 1|A|||x,1,4,7 ; 1|B|||y,2,5, ; 1|C|||z,3,6," },
+            { "Time Load\n0 1\n1 2\nNaN",
+              "2 cols ; 0|A|Time||0,1 ; 0|B|Load||1,2",
+              "2 cols ; 0|Time|||0,1 ; 0|Load|||1,2",
+              "2 cols ; 1|A|||Time,0,1,NaN ; 1|B|||Load,1,2,",
+              "3 cols ; 0|A|Time||0,1 ; 0|B|Load||1,2 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Time,0,1,NaN ; 1|B|||Load,1,2, ; 0|C|||31,32,33" },
+            { "x y\n1 2\n3 4\n5\n6\n7",
+              "2 cols ; 0|A|x||1,3,5,6,7 ; 0|B|y||2,4",
+              "2 cols ; 0|x|||1,3,5,6,7 ; 0|y|||2,4",
+              "2 cols ; 1|A|||x,1,3,5,6,7 ; 1|B|||y,2,4,,,",
+              "3 cols ; 0|A|x||1,3,5,6,7 ; 0|B|y||2,4 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,3,5,6,7 ; 1|B|||y,2,4,,, ; 0|C|||31,32,33" },
+            { "Temp Res\n300 1.2\n301 1.3\n302",
+              "2 cols ; 0|A|Temp||300,301,302 ; 0|B|Res||1.2,1.3",
+              "2 cols ; 0|Temp|||300,301,302 ; 0|Res|||1.2,1.3",
+              "2 cols ; 1|A|||Temp,300,301,302 ; 1|B|||Res,1.2,1.3,",
+              "3 cols ; 0|A|Temp||300,301,302 ; 0|B|Res||1.2,1.3 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Temp,300,301,302 ; 1|B|||Res,1.2,1.3, ; 0|C|||31,32,33" },
+            { "Strain Stress\n% MPa\n0.1 100\n0.2",
+              "2 cols ; 0|A|Strain|%|0.1,0.2 ; 0|B|Stress|MPa|100",
+              "2 cols ; 0|Strain|Strain|%|0.1,0.2 ; 0|Stress|Stress|MPa|100",
+              "2 cols ; 1|A|||Strain,%,0.1,0.2 ; 1|B|||Stress,MPa,100,",
+              "3 cols ; 0|A|Strain|%|0.1,0.2,13 ; 0|B|Stress|MPa|100,-,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Strain,%,0.1,0.2 ; 1|B|||Stress,MPa,100, ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-01: lines of values only are data, split as 9db7c1e0 paste_tsv did
+            //   9db7c1e0 gui: '1 cols ; 0|A|x y|1 2|3'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|x y|1 2|3,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "x y\n1 2\n3",
+              "2 cols ; 0|A|x||1,3 ; 0|B|y||2",
+              "2 cols ; 0|x|||1,3 ; 0|y|||2",
+              "2 cols ; 1|A|||x,1,3 ; 1|B|||y,2,",
+              "3 cols ; 0|A|x||1,3,13 ; 0|B|y||2,-,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,3 ; 1|B|||y,2, ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-01: lines of values only are data, split as 9db7c1e0 paste_tsv did
+            //   9db7c1e0 gui: '1 cols ; 0|A|1 2|3 4|5'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|1 2|3 4|5,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "1 2\n3 4\n5",
+              "2 cols ; 0|A|||1,3,5 ; 0|B|||2,4",
+              "2 cols ; 0|1|||3,5 ; 0|2|||4",
+              "2 cols ; 0|A|||1,3,5 ; 0|B|||2,4",
+              "3 cols ; 0|A|||1,3,5 ; 0|B|||2,4 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,3,5 ; 0|B|||2,4 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-01: lines of values only are data, split as 9db7c1e0 paste_tsv did
+            //   9db7c1e0 gui: '1 cols ; 0|A|0.0 1.5|0.1 1.6|0.2'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|0.0 1.5|0.1 1.6|0.2,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "0.0 1.5\n0.1 1.6\n0.2",
+              "2 cols ; 0|A|||0,0.1,0.2 ; 0|B|||1.5,1.6",
+              "2 cols ; 0|0.0|||0.1,0.2 ; 0|1.5|||1.6",
+              "2 cols ; 0|A|||0,0.1,0.2 ; 0|B|||1.5,1.6",
+              "3 cols ; 0|A|||0,0.1,0.2 ; 0|B|||1.5,1.6 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||0,0.1,0.2 ; 0|B|||1.5,1.6 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 also joined the lines
+            //   9db7c1e0 gui: '4 cols ; 1|A|Name||A," ; 0|B|Value||1,2 ; 1|C|||," ; 0|D|||-,3'
+            //   9db7c1e0 rpc: '2 cols ; 1|Name|||A, 2\n ; 0|Value|||1,3'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Name,A, 2\n ; 1|B|||Value,1,3'
+            //   9db7c1e0 guiv: '4 cols ; 0|A|Name||-,-,13 ; 0|B|Value||1,2,23 ; 0|C|||-,-,33 ; 0|D|||-,3'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,A, 2\n ; 1|B|||Value,1,3 ; 0|C|||31,32,33'
+            { "Name Value\nA 1\n\" 2\n\" 3",
+              "2 cols ; 1|A|Name||A,\",\" ; 0|B|Value||1,2,3",
+              "2 cols ; 1|Name|||A,\",\" ; 0|Value|||1,2,3",
+              "2 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,2,3",
+              "3 cols ; 1|A|Name||A,\",\" ; 0|B|Value||1,2,3 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,2,3 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 also joined the lines
+            //   9db7c1e0 gui: '6 cols ; 1|A|x||1," ; 0|B|y||2,3 ; 0|C|||-,4 ; 0|D|||-,5 ; 1|E|||," ; 0|F|||-,6'
+            //   9db7c1e0 rpc: '2 cols ; 1|x|||1, 3\n4 5\n ; 0|y|||2,6'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||x,1, 3\n4 5\n ; 1|B|||y,2,6'
+            //   9db7c1e0 guiv: '6 cols ; 0|A|x||1,-,13 ; 0|B|y||2,3,23 ; 0|C|||-,4,33 ; 0|D|||-,5 ; 1|E|||," ; 0|F|||-,6'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||x,1, 3\n4 5\n ; 1|B|||y,2,6 ; 0|C|||31,32,33'
+            { "x y\n1 2\n\" 3\n4 5\n\" 6",
+              "2 cols ; 1|A|x||1,\",4,\" ; 0|B|y||2,3,5,6",
+              "2 cols ; 1|x|||1,\",4,\" ; 0|y|||2,3,5,6",
+              "2 cols ; 1|A|||x,1,\",4,\" ; 1|B|||y,2,3,5,6",
+              "3 cols ; 1|A|x||1,\",4,\" ; 0|B|y||2,3,5,6 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,\",4,\" ; 1|B|||y,2,3,5,6 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 also joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|Name||A,2 ; 0|B|Value||1,3'
+            //   9db7c1e0 rpc: '2 cols ; 1|Name|||A,\t2\n ; 0|Value|||1,3'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Name,A,\t2\n ; 1|B|||Value,1,3'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|Name||-,2,13 ; 0|B|Value||1,3,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,A,\t2\n ; 1|B|||Value,1,3 ; 0|C|||31,32,33'
+            { "Name\tValue\nA\t1\n\"\t2\n\"\t3",
+              "2 cols ; 1|A|Name||A,\",\" ; 0|B|Value||1,2,3",
+              "2 cols ; 1|Name|||A,\",\" ; 0|Value|||1,2,3",
+              "2 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,2,3",
+              "3 cols ; 1|A|Name||A,\",\" ; 0|B|Value||1,2,3 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,2,3 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: R11V-02: a lone '"' (ditto mark) is a value; 9db7c1e0 also joined the lines
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Name,A,",B ; 1|B|||,,",'
+            //   9db7c1e0 rpc: '1 cols ; 1|Name|||A,\n,B'
+            //   9db7c1e0 rpcf: '1 cols ; 1|A|||Name,A,\n,B'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Name,A,",B ; 1|B|||,,", ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,A,\n,B ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "Name\nA\n\"\n\"\nB",
+              "1 cols ; 1|A|||Name,A,\",\",B",
+              "1 cols ; 1|Name|||A,\",\",B",
+              "1 cols ; 1|A|||Name,A,\",\",B",
+              "3 cols ; 1|A|||Name,A,\",\",B ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,\",\",B ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: paste_tsv follows the GUI rule
+            //   9db7c1e0 rpc: '2 cols ; 1|Name|||A, 2\n, 4 ; 0|Value|||1,3'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Name,A, 2\n, 4 ; 1|B|||Value,1,3,'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,A, 2\n, 4 ; 1|B|||Value,1,3, ; 0|C|||31,32,33'
+            { "Name Value\nA 1\n\" 2\n\" 3\n\" 4",
+              "2 cols ; 1|A|Name||A,\",\",\" ; 0|B|Value||1,2,3,4",
+              "2 cols ; 1|Name|||A,\",\",\" ; 0|Value|||1,2,3,4",
+              "2 cols ; 1|A|||Name,A,\",\",\" ; 1|B|||Value,1,2,3,4",
+              "3 cols ; 1|A|Name||A,\",\",\" ; 0|B|Value||1,2,3,4 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,\",\",\" ; 1|B|||Value,1,2,3,4 ; 0|C|||31,32,33" },
+            { "Size\n5\"\n6\"",
+              "1 cols ; 1|A|||Size,5\",6\"",
+              "1 cols ; 1|Size|||5\",6\"",
+              "1 cols ; 1|A|||Size,5\",6\"",
+              "3 cols ; 1|A|||Size,5\",6\" ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Size,5\",6\" ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: paste_tsv follows the GUI rule
+            //   9db7c1e0 rpc: '2 cols ; 1|1|||3 4 ; 0|2|||'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||1,3 4 ; 0|B|||2'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||1,3 4,13 ; 0|B|||2,-,23 ; 0|C|||31,32,33'
+            { "1 2\n\"3 4",
+              "2 cols ; 1|A|||1,\"3 ; 0|B|||2,4",
+              "2 cols ; 1|1|||\"3 ; 0|2|||4",
+              "2 cols ; 1|A|||1,\"3 ; 0|B|||2,4",
+              "3 cols ; 0|A|||1,-,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||1,\"3,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33" },
+            { "5\" pipe",
+              "1 cols ; 1|A|||5\" pipe",
+              "1 cols ; 0|5\" pipe|||",
+              "1 cols ; 1|A|||5\" pipe",
+              "3 cols ; 0|A|||-,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||5\" pipe,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Name,Value\nA,1\n\",2\n\",3",
+              "2 cols ; 1|A|Name||A,\",\" ; 0|B|Value||1,2,3",
+              "2 cols ; 1|Name|||A,\",\" ; 0|Value|||1,2,3",
+              "2 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,2,3",
+              "3 cols ; 1|A|Name||A,\",\" ; 0|B|Value||1,2,3 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,A,\",\" ; 1|B|||Value,1,2,3 ; 0|C|||31,32,33" },
+            { "x,y\n1,\",\"\n2,\";\"",
+              "2 cols ; 0|A|x||1,2 ; 1|B|y||,,;",
+              "2 cols ; 0|x|||1,2 ; 1|y|||,,;",
+              "2 cols ; 1|A|||x,1,2 ; 1|B|||y,,,;",
+              "3 cols ; 0|A|x||1,2,13 ; 0|B|y||-,-,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,2 ; 1|B|||y,,,; ; 0|C|||31,32,33" },
+            { "Name Value Note\nA 1 a\n\" 2 \"",
+              "3 cols ; 1|A|Name||A,\" ; 0|B|Value||1,2 ; 1|C|Note||a,\"",
+              "3 cols ; 1|Name|||A,\" ; 0|Value|||1,2 ; 1|Note|||a,\"",
+              "3 cols ; 1|A|||Name,A,\" ; 1|B|||Value,1,2 ; 1|C|||Note,a,\"",
+              "3 cols ; 0|A|Name||-,-,13 ; 0|B|Value||1,2,23 ; 0|C|Note||-,-,33",
+              "3 cols ; 1|A|||Name,A,\" ; 1|B|||Value,1,2 ; 1|C|||Note,a,\"" },
             };
             int n = 0;
             for (const Was179 &k : cases) {
