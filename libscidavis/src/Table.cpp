@@ -250,10 +250,16 @@ bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
 {
     QVector<QStringList> rows;
     int maxTokens = 0;
+    bool leading = true;
     for (const QString &line : lines) {
         const QString tl = line.trimmed();
-        if (tl.isEmpty() || tl.startsWith(QLatin1Char('#')))
+        if (tl.isEmpty())
             continue;
+        // '#' lines above the table are comments (the paste drops them); a '#' further down is
+        // a cell ("Sample Stress\n#1 100\n#2 200": two columns, as in 9db7c1e0) (R10Q-03)
+        if (leading && tl.startsWith(QLatin1Char('#')))
+            continue;
+        leading = false;
         rows << splitPastedLineAtBlanks(tl);
         maxTokens = std::max(maxTokens, int(rows.last().size()));
     }
@@ -263,21 +269,105 @@ bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
     auto hasData = [](const QStringList &cells) {
         return std::any_of(cells.cbegin(), cells.cend(), isPastedDataToken);
     };
-    const auto firstData = std::find_if(rows.cbegin(), rows.cend(), hasData);
     // words or sentences without a number ("hello world"): one cell per line (R8X-02)
-    if (firstData == rows.cend())
+    if (std::none_of(rows.cbegin(), rows.cend(), hasData))
         return false;
-    // Up to three lines without numbers (name, unit, comment) over data lines of one token each
-    // are the title of one column ("Stress (MPa)\n1\n2"), as before R8X-02.
-    const int headerLines = int(firstData - rows.cbegin());
-    if (headerLines >= 1 && headerLines <= 3
-        && std::all_of(firstData, rows.cend(),
-                       [](const QStringList &cells) { return cells.size() <= 1; }))
-        return false;
-    // Everything else is split at its blanks, as before R8X-02 (R9P-01): two header lines
+    // A title of one to three lines over one column of data lines of one token each is not
+    // split, whatever the title holds ("Stress (MPa)\n1\n2", "Sample 1\n1.2\n1.3",
+    // "Al 7075\nMPa\n1.2"), as in 9db7c1e0 (R10Q-01). A title line is not one value: "1\n2 3\n4"
+    // and "Stress\n1\n2 3\n4" are split as there.
+    auto isOneValue = [](const QStringList &cells) {
+        if (cells.size() != 1)
+            return false;
+        const QString &tok = cells.first();
+        return isPastedDataToken(tok) || AsciiTableImportFilter::isMissingDataToken(tok)
+                || AsciiTableImportFilter::isOverflowNumberToken(tok);
+    };
+    for (int h = 1; h <= 3 && h < rows.size(); ++h) {
+        if (isOneValue(rows.at(h - 1)))
+            break;
+        const auto data = rows.cbegin() + h;
+        if (std::all_of(data, rows.cend(), [](const QStringList &cells) { return cells.size() <= 1; })
+            && std::any_of(data, rows.cend(), hasData))
+            return false;
+    }
+    // Everything else is split at its blanks, as in 9db7c1e0 (R9P-01): two header lines
     // ("Time Stress\ns MPa"), units with blanks ("Strain (%)"), a text column ("A 1.2 3.4"), a
     // text cell among numbers ("5 x"), a header with fewer words than the data ("Stress\n1 2").
     return true;
+}
+
+namespace {
+// Whether the quotes of '\n'-separated pasted text are left open at its end. Excel copies a
+// cell that starts with a double quote but holds no line break as it is ("abc, 5" ...): such
+// quotes are ordinary characters and must not swallow the following cells and rows.
+bool pastedQuotesUnclosed(const QString &normalized)
+{
+    if (!normalized.contains(QLatin1Char('"')))
+        return false;
+    bool inQuotes = false;
+    bool atFieldStart = true;
+    const int n = normalized.size();
+    for (int i = 0; i < n; ++i) {
+        const QChar ch = normalized.at(i);
+        if (inQuotes) {
+            if (ch == QLatin1Char('"')) {
+                if (i + 1 < n && normalized.at(i + 1) == QLatin1Char('"'))
+                    ++i;
+                else
+                    inQuotes = false;
+            }
+        } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t') || ch == QLatin1Char(',')
+                   || ch == QLatin1Char(';')) {
+            atFieldStart = true;
+        } else if (atFieldStart && ch == QLatin1Char('"')) {
+            inQuotes = true;
+            atFieldStart = false;
+        } else if (ch != QLatin1Char(' ')) {
+            atFieldStart = false;
+        }
+    }
+    return inQuotes;
+}
+} // namespace
+
+QStringList Table::splitPastedRecords(const QString &text)
+{
+    QString src = text;
+    src.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    src.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    if (pastedQuotesUnclosed(src) || !src.contains(QLatin1Char('"')))
+        return src.split(QLatin1Char('\n'));
+    QStringList out;
+    int recStart = 0;
+    bool inQuotes = false;
+    bool atFieldStart = true;
+    const int n = src.size();
+    for (int i = 0; i < n; ++i) {
+        const QChar ch = src.at(i);
+        if (inQuotes) {
+            if (ch == QLatin1Char('"')) {
+                if (i + 1 < n && src.at(i + 1) == QLatin1Char('"'))
+                    ++i;
+                else
+                    inQuotes = false;
+            }
+        } else if (ch == QLatin1Char('\n')) {
+            out.append(src.mid(recStart, i - recStart));
+            recStart = i + 1;
+            atFieldStart = true;
+        } else if (ch == QLatin1Char('\t') || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
+            atFieldStart = true;
+        } else if (atFieldStart && ch == QLatin1Char('"')) {
+            inQuotes = true;
+            atFieldStart = false;
+        } else if (ch != QLatin1Char(' ')) {
+            atFieldStart = false;
+        }
+    }
+    if (recStart <= n)
+        out.append(src.mid(recStart));
+    return out;
 }
 
 namespace {
@@ -3178,68 +3268,7 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     // Excel copies a cell that starts with a double quote but holds no line break as it is
     // ("abc, 5" ...). Such an unterminated quote must not swallow the following cells and rows
     // into one field: when the quotes do not close, they are read as ordinary characters.
-    bool literalQuotes = false;
-    if (normalized.contains(QLatin1Char('"'))) {
-        bool inQuotes = false;
-        bool atFieldStart = true;
-        const int n = normalized.size();
-        for (int i = 0; i < n; ++i) {
-            const QChar ch = normalized.at(i);
-            if (inQuotes) {
-                if (ch == QLatin1Char('"')) {
-                    if (i + 1 < n && normalized.at(i + 1) == QLatin1Char('"'))
-                        ++i;
-                    else
-                        inQuotes = false;
-                }
-            } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t')
-                       || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
-                atFieldStart = true;
-            } else if (atFieldStart && ch == QLatin1Char('"')) {
-                inQuotes = true;
-                atFieldStart = false;
-            } else if (ch != QLatin1Char(' ')) {
-                atFieldStart = false;
-            }
-        }
-        literalQuotes = inQuotes;
-    }
-
-    auto splitLogicalRecords = [literalQuotes](const QString &src) -> QStringList {
-        if (literalQuotes || !src.contains(QLatin1Char('"')))
-            return src.split(QLatin1Char('\n'));
-        QStringList out;
-        int recStart = 0;
-        bool inQuotes = false;
-        bool atFieldStart = true;
-        const int n = src.size();
-        for (int i = 0; i < n; ++i) {
-            const QChar ch = src.at(i);
-            if (inQuotes) {
-                if (ch == QLatin1Char('"')) {
-                    if (i + 1 < n && src.at(i + 1) == QLatin1Char('"'))
-                        ++i;
-                    else
-                        inQuotes = false;
-                }
-            } else if (ch == QLatin1Char('\n')) {
-                out.append(src.mid(recStart, i - recStart));
-                recStart = i + 1;
-                atFieldStart = true;
-            } else if (ch == QLatin1Char('\t') || ch == QLatin1Char(',')
-                       || ch == QLatin1Char(';')) {
-                atFieldStart = true;
-            } else if (atFieldStart && ch == QLatin1Char('"')) {
-                inQuotes = true;
-                atFieldStart = false;
-            } else if (ch != QLatin1Char(' ')) {
-                atFieldStart = false;
-            }
-        }
-        if (recStart <= n)
-            out.append(src.mid(recStart));
-        return out;
-    };
+    const bool literalQuotes = pastedQuotesUnclosed(normalized);
 
     auto hasUnquotedChar = [literalQuotes](const QString &src, QChar target) -> bool {
         if (!src.contains(target))
@@ -3331,7 +3360,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         return cells;
     };
 
-    QStringList lines = splitLogicalRecords(normalized);
+    // records: a line break inside a quoted cell belongs to the cell (shared with
+    // table.paste_tsv, R10Q-03)
+    QStringList lines = splitPastedRecords(normalized);
     while (!lines.isEmpty() && lines.last().isEmpty())
         lines.removeLast();
     if (lines.isEmpty())

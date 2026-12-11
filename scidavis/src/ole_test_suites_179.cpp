@@ -41,13 +41,27 @@
 // R9P-02: the full-width space (U+3000) and the no-break space split as the ASCII blank.
 //
 // 179a also the tokens of Table::splitPastedLineAtBlanks (date + time one cell, quotes, U+3000).
-// 179h The R9P-01 inputs give, through the GUI and table.paste_tsv, the columns, types, values,
-//      names and units that 9db7c1e0 gave (the strings below were taken from a 9db7c1e0 build).
+// 179h 58 texts give, through the GUI and table.paste_tsv (header at row 0 and header=false),
+//      into an empty worksheet and over a worksheet of numbers, the columns, types, values,
+//      names and units that 9db7c1e0 gave (the strings were taken from a 9db7c1e0 build),
+//      except where the paste changed on purpose (each noted with the 9db7c1e0 string).
 // 179i "1<U+3000>2\n3<U+3000>4" and the no-break space give two numeric columns (GUI and RPC).
 // 179j "2026-12-11 10:20:30.000 5" lines fill the date/time column and the number column next to
 //      it (GUI and RPC, '-' and '/' dates); one Undo restores.
 // 179k table.paste_tsv of blank-aligned lines with leading blanks ("  1.0   2.0") gives two
 //      columns, not empty cells for every extra blank.
+//
+// R10Q-01: R9P-01 took a title over one column only when the title held no number, so
+// "Sample 1\n1.2\n1.3", "Al 7075\nMPa\n1.2" or "No. 1\n..." were split at the title's blank:
+// the column was named "Sample", a column "1" was added, and over existing data the column to
+// the right was emptied (table.paste_tsv header=false wrote "7075" there). The 9db7c1e0 rule is
+// back: one to three title lines, none of them one value, over data lines of one token each
+// stay one column; table.paste_tsv keeps one line as one cell, as 9db7c1e0 did.
+// R10Q-03: table.paste_tsv split the text at every line break before reading the quotes, so
+// "\"a\nb\" 1\n2 3" lost its columns; it now takes the records of the GUI paste
+// (Table::splitPastedRecords). And a '#' below the first line ("#1 100") was skipped as a
+// comment, leaving "Sample Stress\n#1 100\n#2 200" one text column; only leading '#' lines are
+// comments now. 179a checks the rule and the records, 179h the pastes.
 
 #include "ole_test_common.h"
 
@@ -382,6 +396,28 @@ bool gridIs179(Table *t, const QVector<QVector<double>> &want, std::string *why)
     return true;
 }
 
+//! A 3x3 worksheet of numbers: row r, column c holds 10 * (c + 1) + r + 1 (11..33).
+Table *makeNumbers179(ApplicationWindow *w, const QString &name)
+{
+    Table *t = w->newTable(name, 3, 3);
+    if (!t)
+        return nullptr;
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            t->setCell(r, c, double(10 * (c + 1) + r + 1));
+    QCoreApplication::processEvents();
+    return t;
+}
+
+//! Ctrl+V of \a text at A1.
+void guiPaste179(Table *t, const QString &text)
+{
+    t->deselectAll();
+    t->setCellsSelected(0, 0, 0, 0, true);
+    t->pasteText(text);
+    QCoreApplication::processEvents();
+}
+
 } // namespace
 
 int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
@@ -457,9 +493,39 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             { "42", false },
             { "42\n43", false },
             { "", false },
+            // R10Q-01: a title over one column, whatever it holds, as in 9db7c1e0
+            { "Sample 1\n1.2\n1.3", false },
+            { "Al 7075\nMPa\n1.2\n1.3", false },
+            { "Day 1\n1.2\n1.3", false },
+            { "No. 1\n1.2\n1.3", false },
+            { "Specimen No. 3\n1.2\n1.3", false },
+            { "Sample 1\nMPa\n1.2\n1.3", false },
+            { "Day 1\nDay 2\n1.2\n1.3", false },
+            { "Sample 1\n1.2\n\n1.3", false },
+            { "Sample 1\n1.2\nNaN\n1.3", false },
+            { "Sample 1\n--\n1.3", false },
+            { "# note\nSample 1\n1.2\n1.3", false },
+            { "Sample\xE3\x80\x80"
+              "1\n1.2\n1.3",
+              false },
+            { "Name x\nUnit y\nComment z\n1\n2", false },
+            { "1 2\n3\n4", false },
+            { "x\n1 2\n3", false },
+            // ... but not when a title line is one value, nor over two tokens, as in 9db7c1e0
+            { "1\n2 3\n4", true },
+            { "Stress\n1\n2 3\n4", true },
+            { "Sample 1\n1.2\n1.3 1.4", true },
+            { "Sample 1\n1.2 1.3", true },
+            { "Day 1", true },
+            { "No. 1", true },
+            { "Specimen No. 3", true },
+            { "x 1\ny 2\nz 3", true },
+            // R10Q-03: '#' below the first line is a cell; a quoted line break stays in its cell
+            { "Sample Stress\n#1 100\n#2 200", true },
+            { "\"a\nb\" 1\n2 3", true },
         };
         for (const Rule179 &k : rules) {
-            const QStringList lines = QString::fromUtf8(k.text).split(QLatin1Char('\n'));
+            const QStringList lines = Table::splitPastedRecords(QString::fromUtf8(k.text));
             CHECK179(Table::pastedLinesSplitAtBlanks(lines) == k.split,
                      "a: '" << k.text << "' should " << (k.split ? "" : "not ")
                             << "be split at its blanks");
@@ -494,6 +560,26 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             const QStringList got = Table::splitPastedLineAtBlanks(QString::fromUtf8(k.line));
             CHECK179(got == k.cells,
                      "a: '" << k.line << "' gave the cells '"
+                            << got.join(QStringLiteral("|")).toStdString() << "'");
+        }
+
+        // the records of the pasted text (R10Q-03): a quoted line break stays in its record
+        struct Records179
+        {
+            const char *text;
+            QStringList records;
+        };
+        const Records179 records[] = {
+            { "\"a\nb\" 1\n2 3", { "\"a\nb\" 1", "2 3" } },
+            { "\"a\r\nb\" 1\r\n2 3", { "\"a\nb\" 1", "2 3" } },
+            { "1 2\r3 4\n", { "1 2", "3 4", "" } },
+            { "\"abc 1\n2 3", { "\"abc 1", "2 3" } }, // an unclosed quote is a character
+            { "x\t\"p\nq\"\n1\t2", { "x\t\"p\nq\"", "1\t2" } },
+        };
+        for (const Records179 &k : records) {
+            const QStringList got = Table::splitPastedRecords(QString::fromUtf8(k.text));
+            CHECK179(got == k.records,
+                     "a: '" << k.text << "' gave the records '"
                             << got.join(QStringLiteral("|")).toStdString() << "'");
         }
     }
@@ -724,76 +810,477 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
             }
         }
 
-        // ---- 179h: the R9P-01 inputs paste as they did before R8X-02 -------------------------
+        // ---- 179h: the pastes of 9db7c1e0 ---------------------------------------------------
+        // Each text is pasted at A1 of an empty one-column worksheet through the GUI, through
+        // table.paste_tsv (the first line read as the header, the default at row 0) and through
+        // table.paste_tsv with header=false, and at A1 of a 3x3 worksheet of numbers (11..33)
+        // through the GUI and table.paste_tsv header=false: the columns to the right that the
+        // text does not reach keep their numbers. The strings were taken from a 9db7c1e0 build
+        // (R10Q-01); where the paste differs from it on purpose, the 9db7c1e0 string is noted.
         {
             struct Was179
             {
                 const char *text;
-                const char *gui; // describe179() after the GUI paste, from a 9db7c1e0 build
-                const char *rpc; // the same after table.paste_tsv (header read at row 0)
+                const char *gui; // describe179() after the GUI paste
+                const char *rpc; // after table.paste_tsv (header read at row 0)
+                const char *rpcf; // after table.paste_tsv header=false
+                const char *guiv; // after the GUI paste into the 3x3 numbers
+                const char *rpcfv; // after table.paste_tsv header=false into the 3x3 numbers
             };
             const Was179 cases[] = {
-                { "Time Stress\ns MPa\n0 1.2",
-                  "2 cols ; 0|A|Time|s|0 ; 0|B|Stress|MPa|1.2",
-                  "2 cols ; 0|Time|Time|s|0 ; 0|Stress|Stress|MPa|1.2" },
-                { "Strain (%) Stress (MPa)\n0.1 100",
-                  "4 cols ; 0|A|Strain||0.1 ; 0|B|(%)||100 ; 0|C|Stress|| ; 0|D|(MPa)||",
-                  "4 cols ; 0|Strain|||0.1 ; 0|(%)|||100 ; 0|Stress||| ; 0|(MPa)|||" },
-                { "A 1.2 3.4\nB 5.6 7.8",
-                  "3 cols ; 1|A|||A,B ; 0|B|||1.2,5.6 ; 0|C|||3.4,7.8",
-                  "3 cols ; 1|A|||B ; 0|1.2|||5.6 ; 0|3.4|||7.8" },
-                // 9db7c1e0's table.paste_tsv kept any single line as one cell ("1|1 2 A"); the
-                // shared rule splits it as the GUI paste did, and paste_tsv at row 0 reads the
-                // one line as the header
-                { "1 2 A", "3 cols ; 0|A|||1 ; 0|B|||2 ; 1|C|||A",
-                  "3 cols ; 0|1||| ; 0|2||| ; 0|A|||" },
-                { "1 2\n3 4\n5 x",
-                  "2 cols ; 0|A|||1,3,5 ; 1|B|||2,4,x",
-                  "2 cols ; 0|1|||3,5 ; 1|2|||4,x" },
-                { "x y\n1 2 3",
-                  "3 cols ; 0|A|x||1 ; 0|B|y||2 ; 0|C|||3",
-                  "3 cols ; 0|x|||1 ; 0|y|||2 ; 0|3|||3" },
-                { "Stress\n1 2",
-                  "2 cols ; 0|A|Stress||1 ; 0|B|||2",
-                  "2 cols ; 0|Stress|||1 ; 0|2|||2" },
-                { "Stress\n1 2\n3 4",
-                  "2 cols ; 0|A|Stress||1,3 ; 0|B|||2,4",
-                  "2 cols ; 0|Stress|||1,3 ; 0|2|||2,4" },
-                { "Time Stress\n0 1.2\n1 2.3",
-                  "2 cols ; 0|A|Time||0,1 ; 0|B|Stress||1.2,2.3",
-                  "2 cols ; 0|Time|||0,1 ; 0|Stress|||1.2,2.3" },
-                { "1 2 3\n4 5 6",
-                  "3 cols ; 0|A|||1,4 ; 0|B|||2,5 ; 0|C|||3,6",
-                  "3 cols ; 0|1|||4 ; 0|2|||5 ; 0|3|||6" },
+            { "Time Stress\ns MPa\n0 1.2",
+              "2 cols ; 0|A|Time|s|0 ; 0|B|Stress|MPa|1.2",
+              "2 cols ; 0|Time|Time|s|0 ; 0|Stress|Stress|MPa|1.2",
+              "2 cols ; 1|A|||Time,s,0 ; 1|B|||Stress,MPa,1.2",
+              "3 cols ; 0|A|Time|s|0,12,13 ; 0|B|Stress|MPa|1.2,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Time,s,0 ; 1|B|||Stress,MPa,1.2 ; 0|C|||31,32,33" },
+            { "Strain (%) Stress (MPa)\n0.1 100",
+              "4 cols ; 0|A|Strain||0.1 ; 0|B|(%)||100 ; 0|C|Stress|| ; 0|D|(MPa)||",
+              "4 cols ; 0|Strain|||0.1 ; 0|(%)|||100 ; 0|Stress||| ; 0|(MPa)|||",
+              "4 cols ; 1|A|||Strain,0.1 ; 1|B|||(%),100 ; 1|C|||Stress, ; 1|D|||(MPa),",
+              "4 cols ; 0|A|Strain||0.1,12,13 ; 0|B|(%)||100,22,23 ; 0|C|Stress||-,32,33 ; 0|D|(MPa)||",
+              "4 cols ; 1|A|||Strain,0.1,13 ; 1|B|||(%),100,23 ; 1|C|||Stress,,33 ; 1|D|||(MPa)," },
+            { "A 1.2 3.4\nB 5.6 7.8",
+              "3 cols ; 1|A|||A,B ; 0|B|||1.2,5.6 ; 0|C|||3.4,7.8",
+              "3 cols ; 1|A|||B ; 0|1.2|||5.6 ; 0|3.4|||7.8",
+              "3 cols ; 1|A|||A,B ; 0|B|||1.2,5.6 ; 0|C|||3.4,7.8",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||1.2,5.6,23 ; 0|C|||3.4,7.8,33",
+              "3 cols ; 1|A|||A,B,13 ; 0|B|||1.2,5.6,23 ; 0|C|||3.4,7.8,33" },
+            { "1 2 A",
+              "3 cols ; 0|A|||1 ; 0|B|||2 ; 1|C|||A",
+              "1 cols ; 0|1 2 A|||",
+              "1 cols ; 1|A|||1 2 A",
+              "3 cols ; 0|A|||1,12,13 ; 0|B|||2,22,23 ; 0|C|||-,32,33",
+              "3 cols ; 1|A|||1 2 A,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "1 2\n3 4\n5 x",
+              "2 cols ; 0|A|||1,3,5 ; 1|B|||2,4,x",
+              "2 cols ; 0|1|||3,5 ; 1|2|||4,x",
+              "2 cols ; 0|A|||1,3,5 ; 1|B|||2,4,x",
+              "3 cols ; 0|A|||1,3,5 ; 1|B|||2,4,x ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,3,5 ; 1|B|||2,4,x ; 0|C|||31,32,33" },
+            { "x y\n1 2 3",
+              "3 cols ; 0|A|x||1 ; 0|B|y||2 ; 0|C|||3",
+              "3 cols ; 0|x|||1 ; 0|y|||2 ; 0|3|||3",
+              "3 cols ; 1|A|||x,1 ; 1|B|||y,2 ; 0|C|||-,3",
+              "3 cols ; 0|A|x||1,12,13 ; 0|B|y||2,22,23 ; 0|C|||3,32,33",
+              "3 cols ; 1|A|||x,1,13 ; 1|B|||y,2,23 ; 0|C|||-,3,33" },
+            { "Stress\n1 2",
+              "2 cols ; 0|A|Stress||1 ; 0|B|||2",
+              "2 cols ; 0|Stress|||1 ; 0|2|||2",
+              "2 cols ; 1|A|||Stress,1 ; 0|B|||-,2",
+              "3 cols ; 0|A|Stress||1,12,13 ; 0|B|||2,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Stress,1,13 ; 0|B|||-,2,23 ; 0|C|||31,32,33" },
+            { "Stress\n1 2\n3 4",
+              "2 cols ; 0|A|Stress||1,3 ; 0|B|||2,4",
+              "2 cols ; 0|Stress|||1,3 ; 0|2|||2,4",
+              "2 cols ; 1|A|||Stress,1,3 ; 0|B|||-,2,4",
+              "3 cols ; 0|A|Stress||1,3,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Stress,1,3 ; 0|B|||-,2,4 ; 0|C|||31,32,33" },
+            { "Time Stress\n0 1.2\n1 2.3",
+              "2 cols ; 0|A|Time||0,1 ; 0|B|Stress||1.2,2.3",
+              "2 cols ; 0|Time|||0,1 ; 0|Stress|||1.2,2.3",
+              "2 cols ; 1|A|||Time,0,1 ; 1|B|||Stress,1.2,2.3",
+              "3 cols ; 0|A|Time||0,1,13 ; 0|B|Stress||1.2,2.3,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Time,0,1 ; 1|B|||Stress,1.2,2.3 ; 0|C|||31,32,33" },
+            { "1 2 3\n4 5 6",
+              "3 cols ; 0|A|||1,4 ; 0|B|||2,5 ; 0|C|||3,6",
+              "3 cols ; 0|1|||4 ; 0|2|||5 ; 0|3|||6",
+              "3 cols ; 0|A|||1,4 ; 0|B|||2,5 ; 0|C|||3,6",
+              "3 cols ; 0|A|||1,4,13 ; 0|B|||2,5,23 ; 0|C|||3,6,33",
+              "3 cols ; 0|A|||1,4,13 ; 0|B|||2,5,23 ; 0|C|||3,6,33" },
+            { "Sample 1\n1.2\n1.3",
+              "1 cols ; 0|A|Sample 1||1.2,1.3",
+              "1 cols ; 0|Sample 1|||1.2,1.3",
+              "1 cols ; 1|A|||Sample 1,1.2,1.3",
+              "3 cols ; 0|A|Sample 1||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample 1,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Al 7075\nMPa\n1.2\n1.3",
+              "1 cols ; 0|A|Al 7075|MPa|1.2,1.3",
+              "1 cols ; 0|Al 7075|Al 7075|MPa|1.2,1.3",
+              "1 cols ; 1|A|||Al 7075,MPa,1.2,1.3",
+              "3 cols ; 0|A|Al 7075|MPa|1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Al 7075,MPa,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Day 1\n1.2\n1.3",
+              "1 cols ; 0|A|Day 1||1.2,1.3",
+              "1 cols ; 0|Day 1|||1.2,1.3",
+              "1 cols ; 1|A|||Day 1,1.2,1.3",
+              "3 cols ; 0|A|Day 1||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Day 1,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "No. 1\n1.2\n1.3",
+              "1 cols ; 0|A|No. 1||1.2,1.3",
+              "1 cols ; 0|No. 1|||1.2,1.3",
+              "1 cols ; 1|A|||No. 1,1.2,1.3",
+              "3 cols ; 0|A|No. 1||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||No. 1,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Specimen No. 3\n1.2\n1.3",
+              "1 cols ; 0|A|Specimen No. 3||1.2,1.3",
+              "1 cols ; 0|Specimen No. 3|||1.2,1.3",
+              "1 cols ; 1|A|||Specimen No. 3,1.2,1.3",
+              "3 cols ; 0|A|Specimen No. 3||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Specimen No. 3,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Day 1",
+              "2 cols ; 1|A|||Day ; 0|B|||1",
+              "1 cols ; 0|Day 1|||",
+              "1 cols ; 1|A|||Day 1",
+              "3 cols ; 0|A|||-,12,13 ; 0|B|||1,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Day 1,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "No. 1",
+              "2 cols ; 1|A|||No. ; 0|B|||1",
+              "1 cols ; 0|No. 1|||",
+              "1 cols ; 1|A|||No. 1",
+              "3 cols ; 0|A|||-,12,13 ; 0|B|||1,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||No. 1,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Specimen No. 3",
+              "3 cols ; 1|A|||Specimen ; 1|B|||No. ; 0|C|||3",
+              "1 cols ; 0|Specimen No. 3|||",
+              "1 cols ; 1|A|||Specimen No. 3",
+              "3 cols ; 0|A|||-,12,13 ; 0|B|||-,22,23 ; 0|C|||3,32,33",
+              "3 cols ; 1|A|||Specimen No. 3,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Sample 1",
+              "2 cols ; 1|A|||Sample ; 0|B|||1",
+              "1 cols ; 0|Sample 1|||",
+              "1 cols ; 1|A|||Sample 1",
+              "3 cols ; 0|A|||-,12,13 ; 0|B|||1,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample 1,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: a quoted cell is one cell (as paste_tsv read it)
+            //   9db7c1e0 gui: '3 cols ; 0|A|"a||2 ; 0|B|b"||3 ; 0|C|1||'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|"a||2,12,13 ; 0|B|b"||3,22,23 ; 0|C|1||-,32,33'
+            { "\"a\nb\" 1\n2 3",
+              "2 cols ; 0|A|a b||2 ; 0|B|1||3",
+              "2 cols ; 0|ab|||2 ; 0|1|||3",
+              "2 cols ; 1|A|||a\nb,2 ; 0|B|||1,3",
+              "3 cols ; 0|A|a b||2,12,13 ; 0|B|1||3,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||a\nb,2,13 ; 0|B|||1,3,23 ; 0|C|||31,32,33" },
+            { "Sample Stress\n#1 100\n#2 200",
+              "2 cols ; 1|A|Sample||#1,#2 ; 0|B|Stress||100,200",
+              "2 cols ; 1|Sample|||#1,#2 ; 0|Stress|||100,200",
+              "2 cols ; 1|A|||Sample,#1,#2 ; 1|B|||Stress,100,200",
+              "3 cols ; 0|A|Sample||-,-,13 ; 0|B|Stress||100,200,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample,#1,#2 ; 1|B|||Stress,100,200 ; 0|C|||31,32,33" },
+            { "Stress (MPa)\n1\n2",
+              "1 cols ; 0|A|Stress|MPa|1,2",
+              "1 cols ; 0|Stress|Stress|MPa|1,2",
+              "1 cols ; 1|A|||Stress (MPa),1,2",
+              "3 cols ; 0|A|Stress|MPa|1,2,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Stress (MPa),1,2 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: a title of three lines over one column
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Name,Unit,sample,1,2 ; 1|B|||,,A,,'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Name,Unit,sample,1,2 ; 1|B|||,,A,, ; 0|C|||31,32,33'
+            { "Name\nUnit\nsample A\n1\n2",
+              "1 cols ; 1|A|||Name,Unit,sample A,1,2",
+              "1 cols ; 1|Name|||Unit,sample A,1,2",
+              "1 cols ; 1|A|||Name,Unit,sample A,1,2",
+              "3 cols ; 1|A|||Name,Unit,sample A,1,2 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name,Unit,sample A,1,2 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: words without a number stay one cell per line
+            //   9db7c1e0 gui: '2 cols ; 1|A|||hello ; 1|B|||world'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|||-,12,13 ; 0|B|||-,22,23 ; 0|C|||31,32,33'
+            { "hello world",
+              "1 cols ; 1|A|||hello world",
+              "1 cols ; 0|hello world|||",
+              "1 cols ; 1|A|||hello world",
+              "3 cols ; 0|A|||-,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||hello world,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: words without a number stay one cell per line
+            //   9db7c1e0 gui: '3 cols ; 1|A|||hello,foo,last ; 1|B|||world,bar,one ; 1|C|||,baz,'
+            //   9db7c1e0 rpc: '3 cols ; 1|hello|||foo,last ; 1|world|||bar,one ; 1|3|||baz,'
+            //   9db7c1e0 rpcf: '3 cols ; 1|A|||hello,foo,last ; 1|B|||world,bar,one ; 1|C|||,baz,'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||hello,foo,last ; 1|B|||world,bar,one ; 1|C|||,baz,'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||hello,foo,last ; 1|B|||world,bar,one ; 1|C|||,baz,'
+            { "hello world\nfoo bar baz\nlast one",
+              "1 cols ; 1|A|||hello world,foo bar baz,last one",
+              "1 cols ; 1|hello world|||foo bar baz,last one",
+              "1 cols ; 1|A|||hello world,foo bar baz,last one",
+              "3 cols ; 1|A|||hello world,foo bar baz,last one ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||hello world,foo bar baz,last one ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: paste_tsv follows the GUI rule
+            //   9db7c1e0 rpc: '2 cols ; 0|hello|||1 ; 0|world|||'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||hello,1 ; 1|B|||world,'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||hello,1,13 ; 1|B|||world,,23 ; 0|C|||31,32,33'
+            { "hello world\n1",
+              "1 cols ; 0|A|hello world||1",
+              "1 cols ; 0|hello world|||1",
+              "1 cols ; 1|A|||hello world,1",
+              "3 cols ; 0|A|hello world||1,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||hello world,1,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "1 NaN 3\n-- 5 #N/A\n7 8 9",
+              "3 cols ; 0|A|||1,-,7 ; 0|B|||-,5,8 ; 0|C|||3,-,9",
+              "3 cols ; 0|1|||-,7 ; 0|NaN|||5,8 ; 0|3|||-,9",
+              "3 cols ; 0|A|||1,-,7 ; 0|B|||-,5,8 ; 0|C|||3,-,9",
+              "3 cols ; 0|A|||1,-,7 ; 0|B|||-,5,8 ; 0|C|||3,-,9",
+              "3 cols ; 0|A|||1,-,7 ; 0|B|||-,5,8 ; 0|C|||3,-,9" },
+            { "x y\n1 2\n3 4",
+              "2 cols ; 0|A|x||1,3 ; 0|B|y||2,4",
+              "2 cols ; 0|x|||1,3 ; 0|y|||2,4",
+              "2 cols ; 1|A|||x,1,3 ; 1|B|||y,2,4",
+              "3 cols ; 0|A|x||1,3,13 ; 0|B|y||2,4,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,3 ; 1|B|||y,2,4 ; 0|C|||31,32,33" },
+            { "x y z\n1 2",
+              "3 cols ; 0|A|x||1 ; 0|B|y||2 ; 0|C|z||",
+              "3 cols ; 0|x|||1 ; 0|y|||2 ; 0|z|||",
+              "3 cols ; 1|A|||x,1 ; 1|B|||y,2 ; 1|C|||z,",
+              "3 cols ; 0|A|x||1,12,13 ; 0|B|y||2,22,23 ; 0|C|z||-,32,33",
+              "3 cols ; 1|A|||x,1,13 ; 1|B|||y,2,23 ; 1|C|||z,,33" },
+            { "x y\n1 2\n3 4 5",
+              "3 cols ; 0|A|x||1,3 ; 0|B|y||2,4 ; 0|C|||-,5",
+              "3 cols ; 0|x|||1,3 ; 0|y|||2,4 ; 0|3|||-,5",
+              "3 cols ; 1|A|||x,1,3 ; 1|B|||y,2,4 ; 0|C|||-,-,5",
+              "3 cols ; 0|A|x||1,3,13 ; 0|B|y||2,4,23 ; 0|C|||-,5,33",
+              "3 cols ; 1|A|||x,1,3 ; 1|B|||y,2,4 ; 0|C|||-,-,5" },
+            { "1 2\n3 apple",
+              "2 cols ; 0|A|||1,3 ; 1|B|||2,apple",
+              "2 cols ; 0|1|||3 ; 1|2|||apple",
+              "2 cols ; 0|A|||1,3 ; 1|B|||2,apple",
+              "3 cols ; 0|A|||1,3,13 ; 0|B|||2,-,23 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,3,13 ; 1|B|||2,apple,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: a date and its clock time are one cell
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Time,2026-12-11 ; 1|B|||Value,10:20:30.000'
+            //   9db7c1e0 rpc: '2 cols ; 1|Time|||2026-12-11 ; 1|Value|||10:20:30.000'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Time,2026-12-11 ; 1|B|||Value,10:20:30.000'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|||-,-,13 ; 0|B|||-,-,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Time,2026-12-11,13 ; 1|B|||Value,10:20:30.000,23 ; 0|C|||31,32,33'
+            { "Time Value\n2026-12-11 10:20:30.000",
+              "1 cols ; 1|A|||Time Value,2026-12-11 10:20:30.000",
+              "1 cols ; 1|Time Value|||2026-12-11 10:20:30.000",
+              "1 cols ; 1|A|||Time Value,2026-12-11 10:20:30.000",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Time Value,2026-12-11 10:20:30.000,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: a date and its clock time are one cell
+            //   9db7c1e0 gui: '2 cols ; 1|A|||2026-12-11,2026-12-12 ; 1|B|||10:20:30.000,10:20:30.000'
+            //   9db7c1e0 rpc: '2 cols ; 1|2026-12-11|||2026-12-12 ; 1|10:20:30.000|||10:20:30.000'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||2026-12-11,2026-12-12 ; 1|B|||10:20:30.000,10:20:30.000'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|||-,-,13 ; 0|B|||-,-,23 ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||2026-12-11,2026-12-12,13 ; 1|B|||10:20:30.000,10:20:30.000,23 ; 0|C|||31,32,33'
+            { "2026-12-11 10:20:30.000\n2026-12-12 10:20:30.000",
+              "1 cols ; 1|A|||2026-12-11 10:20:30.000,2026-12-12 10:20:30.000",
+              "1 cols ; 1|2026-12-11 10:20:30.000|||2026-12-12 10:20:30.000",
+              "1 cols ; 1|A|||2026-12-11 10:20:30.000,2026-12-12 10:20:30.000",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||2026-12-11 10:20:30.000,2026-12-12 10:20:30.000,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: a date and its clock time are one cell
+            //   9db7c1e0 gui: '3 cols ; 1|A|||2026-12-11,2026-12-12 ; 1|B|||10:20:30.000,10:20:30.000 ; 0|C|||5,6'
+            //   9db7c1e0 rpc: '3 cols ; 1|2026-12-11|||2026-12-12 ; 1|10:20:30.000|||10:20:30.000 ; 0|5|||6'
+            //   9db7c1e0 rpcf: '3 cols ; 1|A|||2026-12-11,2026-12-12 ; 1|B|||10:20:30.000,10:20:30.000 ; 0|C|||5,6'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|||-,-,13 ; 0|B|||-,-,23 ; 0|C|||5,6,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||2026-12-11,2026-12-12,13 ; 1|B|||10:20:30.000,10:20:30.000,23 ; 0|C|||5,6,33'
+            { "2026-12-11 10:20:30.000 5\n2026-12-12 10:20:30.000 6",
+              "2 cols ; 1|A|||2026-12-11 10:20:30.000,2026-12-12 10:20:30.000 ; 0|B|||5,6",
+              "2 cols ; 1|2026-12-11 10:20:30.000|||2026-12-12 10:20:30.000 ; 0|5|||6",
+              "2 cols ; 1|A|||2026-12-11 10:20:30.000,2026-12-12 10:20:30.000 ; 0|B|||5,6",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||5,6,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||2026-12-11 10:20:30.000,2026-12-12 10:20:30.000,13 ; 0|B|||5,6,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: U+3000 splits (the 9db GUI did)
+            //   9db7c1e0 rpc: '1 cols ; 1|1\u30002|||3\u30004'
+            //   9db7c1e0 rpcf: '1 cols ; 1|A|||1\u30002,3\u30004'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||1\u30002,3\u30004,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "1\xE3""\x80""\x80""2\n3\xE3""\x80""\x80""4",
+              "2 cols ; 0|A|||1,3 ; 0|B|||2,4",
+              "2 cols ; 0|1|||3 ; 0|2|||4",
+              "2 cols ; 0|A|||1,3 ; 0|B|||2,4",
+              "3 cols ; 0|A|||1,3,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,3,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: paste_tsv follows the GUI rule (R9P)
+            //   9db7c1e0 rpc: '6 cols ; 0|1||| ; 0|2||| ; 0|1.0|||3 ; 0|4||| ; 0|5||| ; 0|2.0|||4'
+            //   9db7c1e0 rpcf: '6 cols ; 0|A||| ; 0|B||| ; 0|C|||1,3 ; 0|D||| ; 0|E||| ; 0|F|||2,4'
+            //   9db7c1e0 rpcfv: '6 cols ; 0|A|||-,-,13 ; 0|B|||-,-,23 ; 0|C|||1,3,33 ; 0|D||| ; 0|E||| ; 0|F|||2,4'
+            { "  1.0   2.0\n  3.0   4.0",
+              "2 cols ; 0|A|||1,3 ; 0|B|||2,4",
+              "2 cols ; 0|1.0|||3 ; 0|2.0|||4",
+              "2 cols ; 0|A|||1,3 ; 0|B|||2,4",
+              "3 cols ; 0|A|||1,3,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,3,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33" },
+            { "# x y\n1 2\n3 4",
+              "2 cols ; 0|A|||1,3 ; 0|B|||2,4",
+              "2 cols ; 0|1|||3 ; 0|2|||4",
+              "2 cols ; 0|A|||1,3 ; 0|B|||2,4",
+              "3 cols ; 0|A|||1,3,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,3,13 ; 0|B|||2,4,23 ; 0|C|||31,32,33" },
+            { "# comment\nx y\n1 2",
+              "2 cols ; 0|A|x||1 ; 0|B|y||2",
+              "2 cols ; 0|x|||1 ; 0|y|||2",
+              "2 cols ; 1|A|||x,1 ; 1|B|||y,2",
+              "3 cols ; 0|A|x||1,12,13 ; 0|B|y||2,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1,13 ; 1|B|||y,2,23 ; 0|C|||31,32,33" },
+            { "42\n43",
+              "1 cols ; 0|A|||42,43",
+              "1 cols ; 0|42|||43",
+              "1 cols ; 0|A|||42,43",
+              "3 cols ; 0|A|||42,43,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||42,43,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "1 2\n3\n4",
+              "1 cols ; 0|A|1 2||3,4",
+              "1 cols ; 0|1 2|||3,4",
+              "1 cols ; 1|A|||1 2,3,4",
+              "3 cols ; 0|A|1 2||3,4,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||1 2,3,4 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: paste_tsv follows the GUI rule
+            //   9db7c1e0 rpc: '1 cols ; 0|1|1|2 3|4'
+            //   9db7c1e0 rpcf: '1 cols ; 1|A|||1,2 3,4'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||1,2 3,4 ; 0|B|||21,22,23 ; 0|C|||31,32,33'
+            { "1\n2 3\n4",
+              "2 cols ; 0|A|||1,2,4 ; 0|B|||-,3",
+              "2 cols ; 0|1|||2,4 ; 0|2|||3",
+              "2 cols ; 0|A|||1,2,4 ; 0|B|||-,3",
+              "3 cols ; 0|A|||1,2,4 ; 0|B|||-,3 ; 0|C|||31,32,33",
+              "3 cols ; 0|A|||1,2,4 ; 0|B|||-,3 ; 0|C|||31,32,33" },
+            { "x\n1 2\n3",
+              "1 cols ; 0|A|x|1 2|3",
+              "1 cols ; 0|x|x|1 2|3",
+              "1 cols ; 1|A|||x,1 2,3",
+              "3 cols ; 0|A|x|1 2|3,12,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,1 2,3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Stress\nMPa\n1\n2",
+              "1 cols ; 0|A|Stress|MPa|1,2",
+              "1 cols ; 0|Stress|Stress|MPa|1,2",
+              "1 cols ; 1|A|||Stress,MPa,1,2",
+              "3 cols ; 0|A|Stress|MPa|1,2,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Stress,MPa,1,2 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Sample 1\nMPa\n1.2\n1.3",
+              "1 cols ; 0|A|Sample 1|MPa|1.2,1.3",
+              "1 cols ; 0|Sample 1|Sample 1|MPa|1.2,1.3",
+              "1 cols ; 1|A|||Sample 1,MPa,1.2,1.3",
+              "3 cols ; 0|A|Sample 1|MPa|1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample 1,MPa,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Sample 1\n1.2 1.3",
+              "2 cols ; 0|A|Sample||1.2 ; 0|B|1||1.3",
+              "2 cols ; 0|Sample|||1.2 ; 0|1|||1.3",
+              "2 cols ; 1|A|||Sample,1.2 ; 0|B|||1,1.3",
+              "3 cols ; 0|A|Sample||1.2,12,13 ; 0|B|1||1.3,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample,1.2,13 ; 0|B|||1,1.3,23 ; 0|C|||31,32,33" },
+            { "1,5 2,5\n3,5 4,5",
+              "3 cols ; 0|A|||1,3 ; 1|B|||5 2,5 4 ; 0|C|||5,5",
+              "3 cols ; 0|1|||3 ; 1|5 2|||5 4 ; 0|5|||5",
+              "3 cols ; 0|A|||1,3 ; 1|B|||5 2,5 4 ; 0|C|||5,5",
+              "3 cols ; 0|A|||1,3,13 ; 0|B|||-,-,23 ; 0|C|||5,5,33",
+              "3 cols ; 0|A|||1,3,13 ; 1|B|||5 2,5 4,23 ; 0|C|||5,5,33" },
+            // on purpose not as 9db7c1e0: a quoted cell is one cell (as paste_tsv read it)
+            //   9db7c1e0 gui: '3 cols ; 1|A|||"a,"c ; 1|B|||b",d" ; 0|C|||1,2'
+            //   9db7c1e0 guiv: '3 cols ; 0|A|||-,-,13 ; 0|B|||-,-,23 ; 0|C|||1,2,33'
+            { "\"a b\" 1\n\"c d\" 2",
+              "2 cols ; 1|A|||a b,c d ; 0|B|||1,2",
+              "2 cols ; 1|a b|||c d ; 0|1|||2",
+              "2 cols ; 1|A|||a b,c d ; 0|B|||1,2",
+              "3 cols ; 0|A|||-,-,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||a b,c d,13 ; 0|B|||1,2,23 ; 0|C|||31,32,33" },
+            { "Sample A\n1.2\n1.3",
+              "1 cols ; 0|A|Sample A||1.2,1.3",
+              "1 cols ; 0|Sample A|||1.2,1.3",
+              "1 cols ; 1|A|||Sample A,1.2,1.3",
+              "3 cols ; 0|A|Sample A||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample A,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: a title of three lines over one column
+            //   9db7c1e0 gui: '2 cols ; 1|A|||Name,Unit,Comment,1,2 ; 1|B|||x,y,z,,'
+            //   9db7c1e0 rpc: '2 cols ; 1|Name|||Unit,Comment,1,2 ; 1|x|||y,z,,'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Name,Unit,Comment,1,2 ; 1|B|||x,y,z,,'
+            //   9db7c1e0 guiv: '3 cols ; 1|A|||Name,Unit,Comment,1,2 ; 1|B|||x,y,z,, ; 0|C|||31,32,33'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Name,Unit,Comment,1,2 ; 1|B|||x,y,z,, ; 0|C|||31,32,33'
+            { "Name x\nUnit y\nComment z\n1\n2",
+              "1 cols ; 1|A|||Name x,Unit y,Comment z,1,2",
+              "1 cols ; 1|Name x|||Unit y,Comment z,1,2",
+              "1 cols ; 1|A|||Name x,Unit y,Comment z,1,2",
+              "3 cols ; 1|A|||Name x,Unit y,Comment z,1,2 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Name x,Unit y,Comment z,1,2 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Sample 1\n1.2\n\n1.3",
+              "1 cols ; 0|A|Sample 1||1.2,-,1.3",
+              "1 cols ; 0|Sample 1|||1.2,-,1.3",
+              "1 cols ; 1|A|||Sample 1,1.2,,1.3",
+              "3 cols ; 0|A|Sample 1||1.2,-,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample 1,1.2,,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Sample 1\n1.2\nNaN\n1.3",
+              "1 cols ; 0|A|Sample 1||1.2,-,1.3",
+              "1 cols ; 0|Sample 1|||1.2,-,1.3",
+              "1 cols ; 1|A|||Sample 1,1.2,NaN,1.3",
+              "3 cols ; 0|A|Sample 1||1.2,-,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample 1,1.2,NaN,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Sample 1\n--\n1.3",
+              "1 cols ; 1|A|||Sample 1,--,1.3",
+              "1 cols ; 0|Sample 1|Sample 1|--|1.3",
+              "1 cols ; 1|A|||Sample 1,--,1.3",
+              "3 cols ; 1|A|||Sample 1,--,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample 1,--,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Al 7075-T6\n1.2\n1.3",
+              "1 cols ; 0|A|Al 7075-T6||1.2,1.3",
+              "1 cols ; 0|Al 7075-T6|||1.2,1.3",
+              "1 cols ; 1|A|||Al 7075-T6,1.2,1.3",
+              "3 cols ; 0|A|Al 7075-T6||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Al 7075-T6,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            // on purpose not as 9db7c1e0: paste_tsv follows the GUI rule
+            //   9db7c1e0 rpc: '2 cols ; 1|Day|||Day,1.2,1.3 ; 0|1|||2'
+            //   9db7c1e0 rpcf: '2 cols ; 1|A|||Day,Day,1.2,1.3 ; 0|B|||1,2'
+            //   9db7c1e0 rpcfv: '3 cols ; 1|A|||Day,Day,1.2,1.3 ; 0|B|||1,2 ; 0|C|||31,32,33'
+            { "Day 1\nDay 2\n1.2\n1.3",
+              "1 cols ; 0|A|Day 1|Day 2|1.2,1.3",
+              "1 cols ; 0|Day 1|Day 1|Day 2|1.2,1.3",
+              "1 cols ; 1|A|||Day 1,Day 2,1.2,1.3",
+              "3 cols ; 0|A|Day 1|Day 2|1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Day 1,Day 2,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "Sample 1\n1.2\n1.3 1.4",
+              "2 cols ; 0|A|Sample||1.2,1.3 ; 0|B|1||-,1.4",
+              "2 cols ; 0|Sample|||1.2,1.3 ; 0|1|||-,1.4",
+              "2 cols ; 1|A|||Sample,1.2,1.3 ; 0|B|||1,-,1.4",
+              "3 cols ; 0|A|Sample||1.2,1.3,13 ; 0|B|1||-,1.4,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample,1.2,1.3 ; 0|B|||1,-,1.4 ; 0|C|||31,32,33" },
+            { "Sample\xE3""\x80""\x80""1\n1.2\n1.3",
+              "1 cols ; 0|A|Sample 1||1.2,1.3",
+              "1 cols ; 0|Sample\xE3""\x80""\x80""1|||1.2,1.3",
+              "1 cols ; 1|A|||Sample\xE3""\x80""\x80""1,1.2,1.3",
+              "3 cols ; 0|A|Sample 1||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample\xE3""\x80""\x80""1,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
+            { "x 1\ny 2\nz 3",
+              "2 cols ; 1|A|||x,y,z ; 0|B|||1,2,3",
+              "2 cols ; 1|x|||y,z ; 0|1|||2,3",
+              "2 cols ; 1|A|||x,y,z ; 0|B|||1,2,3",
+              "3 cols ; 1|A|||x,y,z ; 0|B|||1,2,3 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||x,y,z ; 0|B|||1,2,3 ; 0|C|||31,32,33" },
+            { "# note\nSample 1\n1.2\n1.3",
+              "1 cols ; 0|A|Sample 1||1.2,1.3",
+              "1 cols ; 0|Sample 1|||1.2,1.3",
+              "1 cols ; 1|A|||Sample 1,1.2,1.3",
+              "3 cols ; 0|A|Sample 1||1.2,1.3,13 ; 0|B|||21,22,23 ; 0|C|||31,32,33",
+              "3 cols ; 1|A|||Sample 1,1.2,1.3 ; 0|B|||21,22,23 ; 0|C|||31,32,33" },
             };
             int n = 0;
             for (const Was179 &k : cases) {
                 const QString text = QString::fromUtf8(k.text);
-                Table *g = w->newTable(QStringLiteral("R9P179G%1").arg(n), 2, 1);
-                Table *r = w->newTable(QStringLiteral("R9P179R%1").arg(n), 2, 1);
-                ++n;
-                CHECK179(g && r, "h: worksheets");
-                if (!g || !r)
+                const QString tag = QStringLiteral("R10Q179H%1").arg(n++);
+                Table *g = w->newTable(tag + QStringLiteral("g"), 2, 1);
+                Table *r = w->newTable(tag + QStringLiteral("r"), 2, 1);
+                Table *f = w->newTable(tag + QStringLiteral("f"), 2, 1);
+                Table *gv = makeNumbers179(w.win, tag + QStringLiteral("gv"));
+                Table *fv = makeNumbers179(w.win, tag + QStringLiteral("fv"));
+                CHECK179(g && r && f && gv && fv, "h: worksheets");
+                if (!g || !r || !f || !gv || !fv)
                     continue;
-                g->deselectAll();
-                g->setCellsSelected(0, 0, 0, 0, true);
-                g->pasteText(text);
-                QCoreApplication::processEvents();
+                guiPaste179(g, text);
+                guiPaste179(gv, text);
                 const QJsonObject res = rpc.call(QStringLiteral("table.paste_tsv"),
                                                  QJsonObject { { "table", r->name() },
                                                                { "text", text } });
                 QCoreApplication::processEvents();
                 CHECK179(res.contains(QStringLiteral("result")),
                          "h: table.paste_tsv of '" << k.text << "' failed");
-                const QString gotGui = describe179(g);
-                const QString gotRpc = describe179(r);
-                CHECK179(gotGui == QString::fromUtf8(k.gui),
-                         "h: GUI paste of '" << k.text << "' gave '" << gotGui.toStdString()
-                                             << "', before R8X-02 '" << k.gui << "'");
-                CHECK179(gotRpc == QString::fromUtf8(k.rpc),
-                         "h: table.paste_tsv of '" << k.text << "' gave '"
-                                                   << gotRpc.toStdString()
-                                                   << "', before R8X-02 '" << k.rpc << "'");
+                CHECK179(rpc.pasteTsv(f, text), "h: table.paste_tsv header=false of '" << k.text
+                                                                                       << "' failed");
+                CHECK179(rpc.pasteTsv(fv, text), "h: table.paste_tsv header=false of '"
+                                                         << k.text << "' failed");
+                const struct
+                {
+                    const char *how;
+                    Table *t;
+                    const char *want;
+                } got[] = {
+                    { "GUI paste", g, k.gui },
+                    { "table.paste_tsv", r, k.rpc },
+                    { "table.paste_tsv header=false", f, k.rpcf },
+                    { "GUI paste over numbers", gv, k.guiv },
+                    { "table.paste_tsv header=false over numbers", fv, k.rpcfv },
+                };
+                for (const auto &e : got) {
+                    const QString have = describe179(e.t);
+                    CHECK179(have == QString::fromUtf8(e.want),
+                             "h: " << e.how << " of '" << k.text << "' gave '"
+                                   << have.toStdString() << "', want '" << e.want << "'");
+                }
             }
         }
 
