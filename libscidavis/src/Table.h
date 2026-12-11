@@ -326,13 +326,19 @@ public:
     //! (R8X-02, R9P-01). They are, with splitPastedLineAtBlanks(), unless
     //!  - no line holds a number or a date/time: words or sentences ("hello world") stay one
     //!    cell per line;
-    //!  - up to three leading lines without numbers (name, unit, comment) stand above data
-    //!    lines of one token each: a title over one column ("Stress (MPa)\n1\n2");
+    //!  - one to three leading lines, none of them a single value, stand above data lines of
+    //!    one token each: a title over one column ("Stress (MPa)\n1\n2", "Sample 1\n1.2",
+    //!    "Al 7075\nMPa\n1.2"), as in 9db7c1e0 (R10Q-01);
     //!  - no line has two tokens (a copied date/time column, "2026-12-11 10:20:30.000", is one
     //!    token per line).
-    //! Lines starting with '#' are comments and not looked at.
+    //! Leading lines starting with '#' are comments and not looked at; a '#' further down is a
+    //! cell ("#1 100", R10Q-03). Blank lines are not looked at.
     //! Shared by the GUI paste and table.paste_tsv.
     static bool pastedLinesSplitAtBlanks(const QStringList &lines);
+    //! The records of pasted text (CR LF, CR and LF line breaks): a line break inside a quoted
+    //! cell ("\"a\nb\" 1") belongs to the cell; quotes left open at the end of the text are
+    //! ordinary characters. Shared by the GUI paste and table.paste_tsv (R10Q-03).
+    static QStringList splitPastedRecords(const QString &text);
     //! The cells of one pasted line split at its blanks (any Unicode white space: the
     //! full-width space U+3000 and the no-break space included, R9P-02). A date followed by a
     //! clock time ("2026-12-11 10:20:30.000", "2026/12/11 10:20 PM", "2024/01/02 (Tue) 10:00")

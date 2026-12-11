@@ -6340,12 +6340,17 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             // separator, a date and its clock time stay one cell ("2026-12-11 10:20:30.000 5");
             // words without a number ("hello world") or a title over one column stay one cell
             // per line (R8X-02, R9P-01, R9P-02). An explicit separator=" " splits at every blank.
+            // One line is one cell ("Sample 1", "Al 7075", "2025-05-06 07:08"), as in 9db7c1e0
+            // (R10Q-01). The lines are the records of the GUI paste: a line break inside a quoted
+            // cell ("\"a\nb\" 1\n2 3") stays in the cell (R10Q-03).
             const bool noDelimiter = !rawText.contains(QLatin1Char('\t'))
                     && !rawText.contains(QLatin1Char(',')) && !rawText.contains(QLatin1Char(';'));
+            const QString oneLine = rawText.trimmed();
+            const bool singleLine =
+                    !oneLine.contains(QLatin1Char('\n')) && !oneLine.contains(QLatin1Char('\r'));
             if (sep == QLatin1String(" ") || (noDelimiter && sep == QLatin1String(","))) {
-                static const QRegularExpression kLineBreaks(QStringLiteral("\\r\\n|\\r|\\n"));
-                const QStringList lines = rawText.split(kLineBreaks);
-                if (Table::pastedLinesSplitAtBlanks(lines)) {
+                const QStringList lines = Table::splitPastedRecords(rawText);
+                if (!singleLine && Table::pastedLinesSplitAtBlanks(lines)) {
                     // the cells, written back as tab-separated text for the parser below
                     QStringList tsvLines;
                     bool preamble = true; // leading '#' lines, skipped by the parser
