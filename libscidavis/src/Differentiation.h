@@ -31,6 +31,8 @@
 
 #include "Filter.h"
 
+#include <QPointer>
+
 class Differentiation : public Filter
 {
     Q_OBJECT
@@ -54,6 +56,9 @@ public:
     void setPlotResult(bool on) { d_plot_result = on; }
     const std::vector<double> &lastOutputX() const { return d_last_out_x; }
     const std::vector<double> &lastOutputY() const { return d_last_out_y; }
+    //! Hidden table behind the derivative graph that the last run() drew (nullptr if it drew
+    //! none). A recalculation link rewrites it so that the derivative graph stays current.
+    Table *lastPlotTable() const { return d_last_plot_table.data(); }
 
 protected:
     QString logInfo() override;
@@ -67,5 +72,6 @@ private:
     bool d_plot_result = true;
     std::vector<double> d_last_out_x;
     std::vector<double> d_last_out_y;
+    QPointer<Table> d_last_plot_table;
 };
 #endif

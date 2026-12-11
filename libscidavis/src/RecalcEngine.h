@@ -86,16 +86,31 @@ public:
         QPointer<RecalcManager> d_mgr;
     };
 
+    //! Global switch. It does not overwrite the mode of the links: Manual holds back the
+    //! automatic recalculation of every link, Disabled stops recalculation altogether, and Auto
+    //! lets each link follow its own mode again (N1-01).
     void setRecalcMode(RecalcMode mode);
     RecalcMode recalcMode() const { return d_mode; }
+    //! Mode chosen for the link itself (dialog / lock badge), independent of the global switch.
     RecalcMode linkRecalcMode(int linkId) const;
+    //! Mode the link actually runs with: the stricter of its own mode and the global switch.
+    RecalcMode effectiveLinkRecalcMode(int linkId) const;
     void setLinkRecalcMode(int linkId, RecalcMode mode);
+    //! Set the mode of the links of one graph only (lock badge menu). Other graphs and the
+    //! worksheet links keep theirs (N1-01).
+    void setGraphRecalcMode(Graph *g, RecalcMode mode);
+    //! Ids of the links of graph g (g == nullptr: the graphless worksheet links).
+    QVector<int> linkIds(Graph *g = nullptr) const;
+    //! Parameters stored with a link (empty if the id is unknown).
+    QVariantMap linkParams(int linkId) const;
+    Table *linkResultTable(int linkId) const;
     bool isRecalculating() const { return d_recalculating; }
 
     int registerLink(ApplicationWindow *app, Graph *g, Table *srcTable,
                      const QString &srcCurveTitle, const QString &outCurveTitle,
                      OpType op, const QVariantMap &params = QVariantMap(),
-                     Table *resultTable = nullptr, RecalcMode mode = Auto);
+                     Table *resultTable = nullptr, RecalcMode mode = Auto,
+                     Table *plotTable = nullptr);
     void setLinkSummaryMarkerId(int linkId, long markerId);
     void removeLinksForGraph(Graph *g);
     int activeLinkCount(Graph *g = nullptr) const;
@@ -115,7 +130,10 @@ public:
     //! Serialize graphless worksheet analysis links as a single-line XML record (empty if none).
     QString saveWorksheetLinksXml() const;
     //! Recreate graphless worksheet links from saveWorksheetLinksXml() output. Does not recalculate.
-    void restoreWorksheetLinksXml(ApplicationWindow *app, const QString &xml);
+    //! renamedTables holds (saved name, name in this project) pairs of the tables renamed while
+    //! a project was appended; the links are bound to the renamed tables (N1-06).
+    void restoreWorksheetLinksXml(ApplicationWindow *app, const QString &xml,
+                                  const QStringList &renamedTables = QStringList());
     //! Reference-only updates after a table / column rename (links are not made dirty).
     //! notifyColumnRenamed takes short column names (without the "<table>_" prefix).
     void notifyTableRenamed(const QString &oldName, const QString &newName);
@@ -191,6 +209,8 @@ private:
         OpType op = OpLinearFit;
         QVariantMap params;
         QPointer<Table> resultTable;
+        //! Hidden table of a result drawn on a graph of its own (derivative graph, N1-03).
+        QPointer<Table> plotTable;
         long summaryMarkerId = -1;
         RecalcMode mode = Auto;
         bool dirty = false;
@@ -198,13 +218,15 @@ private:
     };
 
     bool isLinkAlive(const RecalcLink &lnk) const;
+    RecalcMode effectiveMode(const RecalcLink &lnk) const;
     int findLinkIndexById(int id) const;
     bool executeLinkById(int id);
     bool executeLink(RecalcLink &link);
     void reportLinkFailure(const RecalcLink &link, const QString &message);
     void connectLinkSources(Graph *g, Table *srcTable, Table *resultTable = nullptr);
     QString serializeLinksXml(const QVector<const RecalcLink *> &links, const Graph *g) const;
-    void restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, const QString &xml);
+    void restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, const QString &xml,
+                                 const QStringList &renamedTables = QStringList());
     void pruneDeadLinks();
 
     QPointer<ApplicationWindow> d_app;
@@ -263,6 +285,17 @@ public:
     double effectiveFrom(bool *ok = nullptr) const;
     double effectiveTo(bool *ok = nullptr) const;
     void setRangeFromExact(double lo, double hi);
+    //! True while the X range is the full data range the dialog filled in (not edited, not taken
+    //! from the graph's data selector).
+    bool isRangeAuto() const;
+    //! True when the row range runs to the last row of the worksheet.
+    bool rowsRunToEnd() const;
+    //! Store the input range of the dialog in recalculation link parameters. An X range left at
+    //! its default is stored as automatic (no xFrom/xTo) so that a recalculation uses the full
+    //! range of the data at that time; a row range that runs to the end is stored as endRow = -1
+    //! (N1-05). worksheetInput also stores the X/Y columns and the start row.
+    void writeRangeParams(QVariantMap &params, double xFrom, double xTo,
+                          bool worksheetInput) const;
 
     RecalcManager::RecalcMode selectedRecalcMode() const;
     void setSelectedRecalcMode(RecalcManager::RecalcMode mode);
@@ -330,6 +363,7 @@ private:
     QToolButton *d_range_menu_btn = nullptr;
     double d_exact_from = 0.0;
     double d_exact_to = 0.0;
+    bool d_range_auto = true;
     QString d_default_from_text;
     QString d_default_to_text;
 

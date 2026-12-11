@@ -1791,7 +1791,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             WorkbookManager::instance(this)->restoreFromLine(s, current_folder, renamedTables);
         } else if (s.startsWith(QLatin1String("<ToriWorksheetRecalcLinks>\t"))) {
             if (RecalcManager *rm = RecalcManager::instance(this))
-                rm->restoreWorksheetLinksXml(this, s);
+                rm->restoreWorksheetLinksXml(this, s, renamedTables);
         } else if (s.left(17) == "<TableStatistics>") {
             QStringList lst;
             while (s != "</TableStatistics>" && !t.atEnd()) {
@@ -5520,7 +5520,7 @@ void ApplicationWindow::appendProject(const QString &fn)
                 WorkbookManager::instance(this)->restoreFromLine(s, current_folder, renamedTables);
             } else if (s.startsWith(QLatin1String("<ToriWorksheetRecalcLinks>\t"))) {
                 if (RecalcManager *rm = RecalcManager::instance(this))
-                    rm->restoreWorksheetLinksXml(this, s);
+                    rm->restoreWorksheetLinksXml(this, s, renamedTables);
             } else if (s.left(17) == "<TableStatistics>") {
                 QStringList tsLst;
                 while (s != "</TableStatistics>" && !t.atEnd()) {
