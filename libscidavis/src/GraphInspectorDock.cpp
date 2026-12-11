@@ -1022,7 +1022,36 @@ GraphInspectorDock::GraphInspectorDock(ApplicationWindow *app, QWidget *parent)
             if (isShowingQuickStart())
                 updateQuickStartPlotButtonState();
         });
+        // R6T-01: column renames, Long Name changes and data edits reach the curve rows here.
+        // One connection to the application instead of one per table / column the page uses.
+        connect(d_app, &ApplicationWindow::graphSourceTableChanged, this,
+                &GraphInspectorDock::onGraphSourceTableChanged);
     }
+}
+
+void GraphInspectorDock::onGraphSourceTableChanged(Table *table)
+{
+    if (!d_target_ml || d_target_ml->isRestoringSnapshot() || !d_coalesce_refresh_timer)
+        return;
+    if (table) {
+        bool usesTable = false;
+        for (Graph *g : d_target_ml->layersList()) {
+            for (int ci = 0; g && ci < g->curves() && !usesTable; ++ci) {
+                const auto *dc = dynamic_cast<const DataCurve *>(g->curve(ci));
+                usesTable = dc && dc->table() == table;
+            }
+            if (usesTable)
+                break;
+        }
+        if (!usesTable)
+            return;
+    }
+    // Not skipped while the inspector itself is editing (d_syncing_*): an inspector edit that
+    // rebuilds the list afterwards clears the mark, so the coalesced refresh does not rebuild
+    // it a second time (R4T-01).
+    d_object_tree_stale = true;
+    if (!d_coalesce_refresh_timer->isActive())
+        d_coalesce_refresh_timer->start();
 }
 
 GraphInspectorDock::~GraphInspectorDock()

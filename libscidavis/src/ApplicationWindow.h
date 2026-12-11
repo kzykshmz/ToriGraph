@@ -1352,6 +1352,12 @@ public slots:
 
 signals:
     void modified();
+    //! The columns graphs plot from changed: a column renamed, its Long Name / units / comment
+    //! changed, a table renamed, or column data changed (\a table: the table, nullptr when it is
+    //! not known). Emitted after the graphs were updated. A graph whose legend and axis titles
+    //! were typed by hand does not change then (no modifiedGraph), so views that show the curve
+    //! names from the columns (the Graph Inspector object list) listen to this.
+    void graphSourceTableChanged(Table *table);
 
 private slots:
     void showHelp();

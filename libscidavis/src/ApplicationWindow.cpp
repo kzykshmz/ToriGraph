@@ -6276,6 +6276,25 @@ void ApplicationWindow::handleAspectDescriptionChanged(const AbstractAspect *asp
             d_batch_pending_auto_axis_refresh = true;
         else
             refreshAllGraphsAutoAxisTitles();
+        // R6T-01: a Long Name / units / comment change leaves a graph with a typed legend and
+        // typed axis titles as it is (no modifiedGraph); the curve rows of the Graph Inspector
+        // still show the column's names, so tell it which table changed.
+        const AbstractAspect *owner = qobject_cast<const ::future::Table *>(aspect)
+                ? aspect
+                : aspect->parentAspect();
+        Table *changed = nullptr;
+        if (owner) {
+            for (MyWidget *w : windowsList()) {
+                Table *t = qobject_cast<Table *>(w);
+                if (t && t->d_future_table == owner) {
+                    changed = t;
+                    break;
+                }
+            }
+        }
+        // A table that is not (yet) a project window has no curves.
+        if (changed)
+            emit graphSourceTableChanged(changed);
     }
 }
 

@@ -189,6 +189,10 @@ private:
     void connectMultiLayerSignals(MultiLayer *ml);
     void connectTableSignals(Table *table);
     void bindLayerSignals(Graph *g);
+    //! R6T-01: a table's columns changed (ApplicationWindow::graphSourceTableChanged; nullptr:
+    //! table not known). When the target page plots from it, mark the object list stale and
+    //! start the coalesced refresh, as modifiedPlot does.
+    void onGraphSourceTableChanged(Table *table);
     void updateOriginProInspectorVisibility();
     void updateDockWidthForMode(bool forceResize);
 
@@ -298,7 +302,8 @@ private:
     QPointer<future::Table> d_bound_table_future;
     QVector<QPointer<Graph>> d_bound_layers;
     QTimer *d_coalesce_refresh_timer = nullptr;
-    // Set when the page reports a change (modifiedPlot) and cleared by refreshObjectTree(). An
+    // Set when the page reports a change (modifiedPlot) or a table it plots from changes its
+    // columns (onGraphSourceTableChanged, R6T-01), and cleared by refreshObjectTree(). An
     // inspector edit both emits modifiedPlot and rebuilds the object list itself, so the
     // coalesced refresh that follows ~16 ms later only rebuilds the list if something changed
     // after that rebuild (R4T-01).
