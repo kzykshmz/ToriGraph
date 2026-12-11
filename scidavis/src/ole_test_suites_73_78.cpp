@@ -1,4 +1,5 @@
 #include "ole_test_common.h"
+#include "OriginStyleTheme.h"
 
 // =========================================================================================
 // Suite 73 (E8): "Send to PowerPoint" from the GUI. A self-written ZIP writer (no Qt private
@@ -3892,10 +3893,37 @@ int runSuite78ZeroBaseUxAndQualityGate(ApplicationWindow *mw)
     QCoreApplication::processEvents();
     CHECK_COND(w78->activeWindow() == mlActiveKeep, "78b: failed to activate mlActiveKeep");
 
-    ModernUiTheme::applyModernTheme(qApp);
+    // P4-02: a real switch of the application style sheet (OriginPro <-> ToriGraph, or a
+    // window that left the OriginPro sheet behind, as Suite 164 does) repolishes every widget.
+    // QMdiSubWindow restores a maximized subwindow on StyleChange, which hides the widget that
+    // holds the focus; Qt then asks the graph to move the focus. Graph::focusNextPrevChild used
+    // to treat that as Tab and put the focus into the other subwindow (T78Other), activating it
+    // in the middle of the repolish. ApplicationWindow::customMenu() then deleted the Table
+    // submenus that Qt was still about to repolish (access violation in QWidget::style()), or
+    // the test saw the active subwindow change. Run both switches here so that Suite 78 alone
+    // covers the case, whatever ran before it.
+    mlActiveKeep->showMaximized();
+    w78->activateWindow();
+    if (Graph *gKeep = mlActiveKeep->activeGraph()) {
+        if (gKeep->plotWidget() && gKeep->plotWidget()->canvas())
+            gKeep->plotWidget()->canvas()->setFocus(Qt::OtherFocusReason);
+    }
     QCoreApplication::processEvents();
-    CHECK_COND(w78->activeWindow() == mlActiveKeep,
-               "78b: ModernUiTheme::applyModernTheme altered active MDI subwindow!");
+    CHECK_COND(w78->activeWindow() == mlActiveKeep, "78b: maximized mlActiveKeep lost activation");
+    for (int pass = 0; pass < 2; ++pass) {
+        qApp->setStyleSheet(OriginStyleTheme::originStyleSheet());
+        QCoreApplication::processEvents();
+        CHECK_COND(w78->activeWindow() == mlActiveKeep,
+                   "78b: switching to the OriginPro style sheet altered active MDI subwindow!");
+        ModernUiTheme::applyModernTheme(qApp);
+        QCoreApplication::processEvents();
+        CHECK_COND(w78->activeWindow() == mlActiveKeep,
+                   "78b: ModernUiTheme::applyModernTheme altered active MDI subwindow!");
+    }
+    CHECK_COND(qApp->styleSheet() == ModernUiTheme::modernStyleSheet(),
+               "78b: modern style sheet not restored");
+    mlActiveKeep->showNormal();
+    QCoreApplication::processEvents();
 
     CHECK_COND(w78->stylePresetsMenu != nullptr, "78b: stylePresetsMenu null");
     const int baseSubMenus = w78->stylePresetsMenu
