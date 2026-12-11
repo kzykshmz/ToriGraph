@@ -143,6 +143,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 171, "runSuite171JapaneseUiFontMenusAndOleFonts", &runSuite171JapaneseUiFontMenusAndOleFonts },
     { 168, "runSuite168StackedBarsMarkersPresets", &runSuite168StackedBarsMarkersPresets },
     { 172, "runSuite172DecimalCommaHeaderRpcNamesPasteStatus", &runSuite172DecimalCommaHeaderRpcNamesPasteStatus },
+    { 173, "runSuite173StatsPValuesSmallSamples", &runSuite173StatsPValuesSmallSamples },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

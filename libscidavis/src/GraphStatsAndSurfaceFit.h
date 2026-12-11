@@ -60,8 +60,9 @@ public:
         double shapiroWilkW = 0.0;
         double shapiroWilkP = 1.0;
         double ksD = 0.0;
-        double ksP = 1.0;
+        double ksP = 1.0; // NaN for n < 5 (Lilliefors p not defined)
         double andersonDarlingA2 = 0.0;
+        double andersonDarlingP = 1.0; // NaN for n < 8 (Stephens' p not defined)
         bool isNormalAt005 = true;
         Table *reportTable = nullptr;
         QwtPlotCurve *normalOverlayCurve = nullptr;
@@ -113,7 +114,8 @@ public:
         double primaryStatistic = 0.0; // Grubbs G, ESD R, or Dixon Q
         double testStatistic = 0.0;
         double criticalValue = 0.0;
-        double pValue = 1.0;
+        double pValue = 1.0; // NaN when only a bound is known (see pValueNote)
+        QString pValueNote;  // e.g. "p > 0.10" (Dixon Q below the tabulated 10 % point)
         Table *reportTable = nullptr;
     };
     struct PassingBablokDemingResult {
@@ -201,6 +203,13 @@ public:
     //! JIS R 1625:2010 bias-correction factor of the ML Weibull modulus for n specimens:
     //! B_n = 1 / (1 + 2.04 n^-1.1) for n <= 120, 1 otherwise.
     static double jisR1625UnbiasingFactor(int n);
+    //! Upper tail P(Q >= q) of the studentized range of k means with df degrees of freedom
+    //! (Tukey HSD / Games-Howell adjusted p; scipy.stats.studentized_range.sf).
+    static double studentizedRangeSurvival(double q, int k, double df);
+    //! Two-sided Dunnett adjusted p of |t| for treatments of the given sizes against a control
+    //! of nCtrl values, with df degrees of freedom.
+    static double dunnettTwoSidedSurvival(double absT, double df, const QVector<double> &treatSizes,
+                                          double nCtrl);
     static PassingBablokDemingResult runPassingBablokDeming(
             ApplicationWindow *app, Table *srcTable, const QString &colXName,
             const QString &colYName, double errorVarianceRatioLambda = 1.0,

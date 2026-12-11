@@ -751,5 +751,6 @@ int runSuite167MixedTextFormulaRefsMatrixValues(ApplicationWindow *mw);
 int runSuite171JapaneseUiFontMenusAndOleFonts(ApplicationWindow *mw);
 int runSuite168StackedBarsMarkersPresets(ApplicationWindow *mw);
 int runSuite172DecimalCommaHeaderRpcNamesPasteStatus(ApplicationWindow *mw);
+int runSuite173StatsPValuesSmallSamples(ApplicationWindow *mw);
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H
