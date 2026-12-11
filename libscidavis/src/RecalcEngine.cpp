@@ -8,6 +8,7 @@
 
 #include "AdvancedSignalProc.h"
 #include "ApplicationWindow.h"
+#include "ApplicationWindow_Internal.h"
 #include "CurveMathTools.h"
 #include "Differentiation.h"
 #include "FunctionCurve.h"
@@ -347,66 +348,77 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
         && resultTable->column(1)
         && resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
         // Sheets written by writeFitResultSheet() have a fixed layout: the p parameters, then
-        // R^2, reduced chi^2, RSS and the degrees of freedom. Find these rows by position (the
-        // sheet records its parameter count) or by the label in English or in the language the
-        // sheet was written in (the labels are translated in the Japanese GUI, N1-04).
+        // R^2, reduced chi^2, RSS and the degrees of freedom. The rows are written by position
+        // only when their labels still say so, in English, in the current language or in
+        // Japanese (the labels are translated in the Japanese GUI, N1-04). A sheet whose rows
+        // were moved by the user (a row inserted above R^2, R2C-03) falls back to the search
+        // by label, so no value lands in a row the user typed.
         auto labelIs = [](const QString &lbl, const char *en) {
+            const QString t = lbl.trimmed();
+            if (t.isEmpty())
+                return false;
             const QString enStr = QString::fromLatin1(en);
-            return lbl.compare(enStr, Qt::CaseInsensitive) == 0
-                    || lbl.compare(QObject::tr(en), Qt::CaseInsensitive) == 0;
+            if (t.compare(enStr, Qt::CaseInsensitive) == 0
+                || t.compare(QObject::tr(en), Qt::CaseInsensitive) == 0)
+                return true;
+            const QString ja = ToriGraphFullJapaneseTranslator::lookupJapanese(enStr);
+            return !ja.isEmpty() && t.compare(ja, Qt::CaseInsensitive) == 0;
         };
+        auto isR2Label = [](const QString &lbl) {
+            return lbl.contains(QStringLiteral("R^2"), Qt::CaseInsensitive);
+        };
+        Column *lblCol = resultTable->column(0);
+        Column *valCol = resultTable->column(1);
         const QVariant layoutParams = resultTable->property("torigraph_fit_summary_params");
-        const bool fixedLayout = (layoutParams.isValid() && layoutParams.toInt() == p
+        const bool layoutKnown = (layoutParams.isValid() && layoutParams.toInt() == p
                                   && resultTable->numRows() >= p + 4)
-                // A sheet read back from a project file has lost the property; its layout is
-                // recognised by the R^2 row ("R^2" is kept in every translation).
-                || (resultTable->numRows() == p + 4
-                    && resultTable->column(0)->textAt(p).contains(QStringLiteral("R^2"))
-                    && !resultTable->column(0)->textAt(p + 3).trimmed().isEmpty());
+                // A sheet read back from a project file has lost the property.
+                || resultTable->numRows() == p + 4;
+        const bool fixedLayout = layoutKnown && isR2Label(lblCol->textAt(p))
+                && labelIs(lblCol->textAt(p + 1), "Reduced Chi^2")
+                && labelIs(lblCol->textAt(p + 2), "RSS")
+                && labelIs(lblCol->textAt(p + 3), "Degrees of freedom");
+        auto setOrInvalid = [&](int row, double v) {
+            if (std::isfinite(v))
+                valCol->setValueAt(row, v);
+            else
+                valCol->setInvalid(row, true);
+        };
         if (fixedLayout) {
-            auto setOrInvalid = [&](int row, double v) {
-                if (std::isfinite(v))
-                    resultTable->column(1)->setValueAt(row, v);
-                else
-                    resultTable->column(1)->setInvalid(row, true);
-            };
             setOrInvalid(p, r2);
             setOrInvalid(p + 1, chi2dof);
             setOrInvalid(p + 2, rss);
             if (dof >= 0)
-                resultTable->column(1)->setValueAt(p + 3, double(dof));
+                valCol->setValueAt(p + 3, double(dof));
             return;
         }
+        int r2Row = -1;
         for (int r = p; r < resultTable->numRows(); ++r) {
-            const QString lbl = resultTable->column(0)->textAt(r);
-            if (labelIs(lbl, "Reduced Chi^2") && std::isfinite(chi2dof)) {
-                resultTable->column(1)->setValueAt(r, chi2dof);
-                continue;
+            const QString lbl = lblCol->textAt(r);
+            if (labelIs(lbl, "Reduced Chi^2")
+                || lbl.contains(QStringLiteral("Chi^2"), Qt::CaseInsensitive)) {
+                if (std::isfinite(chi2dof))
+                    valCol->setValueAt(r, chi2dof);
+            } else if (labelIs(lbl, "RSS")
+                       || lbl.contains(QStringLiteral("Residual Sum"), Qt::CaseInsensitive)) {
+                if (std::isfinite(rss))
+                    valCol->setValueAt(r, rss);
+            } else if (labelIs(lbl, "Degrees of freedom")
+                       || lbl.contains(QStringLiteral("Degrees of Freedom"), Qt::CaseInsensitive)
+                       || lbl.trimmed().compare(QStringLiteral("DOF"), Qt::CaseInsensitive) == 0) {
+                if (dof >= 0)
+                    valCol->setValueAt(r, double(dof));
+            } else if (r2Row < 0 && isR2Label(lbl)) {
+                r2Row = r;
+                valCol->setValueAt(r, r2);
             }
-            if (labelIs(lbl, "RSS") && std::isfinite(rss)) {
-                resultTable->column(1)->setValueAt(r, rss);
-                continue;
-            }
-            if (labelIs(lbl, "Degrees of freedom") && dof >= 0) {
-                resultTable->column(1)->setValueAt(r, double(dof));
-                continue;
-            }
-            if (r == p && (lbl.contains(QStringLiteral("R^2"), Qt::CaseInsensitive) || lbl.isEmpty())) {
-                if (lbl.isEmpty())
-                    resultTable->column(0)->setTextAt(r, QObject::tr("R^2 (COD)"));
-                resultTable->column(1)->setValueAt(r, r2);
-            } else if (lbl.contains(QStringLiteral("Chi^2"), Qt::CaseInsensitive)
-                       && std::isfinite(chi2dof)) {
-                resultTable->column(1)->setValueAt(r, chi2dof);
-            } else if ((lbl.contains(QStringLiteral("Degrees of Freedom"), Qt::CaseInsensitive)
-                        || lbl.compare(QStringLiteral("DOF"), Qt::CaseInsensitive) == 0)
-                       && dof >= 0) {
-                resultTable->column(1)->setValueAt(r, double(dof));
-            } else if ((lbl.contains(QStringLiteral("Residual Sum"), Qt::CaseInsensitive)
-                        || lbl.compare(QStringLiteral("RSS"), Qt::CaseInsensitive) == 0)
-                       && std::isfinite(rss)) {
-                resultTable->column(1)->setValueAt(r, rss);
-            }
+        }
+        // A sheet without any R^2 row: the row right after the parameters takes it, but only
+        // when the user left that row empty.
+        if (r2Row < 0 && p < resultTable->numRows() && lblCol->textAt(p).trimmed().isEmpty()
+            && valCol->isInvalid(p)) {
+            lblCol->setTextAt(p, QObject::tr("R^2 (COD)"));
+            valCol->setValueAt(p, r2);
         }
     }
 }
@@ -2318,6 +2330,21 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
     if (!effApp || xml.trimmed().isEmpty())
         return;
 
+    // mappedTableName() already gives the final name, so ApplicationWindow::table() must not apply
+    // its own renamedTables lookup on top: with tables T and T1 appended to a project that
+    // has T, the saved T would go T -> T1 -> T11 and bind to the appended T1 (R2C-01). This
+    // is the same "remap once, then look up with the lookup disabled" rule as the curve
+    // restore of ApplicationWindow_ProjectIO.cpp. Without a rename list (graph links, plain
+    // loads) table() keeps its usual lookup.
+    auto findTable = [&renamedTables, effApp](const QString &name) -> Table * {
+        if (name.isEmpty())
+            return nullptr;
+        if (renamedTables.isEmpty())
+            return effApp->table(name);
+        ApplicationWindowInternal::ScopedDisableRenamedLookup guard;
+        return effApp->table(name);
+    };
+
     pruneDeadLinks();
 
     QXmlStreamReader r(xml);
@@ -2374,14 +2401,14 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         if (!opOk || opInt < int(OpLinearFit) || opInt > int(OpIntegrate))
             continue;
 
-        Table *src = srcTblName.isEmpty() ? nullptr : effApp->table(srcTblName);
+        Table *src = findTable(srcTblName);
         if (!src && g) {
             if (auto *dc = dynamic_cast<DataCurve *>(g->curve(link.srcCurveTitle)))
                 src = dc->table();
         }
         if (!src)
             continue; // the source table is gone; nothing to link to
-        Table *res = resTblName.isEmpty() ? nullptr : effApp->table(resTblName);
+        Table *res = findTable(resTblName);
         if (!g && !res)
             continue; // graphless link requires its result table
 
@@ -2403,7 +2430,7 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         link.graph = g;
         link.srcTable = src;
         link.resultTable = res;
-        link.plotTable = plotTblName.isEmpty() ? nullptr : effApp->table(plotTblName);
+        link.plotTable = findTable(plotTblName);
 
         int found = -1;
         for (int i = 0; i < d_links.size(); ++i) {
@@ -3857,7 +3884,17 @@ void XFunctionDialogFrame::updateRangeFromCurrentSelection()
             double s = 0.0, e = 1.0;
             d_graph->range(ci, s, e);
             applyRangeDisplay(qMin(s, e), qMax(s, e));
-            d_range_auto = true;
+            // Graph::range() returns the span of the data selectors when they sit on this
+            // curve. A span narrower than the curve is the user's choice and is stored with the
+            // link; only the whole curve is left automatic (R2C-02).
+            bool wholeCurve = true;
+            if (d_graph->rangeSelectorsEnabled()) {
+                if (QwtPlotCurve *c = d_graph->curve(ci)) {
+                    if (c->dataSize() > 0)
+                        wholeCurve = qMin(s, e) <= c->minXValue() && qMax(s, e) >= c->maxXValue();
+                }
+            }
+            d_range_auto = wholeCurve;
         }
     } else if (Table *t = selectedTable()) {
         std::vector<double> xv, yv;

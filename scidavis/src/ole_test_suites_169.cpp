@@ -9,11 +9,13 @@
 #include "MultiPeakFit.h"
 #include "NonLinearFit.h"
 #include "PlotCurve.h"
+#include "RangeSelectorTool.h"
 #include "RecalcEngine.h"
 #include "SmoothCurveDialog.h"
 #include "SmoothFilter.h"
 #include "Table.h"
 #include "core/column/Column.h"
+#include "table/future_Table.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -31,9 +33,12 @@
 //   a  lock badge menu changes only its own graph; the global switch keeps link modes
 //   b  a second integration of the same curve keeps the first result sheet linked
 //   c  the derivative graph made from a graph follows the source
-//   d  reduced chi^2 / RSS / DOF are recalculated (NLFit, MultiPeak, translated labels)
-//   e  a range left at its default is automatic: appended rows / longer X are used
-//   f  appendProject binds worksheet links to the renamed tables
+//   d  reduced chi^2 / RSS / DOF are recalculated (NLFit, MultiPeak, translated labels);
+//      a row the user inserted above R^2 keeps its value (R2C-03)
+//   e  a range left at its default is automatic: appended rows / longer X are used;
+//      a range picked with the data selectors is kept (R2C-02)
+//   f  appendProject binds worksheet links to the renamed tables, also when the renames
+//      chain (T -> T1, T1 -> T11, R2C-01)
 //   g  smoothing on a graph keeps its X range on recalculation
 //   h  renaming a column keeps the worksheet link on the same column
 //   i  NLFit opened without a graph or worksheet has no input table
@@ -427,6 +432,53 @@ int runSuite169RecalcLinkIntegrity(ApplicationWindow * /*mw*/)
                      "169d: translated 'RSS' row " << ls->cell(4, 1) << ", by hand " << rss);
             CHECK169(near169(ls->cell(5, 1), 6.0), "169d: translated DOF row " << ls->cell(5, 1));
         }
+
+        // R2C-03: a row inserted by the user between the parameters and R^2 keeps its value,
+        // and every statistic still lands in its own row.
+        Table *li = linearTable169(w.app, QStringLiteral("N1dIns"), 8, 2.0, 1.0);
+        {
+            LinearFitXDialog dlg(w.app, nullptr, li);
+            dlg.accept();
+        }
+        const QVector<int> insIds = mgr->linkIds(nullptr);
+        Table *is = insIds.isEmpty() ? nullptr : mgr->linkResultTable(insIds.last());
+        CHECK169(is && is != ls && is->numRows() == 6 && is->d_future_table,
+                 "169d: second linear fit sheet");
+        if (is && is != ls && is->numRows() == 6 && is->d_future_table) {
+            is->d_future_table->insertRows(2, 1);
+            is->column(1)->setValueAt(2, 12345.0);
+            CHECK169(is->numRows() == 7 && is->column(0)->textAt(3).contains(QStringLiteral("R^2")),
+                     "169d: row inserted above R^2");
+            const double ys[8] = { 1.0, 2.5, 5.5, 7.0, 9.5, 10.5, 13.5, 15.0 };
+            std::vector<double> xv, yv;
+            for (int r = 0; r < 8; ++r) {
+                li->setCell(r, 1, ys[r]);
+                xv.push_back(double(r));
+                yv.push_back(ys[r]);
+            }
+            pump169();
+            double b = 0.0, a = 0.0;
+            ols169(xv, yv, &b, &a);
+            double rss = 0.0, sst = 0.0, my = 0.0;
+            for (double y : yv)
+                my += y / 8.0;
+            for (int r = 0; r < 8; ++r) {
+                const double e = yv[size_t(r)] - (a + b * xv[size_t(r)]);
+                rss += e * e;
+                sst += (yv[size_t(r)] - my) * (yv[size_t(r)] - my);
+            }
+            CHECK169(near169(is->cell(1, 1), b), "169d: slope after the insert " << is->cell(1, 1)
+                                                                                << " vs " << b);
+            CHECK169(is->cell(2, 1) == 12345.0,
+                     "169d: the inserted row was overwritten (" << is->cell(2, 1) << ")");
+            CHECK169(near169(is->cell(3, 1), 1.0 - rss / sst, 1e-6),
+                     "169d: R^2 row " << is->cell(3, 1) << ", by hand " << 1.0 - rss / sst);
+            CHECK169(near169(is->cell(4, 1), rss / 6.0, 1e-5),
+                     "169d: reduced chi^2 row " << is->cell(4, 1) << ", by hand " << rss / 6.0);
+            CHECK169(near169(is->cell(5, 1), rss, 1e-5),
+                     "169d: RSS row " << is->cell(5, 1) << ", by hand " << rss);
+            CHECK169(near169(is->cell(6, 1), 6.0), "169d: DOF row " << is->cell(6, 1));
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -494,6 +546,57 @@ int runSuite169RecalcLinkIntegrity(ApplicationWindow * /*mw*/)
             CHECK169(sheet && near169(sheet->cell(1, 1), b),
                      "169e: point beyond the old Xmax dropped (slope "
                              << (sheet ? sheet->cell(1, 1) : 0.0) << ", expected " << b << ")");
+        }
+
+        // R2C-02: a range picked with the data selectors (left open) is stored with the link,
+        // so the recalculation keeps fitting the selected points only.
+        Table *tsel = w->newTable(QStringLiteral("N1eSel"), 10, 2);
+        for (int r = 0; r < 10; ++r) {
+            tsel->setCell(r, 0, double(r));
+            tsel->setCell(r, 1, r < 5 ? 2.0 * r + 1.0 : 14.0 * r - 50.0);
+        }
+        Graph *gsel = plotFirstY169(w.app, tsel);
+        CHECK169(gsel && gsel->curves() == 1, "169e: selector graph");
+        if (gsel && gsel->curves() == 1) {
+            const bool selOn = gsel->enableRangeSelectors();
+            auto *rs = gsel->findChild<RangeSelectorTool *>();
+            if (selOn && rs)
+                rs->selectCurvePoint(gsel->curve(0), 5);
+            CHECK169(selOn && rs && near169(rs->minXValue(), 5.0) && near169(rs->maxXValue(), 9.0),
+                     "169e: data selectors on 5..9 (" << (rs ? rs->minXValue() : -1.0) << ".."
+                                                       << (rs ? rs->maxXValue() : -1.0) << ")");
+            {
+                LinearFitXDialog dlg(w.app, gsel, nullptr);
+                dlg.accept();
+            }
+            const QVector<int> sIds = mgr->linkIds(gsel);
+            CHECK169(sIds.size() == 1, "169e: selector link");
+            if (sIds.size() == 1) {
+                const QVariantMap sp = mgr->linkParams(sIds.first());
+                CHECK169(sp.contains(QStringLiteral("xFrom")) && sp.contains(QStringLiteral("xTo"))
+                                 && near169(sp.value(QStringLiteral("xFrom")).toDouble(), 5.0)
+                                 && near169(sp.value(QStringLiteral("xTo")).toDouble(), 9.0)
+                                 && !sp.value(QStringLiteral("autoRange")).toBool(),
+                         "169e: the selected range must be stored with the link");
+                Table *ssheet = mgr->linkResultTable(sIds.first());
+                CHECK169(ssheet && near169(ssheet->cell(1, 1), 14.0),
+                         "169e: initial slope over the selection "
+                                 << (ssheet ? ssheet->cell(1, 1) : 0.0));
+                tsel->setCell(1, 1, 40.0);
+                pump169();
+                CHECK169(gsel->rangeSelectorsEnabled(), "169e: selectors still open");
+                CHECK169(ssheet && near169(ssheet->cell(1, 1), 14.0),
+                         "169e: recalculation left the selected range (slope "
+                                 << (ssheet ? ssheet->cell(1, 1) : 0.0) << ")");
+                // Closing the selectors must not widen the fit to the whole curve.
+                gsel->disableTools();
+                tsel->setCell(2, 1, -30.0);
+                pump169();
+                CHECK169(!gsel->rangeSelectorsEnabled() && ssheet
+                                 && near169(ssheet->cell(1, 1), 14.0),
+                         "169e: after closing the selectors the fit left the selected range "
+                         "(slope " << (ssheet ? ssheet->cell(1, 1) : 0.0) << ")");
+            }
         }
 
         // Links of older projects keep their stored range.
@@ -585,6 +688,95 @@ int runSuite169RecalcLinkIntegrity(ApplicationWindow * /*mw*/)
                                                                               << ")");
             CHECK169(near169(sheetA->cell(1, 1), 20.0),
                      "169f: appended table rewrote this project's sheet");
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 169f (R2C-01): chained renames on appendProject. B holds T and T1, A holds T: B's T
+    //                becomes T1 and B's T1 becomes T11; each link must keep its own table.
+    // -------------------------------------------------------------------------
+    {
+        QTemporaryDir tmp;
+        const QString prjB = tmp.path() + QStringLiteral("/n1f_chain.sciprj");
+        {
+            AppWinGuard169 b(new ApplicationWindow());
+            Table *t0 = linearTable169(b.app, QStringLiteral("N1fT"), 6, 3.0, 2.0);
+            {
+                LinearFitXDialog dlg(b.app, nullptr, t0);
+                dlg.accept();
+            }
+            Table *t1 = linearTable169(b.app, QStringLiteral("N1fT1"), 6, 5.0, 1.0);
+            {
+                LinearFitXDialog dlg(b.app, nullptr, t1);
+                dlg.accept();
+            }
+            QFile f(prjB);
+            CHECK169(f.open(QIODevice::WriteOnly | QIODevice::Truncate), "169f: save chained B");
+            f.write(b->saveProjectToByteArray());
+            f.close();
+        }
+        AppWinGuard169 a(new ApplicationWindow());
+        RecalcManager *mgr = RecalcManager::instance(a.app);
+        Table *ta = linearTable169(a.app, QStringLiteral("N1fT"), 6, 10.0, 0.0);
+        {
+            LinearFitXDialog dlg(a.app, nullptr, ta);
+            dlg.accept();
+        }
+        const QVector<int> idsA = mgr->linkIds(nullptr);
+        Table *sheetA = idsA.isEmpty() ? nullptr : mgr->linkResultTable(idsA.first());
+        QSet<Table *> tablesA;
+        for (MyWidget *mw : a->windowsList()) {
+            if (auto *tbl = qobject_cast<Table *>(mw))
+                tablesA.insert(tbl);
+        }
+        a->appendProject(prjB);
+        pump169();
+        // Tell the appended tables apart by their data, not by the names given on the append.
+        Table *srcT = nullptr, *srcT1 = nullptr, *sheetT = nullptr, *sheetT1 = nullptr;
+        for (MyWidget *mw : a->windowsList()) {
+            auto *tbl = qobject_cast<Table *>(mw);
+            if (!tbl || tablesA.contains(tbl))
+                continue;
+            if (tbl->column(0) && tbl->column(0)->columnMode() == SciDAVis::ColumnMode::Text) {
+                if (near169(tbl->cell(1, 1), 3.0))
+                    sheetT = tbl;
+                else if (near169(tbl->cell(1, 1), 5.0))
+                    sheetT1 = tbl;
+            } else if (near169(tbl->cell(1, 1), 5.0)) {
+                srcT = tbl;
+            } else if (near169(tbl->cell(1, 1), 6.0)) {
+                srcT1 = tbl;
+            }
+        }
+        CHECK169(sheetA && srcT && srcT1 && sheetT && sheetT1, "169f: chained appended tables");
+        if (srcT && srcT1) {
+            std::cout << "[INFO] 169f chained renames: N1fT -> " << srcT->name().toStdString()
+                      << ", N1fT1 -> " << srcT1->name().toStdString() << "\n";
+            CHECK169(srcT->name() == QLatin1String("N1fT1")
+                             && srcT1->name() == QLatin1String("N1fT11"),
+                     "169f: expected the chained names N1fT1 / N1fT11");
+        }
+        CHECK169(mgr->linkIds(nullptr).size() == 3, "169f: expected 3 worksheet links, got "
+                                                            << mgr->linkIds(nullptr).size());
+        if (sheetA && srcT && srcT1 && sheetT && sheetT1) {
+            for (int r = 0; r < 6; ++r)
+                srcT1->setCell(r, 1, 21.0 * r);
+            pump169();
+            CHECK169(near169(sheetT1->cell(1, 1), 21.0),
+                     "169f: the sheet of B's T1 must follow it (slope " << sheetT1->cell(1, 1) << ")");
+            CHECK169(near169(sheetT->cell(1, 1), 3.0),
+                     "169f: editing B's T1 rewrote the sheet of B's T (slope " << sheetT->cell(1, 1)
+                                                                               << ")");
+            CHECK169(near169(sheetA->cell(1, 1), 10.0), "169f: editing B's T1 rewrote A's sheet");
+            for (int r = 0; r < 6; ++r)
+                srcT->setCell(r, 1, 7.0 * r);
+            pump169();
+            CHECK169(near169(sheetT->cell(1, 1), 7.0),
+                     "169f: the sheet of B's T must follow it (slope " << sheetT->cell(1, 1) << ")");
+            CHECK169(near169(sheetT1->cell(1, 1), 21.0),
+                     "169f: editing B's T rewrote the sheet of B's T1 (slope " << sheetT1->cell(1, 1)
+                                                                               << ")");
+            CHECK169(near169(sheetA->cell(1, 1), 10.0), "169f: editing B's T rewrote A's sheet");
         }
     }
 
