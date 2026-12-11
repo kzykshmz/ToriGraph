@@ -321,6 +321,16 @@ public slots:
     //! implementation used by Ctrl+V, Edit > Paste and the context menu). Returns false if
     //! nothing was pasted.
     bool pasteText(const QString &text, bool transposed = false);
+public:
+    //! Whether pasted lines without tab, comma or ';' are split into columns at their blanks
+    //! (R8X-02): only when every token of every line is a number (read as the paste reads
+    //! numbers, decimal commas included) or a missing-value token ("", NaN, --, #N/A, ...) and
+    //! at least one line has two tokens. Otherwise each line is one cell ("2026-12-11
+    //! 10:20:30.000", "hello world"). Lines starting with '#' are comments and not looked at.
+    //! Shared by the GUI paste and table.paste_tsv.
+    static bool pastedLinesSplitAtBlanks(const QStringList &lines);
+
+public slots:
     //! Fill the rest of the selection with the values of its first row (Ctrl+D).
     void fillSelectionDown();
     //! Find (Ctrl+F) / Find and Replace (Ctrl+H) in the cells of this worksheet.

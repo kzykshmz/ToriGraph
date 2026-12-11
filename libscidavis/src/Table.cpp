@@ -139,6 +139,38 @@ bool parseTableDoubleToken(const QString &s, double &outVal)
     // and Fortran exponents ("1.0D+00").
     return AsciiTableImportFilter::parseNumberToken(s.trimmed(), outVal);
 }
+} // namespace
+
+bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
+{
+    static const QRegularExpression kBlanks(QStringLiteral("\\s+"));
+    bool anyLineWithSeveralTokens = false;
+    for (const QString &line : lines) {
+        const QString tl = line.trimmed();
+        if (tl.isEmpty() || tl.startsWith(QLatin1Char('#')))
+            continue;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+        const QStringList tokens = tl.split(kBlanks, Qt::SkipEmptyParts);
+#else
+        const QStringList tokens = tl.split(kBlanks, QString::SkipEmptyParts);
+#endif
+        if (tokens.size() >= 2)
+            anyLineWithSeveralTokens = true;
+        for (QString tok : tokens) {
+            if (tok.size() >= 2 && tok.startsWith(QLatin1Char('"')) && tok.endsWith(QLatin1Char('"')))
+                tok = tok.mid(1, tok.size() - 2).trimmed();
+            if (AsciiTableImportFilter::isMissingDataToken(tok)
+                || AsciiTableImportFilter::isOverflowNumberToken(tok))
+                continue;
+            double v = 0.0;
+            if (!parseTableDoubleToken(tok, v))
+                return false;
+        }
+    }
+    return anyLineWithSeveralTokens;
+}
+
+namespace {
 
 void registerTableWorksheetTranslations()
 {
@@ -3338,35 +3370,12 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             return false;
     }
 
-    if (!keepSingleColumn && !hasTab && !hasComma && !hasSemicolon && lines.size() >= 2) {
-        const QString h0 = lines.at(0).trimmed();
-        double dummy0 = 0.0;
-        if (!h0.isEmpty() && !tryParseDouble(h0, dummy0)) {
-            int dataCheckStart = 1;
-            if (lines.size() >= 3) {
-                const QString h1 = lines.at(1).trimmed();
-                double dummy1 = 0.0;
-                if (!h1.isEmpty() && !tryParseDouble(h1, dummy1) && !isMissingToken(h1))
-                    dataCheckStart = 2;
-            }
-            bool allDataSingleToken = true;
-            bool anyDataNumeric = false;
-            for (int li = dataCheckStart; li < lines.size(); ++li) {
-                const QString tl = lines.at(li).trimmed();
-                if (tl.isEmpty())
-                    continue;
-                if (tl.contains(QRegularExpression(QStringLiteral("\\s")))) {
-                    allDataSingleToken = false;
-                    break;
-                }
-                double dv = 0.0;
-                if (tryParseDouble(tl, dv))
-                    anyDataNumeric = true;
-            }
-            if (allDataSingleToken && anyDataNumeric)
-                keepSingleColumn = true;
-        }
-    }
+    // Without tab, comma or ';' the lines are split at their blanks only when they are all
+    // numbers / missing values ("1 2 3"); a copied date/time column ("2026-12-11 10:20:30.000"),
+    // a text cell ("hello world") or a formula stays one cell per line (R8X-02).
+    if (!keepSingleColumn && !hasTab && !hasComma && !hasSemicolon
+        && !pastedLinesSplitAtBlanks(lines))
+        keepSingleColumn = true;
 
     const bool usedDelimitedSplit = hasTab || hasComma || hasSemicolon;
     QList<QStringList> grid;
