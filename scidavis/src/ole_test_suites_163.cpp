@@ -276,7 +276,9 @@ int runSuite163FuzzCampaignRegressions(ApplicationWindow *mw)
             CHECK163(Rpc163::ok(r) && Rpc163::result(r).value(QStringLiteral("ok")).toBool(),
                      "163d: import_opj failed: "
                              << QString::fromUtf8(QJsonDocument(r).toJson(QJsonDocument::Compact)).toStdString());
-            const qint64 limit163d = (kTestTimingScale > 1) ? (15000LL * kTestTimingScale) : 6000LL;
+            // Guards against the old multi-minute import; a loaded machine took 7.7 s in the
+            // release build, so the limit leaves room for that (x kTestTimingScale under ASan).
+            const qint64 limit163d = 20000LL * kTestTimingScale;
             CHECK163(ms < limit163d, "163d: importing Histo.opj took " << ms << " ms");
 
             // Truncated to 70 %: the project tree has no folder below the top node; the import

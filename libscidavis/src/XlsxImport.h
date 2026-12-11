@@ -88,7 +88,12 @@ struct SheetLayout
 
 //! Converts a worksheet to table columns (caller owns them). Leading empty rows/columns and
 //! trailing empty rows/columns are dropped. Returns an empty list for an empty sheet.
-QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *outLayout = nullptr);
+//! keepOriginShortNames: 1 = Origin naming (short names A, B, C...; the header becomes the
+//! Long Name), 0 = ToriGraph naming (the header is the short name), -1 = the process-wide
+//! default (AsciiTableImportFilter::defaultKeepOriginShortNames()). Callers that know the
+//! importing window pass that window's UI style, so another window's style does not leak in.
+QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *outLayout = nullptr,
+                               int keepOriginShortNames = -1);
 
 //! Window name "<book>_<sheet>" with characters that window names cannot hold replaced.
 QString tableBaseName(const QString &bookBaseName, const QString &sheetName);

@@ -421,6 +421,38 @@ static QList<int> fullRunSuiteOrder()
     return order;
 }
 
+//! Runs the given modular suites in order. A failing suite does not stop the run (unless
+//! failFast): every suite is run and the IDs of the failed ones are listed at the end in a line
+//! "[SUMMARY] Failed suites: a,b,..." (dev.ps1 test -Parallel collects these lines). Returns the
+//! first non-zero suite result, or 0 when all passed.
+static int runSuiteList(const QList<int> &ids, ApplicationWindow *mw,
+                        const SuiteSettingsBaseline &baseline, bool failFast)
+{
+    int rcFirst = 0;
+    QStringList failed;
+    int ran = 0;
+    for (int sid : ids) {
+        const ModularSuiteEntry *entry = findModularSuite(sid);
+        if (!entry)
+            continue;
+        ++ran;
+        const int rc = runIsolatedSuite(*entry, mw, baseline);
+        if (rc == 0)
+            continue;
+        std::cerr << "[FAIL] Suite " << sid << " failed (rc=" << rc << ")" << std::endl;
+        failed << QString::number(sid);
+        if (rcFirst == 0)
+            rcFirst = rc;
+        if (failFast)
+            break;
+    }
+    if (!failed.isEmpty()) {
+        std::cerr << "[SUMMARY] Failed suites: " << failed.join(',').toStdString() << " ("
+                  << failed.size() << " of " << ran << " run)" << std::endl;
+    }
+    return rcFirst;
+}
+
 static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir);
 
 int main(int argc, char **argv)
@@ -584,15 +616,11 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     }
 
     if (!requestedSuites.isEmpty()) {
-        int rcSelected = 0;
-        for (int sid : requestedSuites) {
-            const ModularSuiteEntry *entry = findModularSuite(sid);
-            if (!entry)
-                continue;
-            rcSelected = runIsolatedSuite(*entry, mw, settingsBaseline);
-            if (rcSelected != 0)
-                break;
-        }
+        // Run every requested suite even after a failure, so that a -Parallel bucket reports
+        // all of its failures instead of hiding the suites after the first failed one.
+        // --fail-fast keeps the old stop-at-first-failure behaviour.
+        const int rcSelected = runSuiteList(requestedSuites, mw, settingsBaseline,
+                                            args.contains("--fail-fast"));
         mw->setOleEmbeddedMode(true);
         delete mw;
         SciDAVisOle::shutdownOleServer();
@@ -5759,10 +5787,9 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     }
     legacyClipboardLock.release();
 
-    for (int sid : fullRunSuiteOrder()) {
-        if (runIsolatedSuite(*findModularSuite(sid), mw, settingsBaseline) != 0)
-            return 1;
-    }
+    if (runSuiteList(fullRunSuiteOrder(), mw, settingsBaseline, args.contains("--fail-fast"))
+        != 0)
+        return 1;
     mw->savedProject();
     std::cout << "[PASS] All 53 ToriGraph OriginPro Parity, Phase 12 .opju Importer/Graph-Math/Modern-UI Gate, Campaign 6 Final End-to-End Invariants, Mega-Wave 1..6 Specialty Plots/MatSci/Autonomy/Undo/Perf, Phase 6/7/8/B Full-Width Ribbon & Dock Layout, Caption Visibility, Worksheet Quick Bar, Graph Inspector & Direct Canvas UX, 600-DPI Non-Cosmetic Render & Lossless PNG/PDF Export, Lab CSV/Shift-JIS/Rigaku .ras Importer, Tensile 0.2% Proof Stress & Non-Bold Arial Arrhenius, Nonlinear Linked Scales & Locale-Free Ticks, Dual EMF+ Translucent Pills, Python JSON-RPC 2.0 Automation, Japanese Zero-Miss Localization, and OLE EMF+ Anti-Aliased Vector suites passed!\n";
 

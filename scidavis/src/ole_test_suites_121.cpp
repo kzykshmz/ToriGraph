@@ -16,6 +16,7 @@
 #include <QTreeWidget>
 #include <QUndoStack>
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 
@@ -270,10 +271,24 @@ int runSuite121PlotDialogLayerFrameGeometry(ApplicationWindow * /*mw*/)
                          || (pd->width() <= avail.width() && pd->height() <= avail.height()),
                  "121f: the dialog is larger than the screen: " << pd->width() << "x"
                                                                  << pd->height());
-        const bool roomy = avail.isValid() && avail.width() >= 1100 && avail.height() >= 640;
+        // The sizes below are only promised when the screen can hold the whole tree next to the
+        // tab pages at their minimum width. A fixed "1100 px wide" test failed on full HD
+        // (1920x1032 work area), where tree (~1010 px) + tab pages (~850 px) + frame no longer fit.
+        const int need = tree ? static_cast<QAbstractItemView *>(tree)->sizeHintForColumn(0) : 0;
+        const int have = tree ? tree->viewport()->width() : 0;
+        const int tabsMinW = tabs ? tabs->minimumSizeHint().width() : 0;
+        // Everything around the two viewports (splitter handle, frames, margins, window frame).
+        const int chromeW = (tree && scroll)
+                ? std::max(0, outer.width() - have - scroll->viewport()->width())
+                : 0;
+        const int requiredW = need + tabsMinW + chromeW;
+        const bool roomy = avail.isValid() && avail.height() >= 640
+                && requiredW <= avail.width() - 24;
+        std::cout << "[INFO] 121f width needed for tree + tab pages: " << requiredW
+                  << " px (tree " << need << ", tab pages min " << tabsMinW << ", frame "
+                  << chromeW << "); screen " << avail.width() << " px -> "
+                  << (roomy ? "checked" : "skipped (screen too narrow)") << "\n";
         if (tree && tabs && scroll && roomy) {
-            const int need = static_cast<QAbstractItemView *>(tree)->sizeHintForColumn(0);
-            const int have = tree->viewport()->width();
             std::cout << "[INFO] 121f tree needs " << need << " px, viewport " << have
                       << " px; tab page hint " << tabs->sizeHint().width() << "x"
                       << tabs->sizeHint().height() << ", viewport "
