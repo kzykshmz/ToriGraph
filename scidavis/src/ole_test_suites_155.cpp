@@ -1,6 +1,7 @@
 #include "ole_test_common.h"
 
 #include "Matrix.h"
+#include "MultiLayer.h"
 #include "ModernUiTheme.h"
 #include "OriginStyleTheme.h"
 #include "OriginStyleUiManager.h"
@@ -34,6 +35,8 @@
 
 // =============================================================================
 // Suite 155: Wave 4 OriginPro keys, hierarchical menus, flyouts, Plot Setup
+//   g  app.trigger_action plot/window commands work while the main window was never shown
+//      (QMdiArea::activeSubWindow() is null) and report ok:false when nothing happened
 // =============================================================================
 
 namespace {
@@ -873,6 +876,133 @@ int runSuite155OriginKeysMenusWave4(ApplicationWindow *mw)
                      && actPrevWin->shortcut()
                              == QKeySequence(ApplicationWindow::tr("F6", "previous window shortcut")),
              "a-roundtrip: ToriGraph Previous Window F6 restored");
+
+    // -------------------------------------------------------------------------
+    // 155g: R3C-02 app.trigger_action from a script: the main window has never been shown,
+    // so QMdiArea::activeSubWindow() is null. The plot and window commands must still find
+    // the current worksheet, and report ok:false when they had nothing to act on.
+    // -------------------------------------------------------------------------
+    {
+        ApplicationWindow *hw = new ApplicationWindow();
+        hw->setHeadlessMode(true);
+        hw->switchToEnglish();
+        hw->confirmCloseTable = false;
+        hw->confirmCloseMatrix = false;
+        hw->confirmClosePlot2D = false;
+        hw->confirmClosePlot3D = false;
+        hw->confirmCloseFolder = false;
+        hw->confirmCloseNotes = false;
+        PythonAutomationServer *hs = hw->pythonAutomationServer();
+        CHECK155(hs != nullptr, "g: PythonAutomationServer null");
+        int reqId = 15570;
+        auto trig = [&](const char *name) -> QJsonObject {
+            QJsonObject req;
+            req[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            req[QStringLiteral("id")] = ++reqId;
+            req[QStringLiteral("method")] = QStringLiteral("app.trigger_action");
+            req[QStringLiteral("params")] =
+                    QJsonObject { { QStringLiteral("name"), QString::fromLatin1(name) } };
+            const QJsonObject resp = hs ? hs->handleRpcRequest(req) : QJsonObject();
+            pump155(20);
+            return resp;
+        };
+        auto compact = [](const QJsonObject &o) {
+            return QString::fromUtf8(QJsonDocument(o).toJson(QJsonDocument::Compact)).toStdString();
+        };
+        auto countGraphs = [hw]() {
+            int n = 0;
+            for (MyWidget *mw2 : hw->windowsList()) {
+                if (qobject_cast<MultiLayer *>(mw2))
+                    ++n;
+            }
+            return n;
+        };
+
+        if (hs) {
+            // Nothing to plot from: the command must not claim success.
+            if (hw->windowsList().isEmpty()) {
+                const QJsonObject r0 = trig("actionPlotPie");
+                const QJsonObject res0 = r0.value(QStringLiteral("result")).toObject();
+                CHECK155(!r0.contains(QStringLiteral("error"))
+                                 && !res0.value(QStringLiteral("ok")).toBool(true)
+                                 && !res0.value(QStringLiteral("reason")).toString().isEmpty(),
+                         "g: actionPlotPie without any window must return ok:false with a reason: "
+                                 << compact(r0));
+                CHECK155(countGraphs() == 0, "g: actionPlotPie without a window made a graph");
+            }
+
+            Table *ht = hw->newTable(QStringLiteral("S155g_Data"), 6, 2);
+            CHECK155(ht != nullptr, "g: create table");
+            if (ht) {
+                ht->setColPlotDesignation(0, SciDAVis::X);
+                ht->setColPlotDesignation(1, SciDAVis::Y);
+                for (int r = 0; r < 6; ++r) {
+                    ht->setCell(r, 0, double(r + 1));
+                    ht->setCell(r, 1, double(2 * r + 3));
+                }
+                hw->activateSubWindow(ht);
+                pump155(20);
+                CHECK155(!hw->isVisible() && hw->d_workspace.activeSubWindow() == nullptr
+                                 && hw->activeWindow() == ht,
+                         "g: precondition: hidden main window, no active MDI sub-window, the "
+                         "table is current (visible="
+                                 << hw->isVisible() << ", activeSubWindow="
+                                 << (hw->d_workspace.activeSubWindow() ? "set" : "null") << ")");
+
+                const int before = countGraphs();
+                const QJsonObject r1 = trig("actionPlotPie");
+                const QJsonObject res1 = r1.value(QStringLiteral("result")).toObject();
+                CHECK155(res1.value(QStringLiteral("ok")).toBool(false) && countGraphs() == before + 1,
+                         "g: actionPlotPie on the current table must make a pie graph (graphs "
+                                 << before << " -> " << countGraphs() << "): " << compact(r1));
+
+                hw->activateSubWindow(ht);
+                pump155(20);
+                CHECK155(hw->activeWindow() == ht,
+                         "g: activateSubWindow(table) with a hidden main window must make the table "
+                         "the active window again (got "
+                                 << (hw->activeWindow() ? hw->activeWindow()->name().toStdString()
+                                                        : std::string("null"))
+                                 << ")");
+                // ... so a second plot is made from the table, not from the pie graph.
+                const int before2 = countGraphs();
+                const QJsonObject r1b = trig("actionPlotPie");
+                CHECK155(r1b.value(QStringLiteral("result")).toObject().value(QStringLiteral("ok")).toBool(false)
+                                 && countGraphs() == before2 + 1,
+                         "g: second actionPlotPie after activating the table again (graphs "
+                                 << before2 << " -> " << countGraphs() << "): " << compact(r1b));
+                hw->activateSubWindow(ht);
+                pump155(20);
+                // The workspace may restore the window right away (tabbed view), so record
+                // that the table was minimized at all.
+                bool sawMinimized = false;
+                const QMetaObject::Connection minConn = QObject::connect(
+                        ht, &MyWidget::statusChanged, ht, [&sawMinimized](MyWidget *sw) {
+                            if (sw && sw->status() == MyWidget::Minimized)
+                                sawMinimized = true;
+                        });
+                const QJsonObject r2 = trig("actionMinimizeWindow");
+                QObject::disconnect(minConn);
+                CHECK155(r2.value(QStringLiteral("result")).toObject().value(QStringLiteral("ok")).toBool(false)
+                                 && sawMinimized,
+                         "g: actionMinimizeWindow must minimize the current table: "
+                                 << compact(r2));
+
+                hw->activateSubWindow(ht);
+                pump155(20);
+                const QJsonObject r3 = trig("hideActiveWindow");
+                CHECK155(r3.value(QStringLiteral("result")).toObject().value(QStringLiteral("ok")).toBool(false)
+                                 && ht->isHidden(),
+                         "g: hideActiveWindow must hide the current table (status "
+                                 << int(ht->status()) << "): " << compact(r3));
+            }
+        }
+        hw->savedProject();
+        hw->setOleEmbeddedMode(true);
+        delete hw;
+        pump155(30);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
 
     // Restore QSettings state
     if (hadAutoPlotKey)

@@ -5592,6 +5592,66 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const bool nonInteractive = d_app->isNonInteractive()
                 || ApplicationWindow::isNonInteractiveContext(d_app);
 
+        // R3C-02: the plot and window commands act on the active window and return silently
+        // when there is none. Report that as ok:false instead of claiming success: a plot
+        // command made from a worksheet (or with no window at all) must add a window, and the
+        // window commands need a window to act on.
+        auto createsWindow = [](const QString &id) {
+            return id.startsWith(QStringLiteral("actionPlot")) || id == QStringLiteral("actionBoxPlot");
+        };
+        auto actsOnActiveWindow = [](const QString &id) {
+            static const QSet<QString> kWindowTargets = {
+                QStringLiteral("hideActiveWindow"),     QStringLiteral("actionHideActiveWindow"),
+                QStringLiteral("actionMinimizeWindow"), QStringLiteral("minimizeWindow"),
+                QStringLiteral("actionMaximizeWindow"), QStringLiteral("maximizeWindow"),
+                QStringLiteral("actionShowAllCurves"),  QStringLiteral("showAllCurves"),
+                QStringLiteral("actionUnzoom"),         QStringLiteral("setAutoScale"),
+                QStringLiteral("zoomIn"),               QStringLiteral("zoomOut"),
+            };
+            return kWindowTargets.contains(id);
+        };
+        struct TargetSnapshot
+        {
+            QPointer<MyWidget> target;
+            QString targetName;
+            bool targetIsGraph = false;
+            int windows = 0;
+        };
+        auto snapshotTarget = [&](const QString &id) {
+            TargetSnapshot s;
+            if (!createsWindow(id) && !actsOnActiveWindow(id))
+                return s;
+            s.target = d_app->activeWindow();
+            s.targetName = s.target ? s.target->name() : QString();
+            // A graph can be changed in place (Double-Y, Y offset); a worksheet, matrix or
+            // note can only give a new window.
+            s.targetIsGraph = qobject_cast<MultiLayer *>(s.target.data())
+                    || qobject_cast<Graph3D *>(s.target.data());
+            s.windows = d_app->windowsList().size();
+            return s;
+        };
+        auto reportNoOp = [&](const QString &id, const TargetSnapshot &s) {
+            if (createsWindow(id)) {
+                if (d_app->windowsList().size() > s.windows)
+                    return;
+                if (s.targetName.isEmpty()) {
+                    outResult[QStringLiteral("ok")] = false;
+                    outResult[QStringLiteral("reason")] = QStringLiteral(
+                            "No active window: activate a worksheet or matrix first.");
+                } else if (!s.targetIsGraph) {
+                    outResult[QStringLiteral("ok")] = false;
+                    outResult[QStringLiteral("reason")] = QStringLiteral(
+                            "No graph was created from '%1' (check the column selection and "
+                            "designations).")
+                                                                  .arg(s.targetName);
+                }
+            } else if (actsOnActiveWindow(id) && s.targetName.isEmpty()) {
+                outResult[QStringLiteral("ok")] = false;
+                outResult[QStringLiteral("reason")] =
+                        QStringLiteral("No active window to act on.");
+            }
+        };
+
         const QList<QAction *> actions = d_app->findChildren<QAction *>();
         for (QAction *act : actions) {
             if (!act)
@@ -5609,6 +5669,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             QStringLiteral("Interactive modal dialog action '%1' cannot be triggered headlessly via RPC; use the dedicated JSON-RPC method instead.")
                                     .arg(act->objectName().isEmpty() ? cleanTxt : act->objectName()));
                 }
+                const TargetSnapshot snap = snapshotTarget(act->objectName());
                 if (params.contains(QStringLiteral("checked"))
                     && !params.value(QStringLiteral("checked")).isNull() && act->isCheckable()) {
                     const bool want = optionalJsonBool(params, QStringLiteral("checked"), false);
@@ -5627,6 +5688,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         act->objectName().isEmpty() ? cleanTxt : act->objectName();
                 if (act->isCheckable())
                     outResult[QStringLiteral("checked")] = act->isChecked();
+                reportNoOp(act->objectName(), snap);
                 return true;
             }
         }
@@ -5647,10 +5709,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             QStringLiteral("Interactive modal dialog slot '%1' cannot be invoked headlessly via RPC; use the dedicated JSON-RPC method instead.")
                                     .arg(name));
                 }
+                const TargetSnapshot snap = snapshotTarget(name);
                 const bool ok = mm.invoke(d_app, Qt::DirectConnection);
                 outResult[QStringLiteral("ok")] = ok;
                 outResult[QStringLiteral("triggered")] = QStringLiteral("slot");
                 outResult[QStringLiteral("name")] = name;
+                if (ok)
+                    reportNoOp(name, snap);
                 return true;
             }
         }

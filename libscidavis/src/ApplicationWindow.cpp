@@ -217,6 +217,7 @@
 #include <QHeaderView>
 #include <QAbstractItemDelegate>
 #include <QHash>
+#include <QPointer>
 #include <QSlider>
 #include <QMouseEvent>
 #include <QKeyEvent>
@@ -2180,6 +2181,24 @@ MyWidget *ApplicationWindow::clone(MyWidget *w)
     return nw;
 }
 
+namespace {
+// A window activated while QMdiArea could not activate it (hidden main window), see
+// ApplicationWindow::activeWindow() (R3C-02). Kept outside the object: a dynamic property on
+// the main window sends events to it.
+struct RequestedActiveWindow
+{
+    QPointer<MyWidget> window;
+    QPointer<QMdiSubWindow> current;
+    bool hadCurrent = false;
+};
+
+QHash<const ApplicationWindow *, RequestedActiveWindow> &requestedActiveWindows()
+{
+    static QHash<const ApplicationWindow *, RequestedActiveWindow> s_requested;
+    return s_requested;
+}
+} // namespace
+
 MyWidget *ApplicationWindow::activeWindow() const
 {
     if (isBeingDestroyed(this))
@@ -2187,6 +2206,22 @@ MyWidget *ApplicationWindow::activeWindow() const
     if (QMdiSubWindow *sw = d_workspace.activeSubWindow()) {
         if (MyWidget *mw = qobject_cast<MyWidget *>(sw))
             return mw;
+    }
+    // A window activated while the main window has never been shown (a script run from a
+    // terminal): QMdiArea refuses the activation and currentSubWindow() still names the newest
+    // window. activateSubWindow() records the request; it holds until another sub-window
+    // becomes current, e.g. a new graph (R3C-02).
+    {
+        const auto it = requestedActiveWindows().constFind(this);
+        if (it != requestedActiveWindows().constEnd()) {
+            MyWidget *rw = it->window.data();
+            QMdiSubWindow *cur = d_workspace.currentSubWindow();
+            const bool sameCurrent = it->hadCurrent ? (it->current && it->current.data() == cur)
+                                                    : (cur == nullptr);
+            if (rw && sameCurrent && rw->status() != MyWidget::Hidden
+                && d_workspace.subWindowList().contains(rw))
+                return rw;
+        }
     }
     if (QMdiSubWindow *csw = d_workspace.currentSubWindow()) {
         if (MyWidget *mw = qobject_cast<MyWidget *>(csw))
@@ -2414,7 +2449,7 @@ void ApplicationWindow::updateWindowStatus(MyWidget *w)
 
 void ApplicationWindow::hideActiveWindow()
 {
-    MyWidget *w = (MyWidget *)d_workspace.activeSubWindow();
+    MyWidget *w = (MyWidget *)activeWindow();
     if (!w)
         return;
 
@@ -2537,6 +2572,17 @@ void ApplicationWindow::activateSubWindow(MyWidget *w)
     else
         w->setNormal();
     d_workspace.setActiveSubWindow(w);
+    // Remember the request when QMdiArea could not honour it (hidden main window), so that
+    // activeWindow() still finds this window (R3C-02).
+    if (d_workspace.activeSubWindow() != w) {
+        RequestedActiveWindow req;
+        req.window = w;
+        req.current = d_workspace.currentSubWindow();
+        req.hadCurrent = !req.current.isNull();
+        requestedActiveWindows().insert(this, req);
+    } else {
+        requestedActiveWindows().remove(this);
+    }
 
     updateWindowLists(w);
     emit modified();
@@ -2544,7 +2590,7 @@ void ApplicationWindow::activateSubWindow(MyWidget *w)
 
 void ApplicationWindow::maximizeWindow()
 {
-    maximizeWindow(qobject_cast<MyWidget *>(d_workspace.activeSubWindow()));
+    maximizeWindow(qobject_cast<MyWidget *>(activeWindow()));
 }
 
 void ApplicationWindow::maximizeWindow(MyWidget *w)
@@ -2561,7 +2607,7 @@ void ApplicationWindow::maximizeWindow(MyWidget *w)
 
 void ApplicationWindow::minimizeWindow()
 {
-    minimizeWindow(qobject_cast<MyWidget *>(d_workspace.activeSubWindow()));
+    minimizeWindow(qobject_cast<MyWidget *>(activeWindow()));
 }
 
 void ApplicationWindow::minimizeWindow(MyWidget *w)

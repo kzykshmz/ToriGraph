@@ -34,7 +34,8 @@
 //   b  a second integration of the same curve keeps the first result sheet linked
 //   c  the derivative graph made from a graph follows the source
 //   d  reduced chi^2 / RSS / DOF are recalculated (NLFit, MultiPeak, translated labels);
-//      a row the user inserted above R^2 keeps its value (R2C-03)
+//      a row the user inserted above R^2 keeps its value (R2C-03); the parameter rows are
+//      matched by label too: a row inserted above them / a deleted parameter row (R3C-01)
 //   e  a range left at its default is automatic: appended rows / longer X are used;
 //      a range picked with the data selectors is kept (R2C-02)
 //   f  appendProject binds worksheet links to the renamed tables, also when the renames
@@ -479,6 +480,106 @@ int runSuite169RecalcLinkIntegrity(ApplicationWindow * /*mw*/)
                      "169d: RSS row " << is->cell(5, 1) << ", by hand " << rss);
             CHECK169(near169(is->cell(6, 1), 6.0), "169d: DOF row " << is->cell(6, 1));
         }
+
+        // R3C-01: the parameter rows are matched by their labels too. Linear fit sheet:
+        // B (intercept), A (slope), R^2, reduced chi^2, RSS, DOF.
+        auto newLinearSheet = [&](const QString &name, Table **srcOut) -> Table * {
+            Table *src = linearTable169(w.app, name, 8, 2.0, 1.0);
+            *srcOut = src;
+            {
+                LinearFitXDialog dlg(w.app, nullptr, src);
+                dlg.accept();
+            }
+            const QVector<int> ids = mgr->linkIds(nullptr);
+            Table *sh = ids.isEmpty() ? nullptr : mgr->linkResultTable(ids.last());
+            return (sh && sh->numRows() == 6 && sh->d_future_table
+                    && sh->column(0)->textAt(0) == QStringLiteral("B")
+                    && sh->column(0)->textAt(1) == QStringLiteral("A"))
+                    ? sh
+                    : nullptr;
+        };
+        const double ysR3[8] = { 1.0, 3.0, 4.5, 7.5, 9.0, 11.0, 12.5, 15.5 };
+        double bR3 = 0.0, aR3 = 0.0, rssR3 = 0.0, sstR3 = 0.0;
+        {
+            std::vector<double> xv, yv;
+            for (int r = 0; r < 8; ++r) {
+                xv.push_back(double(r));
+                yv.push_back(ysR3[r]);
+            }
+            ols169(xv, yv, &bR3, &aR3);
+            double my = 0.0;
+            for (double y : yv)
+                my += y / 8.0;
+            for (int r = 0; r < 8; ++r) {
+                const double e = yv[size_t(r)] - (aR3 + bR3 * xv[size_t(r)]);
+                rssR3 += e * e;
+                sstR3 += (yv[size_t(r)] - my) * (yv[size_t(r)] - my);
+            }
+        }
+        auto feedR3 = [&](Table *src) {
+            for (int r = 0; r < 8; ++r)
+                src->setCell(r, 1, ysR3[r]);
+            pump169();
+        };
+
+        // A row the user inserted above the parameters keeps its label and value.
+        Table *topSrc = nullptr;
+        Table *top = newLinearSheet(QStringLiteral("N1dTop"), &topSrc);
+        CHECK169(top && topSrc, "169d (R3C-01): linear fit sheet for the top insert");
+        if (top && topSrc) {
+            top->d_future_table->insertRows(0, 1);
+            top->column(0)->setTextAt(0, QStringLiteral("my note"));
+            top->column(1)->setValueAt(0, 999.0);
+            feedR3(topSrc);
+            CHECK169(top->column(0)->textAt(0) == QStringLiteral("my note")
+                             && top->cell(0, 1) == 999.0,
+                     "169d (R3C-01): the inserted row was overwritten ('"
+                             << top->column(0)->textAt(0).toStdString() << "' = " << top->cell(0, 1)
+                             << ")");
+            CHECK169(top->column(0)->textAt(1) == QStringLiteral("B") && near169(top->cell(1, 1), aR3),
+                     "169d (R3C-01): B row after the top insert '"
+                             << top->column(0)->textAt(1).toStdString() << "' = " << top->cell(1, 1)
+                             << ", by hand " << aR3);
+            CHECK169(top->column(0)->textAt(2) == QStringLiteral("A") && near169(top->cell(2, 1), bR3),
+                     "169d (R3C-01): A row after the top insert '"
+                             << top->column(0)->textAt(2).toStdString() << "' = " << top->cell(2, 1)
+                             << ", by hand " << bR3);
+            CHECK169(top->column(0)->textAt(3).contains(QStringLiteral("R^2"))
+                             && near169(top->cell(3, 1), 1.0 - rssR3 / sstR3),
+                     "169d (R3C-01): R^2 row after the top insert " << top->cell(3, 1));
+            CHECK169(near169(top->cell(5, 1), rssR3, 1e-5) && near169(top->cell(6, 1), 6.0),
+                     "169d (R3C-01): RSS/DOF rows after the top insert " << top->cell(5, 1) << ", "
+                                                                         << top->cell(6, 1));
+        }
+
+        // A deleted parameter row: the other parameter goes to its own row, R^2 keeps its label.
+        Table *delSrc = nullptr;
+        Table *del = newLinearSheet(QStringLiteral("N1dDel"), &delSrc);
+        CHECK169(del && delSrc, "169d (R3C-01): linear fit sheet for the delete");
+        if (del && delSrc) {
+            del->d_future_table->removeRows(0, 1); // B
+            CHECK169(del->numRows() == 5 && del->column(0)->textAt(0) == QStringLiteral("A"),
+                     "169d (R3C-01): B row removed");
+            feedR3(delSrc);
+            CHECK169(del->column(0)->textAt(0) == QStringLiteral("A") && near169(del->cell(0, 1), bR3),
+                     "169d (R3C-01): A row after the delete '"
+                             << del->column(0)->textAt(0).toStdString() << "' = " << del->cell(0, 1)
+                             << ", by hand " << bR3);
+            CHECK169(del->column(0)->textAt(1).contains(QStringLiteral("R^2")),
+                     "169d (R3C-01): the R^2 row was relabelled '"
+                             << del->column(0)->textAt(1).toStdString() << "'");
+            CHECK169(near169(del->cell(1, 1), 1.0 - rssR3 / sstR3),
+                     "169d (R3C-01): R^2 row after the delete " << del->cell(1, 1) << ", by hand "
+                                                               << 1.0 - rssR3 / sstR3);
+            CHECK169(near169(del->cell(2, 1), rssR3 / 6.0, 1e-5)
+                             && near169(del->cell(3, 1), rssR3, 1e-5)
+                             && near169(del->cell(4, 1), 6.0),
+                     "169d (R3C-01): chi^2/RSS/DOF rows after the delete " << del->cell(2, 1) << ", "
+                             << del->cell(3, 1) << ", " << del->cell(4, 1));
+            for (int r = 0; r < del->numRows(); ++r)
+                CHECK169(del->column(0)->textAt(r) != QStringLiteral("B"),
+                         "169d (R3C-01): the deleted B row came back at row " << r);
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -603,7 +704,9 @@ int runSuite169RecalcLinkIntegrity(ApplicationWindow * /*mw*/)
         Table *to = linearTable169(w.app, QStringLiteral("N1eOld"), 12, 2.0, 1.0);
         Table *oldSheet = RecalcManager::writeFitResultSheet(
                 w.app, nullptr, QStringLiteral("FitOld"), QStringLiteral("old"),
-                QStringList() << QStringLiteral("A") << QStringLiteral("B"), { 0.0, 0.0 },
+                // The labels of a linear fit sheet: B (intercept), then A (slope). The parameter
+                // rows are matched by label (R3C-01).
+                QStringList() << QStringLiteral("B") << QStringLiteral("A"), { 0.0, 0.0 },
                 { 0.0, 0.0 }, 0.0, 0.0, 0, 0.0);
         QVariantMap op;
         op.insert(QStringLiteral("xCol"), to->column(0)->name());
