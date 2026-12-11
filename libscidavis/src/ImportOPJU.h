@@ -44,6 +44,12 @@ public:
     static bool importFile(ApplicationWindow *app, const QString &fileName,
                            QString *outError, ImportStats *outStats, int codePage = 0);
 
+    //! The plot coordinate of an Origin date value (astronomical Julian day - 0.5, days starting at
+    //! midnight): where a curve puts the DateTime cell holding that date, i.e. the astronomical
+    //! Julian day of the wall-clock time read in the PC's zone (PlotCurve). Used for the from / to
+    //! of imported date axes (.opj and .opju); in UTC it is originDate + 0.5.
+    static double originDateToPlotCoordinate(double originDate);
+
     //! Fast magic-bytes probe: returns true if the file begins with a ZIP signature.
     static bool isZipOpjuFile(const QString &fileName);
 

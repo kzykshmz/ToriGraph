@@ -4747,6 +4747,8 @@ void Table::save(QXmlStreamWriter *writer) const
     writer->writeAttribute("columns", QString::number(cols));
     writer->writeAttribute("rows", QString::number(rows));
     writer->writeAttribute("auto_recalc_formulas", QString::number(d_auto_recalc_formulas ? 1 : 0));
+    if (d_origin_formulas_pending)
+        writer->writeAttribute("origin_formulas_pending", QStringLiteral("1"));
     writer->writeAttribute("formula_log_base", "10");
     const QString sheetLabel = property("_tg_sheet_label").toString();
     if (!sheetLabel.isEmpty())
@@ -4816,6 +4818,8 @@ bool Table::load(XmlStreamReader *reader)
 
         const QString arAttr = reader->attributes().value("auto_recalc_formulas").toString();
         const bool loadedAutoRecalc = arAttr.isEmpty() ? true : (arAttr.toInt() != 0);
+        d_origin_formulas_pending =
+                reader->attributes().value("origin_formulas_pending").toString().toInt() != 0;
         const bool migrateLegacyLog =
                 (reader->attributes().value("formula_log_base") != QLatin1String("10")
                  && property("_tg_formula_log_base").toString() != QLatin1String("10"));

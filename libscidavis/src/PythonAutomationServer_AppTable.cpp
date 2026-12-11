@@ -4445,11 +4445,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
     if (method == QStringLiteral("app.set_recalc_mode")) {
         const QString m = optionalJsonString(params, QStringLiteral("mode")).trimmed().toLower();
         RecalcManager *rm = RecalcManager::instance(d_app);
-        bool autoMode = false;
+        // setRecalcMode*() applies the mode to every worksheet (ApplicationWindow::
+        // applyRecalcModeToTables, hidden ones included). Worksheets whose imported Origin
+        // formulas wait with the file's values stay off in Auto; turning them on here as well
+        // evaluated those formulas and emptied the columns (R6I-02).
         if (m == QStringLiteral("auto")) {
             rm->setRecalcMode(RecalcManager::Auto);
             d_app->setRecalcModeAuto();
-            autoMode = true;
         } else if (m == QStringLiteral("manual")) {
             rm->setRecalcMode(RecalcManager::Manual);
             d_app->setRecalcModeManual();
@@ -4460,10 +4462,6 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             throwInvalidParams(
                     QStringLiteral("Invalid recalc mode '%1' (expected 'auto'|'manual'|'disabled').")
                             .arg(m));
-        }
-        for (MyWidget *w : d_app->windowsList()) {
-            if (w && w->inherits("Table"))
-                static_cast<Table *>(w)->setAutoRecalcFormulas(autoMode);
         }
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("mode")] = m;

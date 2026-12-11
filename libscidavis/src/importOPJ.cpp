@@ -59,6 +59,7 @@
 #include "QwtBarCurve.h"
 #include "QwtHistogram.h"
 #include "Grid.h"
+#include "ImportOPJU.h"
 
 #define OBJECTXOFFSET 200
 
@@ -68,11 +69,15 @@ constexpr qint64 kMaxMatrixCells = 25000000LL; // 25M cells (~200 MB max)
 constexpr int kMaxSpreadsheetCols = 100000;
 constexpr int kMaxSpreadsheetRows = 25000000;
 constexpr qint64 kMaxSpreadsheetCells = 25000000LL;
-// Origin keeps dates as Julian day numbers whose days start at midnight (LabTalk
-// date(1/1/2000) = 2451545 = 2000-01-01 00:00, so 1970-01-01 00:00 is 2440588), while a
-// DateTime column reads a number as days since 1970-01-01 00:00 (NumericDateTimeBaseFilter). Writing the Julian day itself put 2000-01-01 in the year 8682;
-// the astronomical 2440587.5 would shift every time by 12 hours.
-constexpr double kJulianDayUnixEpoch = 2440588.0;
+// Origin's date value (the default @DSP=0) is the astronomical Julian day minus 0.5, so its days
+// start at midnight: 1998-06-11 21:23:01 = 2450975.890984, date(3/5/2014) = 2456721,
+// date(1/1/2000) = 2451544, and the Unix epoch 1970-01-01 00:00 is 2440587 (OriginLab:
+// "Date and Time in Origin", FAQ-936, LabTalk date(); liborigin's doubleToPosixTime() uses the same
+// origin). A DateTime column reads a number as days since 1970-01-01 00:00
+// (NumericDateTimeBaseFilter). A project saved with @DSP=1 stores the astronomical Julian day
+// (0.5 larger, days start at noon) and would come out 12 hours late; that setting is not stored
+// where liborigin reads it, so the default is assumed.
+constexpr double kJulianDayUnixEpoch = 2440587.0;
 } // namespace
 
 bool ImportOPJ::setCodec(const QString &codecName)
@@ -401,6 +406,9 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
             scidavis_column->setFormula(Interval<int>(0, maxrows),
                                         QString(decodeMbcs(column.command.c_str())));
             autoRecalcPause.keepOff = true;
+            // also when the import ran in Manual mode: a later switch to Auto leaves this
+            // sheet off (ApplicationWindow::applyRecalcModeToTables)
+            table->setOriginFormulasPending(true);
         }
         scidavis_column->setComment(QString(decodeMbcs(column.comment.c_str())));
         table->setColumnWidth(j, (int)column.width * SciDAVis_scaling_factor);
@@ -1256,16 +1264,28 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
                 if (!resolvedTxt.trimmed().isEmpty())
                     graph->newLegend(resolvedTxt);
             }
+            // An axis whose tick labels are dates holds Origin date values (astronomical Julian
+            // day - 0.5); the curves sit at the astronomical Julian day of the cell's wall clock
+            // (ImportOPJU::originDateToPlotCoordinate).
+            auto axisRange = [](const Origin::GraphAxis &ax) {
+                if (ax.tickAxis[0].valueType == Origin::Date
+                    || ax.tickAxis[1].valueType == Origin::Date)
+                    return std::make_pair(ImportOPJU::originDateToPlotCoordinate(ax.min),
+                                          ImportOPJU::originDateToPlotCoordinate(ax.max));
+                return std::make_pair(ax.min, ax.max);
+            };
+            const auto xr = axisRange(layer.xAxis);
+            const auto yr = axisRange(layer.yAxis);
             if (style == Graph::HorizontalBars) {
-                graph->setScale(0, layer.xAxis.min, layer.xAxis.max, layer.xAxis.step,
-                                layer.xAxis.majorTicks, layer.xAxis.minorTicks, layer.xAxis.scale);
-                graph->setScale(2, layer.yAxis.min, layer.yAxis.max, layer.yAxis.step,
-                                layer.yAxis.majorTicks, layer.yAxis.minorTicks, layer.yAxis.scale);
+                graph->setScale(0, xr.first, xr.second, layer.xAxis.step, layer.xAxis.majorTicks,
+                                layer.xAxis.minorTicks, layer.xAxis.scale);
+                graph->setScale(2, yr.first, yr.second, layer.yAxis.step, layer.yAxis.majorTicks,
+                                layer.yAxis.minorTicks, layer.yAxis.scale);
             } else {
-                graph->setScale(2, layer.xAxis.min, layer.xAxis.max, layer.xAxis.step,
-                                layer.xAxis.majorTicks, layer.xAxis.minorTicks, layer.xAxis.scale);
-                graph->setScale(0, layer.yAxis.min, layer.yAxis.max, layer.yAxis.step,
-                                layer.yAxis.majorTicks, layer.yAxis.minorTicks, layer.yAxis.scale);
+                graph->setScale(2, xr.first, xr.second, layer.xAxis.step, layer.xAxis.majorTicks,
+                                layer.xAxis.minorTicks, layer.xAxis.scale);
+                graph->setScale(0, yr.first, yr.second, layer.yAxis.step, layer.yAxis.majorTicks,
+                                layer.yAxis.minorTicks, layer.yAxis.scale);
             }
 
             // grid
@@ -1355,10 +1375,12 @@ bool ImportOPJ::importGraphs(const OriginFile &opj)
                 case Origin::Text: // Text
                     type = Graph::AxisType::Txt;
                     break;
-                case 2: // Date
+                // liborigin's ValueType: Time = 2, Date = 3 (the literals here were swapped, so a
+                // date axis got time labels and the other way round)
+                case Origin::Date:
                     type = Graph::AxisType::Date;
                     break;
-                case 3: // Time
+                case Origin::Time:
                     type = Graph::AxisType::Time;
                     break;
                 case Origin::Month: // Month

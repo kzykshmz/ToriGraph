@@ -689,11 +689,21 @@ void OriginStyleUiManager::updateAutoRecalcIndicator()
     RecalcManager *rm = RecalcManager::existing(d_app);
     const bool isAuto = !rm || (rm->recalcMode() == RecalcManager::Auto);
     const bool hasDirty = rm && rm->hasDirtyLinks();
+    // The active worksheet may keep automatic recalculation off in Auto mode (formulas imported
+    // from Origin wait with the file's values, R6I-02); say so instead of a plain "ON".
+    const Table *activeTable = qobject_cast<Table *>(d_app->activeWindow());
+    const bool sheetOff = isAuto && activeTable && !activeTable->autoRecalcFormulas();
     {
         QSignalBlocker b(d_status_recalc_btn);
         d_status_recalc_btn->setChecked(isAuto);
     }
-    if (hasDirty) {
+    if (sheetOff && !hasDirty) {
+        d_status_recalc_btn->setText(tr("AU: ON (sheet OFF)"));
+        d_status_recalc_btn->setToolTip(
+                tr("Auto Recalculate is ON, but this worksheet keeps it off (its formulas were "
+                   "imported from Origin with the file's values). Use Recalculate Now to "
+                   "evaluate them."));
+    } else if (hasDirty) {
         d_status_recalc_btn->setText(isAuto ? tr("AU: ON *") : tr("AU: OFF *"));
         d_status_recalc_btn->setToolTip(
                 tr("Pending recalculation links exist — click to recalculate now"));

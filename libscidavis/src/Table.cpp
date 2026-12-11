@@ -4935,6 +4935,7 @@ void Table::copy(Table *m)
     d_future_table->copy(m->d_future_table);
     d_auto_recalc_formulas = m->d_auto_recalc_formulas;
     d_future_table->setAutoRecalcFormulas(d_auto_recalc_formulas);
+    setOriginFormulasPending(m->originFormulasPending());
 }
 
 QString Table::saveAsTemplate(const QString &geometryInfo)
@@ -5468,6 +5469,17 @@ bool Table::autoRecalcFormulas() const
     return d_auto_recalc_formulas;
 }
 
+bool Table::originFormulasPending() const
+{
+    return d_future_table && d_future_table->originFormulasPending();
+}
+
+void Table::setOriginFormulasPending(bool on)
+{
+    if (d_future_table)
+        d_future_table->setOriginFormulasPending(on);
+}
+
 bool Table::recalculateFormulaColumnsChecked(const QVector<int> &cols)
 {
     if (!d_future_table || cols.isEmpty())
@@ -5788,6 +5800,10 @@ void Table::showColumnPropertiesDialog(int col)
             return false;
 
         registerTableWorksheetTranslations();
+        // Turning automatic recalculation on for this sheet is the user's own decision: the
+        // imported Origin formulas no longer keep it off on later mode switches.
+        if (chkAutoRecalc->isChecked() && !d_auto_recalc_formulas)
+            setOriginFormulasPending(false);
         d_auto_recalc_formulas = chkAutoRecalc->isChecked();
         d_future_table->setAutoRecalcFormulas(d_auto_recalc_formulas);
 

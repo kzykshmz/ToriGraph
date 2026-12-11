@@ -372,6 +372,11 @@ public:
     int columnWidth(int col) const;
     void setAutoRecalcFormulas(bool on);
     bool autoRecalcFormulas() const { return d_auto_recalc_formulas; }
+    //! Column formulas imported from Origin wait with the file's values (see
+    //! ::Table::originFormulasPending()). Saved as the attribute origin_formulas_pending="1",
+    //! which older versions ignore.
+    bool originFormulasPending() const { return d_origin_formulas_pending; }
+    void setOriginFormulasPending(bool on) { d_origin_formulas_pending = on; }
     //! True while a multi-column operation (e.g. sortColumns()) rewrites several columns and
     //! dependent formula columns must not be recalculated after each single column.
     /** The owning ::Table checks this before its automatic dependent-column recalculation; the
@@ -722,6 +727,7 @@ public:
 private:
     Private d_table_private;
     bool d_auto_recalc_formulas = true;
+    bool d_origin_formulas_pending = false;
     int d_formula_recalc_defer_depth = 0;
     int d_masking_change_depth = 0;
     int d_mixed_shift_suppress_depth = 0;
