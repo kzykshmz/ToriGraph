@@ -4027,10 +4027,12 @@ void ApplicationWindow::newLegend()
 
 void ApplicationWindow::addTimeStamp()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    // activeWindow(), not d_workspace.activeSubWindow(): the latter is null while the main
+    // window is not active (never shown, or driven from a script / OLE / the Python SDK while
+    // another program has the focus), and while hidden this legacy action is only run from code.
+    MultiLayer *plot = qobject_cast<MultiLayer *>(activeWindow());
+    if (!plot)
         return;
-
-    MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
         if (!isNonInteractiveContext(this)) {
             QMessageBox::warning(this, tr("Warning"),

@@ -3367,9 +3367,15 @@ int runSuite74LegacyUiHidden(ApplicationWindow *mw)
     }
 
     // ---- 74c: the actions still work from code (scripts, OLE, Python SDK)
+    //      Qt 5's QAction::setVisible(false) also clears isEnabled() (74b) and so turns the key
+    //      off, but QAction::trigger() still emits triggered(): code can run hidden actions.
     {
         Graph *g = ml->activeGraph();
         const int before = g->textMarkerKeys().size();
+        // Run alone, the main window has never been shown, so QMdiArea::activeSubWindow() is
+        // null; the action must still find the graph (P2-02: it passed only after Suite 42's
+        // mw->show()).
+        CHECK_COND(mw->d_workspace.currentSubWindow() == ml, "74c: G74 is not the current window");
         timeStamp->trigger();
         CHECK_COND(g->textMarkerKeys().size() == before + 1,
                    "74c: hidden Add Time Stamp did not run on trigger()");
