@@ -882,7 +882,7 @@ def _abs_path(path: Optional[Union[str, "os.PathLike[str]"]]) -> Optional[str]:
 
     ToriGraph runs with its own working folder (``tg.launch`` uses the folder of
     ToriGraph.exe), so every file path the SDK sends is resolved here first: a leading
-    ``~`` is expanded and a relative path is taken relative to the current directory of
+    ``~`` or ``~/`` (the current user's home) is expanded and a relative path is taken relative to the current directory of
     this Python process.  ``None`` stays ``None`` (an omitted optional argument) and an
     empty string stays empty (the server's "use the default" value).
     """
@@ -893,7 +893,12 @@ def _abs_path(path: Optional[Union[str, "os.PathLike[str]"]]) -> Optional[str]:
         text = os.fsdecode(text)
     if not text.strip():
         return text
-    return os.path.abspath(os.path.expanduser(text))
+    # Expand only the current user's home ("~", "~/x", "~\x").  On Windows
+    # os.path.expanduser("~draft.sciprj") would become C:\Users\draft.sciprj,
+    # sending a file whose name merely starts with "~" to another folder.
+    if text == "~" or text.startswith(("~/", "~\\")):
+        text = os.path.expanduser(text)
+    return os.path.abspath(text)
 
 
 def _coerce_col_list(

@@ -259,4 +259,10 @@ def test_abs_path_helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
     assert _abs_path("~/x.png") == str(tmp_path / "home" / "x.png")
+    assert _abs_path("~\\z.png") == str(tmp_path / "home" / "z.png")
+    assert _abs_path("~") == str(tmp_path / "home")
     assert _abs_path(str(tmp_path / "home" / "y.png")) == str(tmp_path / "home" / "y.png")
+    # R10Q-02: a file name that merely starts with "~" stays in the current folder
+    # (Windows expanduser would turn "~draft.sciprj" into C:\Users\draft.sciprj).
+    assert _abs_path("~draft.sciprj") == str(tmp_path / "~draft.sciprj")
+    assert _abs_path("~tmp/a.csv") == str(tmp_path / "~tmp" / "a.csv")
