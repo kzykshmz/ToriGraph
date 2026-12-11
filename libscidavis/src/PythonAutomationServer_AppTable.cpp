@@ -2364,6 +2364,9 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                                 col, startRowOffset, startRowOffset + dataRowCount - 1);
                 } else if (startRowOffset == 0) {
                     col->setInvalid(Interval<int>(0, t->numRows() - 1), true);
+                    // the emptied column must not show its old texts again (R4A-01)
+                    if (dstCol < colsBeforeImport && t->d_future_table && t->numRows() > 0)
+                        t->d_future_table->dropMixedCellTextsInRows(col, 0, t->numRows() - 1);
                 }
             }
         }
