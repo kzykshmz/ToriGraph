@@ -64,6 +64,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 #include <qwt_plot.h>
 #include <qwt_plot_canvas.h>
@@ -775,6 +776,48 @@ void GraphMiniToolbar::wrapRowsToFit()
 {
     if (!d_layout || !d_rows_layout)
         return;
+    // The rows are filled from the widths the widgets ask for. The bar itself can still come out
+    // wider: a label whose minimum width is above its size hint, or other typefaces (an English
+    // Windows has no 'Yu Gothic UI'). The CI runner got a 511 px bar in a 520 px graph window
+    // (Suite 145b), which no Japanese PC showed. So measure the bar after wrapping and wrap
+    // again within less room while it is still too wide. Polished first, so that the widths
+    // are those of the style sheet's fonts (a label's size hint does not polish it).
+    ensurePolished();
+    const int margins = 10; // left + right of the outer layout
+    const int firstBudget = wrapWidthLimit() - margins;
+    // The frame line (style sheet border) is allowed on top, as it always was.
+    const int allowed = wrapWidthLimit() + contentsMargins().left() + contentsMargins().right();
+    auto barWidth = [this]() {
+        d_layout->invalidate();
+        for (QHBoxLayout *row : d_extra_rows)
+            row->invalidate();
+        d_rows_layout->invalidate();
+        return std::max(sizeHint().width(), minimumSizeHint().width());
+    };
+    int budget = firstBudget;
+    int bestBudget = budget;
+    int bestWidth = std::numeric_limits<int>::max();
+    for (int pass = 0; pass < 4; ++pass) {
+        wrapRowsWithin(budget);
+        const int width = barWidth();
+        // A group wider than the room (a very narrow graph window) cannot be split: stop once
+        // less room no longer makes the bar narrower.
+        const bool narrower = width < bestWidth;
+        if (narrower) {
+            bestWidth = width;
+            bestBudget = budget;
+        }
+        const int over = width - allowed;
+        if (over <= 0 || !narrower || budget - over < 40)
+            break;
+        budget -= over;
+    }
+    if (budget != bestBudget)
+        wrapRowsWithin(bestBudget);
+}
+
+int GraphMiniToolbar::wrapRowsWithin(int limit)
+{
     // Start from one row again (the graph window may have been resized since).
     auto restore = [this](QWidget *w) {
         if (w->property("_miniWrapHiddenSep").toBool()) {
@@ -805,8 +848,7 @@ void GraphMiniToolbar::wrapRowsToFit()
                 w->show();
         }
     }
-    const int margins = 10; // left + right of the outer layout
-    const int limit = wrapWidthLimit() - margins;
+    d_layout->invalidate();
     if (d_layout->sizeHint().width() <= limit) {
         if (!d_extra_rows.isEmpty()) {
             for (QHBoxLayout *row : d_extra_rows) {
@@ -817,7 +859,7 @@ void GraphMiniToolbar::wrapRowsToFit()
         }
         d_layout->invalidate();
         d_rows_layout->invalidate();
-        return;
+        return 1;
     }
 
     // The bar in groups, each opened by a separator line; the groups fill rows in order.
@@ -829,7 +871,8 @@ void GraphMiniToolbar::wrapRowsToFit()
     QList<QList<QWidget *>> groups;
     QList<int> groupWidths;
     for (int i = 0; i < d_layout->count(); ++i) {
-        QWidget *w = d_layout->itemAt(i)->widget();
+        QLayoutItem *item = d_layout->itemAt(i);
+        QWidget *w = item->widget();
         if (!w)
             continue;
         if (groups.isEmpty() || isSeparator(w)) {
@@ -837,8 +880,10 @@ void GraphMiniToolbar::wrapRowsToFit()
             groupWidths.append(0);
         }
         groups.last().append(w);
+        // The layout item's hint: it honours a minimum width above the widget's own hint (the
+        // "Line 1 px" readouts), which the row then really takes.
         if (!w->isHidden())
-            groupWidths.last() += w->sizeHint().width() + spacing;
+            groupWidths.last() += item->sizeHint().width() + spacing;
     }
     QList<QList<QWidget *>> rows;
     int rowWidth = 0;
@@ -856,7 +901,7 @@ void GraphMiniToolbar::wrapRowsToFit()
         rows.last() += groups[gi];
     }
     if (rows.size() <= 1)
-        return;
+        return 1;
 
     while (d_extra_rows.size() < rows.size() - 1) {
         auto *row = new QHBoxLayout();
@@ -879,6 +924,7 @@ void GraphMiniToolbar::wrapRowsToFit()
         row->addStretch(1);
     }
     d_layout->addStretch(1);
+    return rows.size();
 }
 
 QToolButton *GraphMiniToolbar::addActionBtn(const QString &text, const QString &tooltip,
@@ -1127,6 +1173,13 @@ void GraphMiniToolbar::showNearGlobalPos(const QPoint &globalPos)
     move(pt);
     ensureEventFilterInstalled();
     show();
+    // Showing can still widen the bar (the style sheet reaches widgets added since the last
+    // polish). Wider than the graph window allows: wrap once more and place it again.
+    if (width() > wrapWidthLimit() + contentsMargins().left() + contentsMargins().right()) {
+        wrapRowsToFit();
+        adjustSize();
+        move(computeBarPosition(globalPos, computeAvailableBounds(globalPos)));
+    }
     raise();
 }
 

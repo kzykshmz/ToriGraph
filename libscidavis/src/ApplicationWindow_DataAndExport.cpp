@@ -3121,6 +3121,12 @@ void ApplicationWindow::copyMarker()
 void ApplicationWindow::pasteSelection()
 {
     QWidget *m = (QWidget *)d_workspace.activeSubWindow();
+    // A main window that was never shown (a script, the automated tests) has no active MDI
+    // window: QMdiArea refuses the activation. activeWindow() keeps the window activated there
+    // (R3C-02); without this a graph's paste fell through to the ribbon's smart paste and the
+    // clipboard image never reached the graph (Suite 165 B-63 on the CI runner).
+    if (!m && !isVisible())
+        m = activeWindow();
     if (!m) {
         static bool s_inSmartPaste = false;
         if (!s_inSmartPaste && d_modern_ribbon) {

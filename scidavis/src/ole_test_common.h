@@ -760,4 +760,28 @@ int runSuite178GraphExportFormatOverride(ApplicationWindow *mw);
 int runSuite180JapaneseGraphTextInPdf(ApplicationWindow *mw);
 int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw);
 
+//! For a failed keyboard check: which window Qt treats as active, where the focus is, and
+//! which other top-level windows are still shown (a window left by an earlier suite takes the
+//! shortcuts of keys the test sends; on the CI runner that made Ctrl+V / Ctrl+Q go astray).
+inline std::string oleTestKeyboardStateText()
+{
+    auto name = [](QObject *o) -> std::string {
+        if (!o)
+            return "none";
+        return std::string(o->metaObject()->className()) + " '"
+                + o->objectName().toStdString() + "'";
+    };
+    std::string s = "activeWindow=" + name(QApplication::activeWindow())
+            + " focusWidget=" + name(QApplication::focusWidget())
+            + " focusObject=" + name(QGuiApplication::focusObject())
+            + " modal=" + name(QApplication::activeModalWidget())
+            + " popup=" + name(QApplication::activePopupWidget()) + " shownTopLevels=[";
+    for (QWidget *tl : QApplication::topLevelWidgets()) {
+        if (tl->isVisible())
+            s += name(tl) + (tl->testAttribute(Qt::WA_DontShowOnScreen) ? " (off-screen)" : "")
+                    + "; ";
+    }
+    return s + "]";
+}
+
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

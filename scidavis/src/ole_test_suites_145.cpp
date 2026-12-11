@@ -6,6 +6,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QFontInfo>
 #include <QMdiSubWindow>
 #include <QPointer>
 #include <QToolButton>
@@ -146,6 +147,24 @@ int runSuite145ReviewWidths(ApplicationWindow *)
             CHECK145(bar->width() <= limit + 2,
                      "145b: the toolbar is " << bar->width() << " px wide in a " << ml->width()
                                              << " px graph window");
+            if (bar->width() > limit + 2) {
+                // Which widgets made it wide (the CI runner has other typefaces than a
+                // Japanese PC): each shown child with its place and the width it asks for.
+                std::cerr << "[DEBUG 145b] bar font '" << bar->font().family().toStdString()
+                          << "' -> '" << QFontInfo(bar->font()).family().toStdString()
+                          << "', margins " << bar->contentsMargins().left() << "+"
+                          << bar->contentsMargins().right() << "\n";
+                for (QWidget *cw : bar->findChildren<QWidget *>(QString(),
+                                                                 Qt::FindDirectChildrenOnly)) {
+                    if (cw->isHidden())
+                        continue;
+                    std::cerr << "[DEBUG 145b]   " << cw->metaObject()->className() << " '"
+                              << cw->objectName().toStdString() << "' x " << cw->x() << " y "
+                              << cw->y() << " w " << cw->width() << " hint "
+                              << cw->sizeHint().width() << " min " << cw->minimumWidth()
+                              << "\n";
+                }
+            }
             const auto tops = nameAndLastRowTop145(bar);
             CHECK145(tops.first >= 0 && tops.second > tops.first + 6,
                      "145b: the toolbar did not go into a second row (tops " << tops.first << ", "

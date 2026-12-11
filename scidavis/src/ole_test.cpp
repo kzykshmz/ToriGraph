@@ -406,8 +406,20 @@ static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *m
     if (suiteUsesClipboard(entry.id)
         && !clipboardLock.acquire(QStringLiteral("Suite %1").arg(entry.id)))
         return 1;
+    // A suite that shows the shared main window leaves it shown, and so the active window, for
+    // every later suite of a full run. A key another suite then sent to a widget of its own
+    // window went to this window's shortcuts first: Ctrl+V pasted into it (Suite 165 B-63) and
+    // Ctrl+Q ran its command (166f) on the CI runner, which runs all suites in one process. A
+    // suite run on its own (--suite, dev.ps1 test -Parallel) starts with the window hidden:
+    // hide it again after each suite, so a full run gives every suite the same start.
+    const bool mwWasVisible = mw->isVisible();
     const int rc = entry.run(mw);
     mw->savedProject();
+    if (!mwWasVisible && mw->isVisible()) {
+        mw->hide();
+        for (int i = 0; i < 5; ++i)
+            QApplication::processEvents();
+    }
     clipboardLock.release();
     restoreSuiteSettingsBaseline(baseline);
     return rc;

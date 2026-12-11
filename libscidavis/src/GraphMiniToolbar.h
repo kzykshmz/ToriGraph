@@ -213,6 +213,8 @@ private:
     //! A bar wider than the graph window (a graph tiled beside a worksheet) is laid out in rows,
     //! split at its separators, so that it does not spread over the neighbouring window.
     void wrapRowsToFit();
+    //! One pass of wrapRowsToFit(): rows no wider than \a limit; returns the number of rows.
+    int wrapRowsWithin(int limit);
     int wrapWidthLimit() const;
     void rebuildCurrentButtons();
     QToolButton *addActionBtn(const QString &text, const QString &tooltip, const char *slotName,
