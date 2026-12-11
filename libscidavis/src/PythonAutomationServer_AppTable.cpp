@@ -4124,8 +4124,11 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const bool asWorkbook = optionalJsonBool(params, QStringLiteral("workbook"), true);
         QString xlsxErr;
         XlsxImport::ImportResult res;
+        // Columns are named after the header in every UI style, as app.import_csv does, so a
+        // script that refers to a column by name works whatever the window's style.
         if (!XlsxImport::importIntoProject(d_app, xfi.absoluteFilePath(), sheet, &xlsxErr, &res,
-                                           asWorkbook))
+                                           asWorkbook, false,
+                                           XlsxImport::ColumnNaming::Header))
             throwRpcRuntime(xlsxErr.isEmpty()
                                     ? QStringLiteral("Failed to import Excel file '%1'.").arg(path)
                                     : xlsxErr);

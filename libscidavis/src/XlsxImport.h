@@ -110,13 +110,27 @@ struct ImportResult
     QString workbook; //!< workbook holding the sheets (empty: separate worksheets)
 };
 
+//! How importIntoProject() names the imported columns.
+enum class ColumnNaming {
+    //! As the importing window's UI style: Origin letters (A, B, ...; the header becomes the
+    //! Long Name) in the OriginPro style, the header in the ToriGraph style. Dialog and drop.
+    WindowStyle,
+    //! The header is the short name in every UI style (scripts refer to columns by the header;
+    //! app.import_xlsx, like app.import_csv).
+    Header,
+    //! Origin letters A, B, ... in every UI style; the header becomes the Long Name.
+    OriginLetters
+};
+
 //! Imports the workbook into `app`: one new table per non-empty worksheet (or only `sheet`).
 //! A fresh project's untouched initial table is replaced by the first sheet.
 //! With `asWorkbook` and two or more imported sheets, the tables become the sheet tabs of one
 //! workbook named after the file (D8); otherwise they stay separate worksheets.
+//! `naming` chooses the column names (default: the window's UI style, as before).
 bool importIntoProject(ApplicationWindow *app, const QString &path, const QString &sheet,
                        QString *outError, ImportResult *outResult = nullptr,
-                       bool asWorkbook = true, bool includeHidden = false);
+                       bool asWorkbook = true, bool includeHidden = false,
+                       ColumnNaming naming = ColumnNaming::WindowStyle);
 
 //! Saved choice of the import dialog: put the sheets of a file into one workbook (default true).
 bool importAsWorkbookSetting();

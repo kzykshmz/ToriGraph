@@ -1741,7 +1741,7 @@ void setImportAsWorkbookSetting(bool on)
 
 bool importIntoProject(ApplicationWindow *app, const QString &path, const QString &sheet,
                        QString *outError, ImportResult *outResult, bool asWorkbook,
-                       bool includeHidden)
+                       bool includeHidden, ColumnNaming naming)
 {
     ImportResult result;
     if (!app) {
@@ -1762,6 +1762,15 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
     }
     const bool skipHidden = !includeHidden && sheet.isEmpty() && visibleCount > 0;
 
+    // Column naming: by default the importing window's UI style, not the process-wide value
+    // (that one belongs to whichever window switched its style last). Scripts (RPC) ask for
+    // the header so that a column keeps its name whatever the UI style.
+    int keepOriginShortNames = app->isOriginProUiStyle() ? 1 : 0;
+    if (naming == ColumnNaming::Header)
+        keepOriginShortNames = 0;
+    else if (naming == ColumnNaming::OriginLetters)
+        keepOriginShortNames = 1;
+
     const QFileInfo fi(path);
     Table *blankInitial = findBlankInitialTable(app);
     QStringList parts;
@@ -1770,10 +1779,7 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
         result.uncachedFormulas += sh.uncachedFormulas;
         result.trimmedStrayCells += sh.trimmedStrayCells;
         SheetLayout layout;
-        // Column naming follows the importing window's UI style, not the process-wide value
-        // (that one belongs to whichever window switched its style last).
-        QList<Column *> cols = sheetToColumns(sh, wb.date1904, &layout,
-                                              app->isOriginProUiStyle() ? 1 : 0);
+        QList<Column *> cols = sheetToColumns(sh, wb.date1904, &layout, keepOriginShortNames);
         if (cols.isEmpty()) {
             if (layout.dataRows < 0 && oversizedSheetName.isEmpty())
                 oversizedSheetName = sh.name;
