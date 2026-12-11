@@ -877,8 +877,17 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
         QWidget *matVp = matTv ? matTv->viewport() : nullptr;
         CHECK166(matVp != nullptr, "f: Matrix QTableView viewport missing");
         if (matVp) {
+            // The keys are typed into this window. Qt matches a sent key against the shortcuts
+            // of the active window: another window left active took Ctrl+Q for its own command
+            // (on the CI runner the shared main window, shown by an earlier suite). This window
+            // is off screen, so Windows never activates it; make it Qt's active window.
+            QApplication::setActiveWindow(w.w);
             matVp->setFocus(Qt::MouseFocusReason);
             pump166(10);
+            if (QApplication::activeWindow() != w.w) { // taken back while events were processed
+                QApplication::setActiveWindow(w.w);
+                matVp->setFocus(Qt::MouseFocusReason);
+            }
             const std::string kbState = oleTestKeyboardStateText();
             QKeyEvent ov(QEvent::ShortcutOverride, Qt::Key_Q, Qt::ControlModifier);
             QApplication::sendEvent(matVp, &ov);
