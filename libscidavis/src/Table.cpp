@@ -3371,8 +3371,16 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             QVector<qreal> vals(span, parsedNum);
                             colPtr->replaceValues(iv.start(), vals);
                         }
-                        // the pasted cells drop a text left in them before (R2A-02)
-                        d_future_table->dropMixedCellTextsInRows(colPtr, iv.start(), iv.end());
+                        if (dropAsInvalid) {
+                            // a text that is not a number is kept as the text of each empty
+                            // cell, with Undo, as the paste of a cell range does (R3A-03)
+                            for (int r = iv.start(); r <= iv.end(); ++r)
+                                d_future_table->setMixedCellTextWithUndo(colPtr, r, scalarVal);
+                        } else {
+                            // the pasted cells drop a text left in them before (R2A-02)
+                            d_future_table->dropMixedCellTextsInRows(colPtr, iv.start(),
+                                                                     iv.end());
+                        }
                     } else if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
                         QStringList strs;
                         strs.reserve(span);

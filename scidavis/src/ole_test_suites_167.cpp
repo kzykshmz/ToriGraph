@@ -12,6 +12,10 @@
                            also keep the texts when they make a column Text
                            (R2A-01); a formula, row numbers and random values
                            drop the texts of the rows they write (R2A-02).
+                           set_column_meta to date/time, month or day and
+                           paste_tsv to Text keep them for Undo, and one
+                           text pasted into many numeric cells is kept
+                           (R3A-01..03).
  ***************************************************************************/
 
 #include "ole_test_common.h"
@@ -517,6 +521,193 @@ int runSuite167MixedTextFormulaRefsMatrixValues(ApplicationWindow *)
             CHECK167(shown167(m, 1, 1) == QStringLiteral("--"),
                      "f: B2 emptied after random values must not show 'abc' again (got '"
                              + shown167(m, 1, 1).toStdString() + "')");
+        }
+    }
+
+    // ---- 167g (R3A-01..03): set_column_meta mode, paste_tsv to Text, one text in many cells ----
+    {
+        AppWinGuard167 guard(new ApplicationWindow());
+        ApplicationWindow *w = guard.app;
+        w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+        pump167();
+        PythonAutomationServer srv(w);
+
+        // (1) R3A-01: set_column_meta mode datetime / month / day keeps 'BelowDL' for Undo
+        const QStringList modes{ QStringLiteral("datetime"), QStringLiteral("month"),
+                                 QStringLiteral("day") };
+        const SciDAVis::ColumnMode targets[] = { SciDAVis::ColumnMode::DateTime,
+                                                 SciDAVis::ColumnMode::Month,
+                                                 SciDAVis::ColumnMode::Day };
+        for (int k = 0; k < modes.size(); ++k) {
+            const std::string what = "g: set_column_meta mode=" + modes.at(k).toStdString();
+            Table *t = makeMixedTable167(w, QStringLiteral("R3gMeta%1").arg(k), 1,
+                                         QStringLiteral("BelowDL"));
+            Column *b = t->column(1);
+            QUndoStack *us = t->d_future_table->undoStack();
+            const QJsonObject resp = callRpc167(
+                    srv, QStringLiteral("table.set_column_meta"),
+                    QJsonObject{ { QStringLiteral("table"), t->name() },
+                                 { QStringLiteral("col"), 1 },
+                                 { QStringLiteral("mode"), modes.at(k) } });
+            pump167();
+            CHECK167(resp.contains(QStringLiteral("result")), what + " failed");
+            CHECK167(b->columnMode() == targets[k] && !future::Table::hasMixedCellText(b, 1),
+                     what + " must change the type and clear the text left in B2");
+            us->undo();
+            pump167();
+            checkUndoneToNumeric167(t, what);
+            us->redo();
+            pump167();
+            CHECK167(b->columnMode() == targets[k] && !future::Table::hasMixedCellText(b, 1),
+                     "Redo of " + what + " must change the type again without the text");
+            us->undo();
+            pump167();
+            checkUndoneToNumeric167(t, what + " (second Undo)");
+        }
+
+        // (2a) R3A-02: paste_tsv numeric:false into B1 of a numeric column with 'BelowDL' in B2
+        //      and 3.14159265358979 in B3: B2 and B3 keep their text and number exactly
+        {
+            Table *t = makeMixedTable167(w, QStringLiteral("R3gPasteText"), 1,
+                                         QStringLiteral("BelowDL"));
+            t->setCell(2, 1, 3.14159265358979);
+            Column *b = t->column(1);
+            TableModel *m = modelOf167(t);
+            QUndoStack *us = t->d_future_table->undoStack();
+            const QJsonObject resp = callRpc167(
+                    srv, QStringLiteral("table.paste_tsv"),
+                    QJsonObject{ { QStringLiteral("table"), t->name() },
+                                 { QStringLiteral("text"), QStringLiteral("xyz") },
+                                 { QStringLiteral("start_row"), 0 },
+                                 { QStringLiteral("start_col"), 1 },
+                                 { QStringLiteral("header"), false },
+                                 { QStringLiteral("numeric"), false } });
+            pump167();
+            CHECK167(resp.contains(QStringLiteral("result")), "g: paste_tsv numeric:false failed");
+            auto checkPasted = [&](const std::string &what) {
+                CHECK167(b->columnMode() == SciDAVis::ColumnMode::Text,
+                         what + " must make the column Text");
+                CHECK167(b->textAt(0) == QStringLiteral("xyz") && shown167(m, 0, 1) == QStringLiteral("xyz"),
+                         what + " must write 'xyz' in B1 (got '" + b->textAt(0).toStdString() + "')");
+                CHECK167(b->textAt(1) == QStringLiteral("BelowDL") && !b->isInvalid(1)
+                                 && shown167(m, 1, 1) == QStringLiteral("BelowDL"),
+                         what + " must keep 'BelowDL' in B2 (got '" + b->textAt(1).toStdString()
+                                 + "', shown '" + shown167(m, 1, 1).toStdString() + "')");
+                CHECK167(b->textAt(2) == QStringLiteral("3.14159265358979"),
+                         what + " must keep 3.14159265358979 exactly in B3 (got '"
+                                 + b->textAt(2).toStdString() + "')");
+            };
+            checkPasted("g: paste_tsv numeric:false");
+            us->undo();
+            pump167();
+            CHECK167(b->columnMode() == SciDAVis::ColumnMode::Numeric
+                             && future::Table::mixedCellText(b, 1) == QStringLiteral("BelowDL")
+                             && shown167(m, 1, 1) == QStringLiteral("BelowDL"),
+                     "g: Undo of paste_tsv numeric:false must bring back the numeric column with "
+                     "'BelowDL' (shown '" + shown167(m, 1, 1).toStdString() + "')");
+            CHECK167(!b->isInvalid(0) && std::abs(b->valueAt(0) - 10.0) < 1e-12
+                             && !b->isInvalid(2) && b->valueAt(2) == 3.14159265358979,
+                     "g: Undo of paste_tsv numeric:false must bring back 10 and 3.14159265358979");
+            us->redo();
+            pump167();
+            checkPasted("g: Redo of paste_tsv numeric:false");
+        }
+
+        // (2b) R3A-02: default numeric paste of a text into a numeric column that holds no value,
+        //      only 'BelowDL' left in B2
+        {
+            // B = [10, "BelowDL", 30], then the numbers of B1 and B3 are cleared
+            Table *t = makeMixedTable167(w, QStringLiteral("R3gPasteMixedOnly"), 1,
+                                         QStringLiteral("BelowDL"));
+            Column *b = t->column(1);
+            TableModel *m = modelOf167(t);
+            b->setInvalid(0, true);
+            b->setInvalid(2, true);
+            pump167();
+            CHECK167(b->columnMode() == SciDAVis::ColumnMode::Numeric
+                             && future::Table::mixedCellText(b, 1) == QStringLiteral("BelowDL"),
+                     "g: B2 must hold the text 'BelowDL' first");
+            QUndoStack *us = t->d_future_table->undoStack();
+            const QJsonObject resp = callRpc167(
+                    srv, QStringLiteral("table.paste_tsv"),
+                    QJsonObject{ { QStringLiteral("table"), t->name() },
+                                 { QStringLiteral("text"), QStringLiteral("xyz") },
+                                 { QStringLiteral("start_row"), 0 },
+                                 { QStringLiteral("start_col"), 1 },
+                                 { QStringLiteral("header"), false } });
+            pump167();
+            CHECK167(resp.contains(QStringLiteral("result")), "g: paste_tsv of 'xyz' failed");
+            auto checkPasted = [&](const std::string &what) {
+                CHECK167(b->columnMode() == SciDAVis::ColumnMode::Text,
+                         what + " must make the column Text");
+                CHECK167(b->textAt(0) == QStringLiteral("xyz"),
+                         what + " must write 'xyz' in B1 (got '" + b->textAt(0).toStdString() + "')");
+                CHECK167(b->textAt(1) == QStringLiteral("BelowDL") && !b->isInvalid(1)
+                                 && shown167(m, 1, 1) == QStringLiteral("BelowDL"),
+                         what + " must keep 'BelowDL' in B2 (got '" + b->textAt(1).toStdString()
+                                 + "', shown '" + shown167(m, 1, 1).toStdString() + "')");
+            };
+            checkPasted("g: paste_tsv into a column with only a text left");
+            us->undo();
+            pump167();
+            CHECK167(b->columnMode() == SciDAVis::ColumnMode::Numeric
+                             && future::Table::mixedCellText(b, 1) == QStringLiteral("BelowDL")
+                             && shown167(m, 1, 1) == QStringLiteral("BelowDL") && b->isInvalid(0),
+                     "g: Undo of the paste must bring back the empty numeric B1 and 'BelowDL' "
+                     "(shown '" + shown167(m, 1, 1).toStdString() + "')");
+            us->redo();
+            pump167();
+            checkPasted("g: Redo of paste_tsv into a column with only a text left");
+        }
+
+        // (3) R3A-03: one text pasted into B1 and B2 of a column that has another number (B3)
+        {
+            Table *t = w->newTable(QStringLiteral("R3gPasteMany"), 3, 2);
+            for (int r = 0; r < 3; ++r) {
+                t->setCell(r, 0, double(r + 1));
+                t->setCell(r, 1, double((r + 1) * 10));
+            }
+            Column *b = t->column(1);
+            TableModel *m = modelOf167(t);
+            QUndoStack *us = t->d_future_table->undoStack();
+            TableViewWidget *tv = t->findChild<TableViewWidget *>();
+            CHECK167(tv && tv->selectionModel() && tv->model(), "g: table view missing");
+            if (tv && tv->selectionModel() && tv->model()) {
+                QItemSelectionModel *sm = tv->selectionModel();
+                sm->select(tv->model()->index(0, 1), QItemSelectionModel::ClearAndSelect);
+                sm->select(tv->model()->index(1, 1), QItemSelectionModel::Select);
+                pump167();
+                CHECK167(t->pasteText(QStringLiteral("abc")), "g: pasting 'abc' failed");
+                pump167();
+                auto checkPasted = [&](const std::string &what) {
+                    CHECK167(b->columnMode() == SciDAVis::ColumnMode::Numeric,
+                             what + " must keep the column numeric");
+                    for (int r = 0; r < 2; ++r) {
+                        CHECK167(b->isInvalid(r)
+                                         && future::Table::mixedCellText(b, r) == QStringLiteral("abc")
+                                         && shown167(m, r, 1) == QStringLiteral("abc"),
+                                 what + " must keep 'abc' as the text of B" + std::to_string(r + 1)
+                                         + " (shown '" + shown167(m, r, 1).toStdString() + "')");
+                    }
+                    CHECK167(!b->isInvalid(2) && std::abs(b->valueAt(2) - 30.0) < 1e-12,
+                             what + " must leave 30 in B3");
+                };
+                checkPasted("g: one text pasted into B1 and B2");
+                us->undo();
+                pump167();
+                CHECK167(!b->isInvalid(0) && std::abs(b->valueAt(0) - 10.0) < 1e-12
+                                 && !b->isInvalid(1) && std::abs(b->valueAt(1) - 20.0) < 1e-12
+                                 && !future::Table::hasMixedCellText(b, 0)
+                                 && !future::Table::hasMixedCellText(b, 1)
+                                 && shown167(m, 0, 1) == QStringLiteral("10")
+                                 && shown167(m, 1, 1) == QStringLiteral("20"),
+                         "g: Undo of the paste must bring back 10 and 20 without text (shown '"
+                                 + shown167(m, 0, 1).toStdString() + "', '"
+                                 + shown167(m, 1, 1).toStdString() + "')");
+                us->redo();
+                pump167();
+                checkPasted("g: Redo of one text pasted into B1 and B2");
+            }
         }
     }
 
