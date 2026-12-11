@@ -201,7 +201,11 @@ QVariant TableModel::data(const QModelIndex &index, int role) const
     // statistics and formulas skip them, but they are shown as plain empty cells, not as the
     // red "-" of an invalid cell inside the data.
     const bool beyondData = row >= col_ptr->rowCount();
-    const QString mixed = (!d_formula_mode) ? future::Table::mixedCellText(col_ptr, row) : QString();
+    // A text left in a numeric column (A-23) stands in for an empty cell only: once the row holds
+    // a value again (a formula, Set Column Values, a fill), the value is shown, not the text.
+    QString mixed = (!d_formula_mode) ? future::Table::mixedCellText(col_ptr, row) : QString();
+    if (!mixed.isEmpty() && !beyondData && !col_ptr->isInvalid(row))
+        mixed.clear();
     QString postfix;
     switch (role) {
     case Qt::ToolTipRole:
@@ -400,6 +404,8 @@ bool TableModel::setData(const QModelIndex &index, const QVariant &value, int ro
             }
             ::Table *legacyTbl = qobject_cast<::Table *>(d_table->view());
             d_table->beginMacro(tr("%1: apply formula").arg(d_table->name()));
+            // the formula replaces the text left in this cell (Undo brings the text back)
+            d_table->setMixedCellTextWithUndo(col_ptr, row, QString());
             if (col_ptr->formulaIntervals().isEmpty() && !hasOtherFinite) {
                 if (legacyTbl) {
                     legacyTbl->setCommand(index.column(), fx);

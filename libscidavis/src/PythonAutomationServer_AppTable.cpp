@@ -769,6 +769,12 @@ void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QSt
     if (!col)
         throwRpcRuntime(QStringLiteral("Null column at index %1.").arg(colIdx));
 
+    // the whole column is written: the texts left in its empty numeric cells go with Undo (D1-01)
+    if (t->d_future_table)
+        t->d_future_table->clearMixedCellTextsWithUndo(col);
+    else
+        future::Table::clearMixedCellTexts(col);
+
     const int n = arr.size();
     if (n > t->numRows())
         t->setNumRows(n);
@@ -1108,12 +1114,17 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
     if (hasNewComment)
         t->setColComment(colIdx, newComment);
 
-    if (hasNewMode && col->columnMode() != targetMode)
-        col->setColumnMode(targetMode);
+    if (hasNewMode && col->columnMode() != targetMode) {
+        // to Text: the texts left in empty numeric cells become the cell text, with Undo (D1-02)
+        if (targetMode == SciDAVis::ColumnMode::Text)
+            future::Table::convertColumnToTextKeepingMixed(col);
+        else
+            col->setColumnMode(targetMode);
+    }
 
     if (hasNewPd) {
         if (forceLabelTextMode && col->columnMode() != SciDAVis::ColumnMode::Text)
-            col->setColumnMode(SciDAVis::ColumnMode::Text);
+            future::Table::convertColumnToTextKeepingMixed(col);
         if (t->colPlotDesignation(colIdx) != targetPd)
             t->setColPlotDesignation(colIdx, targetPd);
     }
@@ -1525,43 +1536,11 @@ bool isImportMissingNumericCell(const QString &trimmed, bool wasQuoted)
 //! is not a number) with its numbers written exactly: the shortest text that reads back as the
 //! same double (at most 17 digits), not the column's display format, whose 6 digits would cut
 //! 1000.3333333333334 to 1000.33. Invalid cells stay invalid.
-void convertNumericColumnToTextExactly(Column *col, future::Table *ft = nullptr)
+void convertNumericColumnToTextExactly(Column *col)
 {
     if (!col || col->columnMode() != SciDAVis::ColumnMode::Numeric)
         return;
-    const int rows = col->rowCount();
-    const QVariantMap savedMixed = future::Table::mixedCellTextsMap(col);
-    QStringList texts;
-    texts.reserve(rows);
-    QVector<Interval<int>> invalid;
-    for (int r = 0; r < rows; ++r) {
-        if (col->isInvalid(r)) {
-            const auto mixedIt = savedMixed.constFind(QString::number(r));
-            if (mixedIt != savedMixed.constEnd() && !mixedIt.value().toString().isEmpty()) {
-                texts << mixedIt.value().toString();
-                continue;
-            }
-            texts << QString();
-            if (!invalid.isEmpty() && invalid.last().end() == r - 1)
-                invalid.last().setEnd(r);
-            else
-                invalid << Interval<int>(r, r);
-        } else {
-            texts << QString::number(col->valueAt(r), 'g', QLocale::FloatingPointShortest);
-        }
-    }
-    if (!savedMixed.isEmpty()) {
-        if (ft)
-            ft->clearMixedCellTextsWithUndo(col);
-        else
-            future::Table::clearMixedCellTexts(col);
-    }
-    col->setColumnMode(SciDAVis::ColumnMode::Text);
-    if (rows > 0) {
-        col->replaceTexts(0, texts);
-        for (const Interval<int> &iv : invalid)
-            col->setInvalid(iv, true);
-    }
+    future::Table::convertColumnToTextKeepingMixed(col, true);
 }
 
 int countUnquotedImportChar(const QString &line, QChar ch)
@@ -2237,7 +2216,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                     }
                 } else {
                     // the rows that are not pasted over keep their numbers (and mixed texts) exactly
-                    convertNumericColumnToTextExactly(col, t->d_future_table);
+                    convertNumericColumnToTextExactly(col);
                     if (dataRowCount > 0)
                         col->replaceTexts(startRowOffset, texts);
                 }

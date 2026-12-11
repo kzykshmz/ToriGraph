@@ -415,6 +415,18 @@ public:
     static void clearMixedCellTexts(Column *col);
     void setMixedCellTextWithUndo(Column *col, int row, const QString &text);
     void clearMixedCellTextsWithUndo(Column *col);
+    //! Replaces the whole map of texts left in \a col with \a next, as one Undo step.
+    void setMixedCellTextsMapWithUndo(Column *col, const QVariantMap &next);
+    //! Removes, with Undo, the texts left in the rows firstRow..lastRow (lastRow < 0: to the
+    //! end) of \a col that hold a value now: a value written over a text left in a numeric
+    //! column (formula, Set Column Values, fill down) replaces that text.
+    void dropMixedCellTextsOfValidRows(Column *col, int firstRow = 0, int lastRow = -1);
+    //! The one way to turn a column into a Text column: the texts left in the empty cells of a
+    //! numeric column become the text of those cells (rows that hold a value keep the value as
+    //! text), and Undo brings back the numeric column with its texts. \a exactNumbers writes
+    //! the numbers as the shortest text that reads back as the same double instead of the
+    //! column's display format. Used by Column Properties, the Label role, the RPC and paste.
+    static void convertColumnToTextKeepingMixed(Column *col, bool exactNumbers = false);
     static void shiftMixedCellTextsOnRowsInserted(Column *col, int before, int count);
     static void shiftMixedCellTextsOnRowsRemoved(Column *col, int first, int count);
     void notifyMixedCellDataChanged(int row, int col);
@@ -471,7 +483,8 @@ private:
     void addActionsToView();
     void translateActionsStrings();
     void rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
-                                       const QSet<int> &removedOldColIndices, int oldColCount);
+                                       const QSet<int> &removedOldColIndices, int oldColCount,
+                                       const QHash<int, QString> &insertedNamesAtNewIdx = {});
     QMenu *d_plot_menu;
     static bool d_default_comment_visibility;
 
