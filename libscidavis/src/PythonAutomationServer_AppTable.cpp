@@ -6378,6 +6378,54 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             }
         }
 
+        // A '"' at the start of a cell that a blank, the separator or a line break follows is a
+        // value of its own (the ditto mark), as the GUI paste reads it (Table::
+        // pastedQuoteOpensCell): written as a quoted cell, so that two of them do not join the
+        // lines between them ("Name\tValue\nA\t1\n\"\t2\n\"\t3") (R11V-02).
+        if (sep.size() == 1 && rawText.contains(QLatin1Char('"'))) {
+            const QChar sepCh = sep.at(0);
+            const int n = rawText.size();
+            QString out;
+            out.reserve(n + 8);
+            bool inQuotes = false;
+            bool atCellStart = true;
+            for (int i = 0; i < n; ++i) {
+                const QChar ch = rawText.at(i);
+                if (inQuotes) {
+                    out.append(ch);
+                    if (ch == QLatin1Char('"')) {
+                        if (i + 1 < n && rawText.at(i + 1) == QLatin1Char('"'))
+                            out.append(rawText.at(++i));
+                        else
+                            inQuotes = false;
+                    }
+                } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\r') || ch == sepCh) {
+                    out.append(ch);
+                    atCellStart = true;
+                } else if (atCellStart && ch == QLatin1Char('"')) {
+                    atCellStart = false;
+                    if (Table::pastedQuoteOpensCell(rawText, i)) {
+                        inQuotes = true;
+                        out.append(ch);
+                        continue;
+                    }
+                    int end = i;
+                    while (end < n && rawText.at(end) != QLatin1Char('\n')
+                           && rawText.at(end) != QLatin1Char('\r') && rawText.at(end) != sepCh)
+                        ++end;
+                    QString cell = rawText.mid(i, end - i);
+                    cell.replace(QLatin1String("\""), QLatin1String("\"\""));
+                    out.append(QLatin1Char('"') + cell + QLatin1Char('"'));
+                    i = end - 1;
+                } else {
+                    if (ch != QLatin1Char(' '))
+                        atCellStart = false;
+                    out.append(ch);
+                }
+            }
+            rawText = out;
+        }
+
         int maxCols = 1;
         const QVector<QVector<ParsedCsvCell>> records =
                 parseDelimitedRecordsRfc4180(rawText, 0, sep, true, false, maxCols, false, false);
