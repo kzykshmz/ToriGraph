@@ -35,7 +35,9 @@
 //   c  the derivative graph made from a graph follows the source
 //   d  reduced chi^2 / RSS / DOF are recalculated (NLFit, MultiPeak, translated labels);
 //      a row the user inserted above R^2 keeps its value (R2C-03); the parameter rows are
-//      matched by label too: a row inserted above them / a deleted parameter row (R3C-01)
+//      matched by label too: a row inserted above them / a deleted parameter row (R3C-01);
+//      parameter rows relabelled by the user still follow, a fully relabelled sheet is
+//      flagged as stale (R4C-01)
 //   e  a range left at its default is automatic: appended rows / longer X are used;
 //      a range picked with the data selectors is kept (R2C-02)
 //   f  appendProject binds worksheet links to the renamed tables, also when the renames
@@ -579,6 +581,73 @@ int runSuite169RecalcLinkIntegrity(ApplicationWindow * /*mw*/)
             for (int r = 0; r < del->numRows(); ++r)
                 CHECK169(del->column(0)->textAt(r) != QStringLiteral("B"),
                          "169d (R3C-01): the deleted B row came back at row " << r);
+            // The user removed the row on purpose: the sheet is not flagged as stale.
+            CHECK169(!del->property("torigraph_recalc_stale").toBool()
+                             && !del->windowLabel().contains(QStringLiteral("[Stale")),
+                     "169d (R4C-01): the sheet with a deleted row was marked stale '"
+                             << del->windowLabel().toStdString() << "'");
+        }
+
+        // R4C-01: parameter rows relabelled by the user (A -> 傾き, B -> 切片) on an otherwise
+        // untouched sheet are still written by position, and the user's labels stay.
+        Table *renSrc = nullptr;
+        Table *ren = newLinearSheet(QStringLiteral("N1dRen"), &renSrc);
+        CHECK169(ren && renSrc, "169d (R4C-01): linear fit sheet for the relabel");
+        if (ren && renSrc) {
+            const QString slopeJa = QString::fromUtf8("傾き");
+            const QString icptJa = QString::fromUtf8("切片");
+            ren->column(0)->setTextAt(0, icptJa);
+            ren->column(0)->setTextAt(1, slopeJa);
+            feedR3(renSrc);
+            CHECK169(ren->numRows() == 6, "169d (R4C-01): rows after the relabel " << ren->numRows());
+            CHECK169(ren->column(0)->textAt(0) == icptJa && near169(ren->cell(0, 1), aR3),
+                     "169d (R4C-01): intercept row '" << ren->column(0)->textAt(0).toStdString()
+                                                      << "' = " << ren->cell(0, 1) << ", by hand "
+                                                      << aR3);
+            CHECK169(ren->column(0)->textAt(1) == slopeJa && near169(ren->cell(1, 1), bR3),
+                     "169d (R4C-01): slope row '" << ren->column(0)->textAt(1).toStdString()
+                                                  << "' = " << ren->cell(1, 1) << ", by hand " << bR3);
+            CHECK169(near169(ren->cell(2, 1), 1.0 - rssR3 / sstR3)
+                             && near169(ren->cell(3, 1), rssR3 / 6.0, 1e-5)
+                             && near169(ren->cell(4, 1), rssR3, 1e-5)
+                             && near169(ren->cell(5, 1), 6.0),
+                     "169d (R4C-01): statistics after the relabel " << ren->cell(2, 1) << ", "
+                             << ren->cell(3, 1) << ", " << ren->cell(4, 1) << ", " << ren->cell(5, 1));
+            for (int r = 0; r < ren->numRows(); ++r) {
+                const QString lbl = ren->column(0)->textAt(r);
+                CHECK169(lbl != QStringLiteral("A") && lbl != QStringLiteral("B"),
+                         "169d (R4C-01): the label of row " << r << " was reset to '"
+                                                            << lbl.toStdString() << "'");
+            }
+            CHECK169(!ren->property("torigraph_recalc_stale").toBool(),
+                     "169d (R4C-01): the relabelled sheet was marked stale");
+        }
+
+        // R4C-01: when the statistic rows were relabelled as well, the layout cannot be told
+        // apart from rows moved by an insert/delete. Nothing is written by position into the
+        // relabelled rows, and the sheet is flagged as stale instead of keeping old values
+        // silently.
+        Table *allSrc = nullptr;
+        Table *all = newLinearSheet(QStringLiteral("N1dAll"), &allSrc);
+        CHECK169(all && allSrc, "169d (R4C-01): linear fit sheet for the full relabel");
+        if (all && allSrc) {
+            const QStringList mine = { QStringLiteral("c0"), QStringLiteral("c1"),
+                                       QStringLiteral("c2"), QStringLiteral("c3"),
+                                       QStringLiteral("c4"), QStringLiteral("c5") };
+            std::vector<double> before;
+            for (int r = 0; r < 6; ++r) {
+                all->column(0)->setTextAt(r, mine[r]);
+                before.push_back(all->cell(r, 1));
+            }
+            feedR3(allSrc);
+            bool kept = all->numRows() == 6;
+            for (int r = 0; kept && r < 6; ++r)
+                kept = all->column(0)->textAt(r) == mine[r] && all->cell(r, 1) == before[size_t(r)];
+            CHECK169(kept, "169d (R4C-01): a fully relabelled sheet was rewritten by position");
+            CHECK169(all->property("torigraph_recalc_stale").toBool()
+                             && all->windowLabel().contains(QStringLiteral("[Stale")),
+                     "169d (R4C-01): the fully relabelled sheet is not flagged as stale '"
+                             << all->windowLabel().toStdString() << "'");
         }
     }
 
