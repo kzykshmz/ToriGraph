@@ -193,6 +193,115 @@ using namespace rpc_internal;
 
 namespace {
 
+// graph.export_ole embeds the graph with Arial fonts (the figure style of the slide copy), but
+// that must not rewrite the user's graphs: the fonts the user chose (including Japanese faces)
+// are put back once the OLE payload and its preview are built, and a project that was saved
+// before the call is still reported as saved (no "*" in the title).
+class OleExportArialFontScope
+{
+public:
+    explicit OleExportArialFontScope(ApplicationWindow *app)
+        : d_app(app), d_wasSaved(app && app->saved)
+    {
+    }
+    OleExportArialFontScope(const OleExportArialFontScope &) = delete;
+    OleExportArialFontScope &operator=(const OleExportArialFontScope &) = delete;
+    ~OleExportArialFontScope() { restore(); }
+
+    // Remembers the fonts of `g` (once), then switches them to Arial for the export.
+    void applyArial(Graph *g)
+    {
+        if (!g || !g->plotWidget())
+            return;
+        bool known = false;
+        for (const State &st : d_states) {
+            if (st.graph == g) {
+                known = true;
+                break;
+            }
+        }
+        if (!known)
+            d_states.push_back(capture(g));
+        // In an RPC batch enforceArialGraphFonts() would only mark the graph and change the fonts
+        // at commit, i.e. on the user's graph after the restore below; apply it now instead.
+        BatchExecutionContext &bctx = rpcBatchContext();
+        const bool prevDefer = bctx.deferReplot;
+        bctx.deferReplot = false;
+        enforceArialGraphFonts(g);
+        bctx.deferReplot = prevDefer;
+    }
+    // The call changed the project on purpose (a style preset was applied).
+    void keepProjectModified() { d_keepModified = true; }
+
+private:
+    struct State
+    {
+        QPointer<Graph> graph;
+        QFont scaleFont[QwtPlot::axisCnt];
+        QwtText axisTitle[QwtPlot::axisCnt];
+        bool hasLegend = false;
+        QFont legendFont;
+        QVector<QPair<int, QFont>> markerFonts;
+        QwtText plotTitle;
+    };
+
+    static State capture(Graph *g)
+    {
+        State st;
+        st.graph = g;
+        QwtPlot *plt = g->plotWidget();
+        for (int ax = 0; ax < QwtPlot::axisCnt; ++ax) {
+            st.scaleFont[ax] = plt->axisFont(ax);
+            st.axisTitle[ax] = plt->axisTitle(ax);
+        }
+        if (Legend *leg = g->legend()) {
+            st.hasLegend = true;
+            st.legendFont = leg->font();
+        }
+        for (int key : g->textMarkerKeys()) {
+            if (Legend *tm = g->textMarker(key))
+                st.markerFonts.push_back(qMakePair(key, tm->font()));
+        }
+        st.plotTitle = plt->title();
+        return st;
+    }
+
+    void restore()
+    {
+        for (int i = d_states.size() - 1; i >= 0; --i) {
+            const State &st = d_states.at(i);
+            Graph *g = st.graph.data();
+            QwtPlot *plt = g ? g->plotWidget() : nullptr;
+            if (!plt)
+                continue;
+            for (int ax = 0; ax < QwtPlot::axisCnt; ++ax) {
+                plt->setAxisFont(ax, st.scaleFont[ax]);
+                plt->setAxisTitle(ax, st.axisTitle[ax]);
+            }
+            if (st.hasLegend) {
+                if (Legend *leg = g->legend())
+                    leg->setFont(st.legendFont);
+            }
+            for (const auto &mf : st.markerFonts) {
+                if (Legend *tm = g->textMarker(mf.first))
+                    tm->setFont(mf.second);
+            }
+            plt->setTitle(st.plotTitle);
+            g->syncChildLinkedLayers();
+            plt->updateLayout();
+            g->replot();
+        }
+        d_states.clear();
+        if (d_app && d_wasSaved && !d_keepModified && !d_app->saved)
+            d_app->markProjectSaved();
+    }
+
+    QPointer<ApplicationWindow> d_app;
+    bool d_wasSaved = false;
+    bool d_keepModified = false;
+    QVector<State> d_states;
+};
+
 // Accepts an integer or a fractional point size (12 or 12.9) within [minVal, maxVal].
 double parseBoundedFontPt(const QJsonObject &params, const QString &key, double defaultVal,
                           double minVal, double maxVal)
@@ -5294,6 +5403,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             if (actW->inherits("Graph3D"))
                 targetG3D = static_cast<Graph3D *>(actW);
         }
+        // Arial is applied for the export only; the scope puts the user's fonts back (and keeps
+        // a saved project saved) when this method returns or throws.
+        OleExportArialFontScope arialScope(d_app);
         if (!targetG3D) {
             ml = resolveMultiLayer(d_app, params);
             const QString presetStr = optionalJsonString(params, QStringLiteral("preset")).trimmed();
@@ -5303,6 +5415,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                     ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Apply Style Preset"));
                     applyResolvedStylePreset(ml, spec);
                     undoGuard.commit();
+                    arialScope.keepProjectModified();
                 }
             }
             // Fonts only: lay the layers out again and redraw, but do not run updatePlot(),
@@ -5310,7 +5423,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             // style preset or the legend headroom from the embedded copy (and the graph).
             for (Graph *lg : ml->layersList()) {
                 if (lg) {
-                    enforceArialGraphFonts(lg);
+                    arialScope.applyArial(lg);
                     if (lg->plotWidget())
                         lg->plotWidget()->updateLayout();
                     lg->replot();
@@ -5329,7 +5442,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 if (w && w->inherits("MultiLayer")) {
                     for (Graph *lg : static_cast<MultiLayer *>(w)->layersList()) {
                         if (lg)
-                            enforceArialGraphFonts(lg);
+                            arialScope.applyArial(lg);
                     }
                 }
             }
