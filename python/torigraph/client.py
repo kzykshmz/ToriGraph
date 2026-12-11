@@ -19,7 +19,19 @@ import time
 import warnings
 import weakref
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+    overload,
+)
 
 
 class ToriGraphError(RuntimeError):
@@ -855,6 +867,33 @@ def _name_of(
     if hasattr(obj, "name"):
         return _keep_token_str(obj.name)
     return str(obj)
+
+
+@overload
+def _abs_path(path: None) -> None: ...
+
+
+@overload
+def _abs_path(path: Union[str, "os.PathLike[str]"]) -> str: ...
+
+
+def _abs_path(path: Optional[Union[str, "os.PathLike[str]"]]) -> Optional[str]:
+    """Return ``path`` as an absolute local path for sending to ToriGraph.
+
+    ToriGraph runs with its own working folder (``tg.launch`` uses the folder of
+    ToriGraph.exe), so every file path the SDK sends is resolved here first: a leading
+    ``~`` is expanded and a relative path is taken relative to the current directory of
+    this Python process.  ``None`` stays ``None`` (an omitted optional argument) and an
+    empty string stays empty (the server's "use the default" value).
+    """
+    if path is None:
+        return None
+    text = os.fspath(path)
+    if isinstance(text, bytes):
+        text = os.fsdecode(text)
+    if not text.strip():
+        return text
+    return os.path.abspath(os.path.expanduser(text))
 
 
 def _coerce_col_list(
@@ -1899,7 +1938,7 @@ class TableProxy:
         return self.session.call(
             "table.export_csv",
             table=self.name,
-            path=os.path.abspath(os.fspath(path)),
+            path=_abs_path(path),
             separator=separator,
             header=use_header,
             with_labels=use_header,
@@ -3172,9 +3211,10 @@ class GraphProxy:
         ``.pdf``, ``.svg``, ``.eps``, ``.emf``) unless ``format`` is given.
 
         Args:
-            path: output file; missing folders are created. A relative path is taken
-                relative to the current directory of this Python process (it is made
-                absolute before it is sent, so ToriGraph's own working folder does not matter).
+            path: output file; missing folders are created. ``~`` is expanded and a relative
+                path is taken relative to the current directory of this Python process (it is
+                made absolute before it is sent, so ToriGraph's own working folder does not
+                matter; the same holds for every file path the SDK sends).
             dpi: resolution for raster formats (36-2400). When omitted ToriGraph uses the
                 graph's page dpi (e.g. 600 for the ``isij_85mm`` preset), the same as the GUI;
                 300 for a page without one.
@@ -3191,7 +3231,7 @@ class GraphProxy:
         return self.session.call(
             "graph.export",
             graph=self.name,
-            path=os.path.abspath(os.fspath(path)),
+            path=_abs_path(path),
             dpi=(int(dpi) if dpi is not None else None),
             transparent=transparent,
             format=format,
@@ -3212,7 +3252,7 @@ class GraphProxy:
         return self.session.call(
             "graph.export_ole",
             graph=self.name,
-            emf_path=(os.path.abspath(os.fspath(emf_path)) if emf_path is not None else None),
+            emf_path=_abs_path(emf_path),
             dpi=int(dpi),
             include_base64=include_base64,
             skip_project_stream=skip_project_stream,
@@ -3230,7 +3270,7 @@ class GraphProxy:
     ) -> Dict[str, Any]:
         """Generate a reproducible Python script dict for this graph (`graph.to_python`)."""
         out_p = output_path if output_path is not None else path
-        out_str = os.path.abspath(os.fspath(out_p)) if out_p is not None else None
+        out_str = _abs_path(out_p)
         res = self.session.call(
             "graph.to_python",
             graph=self.name,
@@ -3537,7 +3577,14 @@ class GraphProxy:
 
 
 class Session:
-    """Connected ToriGraph JSON-RPC 2.0 Automation Session."""
+    """Connected ToriGraph JSON-RPC 2.0 Automation Session.
+
+    File paths: every method that takes a file path (open/save/import/export, digitize,
+    VASP files, GUI recordings and screenshots, ...) expands ``~`` and makes a relative
+    path absolute against the current directory of this Python process before sending
+    it, so ``save_project("p.sciprj")`` and ``open_project("p.sciprj")`` refer to the same
+    file no matter which folder ToriGraph itself runs in.
+    """
 
     def __init__(
         self,
@@ -3965,7 +4012,7 @@ class Session:
         force: Optional[bool] = None,
     ) -> Dict[str, Any]:
         return self.call(
-            "app.open_project", path=os.fspath(path), append=append, force=force
+            "app.open_project", path=_abs_path(path), append=append, force=force
         )
 
     def save_project(
@@ -3977,7 +4024,7 @@ class Session:
     ) -> Dict[str, Any]:
         return self.call(
             "app.save_project",
-            path=os.path.abspath(os.fspath(path)) if path is not None else None,
+            path=_abs_path(path),
             compress=compress,
             snapshot=(True if snapshot else None),
         )
@@ -3998,7 +4045,7 @@ class Session:
     ) -> TableProxy:
         res = self.call(
             "app.import_csv",
-            path=os.fspath(path),
+            path=_abs_path(path),
             separator=separator,
             skip_lines=skip_lines,
             header=header,
@@ -4045,7 +4092,7 @@ class Session:
     def import_opj(
         self, path: Union[str, os.PathLike[str]], codec: Optional[str] = ""
     ) -> Dict[str, Any]:
-        return self.call("app.import_opj", path=os.fspath(path), codec=(codec or ""))
+        return self.call("app.import_opj", path=_abs_path(path), codec=(codec or ""))
 
     def import_xlsx(
         self,
@@ -4060,7 +4107,7 @@ class Session:
         workbook named after the file; ``workbook=False`` keeps separate worksheet windows.
         """
         res = self.call(
-            "app.import_xlsx", path=os.fspath(path), sheet=(sheet or ""), workbook=bool(workbook)
+            "app.import_xlsx", path=_abs_path(path), sheet=(sheet or ""), workbook=bool(workbook)
         )
         return [TableProxy(self, str(n)) for n in res.get("tables", [])]
 
@@ -5195,7 +5242,7 @@ class Session:
         return self.call(
             "graph.export_ole",
             graph=_name_of(graph),
-            emf_path=(os.path.abspath(os.fspath(emf_path)) if emf_path is not None else None),
+            emf_path=_abs_path(emf_path),
             dpi=int(dpi),
             include_base64=include_base64,
             skip_project_stream=skip_project_stream,
@@ -5213,7 +5260,7 @@ class Session:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         out_p = output_path if output_path is not None else path
-        out_str = os.path.abspath(os.fspath(out_p)) if out_p is not None else None
+        out_str = _abs_path(out_p)
         res = self.call(
             "graph.to_python",
             graph=_name_of(graph),
@@ -6131,7 +6178,7 @@ class Session:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """Plot VASP / DFT total or projected Density of States (`curvemath.vasp_dos`)."""
-        eff_doscar: Optional[str] = os.fspath(doscar_path) if doscar_path is not None else None
+        eff_doscar: Optional[str] = _abs_path(doscar_path)
         eff_table: Optional[str] = None
         if table is not None:
             if eff_doscar is None and (
@@ -6141,7 +6188,7 @@ class Session:
                     and (os.path.isfile(table) or "/" in table or "\\" in table)
                 )
             ):
-                eff_doscar = os.fspath(table)
+                eff_doscar = _abs_path(table)
             else:
                 eff_table = self._ensure_table_ref(table)
 
@@ -6182,7 +6229,7 @@ class Session:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """Plot VASP / DFT electronic band structure with high-symmetry k-ticks (`curvemath.vasp_bands`)."""
-        eff_eigenval: Optional[str] = os.fspath(eigenval_path) if eigenval_path is not None else None
+        eff_eigenval: Optional[str] = _abs_path(eigenval_path)
         eff_table: Optional[str] = None
         if table is not None:
             if eff_eigenval is None and (
@@ -6192,7 +6239,7 @@ class Session:
                     and (os.path.isfile(table) or "/" in table or "\\" in table)
                 )
             ):
-                eff_eigenval = os.fspath(table)
+                eff_eigenval = _abs_path(table)
             else:
                 eff_table = self._ensure_table_ref(table)
 
@@ -6246,9 +6293,9 @@ class Session:
         if dos_table is not None:
             params["dos_table"] = self._ensure_table_ref(dos_table)
         if eigenval_path is not None:
-            params["eigenval_path"] = str(Path(eigenval_path).resolve())
+            params["eigenval_path"] = _abs_path(eigenval_path)
         if doscar_path is not None:
-            params["doscar_path"] = str(Path(doscar_path).resolve())
+            params["doscar_path"] = _abs_path(doscar_path)
         return self.call("curvemath.vasp_band_dos", **params)
 
     vasp_band_dos = _deprecated_alias("plot_vasp_band_dos", "vasp_band_dos")
@@ -6773,7 +6820,7 @@ class Session:
         eff_path = path if path is not None else image_path
         if eff_path is None:
             raise ValueError("Provide 'path' (or 'image_path') to image file.")
-        return self.call("digitizer.extract", path=os.fspath(eff_path), **kwargs)
+        return self.call("digitizer.extract", path=_abs_path(eff_path), **kwargs)
 
     extract_digitizer = _deprecated_alias("digitize", "extract_digitizer")
     digitize_image = _deprecated_alias("digitize", "digitize_image")
@@ -6800,7 +6847,7 @@ class Session:
     ) -> Dict[str, Any]:
         return self.call(
             "app.grab_gui_diagnostic",
-            path=(os.fspath(path) if path is not None else ""),
+            path=(_abs_path(path) if path is not None else ""),
             **kwargs,
         )
 
@@ -6823,7 +6870,7 @@ class Session:
         """
         return self.call(
             "gui.record_start",
-            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            path=_abs_path(path),
             record_hover=record_hover,
             move_interval_ms=move_interval_ms,
             **kwargs,
@@ -6841,7 +6888,7 @@ class Session:
         :meth:`gui_replay` accepts)."""
         return self.call(
             "gui.record_stop",
-            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            path=_abs_path(path),
             include_recording=include_recording,
             **kwargs,
         )
@@ -6888,14 +6935,14 @@ class Session:
         return self.call(
             "gui.replay",
             recording=rec_obj,
-            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            path=_abs_path(path),
             speed=speed,
             max_gap_ms=max_gap_ms,
             settle_ms=settle_ms,
             timeout_ms=timeout_ms,
             coords=coords,
             shortcuts=shortcuts,
-            screenshot=(os.path.abspath(os.fspath(screenshot)) if screenshot is not None else None),
+            screenshot=_abs_path(screenshot),
             screenshot_target=screenshot_target,
             check=check,
             **kwargs,
@@ -7001,7 +7048,7 @@ class Session:
         """Save a PNG screenshot of 'main', 'active', 'screen', window/objectName, or widget_target."""
         return self.call(
             "gui.screenshot",
-            path=os.path.abspath(os.fspath(path)),
+            path=_abs_path(path),
             target=target,
             widget_target=(dict(widget_target) if widget_target is not None else None),
             **kwargs,
