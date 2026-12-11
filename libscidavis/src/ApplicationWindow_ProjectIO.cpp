@@ -665,6 +665,36 @@ static bool isFirstPassProjectBlockStart(const QString &s)
             || s.left(17) == QLatin1String("<TableStatistics>");
 }
 
+// One line per window the writers count in "<windows>\tN" (Folder::windowCount(true): every
+// table, table statistics, matrix, note, graph and 3D plot of the saved folder tree).
+static bool isProjectWindowBlockStart(const QString &s)
+{
+    return isFirstPassProjectBlockStart(s) || s == QLatin1String("<multiLayer>")
+            || s == QLatin1String("<SurfacePlot>");
+}
+
+// R6F-01: a file cut exactly after a window, folder or workbook line passes every per-block
+// check, so the windows after the cut were dropped without a word (and the complete "<fn>~"
+// was then replaced by the cut copy on the next save). saveFolder(), saveProjectToByteArray()
+// and saveWindowsToByteArray() always end the file with "<log>...</log>", so a project that
+// stops before reaching <log> is truncated when
+//   - it was written by ToriGraph (formula_log_base marker in the header; every such writer
+//     emits the trailer), or
+//   - fewer window blocks were found than its "<windows>" line declares.
+// A file whose <log> trailer is present is never rejected on the count: older SciDAVis/QtiPlot
+// files and hand-written ones may declare a count that does not match their windows. Legacy
+// files without a trailer (hand-written test or script files) still open when all the windows
+// they declare are there.
+static bool projectEndedBeforeLogTrailer(int declaredWindows, int windowBlocks, bool reachedLog,
+                                         bool writtenByToriGraph)
+{
+    if (reachedLog)
+        return false;
+    if (writtenByToriGraph)
+        return true;
+    return declaredWindows > 0 && windowBlocks < declaredWindows;
+}
+
 // Skips the body of a <table>, <matrix>, <note>, or <TableStatistics> block whose opening line
 // `opening` has just been read, with the same framing rules as the first pass, so Pass 2 never
 // misinterprets lines inside Notes/Tables (such as <log>, <multiLayer>, <SurfacePlot>) as
@@ -1659,7 +1689,8 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
     } else
         d_file_version = parseSchemaFileVersion(s, list[0], vl, false);
 
-    ScopedLoadingLogBase logBaseGuard(this, headerHasFormulaLogBase10(s) ? 10 : 0);
+    const bool headerWrittenByToriGraph = headerHasFormulaLogBase10(s);
+    ScopedLoadingLogBase logBaseGuard(this, headerWrittenByToriGraph ? 10 : 0);
 
     QString effectiveProjectName = fn;
     if (isBackupTilde) {
@@ -1706,6 +1737,10 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
 #endif
     }
     int aux = 0, widgets = (list.count() >= 2) ? list[1].toInt() : 0;
+    const int declaredWindows =
+            (list.count() >= 2 && list[0] == QLatin1String("<windows>")) ? list[1].toInt() : -1;
+    int windowBlocks = 0;
+    bool reachedLogTrailer = false;
 
     QString titleBase = tr("Window") + ": ";
     QString title = titleBase + "1/" + QString::number(widgets) + "  ";
@@ -1764,6 +1799,8 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         if (s.isNull())
             break;
         list.clear();
+        if (isFirstPassProjectBlockStart(s))
+            ++windowBlocks;
         if (s.left(8) == "<folder>") {
             list = s.split("\t");
             if (list.count() < 4) {
@@ -1881,6 +1918,8 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         s = t.readLine(1048576); // workaround for safely reading very big lines
         if (s.isNull())
             break;
+        if (isProjectWindowBlockStart(s) && !isFirstPassProjectBlockStart(s))
+            ++windowBlocks;
         if (s.left(8) == "<folder>" || s == "</folder>") {
             applySecondPassFolderMarker(t, s, folderAtMarker, markerKeysValid, current_folder,
                                         projectFolder());
@@ -2012,6 +2051,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             openSurfacePlot(this, list);
             updateProgressStep(aux);
         } else if (s.left(5) == "<log>") { // process analysis information
+            reachedLogTrailer = true;
             if (s.contains(QLatin1String("</log>"))) {
                 logInfo += s.mid(5).section(QLatin1String("</log>"), 0, 0);
             } else {
@@ -2038,6 +2078,12 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
         saved = true;
         close();
         return false;
+    }
+
+    if (!truncatedProject
+        && projectEndedBeforeLogTrailer(declaredWindows, windowBlocks, reachedLogTrailer,
+                                        headerWrittenByToriGraph)) {
+        truncatedProject = true;
     }
 
     if (truncatedProject || property("_tg_load_truncated").toBool()) {
@@ -4963,18 +5009,26 @@ static bool preflightScanLegacyProjectComplete(QFile *file, int fileVersion)
         file->seek(origPos);
         return false;
     }
-    t.readLine(); // header line already verified
+    const bool writtenByToriGraph = headerHasFormulaLogBase10(t.readLine()); // header verified
     if (fileVersion < 73 && !t.atEnd())
         t.readLine();
 
     int folderDepth = 0;
     bool ok = true;
+    int declaredWindows = -1;
+    int windowBlocks = 0;
+    bool reachedLogTrailer = false;
     QString s;
     while (!t.atEnd()) {
         s = t.readLine(1048576);
         if (s.isNull())
             break;
-        if (s.left(8) == QLatin1String("<folder>")) {
+        if (isProjectWindowBlockStart(s))
+            ++windowBlocks;
+        if (declaredWindows < 0 && windowBlocks == 0 && folderDepth == 0
+            && s.startsWith(QLatin1String("<windows>\t"))) {
+            declaredWindows = s.section(QLatin1Char('\t'), 1, 1).toInt();
+        } else if (s.left(8) == QLatin1String("<folder>")) {
             if (s.split(QLatin1Char('\t')).count() < 4) {
                 ok = false;
                 break;
@@ -5116,6 +5170,7 @@ static bool preflightScanLegacyProjectComplete(QFile *file, int fileVersion)
                 break;
             }
         } else if (s.left(5) == QLatin1String("<log>")) {
+            reachedLogTrailer = true;
             if (!s.contains(QLatin1String("</log>"))) {
                 while (s != QLatin1String("</log>") && !s.endsWith(QLatin1String("</log>"))
                        && !t.atEnd()) {
@@ -5132,6 +5187,10 @@ static bool preflightScanLegacyProjectComplete(QFile *file, int fileVersion)
     }
 
     file->seek(origPos);
+    if (ok && projectEndedBeforeLogTrailer(declaredWindows, windowBlocks, reachedLogTrailer,
+                                           writtenByToriGraph)) {
+        ok = false;
+    }
     return ok && (folderDepth == 0);
 }
 
