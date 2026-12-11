@@ -3025,13 +3025,36 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 return 0;
             return -1;
         };
-        const QChar sepsC[4] = { QLatin1Char('\t'), QLatin1Char(','), QLatin1Char(';'),
-                                 QLatin1Char(' ') };
-        const QChar sepsEuro[4] = { QLatin1Char('\t'), QLatin1Char(';'), QLatin1Char(','),
-                                    QLatin1Char(' ') };
-        const QChar(&seps)[4] = (europeanSemicolonDetected || effectiveLocale.decimalPoint() == QLatin1Char(','))
-                ? sepsEuro
-                : sepsC;
+        // A separator the caller chose (the import dialog's ';', ' ', ',' ...) is the separator
+        // the rows are split with below: the data start is searched with it alone. Splitting
+        // "1,5;2,5" at the ',' as well found a wider block than the ';' one and put the header
+        // row "Zeit;Kraft" into a preamble (R3E-01). The dialog's TAB on a file without TABs
+        // is corrected later (autoFixTabOnCsv), so it does not restrict the search.
+        QChar explicitSep;
+        {
+            QString h = separatorHint;
+            if (h == QLatin1String("\\t"))
+                h = QStringLiteral("\t");
+            else if (h == QLatin1String("\\s"))
+                h = QStringLiteral(" ");
+            if (h.size() == 1 && !(autoFixTabOnCsv && h == QLatin1String("\t")))
+                explicitSep = h.at(0);
+        }
+        // With a decimal comma ("0,5", German / French decimal mark chosen, or the system
+        // locale of a European Windows) a ',' cuts the numbers apart: it is tried after the
+        // other separators and only wins with a data start above theirs (a ','-separated file
+        // with decimal points under such a locale still finds its block).
+        const bool decimalCommaLocale = !europeanSemicolonDetected
+                && effectiveLocale.decimalPoint() == QLatin1Char(',');
+        QVector<QChar> seps;
+        if (!explicitSep.isNull())
+            seps = { explicitSep };
+        else if (europeanSemicolonDetected)
+            seps = { QLatin1Char('\t'), QLatin1Char(';'), QLatin1Char(' ') };
+        else if (decimalCommaLocale)
+            seps = { QLatin1Char('\t'), QLatin1Char(';'), QLatin1Char(' '), QLatin1Char(',') };
+        else
+            seps = { QLatin1Char('\t'), QLatin1Char(','), QLatin1Char(';'), QLatin1Char(' ') };
         // Every line holds the same number of TABs (one or more): the TAB is the separator of the
         // whole file, there is no preamble of another shape above the table. A ',' / ';' found
         // inside the cells is then a decimal comma ("0,50<TAB>1,234"), not the separator: splitting
@@ -3057,12 +3080,13 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         bool bestRelaxed = false;
         QChar bestSep;
         for (const QChar sep : seps) {
-            if (europeanSemicolonDetected && sep == QLatin1Char(','))
+            if (explicitSep.isNull() && tabSeparatedFile
+                && (sep == QLatin1Char(',') || sep == QLatin1Char(';')))
                 continue;
-            if (tabSeparatedFile && (sep == QLatin1Char(',') || sep == QLatin1Char(';')))
-                continue;
+            const bool commaAfterOthers = decimalCommaLocale && explicitSep.isNull()
+                    && sep == QLatin1Char(',');
             for (int i = 0; i < lines.size(); ++i) {
-                if (bestStart >= 0 && i > bestStart)
+                if (bestStart >= 0 && (i > bestStart || (commaAfterOthers && i == bestStart)))
                     break; // an earlier block was already found with another separator
                 if (isCommentLineForSep(i, sep, false) || isBangSemicolonComment(i, sep))
                     continue;
@@ -3119,7 +3143,8 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 }
                 if (!ok || (relaxedStart && checkedFollow == 0))
                     continue;
-                if (bestStart < 0 || i < bestStart || (i == bestStart && blockWidth > bestFields)) {
+                if (bestStart < 0 || i < bestStart
+                    || (i == bestStart && !commaAfterOthers && blockWidth > bestFields)) {
                     bestStart = i;
                     bestFields = blockWidth;
                     bestRawFields = blockRawWidth;
@@ -5200,14 +5225,16 @@ future::Table *AsciiTableImportFilter::importLabTextData(const QByteArray &rawBy
                                                          const QString &filePathHint,
                                                          const QString &separatorHint,
                                                          const QString &encodingHint,
-                                                         int unitsRowHint)
+                                                         int unitsRowHint,
+                                                         int keepOriginShortNames)
 {
     return importLabTextDataInternal(rawBytes, tableName, filePathHint, separatorHint,
                                      encodingHint, unitsRowHint, 0 /*ignoredLines*/,
                                      true /*firstRowNamesColumns*/, true /*trimSpaces*/,
                                      false /*simplifySpaces*/, true /*convertToNumeric*/,
                                      QLocale::c(), true /*autoFixTabOnCsv*/,
-                                     true /*detectPreamble*/);
+                                     true /*detectPreamble*/, false /*preambleProbeOnly*/,
+                                     keepOriginShortNames);
 }
 
 future::Table *AsciiTableImportFilter::importVaspTextData(const QByteArray &rawBytes,

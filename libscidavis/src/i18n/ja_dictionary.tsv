@@ -6431,7 +6431,7 @@ Font Size	フォントサイズ
 %n column(s) imported as text	文字列として読んだ列 %n
 %n empty cell(s)	空欄 %n 個
 %n line(s) skipped	読み飛ばした行 %n
-%n pasted cell(s) were not numbers and were left empty.	数値でない %n 個のセルは空欄にしました。
+%n pasted cell(s) were not numbers; their text is kept in the numeric column.	数値でない %n 個のセルは、文字のまま数値列に残しました。
 %n undecodable character(s) - the text encoding may be wrong	文字コードの不一致により %n 文字が正しく読めませんでした
 &Add Sheet	シートを追加(&A)
 &Delete Sheet...	シートを削除(&D)...

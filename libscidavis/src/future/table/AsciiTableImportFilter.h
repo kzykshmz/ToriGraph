@@ -166,11 +166,17 @@ public:
     static future::Table *importSpecTextData(const QString &decodedText, const QString &tableName,
                                              bool convertToNumeric = true,
                                              bool firstRowNamesColumns = true);
+    //! Text import with automatic separator / encoding and preamble detection (no dialog).
+    //! keepOriginShortNames: 1 = Origin naming (short names A, B, C...; the header becomes the
+    //! Long Name), 0 = the header is the short name, -1 = the process-wide default
+    //! (defaultKeepOriginShortNames()). The JSON-RPC import passes 0, so a script finds the
+    //! columns under their header names in either UI style (R3E-02).
     static future::Table *importLabTextData(const QByteArray &rawBytes, const QString &tableName,
                                             const QString &filePathHint = QString(),
                                             const QString &separatorHint = QString(),
                                             const QString &encodingHint = QString(),
-                                            int unitsRowHint = -1 /* -1=auto, 0=none, 1=row2 is units */);
+                                            int unitsRowHint = -1 /* -1=auto, 0=none, 1=row2 is units */,
+                                            int keepOriginShortNames = -1);
     static future::Table *importVaspTextData(const QByteArray &rawBytes, const QString &tableName,
                                              const QString &filePathHint = QString(),
                                              double *outFermiEV = nullptr);

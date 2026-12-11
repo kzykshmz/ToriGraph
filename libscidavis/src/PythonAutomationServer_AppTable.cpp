@@ -3847,7 +3847,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             std::unique_ptr<future::Table> rasFt(AsciiTableImportFilter::importLabTextData(
                     rawBytes, QStringLiteral("RasImportTmp"), absPath,
                     optionalJsonString(params, QStringLiteral("separator")), encodingHint,
-                    unitsRowHint));
+                    unitsRowHint, 0 /*header names, as the other RPC imports (R3E-02)*/));
             if (!rasFt || rasFt->columnCount() <= 0)
                 throwInvalidParams(
                         QStringLiteral("Failed to parse Rigaku .ras data in '%1'.").arg(absPath));
@@ -3973,9 +3973,12 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     && !optionalJsonBool(params, QStringLiteral("comments"), false);
             if (defaultLayout
                 && AsciiTableImportFilter::hasDataPreamble(rawBytes, absPath, encodingHint)) {
+                // The columns are named after the header in either UI style, as the import
+                // below names them for a file without a preamble: a script finds "Time" in
+                // both cases (R3E-02).
                 std::unique_ptr<future::Table> preFt(AsciiTableImportFilter::importLabTextData(
                         rawBytes, QStringLiteral("PreambleImportTmp"), absPath, QString(),
-                        encodingHint, unitsRowHint));
+                        encodingHint, unitsRowHint, 0 /*header names, not A, B...*/));
                 if (preFt && preFt->columnCount() > 0 && preFt->rowCount() > 0) {
                     Table *t = createTableFromImportedColumns(d_app, preFt.get(), reqImportName,
                                                               absPath, QStringLiteral("__pre_col_"));
@@ -6182,7 +6185,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     : encParam;
             std::unique_ptr<future::Table> rasFt(AsciiTableImportFilter::importLabTextData(
                     rawText.toUtf8(), QStringLiteral("RasPasteTmp"), QStringLiteral("paste.ras"),
-                    optionalJsonString(params, QStringLiteral("separator")), encHint, unitsRowHint));
+                    optionalJsonString(params, QStringLiteral("separator")), encHint, unitsRowHint,
+                    0 /*header names, as the other RPC imports (R3E-02)*/));
             if (!rasFt || rasFt->columnCount() <= 0) {
                 throwInvalidParams(
                         QStringLiteral("Failed to parse Rigaku .ras data in table.paste_tsv."));
