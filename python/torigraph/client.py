@@ -893,10 +893,12 @@ def _abs_path(path: Optional[Union[str, "os.PathLike[str]"]]) -> Optional[str]:
         text = os.fsdecode(text)
     if not text.strip():
         return text
-    # Expand only the current user's home ("~", "~/x", "~\x").  On Windows
-    # os.path.expanduser("~draft.sciprj") would become C:\Users\draft.sciprj,
+    # On Windows expand only the current user's home ("~", "~/x", "~\x"):
+    # ntpath.expanduser("~draft.sciprj") would become C:\Users\draft.sciprj,
     # sending a file whose name merely starts with "~" to another folder.
-    if text == "~" or text.startswith(("~/", "~\\")):
+    # POSIX expanduser resolves "~alice/x" through the password database and
+    # leaves names of unknown users alone, so it keeps its full behaviour there.
+    if os.name != "nt" or text == "~" or text.startswith(("~/", "~\\")):
         text = os.path.expanduser(text)
     return os.path.abspath(text)
 

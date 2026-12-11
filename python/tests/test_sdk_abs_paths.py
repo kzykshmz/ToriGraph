@@ -266,3 +266,22 @@ def test_abs_path_helper(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     # (Windows expanduser would turn "~draft.sciprj" into C:\Users\draft.sciprj).
     assert _abs_path("~draft.sciprj") == str(tmp_path / "~draft.sciprj")
     assert _abs_path("~tmp/a.csv") == str(tmp_path / "~tmp" / "a.csv")
+
+
+def test_abs_path_expands_other_users_home_on_posix(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R11V-03: on Linux/macOS "~alice/x" still names alice's home folder."""
+    import os
+
+    from torigraph.client import _abs_path
+
+    seen = []
+
+    def fake_expanduser(p: str) -> str:
+        seen.append(p)
+        return "/home/alice/d.csv" if p == "~alice/d.csv" else p
+
+    monkeypatch.setattr(os, "name", "posix")
+    monkeypatch.setattr(os.path, "expanduser", fake_expanduser)
+    monkeypatch.setattr(os.path, "abspath", lambda p: p)
+    assert _abs_path("~alice/d.csv") == "/home/alice/d.csv"
+    assert seen == ["~alice/d.csv"]
