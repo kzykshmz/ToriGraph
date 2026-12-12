@@ -753,6 +753,7 @@ void TableView::init()
         d_last_desc_edit = d_units_edit;
 
         QWidget *symBar = new QWidget(ui.description_tab);
+        symBar->setObjectName(QStringLiteral("TableDescSymbolBar"));
         QGridLayout *symGrid = new QGridLayout(symBar);
         symGrid->setContentsMargins(0, 1, 0, 1);
         symGrid->setHorizontalSpacing(2);
@@ -780,6 +781,8 @@ void TableView::init()
         for (int si = 0; si < int(sizeof(kWsSyms) / sizeof(kWsSyms[0])); ++si) {
             const auto &sp = kWsSyms[si];
             QToolButton *tb = new QToolButton(symBar);
+            tb->setObjectName(QStringLiteral("TableDescSymBtn_%1").arg(si));
+            tb->setProperty("tgSymSubSupMode", sp.subSupMode);
             tb->setText(QString::fromUtf8(sp.label));
             tb->setAutoRaise(true);
             tb->setFocusPolicy(Qt::NoFocus);
@@ -788,12 +791,6 @@ void TableView::init()
                     "QToolButton { border: 1px solid #CBD5E1; border-radius: 3px;"
                     " background: #F8FAFC; color: #1E293B; padding: 0px 4px; font-size: 10.5pt; }"
                     "QToolButton:hover { background: #DBEAFE; border-color: #60A5FA; }"));
-            if (sp.subSupMode == 1)
-                tb->setToolTip(tr("Unicode Subscript (select digits or insert \xE2\x82\x82)"));
-            else if (sp.subSupMode == 2)
-                tb->setToolTip(tr("Unicode Superscript (select digits or insert \xC2\xB2)"));
-            else
-                tb->setToolTip(tr("Insert Materials Science Symbol / Unit"));
             const QString ins = QString::fromUtf8(sp.insertText);
             const int mode = sp.subSupMode;
             const bool prefUnits = sp.preferUnits;
@@ -1324,40 +1321,47 @@ void TableView::retranslateStrings()
             lbl->setWordWrap(false);
     }
 
-    if (d_btn_role_x) {
-        d_btn_role_x->setText(QStringLiteral("X"));
-        d_btn_role_x->setToolTip(tr("Set selected column(s) as X (Abscissa)"));
+    if (ui.description_tab) {
+        for (QToolButton *tb : ui.description_tab->findChildren<QToolButton *>()) {
+            if (!tb || !tb->property("tgSymSubSupMode").isValid())
+                continue;
+            const int mode = tb->property("tgSymSubSupMode").toInt();
+            QString tip;
+            if (mode == 1)
+                tip = tr("Unicode Subscript (select digits or insert \xE2\x82\x82)");
+            else if (mode == 2)
+                tip = tr("Unicode Superscript (select digits or insert \xC2\xB2)");
+            else
+                tip = tr("Insert Materials Science Symbol / Unit");
+            tb->setToolTip(tip);
+            tb->setAccessibleName(tip);
+        }
     }
-    if (d_btn_role_y) {
-        d_btn_role_y->setText(QStringLiteral("Y"));
-        d_btn_role_y->setToolTip(tr("Set selected column(s) as Y (Ordinate)"));
-    }
-    if (d_btn_role_yerr) {
-        d_btn_role_yerr->setText(QString::fromUtf8("\xC2\xB1Y"));
-        d_btn_role_yerr->setToolTip(tr("Set selected column(s) as Y Error"));
-    }
-    if (d_btn_role_xerr) {
-        d_btn_role_xerr->setText(tr("\xC2\xB1xErr"));
-        d_btn_role_xerr->setToolTip(tr("Set selected column(s) as X Error"));
-    }
-    if (d_btn_role_z) {
-        d_btn_role_z->setText(QStringLiteral("Z"));
-        d_btn_role_z->setToolTip(tr("Set selected column(s) as Z"));
-    }
-    if (d_btn_role_label) {
-        d_btn_role_label->setText(tr("Label"));
-        d_btn_role_label->setToolTip(tr("Set selected column(s) as Text Label"));
-    }
-    if (d_btn_role_none) {
-        d_btn_role_none->setText(tr("Disregard"));
-        d_btn_role_none->setToolTip(tr("Set selected column(s) as Disregard (None)"));
-    }
+
+    auto setRoleStrings = [](QToolButton *btn, const QString &text, const QString &tip) {
+        if (!btn)
+            return;
+        btn->setText(text);
+        btn->setToolTip(tip);
+        btn->setAccessibleName(tip);
+    };
+    setRoleStrings(d_btn_role_x, QStringLiteral("X"), tr("Set selected column(s) as X (Abscissa)"));
+    setRoleStrings(d_btn_role_y, QStringLiteral("Y"), tr("Set selected column(s) as Y (Ordinate)"));
+    setRoleStrings(d_btn_role_yerr, QString::fromUtf8("\xC2\xB1Y"),
+                   tr("Set selected column(s) as Y Error"));
+    setRoleStrings(d_btn_role_xerr, tr("\xC2\xB1xErr"), tr("Set selected column(s) as X Error"));
+    setRoleStrings(d_btn_role_z, QStringLiteral("Z"), tr("Set selected column(s) as Z"));
+    setRoleStrings(d_btn_role_label, tr("Label"), tr("Set selected column(s) as Text Label"));
+    setRoleStrings(d_btn_role_none, tr("Disregard"),
+                   tr("Set selected column(s) as Disregard (None)"));
     if (d_lbl_quick_fx)
         d_lbl_quick_fx->setText(QStringLiteral("F(x) ="));
     if (d_edit_quick_fx) {
         d_edit_quick_fx->setPlaceholderText(tr("e.g. col(\"1\")*2 (Enter)"));
-        d_edit_quick_fx->setToolTip(
-                tr("Enter formula for selected column(s) and press Enter to recalculate"));
+        const QString tip =
+                tr("Enter formula for selected column(s) and press Enter to recalculate");
+        d_edit_quick_fx->setToolTip(tip);
+        d_edit_quick_fx->setAccessibleName(tip);
     }
     if (d_btn_quick_plot_lp) {
         d_btn_quick_plot_lp->setIcon(
@@ -1393,11 +1397,15 @@ void TableView::retranslateStrings()
     }
     if (d_btn_quick_fx_col) {
         d_btn_quick_fx_col->setText(tr("Col"));
-        d_btn_quick_fx_col->setToolTip(tr("Insert column reference col(\"...\")"));
+        const QString tip = tr("Insert column reference col(\"...\")");
+        d_btn_quick_fx_col->setToolTip(tip);
+        d_btn_quick_fx_col->setAccessibleName(tip);
     }
     if (d_btn_quick_fx_func) {
         d_btn_quick_fx_func->setText(tr("Func"));
-        d_btn_quick_fx_func->setToolTip(tr("Insert mathematical function"));
+        const QString tip = tr("Insert mathematical function");
+        d_btn_quick_fx_func->setToolTip(tip);
+        d_btn_quick_fx_func->setAccessibleName(tip);
     }
     if (d_btn_quick_fx_apply) {
         d_btn_quick_fx_apply->setText(QString::fromUtf8("\xE2\x9C\x93"));
@@ -1436,7 +1444,9 @@ void TableView::retranslateStrings()
                     IconLoader::duotoneIcon(QStringLiteral("add-column"), 14, false));
             btnAddCol->setIconSize(QSize(14, 14));
             btnAddCol->setText(tr("+ Add Column"));
-            btnAddCol->setToolTip(tr("Append a new Y column to this worksheet"));
+            const QString tip = tr("Append a new Y column to this worksheet");
+            btnAddCol->setToolTip(tip);
+            btnAddCol->setAccessibleName(tip);
         }
     }
     if (d_quick_bar) {
@@ -1445,8 +1455,9 @@ void TableView::retranslateStrings()
             btnTools->setIcon(IconLoader::duotoneIcon(QStringLiteral("toolbars"), 14, false));
             btnTools->setIconSize(QSize(14, 14));
             btnTools->setText(tr("Tools"));
-            btnTools->setToolTip(
-                    tr("Worksheet Tools (Find/Replace, Fill Down, Re-import)"));
+            const QString tip = tr("Worksheet Tools (Find/Replace, Fill Down, Re-import)");
+            btnTools->setToolTip(tip);
+            btnTools->setAccessibleName(tip);
             if (QMenu *m = btnTools->menu()) {
                 for (QAction *act : m->actions()) {
                     const QString tag = act->data().toString();
@@ -3326,16 +3337,23 @@ void TableView::initWorksheetQuickBar(QWidget *parentWidget)
     };
 
     d_btn_role_x = makeRolePill(QuickRoleX);
+    d_btn_role_x->setObjectName(QStringLiteral("WorksheetRoleXBtn"));
     d_btn_role_y = makeRolePill(QuickRoleY);
+    d_btn_role_y->setObjectName(QStringLiteral("WorksheetRoleYBtn"));
     d_btn_role_yerr = makeRolePill(QuickRoleYErr);
+    d_btn_role_yerr->setObjectName(QStringLiteral("WorksheetRoleYErrBtn"));
     // colour accents keep X / Y / ±Y distinguishable even in the compact layout
     d_btn_role_x->setProperty("wsRoleKind", QStringLiteral("x"));
     d_btn_role_y->setProperty("wsRoleKind", QStringLiteral("y"));
     d_btn_role_yerr->setProperty("wsRoleKind", QStringLiteral("yerr"));
     d_btn_role_xerr = makeRolePill(QuickRoleXErr);
+    d_btn_role_xerr->setObjectName(QStringLiteral("WorksheetRoleXErrBtn"));
     d_btn_role_z = makeRolePill(QuickRoleZ);
+    d_btn_role_z->setObjectName(QStringLiteral("WorksheetRoleZBtn"));
     d_btn_role_label = makeRolePill(QuickRoleLabel);
+    d_btn_role_label->setObjectName(QStringLiteral("WorksheetRoleLabelBtn"));
     d_btn_role_none = makeRolePill(QuickRoleNone);
+    d_btn_role_none->setObjectName(QStringLiteral("WorksheetRoleNoneBtn"));
 
     // Secondary roles live inside the compact More popup so Row 1 never elides to "..."
     d_btn_role_xerr->hide();

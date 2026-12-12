@@ -159,6 +159,8 @@
 #include <QSignalBlocker>
 #include <QPainterPath>
 #include <cmath>
+#include <functional>
+#include <utility>
 
 #include <gsl/gsl_vector.h>
 
@@ -185,6 +187,42 @@ QRect originProCanvasRectForPageHost(const QRect &hostRect)
         return hostRect;
     const int pad = (hostRect.width() >= 140 && hostRect.height() >= 140) ? 12 : 0;
     return hostRect.adjusted(pad, pad, -pad, -pad);
+}
+
+class MultiLayerMenuRefresher : public QObject
+{
+public:
+    MultiLayerMenuRefresher(QMenu *parent, std::function<void()> fn)
+        : QObject(parent), d_fn(std::move(fn))
+    {
+        setObjectName(QStringLiteral("_tg_ml_menu_refresher"));
+    }
+
+    bool event(QEvent *e) override
+    {
+        if (e && e->type() == QEvent::User) {
+            if (d_fn)
+                d_fn();
+            return true;
+        }
+        return QObject::event(e);
+    }
+
+private:
+    std::function<void()> d_fn;
+};
+
+void refreshMenuActions(QToolButton *btn)
+{
+    if (!btn)
+        return;
+    if (QMenu *m = btn->menu()) {
+        if (QObject *r = m->findChild<QObject *>(QStringLiteral("_tg_ml_menu_refresher"),
+                                                 Qt::FindDirectChildrenOnly)) {
+            QEvent ev(QEvent::User);
+            QCoreApplication::sendEvent(r, &ev);
+        }
+    }
 }
 } // namespace
 
@@ -328,8 +366,10 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
     pillLayout->addLayout(layerButtonsBox);
 
     d_add_layer_btn = new QToolButton(d_layer_pill_frame);
+    d_add_layer_btn->setObjectName(QStringLiteral("MultiLayerAddLayerButton"));
     d_add_layer_btn->setText(QStringLiteral("+"));
     d_add_layer_btn->setToolTip(tr("Add Layer"));
+    d_add_layer_btn->setAccessibleName(tr("Add Layer"));
     d_add_layer_btn->setFont(QFont("Arial", 10, QFont::Bold, false));
     d_add_layer_btn->setFixedSize(LayerButton::btnSize(), LayerButton::btnSize());
     d_add_layer_btn->setPopupMode(QToolButton::InstantPopup);
@@ -341,7 +381,7 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
             "QToolButton::menu-indicator { image: none; width: 0px; }"));
     QMenu *addMenu = new QMenu(d_add_layer_btn);
     auto populateAddLayerMenu = [this, addMenu]() {
-        addMenu->clear();
+        MenuDisposal::clearWithSubmenusDeferred(addMenu);
         addMenu->addAction(IconLoader::duotoneIcon(QStringLiteral("plot-double-y"), 18, false),
                            tr("Enable Right-Y Axis on Active Layer (Double-Y)"), this, [this]() {
             Graph *g = activeGraph() ? activeGraph() : layer(1);
@@ -426,6 +466,7 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
                            tr("Page Setup..."), this, [this]() { showPageSetupDialog(); });
     };
     populateAddLayerMenu();
+    new MultiLayerMenuRefresher(addMenu, populateAddLayerMenu);
     connect(addMenu, &QMenu::aboutToShow, this, populateAddLayerMenu);
     d_add_layer_btn->setMenu(addMenu);
     pillLayout->addWidget(d_add_layer_btn);
@@ -747,6 +788,7 @@ MultiLayer::MultiLayer(const QString &label, QWidget *parent, const QString name
                               tr("Page Setup..."), this, [this]() { showPageSetupDialog(); });
     };
     populateStatusMenu();
+    new MultiLayerMenuRefresher(statusMenu, populateStatusMenu);
     connect(statusMenu, &QMenu::aboutToShow, this, populateStatusMenu);
     d_canvas_status_pill->setMenu(statusMenu);
     d_canvas_status_pill->installEventFilter(this);
@@ -2332,13 +2374,17 @@ void MultiLayer::changeEvent(QEvent *event)
 {
     MyWidget::changeEvent(event);
     if (event && event->type() == QEvent::LanguageChange) {
-        if (d_add_layer_btn)
+        if (d_add_layer_btn) {
             d_add_layer_btn->setToolTip(tr("Add Layer"));
+            d_add_layer_btn->setAccessibleName(tr("Add Layer"));
+        }
         if (d_quick_columns_btn) {
             d_quick_columns_btn->setText(tr("Columns") + QStringLiteral(" \u25BE"));
             d_quick_columns_btn->setToolTip(tr("Toggle Plotted Columns on Active Layer"));
             d_quick_columns_btn->setAccessibleName(tr("Toggle Plotted Columns on Active Layer"));
         }
+        refreshMenuActions(d_add_layer_btn);
+        refreshMenuActions(d_canvas_status_pill);
         refreshLayerButtonBadges();
         updateCanvasStatusPill();
     }

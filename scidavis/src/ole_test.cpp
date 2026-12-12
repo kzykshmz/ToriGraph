@@ -160,6 +160,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 186, "runSuite186FirstRunGuideMixedNumericAndTableRetranslate",
       &runSuite186FirstRunGuideMixedNumericAndTableRetranslate },
     { 187, "runSuite187AppWindowFixes", &runSuite187AppWindowFixes },
+    { 190, "runSuite190AppWinUiFixes", &runSuite190AppWinUiFixes },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

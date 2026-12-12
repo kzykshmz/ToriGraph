@@ -298,6 +298,42 @@ int &renamedLookupSuppressionDepth()
 
 namespace {
 
+static void ensureWorkspaceTabCloseWatched(ApplicationWindow *app)
+{
+    if (!app)
+        return;
+    if (!app->d_workspace.property("_tg_ws_child_watched").toBool()) {
+        app->d_workspace.setProperty("_tg_ws_child_watched", true);
+        app->d_workspace.removeEventFilter(app);
+        app->d_workspace.installEventFilter(app);
+    }
+    if (app->d_workspace.viewMode() != QMdiArea::TabbedView)
+        return;
+    for (QTabBar *tb : app->d_workspace.findChildren<QTabBar *>()) {
+        if (!tb)
+            continue;
+        if (!tb->property("_tg_tab_close_watched").toBool()) {
+            tb->setProperty("_tg_tab_close_watched", true);
+            tb->removeEventFilter(app);
+            tb->installEventFilter(app);
+        }
+        for (QAbstractButton *btn : tb->findChildren<QAbstractButton *>()) {
+            if (!btn)
+                continue;
+            const QString objName = btn->objectName();
+            if (objName == QLatin1String("ScrollLeftButton")
+                || objName == QLatin1String("ScrollRightButton")) {
+                continue;
+            }
+            if (!btn->property("_tg_tab_close_watched").toBool()) {
+                btn->setProperty("_tg_tab_close_watched", true);
+                btn->removeEventFilter(app);
+                btn->installEventFilter(app);
+            }
+        }
+    }
+}
+
 static void syncWorkspaceHiddenTabs(ApplicationWindow *app)
 {
     if (!app)
@@ -336,19 +372,8 @@ static void syncWorkspaceHiddenTabs(ApplicationWindow *app)
         }
     }
 
+    ensureWorkspaceTabCloseWatched(app);
     if (QTabBar *tb = app->d_workspace.findChild<QTabBar *>()) {
-        if (!tb->property("_tg_tab_close_watched").toBool()) {
-            tb->setProperty("_tg_tab_close_watched", true);
-            tb->removeEventFilter(app);
-            tb->installEventFilter(app);
-        }
-        for (QAbstractButton *btn : tb->findChildren<QAbstractButton *>()) {
-            if (btn && !btn->property("_tg_tab_close_watched").toBool()) {
-                btn->setProperty("_tg_tab_close_watched", true);
-                btn->removeEventFilter(app);
-                btn->installEventFilter(app);
-            }
-        }
         Folder *curFolder = app->currentFolder();
         for (int i = 0; i < tb->count(); ++i) {
             MyWidget *mw = (i < creationOrder.size())
@@ -646,21 +671,27 @@ ApplicationWindow::ApplicationWindow()
             SLOT(filterExplorerWindows()));
 
     d_btn_explorer_new_folder = new QToolButton(d_explorer_container);
+    d_btn_explorer_new_folder->setObjectName(QStringLiteral("explorerNewFolderButton"));
     d_btn_explorer_new_folder->setAutoRaise(true);
     d_btn_explorer_new_folder->setIcon(IconLoader::load("new-folder"));
     d_btn_explorer_new_folder->setToolTip(tr("New Folder"));
+    d_btn_explorer_new_folder->setAccessibleName(tr("New Folder"));
     connect(d_btn_explorer_new_folder, SIGNAL(clicked()), this, SLOT(addFolder()));
 
     d_btn_explorer_new_table = new QToolButton(d_explorer_container);
+    d_btn_explorer_new_table->setObjectName(QStringLiteral("explorerNewTableButton"));
     d_btn_explorer_new_table->setAutoRaise(true);
     d_btn_explorer_new_table->setIcon(IconLoader::load("new-table"));
     d_btn_explorer_new_table->setToolTip(tr("New Table"));
+    d_btn_explorer_new_table->setAccessibleName(tr("New Table"));
     connect(d_btn_explorer_new_table, SIGNAL(clicked()), this, SLOT(newTable()));
 
     d_btn_explorer_new_graph = new QToolButton(d_explorer_container);
+    d_btn_explorer_new_graph->setObjectName(QStringLiteral("explorerNewGraphButton"));
     d_btn_explorer_new_graph->setAutoRaise(true);
     d_btn_explorer_new_graph->setIcon(IconLoader::load("new-graph"));
     d_btn_explorer_new_graph->setToolTip(tr("New Graph"));
+    d_btn_explorer_new_graph->setAccessibleName(tr("New Graph"));
     connect(d_btn_explorer_new_graph, SIGNAL(clicked()), this, SLOT(newGraph()));
 
     d_btn_tabbed_view = new QToolButton(d_explorer_container);
@@ -670,6 +701,7 @@ ApplicationWindow::ApplicationWindow()
     d_btn_tabbed_view->setText(tr("Tabbed View"));
     d_btn_tabbed_view->setCheckable(true);
     d_btn_tabbed_view->setToolTip(tr("Toggle Tabbed Workspace View"));
+    d_btn_tabbed_view->setAccessibleName(tr("Toggle Tabbed Workspace View"));
     connect(d_btn_tabbed_view, SIGNAL(toggled(bool)), this, SLOT(setTabbedWorkspaceView(bool)));
 
     explorerMainLayout->addLayout(d_explorer_bar_grid);
@@ -776,6 +808,7 @@ ApplicationWindow::ApplicationWindow()
     d_workspace.setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     d_workspace.setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     d_workspace.setActivationOrder(QMdiArea::ActivationHistoryOrder);
+    ensureWorkspaceTabCloseWatched(this);
 
     d_central_container = new QWidget(this);
     d_central_container->setObjectName(QStringLiteral("centralWorkspaceContainer"));
@@ -975,6 +1008,7 @@ ApplicationWindow::ApplicationWindow()
     d_modern_ribbon->setClassicToolbarsVisible(false);
 
     insertTranslatedStrings();
+    ensureWorkspaceTabCloseWatched(this);
 
     actionNextWindow->setShortcut(tr("F5", "next window shortcut"));
     connect(actionNextWindow, SIGNAL(triggered()), &d_workspace, SLOT(activateNextSubWindow()));
@@ -1609,6 +1643,8 @@ Matrix *ApplicationWindow::matrix(const QString &name)
 
 void ApplicationWindow::windowActivated(QMdiSubWindow *w)
 {
+    if (isTabbedWorkspaceView())
+        ensureWorkspaceTabCloseWatched(this);
     QMdiSubWindow *effW = w;
     bool transientFocusLoss = false;
     if (!effW) {
@@ -3245,6 +3281,46 @@ void ApplicationWindow::changeEvent(QEvent *e)
         if (d_command_clear_btn) {
             d_command_clear_btn->setText(tr("Clear"));
             d_command_clear_btn->setAccessibleName(tr("Clear Output"));
+        }
+        if (d_btn_tabbed_view) {
+            d_btn_tabbed_view->setText(tr("Tabbed View"));
+            const QString tip = tr("Toggle Tabbed Workspace vs SubWindows");
+            d_btn_tabbed_view->setToolTip(tip);
+            d_btn_tabbed_view->setAccessibleName(tip);
+        }
+        if (d_btn_explorer_new_folder) {
+            const QString tip = tr("New Folder");
+            d_btn_explorer_new_folder->setToolTip(tip);
+            d_btn_explorer_new_folder->setAccessibleName(tip);
+        }
+        if (d_btn_explorer_new_table) {
+            const QString tip = tr("New Table (Workbook)");
+            d_btn_explorer_new_table->setToolTip(tip);
+            d_btn_explorer_new_table->setAccessibleName(tip);
+        }
+        if (d_btn_explorer_new_graph) {
+            const QString tip = tr("New 2D Graph");
+            d_btn_explorer_new_graph->setToolTip(tip);
+            d_btn_explorer_new_graph->setAccessibleName(tip);
+        }
+        if (d_ribbon_toolbar)
+            d_ribbon_toolbar->setWindowTitle(tr("Modern Ribbon"));
+        for (QTabBar *tb : findChildren<QTabBar *>()) {
+            if (!tb)
+                continue;
+            if (auto *leftB = tb->findChild<QAbstractButton *>(QStringLiteral("ScrollLeftButton"))) {
+                const QString txt = QCoreApplication::translate("QTabBar", "Scroll Left");
+                leftB->setAccessibleName(txt);
+                if (!leftB->toolTip().isEmpty())
+                    leftB->setToolTip(txt);
+            }
+            if (auto *rightB =
+                        tb->findChild<QAbstractButton *>(QStringLiteral("ScrollRightButton"))) {
+                const QString txt = QCoreApplication::translate("QTabBar", "Scroll Right");
+                rightB->setAccessibleName(txt);
+                if (!rightB->toolTip().isEmpty())
+                    rightB->setToolTip(txt);
+            }
         }
     }
 }
@@ -5955,20 +6031,67 @@ ApplicationWindow *ApplicationWindow::loadScript(const QString &fn, const QStrin
 
 bool ApplicationWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (ApplicationWindowInternal::applicationWindowsBeingDestroyed().contains(this))
+        return false;
+    if (event && watched == &d_workspace) {
+        const QEvent::Type et = event->type();
+        if (et == QEvent::ChildPolished) {
+            ensureWorkspaceTabCloseWatched(this);
+        } else if (et == QEvent::ChildAdded && isTabbedWorkspaceView()
+                   && !d_workspace.property("_tg_ws_watch_pending").toBool()) {
+            d_workspace.setProperty("_tg_ws_watch_pending", true);
+            QPointer<ApplicationWindow> self(this);
+            QTimer::singleShot(0, &d_workspace, [self]() {
+                if (self) {
+                    self->d_workspace.setProperty("_tg_ws_watch_pending", QVariant());
+                    ensureWorkspaceTabCloseWatched(self.data());
+                }
+            });
+        }
+    }
     if (event && watched
         && (qobject_cast<QTabBar *>(watched) != nullptr
             || qobject_cast<QAbstractButton *>(watched) != nullptr)) {
-        if (QTabBar *tb = d_workspace.findChild<QTabBar *>()) {
-            if (watched == tb && event->type() == QEvent::ChildAdded) {
-                if (auto *btn = qobject_cast<QAbstractButton *>(
-                            static_cast<QChildEvent *>(event)->child())) {
-                    btn->setProperty("_tg_tab_close_watched", true);
-                    btn->removeEventFilter(this);
-                    btn->installEventFilter(this);
+        for (QTabBar *tb : d_workspace.findChildren<QTabBar *>()) {
+            if (!tb)
+                continue;
+            const QEvent::Type et = event->type();
+            if (watched == tb) {
+                if (et == QEvent::ChildPolished || et == QEvent::LayoutRequest || et == QEvent::Show) {
+                    ensureWorkspaceTabCloseWatched(this);
+                } else if (et == QEvent::ChildAdded) {
+                    if (auto *btn = qobject_cast<QAbstractButton *>(
+                                static_cast<QChildEvent *>(event)->child())) {
+                        const QString objName = btn->objectName();
+                        if (objName != QLatin1String("ScrollLeftButton")
+                            && objName != QLatin1String("ScrollRightButton")) {
+                            btn->setProperty("_tg_tab_close_watched", true);
+                            btn->removeEventFilter(this);
+                            btn->installEventFilter(this);
+                        }
+                    } else if (!tb->property("_tg_tb_watch_pending").toBool()) {
+                        // In Qt 5, QWidgetPrivate::init posts/sends ChildAdded before
+                        // QAbstractButton's constructor runs, so qobject_cast<QAbstractButton *>
+                        // returns nullptr here; follow up once the button is constructed.
+                        tb->setProperty("_tg_tb_watch_pending", true);
+                        QPointer<ApplicationWindow> self(this);
+                        QPointer<QTabBar> tbGuard(tb);
+                        QTimer::singleShot(0, tb, [self, tbGuard]() {
+                            if (tbGuard)
+                                tbGuard->setProperty("_tg_tb_watch_pending", QVariant());
+                            if (self)
+                                ensureWorkspaceTabCloseWatched(self.data());
+                        });
+                    }
                 }
+                break;
             } else if (auto *btn = qobject_cast<QAbstractButton *>(watched)) {
                 if (btn->parentWidget() == tb) {
-                    const QEvent::Type et = event->type();
+                    const QString objName = btn->objectName();
+                    if (objName == QLatin1String("ScrollLeftButton")
+                        || objName == QLatin1String("ScrollRightButton")) {
+                        break;
+                    }
                     const bool mouseClose =
                             (et == QEvent::MouseButtonRelease
                              && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton
@@ -5986,6 +6109,7 @@ bool ApplicationWindow::eventFilter(QObject *watched, QEvent *event)
                                 ws->setProperty("_tg_tab_user_close", QVariant());
                         });
                     }
+                    break;
                 }
             }
         }
