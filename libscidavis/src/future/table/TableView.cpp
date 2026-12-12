@@ -83,6 +83,7 @@
 #include <QMetaObject>
 #include <QStatusBar>
 #include <QStyle>
+#include <QTabBar>
 #include <QToolTip>
 #include <QLocale>
 #include <QMap>
@@ -1266,8 +1267,46 @@ void TableView::changeEvent(QEvent *event)
 void TableView::retranslateStrings()
 {
     ScopedUiFlagGuard guard(d_updating_ui);
-    d_hide_button->setToolTip(tr("Show/hide control tabs"));
+    if (d_hide_button) {
+        const QString hideTip = tr("Show/hide control tabs");
+        d_hide_button->setToolTip(hideTip);
+        d_hide_button->setAccessibleName(hideTip);
+    }
     ui.retranslateUi(d_control_tabs);
+    if (ui.previous_column_button)
+        ui.previous_column_button->setAccessibleName(ui.previous_column_button->toolTip());
+    if (ui.next_column_button)
+        ui.next_column_button->setAccessibleName(ui.next_column_button->toolTip());
+    if (ui.format_box)
+        ui.format_box->setAccessibleName(tr("Column display format selector"));
+    if (ui.digits_box)
+        ui.digits_box->setAccessibleName(tr("Displayed numeric digits or decimal places"));
+    if (ui.thousands_check)
+        ui.thousands_check->setAccessibleName(tr("Use thousands separator in numeric display"));
+    for (QTabBar *tb : findChildren<QTabBar *>()) {
+        if (!tb)
+            continue;
+        if (auto *leftB = tb->findChild<QAbstractButton *>(QStringLiteral("ScrollLeftButton"))) {
+            const QString txt = QCoreApplication::translate("QTabBar", "Scroll Left");
+            leftB->setAccessibleName(txt);
+            if (!leftB->toolTip().isEmpty())
+                leftB->setToolTip(txt);
+        }
+        if (auto *rightB = tb->findChild<QAbstractButton *>(QStringLiteral("ScrollRightButton"))) {
+            const QString txt = QCoreApplication::translate("QTabBar", "Scroll Right");
+            rightB->setAccessibleName(txt);
+            if (!rightB->toolTip().isEmpty())
+                rightB->setToolTip(txt);
+        }
+    }
+    if (d_view_widget && d_view_widget->viewport()) {
+        if (d_origin_pro_style) {
+            d_view_widget->viewport()->setToolTip(
+                    tr("Paste data from Excel (Ctrl+V) or drag and drop a CSV / Excel (.xlsx) file here"));
+        } else {
+            d_view_widget->viewport()->setToolTip(QString());
+        }
+    }
     if (d_long_name_label) {
         d_long_name_label->setText(tr("Long Name:"));
         d_long_name_label->setWordWrap(false);
@@ -1362,15 +1401,21 @@ void TableView::retranslateStrings()
     }
     if (d_btn_quick_fx_apply) {
         d_btn_quick_fx_apply->setText(QString::fromUtf8("\xE2\x9C\x93"));
-        d_btn_quick_fx_apply->setToolTip(tr("Apply formula (Enter)"));
+        const QString tip = tr("Apply formula (Enter)");
+        d_btn_quick_fx_apply->setToolTip(tip);
+        d_btn_quick_fx_apply->setAccessibleName(tip);
     }
     if (d_btn_quick_fx_cancel) {
         d_btn_quick_fx_cancel->setText(QString::fromUtf8("\xC3\x97"));
-        d_btn_quick_fx_cancel->setToolTip(tr("Discard formula edits (Esc)"));
+        const QString tip = tr("Discard formula edits (Esc)");
+        d_btn_quick_fx_cancel->setToolTip(tip);
+        d_btn_quick_fx_cancel->setAccessibleName(tip);
     }
     updateCornerLabelsMinWidth();
     if (d_corner_btn)
         d_corner_btn->update();
+    if (d_origin_tab_bar)
+        d_origin_tab_bar->setAccessibleName(tr("Worksheet Tab Bar"));
     if (d_origin_sheet_prev_btn) {
         d_origin_sheet_prev_btn->setToolTip(tr("Previous Sheet"));
         d_origin_sheet_prev_btn->setAccessibleName(tr("Previous Sheet"));
@@ -1435,8 +1480,9 @@ void TableView::retranslateStrings()
     if (d_quick_bar) {
         if (QToolButton *moreBtn = d_quick_bar->findChild<QToolButton *>(
                     QStringLiteral("WorksheetMoreRoleBtn"))) {
-            moreBtn->setToolTip(
-                    tr("More column plot roles (\xC2\xB1xErr, Z, Label, Disregard)"));
+            const QString moreTip = tr("More column plot roles (\xC2\xB1xErr, Z, Label, Disregard)");
+            moreBtn->setToolTip(moreTip);
+            moreBtn->setAccessibleName(moreTip);
             if (QMenu *m = moreBtn->menu()) {
                 for (QAction *act : m->actions()) {
                     const int rc = act->data().toInt();
@@ -2278,7 +2324,7 @@ void TableView::applyType()
         const bool thousands = ui.thousands_check->isChecked();
         foreach (Column *col, list) {
             col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
-            col->setColumnMode(new_mode);
+            future::Table::changeColumnModeKeepingMixed(col, new_mode);
             Double2StringFilter *filter = static_cast<Double2StringFilter *>(col->outputFilter());
             filter->setNumericFormat(fmtChar);
             filter->setNumDigits(digits);

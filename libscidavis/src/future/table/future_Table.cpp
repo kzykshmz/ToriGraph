@@ -80,6 +80,7 @@
 #include <QRandomGenerator>
 #endif
 
+#include "table/AsciiTableImportFilter.h"
 #include "table/TableModel.h"
 #include "table/TableView.h"
 #include "table/tablecommands.h"
@@ -4528,14 +4529,54 @@ void Table::changeColumnModeKeepingMixed(Column *col, SciDAVis::ColumnMode mode,
         convertColumnToTextKeepingMixed(col);
         return;
     }
-    if (mode == col->columnMode() || mode == SciDAVis::ColumnMode::Numeric
-        || mixedCellTextsMap(col).isEmpty()) {
+    if (mode == col->columnMode()) {
         col->setColumnMode(mode, conversionFilter);
         return;
     }
     Table *owner = nullptr;
     if (AbstractAspect *p = col->parentAspect())
         owner = qobject_cast<Table *>(p);
+    if (mode == SciDAVis::ColumnMode::Numeric) {
+        if (col->columnMode() == SciDAVis::ColumnMode::Text) {
+            QMap<int, QString> candidates;
+            const int rows = col->rowCount();
+            for (int r = 0; r < rows; ++r) {
+                if (col->isInvalid(r))
+                    continue;
+                const QString raw = col->textAt(r);
+                const QString trimmed = raw.trimmed();
+                if (!trimmed.isEmpty() && !AsciiTableImportFilter::isMissingDataToken(trimmed))
+                    candidates.insert(r, raw);
+            }
+            if (candidates.isEmpty()) {
+                col->setColumnMode(mode, conversionFilter);
+                return;
+            }
+            col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
+            col->setColumnMode(mode, conversionFilter);
+            QVariantMap nextMixed = mixedCellTextsMap(col);
+            for (auto it = candidates.constBegin(); it != candidates.constEnd(); ++it) {
+                const int r = it.key();
+                if (r >= 0 && col->isInvalid(r))
+                    nextMixed.insert(QString::number(r), it.value());
+            }
+            if (nextMixed != mixedCellTextsMap(col)) {
+                if (owner)
+                    owner->setMixedCellTextsMapWithUndo(col, nextMixed);
+                else
+                    col->setProperty("_tg_mixed_texts",
+                                     nextMixed.isEmpty() ? QVariant() : QVariant(nextMixed));
+            }
+            col->endMacro();
+            return;
+        }
+        col->setColumnMode(mode, conversionFilter);
+        return;
+    }
+    if (mixedCellTextsMap(col).isEmpty()) {
+        col->setColumnMode(mode, conversionFilter);
+        return;
+    }
     col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
     if (owner)
         owner->clearMixedCellTextsWithUndo(col);

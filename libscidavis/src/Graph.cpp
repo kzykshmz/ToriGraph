@@ -367,6 +367,16 @@ void Graph::reinstallAxisEventFilters()
 
 bool Graph::eventFilter(QObject *watched, QEvent *e)
 {
+    if (e && e->type() == QEvent::LanguageChange && d_plot && scalePicker) {
+        if (auto *sw = qobject_cast<QwtScaleWidget *>(watched)) {
+            for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+                if (d_plot->axisWidget(a) == sw) {
+                    sw->setToolTip(ScalePicker::axisToolTip());
+                    break;
+                }
+            }
+        }
+    }
     if (e && e->type() == QEvent::MouseButtonDblClick && d_plot && scalePicker) {
         const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
         if (me->button() == Qt::LeftButton) {

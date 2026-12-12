@@ -11,6 +11,7 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QEvent>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
@@ -152,19 +153,23 @@ FirstRunGuideCard::FirstRunGuideCard(MultiLayer *graph) : QFrame(graph), d_graph
     d_body->setTextFormat(Qt::RichText);
     d_body->setWordWrap(true);
     layout->addWidget(d_body);
-    auto *row = new QHBoxLayout();
+    auto *footer = new QGridLayout();
+    footer->setObjectName(QStringLiteral("firstRunGuideFooterLayout"));
+    footer->setContentsMargins(0, 0, 0, 0);
+    footer->setHorizontalSpacing(6);
+    footer->setVerticalSpacing(4);
     d_dont_show = new QCheckBox(this);
     d_dont_show->setObjectName(QStringLiteral("firstRunGuideDontShow"));
     d_dont_show->setChecked(false);
-    row->addWidget(d_dont_show);
-    row->addStretch(1);
     d_btn_shortcuts = new QPushButton(this);
     d_btn_shortcuts->setObjectName(QStringLiteral("firstRunGuideShortcuts"));
-    row->addWidget(d_btn_shortcuts);
     d_btn_close = new QPushButton(this);
     d_btn_close->setObjectName(QStringLiteral("firstRunGuideClose"));
-    row->addWidget(d_btn_close);
-    layout->addLayout(row);
+    footer->addWidget(d_dont_show, 0, 0);
+    footer->setColumnStretch(1, 1);
+    footer->addWidget(d_btn_shortcuts, 0, 2);
+    footer->addWidget(d_btn_close, 0, 3);
+    layout->addLayout(footer);
 
     connect(d_btn_close, &QPushButton::clicked, this, &FirstRunGuideCard::closeCard);
     connect(d_btn_shortcuts, &QPushButton::clicked, this, [this]() {
@@ -206,8 +211,11 @@ void FirstRunGuideCard::retranslateUi()
     html += QStringLiteral("</ul>");
     d_body->setText(html);
     d_dont_show->setText(tr("Don't show again"));
+    d_dont_show->setAccessibleName(d_dont_show->text());
     d_btn_shortcuts->setText(tr("All Shortcuts..."));
+    d_btn_shortcuts->setAccessibleName(d_btn_shortcuts->text());
     d_btn_close->setText(tr("Close"));
+    d_btn_close->setAccessibleName(d_btn_close->text());
     adjustSize();
     reposition();
 }
@@ -232,8 +240,39 @@ void FirstRunGuideCard::reposition()
     QWidget *host = parentWidget();
     if (!host)
         return;
-    const int w = qMin(380, qMax(260, host->width() - 40));
+    ensurePolished();
+    const int marginsW = 24;
+    const int chkW = d_dont_show ? d_dont_show->sizeHint().width() : 0;
+    const int shortW = d_btn_shortcuts ? d_btn_shortcuts->sizeHint().width() : 0;
+    const int closeW = d_btn_close ? d_btn_close->sizeHint().width() : 0;
+    const int singleRowW = marginsW + chkW + shortW + closeW + 24;
+    const int maxAvail = qMax(260, host->width() - 40);
+    const int desiredW = qMax(440, singleRowW);
+    const int w = qMin(desiredW, maxAvail);
+    const bool twoRows = (w < singleRowW);
+
+    if (auto *footer = findChild<QGridLayout *>(QStringLiteral("firstRunGuideFooterLayout"))) {
+        const bool wasTwoRows = property("_tg_footer_two_rows").toBool();
+        if (twoRows != wasTwoRows) {
+            setProperty("_tg_footer_two_rows", twoRows);
+            footer->removeWidget(d_dont_show);
+            footer->removeWidget(d_btn_shortcuts);
+            footer->removeWidget(d_btn_close);
+            if (twoRows) {
+                footer->addWidget(d_dont_show, 0, 0, 1, 4, Qt::AlignLeft | Qt::AlignVCenter);
+                footer->addWidget(d_btn_shortcuts, 1, 2);
+                footer->addWidget(d_btn_close, 1, 3);
+            } else {
+                footer->addWidget(d_dont_show, 0, 0);
+                footer->addWidget(d_btn_shortcuts, 0, 2);
+                footer->addWidget(d_btn_close, 0, 3);
+            }
+        }
+    }
+
     setFixedWidth(w);
+    if (layout())
+        layout()->activate();
     adjustSize();
     // Bottom-left of the window content, clear of the frame; the canvas stays visible above.
     const QRect area = host->contentsRect();
