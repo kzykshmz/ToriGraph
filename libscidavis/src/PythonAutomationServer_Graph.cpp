@@ -1275,6 +1275,14 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                          != nullptr);
                 const bool isWeibullAx = g->hasWeibullProbabilityAxis(ax);
                 const bool isCustomAx = g->hasCustomTickLabels(ax);
+                const bool isNumericAxis =
+                        (ax >= 0 && ax < aTypes.size() && aTypes[ax] == Graph::AxisType::Numeric)
+                        && !dynamic_cast<const DateTimeScaleDraw *>(sd)
+                        && !dynamic_cast<const DateScaleDraw *>(sd)
+                        && !dynamic_cast<const TimeScaleDraw *>(sd)
+                        && !dynamic_cast<const WeekDayScaleDraw *>(sd)
+                        && !dynamic_cast<const MonthScaleDraw *>(sd)
+                        && !dynamic_cast<const QwtTextScaleDraw *>(sd);
                 if (isWeibullAx) {
                     g->syncCustomAndWeibullAxes();
                     g->replot();
@@ -1309,7 +1317,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             maxLblPx = std::max(maxLblPx,
                                                 int(std::ceil(horiz ? lsz.width() : lsz.height())));
                         }
-                        if (maxChars >= 7
+                        if (isNumericAxis && maxChars >= 7
                             && (std::abs(hi) >= 1e4 || std::abs(lo) >= 1e4
                                 || (hi != 0.0 && std::abs(hi) <= 1e-3))
                             && plt->axisLabelFormat(ax) == 0) {
@@ -1329,7 +1337,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         const double minStep = span / double(maxIntervals);
                         const double nextStep = niceCeilAxisStep(
                                 (curStep > 0.0 && minStep <= curStep) ? (curStep * 1.6) : minStep);
-                        if (std::isfinite(nextStep) && nextStep > 0.0 && nextStep < span * 0.95) {
+                        const double maxStepLimit = span * (isNumericAxis ? 0.95 : 0.48);
+                        if (std::isfinite(nextStep) && nextStep > 0.0 && nextStep < maxStepLimit) {
                             g->setScale(ax, lo, hi, nextStep, std::max(2, maxIntervals), 1, 0, inv);
                             g->replot();
                             actionsTaken.append(
@@ -2602,6 +2611,7 @@ void sanitizeGraphFunctionCurves(ApplicationWindow *app, Graph *g)
         const int savedXAxis = fc->xAxis();
         const int savedYAxis = fc->yAxis();
         const bool savedVis = fc->isVisible();
+        const bool savedLegend = fc->testItemAttribute(QwtPlotItem::Legend);
         const int savedSymSkip = fc->symbolSkip();
 
         const QString tblName = app->generateUniqueName(QStringLiteral("RpcFitCurve"));
@@ -2624,11 +2634,17 @@ void sanitizeGraphFunctionCurves(ApplicationWindow *app, Graph *g)
         dc->setStyle(savedStyle);
         dc->setAxis(savedXAxis, savedYAxis);
         dc->setVisible(savedVis);
+        dc->setItemAttribute(QwtPlotItem::Legend, savedLegend);
         dc->setSymbolSkip(savedSymSkip);
 
         g->removeCurve(i);
+        Legend *legBeforeInsert = !savedLegend ? g->legend() : nullptr;
+        const QString legendTextBeforeInsert =
+                legBeforeInsert ? legBeforeInsert->text() : QString();
         g->insertPlotItem(dc, Graph::Line);
         g->addFitCurve(dc);
+        if (!savedLegend && legBeforeInsert && g->legend() == legBeforeInsert)
+            legBeforeInsert->setText(legendTextBeforeInsert);
         --i;
     }
 
@@ -2718,13 +2734,26 @@ void harmonizeFitCurveLabelsOnGraph(Graph *g, int curvesBefore, bool hadJapanese
     if (explicitLabel.isEmpty())
         explicitLabel = params.value(QStringLiteral("label")).toString().trimmed();
 
+    int explicitTargetIdx = -1;
+    if (!explicitLabel.isEmpty()) {
+        for (int ci = g->curves() - 1; ci >= std::max(0, curvesBefore); --ci) {
+            QwtPlotCurve *c = g->curve(ci);
+            if (!c || !c->testItemAttribute(QwtPlotItem::Legend))
+                continue;
+            explicitTargetIdx = ci;
+            break;
+        }
+        if (explicitTargetIdx < 0)
+            explicitTargetIdx = g->curves() - 1;
+    }
+
     QHash<int, QString> legendLabelOverrides;
     for (int ci = std::max(0, curvesBefore); ci < g->curves(); ++ci) {
         QwtPlotCurve *c = g->curve(ci);
         if (!c)
             continue;
         auto *dc = dynamic_cast<DataCurve *>(c);
-        if (!explicitLabel.isEmpty() && ci == g->curves() - 1) {
+        if (!explicitLabel.isEmpty() && ci == explicitTargetIdx) {
             if (dc && dc->table()) {
                 const QString tName = dc->table()->name();
                 const QString yFull = dc->title().text();
@@ -2814,6 +2843,57 @@ void sanitizeAllProjectFunctionCurves(ApplicationWindow *app)
         }
     }
 }
+
+namespace {
+QImage captureGraph3DWithFallback(Graph3D *g3d, int dpi = 0)
+{
+    QImage fb;
+    if (!g3d)
+        return fb;
+    g3d->update();
+    QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    if (dpi == 0 && g3d->sp) {
+        g3d->sp->makeCurrent();
+        fb = g3d->sp->grabFramebuffer();
+    }
+    bool hasFg = false;
+    if (!fb.isNull() && fb.width() >= 16 && fb.height() >= 16) {
+        const QImage p = fb.convertToFormat(QImage::Format_ARGB32);
+        const QRgb bg = p.pixel(0, 0);
+        const int bgR = qRed(bg), bgG = qGreen(bg), bgB = qBlue(bg);
+        const int sx = std::max(1, p.width() / 48);
+        const int sy = std::max(1, p.height() / 48);
+        int hits = 0;
+        for (int y = 0; y < p.height() && !hasFg; y += sy) {
+            const QRgb *ln = reinterpret_cast<const QRgb *>(p.constScanLine(y));
+            for (int x = 0; x < p.width(); x += sx) {
+                const QRgb px = ln[x];
+                if (qAlpha(px) > 16
+                    && std::max({ std::abs(qRed(px) - bgR), std::abs(qGreen(px) - bgG),
+                                  std::abs(qBlue(px) - bgB) })
+                            > 8) {
+                    if (++hits >= 12) {
+                        hasFg = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (!hasFg) {
+        QTemporaryFile tmpPng(
+                QDir::temp().filePath(QStringLiteral("torigraph_3dcap_XXXXXX.png")));
+        if (tmpPng.open()) {
+            const QString tmpPath = tmpPng.fileName();
+            tmpPng.close();
+            g3d->exportImage(tmpPath, 100, false, dpi);
+            fb.load(tmpPath);
+            QFile::remove(tmpPath);
+        }
+    }
+    return fb;
+}
+} // namespace
 
 bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString &method,
                                         const QJsonObject &params, QJsonObject &outResult)
@@ -5067,22 +5147,11 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 targetG3D->exportVector(tmp3d, effExt);
             } else if (is3dEmf) {
 #ifdef Q_OS_WIN
-                QImage fb;
-                if (targetG3D->sp) {
-                    targetG3D->sp->makeCurrent();
-                    fb = targetG3D->sp->grabFramebuffer();
-                }
-                if (fb.isNull()) {
-                    QTemporaryFile tmpPng(
-                            QDir::temp().filePath(QStringLiteral("torigraph_3d_XXXXXX.png")));
-                    if (tmpPng.open()) {
-                        const QString tmpPath = tmpPng.fileName();
-                        tmpPng.close();
-                        targetG3D->exportImage(tmpPath, 100, false);
-                        fb.load(tmpPath);
-                        QFile::remove(tmpPath);
-                    }
-                }
+                const int dpi3d = (params.contains(QStringLiteral("dpi"))
+                                   && !params.value(QStringLiteral("dpi")).isNull())
+                        ? parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400)
+                        : 0;
+                const QImage fb = captureGraph3DWithFallback(targetG3D, dpi3d);
                 if (fb.isNull())
                     throwRpcRuntime(QStringLiteral("Failed to capture 3D framebuffer for EMF export."));
                 const auto emfRendered = SciDAVisEmf::renderFromImage(fb);
@@ -5322,13 +5391,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 targetG3D = static_cast<Graph3D *>(actW);
         }
         if (targetG3D) {
-            QImage fb;
-            targetG3D->update();
-            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-            if (targetG3D->sp) {
-                targetG3D->sp->makeCurrent();
-                fb = targetG3D->sp->grabFramebuffer();
-            }
+            const QImage fb = captureGraph3DWithFallback(targetG3D);
+            if (fb.isNull())
+                throwRpcRuntime(QStringLiteral("Failed to render 3D graph image for OLE clipboard."));
             const bool ok = SciDAVisOle::copyImageAsOle(d_app, fb, targetG3D->name());
             outResult[QStringLiteral("ok")] = ok;
             outResult[QStringLiteral("graph")] = targetG3D->name();
@@ -5571,13 +5636,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             targetName = targetG3D->name();
             payload.targetWindow = targetName;
             payload.targetLayer = 0;
-            QImage fb;
-            targetG3D->update();
-            QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-            if (targetG3D->sp) {
-                targetG3D->sp->makeCurrent();
-                fb = targetG3D->sp->grabFramebuffer();
-            }
+            const QImage fb = captureGraph3DWithFallback(targetG3D);
+            if (fb.isNull())
+                throwRpcRuntime(QStringLiteral("Failed to render 3D graph image for OLE export."));
             rg = SciDAVisEmf::renderFromImage(fb);
         } else {
             targetName = ml->name();

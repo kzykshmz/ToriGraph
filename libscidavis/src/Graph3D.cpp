@@ -827,6 +827,10 @@ void Graph3D::addData(Table *table, int xCol, int yCol, int zCol, int type)
         pointStyle = Dots;
         style_ = Qwt3D::USER;
     } else if (type == Trajectory) {
+        pointStyle = None;
+        if (style_ == NOPLOT)
+            style_ = FILLEDMESH;
+        sp->setPlotStyle(style_);
         legendOn = false;
         sp->showColorLegend(legendOn);
     } else {
@@ -2870,7 +2874,7 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                     zLo = pz0;
                     zHi = pz1;
                 }
-                isTrajectory = (style_ == Qwt3D::USER && pointStyle == Graph3D::None);
+                isTrajectory = (pointStyle == Graph3D::None);
             } else if (!isXYZ && cX && cY) {
                 // Ribbon from 2 columns: extrapolate thickness in Y
                 const int n = tbl->numRows();
@@ -3166,10 +3170,20 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     p.setPen(effNum);
     const ProjPt pX0 = projectWorld(xLo, yLo, zLo);
     const ProjPt pX1 = projectWorld(xHi, yLo, zLo);
-    p.drawText(QRectF(pX0.pt.x() - 40, pX0.pt.y() + 4, 80, 20 * renderScale), Qt::AlignCenter,
-               fmtNum(xLo));
-    p.drawText(QRectF(pX1.pt.x() - 40, pX1.pt.y() + 4, 80, 20 * renderScale), Qt::AlignCenter,
-               fmtNum(xHi));
+    const QString xLoText = fmtNum(xLo);
+    const QString xHiText = fmtNum(xHi);
+    const double xTickW0 = qMax(80.0 * renderScale,
+                                numFm.horizontalAdvance(xLoText) + 10.0 * renderScale);
+    const double xTickW1 = qMax(80.0 * renderScale,
+                                numFm.horizontalAdvance(xHiText) + 10.0 * renderScale);
+    const double xTickYOff = 4.0 * renderScale;
+    const double xTickH = qMax(20.0 * renderScale, numFm.height() + 2.0 * renderScale);
+    p.drawText(QRectF(qMax(2.0, pX0.pt.x() - 0.5 * xTickW0), pX0.pt.y() + xTickYOff, xTickW0,
+                      xTickH),
+               Qt::AlignCenter, xLoText);
+    p.drawText(QRectF(qMin(double(w) - 2.0 - xTickW1, pX1.pt.x() - 0.5 * xTickW1),
+                      pX1.pt.y() + xTickYOff, xTickW1, xTickH),
+               Qt::AlignCenter, xHiText);
     const ProjPt pZ0 = projectWorld(xLo, yHi, zLo);
     const ProjPt pZ1 = projectWorld(xLo, yHi, zHi);
     const double z0X = qMax(4.0, pZ0.pt.x() - leftTickGap - leftTickW);
@@ -3273,7 +3287,9 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     p.setFont(lblF);
     p.setPen(effLbl);
     const QFontMetricsF lblFm(lblF);
-    const QPointF xMidPt = 0.5 * (pX0.pt + pX1.pt) + QPointF(0, 22 * renderScale);
+    const double xTitleY = qMin(double(h) - 24.0 * renderScale,
+                                0.5 * (pX0.pt.y() + pX1.pt.y()) + 24.0 * renderScale);
+    const QPointF xMidPt(0.5 * (pX0.pt.x() + pX1.pt.x()), xTitleY);
     p.drawText(QRectF(xMidPt.x() - 90 * renderScale, xMidPt.y(), 180 * renderScale,
                       22 * renderScale),
                Qt::AlignCenter, labels.size() > 0 ? labels.at(0) : QStringLiteral("X"));
@@ -3650,9 +3666,9 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
         if (needSvgFallback) {
             // Fallback for software OpenGL environments (e.g. QT_OPENGL=software / RDP / CI)
             // where legacy GL2PS feedback buffers cannot read from opengl32sw.dll contexts.
-            const QImage fbImg = sp->grabFramebuffer();
-            const int w = qMax(200, fbImg.isNull() ? sp->width() : fbImg.width());
-            const int h = qMax(160, fbImg.isNull() ? sp->height() : fbImg.height());
+            const QImage fbImg = renderExportImage(nullptr, 150);
+            const int w = qMax(200, sp->width() > 0 ? sp->width() : fbImg.width());
+            const int h = qMax(160, sp->height() > 0 ? sp->height() : fbImg.height());
             QByteArray pngBytes;
             if (!fbImg.isNull()) {
                 QBuffer buf(&pngBytes);
@@ -3682,19 +3698,22 @@ bool Graph3D::exportVectorImpl(const QString &fileName, const QString &fileType,
             }
             const QString fontFam = xAxisLabelFont().family().trimmed().isEmpty()
                     ? QStringLiteral("Arial") : xAxisLabelFont().family();
+            const QString textOpacity = !pngBytes.isEmpty()
+                    ? QStringLiteral(" fill-opacity=\"0\"")
+                    : QString();
             if (!title.trimmed().isEmpty()) {
-                svg += QStringLiteral("  <text x=\"%1\" y=\"24\" text-anchor=\"middle\" font-family=\"%2\" font-size=\"14\" fill=\"#000000\">%3</text>\n")
-                               .arg(w / 2).arg(xmlEsc(fontFam)).arg(xmlEsc(title));
+                svg += QStringLiteral("  <text x=\"%1\" y=\"24\" text-anchor=\"middle\" font-family=\"%2\" font-size=\"14\" fill=\"#000000\"%3>%4</text>\n")
+                               .arg(w / 2).arg(xmlEsc(fontFam)).arg(textOpacity).arg(xmlEsc(title));
             }
             const QString xLbl = labels.size() > 0 ? labels.at(0) : QStringLiteral("X");
             const QString yLbl = labels.size() > 1 ? labels.at(1) : QStringLiteral("Y");
             const QString zLbl = labels.size() > 2 ? labels.at(2) : QStringLiteral("Z");
-            svg += QStringLiteral("  <text x=\"%1\" y=\"%2\" text-anchor=\"middle\" font-family=\"%3\" font-size=\"12\" fill=\"#000000\">%4</text>\n")
-                           .arg(w / 2).arg(h - 10).arg(xmlEsc(fontFam)).arg(xmlEsc(xLbl));
-            svg += QStringLiteral("  <text x=\"%1\" y=\"%2\" text-anchor=\"end\" font-family=\"%3\" font-size=\"12\" fill=\"#000000\">%4</text>\n")
-                           .arg(w - 10).arg(h - 28).arg(xmlEsc(fontFam)).arg(xmlEsc(yLbl));
-            svg += QStringLiteral("  <text x=\"16\" y=\"%1\" font-family=\"%2\" font-size=\"12\" fill=\"#000000\">%3</text>\n")
-                           .arg(h / 2).arg(xmlEsc(fontFam)).arg(xmlEsc(zLbl));
+            svg += QStringLiteral("  <text x=\"%1\" y=\"%2\" text-anchor=\"middle\" font-family=\"%3\" font-size=\"12\" fill=\"#000000\"%4>%5</text>\n")
+                           .arg(w / 2).arg(h - 10).arg(xmlEsc(fontFam)).arg(textOpacity).arg(xmlEsc(xLbl));
+            svg += QStringLiteral("  <text x=\"%1\" y=\"%2\" text-anchor=\"end\" font-family=\"%3\" font-size=\"12\" fill=\"#000000\"%4>%5</text>\n")
+                           .arg(w - 10).arg(h - 28).arg(xmlEsc(fontFam)).arg(textOpacity).arg(xmlEsc(yLbl));
+            svg += QStringLiteral("  <text x=\"16\" y=\"%1\" font-family=\"%2\" font-size=\"12\" fill=\"#000000\"%3>%4</text>\n")
+                           .arg(h / 2).arg(xmlEsc(fontFam)).arg(textOpacity).arg(xmlEsc(zLbl));
             svg += QStringLiteral("</svg>\n");
 
             QFile outFile(fileName);

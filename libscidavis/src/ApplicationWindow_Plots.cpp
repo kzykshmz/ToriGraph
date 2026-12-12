@@ -1537,6 +1537,8 @@ Graph3D *ApplicationWindow::dataPlotXYZ(Table *table, int xCol, int yCol, int zC
     plot->setName(label);
 
     customPlot3D(plot);
+    if (type == Graph3D::Trajectory)
+        plot->showColorLegend(false);
     plot->update();
     initPlot3D(plot);
 

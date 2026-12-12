@@ -481,9 +481,17 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut)
                 const QwtText lbl = sd->label(v);
                 if (lbl.isEmpty() || lbl.text().trimmed().isEmpty())
                     continue;
-                const QRect br = sd->boundingLabelRect(sw->font(), v);
+                QRect br = sd->boundingLabelRect(sw->font(), v);
                 if (br.isEmpty())
                     continue;
+                // QwtRichTextEngine wraps HTML tick labels (e.g. "10<sup>-3</sup>") in a
+                // QTextDocument whose default 4 px documentMargin is blank whitespace on all sides.
+                const bool isRichLbl = Qt::mightBeRichText(lbl.text());
+                if (isRichLbl && std::abs(sd->labelRotation()) < 1e-3) {
+                    const int insetX = qMin(4, qMax(0, (br.width() - 4) / 2));
+                    const int insetY = qMin(4, qMax(0, (br.height() - 4) / 2));
+                    br.adjust(insetX, insetY, -insetX, -insetY);
+                }
                 TextElement e;
                 e.kind = ElementKind::TickLabel;
                 e.layer = layerNo;
@@ -517,15 +525,27 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut)
         auto addMarker = [&](Legend *m, ElementKind kind, int key) {
             if (!m || !m->isVisible() || m->text().trimmed().isEmpty())
                 return;
-            const QRect r = m->rect();
+            QRect r = m->rect();
             if (r.width() <= 1 || r.height() <= 1)
                 return;
+            const bool intentionallyOutside = r.left() >= canvasRect.width() - 2
+                    || r.top() >= canvasRect.height() - 2 || r.left() < -2 || r.top() < -2;
+            if (kind == ElementKind::Legend && m->frameStyle() == Legend::None
+                && m->numColumns() <= 1 && !intentionallyOutside) {
+                // Frameless single-column Legend::rect() includes trailing right whitespace
+                // (legendTextRightPad + left_margin + rightSafety >= 16 px) that Legend::draw
+                // itself subtracts when clamping inside the canvas.
+                const double zScale =
+                        plot->displayFontScale() > 0.0 ? plot->displayFontScale() : 1.0;
+                const int trailTrim = qMin(r.width() / 4, qRound(16.0 * zScale));
+                r.setWidth(qMax(1, r.width() - trailTrim));
+            }
             TextElement e;
             e.kind = kind;
             e.layer = layerNo;
             e.markerId = key;
             e.rect = r.translated(canvasRect.topLeft());
-            e.clip = canvasRect.contains(e.rect) ? canvasRect : plotRect;
+            e.clip = intentionallyOutside ? plotRect : canvasRect;
             e.text = shortText(m->text().section(QLatin1Char('\n'), 0, 0));
             out.append(e);
         };

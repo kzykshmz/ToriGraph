@@ -151,6 +151,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 178, "runSuite178GraphExportFormatOverride", &runSuite178GraphExportFormatOverride },
     { 180, "runSuite180JapaneseGraphTextInPdf", &runSuite180JapaneseGraphTextInPdf },
     { 179, "runSuite179PasteBlankSplitOnlyForNumbers", &runSuite179PasteBlankSplitOnlyForNumbers },
+    { 182, "runSuite182PlotAnd3DFixes", &runSuite182PlotAnd3DFixes },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

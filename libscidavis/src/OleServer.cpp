@@ -395,6 +395,31 @@ Graph3D *findTargetGraph3D(ApplicationWindow *app, const QString &targetName,
     return allowFallback ? firstG3d : nullptr;
 }
 
+bool has3DOleFramebufferForeground(const QImage &im)
+{
+    if (im.isNull() || im.width() < 16 || im.height() < 16)
+        return false;
+    const QImage p = im.convertToFormat(QImage::Format_ARGB32);
+    const QRgb bg = p.pixel(0, 0);
+    const int bgR = qRed(bg), bgG = qGreen(bg), bgB = qBlue(bg);
+    const int sx = qMax(1, p.width() / 48);
+    const int sy = qMax(1, p.height() / 48);
+    int hits = 0;
+    for (int y = 0; y < p.height(); y += sy) {
+        const QRgb *ln = reinterpret_cast<const QRgb *>(p.constScanLine(y));
+        for (int x = 0; x < p.width(); x += sx) {
+            const QRgb px = ln[x];
+            if (qAlpha(px) > 16
+                && qMax(qAbs(qRed(px) - bgR), qMax(qAbs(qGreen(px) - bgG), qAbs(qBlue(px) - bgB)))
+                        > 8) {
+                if (++hits >= 12)
+                    return true;
+            }
+        }
+    }
+    return false;
+}
+
 QImage captureGraph3DOleImage(Graph3D *g3d)
 {
     QImage fb;
@@ -409,7 +434,7 @@ QImage captureGraph3DOleImage(Graph3D *g3d)
         g3dGuard->sp->makeCurrent();
         fb = g3dGuard->sp->grabFramebuffer();
     }
-    if (fb.isNull() && g3dGuard) {
+    if (!has3DOleFramebufferForeground(fb) && g3dGuard) {
         QTemporaryFile tmpPng(
                 QDir::temp().filePath(QStringLiteral("torigraph_ole3d_XXXXXX.png")));
         if (tmpPng.open()) {
