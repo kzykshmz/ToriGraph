@@ -1850,27 +1850,39 @@ void applyWorksheetMetadataToGraph(Graph *ag, Table *fallbackTable,
     disambiguateMultiTableLegendLabels(ag);
     ag->updatePlot();
 
-    // Auto-apply categorical X tick labels when the plotted X column is ColumnMode::Text
+    // Auto-apply categorical X tick labels ONLY when the plotted X column itself is
+    // ColumnMode::Text (never override a resolved numeric/date X column with an unrelated
+    // firstXCol() text column on the same worksheet).
     if (style != Graph::Box && style != Graph::Histogram) {
+        bool hasResolvedCurveX = false;
         Column *textXCol = nullptr;
         Table *textXTbl = nullptr;
         for (int i = 0; i < ag->curves(); ++i) {
+            if (ag->curveType(i) == Graph::ErrorBars)
+                continue;
             if (DataCurve *dc = dynamic_cast<DataCurve *>(ag->curve(i))) {
                 Table *ct = dc->table();
                 if (!ct)
                     continue;
-                const int xIdx = ct->colIndex(dc->xColumnName());
+                int xIdx = ct->colIndex(dc->xColumnName());
+                if (xIdx < 0 && !ct->name().isEmpty()) {
+                    const QString prefix = ct->name() + QLatin1Char('_');
+                    if (dc->xColumnName().startsWith(prefix))
+                        xIdx = ct->colIndex(dc->xColumnName().mid(prefix.size()));
+                }
                 if (xIdx >= 0) {
-                    Column *xc = ct->column(xIdx);
-                    if (xc && xc->columnMode() == SciDAVis::ColumnMode::Text) {
-                        textXCol = xc;
-                        textXTbl = ct;
-                        break;
+                    if (Column *xc = ct->column(xIdx)) {
+                        hasResolvedCurveX = true;
+                        if (xc->columnMode() == SciDAVis::ColumnMode::Text) {
+                            textXCol = xc;
+                            textXTbl = ct;
+                            break;
+                        }
                     }
                 }
             }
         }
-        if (!textXCol && fallbackTable) {
+        if (!hasResolvedCurveX && !textXCol && fallbackTable) {
             const int fxIdx = fallbackTable->firstXCol();
             if (fxIdx >= 0) {
                 Column *xc = fallbackTable->column(fxIdx);
