@@ -35,10 +35,53 @@
 #include <QMessageBox>
 #include <QEvent>
 #include <QCloseEvent>
+#include <QMdiArea>
+#include <QMenu>
 #include <QString>
 #include <QLocale>
 #include <QIcon>
 #include <QtDebug>
+
+namespace {
+
+void neutralizeSystemCloseAction(MyWidget *w)
+{
+    if (!w)
+        return;
+    auto stripCloseShortcut = [w](QAction *act) {
+        if (!act || act->isSeparator())
+            return;
+        const QList<QKeySequence> scs = act->shortcuts();
+        const bool hasCloseKey = scs.contains(QKeySequence(Qt::CTRL | Qt::Key_F4))
+                || scs.contains(QKeySequence(Qt::CTRL | Qt::Key_W))
+                || act->shortcut() == QKeySequence::Close;
+        if (!hasCloseKey && !act->property("_tg_sys_close_patched").toBool())
+            return;
+        if (!scs.isEmpty())
+            act->setShortcuts(QList<QKeySequence>());
+        if (!act->property("_tg_sys_close_patched").toBool()) {
+            act->setProperty("_tg_sys_close_patched", true);
+            QObject::disconnect(act, &QAction::triggered, w, nullptr);
+            QPointer<MyWidget> self(w);
+            QObject::connect(act, &QAction::triggered, w, [self]() {
+                if (!self)
+                    return;
+                self->setProperty(MyWidget::kUserCloseRequestProperty, true);
+                self->close();
+                if (self)
+                    self->setProperty(MyWidget::kUserCloseRequestProperty, QVariant());
+            });
+        }
+    };
+    if (QMenu *sysMenu = w->systemMenu()) {
+        for (QAction *act : sysMenu->actions())
+            stripCloseShortcut(act);
+    }
+    for (QAction *act : w->actions())
+        stripCloseShortcut(act);
+}
+
+} // namespace
 
 MyWidget::MyWidget(const QString &label, QWidget *parent, const QString name, Qt::WindowFlags f)
     : QMdiSubWindow(parent, f), parentFolder(nullptr)
@@ -48,6 +91,7 @@ MyWidget::MyWidget(const QString &label, QWidget *parent, const QString name, Qt
     askOnClose = true;
     w_status = Normal;
     setObjectName(QString(name));
+    neutralizeSystemCloseAction(this);
 }
 
 void MyWidget::updateCaption()
@@ -75,6 +119,13 @@ void MyWidget::updateCaption()
 
 void MyWidget::closeEvent(QCloseEvent *e)
 {
+    bool tabUserClose = false;
+    if (QMdiArea *mdi = mdiArea()) {
+        if (mdi->property("_tg_tab_user_close").toBool()) {
+            tabUserClose = true;
+            mdi->setProperty("_tg_tab_user_close", QVariant());
+        }
+    }
     if (askOnClose && !ApplicationWindow::isNonInteractiveContext(this)) {
         // say whether a deletion can be undone (A-1)
         QString undoNote;
@@ -103,8 +154,8 @@ void MyWidget::closeEvent(QCloseEvent *e)
         }
     } else {
         // no question asked: still the user's deletion when they closed the window themselves
-        // (title bar, Ctrl+W, the project explorer); not when the program closes it
-        if (property(kUserCloseRequestProperty).toBool())
+        // (title bar, tab close button, Ctrl+W/Ctrl+F4, the project explorer); not when the program closes it
+        if (property(kUserCloseRequestProperty).toBool() || tabUserClose)
             setProperty(kUserDeleteProperty, true);
         emit closedWindow(this);
         e->accept();
@@ -145,6 +196,7 @@ QString MyWidget::aspect()
 
 void MyWidget::changeEvent(QEvent *event)
 {
+    neutralizeSystemCloseAction(this);
     if (!isHidden() && event->type() == QEvent::WindowStateChange) {
         if (((QWindowStateChangeEvent *)event)->oldState() == windowState())
             return;

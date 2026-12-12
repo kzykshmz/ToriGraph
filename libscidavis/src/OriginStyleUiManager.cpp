@@ -352,6 +352,20 @@ void OriginStyleUiManager::deactivate()
     if (d_app->d_ribbon_toolbar)
         d_app->d_ribbon_toolbar->show();
 
+    // Restore shared classic/ribbon actions that OriginStyleMenus may have disabled
+    // for the previous Origin-mode window before classic customMenu(aw) runs.
+    for (QAction *sharedAct : { d_app->actionCopyGraphFormat, d_app->actionPasteGraphFormat,
+                                d_app->actionFormatPainter, d_app->actionCopyGraphOle,
+                                d_app->actionBatchPlot, d_app->actionUnzoom,
+                                d_app->actionCopyWindow, d_app->actionShowColStatistics,
+                                d_app->actionShowRowStatistics, d_app->actionSaveNote,
+                                d_app->actionReimportData, d_app->actionCloseWindow }) {
+        if (sharedAct)
+            sharedAct->setEnabled(true);
+    }
+    if (d_app->pasteFormatSpecialMenu)
+        d_app->pasteFormatSpecialMenu->setEnabled(true);
+
     MyWidget *aw = d_app->activeWindow();
     d_app->customMenu(aw);
     d_app->customToolBars(aw);

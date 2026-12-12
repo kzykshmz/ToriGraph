@@ -279,7 +279,7 @@ static QString plainAccessibleTextFromToolTip(const QString &tip)
     return name.simplified();
 }
 
-static void syncAutoAccessibleNameFromToolTip(QAbstractButton *ab)
+static void syncAutoAccessibleNameFromToolTip(QAbstractButton *ab, bool fromActionChanged = false)
 {
     if (!ab)
         return;
@@ -292,10 +292,15 @@ static void syncAutoAccessibleNameFromToolTip(QAbstractButton *ab)
     if (!curAcc.isEmpty() && (!hasAuto || curAcc != prevAuto))
         return;
 
-    if (!ab->text().trimmed().isEmpty())
+    const auto *tb = qobject_cast<const QToolButton *>(ab);
+    const bool iconOnlyTool = (tb != nullptr && tb->toolButtonStyle() == Qt::ToolButtonIconOnly);
+    if (!ab->text().trimmed().isEmpty() && !iconOnlyTool)
         return;
 
-    const QString derived = plainAccessibleTextFromToolTip(ab->toolTip());
+    QString rawTip = ab->toolTip();
+    if (fromActionChanged && tb && tb->defaultAction() && !tb->defaultAction()->toolTip().isEmpty())
+        rawTip = tb->defaultAction()->toolTip();
+    const QString derived = plainAccessibleTextFromToolTip(rawTip);
     if (derived.isEmpty()) {
         if (hasAuto) {
             ab->setAccessibleName(QString());
@@ -323,9 +328,9 @@ public:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        if (event && event->type() == QEvent::ToolTipChange) {
+        if (event && (event->type() == QEvent::ToolTipChange || event->type() == QEvent::ActionChanged)) {
             if (auto *ab = qobject_cast<QAbstractButton *>(watched))
-                syncAutoAccessibleNameFromToolTip(ab);
+                syncAutoAccessibleNameFromToolTip(ab, event->type() == QEvent::ActionChanged);
         }
         return false;
     }

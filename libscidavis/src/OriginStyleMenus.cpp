@@ -1925,6 +1925,10 @@ void OriginStyleUiManager::retranslateOriginMenus()
     if (!d_app || !d_has_built_menus_once)
         return;
 
+    // Clear recorded pre-switch classic tooltips so syncOriginShortcutsForWindow()
+    // records fresh translated base tooltips in the new language.
+    d_classic_base_tips.clear();
+
     if (d_menu_file)
         d_menu_file->setTitle(tr("&File"));
     if (d_menu_edit)
@@ -2198,7 +2202,7 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
             return;
         const QString derivedTip = cleanOriginActionTextForTip(act);
         recordClassicBaseTip(act, derivedTip);
-        act->setShortcut(seq);
+        act->setShortcuts(seq.isEmpty() ? QList<QKeySequence>() : QList<QKeySequence>{ seq });
         refreshActionTooltipWithShortcut(act, derivedTip);
     };
 
@@ -2386,8 +2390,11 @@ void OriginStyleUiManager::restoreClassicShortcuts()
     }
     if (d_app->actionCloseAllWindows)
         d_app->actionCloseAllWindows->setShortcut(ApplicationWindow::tr("Ctrl+Q"));
-    if (d_app->actionCloseWindow)
-        d_app->actionCloseWindow->setShortcut(ApplicationWindow::tr("Ctrl+W"));
+    if (d_app->actionCloseWindow) {
+        d_app->actionCloseWindow->setShortcuts(
+                { QKeySequence(ApplicationWindow::tr("Ctrl+W")),
+                  QKeySequence(Qt::CTRL | Qt::Key_F4) });
+    }
     if (d_app->actionCommandPalette)
         d_app->actionCommandPalette->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_K));
     if (d_app->actionLoad)
@@ -2467,4 +2474,5 @@ void OriginStyleUiManager::restoreClassicShortcuts()
 
     for (auto it = d_classic_base_tips.constBegin(); it != d_classic_base_tips.constEnd(); ++it)
         restoreTip(it.key());
+    d_classic_base_tips.clear();
 }

@@ -765,6 +765,7 @@ int runSuite183RuntimeRetranslationAndAccessibleNames(ApplicationWindow *mw);
 int runSuite184StylePresetCatalogAndSdkSync(ApplicationWindow *mw);
 int runSuite185LayoutAndInspectParity(ApplicationWindow *mw);
 int runSuite186FirstRunGuideMixedNumericAndTableRetranslate(ApplicationWindow *mw);
+int runSuite187AppWindowFixes(ApplicationWindow *mw);
 
 //! For a failed keyboard check: which window Qt treats as active, where the focus is, and
 //! which other top-level windows are still shown (a window left by an earlier suite takes the

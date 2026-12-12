@@ -107,6 +107,7 @@
 #include "OpenProjectDialog.h"
 #include "IconLoader.h"
 #include "core/Project.h"
+#include "core/aspectcommands.h"
 #include "core/column/Column.h"
 #include "core/datatypes/Double2StringFilter.h"
 #include "lib/XmlStreamReader.h"
@@ -336,6 +337,18 @@ static void syncWorkspaceHiddenTabs(ApplicationWindow *app)
     }
 
     if (QTabBar *tb = app->d_workspace.findChild<QTabBar *>()) {
+        if (!tb->property("_tg_tab_close_watched").toBool()) {
+            tb->setProperty("_tg_tab_close_watched", true);
+            tb->removeEventFilter(app);
+            tb->installEventFilter(app);
+        }
+        for (QAbstractButton *btn : tb->findChildren<QAbstractButton *>()) {
+            if (btn && !btn->property("_tg_tab_close_watched").toBool()) {
+                btn->setProperty("_tg_tab_close_watched", true);
+                btn->removeEventFilter(app);
+                btn->installEventFilter(app);
+            }
+        }
         Folder *curFolder = app->currentFolder();
         for (int i = 0; i < tb->count(); ++i) {
             MyWidget *mw = (i < creationOrder.size())
@@ -2629,6 +2642,18 @@ void ApplicationWindow::updateWindowLists(MyWidget *w)
         w->setProperty("_tg_geo_filter", true);
         w->installEventFilter(this);
     }
+    if (QMenu *sysMenu = w->systemMenu()) {
+        for (QAction *act : sysMenu->actions()) {
+            if (!act || act->isSeparator())
+                continue;
+            const QList<QKeySequence> scs = act->shortcuts();
+            if (scs.contains(QKeySequence(Qt::CTRL | Qt::Key_F4))
+                || scs.contains(QKeySequence(Qt::CTRL | Qt::Key_W))
+                || act->shortcut() == QKeySequence::Close) {
+                act->setShortcuts(QList<QKeySequence>());
+            }
+        }
+    }
 
     if (hiddenWindows.contains(w)) {
         hiddenWindows.takeAt(hiddenWindows.indexOf(w));
@@ -2730,11 +2755,28 @@ private:
     bool d_pushed = false;
 };
 
-const WindowDeleteUndoCommand *windowDeleteCommandAt(QUndoStack *us, int index)
+bool isWindowDeleteOrRemoveCmd(const QUndoCommand *cmd, int depth = 0)
+{
+    if (!cmd || depth > 4)
+        return false;
+    if (dynamic_cast<const WindowDeleteUndoCommand *>(cmd) != nullptr)
+        return true;
+    if (dynamic_cast<const AspectChildRemoveCmd *>(cmd) != nullptr
+        && dynamic_cast<const AspectChildAddCmd *>(cmd) == nullptr) {
+        return true;
+    }
+    for (int i = 0; i < cmd->childCount(); ++i) {
+        if (isWindowDeleteOrRemoveCmd(cmd->child(i), depth + 1))
+            return true;
+    }
+    return false;
+}
+
+bool windowDeleteCommandAt(QUndoStack *us, int index)
 {
     if (!us || index < 0 || index >= us->count())
-        return nullptr;
-    return dynamic_cast<const WindowDeleteUndoCommand *>(us->command(index));
+        return false;
+    return isWindowDeleteOrRemoveCmd(us->command(index));
 }
 } // namespace
 
@@ -2861,6 +2903,16 @@ void ApplicationWindow::undoHistoryChangedElsewhere()
 {
     if (d_in_window_delete_step)
         return;
+    const bool pendingAspectDelete = property("_tg_pending_aspect_win_delete").toBool();
+    setProperty("_tg_pending_aspect_win_delete", QVariant());
+    if (pendingAspectDelete && d_project && d_project->undoStack()) {
+        QUndoStack *us = d_project->undoStack();
+        if (us->canUndo() && windowDeleteCommandAt(us, us->index() - 1)) {
+            ++d_window_delete_undo_run;
+            d_window_delete_redo_run = 0;
+            return;
+        }
+    }
     d_window_delete_undo_run = 0;
     d_window_delete_redo_run = 0;
 }
@@ -5903,6 +5955,41 @@ ApplicationWindow *ApplicationWindow::loadScript(const QString &fn, const QStrin
 
 bool ApplicationWindow::eventFilter(QObject *watched, QEvent *event)
 {
+    if (event && watched
+        && (qobject_cast<QTabBar *>(watched) != nullptr
+            || qobject_cast<QAbstractButton *>(watched) != nullptr)) {
+        if (QTabBar *tb = d_workspace.findChild<QTabBar *>()) {
+            if (watched == tb && event->type() == QEvent::ChildAdded) {
+                if (auto *btn = qobject_cast<QAbstractButton *>(
+                            static_cast<QChildEvent *>(event)->child())) {
+                    btn->setProperty("_tg_tab_close_watched", true);
+                    btn->removeEventFilter(this);
+                    btn->installEventFilter(this);
+                }
+            } else if (auto *btn = qobject_cast<QAbstractButton *>(watched)) {
+                if (btn->parentWidget() == tb) {
+                    const QEvent::Type et = event->type();
+                    const bool mouseClose =
+                            (et == QEvent::MouseButtonRelease
+                             && static_cast<QMouseEvent *>(event)->button() == Qt::LeftButton
+                             && btn->isEnabled()
+                             && btn->rect().contains(static_cast<QMouseEvent *>(event)->pos()));
+                    const bool keyClose =
+                            (et == QEvent::KeyPress
+                             && (static_cast<QKeyEvent *>(event)->key() == Qt::Key_Space
+                                 || static_cast<QKeyEvent *>(event)->key() == Qt::Key_Return));
+                    if (mouseClose || keyClose) {
+                        d_workspace.setProperty("_tg_tab_user_close", true);
+                        QPointer<QMdiArea> ws(&d_workspace);
+                        QTimer::singleShot(0, &d_workspace, [ws]() {
+                            if (ws)
+                                ws->setProperty("_tg_tab_user_close", QVariant());
+                        });
+                    }
+                }
+            }
+        }
+    }
     if (event && watched == d_explorer_container && event->type() == QEvent::Show) {
         if (!d_suppress_explorer_user_track && !d_headless_mode && this->isVisible()) {
             const bool isSplit = d_modern_ribbon
@@ -6218,6 +6305,14 @@ void ApplicationWindow::handleAspectAdded(const AbstractAspect *parent, int inde
     };
 
     AbstractAspect *aspect = parent->child(index);
+    const bool recordWindowDeleteUndo = !Table::isUndoRedoReplaying() && d_project
+            && !d_project->isUndoSuppressed() && d_project->undoStack() && aspect
+            && aspect->undoStack() == d_project->undoStack()
+            && (qobject_cast<::future::Matrix *>(aspect) != nullptr
+                || qobject_cast<::future::Table *>(aspect) != nullptr);
+    if (recordWindowDeleteUndo)
+        setProperty("_tg_pending_aspect_win_delete", true);
+
     ::future::Matrix *matrix = qobject_cast<::future::Matrix *>(aspect);
     if (matrix) {
         if (Matrix *mtxView = static_cast<Matrix *>(matrix->view())) {
@@ -6255,6 +6350,14 @@ void ApplicationWindow::handleAspectAboutToBeRemoved(const AbstractAspect *paren
     } removalFlag(d_in_aspect_about_to_be_removed);
 
     AbstractAspect *aspect = parent->child(index);
+    const bool recordWindowDeleteUndo = !Table::isUndoRedoReplaying() && d_project
+            && !d_project->isUndoSuppressed() && d_project->undoStack() && aspect
+            && aspect->undoStack() == d_project->undoStack()
+            && (qobject_cast<::future::Matrix *>(aspect) != nullptr
+                || qobject_cast<::future::Table *>(aspect) != nullptr);
+    if (recordWindowDeleteUndo)
+        setProperty("_tg_pending_aspect_win_delete", true);
+
     ::future::Matrix *matrix = qobject_cast<::future::Matrix *>(aspect);
     if (matrix) {
         closeWindow(static_cast<Matrix *>(matrix->view()));

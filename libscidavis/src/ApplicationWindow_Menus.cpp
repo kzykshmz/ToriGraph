@@ -302,10 +302,12 @@ void ApplicationWindow::initToolBars()
     menu_new_aspect->addAction(actionNewFunctionPlot);
     menu_new_aspect->addAction(actionNewSurfacePlot);
     QToolButton *btn_new_aspect = new QToolButton(this);
+    btn_new_aspect->setObjectName(QStringLiteral("ClassicTbFile_NewAspectBtn"));
     btn_new_aspect->setMenu(menu_new_aspect);
     btn_new_aspect->setPopupMode(QToolButton::InstantPopup);
     btn_new_aspect->setIcon(IconLoader::load("file-new"));
     btn_new_aspect->setToolTip(tr("New Aspect"));
+    btn_new_aspect->setAccessibleName(tr("New Aspect"));
     file_tools->addWidget(btn_new_aspect);
 
     file_tools->addAction(actionOpen);
@@ -355,10 +357,12 @@ void ApplicationWindow::initToolBars()
 
     QMenu *menu_layers = new QMenu(this);
     QToolButton *btn_layers = new QToolButton(this);
+    btn_layers->setObjectName(QStringLiteral("ClassicTbGraph_LayersBtn"));
     btn_layers->setMenu(menu_layers);
     btn_layers->setPopupMode(QToolButton::InstantPopup);
     btn_layers->setIcon(IconLoader::load("layer-arrange"));
     btn_layers->setToolTip(tr("Manage layers"));
+    btn_layers->setAccessibleName(tr("Manage layers"));
     graph_tools->addWidget(btn_layers);
 
     menu_layers->addAction(actionAutomaticLayout);
@@ -375,10 +379,12 @@ void ApplicationWindow::initToolBars()
 
     QMenu *menu_curves = new QMenu(this);
     QToolButton *btn_curves = new QToolButton(this);
+    btn_curves->setObjectName(QStringLiteral("ClassicTbGraph_CurvesBtn"));
     btn_curves->setMenu(menu_curves);
     btn_curves->setPopupMode(QToolButton::InstantPopup);
     btn_curves->setIcon(IconLoader::load("plot-line-symbol"));
     btn_curves->setToolTip(tr("Add curves / error bars"));
+    btn_curves->setAccessibleName(tr("Add curves / error bars"));
     graph_tools->addWidget(btn_curves);
 
     menu_curves->addAction(actionShowCurvesDialog);
@@ -387,10 +393,12 @@ void ApplicationWindow::initToolBars()
 
     QMenu *menu_plot_enrichments = new QMenu(this);
     QToolButton *btn_plot_enrichments = new QToolButton(this);
+    btn_plot_enrichments->setObjectName(QStringLiteral("ClassicTbGraph_EnrichmentsBtn"));
     btn_plot_enrichments->setMenu(menu_plot_enrichments);
     btn_plot_enrichments->setPopupMode(QToolButton::InstantPopup);
     btn_plot_enrichments->setIcon(IconLoader::load("text-label"));
     btn_plot_enrichments->setToolTip(tr("Enrichments"));
+    btn_plot_enrichments->setAccessibleName(tr("Enrichments"));
     graph_tools->addWidget(btn_plot_enrichments);
 
     actionAddText = new QAction(tr("Add &Text"), this);
@@ -516,10 +524,12 @@ void ApplicationWindow::initToolBars()
 
     QMenu *menu_plot_linespoints = new QMenu(this);
     QToolButton *btn_plot_linespoints = new QToolButton(this);
+    btn_plot_linespoints->setObjectName(QStringLiteral("ClassicTbPlot_LinesPointsBtn"));
     btn_plot_linespoints->setMenu(menu_plot_linespoints);
     btn_plot_linespoints->setPopupMode(QToolButton::InstantPopup);
     btn_plot_linespoints->setIcon(IconLoader::load("plot-line-symbol"));
     btn_plot_linespoints->setToolTip(tr("Lines and/or symbols"));
+    btn_plot_linespoints->setAccessibleName(tr("Lines and/or symbols"));
     plot_tools->addWidget(btn_plot_linespoints);
     menu_plot_linespoints->addAction(actionPlotL);
     menu_plot_linespoints->addAction(actionPlotP);
@@ -534,9 +544,12 @@ void ApplicationWindow::initToolBars()
 
     QMenu *menu_plot_bars = new QMenu(this);
     QToolButton *btn_plot_bars = new QToolButton(this);
+    btn_plot_bars->setObjectName(QStringLiteral("ClassicTbPlot_BarsBtn"));
     btn_plot_bars->setMenu(menu_plot_bars);
     btn_plot_bars->setPopupMode(QToolButton::InstantPopup);
     btn_plot_bars->setIcon(IconLoader::load("plot-bars"));
+    btn_plot_bars->setToolTip(tr("Bars"));
+    btn_plot_bars->setAccessibleName(tr("Bars"));
     plot_tools->addWidget(btn_plot_bars);
     menu_plot_bars->addAction(actionPlotVerticalBars);
     menu_plot_bars->addAction(actionPlotHorizontalBars);
@@ -552,9 +565,12 @@ void ApplicationWindow::initToolBars()
 
     QMenu *menu_plot_vect = new QMenu(this);
     QToolButton *btn_plot_vect = new QToolButton(this);
+    btn_plot_vect->setObjectName(QStringLiteral("ClassicTbPlot_VectorsBtn"));
     btn_plot_vect->setMenu(menu_plot_vect);
     btn_plot_vect->setPopupMode(QToolButton::InstantPopup);
     btn_plot_vect->setIcon(IconLoader::load("plot-vectors"));
+    btn_plot_vect->setToolTip(tr("Vector"));
+    btn_plot_vect->setAccessibleName(tr("Vector"));
     plot_tools->addWidget(btn_plot_vect);
     menu_plot_vect->addAction(actionPlotVectXYXY);
     menu_plot_vect->addAction(actionPlotVectXYAM);
@@ -824,7 +840,37 @@ void ApplicationWindow::insertTranslatedStrings()
     logWindow.setWindowTitle(tr("Results Log"));
 #ifdef SCRIPTING_CONSOLE
     consoleWindow.setWindowTitle(tr("Command Window"));
+    if (d_command_window_container)
+        d_command_window_container->setAccessibleName(tr("Command Window"));
+    console.setAccessibleName(tr("Command Window Output"));
+    if (d_command_input) {
+        d_command_input->setAccessibleName(tr("Command Input"));
+        d_command_input->setPlaceholderText(
+                tr("Enter Python expression or command (Up/Down for history)..."));
+    }
+    if (d_command_run_btn) {
+        d_command_run_btn->setText(tr("Run"));
+        d_command_run_btn->setAccessibleName(tr("Run Command"));
+    }
+    if (d_command_clear_btn) {
+        d_command_clear_btn->setText(tr("Clear"));
+        d_command_clear_btn->setAccessibleName(tr("Clear Output"));
+    }
 #endif
+    auto syncClassicTbBtn = [this](const char *objName, const QString &tip) {
+        if (QToolButton *btn = findChild<QToolButton *>(QLatin1String(objName))) {
+            btn->setToolTip(tip);
+            btn->setAccessibleName(tip);
+        }
+    };
+    syncClassicTbBtn("ClassicTbFile_NewAspectBtn", tr("New Aspect"));
+    syncClassicTbBtn("ClassicTbGraph_LayersBtn", tr("Manage layers"));
+    syncClassicTbBtn("ClassicTbGraph_CurvesBtn", tr("Add curves / error bars"));
+    syncClassicTbBtn("ClassicTbGraph_EnrichmentsBtn", tr("Enrichments"));
+    syncClassicTbBtn("ClassicTbGraph_GadgetsBtn", tr("Interactive ROI Gadgets"));
+    syncClassicTbBtn("ClassicTbPlot_LinesPointsBtn", tr("Lines and/or symbols"));
+    syncClassicTbBtn("ClassicTbPlot_BarsBtn", tr("Bars"));
+    syncClassicTbBtn("ClassicTbPlot_VectorsBtn", tr("Vector"));
     for (QUndoView *uv : findChildren<QUndoView *>()) {
         if (uv->parentWidget() && uv->parentWidget()->inherits("QDialog"))
             uv->parentWidget()->setWindowTitle(tr("Undo/Redo History"));
@@ -888,8 +934,11 @@ void ApplicationWindow::insertTranslatedStrings()
         stylePresetsMenu->setTitle(tr("St&yle Presets"));
     if (pasteFormatSpecialMenu)
         pasteFormatSpecialMenu->setTitle(tr("Paste Format Spec&ial"));
-    if (d_btn_style_presets_popup)
+    if (d_btn_style_presets_popup) {
         d_btn_style_presets_popup->setToolTip(tr("1-Click Publication & Slide Style Presets"));
+        d_btn_style_presets_popup->setAccessibleName(
+                tr("1-Click Publication & Slide Style Presets"));
+    }
     if (languageMenu)
         languageMenu->setTitle(tr("&Language (言語)"));
     if (uiStyleMenu)
@@ -1409,17 +1458,22 @@ void ApplicationWindow::initMainMenu()
     if (graph_tools) {
         graph_tools->addSeparator();
         QToolButton *btnGadgetsPopup = new QToolButton(this);
+        btnGadgetsPopup->setObjectName(QStringLiteral("ClassicTbGraph_GadgetsBtn"));
         btnGadgetsPopup->setMenu(gadgetsMenu);
         btnGadgetsPopup->setPopupMode(QToolButton::InstantPopup);
         btnGadgetsPopup->setIcon(IconLoader::load("gadget-delta"));
         btnGadgetsPopup->setToolTip(tr("Interactive ROI Gadgets"));
+        btnGadgetsPopup->setAccessibleName(tr("Interactive ROI Gadgets"));
         graph_tools->addWidget(btnGadgetsPopup);
 
         d_btn_style_presets_popup = new QToolButton(this);
+        d_btn_style_presets_popup->setObjectName(QStringLiteral("ClassicTbGraph_StylePresetsBtn"));
         d_btn_style_presets_popup->setMenu(stylePresetsMenu);
         d_btn_style_presets_popup->setPopupMode(QToolButton::InstantPopup);
         d_btn_style_presets_popup->setIcon(IconLoader::load("layer-arrange"));
         d_btn_style_presets_popup->setToolTip(tr("1-Click Publication & Slide Style Presets"));
+        d_btn_style_presets_popup->setAccessibleName(
+                tr("1-Click Publication & Slide Style Presets"));
         graph_tools->addWidget(d_btn_style_presets_popup);
 
         graph_tools->addAction(actionCopyGraphFormat);
@@ -1897,6 +1951,10 @@ void ApplicationWindow::customMenu(MyWidget *w)
     actionNoteEvaluate->setEnabled(false);
 
     if (w) {
+        if (actionCloseWindow)
+            actionCloseWindow->setEnabled(true);
+        if (actionCopyWindow)
+            actionCopyWindow->setEnabled(true);
         actionPrintAllPlots->setEnabled(projectHas2DPlots());
         actionPrint->setEnabled(true);
         actionCutSelection->setEnabled(true);
@@ -1923,6 +1981,20 @@ void ApplicationWindow::customMenu(MyWidget *w)
 
             exportPlot->setEnabled(true);
             actionShowExportASCIIDialog->setEnabled(false);
+            if (actionCopyGraphFormat)
+                actionCopyGraphFormat->setEnabled(true);
+            if (actionPasteGraphFormat)
+                actionPasteGraphFormat->setEnabled(true);
+            if (actionFormatPainter)
+                actionFormatPainter->setEnabled(true);
+            if (pasteFormatSpecialMenu)
+                pasteFormatSpecialMenu->setEnabled(true);
+            if (actionCopyGraphOle)
+                actionCopyGraphOle->setEnabled(true);
+            if (actionBatchPlot)
+                actionBatchPlot->setEnabled(true);
+            if (actionUnzoom)
+                actionUnzoom->setEnabled(true);
             // file->setItemEnabled (closeID,true);
 
             MenuDisposal::clearDeferred(format);
@@ -1996,6 +2068,10 @@ void ApplicationWindow::customMenu(MyWidget *w)
 
             actionShowExportASCIIDialog->setEnabled(true);
             exportPlot->setEnabled(false);
+            if (actionShowColStatistics)
+                actionShowColStatistics->setEnabled(true);
+            if (actionShowRowStatistics)
+                actionShowRowStatistics->setEnabled(true);
             // file->setItemEnabled (closeID,true);
 
             MenuDisposal::clearWithSubmenusDeferred(tableMenu);
@@ -2067,6 +2143,8 @@ void ApplicationWindow::customMenu(MyWidget *w)
             desiredMenus << matrixMenu;
         } else if (w->inherits("Note")) {
             actionSaveTemplate->setEnabled(false);
+            if (actionSaveNote)
+                actionSaveNote->setEnabled(true);
             actionNoteExecute->setEnabled(true);
             actionNoteExecuteAll->setEnabled(true);
             actionNoteEvaluate->setEnabled(true);
@@ -4321,7 +4399,8 @@ void ApplicationWindow::createActions()
     connect(actionRename, SIGNAL(triggered()), this, SLOT(renameActiveWindow()));
 
     actionCloseWindow = new QAction(IconLoader::load("close"), tr("Close Win&dow"), this);
-    actionCloseWindow->setShortcut(tr("Ctrl+W"));
+    actionCloseWindow->setShortcuts(
+            { QKeySequence(tr("Ctrl+W")), QKeySequence(Qt::CTRL | Qt::Key_F4) });
     connect(actionCloseWindow, SIGNAL(triggered()), this, SLOT(closeActiveWindow()));
 
     actionDeleteLayer = new QAction(IconLoader::load("clear"), tr("Remo&ve Layer"), this);
@@ -5898,7 +5977,12 @@ void ApplicationWindow::translateActionsStrings()
     actionRename->setText(tr("&Rename Window"));
 
     actionCloseWindow->setText(tr("Close Win&dow"));
-    actionCloseWindow->setShortcut(tr("Ctrl+W"));
+    actionCloseWindow->setShortcuts(
+            { QKeySequence(tr("Ctrl+W")), QKeySequence(Qt::CTRL | Qt::Key_F4) });
+    if (QAction *zoom100 = findChild<QAction *>(QStringLiteral("actionPageZoom100"),
+                                              Qt::FindDirectChildrenOnly)) {
+        zoom100->setText(tr("View at 100%"));
+    }
 
     actionDeleteLayer->setText(tr("Remo&ve Layer"));
     actionDeleteLayer->setShortcut(tr("Ctrl+Alt+R"));
