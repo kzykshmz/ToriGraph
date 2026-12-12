@@ -1066,63 +1066,139 @@ void Matrix::updateFunctionDoc()
             scriptEnv->mathFunctionDoc(ui.add_function_combobox->currentText()));
 }
 
-void Matrix::showMatrixValuesDialog()
+namespace {
+
+void retranslateMatrixValuesDialog(QDialog *dlg, Matrix *mat)
 {
-    if (!d_future_matrix)
+    if (!dlg || !mat)
         return;
 
-    auto updateGuideLabel = [this](QLabel *guideLabel) {
-        if (!guideLabel)
-            return;
+    dlg->setAccessibleName(Matrix::tr("Set Matrix Values Dialog"));
+    dlg->setWindowTitle(Matrix::tr("Set Matrix Values - %1").arg(mat->name()));
+
+    if (auto *guideGroup =
+                dlg->findChild<QGroupBox *>(QStringLiteral("matrixValuesVarGuideGroup"))) {
+        guideGroup->setTitle(Matrix::tr("Matrix Coordinates and Variables"));
+        guideGroup->setAccessibleName(Matrix::tr("Matrix Coordinates and Variables Guide"));
+    }
+
+    if (auto *guideLbl = dlg->findChild<QLabel *>(QStringLiteral("matrixValuesVarGuideLabel"))) {
+        guideLbl->setAccessibleName(Matrix::tr("Matrix Formula Variables Reference"));
         const QString rangeInfo =
-                tr("Dimensions: %1 rows x %2 cols | X range: [%3, %4] | Y range: [%5, %6]")
-                        .arg(numRows())
-                        .arg(numCols())
-                        .arg(xStart(), 0, 'g', 6)
-                        .arg(xEnd(), 0, 'g', 6)
-                        .arg(yStart(), 0, 'g', 6)
-                        .arg(yEnd(), 0, 'g', 6);
-        const QString varGuide = tr(
+                Matrix::tr("Dimensions: %1 rows x %2 cols | X range: [%3, %4] | Y range: [%5, %6]")
+                        .arg(mat->numRows())
+                        .arg(mat->numCols())
+                        .arg(mat->xStart(), 0, 'g', 6)
+                        .arg(mat->xEnd(), 0, 'g', 6)
+                        .arg(mat->yStart(), 0, 'g', 6)
+                        .arg(mat->yEnd(), 0, 'g', 6);
+        const QString varGuide = Matrix::tr(
                 "<b>Variables:</b><br>"
                 "<code>x</code> = X coordinate along columns (<code>xStart</code>..<code>xEnd</code>)<br>"
                 "<code>y</code> = Y coordinate along rows (<code>yStart</code>..<code>yEnd</code>)<br>"
                 "<code>i</code> / <code>row</code> = 1-based row index (1..%1)<br>"
                 "<code>j</code> / <code>col</code> = 1-based column index (1..%2)<br>"
                 "<code>cell(i, j)</code> = value at row <code>i</code>, column <code>j</code>")
-                                         .arg(numRows())
-                                         .arg(numCols());
-        guideLabel->setText(varGuide + QStringLiteral("<br><small>") + rangeInfo
-                            + QStringLiteral("</small>"));
+                                         .arg(mat->numRows())
+                                         .arg(mat->numCols());
+        guideLbl->setText(varGuide + QStringLiteral("<br><small>") + rangeInfo
+                          + QStringLiteral("</small>"));
+    }
+
+    struct BtnAccSpec {
+        const char *objName;
+        const char *accText;
     };
+    static const BtnAccSpec kVarBtnSpecs[] = {
+        { "matrixInsertXBtn", "Insert x coordinate variable" },
+        { "matrixInsertYBtn", "Insert y coordinate variable" },
+        { "matrixInsertIBtn", "Insert 1-based row index i" },
+        { "matrixInsertJBtn", "Insert 1-based column index j" },
+        { "matrixInsertCellBtn", "Insert cell(i, j) reference" },
+    };
+    for (const BtnAccSpec &sp : kVarBtnSpecs) {
+        if (auto *btn = dlg->findChild<QPushButton *>(QString::fromLatin1(sp.objName)))
+            btn->setAccessibleName(Matrix::tr(sp.accText));
+    }
+
+    if (auto *fnCombo = dlg->findChild<QComboBox *>(QStringLiteral("matrixValuesFuncCombo")))
+        fnCombo->setAccessibleName(Matrix::tr("Matrix Formula Function Selector"));
+
+    if (auto *fnAddBtn = dlg->findChild<QPushButton *>(QStringLiteral("matrixValuesAddFuncBtn"))) {
+        fnAddBtn->setText(Matrix::tr("Insert Function"));
+        fnAddBtn->setAccessibleName(Matrix::tr("Insert Selected Function"));
+    }
+
+    if (auto *formulaLbl = dlg->findChild<QLabel *>(QStringLiteral("matrixValuesFormulaLabel"))) {
+        formulaLbl->setText(Matrix::tr("Formula:"));
+        formulaLbl->setAccessibleName(Matrix::tr("Matrix Formula Label"));
+    }
+
+    if (auto *formulaEdit =
+                dlg->findChild<ScriptEdit *>(QStringLiteral("matrixValuesFormulaEdit")))
+        formulaEdit->setAccessibleName(Matrix::tr("Matrix Values Formula Editor"));
+
+    if (auto *btnBox =
+                dlg->findChild<QDialogButtonBox *>(QStringLiteral("matrixValuesButtonBox")))
+        btnBox->setAccessibleName(Matrix::tr("Matrix Values Dialog Actions"));
+    if (auto *okBtn = dlg->findChild<QPushButton *>(QStringLiteral("matrixValuesOkBtn")))
+        okBtn->setAccessibleName(Matrix::tr("Apply Matrix Formula and Close"));
+    if (auto *applyBtn = dlg->findChild<QPushButton *>(QStringLiteral("matrixValuesApplyBtn")))
+        applyBtn->setAccessibleName(Matrix::tr("Apply Matrix Formula"));
+    if (auto *cancelBtn = dlg->findChild<QPushButton *>(QStringLiteral("matrixValuesCancelBtn")))
+        cancelBtn->setAccessibleName(Matrix::tr("Cancel Matrix Values Dialog"));
+}
+
+class MatrixValuesDialogLangFilter : public QObject
+{
+public:
+    MatrixValuesDialogLangFilter(QDialog *dlg, Matrix *mat)
+        : QObject(dlg), d_dlg(dlg), d_mat(mat)
+    {
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (watched == d_dlg && event && event->type() == QEvent::LanguageChange && d_mat)
+            retranslateMatrixValuesDialog(d_dlg, d_mat.data());
+        return false;
+    }
+
+private:
+    QDialog *d_dlg = nullptr;
+    QPointer<Matrix> d_mat;
+};
+
+} // namespace
+
+void Matrix::showMatrixValuesDialog()
+{
+    if (!d_future_matrix)
+        return;
 
     if (!d_values_dialog) {
         QDialog *dlg = new QDialog(this);
         dlg->setObjectName(QStringLiteral("MatrixValuesDialog"));
-        dlg->setAccessibleName(tr("Set Matrix Values Dialog"));
-        dlg->setWindowTitle(tr("Set Matrix Values - %1").arg(name()));
         dlg->setModal(false);
         dlg->resize(520, 390);
 
         auto *rootLayout = new QVBoxLayout(dlg);
 
-        auto *guideGroup = new QGroupBox(tr("Matrix Coordinates and Variables"), dlg);
+        auto *guideGroup = new QGroupBox(dlg);
         guideGroup->setObjectName(QStringLiteral("matrixValuesVarGuideGroup"));
-        guideGroup->setAccessibleName(tr("Matrix Coordinates and Variables Guide"));
         auto *guideLayout = new QVBoxLayout(guideGroup);
         auto *guideLbl = new QLabel(guideGroup);
         guideLbl->setObjectName(QStringLiteral("matrixValuesVarGuideLabel"));
-        guideLbl->setAccessibleName(tr("Matrix Formula Variables Reference"));
         guideLbl->setWordWrap(true);
         guideLbl->setTextFormat(Qt::RichText);
         guideLayout->addWidget(guideLbl);
         rootLayout->addWidget(guideGroup);
 
         auto *insertRow = new QHBoxLayout();
-        auto addVarBtn = [&](const QString &label, const QString &token, const QString &objName,
-                             const QString &accName) {
+        auto addVarBtn = [&](const QString &label, const QString &token, const QString &objName) {
             auto *btn = new QPushButton(label, dlg);
             btn->setObjectName(objName);
-            btn->setAccessibleName(accName);
             connect(btn, &QPushButton::clicked, dlg, [dlg, token]() {
                 if (auto *ed = dlg->findChild<ScriptEdit *>(
                             QStringLiteral("matrixValuesFormulaEdit"))) {
@@ -1132,27 +1208,21 @@ void Matrix::showMatrixValuesDialog()
             });
             insertRow->addWidget(btn);
         };
-        addVarBtn(QStringLiteral("x"), QStringLiteral("x"), QStringLiteral("matrixInsertXBtn"),
-                  tr("Insert x coordinate variable"));
-        addVarBtn(QStringLiteral("y"), QStringLiteral("y"), QStringLiteral("matrixInsertYBtn"),
-                  tr("Insert y coordinate variable"));
-        addVarBtn(QStringLiteral("i"), QStringLiteral("i"), QStringLiteral("matrixInsertIBtn"),
-                  tr("Insert 1-based row index i"));
-        addVarBtn(QStringLiteral("j"), QStringLiteral("j"), QStringLiteral("matrixInsertJBtn"),
-                  tr("Insert 1-based column index j"));
+        addVarBtn(QStringLiteral("x"), QStringLiteral("x"), QStringLiteral("matrixInsertXBtn"));
+        addVarBtn(QStringLiteral("y"), QStringLiteral("y"), QStringLiteral("matrixInsertYBtn"));
+        addVarBtn(QStringLiteral("i"), QStringLiteral("i"), QStringLiteral("matrixInsertIBtn"));
+        addVarBtn(QStringLiteral("j"), QStringLiteral("j"), QStringLiteral("matrixInsertJBtn"));
         addVarBtn(QStringLiteral("cell(i, j)"), QStringLiteral("cell(i, j)"),
-                  QStringLiteral("matrixInsertCellBtn"), tr("Insert cell(i, j) reference"));
+                  QStringLiteral("matrixInsertCellBtn"));
 
         auto *fnCombo = new QComboBox(dlg);
         fnCombo->setObjectName(QStringLiteral("matrixValuesFuncCombo"));
-        fnCombo->setAccessibleName(tr("Matrix Formula Function Selector"));
         if (scriptEnv)
             fnCombo->addItems(scriptEnv->mathFunctions());
         insertRow->addWidget(fnCombo, 1);
 
-        auto *fnAddBtn = new QPushButton(tr("Insert Function"), dlg);
+        auto *fnAddBtn = new QPushButton(dlg);
         fnAddBtn->setObjectName(QStringLiteral("matrixValuesAddFuncBtn"));
-        fnAddBtn->setAccessibleName(tr("Insert Selected Function"));
         connect(fnAddBtn, &QPushButton::clicked, dlg, [dlg, fnCombo]() {
             if (auto *ed = dlg->findChild<ScriptEdit *>(
                         QStringLiteral("matrixValuesFormulaEdit"))) {
@@ -1163,14 +1233,12 @@ void Matrix::showMatrixValuesDialog()
         insertRow->addWidget(fnAddBtn);
         rootLayout->addLayout(insertRow);
 
-        auto *formulaLbl = new QLabel(tr("Formula:"), dlg);
+        auto *formulaLbl = new QLabel(dlg);
         formulaLbl->setObjectName(QStringLiteral("matrixValuesFormulaLabel"));
-        formulaLbl->setAccessibleName(tr("Matrix Formula Label"));
         rootLayout->addWidget(formulaLbl);
 
         auto *formulaEdit = new ScriptEdit(scriptEnv, dlg);
         formulaEdit->setObjectName(QStringLiteral("matrixValuesFormulaEdit"));
-        formulaEdit->setAccessibleName(tr("Matrix Values Formula Editor"));
         formulaEdit->setAcceptRichText(false);
         formulaEdit->setLineWrapMode(QTextEdit::WidgetWidth);
         rootLayout->addWidget(formulaEdit, 1);
@@ -1190,20 +1258,14 @@ void Matrix::showMatrixValuesDialog()
         auto *btnBox = new QDialogButtonBox(
                 QDialogButtonBox::Ok | QDialogButtonBox::Apply | QDialogButtonBox::Cancel, dlg);
         btnBox->setObjectName(QStringLiteral("matrixValuesButtonBox"));
-        btnBox->setAccessibleName(tr("Matrix Values Dialog Actions"));
-        if (QPushButton *okBtn = btnBox->button(QDialogButtonBox::Ok)) {
+        if (QPushButton *okBtn = btnBox->button(QDialogButtonBox::Ok))
             okBtn->setObjectName(QStringLiteral("matrixValuesOkBtn"));
-            okBtn->setAccessibleName(tr("Apply Matrix Formula and Close"));
-        }
         if (QPushButton *applyBtn = btnBox->button(QDialogButtonBox::Apply)) {
             applyBtn->setObjectName(QStringLiteral("matrixValuesApplyBtn"));
-            applyBtn->setAccessibleName(tr("Apply Matrix Formula"));
             connect(applyBtn, &QPushButton::clicked, dlg, applyCurrent);
         }
-        if (QPushButton *cancelBtn = btnBox->button(QDialogButtonBox::Cancel)) {
+        if (QPushButton *cancelBtn = btnBox->button(QDialogButtonBox::Cancel))
             cancelBtn->setObjectName(QStringLiteral("matrixValuesCancelBtn"));
-            cancelBtn->setAccessibleName(tr("Cancel Matrix Values Dialog"));
-        }
         connect(btnBox, &QDialogButtonBox::accepted, dlg, [dlg, applyCurrent]() {
             applyCurrent();
             dlg->accept();
@@ -1217,19 +1279,17 @@ void Matrix::showMatrixValuesDialog()
             dlg->accept();
         });
 
+        dlg->installEventFilter(new MatrixValuesDialogLangFilter(dlg, this));
         d_values_dialog = dlg;
     }
 
-    if (auto *guideLbl =
-                d_values_dialog->findChild<QLabel *>(QStringLiteral("matrixValuesVarGuideLabel")))
-        updateGuideLabel(guideLbl);
+    retranslateMatrixValuesDialog(d_values_dialog, this);
     if (auto *formulaEdit = d_values_dialog->findChild<ScriptEdit *>(
                 QStringLiteral("matrixValuesFormulaEdit"))) {
         formulaEdit->setPlainText(formula());
         formulaEdit->selectAll();
         formulaEdit->setFocus();
     }
-    d_values_dialog->setWindowTitle(tr("Set Matrix Values - %1").arg(name()));
     d_values_dialog->show();
     d_values_dialog->raise();
     d_values_dialog->activateWindow();

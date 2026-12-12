@@ -1626,12 +1626,15 @@ void OriginStyleUiManager::updateResponsiveToolbarBreaks()
             && d_app->toolBarArea(d_tb_standard) == Qt::TopToolBarArea
             && d_app->toolBarArea(d_tb_column) == Qt::TopToolBarArea;
     if (bothTop) {
-        d_tb_standard->ensurePolished();
-        d_tb_column->ensurePolished();
-        if (d_tb_standard->layout())
-            d_tb_standard->layout()->invalidate();
-        if (d_tb_column->layout())
-            d_tb_column->layout()->invalidate();
+        for (QToolBar *tb : { d_tb_standard, d_tb_column }) {
+            tb->ensurePolished();
+            for (QWidget *cw : tb->findChildren<QWidget *>()) {
+                if (cw)
+                    cw->ensurePolished();
+            }
+            if (tb->layout())
+                tb->layout()->invalidate();
+        }
     }
     const int stdLayW = (d_tb_standard && d_tb_standard->layout())
             ? d_tb_standard->layout()->sizeHint().width()
@@ -1647,7 +1650,14 @@ void OriginStyleUiManager::updateResponsiveToolbarBreaks()
         d_tb_standard->updateGeometry();
     }
     const bool curBreak = d_app->toolBarBreak(d_tb_column);
-    if (needBreak == d_narrow_col_tb_break && needBreak == curBreak && !minWChanged)
+    auto isExtBtnStuck = [](QToolBar *tb, int layW) -> bool {
+        if (!tb || !tb->isVisible() || tb->width() < layW)
+            return false;
+        QToolButton *eb = tb->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"));
+        return eb && eb->isVisible();
+    };
+    const bool extStuck = isExtBtnStuck(d_tb_standard, stdLayW) || isExtBtnStuck(d_tb_column, colLayW);
+    if (needBreak == d_narrow_col_tb_break && needBreak == curBreak && !minWChanged && !extStuck)
         return;
     d_narrow_col_tb_break = needBreak;
     if (needBreak && !curBreak)
@@ -1657,6 +1667,23 @@ void OriginStyleUiManager::updateResponsiveToolbarBreaks()
     if (d_app->layout()) {
         d_app->layout()->invalidate();
         d_app->layout()->activate();
+    }
+    for (QToolBar *tb : { d_tb_standard, d_tb_column }) {
+        if (tb && tb->isVisible() && tb->layout()) {
+            const int layW = tb->layout()->sizeHint().width();
+            QToolButton *eb =
+                    tb->findChild<QToolButton *>(QStringLiteral("qt_toolbar_ext_button"));
+            // Qt5 QToolBar hide/restore transitions can leave both WA_WState_Visible and
+            // WA_WState_Hidden set on qt_toolbar_ext_button, causing hide() to short-circuit.
+            if (eb && eb->isVisible() && tb->width() >= layW) {
+                if (eb->isHidden())
+                    eb->setAttribute(Qt::WA_WState_Hidden, false);
+                eb->hide();
+            }
+            tb->layout()->invalidate();
+            tb->layout()->setGeometry(tb->rect());
+            tb->updateGeometry();
+        }
     }
 }
 
@@ -1746,20 +1773,20 @@ void OriginStyleUiManager::updateToolbarsForWindow(MyWidget *w)
 
 void OriginStyleUiManager::retranslateOriginToolbars()
 {
-    if (d_tb_standard)
-        d_tb_standard->setWindowTitle(tr("Standard"));
-    if (d_tb_column)
-        d_tb_column->setWindowTitle(tr("Column"));
-    if (d_tb_format)
-        d_tb_format->setWindowTitle(tr("Format"));
-    if (d_tb_tools)
-        d_tb_tools->setWindowTitle(tr("Tools"));
-    if (d_tb_2dgraphs)
-        d_tb_2dgraphs->setWindowTitle(tr("2D Graphs"));
-    if (d_tb_graph)
-        d_tb_graph->setWindowTitle(tr("Graph"));
+    auto retranslateToolbar = [](QToolBar *tb, const QString &title) {
+        if (!tb)
+            return;
+        tb->setWindowTitle(title);
+        tb->setAccessibleName(title);
+    };
+    retranslateToolbar(d_tb_standard, tr("Standard"));
+    retranslateToolbar(d_tb_column, tr("Column"));
+    retranslateToolbar(d_tb_format, tr("Format"));
+    retranslateToolbar(d_tb_tools, tr("Tools"));
+    retranslateToolbar(d_tb_2dgraphs, tr("2D Graphs"));
+    retranslateToolbar(d_tb_graph, tr("Graph"));
     if (d_tb_object_edit) {
-        d_tb_object_edit->setWindowTitle(tr("Object Edit"));
+        retranslateToolbar(d_tb_object_edit, tr("Object Edit"));
         for (QToolButton *b : d_tb_object_edit->findChildren<QToolButton *>()) {
             if (!b)
                 continue;
@@ -1771,15 +1798,17 @@ void OriginStyleUiManager::retranslateOriginToolbars()
             }
         }
     }
-    if (d_tb_torigraph)
-        d_tb_torigraph->setWindowTitle(tr("ToriGraph"));
+    retranslateToolbar(d_tb_torigraph, tr("ToriGraph"));
     if (d_std_switch_ui_btn) {
         d_std_switch_ui_btn->setText(tr("Ribbon"));
         d_std_switch_ui_btn->setAccessibleName(tr("Switch to ToriGraph UI (Ribbon)"));
         d_std_switch_ui_btn->setToolTip(tr("Switch to ToriGraph UI (Ribbon)"));
     }
-    if (d_std_import_btn)
-        d_std_import_btn->setToolTip(tr("Import..."));
+    if (d_std_import_btn) {
+        const QString importTip = tr("Import...");
+        d_std_import_btn->setToolTip(importTip);
+        d_std_import_btn->setAccessibleName(importTip);
+    }
     if (d_std_import_menu) {
         for (QAction *act : d_std_import_menu->actions()) {
             if (!act)

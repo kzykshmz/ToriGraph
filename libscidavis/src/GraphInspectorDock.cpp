@@ -1763,6 +1763,7 @@ void GraphInspectorDock::buildUi()
     hdrTopRow->addWidget(d_header_title_lbl, 1);
 
     d_btn_pin = new QToolButton(d_header_bar);
+    d_btn_pin->setObjectName(QStringLiteral("InspectorPinBtn"));
     d_btn_pin->setCheckable(true);
     d_btn_pin->setAutoRaise(true);
     d_btn_pin->setFixedSize(22, 22);
@@ -1774,6 +1775,7 @@ void GraphInspectorDock::buildUi()
     hdrTopRow->addWidget(d_btn_pin);
 
     d_btn_collapse = new QToolButton(d_header_bar);
+    d_btn_collapse->setObjectName(QStringLiteral("InspectorCollapseBtn"));
     d_btn_collapse->setAutoRaise(true);
     d_btn_collapse->setFixedSize(22, 22);
     d_btn_collapse->setText(QString::fromUtf8("\xC2\xBB")); // »
@@ -1872,21 +1874,25 @@ void GraphInspectorDock::buildUi()
     };
 
     d_btn_add_curve = makeTreeBtn(QString(), QStringLiteral("curve-add"));
+    d_btn_add_curve->setObjectName(QStringLiteral("InspectorAddCurveBtn"));
     d_btn_add_curve->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     connect(d_btn_add_curve, &QToolButton::clicked, this, &GraphInspectorDock::openAddCurvePopover);
     treeHdr->addWidget(d_btn_add_curve);
 
     d_btn_move_up = makeTreeBtn(QString::fromUtf8("\xE2\x96\xB2"), QString()); // ▲
+    d_btn_move_up->setObjectName(QStringLiteral("InspectorMoveUpBtn"));
     d_btn_move_up->setFixedWidth(20);
     connect(d_btn_move_up, &QToolButton::clicked, this, [this]() { moveSelectedCurve(-1); });
     treeHdr->addWidget(d_btn_move_up);
 
     d_btn_move_down = makeTreeBtn(QString::fromUtf8("\xE2\x96\xBC"), QString()); // ▼
+    d_btn_move_down->setObjectName(QStringLiteral("InspectorMoveDownBtn"));
     d_btn_move_down->setFixedWidth(20);
     connect(d_btn_move_down, &QToolButton::clicked, this, [this]() { moveSelectedCurve(+1); });
     treeHdr->addWidget(d_btn_move_down);
 
     d_btn_remove_obj = makeTreeBtn(QString::fromUtf8("\xE2\x88\x92"), QString()); // −
+    d_btn_remove_obj->setObjectName(QStringLiteral("InspectorRemoveObjBtn"));
     d_btn_remove_obj->setFixedWidth(20);
     connect(d_btn_remove_obj, &QToolButton::clicked, this,
             &GraphInspectorDock::removeSelectedObject);
@@ -2707,10 +2713,16 @@ void GraphInspectorDock::retranslateUi()
         d_details_btn->setToolTip(tr("Open the dialog with every setting for this section"));
         d_details_btn->setAccessibleName(tr("Details..."));
     }
-    if (d_btn_pin)
-        d_btn_pin->setToolTip(tr("Pin Inspector Open (Prevent Auto-Collapse)"));
-    if (d_btn_collapse)
-        d_btn_collapse->setToolTip(tr("Collapse to Icon Rail (Ctrl+Shift+I)"));
+    if (d_btn_pin) {
+        const QString tip = tr("Pin Inspector Open (Prevent Auto-Collapse)");
+        d_btn_pin->setToolTip(tip);
+        d_btn_pin->setAccessibleName(tip);
+    }
+    if (d_btn_collapse) {
+        const QString tip = tr("Collapse to Icon Rail (Ctrl+Shift+I)");
+        d_btn_collapse->setToolTip(tip);
+        d_btn_collapse->setAccessibleName(tip);
+    }
 
     if (d_lbl_scope)
         d_lbl_scope->setText(tr("Scope:"));
@@ -2723,8 +2735,11 @@ void GraphInspectorDock::retranslateUi()
         d_btn_scope_all->setToolTip(tr("Apply Axis/Frame/Grid edits to all primary panels at once"));
     }
 
-    if (d_rail_expand_btn)
-        d_rail_expand_btn->setToolTip(tr("Expand Graph Inspector (Ctrl+Shift+I)"));
+    if (d_rail_expand_btn) {
+        const QString tip = tr("Expand Graph Inspector (Ctrl+Shift+I)");
+        d_rail_expand_btn->setToolTip(tip);
+        d_rail_expand_btn->setAccessibleName(tip);
+    }
     if (d_rail_page_btn) {
         d_rail_page_btn->setText(tr("Page"));
         d_rail_page_btn->setToolTip(tr("Page & Layer Properties"));
@@ -2755,14 +2770,25 @@ void GraphInspectorDock::retranslateUi()
             d_btn_add_curve->setText(tr("+ Add"));
             d_btn_add_curve->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
         }
-        d_btn_add_curve->setToolTip(tr("Add Curve(s) from Worksheet"));
+        const QString tip = tr("Add Curve(s) from Worksheet");
+        d_btn_add_curve->setToolTip(tip);
+        d_btn_add_curve->setAccessibleName(tip);
     }
-    if (d_btn_move_up)
-        d_btn_move_up->setToolTip(tr("Move Selected Curve Up"));
-    if (d_btn_move_down)
-        d_btn_move_down->setToolTip(tr("Move Selected Curve Down"));
-    if (d_btn_remove_obj)
-        d_btn_remove_obj->setToolTip(tr("Remove Selected Object"));
+    if (d_btn_move_up) {
+        const QString tip = tr("Move Selected Curve Up");
+        d_btn_move_up->setToolTip(tip);
+        d_btn_move_up->setAccessibleName(tip);
+    }
+    if (d_btn_move_down) {
+        const QString tip = tr("Move Selected Curve Down");
+        d_btn_move_down->setToolTip(tip);
+        d_btn_move_down->setAccessibleName(tip);
+    }
+    if (d_btn_remove_obj) {
+        const QString tip = tr("Remove Selected Object");
+        d_btn_remove_obj->setToolTip(tip);
+        d_btn_remove_obj->setAccessibleName(tip);
+    }
     if (d_empty_hint_lbl)
         d_empty_hint_lbl->setText(tr("Activate or create a 2D graph to inspect its layers, axes, curves, and legend."));
 
@@ -2840,8 +2866,11 @@ void GraphInspectorDock::retranslateUi()
         d_btn_apply_user_preset->setMaximumWidth(w);
         d_btn_apply_user_preset->setFixedWidth(w);
     }
-    if (d_btn_manage_presets)
-        d_btn_manage_presets->setToolTip(tr("Manage Style Presets..."));
+    if (d_btn_manage_presets) {
+        const QString tip = tr("Manage Style Presets...");
+        d_btn_manage_presets->setToolTip(tip);
+        d_btn_manage_presets->setAccessibleName(tip);
+    }
     if (d_cb_user_presets) {
         const QString prevId = d_cb_user_presets->currentData().toString();
         d_cb_user_presets->blockSignals(true);

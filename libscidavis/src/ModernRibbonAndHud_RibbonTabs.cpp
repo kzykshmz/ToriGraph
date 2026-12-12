@@ -3107,14 +3107,26 @@ void ModernRibbonBar::retranslateUi()
         d_btn_help_guide->setText(tr("Guide"));
         d_btn_help_guide->setToolTip(tr("Open Quick Guide (F1)"));
     }
-    if (d_btn_hdr_explorer)
-        d_btn_hdr_explorer->setToolTip(tr("Toggle Explorer Panel (Ctrl+E)"));
-    if (d_btn_hdr_log)
-        d_btn_hdr_log->setToolTip(tr("Toggle Results Log Panel"));
-    if (d_btn_hdr_inspector)
-        d_btn_hdr_inspector->setToolTip(tr("Toggle Graph Inspector Dock (Ctrl+Shift+I)"));
-    if (d_btn_hdr_minimize)
-        d_btn_hdr_minimize->setToolTip(tr("Minimize or Expand Ribbon (Ctrl+F1)"));
+    if (d_btn_hdr_explorer) {
+        const QString tip = tr("Toggle Explorer Panel (Ctrl+E)");
+        d_btn_hdr_explorer->setToolTip(tip);
+        d_btn_hdr_explorer->setAccessibleName(tip);
+    }
+    if (d_btn_hdr_log) {
+        const QString tip = tr("Toggle Results Log Panel");
+        d_btn_hdr_log->setToolTip(tip);
+        d_btn_hdr_log->setAccessibleName(tip);
+    }
+    if (d_btn_hdr_inspector) {
+        const QString tip = tr("Toggle Graph Inspector Dock (Ctrl+Shift+I)");
+        d_btn_hdr_inspector->setToolTip(tip);
+        d_btn_hdr_inspector->setAccessibleName(tip);
+    }
+    if (d_btn_hdr_minimize) {
+        const QString tip = tr("Minimize or Expand Ribbon (Ctrl+F1)");
+        d_btn_hdr_minimize->setToolTip(tip);
+        d_btn_hdr_minimize->setAccessibleName(tip);
+    }
     if (d_act_ribbon_send_pptx) {
         d_act_ribbon_send_pptx->setText(ToriGraphPptx::sendToPowerPointLabel());
         d_act_ribbon_send_pptx->setToolTip(ToriGraphPptx::sendToPowerPointToolTip());

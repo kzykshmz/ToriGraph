@@ -269,6 +269,71 @@ private:
     QPointer<QWidget> d_keyboardFocus;
 };
 
+static QString plainAccessibleTextFromToolTip(const QString &tip)
+{
+    if (tip.isEmpty())
+        return QString();
+    static const QRegularExpression reHtmlTags(QStringLiteral("<[^>]*>"));
+    QString name = tip;
+    name.remove(reHtmlTags);
+    return name.simplified();
+}
+
+static void syncAutoAccessibleNameFromToolTip(QAbstractButton *ab)
+{
+    if (!ab)
+        return;
+    const QString curAcc = ab->accessibleName();
+    const QVariant prevAutoVar = ab->property("_tg_auto_acc_name");
+    const bool hasAuto = prevAutoVar.isValid();
+    const QString prevAuto = prevAutoVar.toString();
+
+    // Only manage accessibleName when it was unset or was previously set by this helper.
+    if (!curAcc.isEmpty() && (!hasAuto || curAcc != prevAuto))
+        return;
+
+    if (!ab->text().trimmed().isEmpty())
+        return;
+
+    const QString derived = plainAccessibleTextFromToolTip(ab->toolTip());
+    if (derived.isEmpty()) {
+        if (hasAuto) {
+            ab->setAccessibleName(QString());
+            ab->setProperty("_tg_auto_acc_name", QVariant());
+        }
+        return;
+    }
+    if (curAcc != derived || !hasAuto) {
+        ab->setAccessibleName(derived);
+        ab->setProperty("_tg_auto_acc_name", derived);
+    }
+}
+
+class ButtonToolTipAccessibleSync : public QObject
+{
+public:
+    static ButtonToolTipAccessibleSync *instance()
+    {
+        static QPointer<ButtonToolTipAccessibleSync> s_inst;
+        if (!s_inst)
+            s_inst = new ButtonToolTipAccessibleSync(QCoreApplication::instance());
+        return s_inst.data();
+    }
+
+protected:
+    bool eventFilter(QObject *watched, QEvent *event) override
+    {
+        if (event && event->type() == QEvent::ToolTipChange) {
+            if (auto *ab = qobject_cast<QAbstractButton *>(watched))
+                syncAutoAccessibleNameFromToolTip(ab);
+        }
+        return false;
+    }
+
+private:
+    explicit ButtonToolTipAccessibleSync(QObject *parent) : QObject(parent) { }
+};
+
 class ModernFluentProxyStyle : public QProxyStyle
 {
 public:
@@ -561,14 +626,13 @@ public:
             || qobject_cast<QAbstractSpinBox *>(widget) || qobject_cast<QTabBar *>(widget)) {
             widget->setAttribute(Qt::WA_Hover, true);
         }
-        // H5: icon-only buttons have no text for screen readers; use the tooltip.
+        // H5: icon-only buttons have no text for screen readers; use the tooltip, and keep it
+        // synced if the tooltip changes (e.g. runtime language switch).
         if (auto *ab = qobject_cast<QAbstractButton *>(widget)) {
-            if (ab->text().trimmed().isEmpty() && ab->accessibleName().isEmpty()
-                && !ab->toolTip().isEmpty()) {
-                static const QRegularExpression reHtmlTags(QStringLiteral("<[^>]*>"));
-                QString name = ab->toolTip();
-                name.remove(reHtmlTags);
-                ab->setAccessibleName(name.simplified());
+            syncAutoAccessibleNameFromToolTip(ab);
+            if (!ab->property("_tg_acc_tip_sync").toBool()) {
+                ab->setProperty("_tg_acc_tip_sync", true);
+                ab->installEventFilter(ButtonToolTipAccessibleSync::instance());
             }
         }
         if ((qobject_cast<QComboBox *>(widget) || qobject_cast<QAbstractSpinBox *>(widget))

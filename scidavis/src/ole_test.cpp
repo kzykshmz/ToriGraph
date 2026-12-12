@@ -154,6 +154,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 181, "runSuite181MatrixCellMixedExportPasteBomAndComments",
       &runSuite181MatrixCellMixedExportPasteBomAndComments },
     { 182, "runSuite182PlotAnd3DFixes", &runSuite182PlotAnd3DFixes },
+    { 183, "runSuite183RuntimeRetranslationAndAccessibleNames", &runSuite183RuntimeRetranslationAndAccessibleNames },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

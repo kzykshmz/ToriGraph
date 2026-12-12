@@ -298,6 +298,10 @@ void OriginStyleUiManager::activate(MyWidget *activeWindow)
         d_narrow_col_tb_break = false;
     }
     updateResponsiveToolbarBreaks();
+    QTimer::singleShot(0, this, [this]() {
+        if (d_active)
+            updateResponsiveToolbarBreaks();
+    });
 
     updateStatusBarVisibility(true);
     updateForActiveWindow(activeWindow ? activeWindow : d_app->activeWindow());
@@ -723,6 +727,14 @@ void OriginStyleUiManager::retranslateUi()
         d_side_rail->retranslateUi();
     retranslateOriginToolbars();
     retranslateOriginMenus();
+    if (d_status_target)
+        d_status_target->setAccessibleName(tr("Active Window Indicator"));
+    if (d_status_stats)
+        d_status_stats->setAccessibleName(tr("Worksheet Selection Statistics"));
+    if (d_status_coord)
+        d_status_coord->setAccessibleName(tr("Cursor or Cell Coordinate"));
+    if (d_status_recalc_btn)
+        d_status_recalc_btn->setAccessibleName(tr("Auto Recalculate Indicator"));
     updateAutoRecalcIndicator();
     if (d_active && d_app)
         updateForActiveWindow(d_app->activeWindow());
@@ -820,6 +832,15 @@ void OriginStyleUiManager::syncToolbarUserVisibilityFromWidgets()
     for (QToolBar *tb : originToolBars()) {
         if (tb)
             d_toolbar_user_visible.insert(tb, tb->isVisible());
+    }
+    if (d_active) {
+        if (d_tb_standard)
+            d_tb_standard->setMinimumWidth(0);
+        updateResponsiveToolbarBreaks();
+        QTimer::singleShot(0, this, [this]() {
+            if (d_active)
+                updateResponsiveToolbarBreaks();
+        });
     }
 }
 
