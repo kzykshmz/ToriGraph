@@ -61,6 +61,10 @@ void AbstractAspect::writeCommentElement(QXmlStreamWriter *writer) const
 {
     writer->writeStartElement("comment");
     QString temp = comment();
+    if (temp.contains(QLatin1Char('\\'))) {
+        writer->writeAttribute(QStringLiteral("escape"), QStringLiteral("backslash"));
+        temp.replace(QLatin1Char('\\'), QStringLiteral("\\\\"));
+    }
     temp.replace("\n", "\\n");
     writer->writeCDATA(temp);
     writer->writeEndElement();
@@ -69,8 +73,32 @@ void AbstractAspect::writeCommentElement(QXmlStreamWriter *writer) const
 bool AbstractAspect::readCommentElement(XmlStreamReader *reader)
 {
     Q_ASSERT(reader->isStartElement() && reader->name() == "comment");
+    const bool backslashEscaped =
+            reader->attributes().value(QLatin1String("escape")) == QLatin1String("backslash");
     QString temp = reader->readElementText();
-    temp.replace("\\n", "\n");
+    if (backslashEscaped) {
+        QString decoded;
+        decoded.reserve(temp.size());
+        for (int i = 0; i < temp.size(); ++i) {
+            if (temp.at(i) == QLatin1Char('\\') && i + 1 < temp.size()) {
+                const QChar next = temp.at(i + 1);
+                if (next == QLatin1Char('\\')) {
+                    decoded.append(QLatin1Char('\\'));
+                    ++i;
+                    continue;
+                }
+                if (next == QLatin1Char('n')) {
+                    decoded.append(QLatin1Char('\n'));
+                    ++i;
+                    continue;
+                }
+            }
+            decoded.append(temp.at(i));
+        }
+        temp = decoded;
+    } else {
+        temp.replace("\\n", "\n");
+    }
     setComment(temp);
     return true;
 }

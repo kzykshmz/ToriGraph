@@ -47,6 +47,7 @@
 #include "ModernRibbonAndHud.h"
 #include "MultiLayer.h"
 #include "MultiPeakFit.h"
+#include "MuParserScripting.h"
 #include "MyParser.h"
 #include "NonLinearFit.h"
 #include "Note.h"
@@ -196,6 +197,100 @@
 using namespace rpc_internal;
 
 namespace {
+
+double dummyMatrixCellValidationFn(double, double)
+{
+    return 1.0;
+}
+
+void validateMatrixFormulaOrThrow(const QString &expr, const QString &opName)
+{
+    const QString trimmed = expr.trimmed();
+    if (trimmed.isEmpty())
+        throwInvalidParams(QStringLiteral("%1: invalid formula '%2': Formula expression is empty.")
+                                   .arg(opName, expr));
+
+    static const QRegularExpression assignRx(
+            QStringLiteral("^([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.+)$"));
+    QStringList nonEmptyLines;
+    for (QString ln : trimmed.split(QLatin1Char('\n'))) {
+        const int hashIdx = ln.indexOf(QLatin1Char('#'));
+        if (hashIdx >= 0)
+            ln = ln.left(hashIdx);
+        ln = ln.trimmed();
+        if (!ln.isEmpty())
+            nonEmptyLines.append(ln);
+    }
+    if (nonEmptyLines.isEmpty())
+        throwInvalidParams(QStringLiteral("%1: invalid formula '%2': Formula expression is empty.")
+                                   .arg(opName, expr));
+
+    try {
+        MyParser parser;
+        parser.DefineConst(_T("e"), M_E);
+        parser.DefineConst(_T("E"), M_E);
+        for (const MuParserScripting::mathFunction *fn = MuParserScripting::math_functions; fn->name;
+             ++fn) {
+            if (fn->numargs == 1 && fn->fun1 != nullptr)
+                parser.DefineFun(fn->name, fn->fun1);
+            else if (fn->numargs == 2 && fn->fun2 != nullptr)
+                parser.DefineFun(fn->name, fn->fun2);
+            else if (fn->numargs == 3 && fn->fun3 != nullptr)
+                parser.DefineFun(fn->name, fn->fun3);
+        }
+        // Match MuParserScript's matrix context (cell(rowIndex, columnIndex)) without needing a
+        // live Script instance or reading matrix cells during syntax validation.
+        parser.DefineFun(_T("cell"), dummyMatrixCellValidationFn, false);
+
+        const QStringList varNames = { QStringLiteral("i"), QStringLiteral("j"),
+                                       QStringLiteral("x"), QStringLiteral("y"),
+                                       QStringLiteral("row"), QStringLiteral("col") };
+        std::deque<double> varStorage;
+        QHash<QString, double *> boundVars;
+        for (int k = 0; k < varNames.size(); ++k) {
+            varStorage.push_back(1.0 + 0.13 * static_cast<double>(k));
+            double *ptr = &varStorage.back();
+            parser.DefineVar(toString<mu::string_type>(varNames[k]), ptr);
+            boundVars.insert(varNames[k], ptr);
+        }
+        for (int li = 0; li + 1 < nonEmptyLines.size(); ++li) {
+            const QString &stmt = nonEmptyLines[li];
+            const QRegularExpressionMatch m = assignRx.match(stmt);
+            if (!m.hasMatch() || m.captured(2).trimmed().startsWith(QLatin1Char('='))) {
+                throwInvalidParams(
+                        QStringLiteral("%1: invalid formula '%2': Leading formula line '%3' must "
+                                       "be a 'param = expr' assignment.")
+                                .arg(opName, expr, stmt));
+            }
+            const QString lhs = m.captured(1).trimmed();
+            const QString rhs = m.captured(2).trimmed();
+            parser.SetExpr(rhs);
+            const double cVal = parser.Eval();
+            if (!std::isfinite(cVal)) {
+                throwInvalidParams(
+                        QStringLiteral("%1: invalid formula '%2': Parameter assignment '%3' "
+                                       "evaluated to non-finite value.")
+                                .arg(opName, expr, lhs));
+            }
+            if (boundVars.contains(lhs)) {
+                *boundVars[lhs] = cVal;
+            } else {
+                varStorage.push_back(cVal);
+                double *ptr = &varStorage.back();
+                parser.DefineVar(toString<mu::string_type>(lhs), ptr);
+                boundVars.insert(lhs, ptr);
+            }
+        }
+        parser.SetExpr(nonEmptyLines.last());
+        (void)parser.Eval();
+    } catch (const mu::ParserError &e) {
+        throwInvalidParams(QStringLiteral("%1: invalid formula '%2': %3")
+                                   .arg(opName, expr, QStringFromString(e.GetMsg())));
+    } catch (const std::exception &e) {
+        throwInvalidParams(QStringLiteral("%1: invalid formula '%2': %3")
+                                   .arg(opName, expr, QString::fromUtf8(e.what())));
+    }
+}
 
 Matrix *createUniqueMatrixHeadless(ApplicationWindow *app, int rows, int cols, const QString &reqName)
 {
@@ -754,8 +849,16 @@ QDateTime calendarDateTimeFromNumber(Column *col, double value)
 //! month, day of week) as its displayed text, like export_csv.
 QJsonValue columnCellToJson(Column *col, int row)
 {
-    if (!col || col->isInvalid(row))
+    if (!col)
         return QJsonValue::Null;
+    if (col->isInvalid(row)) {
+        if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            const QString mixed = future::Table::mixedCellText(col, row);
+            if (!mixed.isEmpty())
+                return mixed;
+        }
+        return QJsonValue::Null;
+    }
     if (col->columnMode() == SciDAVis::ColumnMode::Numeric)
         return safeJsonDouble(col->valueAt(row));
     if (col->columnMode() == SciDAVis::ColumnMode::Text)
@@ -2266,6 +2369,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
             bool anyFiniteNumber = false;
             QVector<qreal> parsedNums(dataRowCount, std::numeric_limits<double>::quiet_NaN());
             QVector<int> invalidRows;
+            QVector<int> strayMixedRows;
 
             // Column type as the GUI import decides it (AsciiTableImportFilter::
             // importLabTextData): missing tokens are empty cells; a few stray non-numeric cells
@@ -2303,6 +2407,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                             break;
                         }
                         invalidRows.append(r);
+                        strayMixedRows.append(r);
                     }
                 }
                 if (!useText) {
@@ -2356,12 +2461,37 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                         col->setInvalid(Interval<int>(startR, endR), true);
                         ++k;
                     }
-                    // the rows written here drop the texts left in them, with Undo, as the
-                    // keepType path above does (R4A-01): an empty pasted cell must not show the
-                    // old text again, and a value must not keep it behind
-                    if (dstCol < colsBeforeImport && t->d_future_table)
-                        t->d_future_table->dropMixedCellTextsInRows(
-                                col, startRowOffset, startRowOffset + dataRowCount - 1);
+                    // Overwritten rows drop any old mixed text (R4A-01), while stray non-numeric
+                    // tokens kept under the 90% numeric rule are stored in _tg_mixed_texts with
+                    // Undo, matching keepType=true and Table::pasteText.
+                    if ((dstCol < colsBeforeImport
+                         && !future::Table::mixedCellTextsMap(col).isEmpty())
+                        || !strayMixedRows.isEmpty()) {
+                        QVariantMap nextMixed = (dstCol < colsBeforeImport)
+                                ? future::Table::mixedCellTextsMap(col)
+                                : QVariantMap();
+                        const int pasteEnd = startRowOffset + dataRowCount;
+                        for (auto it = nextMixed.begin(); it != nextMixed.end();) {
+                            bool ok = false;
+                            const int r = it.key().toInt(&ok);
+                            if (ok && r >= startRowOffset && r < pasteEnd)
+                                it = nextMixed.erase(it);
+                            else
+                                ++it;
+                        }
+                        for (int r : strayMixedRows) {
+                            const QVector<ParsedCsvCell> &rec = records[dataStartIdx + r];
+                            const QString txt = (c < rec.size()) ? rec[c].value : QString();
+                            if (!txt.isEmpty())
+                                nextMixed.insert(QString::number(startRowOffset + r), txt);
+                        }
+                        if (t->d_future_table)
+                            t->d_future_table->setMixedCellTextsMapWithUndo(col, nextMixed);
+                        else
+                            col->setProperty("_tg_mixed_texts",
+                                             nextMixed.isEmpty() ? QVariant()
+                                                                 : QVariant(nextMixed));
+                    }
                 } else if (startRowOffset == 0) {
                     col->setInvalid(Interval<int>(0, t->numRows() - 1), true);
                     // the emptied column must not show its old texts again (R4A-01)
@@ -6236,6 +6366,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         } else if (QClipboard *cb = QApplication::clipboard()) {
             rawText = cb->text(QClipboard::Clipboard);
         }
+        if (rawText.startsWith(QChar(0xFEFF)))
+            rawText.remove(0, 1);
         if (rawText.trimmed().isEmpty())
             throwInvalidParams(
                     QStringLiteral("table.paste_tsv requires non-empty 'text'/'tsv' (or clipboard text)."));
@@ -7058,8 +7190,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             rowFields.reserve(cols);
             for (int c = 0; c < cols; ++c) {
                 Column *col = t->column(c);
-                if (!col || col->isInvalid(r)) {
+                if (!col) {
                     rowFields << QString();
+                } else if (col->isInvalid(r)) {
+                    const QString mixed = (col->columnMode() == SciDAVis::ColumnMode::Numeric)
+                            ? future::Table::mixedCellText(col, r)
+                            : QString();
+                    rowFields << (mixed.isEmpty() ? QString() : quoteField(mixed));
                 } else if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
                     const double v = col->valueAt(r);
                     // shortest text that reads back as exactly the same double, as the GUI
@@ -7242,11 +7379,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const QString formula = optionalJsonString(params, QStringLiteral("formula")).trimmed();
         if (formula.isEmpty())
             throwInvalidParams(QStringLiteral("Parameter 'formula' must be a non-empty expression."));
-        validateMuParserExprOrThrow(
-                formula,
-                { QStringLiteral("i"), QStringLiteral("j"), QStringLiteral("x"),
-                  QStringLiteral("y"), QStringLiteral("row"), QStringLiteral("col") },
-                QStringLiteral("matrix.set_formula"));
+        validateMatrixFormulaOrThrow(formula, QStringLiteral("matrix.set_formula"));
         struct ScopedMatrixFormulaMacro
         {
             future::Matrix *fm = nullptr;

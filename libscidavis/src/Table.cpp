@@ -3473,6 +3473,10 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         return false;
 
     QString normalized = rawText;
+    if (normalized.startsWith(QChar(0xFEFF)))
+        normalized.remove(0, 1);
+    if (normalized.isEmpty())
+        return false;
     normalized.replace("\r\n", "\n");
     normalized.replace('\r', '\n');
 
@@ -4969,6 +4973,8 @@ QString Table::text(int row, int col)
     Column *colPtr = column(col);
     if (!colPtr)
         return QString();
+    if (colPtr->isInvalid(row))
+        return future::Table::mixedCellText(colPtr, row);
     return colPtr->asStringColumn()->textAt(row);
 }
 
@@ -5176,7 +5182,15 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
                 first = false;
             else
                 out << separator;
-            if (!col || col->isInvalid(i)) {
+            if (!col) {
+                continue;
+            }
+            if (col->isInvalid(i)) {
+                const QString mixed = (col->columnMode() == SciDAVis::ColumnMode::Numeric)
+                        ? future::Table::mixedCellText(col, i)
+                        : QString();
+                if (!mixed.isEmpty())
+                    out << quoteField(mixed);
                 continue;
             }
             if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
