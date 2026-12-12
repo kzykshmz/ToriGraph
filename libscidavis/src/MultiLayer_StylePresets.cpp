@@ -795,11 +795,14 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                  || spec.slidePastePercent > 100.0
                  || (!isInset && spec.pageWidthMm > 0.0 && spec.pageWidthMm <= 100.0
                      && spec.tickLabelPt >= 12.0));
-        if ((isIsijFormat || isSlidePreset || isLabSlidePreset || isInset)
+        const bool tickPresetWideScope = (isIsijFormat || isSlidePreset || isInset);
+        if ((tickPresetWideScope || isLabSlidePreset)
             && !isLinkedOverlay && !gr->isTernaryPlot() && !gr->isPolarPlot()
             && !gr->isPoleFigurePlot() && !gr->isPiePlot()) {
             plot->updateAxes();
             for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+                if (!tickPresetWideScope && a != QwtPlot::xBottom)
+                    continue;
                 if (gr->isAxisUserLocked(a))
                     continue;
                 if (gr->hasColorScaleOnAxis(a) || gr->hasWeibullProbabilityAxis(a)
@@ -811,6 +814,20 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 if (const QwtTextScaleDraw *tsd =
                             dynamic_cast<const QwtTextScaleDraw *>(plot->axisScaleDraw(a))) {
                     const QMap<int, QString> catMap = tsd->labelsMap();
+                    if (!tickPresetWideScope && a == QwtPlot::xBottom && gr->labelsRotation(a) == 0
+                        && catMap.size() >= 3) {
+                        const QFontMetrics cfm(gr->axisFont(a));
+                        int sumCatW = 0;
+                        for (auto it = catMap.constBegin(); it != catMap.constEnd(); ++it)
+                            sumCatW += cfm.horizontalAdvance(it.value()) + 8;
+                        const int estW = (plot->plotLayout()
+                                          && plot->plotLayout()->canvasRect().width() >= 80)
+                                ? plot->plotLayout()->canvasRect().width()
+                                : qMax(140, qRound(0.70 * qMax(160, canvas ? canvas->width() : 321)));
+                        if (sumCatW > qRound(0.84 * double(estW)))
+                            gr->setAxisLabelRotation(QwtPlot::xBottom, -35);
+                        continue;
+                    }
                     plot->setAxisMaxMinor(a, 0);
                     gr->plotWidget()->setMinorTicksType(a, ScaleDraw::None);
                     if (!catMap.isEmpty()) {
@@ -901,17 +918,23 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 const double lo = qMin(sd->lowerBound(), sd->upperBound());
                 const double hi = qMax(sd->lowerBound(), sd->upperBound());
                 const QwtValueList majTicks = sd->ticks(QwtScaleDiv::MajorTick);
-                if (isInset)
-                    plot->setAxisMaxMajor(a, insetMaj);
-                plot->setAxisMaxMinor(a, targetMinTicks);
+                if (!tickPresetWideScope) {
+                    if (isLog || !(hi > lo) || !std::isfinite(lo) || !std::isfinite(hi)
+                        || gr->axisBreak(a).enabled)
+                        continue;
+                } else {
+                    if (isInset)
+                        plot->setAxisMaxMajor(a, insetMaj);
+                    plot->setAxisMaxMinor(a, targetMinTicks);
 
-                if (gr->axisBreak(a).enabled) {
-                    gr->setAxisBreak(a, gr->axisBreak(a));
-                    continue;
+                    if (gr->axisBreak(a).enabled) {
+                        gr->setAxisBreak(a, gr->axisBreak(a));
+                        continue;
+                    }
+
+                    if (!(hi > lo) || !std::isfinite(lo) || !std::isfinite(hi))
+                        continue;
                 }
-
-                if (!(hi > lo) || !std::isfinite(lo) || !std::isfinite(hi))
-                    continue;
 
                 const int physEstCanvasW = (spec.pageWidthMm > 0.0)
                         ? qMax(100, qRound((isSquarePagePreset ? 0.70 : 0.72)
@@ -941,6 +964,11 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 if (!isInset && !isLog && a == QwtPlot::xBottom && majTicks.size() >= 4) {
                     if (measureTickListWidthPx(majTicks) > qRound(0.90 * double(estCanvasW)))
                         crowdedHorizTicks = true;
+                }
+                if (!tickPresetWideScope) {
+                    if (!crowdedHorizTicks)
+                        continue;
+                    plot->setAxisMaxMinor(a, targetMinTicks);
                 }
 
                 int maj = plot->axisMaxMajor(a);

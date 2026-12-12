@@ -2928,14 +2928,43 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     QFont numF = labelFont;
     numF.setPointSizeF(qMax(8.0, 9.5 * renderScale));
     const QFontMetricsF numFm(numF);
+    QFont lblF = labelFont;
+    lblF.setPointSizeF(qMax(9.5, 11.0 * renderScale));
+    const QFontMetricsF lblFm(lblF);
+
+    const QString xLoText = fmtNum(xLo);
+    const QString xHiText = fmtNum(xHi);
+    const QString yLoText = fmtNum(yLo);
+    const QString yHiText = fmtNum(yHi);
     const QString zLoText = fmtNum(zLo);
     const QString zHiText = fmtNum(zHi);
+    const QString xTitle = labels.size() > 0 ? labels.at(0) : QStringLiteral("X");
+    const QString yTitle = labels.size() > 1 ? labels.at(1) : QStringLiteral("Y");
+    const QString zTitle = labels.size() > 2 ? labels.at(2) : QStringLiteral("Z");
+
+    const double xTickW0 = qMax(80.0 * renderScale,
+                                numFm.horizontalAdvance(xLoText) + 10.0 * renderScale);
+    const double xTickW1 = qMax(80.0 * renderScale,
+                                numFm.horizontalAdvance(xHiText) + 10.0 * renderScale);
+    const double xTickYOff = 4.0 * renderScale;
+    const double xTickH = qMax(20.0 * renderScale, numFm.height() + 2.0 * renderScale);
+    const double yTickW = qMax(42.0 * renderScale,
+                               qMax(numFm.horizontalAdvance(yLoText),
+                                    numFm.horizontalAdvance(yHiText))
+                                       + 6.0 * renderScale);
+    const double yTickH = 20.0 * renderScale;
+    const double yTitleW = qMax(48.0 * renderScale, lblFm.horizontalAdvance(yTitle) + 8.0 * renderScale);
+    const double yTitleH = 22.0 * renderScale;
     const double zTextW = qMax(numFm.horizontalAdvance(zLoText), numFm.horizontalAdvance(zHiText));
-    const double leftTickGap = 6.0 * renderScale;
+    const double zTitleW = qMax(48.0 * renderScale, lblFm.horizontalAdvance(zTitle) + 8.0 * renderScale);
+    const double leftTickGap = (pointStyle == Graph3D::VerticalBars) ? (10.0 * renderScale)
+                                                                     : (6.0 * renderScale);
     const double leftTickW = qMax(78.0 * renderScale, zTextW + 6.0 * renderScale);
     // Reserve horizontal margins for left Z-axis tick/title labels and right colorbar labels
     // so neither side overflows the image bounds (S-12).
-    const double leftMarginW = qMax(76.0 * renderScale, leftTickW + 24.0 * renderScale);
+    const double leftMarginW = qMin(double(w) * 0.28,
+                                    qMax(76.0 * renderScale,
+                                         qMax(leftTickW, zTitleW) + 24.0 * renderScale));
     const double cbTextW = qMax(54.0 * renderScale, zTextW + 4.0 * renderScale);
     const double cbBarW = qMax(14.0, 16.0 * renderScale);
     const double rightMarginW = legendOn ? (cbBarW + cbTextW + 108.0 * renderScale)
@@ -2945,15 +2974,12 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     const double zoomRel = (baseZoom > 1e-12 && std::isfinite(sp->zoom() / baseZoom))
             ? qBound(0.35, sp->zoom() / baseZoom, 2.5)
             : 1.0;
-    const double viewR = qMin(availW * 0.88, double(h) * 0.88) * 0.38 * zoomRel;
-    const double centerX = leftMarginW + 0.5 * availW + sp->xViewportShift() * w * 0.4;
-    const double centerY = h * 0.54 - sp->yViewportShift() * h * 0.4;
 
     struct ProjPt {
         QPointF pt;
         double depth = 0.0;
     };
-    auto projectWorld = [&](double wx, double wy, double wz) -> ProjPt {
+    auto projNorm = [&](double wx, double wy, double wz) -> ProjPt {
         const double nx = ((wx - xLo) / (xHi - xLo) - 0.5) * 2.0 * axRatio;
         const double ny = ((wy - yLo) / (yHi - yLo) - 0.5) * 2.0 * ayRatio;
         const double nz = ((wz - zLo) / (zHi - zLo) - 0.5) * 2.0 * azRatio;
@@ -2967,7 +2993,61 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         const double y3 = y2 * cxR - z2 * sxR;
         const double z3 = y2 * sxR + z2 * cxR;
         const double persp = sp->ortho() ? 1.0 : (1.0 / qMax(0.45, 1.0 - 0.14 * z3));
-        return { QPointF(centerX + x3 * viewR * persp, centerY - y3 * viewR * persp), z3 };
+        return { QPointF(x3 * persp, -y3 * persp), z3 };
+    };
+
+    // Fit the full 8-corner 3D bounding envelope plus tick/title margins inside [0, w) x [0, h).
+    double uMinX = std::numeric_limits<double>::infinity();
+    double uMaxX = -std::numeric_limits<double>::infinity();
+    double uMinY = std::numeric_limits<double>::infinity();
+    double uMaxY = -std::numeric_limits<double>::infinity();
+    for (int i = 0; i < 8; ++i) {
+        const ProjPt up = projNorm((i & 1) ? xHi : xLo, (i & 2) ? yHi : yLo, (i & 4) ? zHi : zLo);
+        uMinX = qMin(uMinX, up.pt.x());
+        uMaxX = qMax(uMaxX, up.pt.x());
+        uMinY = qMin(uMinY, up.pt.y());
+        uMaxY = qMax(uMaxY, up.pt.y());
+    }
+    const ProjPt uX0 = projNorm(xLo, yLo, zLo);
+    const ProjPt uX1 = projNorm(xHi, yLo, zLo);
+    const double uXMidY = 0.5 * (uX0.pt.y() + uX1.pt.y());
+    // Reserve top space for title (even when exportVectorImpl clears `title` for vector overlay).
+    const double topPadBox =
+            (title.trimmed().isEmpty() ? 30.0 : 42.0) * renderScale + 12.0 * renderScale;
+    struct BotBound {
+        double uY;
+        double pad;
+    };
+    const BotBound botBounds[] = {
+        { uMaxY, 8.0 * renderScale },
+        { uX0.pt.y(), xTickYOff + xTickH + 6.0 * renderScale },
+        { uX1.pt.y(), xTickYOff + xTickH + 6.0 * renderScale },
+        { uXMidY, 26.0 * renderScale + 22.0 * renderScale + 6.0 * renderScale }
+    };
+    double fitRY = double(h) * 0.38;
+    for (const BotBound &bb : botBounds) {
+        const double du = bb.uY - uMinY;
+        if (du > 1e-6) {
+            const double spanH = qMax(36.0, double(h) - topPadBox - bb.pad);
+            fitRY = qMin(fitRY, spanH / du);
+        }
+    }
+    const double fitRX = availW / qMax(1e-6, uMaxX - uMinX);
+    const double baseViewR = qMax(24.0, qMin(fitRX, fitRY) * 0.95);
+    const double viewR = baseViewR * zoomRel;
+
+    const double minCenterY = topPadBox - uMinY * baseViewR;
+    double maxCenterY = double(h) - 8.0 * renderScale - uMaxY * baseViewR;
+    for (const BotBound &bb : botBounds)
+        maxCenterY = qMin(maxCenterY, double(h) - bb.pad - bb.uY * baseViewR);
+    const double baseCenterY = 0.5 * (minCenterY + qMax(minCenterY, maxCenterY));
+    const double baseCenterX = leftMarginW + 0.5 * availW - 0.5 * (uMinX + uMaxX) * baseViewR;
+    const double centerX = baseCenterX + sp->xViewportShift() * w * 0.4;
+    const double centerY = baseCenterY - sp->yViewportShift() * h * 0.4;
+
+    auto projectWorld = [&](double wx, double wy, double wz) -> ProjPt {
+        const ProjPt up = projNorm(wx, wy, wz);
+        return { QPointF(centerX + up.pt.x() * viewR, centerY + up.pt.y() * viewR), up.depth };
     };
 
     auto mapZColor = [&](double wz) -> QColor {
@@ -3165,35 +3245,92 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
         }
     }
 
+    // Collect projected scene points (box corners + surface/scatter points) so Z/Y ticks and
+    // axis titles clear the left/right data silhouettes (e.g. 3D bars on Z-min, sin(x)*cos(y) on Y).
+    QVector<QPointF> silhouettePts;
+    silhouettePts.reserve(8 + qMin(2500, grid.pts.size() + scatterPts.size()));
+    for (int i = 0; i < 8; ++i)
+        silhouettePts.append(boxCorners[i].pt);
+    if (!grid.pts.isEmpty()) {
+        const int gStep = qMax(1, grid.pts.size() / 2000);
+        for (int gi = 0; gi < grid.pts.size(); gi += gStep) {
+            const Qwt3D::Triple &pt3 = grid.pts.at(gi);
+            if (std::isfinite(pt3.x) && std::isfinite(pt3.y) && std::isfinite(pt3.z))
+                silhouettePts.append(projectWorld(pt3.x, pt3.y, pt3.z).pt);
+        }
+    }
+    if (!scatterPts.isEmpty()) {
+        const int sStep = qMax(1, scatterPts.size() / 1000);
+        for (int si = 0; si < scatterPts.size(); si += sStep)
+            silhouettePts.append(
+                    projectWorld(scatterPts[si].x, scatterPts[si].y, scatterPts[si].z).pt);
+    }
+    auto bandSilhouetteBoundX = [&](double yTop, double yBot, bool findMax) -> double {
+        const double pad = 6.0 * renderScale;
+        const double bandTop = yTop - pad;
+        const double bandBot = yBot + pad;
+        double ext = findMax ? -1e18 : 1e18;
+        auto upd = [&](double xv) { ext = findMax ? qMax(ext, xv) : qMin(ext, xv); };
+        for (const QPointF &spPt : silhouettePts) {
+            if (spPt.y() >= bandTop && spPt.y() <= bandBot)
+                upd(spPt.x());
+        }
+        for (const QRectF &sr : silhouetteRects) {
+            if (sr.bottom() >= bandTop && sr.top() <= bandBot)
+                upd(findMax ? sr.right() : sr.left());
+        }
+        for (const QLineF &seg : silhouetteSegs) {
+            const double syMin = qMin(seg.y1(), seg.y2());
+            const double syMax = qMax(seg.y1(), seg.y2());
+            if (syMax < bandTop || syMin > bandBot)
+                continue;
+            const double dy = seg.y2() - seg.y1();
+            if (std::fabs(dy) < 1e-6) {
+                upd(findMax ? qMax(seg.x1(), seg.x2()) : qMin(seg.x1(), seg.x2()));
+            } else {
+                const double tA = qBound(0.0, (bandTop - seg.y1()) / dy, 1.0);
+                const double tB = qBound(0.0, (bandBot - seg.y1()) / dy, 1.0);
+                upd(seg.x1() + tA * (seg.x2() - seg.x1()));
+                upd(seg.x1() + tB * (seg.x2() - seg.x1()));
+            }
+        }
+        return ext;
+    };
+
     // Draw axis numeric ticks and labels cleanly
     p.setFont(numF);
     p.setPen(effNum);
     const ProjPt pX0 = projectWorld(xLo, yLo, zLo);
     const ProjPt pX1 = projectWorld(xHi, yLo, zLo);
-    const QString xLoText = fmtNum(xLo);
-    const QString xHiText = fmtNum(xHi);
-    const double xTickW0 = qMax(80.0 * renderScale,
-                                numFm.horizontalAdvance(xLoText) + 10.0 * renderScale);
-    const double xTickW1 = qMax(80.0 * renderScale,
-                                numFm.horizontalAdvance(xHiText) + 10.0 * renderScale);
-    const double xTickYOff = 4.0 * renderScale;
-    const double xTickH = qMax(20.0 * renderScale, numFm.height() + 2.0 * renderScale);
-    p.drawText(QRectF(qMax(2.0, pX0.pt.x() - 0.5 * xTickW0), pX0.pt.y() + xTickYOff, xTickW0,
-                      xTickH),
-               Qt::AlignCenter, xLoText);
-    p.drawText(QRectF(qMin(double(w) - 2.0 - xTickW1, pX1.pt.x() - 0.5 * xTickW1),
-                      pX1.pt.y() + xTickYOff, xTickW1, xTickH),
-               Qt::AlignCenter, xHiText);
+    const double x0Left = qBound(2.0, pX0.pt.x() - 0.5 * xTickW0,
+                                 qMax(2.0, double(w) - 2.0 - xTickW0));
+    const double x0Top = qBound(4.0, pX0.pt.y() + xTickYOff,
+                                qMax(4.0, double(h) - xTickH - 4.0));
+    const double x1Left = qBound(2.0, pX1.pt.x() - 0.5 * xTickW1,
+                                 qMax(2.0, double(w) - 2.0 - xTickW1));
+    const double x1Top = qBound(4.0, pX1.pt.y() + xTickYOff,
+                                qMax(4.0, double(h) - xTickH - 4.0));
+    p.drawText(QRectF(x0Left, x0Top, xTickW0, xTickH), Qt::AlignCenter, xLoText);
+    p.drawText(QRectF(x1Left, x1Top, xTickW1, xTickH), Qt::AlignCenter, xHiText);
     const ProjPt pZ0 = projectWorld(xLo, yHi, zLo);
     const ProjPt pZ1 = projectWorld(xLo, yHi, zHi);
-    const double z0X = qMax(4.0, pZ0.pt.x() - leftTickGap - leftTickW);
-    const double z1X = qMax(4.0, pZ1.pt.x() - leftTickGap - leftTickW);
-    p.drawText(QRectF(z0X, pZ0.pt.y() - 10 * renderScale,
-                      qMax(leftTickW, pZ0.pt.x() - leftTickGap - z0X), 20 * renderScale),
-               Qt::AlignRight | Qt::AlignVCenter, zLoText);
-    p.drawText(QRectF(z1X, pZ1.pt.y() - 10 * renderScale,
-                      qMax(leftTickW, pZ1.pt.x() - leftTickGap - z1X), 20 * renderScale),
-               Qt::AlignRight | Qt::AlignVCenter, zHiText);
+    auto drawLeftZTick = [&](const QPointF &anchor, const QString &txt, double &outTop,
+                             double &outRight) {
+        outTop = qBound(4.0, anchor.y() - 10.0 * renderScale,
+                        qMax(4.0, double(h) - 20.0 * renderScale - 4.0));
+        const double silMin = bandSilhouetteBoundX(outTop, outTop + 20.0 * renderScale, false);
+        outRight = anchor.x() - leftTickGap;
+        if (silMin < 1e17)
+            outRight = qMin(outRight, silMin - 6.0 * renderScale);
+        const double minRight = 4.0 + qMax(16.0 * renderScale, numFm.horizontalAdvance(txt) + 2.0);
+        outRight = qMax(minRight, outRight);
+        const double zX = qMax(4.0, outRight - leftTickW);
+        p.drawText(QRectF(zX, outTop, qMax(10.0, outRight - zX), 20.0 * renderScale),
+                   Qt::AlignRight | Qt::AlignVCenter, txt);
+    };
+    double z0Top = 0.0, z0Right = 0.0, z1Top = 0.0, z1Right = 0.0;
+    drawLeftZTick(pZ0.pt, zLoText, z0Top, z0Right);
+    drawLeftZTick(pZ1.pt, zHiText, z1Top, z1Right);
 
     const double maxRightX = legendOn
             ? double(qMax(8, w - int(cbBarW) - qRound(cbTextW + 16.0 * renderScale)) - 8.0 * renderScale)
@@ -3210,67 +3347,9 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     if (QPointF::dotProduct(yOutN, 0.5 * (pY0.pt + pY1.pt) - floorCenter) < 0.0)
         yOutN = -yOutN;
 
-    // Collect projected scene points (box corners + surface/scatter points) so Y ticks and
-    // "Y axis" clear the rightmost silhouette of undulating surfaces like sin(x)*cos(y).
-    QVector<QPointF> rightSilhouettePts;
-    rightSilhouettePts.reserve(8 + qMin(2500, grid.pts.size() + scatterPts.size()));
-    for (int i = 0; i < 8; ++i)
-        rightSilhouettePts.append(boxCorners[i].pt);
-    if (!grid.pts.isEmpty()) {
-        const int gStep = qMax(1, grid.pts.size() / 2000);
-        for (int gi = 0; gi < grid.pts.size(); gi += gStep) {
-            const Qwt3D::Triple &pt3 = grid.pts.at(gi);
-            if (std::isfinite(pt3.x) && std::isfinite(pt3.y) && std::isfinite(pt3.z))
-                rightSilhouettePts.append(projectWorld(pt3.x, pt3.y, pt3.z).pt);
-        }
-    }
-    if (!scatterPts.isEmpty()) {
-        const int sStep = qMax(1, scatterPts.size() / 1000);
-        for (int si = 0; si < scatterPts.size(); si += sStep)
-            rightSilhouettePts.append(
-                    projectWorld(scatterPts[si].x, scatterPts[si].y, scatterPts[si].z).pt);
-    }
-    auto bandSilhouetteMaxX = [&](double yTop, double yBot) -> double {
-        const double pad = 6.0 * renderScale;
-        const double bandTop = yTop - pad;
-        const double bandBot = yBot + pad;
-        double maxX = -1e18;
-        for (const QPointF &spPt : rightSilhouettePts) {
-            if (spPt.y() >= bandTop && spPt.y() <= bandBot)
-                maxX = qMax(maxX, spPt.x());
-        }
-        for (const QRectF &sr : silhouetteRects) {
-            if (sr.bottom() >= bandTop && sr.top() <= bandBot)
-                maxX = qMax(maxX, sr.right());
-        }
-        for (const QLineF &seg : silhouetteSegs) {
-            const double syMin = qMin(seg.y1(), seg.y2());
-            const double syMax = qMax(seg.y1(), seg.y2());
-            if (syMax < bandTop || syMin > bandBot)
-                continue;
-            const double dy = seg.y2() - seg.y1();
-            if (std::fabs(dy) < 1e-6) {
-                maxX = qMax(maxX, qMax(seg.x1(), seg.x2()));
-            } else {
-                const double tA = qBound(0.0, (bandTop - seg.y1()) / dy, 1.0);
-                const double tB = qBound(0.0, (bandBot - seg.y1()) / dy, 1.0);
-                maxX = qMax(maxX, seg.x1() + tA * (seg.x2() - seg.x1()));
-                maxX = qMax(maxX, seg.x1() + tB * (seg.x2() - seg.x1()));
-            }
-        }
-        return maxX;
-    };
-
-    const QString yLoText = fmtNum(yLo);
-    const QString yHiText = fmtNum(yHi);
-    const double yTickW = qMax(42.0 * renderScale,
-                               qMax(numFm.horizontalAdvance(yLoText),
-                                    numFm.horizontalAdvance(yHiText))
-                                       + 6.0 * renderScale);
-    const double yTickH = 20.0 * renderScale;
     auto drawOutwardYTick = [&](const QPointF &anchor, const QString &txt) -> QRectF {
         const double yTop = qBound(4.0, anchor.y() - 0.5 * yTickH, double(h) - yTickH - 4.0);
-        const double silMaxX = bandSilhouetteMaxX(yTop, yTop + yTickH);
+        const double silMaxX = bandSilhouetteBoundX(yTop, yTop + yTickH, true);
         double xLeft = (yOutN.x() >= 0.0) ? anchor.x() : (anchor.x() - yTickW);
         if (silMaxX > -1e17 && yOutN.x() >= -0.15)
             xLeft = qMax(xLeft, silMaxX + 8.0 * renderScale);
@@ -3282,26 +3361,20 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
                                          yLoText);
     const QRectF rYHi = drawOutwardYTick(pY1.pt + yOutN * (12.0 * renderScale), yHiText);
 
-    QFont lblF = labelFont;
-    lblF.setPointSizeF(qMax(9.5, 11.0 * renderScale));
     p.setFont(lblF);
     p.setPen(effLbl);
-    const QFontMetricsF lblFm(lblF);
-    const double xTitleY = qMin(double(h) - 24.0 * renderScale,
-                                0.5 * (pX0.pt.y() + pX1.pt.y()) + 24.0 * renderScale);
-    const QPointF xMidPt(0.5 * (pX0.pt.x() + pX1.pt.x()), xTitleY);
-    p.drawText(QRectF(xMidPt.x() - 90 * renderScale, xMidPt.y(), 180 * renderScale,
-                      22 * renderScale),
-               Qt::AlignCenter, labels.size() > 0 ? labels.at(0) : QStringLiteral("X"));
-    const QString yTitle = labels.size() > 1 ? labels.at(1) : QStringLiteral("Y");
-    const double yTitleW = qMax(48.0 * renderScale, lblFm.horizontalAdvance(yTitle) + 8.0 * renderScale);
-    const double yTitleH = 22.0 * renderScale;
+    const double xTitleY = qBound(4.0, 0.5 * (pX0.pt.y() + pX1.pt.y()) + 26.0 * renderScale,
+                                  qMax(4.0, double(h) - 24.0 * renderScale));
+    const double xTitleX = qBound(4.0, 0.5 * (pX0.pt.x() + pX1.pt.x()) - 90.0 * renderScale,
+                                  qMax(4.0, double(w) - 180.0 * renderScale - 4.0));
+    p.drawText(QRectF(xTitleX, xTitleY, 180.0 * renderScale, 22.0 * renderScale),
+               Qt::AlignCenter, xTitle);
     const QPointF yMidPt = 0.5 * (pY0.pt + pY1.pt)
             + yOutN * qMax(26.0 * renderScale, 14.0 * renderScale + 0.55 * yTickW);
     const double yTitleTop = qBound(4.0, yMidPt.y() - 0.5 * yTitleH, double(h) - yTitleH - 4.0);
     double yTitleX = (yOutN.x() >= 0.0) ? yMidPt.x() : (yMidPt.x() - yTitleW);
     if (yOutN.x() >= -0.15) {
-        double clearX = bandSilhouetteMaxX(yTitleTop, yTitleTop + yTitleH);
+        double clearX = bandSilhouetteBoundX(yTitleTop, yTitleTop + yTitleH, true);
         if (rYLo.bottom() >= yTitleTop - 2.0 && rYLo.top() <= yTitleTop + yTitleH + 2.0)
             clearX = qMax(clearX, rYLo.right());
         if (rYHi.bottom() >= yTitleTop - 2.0 && rYHi.top() <= yTitleTop + yTitleH + 2.0)
@@ -3312,12 +3385,20 @@ QImage renderFallback3DImage(const QSize &fbSize, double renderScale,
     p.drawText(QRectF(qBound(4.0, yTitleX, qMax(4.0, maxRightX - yTitleW)), yTitleTop, yTitleW,
                       yTitleH),
                (yOutN.x() >= 0.0 ? Qt::AlignLeft : Qt::AlignRight) | Qt::AlignVCenter, yTitle);
-    const QPointF zMidPt = 0.5 * (pZ0.pt + pZ1.pt)
-            - QPointF(leftTickW + 14.0 * renderScale, 0);
-    p.drawText(QRectF(qMax(4.0, zMidPt.x()), zMidPt.y() - 11 * renderScale,
-                      qMax(48.0 * renderScale, leftTickW), 22 * renderScale),
-               Qt::AlignRight | Qt::AlignVCenter,
-               labels.size() > 2 ? labels.at(2) : QStringLiteral("Z"));
+    const double zTitleY = qBound(4.0, 0.5 * (pZ0.pt.y() + pZ1.pt.y()) - 11.0 * renderScale,
+                                  qMax(4.0, double(h) - 22.0 * renderScale - 4.0));
+    double zTitleRight = 0.5 * (pZ0.pt.x() + pZ1.pt.x()) - 14.0 * renderScale;
+    const double zTitleSilMin = bandSilhouetteBoundX(zTitleY, zTitleY + 22.0 * renderScale, false);
+    if (zTitleSilMin < 1e17)
+        zTitleRight = qMin(zTitleRight, zTitleSilMin - 8.0 * renderScale);
+    if (z0Top + 20.0 * renderScale >= zTitleY - 2.0 && z0Top <= zTitleY + 24.0 * renderScale)
+        zTitleRight = qMin(zTitleRight, z0Right - numFm.horizontalAdvance(zLoText) - 8.0 * renderScale);
+    if (z1Top + 20.0 * renderScale >= zTitleY - 2.0 && z1Top <= zTitleY + 24.0 * renderScale)
+        zTitleRight = qMin(zTitleRight, z1Right - numFm.horizontalAdvance(zHiText) - 8.0 * renderScale);
+    zTitleRight = qMax(4.0 + zTitleW, zTitleRight);
+    const double zTitleX = qMax(4.0, zTitleRight - zTitleW);
+    p.drawText(QRectF(zTitleX, zTitleY, qMax(10.0, zTitleRight - zTitleX), 22.0 * renderScale),
+               Qt::AlignRight | Qt::AlignVCenter, zTitle);
 
     if (legendOn) {
         p.setFont(numF);

@@ -4165,9 +4165,22 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                     QwtLinearScaleEngine *newEng = new QwtLinearScaleEngine();
                     QwtScaleDiv newDiv =
                             newEng->divideScale(yLo, newYHi, qMax(maj, 5), maxMinInt, useStep);
+                    if (newDiv.lowerBound() < yLo - 1e-9 * span) {
+                        // Expanding the upper bound for legend headroom must never widen yLo
+                        // downward below the existing axis lower bound (e.g. 100..1000 -> 0..1600).
+                        QwtValueList clampedTicks[QwtScaleDiv::NTickTypes];
+                        for (int tt = 0; tt < QwtScaleDiv::NTickTypes; ++tt) {
+                            for (double tv : newDiv.ticks(tt)) {
+                                if (tv >= yLo - 1e-9 * span)
+                                    clampedTicks[tt] += tv;
+                            }
+                        }
+                        newDiv = QwtScaleDiv(yLo, newDiv.upperBound(), clampedTicks);
+                    }
                     if (minT == 1)
                         ensureLinearHalfStepMinorTicks(newDiv);
-                    d_plot->setAxisScale(QwtPlot::yLeft, yLo, newYHi, useStep);
+                    d_plot->setAxisScale(QwtPlot::yLeft, newDiv.lowerBound(),
+                                         newDiv.upperBound(), useStep);
                     d_plot->setAxisScaleEngine(QwtPlot::yLeft, newEng);
                     d_plot->setAxisScaleDiv(QwtPlot::yLeft, newDiv);
                     updateSecondaryAxis(QwtPlot::yRight);
