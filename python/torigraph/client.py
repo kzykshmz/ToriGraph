@@ -4334,6 +4334,79 @@ class Session:
         """Switch GUI style live between 'torigraph' (Ribbon) and 'origin' / 'gui_1_0_0' (GUI 1.0.0)."""
         return self.call("app.set_ui_style", style=style, persist=bool(persist))
 
+    def list_style_presets(self) -> List[Dict[str, Any]]:
+        """List all built-in, personal, and shared graph style presets."""
+        res = self.call("app.list_style_presets")
+        return list(res.get("presets", []))
+
+    def save_style_preset(
+        self,
+        id: Optional[str] = None,  # noqa: A002
+        name: Optional[str] = None,
+        *,
+        page_width_mm: Optional[float] = None,
+        page_height_mm: Optional[float] = None,
+        keep_aspect_ratio: Optional[bool] = None,
+        target_dpi: Optional[int] = None,
+        margin_px: Optional[int] = None,
+        frame_preset: Optional[int] = None,
+        axis_line_width: Optional[int] = None,
+        minor_tick_len: Optional[int] = None,
+        major_tick_len: Optional[int] = None,
+        font_family: Optional[str] = None,
+        axis_title_pt: Optional[float] = None,
+        tick_label_pt: Optional[float] = None,
+        legend_pt: Optional[float] = None,
+        bold_title: Optional[bool] = None,
+        bold_tick: Optional[bool] = None,
+        bold_legend: Optional[bool] = None,
+        curve_width: Optional[float] = None,
+        symbol_size: Optional[int] = None,
+        legend_frame: Optional[int] = None,
+        format_isij_unit_slash: Optional[bool] = None,
+        large_slide_layout: Optional[bool] = None,
+        slide_paste_percent: Optional[float] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Create or update a personal graph style preset (RPC ``app.save_style_preset``)."""
+        return self.call(
+            "app.save_style_preset",
+            id=id,
+            name=name,
+            page_width_mm=page_width_mm,
+            page_height_mm=page_height_mm,
+            keep_aspect_ratio=keep_aspect_ratio,
+            target_dpi=target_dpi,
+            margin_px=margin_px,
+            frame_preset=frame_preset,
+            axis_line_width=axis_line_width,
+            minor_tick_len=minor_tick_len,
+            major_tick_len=major_tick_len,
+            font_family=font_family,
+            axis_title_pt=axis_title_pt,
+            tick_label_pt=tick_label_pt,
+            legend_pt=legend_pt,
+            bold_title=bold_title,
+            bold_tick=bold_tick,
+            bold_legend=bold_legend,
+            curve_width=curve_width,
+            symbol_size=symbol_size,
+            legend_frame=legend_frame,
+            format_isij_unit_slash=format_isij_unit_slash,
+            large_slide_layout=large_slide_layout,
+            slide_paste_percent=slide_paste_percent,
+            **kwargs,
+        )
+
+    def delete_style_preset(
+        self,
+        id: str,  # noqa: A002
+        *,
+        reset: bool = False,
+    ) -> Dict[str, Any]:
+        """Delete a personal style preset, or pass ``reset=True`` to reset a built-in preset."""
+        return self.call("app.delete_style_preset", id=id, reset=bool(reset))
+
     def check_updates(
         self,
         feed_url: Optional[str] = None,

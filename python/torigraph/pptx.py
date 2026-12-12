@@ -25,7 +25,7 @@ import zipfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
-from .client import BatchReadError, ToriGraphError
+from .client import BatchReadError, ToriGraphError, _abs_path
 
 if TYPE_CHECKING:
     from .client import GraphProxy, Session
@@ -1808,8 +1808,8 @@ def export_graphs_to_pptx(
         )
     per_slide_int = int(per_slide)
 
-    out_path = Path(os.fspath(path))
-    deck_path: Optional[Path] = Path(os.fspath(deck)) if deck is not None else None
+    out_path = Path(_abs_path(path))
+    deck_path: Optional[Path] = Path(_abs_path(deck)) if deck is not None else None
 
     if deck_path is not None:
         if not deck_path.is_file():
