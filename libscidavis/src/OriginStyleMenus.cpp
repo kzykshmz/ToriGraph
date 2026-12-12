@@ -1747,6 +1747,8 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         d_app->disableActions();
     }
 
+    d_app->updateUndoRedoActionsForActiveWindow();
+
     const bool isTbl = (kind == WindowKind::Table);
     const bool isMatrix = (kind == WindowKind::Matrix);
     const bool isGraph2D = (kind == WindowKind::Graph2D);

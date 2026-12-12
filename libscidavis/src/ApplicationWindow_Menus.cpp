@@ -2181,6 +2181,8 @@ void ApplicationWindow::customMenu(MyWidget *w)
     if (windowsMenu)
         windowsMenu->setEnabled(w != nullptr);
 
+    updateUndoRedoActionsForActiveWindow();
+
     if (isOriginProUiStyle() && d_origin_ui) {
         d_origin_ui->updateForActiveWindow(w);
         return;
@@ -2212,15 +2214,13 @@ void ApplicationWindow::disableActions()
     exportPlot->setEnabled(false);
     // file->setItemEnabled (closeID,false);
 
-    actionUndo->setEnabled(false);
-    actionRedo->setEnabled(false);
-
     actionCutSelection->setEnabled(false);
     actionCopySelection->setEnabled(false);
     if (actionCopyPageImage)
         actionCopyPageImage->setEnabled(false);
     actionPasteSelection->setEnabled(d_workspace.subWindowList().isEmpty());
     actionClearSelection->setEnabled(false);
+    updateUndoRedoActionsForActiveWindow();
 }
 
 void ApplicationWindow::customToolBars(MyWidget *w)

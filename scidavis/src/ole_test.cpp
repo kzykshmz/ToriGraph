@@ -171,6 +171,8 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 194, "runSuite194ExplicitXColumnMetadata", &runSuite194ExplicitXColumnMetadata },
     { 195, "runSuite195DateTimeAndZoomInsetAutoLayout",
       &runSuite195DateTimeAndZoomInsetAutoLayout },
+    { 196, "runSuite196MdiUndoInspectorExplorerFixes",
+      &runSuite196MdiUndoInspectorExplorerFixes },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

@@ -651,7 +651,7 @@ ApplicationWindow::ApplicationWindow()
 
     d_explorer_type_filter = new QComboBox(d_explorer_container);
     d_explorer_type_filter->setObjectName("explorerTypeFilterCombo");
-    d_explorer_type_filter->setMinimumWidth(88);
+    d_explorer_type_filter->setMinimumWidth(150);
     d_explorer_type_filter->setFixedHeight(26);
     d_explorer_type_filter->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     d_explorer_type_filter->addItem(tr("All Windows"), QString("all"));
@@ -1721,7 +1721,6 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
     }
 
     updateGraphInspectorResponsiveness();
-    updateUndoRedoActionsForActiveWindow();
     updateStatusBarForWindow(d_status_info, effW);
 
     if (!effW || !effW->inherits("MyWidget")) {
@@ -1730,6 +1729,7 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
             customMenu(nullptr);
             syncExplorerSelectionToWindow(lv, nullptr);
         }
+        updateUndoRedoActionsForActiveWindow();
         syncGraphPageAndToolbarMenuState();
         return;
     }
@@ -1742,6 +1742,7 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
         f->setActiveWindow((MyWidget *)effW);
 
     syncExplorerSelectionToWindow(lv, static_cast<MyWidget *>(effW));
+    updateUndoRedoActionsForActiveWindow();
     syncGraphPageAndToolbarMenuState();
 }
 
@@ -6281,13 +6282,13 @@ void ApplicationWindow::updateExplorerAdaptiveLayout(bool allowAutoCollapse)
                 d_explorer_bar_grid->addWidget(d_btn_explorer_new_graph, 0, 4);
             }
             if (d_explorer_type_filter) {
-                d_explorer_type_filter->setMinimumWidth(84);
+                d_explorer_type_filter->setMinimumWidth(150);
                 d_explorer_type_filter->setSizeAdjustPolicy(
                         QComboBox::AdjustToMinimumContentsLengthWithIcon);
-                d_explorer_bar_grid->addWidget(d_explorer_type_filter, 1, 0);
+                d_explorer_bar_grid->addWidget(d_explorer_type_filter, 1, 0, 1, 5);
             }
             if (d_explorer_subfolder_check)
-                d_explorer_bar_grid->addWidget(d_explorer_subfolder_check, 1, 1, 1, 4,
+                d_explorer_bar_grid->addWidget(d_explorer_subfolder_check, 2, 0, 1, 5,
                                                Qt::AlignLeft | Qt::AlignVCenter);
             if (d_btn_tabbed_view)
                 d_btn_tabbed_view->hide();
@@ -6312,7 +6313,7 @@ void ApplicationWindow::updateExplorerAdaptiveLayout(bool allowAutoCollapse)
                 d_explorer_bar_grid->addWidget(d_explorer_search, 0, 0);
             }
             if (d_explorer_type_filter) {
-                d_explorer_type_filter->setMinimumWidth(110);
+                d_explorer_type_filter->setMinimumWidth(155);
                 d_explorer_type_filter->setSizeAdjustPolicy(
                         QComboBox::AdjustToMinimumContentsLengthWithIcon);
                 d_explorer_bar_grid->addWidget(d_explorer_type_filter, 0, 1);
@@ -7281,6 +7282,8 @@ void ApplicationWindow::setUiStyle(UiStyle style, bool persist)
                     d_graph_inspector_dock->setTargetMultiLayer(ml, true);
                 else if (Table *tbl = qobject_cast<Table *>(finalAw))
                     d_graph_inspector_dock->setTargetTable(tbl);
+                else
+                    d_graph_inspector_dock->setTargetMultiLayer(nullptr, true);
             }
             if (Folder *f = finalAw->folder())
                 f->setActiveWindow(finalAw);

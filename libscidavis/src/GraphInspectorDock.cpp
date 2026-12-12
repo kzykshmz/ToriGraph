@@ -1560,6 +1560,7 @@ void GraphInspectorDock::connectTableSignals(Table *table)
 
 void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
 {
+    Table *prevTable = d_target_table.data();
     if (ml) {
         if (d_target_table)
             disconnect(d_target_table, nullptr, this, nullptr);
@@ -1567,10 +1568,19 @@ void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
             disconnect(d_bound_table_future, nullptr, this, nullptr);
         d_target_table = nullptr;
         d_bound_table_future = nullptr;
-    } else if (d_origin_object_mgr_mode && !d_target_table && d_app) {
-        if (Table *activeTbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
+    } else {
+        Table *activeTbl = (d_origin_object_mgr_mode && d_app)
+                ? qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())
+                : nullptr;
+        if (d_target_table != activeTbl) {
+            if (d_target_table)
+                disconnect(d_target_table, nullptr, this, nullptr);
+            if (d_bound_table_future)
+                disconnect(d_bound_table_future, nullptr, this, nullptr);
             d_target_table = activeTbl;
-            connectTableSignals(activeTbl);
+            d_bound_table_future = nullptr;
+            if (activeTbl)
+                connectTableSignals(activeTbl);
         }
     }
 
@@ -1581,7 +1591,25 @@ void GraphInspectorDock::setTargetMultiLayer(MultiLayer *ml, bool forceRefresh)
                 d_header_target_lbl->setText(winName);
         }
         if (!ml) {
+            QString expectedHeader;
             if (d_origin_object_mgr_mode && d_target_table) {
+                WorkbookManager *wm = d_app ? WorkbookManager::existing(d_app) : nullptr;
+                const QString bookName = wm ? wm->bookOf(d_target_table.data()) : QString();
+                expectedHeader = !bookName.isEmpty() ? bookName : d_target_table->name();
+            } else if (Matrix *activeMat = d_app
+                               ? qobject_cast<Matrix *>(d_app->d_workspace.activeSubWindow())
+                               : nullptr) {
+                expectedHeader = tr("Matrix: %1").arg(activeMat->name());
+            } else {
+                expectedHeader = tr("(No Active Graph)");
+            }
+            const bool headerChanged =
+                    d_header_target_lbl && d_header_target_lbl->text() != expectedHeader;
+            const bool tableChanged = (prevTable != d_target_table.data());
+            const bool staleTree =
+                    !d_target_table && d_object_tree && d_object_tree->topLevelItemCount() > 0;
+            if (tableChanged || headerChanged || staleTree
+                || (d_origin_object_mgr_mode && d_target_table)) {
                 refreshAll(false);
                 return;
             }
@@ -3565,12 +3593,18 @@ void GraphInspectorDock::retranslateUi()
         d_lbl_img_filename->setText(tr("File: (none)"));
     if (!d_target_ml) {
         if (d_header_target_lbl) {
-            if (d_origin_object_mgr_mode && d_target_table)
-                d_header_target_lbl->setText(d_target_table->name());
-            else if (Matrix *activeMat = d_app ? qobject_cast<Matrix *>(d_app->d_workspace.activeSubWindow()) : nullptr)
+            if (d_origin_object_mgr_mode && d_target_table) {
+                WorkbookManager *wm = d_app ? WorkbookManager::existing(d_app) : nullptr;
+                const QString bookName = wm ? wm->bookOf(d_target_table.data()) : QString();
+                d_header_target_lbl->setText(!bookName.isEmpty() ? bookName
+                                                                 : d_target_table->name());
+            } else if (Matrix *activeMat = d_app
+                               ? qobject_cast<Matrix *>(d_app->d_workspace.activeSubWindow())
+                               : nullptr) {
                 d_header_target_lbl->setText(tr("Matrix: %1").arg(activeMat->name()));
-            else
+            } else {
                 d_header_target_lbl->setText(tr("(No Active Graph)"));
+            }
         }
         if (d_lbl_active_curve_name)
             d_lbl_active_curve_name->setText(tr("(No Curve Selected)"));

@@ -774,6 +774,7 @@ int runSuite192Graph3DFramingAndExport(ApplicationWindow *mw);
 int runSuite193R4UiI18nUndoFixes(ApplicationWindow *mw);
 int runSuite194ExplicitXColumnMetadata(ApplicationWindow *mw);
 int runSuite195DateTimeAndZoomInsetAutoLayout(ApplicationWindow *mw);
+int runSuite196MdiUndoInspectorExplorerFixes(ApplicationWindow *mw);
 
 //! For a failed keyboard check: which window Qt treats as active, where the focus is, and
 //! which other top-level windows are still shown (a window left by an earlier suite takes the
