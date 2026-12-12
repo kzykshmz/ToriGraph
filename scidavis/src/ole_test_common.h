@@ -766,6 +766,7 @@ int runSuite184StylePresetCatalogAndSdkSync(ApplicationWindow *mw);
 int runSuite185LayoutAndInspectParity(ApplicationWindow *mw);
 int runSuite186FirstRunGuideMixedNumericAndTableRetranslate(ApplicationWindow *mw);
 int runSuite187AppWindowFixes(ApplicationWindow *mw);
+int runSuite189RenderSvgPdfAndQPointer(ApplicationWindow *mw);
 int runSuite190AppWinUiFixes(ApplicationWindow *mw);
 
 //! For a failed keyboard check: which window Qt treats as active, where the focus is, and

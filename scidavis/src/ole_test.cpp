@@ -160,6 +160,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 186, "runSuite186FirstRunGuideMixedNumericAndTableRetranslate",
       &runSuite186FirstRunGuideMixedNumericAndTableRetranslate },
     { 187, "runSuite187AppWindowFixes", &runSuite187AppWindowFixes },
+    { 189, "runSuite189RenderSvgPdfAndQPointer", &runSuite189RenderSvgPdfAndQPointer },
     { 190, "runSuite190AppWinUiFixes", &runSuite190AppWinUiFixes },
 };
 

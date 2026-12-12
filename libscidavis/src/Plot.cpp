@@ -56,21 +56,31 @@
 
 #include <QAbstractSpinBox>
 #include <QApplication>
+#include <QBuffer>
+#include <QFile>
+#include <QHash>
 #include <QLineEdit>
+#include <QPaintEngine>
 #include <QPainter>
 #include <QPlainTextEdit>
+#include <QRegularExpression>
+#include <QSaveFile>
 #include <QScrollArea>
 #include <QScrollBar>
 #include <QSet>
 #include <QTextEdit>
 #include <QTimer>
+#include <QTransform>
 #include <QVariant>
 #include <QWheelEvent>
 #include <QMouseEvent>
 #include <QPaintEvent>
 #include <QKeyEvent>
 
+#include <zlib.h>
+
 #include <cmath>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <typeinfo>
@@ -964,6 +974,21 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
             drawSelectionHalo(painter, rect, map, hc, isNonVertexSpecialtyCurve(hc));
     }
 
+    const bool isSvgExport = painter && painter->paintEngine()
+            && painter->paintEngine()->type() == QPaintEngine::SVG
+            && rect.isValid() && !rect.isEmpty();
+    bool svgClipOpen = false;
+    auto emitSvgClip = [&](bool on) {
+        if (!isSvgExport || svgClipOpen == on)
+            return;
+        painter->save();
+        painter->setPen(Qt::NoPen);
+        painter->setBrush(on ? QColor(0x01, 0x02, 0x03, 0) : QColor(0x01, 0x02, 0x04, 0));
+        painter->drawRect(on ? QRectF(rect) : QRectF(0.0, 0.0, 1.0, 1.0));
+        painter->restore();
+        svgClipOpen = on;
+    };
+
     // データ点を軸より手前に: 枠線・目盛りの帯に掛かるシンボルはここでは描かず、枠と目盛りの
     // 後で描く (画面ではキャンバスの外へはみ出す部分を上掛けの PlotDataEdgeOverlay が描く)。
     const bool dataFront = dataInFrontApplies();
@@ -972,7 +997,39 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
         PlotCurve::EdgeSymbolPassScope edgeScope(dataFront ? PlotCurve::EdgeSymbolPass::SkipEdge
                                                            : PlotCurve::EdgeSymbolPass::Off,
                                                  edgeInner);
-        QwtPlot::drawItems(painter, rect, map, pfilter);
+        if (!isSvgExport) {
+            QwtPlot::drawItems(painter, rect, map, pfilter);
+        } else {
+            emitSvgClip(true);
+            const QRect sc = canvas() ? canvas()->contentsRect() : QRect();
+            const QwtPlotItemList &itmList = itemList();
+            for (QwtPlotItem *item : itmList) {
+                if (!item || !item->isVisible())
+                    continue;
+                if (!(pfilter.options() & QwtPlotPrintFilter::PrintGrid)
+                    && item->rtti() == QwtPlotItem::Rtti_PlotGrid) {
+                    continue;
+                }
+                bool legOutside = false;
+                if (Legend *leg = dynamic_cast<Legend *>(item)) {
+                    const QRect lr = leg->rect();
+                    if (sc.isValid() && lr.isValid()
+                        && (lr.left() >= sc.right() - 2 || lr.top() >= sc.bottom() - 2
+                            || lr.left() < sc.left() - 2 || lr.top() < sc.top() - 2)) {
+                        legOutside = true;
+                    }
+                }
+                if (legOutside)
+                    emitSvgClip(false);
+                painter->save();
+                painter->setRenderHint(QPainter::Antialiasing,
+                                       item->testRenderHint(QwtPlotItem::RenderAntialiased));
+                item->draw(painter, map[item->xAxis()], map[item->yAxis()], rect);
+                painter->restore();
+                if (legOutside)
+                    emitSvgClip(true);
+            }
+        }
     }
 
     for (int i = 0; i < QwtPlot::axisCnt; i++) {
@@ -1092,6 +1149,7 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
             drawInwardTicks(painter, rect, map[i], i, min, maj);
     }
     if (g && !g->isTernaryPlot() && !g->isPolarPlot() && !g->isPiePlot() && g->axesBackbones()) {
+        emitSvgClip(false);
         const double devScale = axisDecorationScale(painter);
         const double lw = qMax(1.0, double(axesLinewidth()) * devScale);
         bool clp = painter->hasClipping();
@@ -1197,10 +1255,13 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
         painter->setClipping(clp);
     }
 
-    if (dataFront)
+    if (dataFront) {
+        emitSvgClip(true);
         drawEdgeDataSymbols(painter, rect, map, edgeInner);
+    }
 
     if (g && !g->curveLabelSpecs().isEmpty()) {
+        emitSvgClip(true);
         const double devScale = axisDecorationScale(painter);
         const QRect clipR = rect.adjusted(-2, -2, 2, 2);
         painter->save();
@@ -1641,6 +1702,7 @@ void Plot::drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map
 
         painter->restore();
     }
+    emitSvgClip(false);
 }
 
 void Plot::setDataInFront(bool on)
@@ -4234,4 +4296,735 @@ void Plot::setDisplayFontScale(double scale)
     setTitle(plotTitle);
     if (canvas())
         canvas()->update();
+}
+
+void Plot::injectSvgClipPaths(QByteArray &svg)
+{
+    if (svg.isEmpty())
+        return;
+
+    QString xml = QString::fromUtf8(svg);
+
+    // Upgrade QSvgGenerator's SVG 1.2 Tiny header to SVG 1.1 so <clipPath> is valid.
+    const int svgPos = xml.indexOf(QStringLiteral("<svg"));
+    const int svgEnd = (svgPos >= 0) ? xml.indexOf(QLatin1Char('>'), svgPos) : -1;
+    if (svgPos >= 0 && svgEnd > svgPos) {
+        QString head = xml.mid(svgPos, svgEnd - svgPos);
+        static const QRegularExpression kVerRx(QStringLiteral("\\bversion=\"1\\.2\""));
+        static const QRegularExpression kProfRx(
+                QStringLiteral("\\s+baseProfile=\"tiny\""));
+        head.replace(kVerRx, QStringLiteral("version=\"1.1\""));
+        head.remove(kProfRx);
+        xml.replace(svgPos, svgEnd - svgPos, head);
+    }
+
+    static const QRegularExpression kSentinelRx(QStringLiteral(
+            "<g\\b([^>]*)fill=\"#(010203|010204)\"([^>]*)>\\s*<rect\\b([^>]*)/>\\s*</g>"));
+    static const QRegularExpression kXAttrRx(QStringLiteral("\\bx=\"([^\"]+)\""));
+    static const QRegularExpression kYAttrRx(QStringLiteral("\\by=\"([^\"]+)\""));
+    static const QRegularExpression kWAttrRx(QStringLiteral("\\bwidth=\"([^\"]+)\""));
+    static const QRegularExpression kHAttrRx(QStringLiteral("\\bheight=\"([^\"]+)\""));
+    static const QRegularExpression kMatrixRx(QStringLiteral(
+            "transform=\"matrix\\(([^,]+),([^,]+),([^,]+),([^,]+),([^,]+),([^\\)]+)\\)\""));
+
+    QVector<QRectF> clipRects;
+    QString out;
+    out.reserve(xml.size() + 512);
+    int lastPos = 0;
+    int openDepth = 0;
+
+    auto it = kSentinelRx.globalMatch(xml);
+    while (it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        const QString gAttrs = m.captured(1) + m.captured(3);
+        if (!gAttrs.contains(QStringLiteral("fill-opacity=\"0\""))
+            || !gAttrs.contains(QStringLiteral("stroke=\"none\""))) {
+            continue;
+        }
+        out += xml.midRef(lastPos, m.capturedStart() - lastPos);
+        lastPos = m.capturedEnd();
+
+        if (m.captured(2) == QLatin1String("010203")) {
+            const QString rectAttrs = m.captured(4);
+            const auto mx = kXAttrRx.match(rectAttrs);
+            const auto my = kYAttrRx.match(rectAttrs);
+            const auto mw = kWAttrRx.match(rectAttrs);
+            const auto mh = kHAttrRx.match(rectAttrs);
+            bool okX = false, okY = false, okW = false, okH = false;
+            const double rx = mx.hasMatch() ? mx.captured(1).toDouble(&okX) : 0.0;
+            const double ry = my.hasMatch() ? my.captured(1).toDouble(&okY) : 0.0;
+            const double rw = mw.hasMatch() ? mw.captured(1).toDouble(&okW) : 0.0;
+            const double rh = mh.hasMatch() ? mh.captured(1).toDouble(&okH) : 0.0;
+            QTransform xf;
+            const auto mm = kMatrixRx.match(gAttrs);
+            if (mm.hasMatch()) {
+                bool o1 = false, o2 = false, o3 = false, o4 = false, o5 = false, o6 = false;
+                const double a = mm.captured(1).toDouble(&o1);
+                const double b = mm.captured(2).toDouble(&o2);
+                const double c = mm.captured(3).toDouble(&o3);
+                const double d = mm.captured(4).toDouble(&o4);
+                const double e = mm.captured(5).toDouble(&o5);
+                const double f = mm.captured(6).toDouble(&o6);
+                if (o1 && o2 && o3 && o4 && o5 && o6)
+                    xf = QTransform(a, b, c, d, e, f);
+            }
+            if (okX && okY && okW && okH && rw > 0.0 && rh > 0.0) {
+                const QRectF mapped = xf.mapRect(QRectF(rx, ry, rw, rh));
+                int clipIdx = -1;
+                for (int ci = 0; ci < clipRects.size(); ++ci) {
+                    const QRectF &er = clipRects.at(ci);
+                    if (std::abs(er.x() - mapped.x()) < 1e-3
+                        && std::abs(er.y() - mapped.y()) < 1e-3
+                        && std::abs(er.width() - mapped.width()) < 1e-3
+                        && std::abs(er.height() - mapped.height()) < 1e-3) {
+                        clipIdx = ci;
+                        break;
+                    }
+                }
+                if (clipIdx < 0) {
+                    clipIdx = clipRects.size();
+                    clipRects.append(mapped);
+                }
+                out += QStringLiteral("<g clip-path=\"url(#tg_plot_clip_%1)\">").arg(clipIdx);
+                ++openDepth;
+            }
+        } else {
+            if (openDepth > 0) {
+                out += QStringLiteral("</g>");
+                --openDepth;
+            }
+        }
+    }
+    out += xml.midRef(lastPos);
+
+    if (clipRects.isEmpty()) {
+        svg = out.toUtf8();
+        return;
+    }
+
+    while (openDepth > 0) {
+        const int endSvgIdx = out.lastIndexOf(QStringLiteral("</svg>"));
+        if (endSvgIdx >= 0)
+            out.insert(endSvgIdx, QStringLiteral("</g>"));
+        else
+            out += QStringLiteral("</g>");
+        --openDepth;
+    }
+
+    QString defsBlock;
+    for (int ci = 0; ci < clipRects.size(); ++ci) {
+        const QRectF &r = clipRects.at(ci);
+        defsBlock += QStringLiteral("<clipPath id=\"tg_plot_clip_%1\"><rect x=\"%2\" y=\"%3\" "
+                                    "width=\"%4\" height=\"%5\"/></clipPath>\n")
+                             .arg(ci)
+                             .arg(r.x(), 0, 'f', 3)
+                             .arg(r.y(), 0, 'f', 3)
+                             .arg(r.width(), 0, 'f', 3)
+                             .arg(r.height(), 0, 'f', 3);
+    }
+
+    const int defsOpen = out.indexOf(QStringLiteral("<defs>"));
+    if (defsOpen >= 0) {
+        out.insert(defsOpen + 6, QLatin1Char('\n') + defsBlock);
+    } else {
+        const int firstG = out.indexOf(QStringLiteral("<g"));
+        if (firstG >= 0) {
+            out.insert(firstG, QStringLiteral("<defs>\n") + defsBlock + QStringLiteral("</defs>\n"));
+        }
+    }
+
+    svg = out.toUtf8();
+}
+
+namespace {
+
+bool inflateZlibBytes(const QByteArray &in, QByteArray &out)
+{
+    out.clear();
+    if (in.isEmpty())
+        return true;
+    z_stream strm {};
+    strm.next_in = reinterpret_cast<Bytef *>(const_cast<char *>(in.constData()));
+    strm.avail_in = static_cast<uInt>(in.size());
+    if (inflateInit(&strm) != Z_OK)
+        return false;
+    char buf[16384];
+    int ret = Z_OK;
+    do {
+        strm.next_out = reinterpret_cast<Bytef *>(buf);
+        strm.avail_out = sizeof(buf);
+        ret = inflate(&strm, Z_NO_FLUSH);
+        if (ret != Z_OK && ret != Z_STREAM_END) {
+            inflateEnd(&strm);
+            return false;
+        }
+        const int have = static_cast<int>(sizeof(buf)) - static_cast<int>(strm.avail_out);
+        if (have > 0)
+            out.append(buf, have);
+    } while (ret != Z_STREAM_END && strm.avail_out == 0);
+    inflateEnd(&strm);
+    return ret == Z_STREAM_END;
+}
+
+bool deflateZlibBytes(const QByteArray &in, QByteArray &out)
+{
+    uLongf destLen = compressBound(static_cast<uLong>(in.size()));
+    out.resize(static_cast<int>(destLen));
+    const int rc = compress2(reinterpret_cast<Bytef *>(out.data()), &destLen,
+                             reinterpret_cast<const Bytef *>(in.constData()),
+                             static_cast<uLong>(in.size()), Z_DEFAULT_COMPRESSION);
+    if (rc != Z_OK) {
+        out.clear();
+        return false;
+    }
+    out.resize(static_cast<int>(destLen));
+    return true;
+}
+
+struct PdfParsedObj
+{
+    int id = 0;
+    int gen = 0;
+    QByteArray body;
+};
+
+bool isPdfCjkCodepoint(uint32_t cp)
+{
+    return (cp >= 0x3000 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF)
+            || (cp >= 0xFF00 && cp <= 0xFFEF);
+}
+
+bool isFullWidthCjkCodepoint(uint32_t cp)
+{
+    return (cp >= 0x4E00 && cp <= 0x9FFF) || (cp >= 0x3041 && cp <= 0x3096)
+            || (cp >= 0x30A1 && cp <= 0x30FA) || (cp >= 0x3000 && cp <= 0x303F)
+            || (cp >= 0xFF01 && cp <= 0xFF60);
+}
+
+QHash<int, uint32_t> parseToUnicodeCMap(const QByteArray &cmapBytes)
+{
+    QHash<int, uint32_t> map;
+    const QString txt = QString::fromLatin1(cmapBytes);
+    static const QRegularExpression kBfCharBlockRx(
+            QStringLiteral("beginbfchar\\s*(.*?)\\s*endbfchar"),
+            QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression kBfCharPairRx(
+            QStringLiteral("<([0-9A-Fa-f]+)>\\s*<([0-9A-Fa-f]+)>"));
+    auto itC = kBfCharBlockRx.globalMatch(txt);
+    while (itC.hasNext()) {
+        const QString blk = itC.next().captured(1);
+        auto itP = kBfCharPairRx.globalMatch(blk);
+        while (itP.hasNext()) {
+            const auto m = itP.next();
+            bool ok1 = false, ok2 = false;
+            const int cid = m.captured(1).toInt(&ok1, 16);
+            const uint32_t uni = m.captured(2).left(4).toUInt(&ok2, 16);
+            if (ok1 && ok2)
+                map.insert(cid, uni);
+        }
+    }
+    static const QRegularExpression kBfRangeBlockRx(
+            QStringLiteral("beginbfrange\\s*(.*?)\\s*endbfrange"),
+            QRegularExpression::DotMatchesEverythingOption);
+    static const QRegularExpression kBfRangeRx(
+            QStringLiteral("<([0-9A-Fa-f]+)>\\s*<([0-9A-Fa-f]+)>\\s*<([0-9A-Fa-f]+)>"));
+    auto itR = kBfRangeBlockRx.globalMatch(txt);
+    while (itR.hasNext()) {
+        const QString blk = itR.next().captured(1);
+        auto itP = kBfRangeRx.globalMatch(blk);
+        while (itP.hasNext()) {
+            const auto m = itP.next();
+            bool ok1 = false, ok2 = false, ok3 = false;
+            const int c1 = m.captured(1).toInt(&ok1, 16);
+            const int c2 = m.captured(2).toInt(&ok2, 16);
+            const uint32_t u0 = m.captured(3).left(4).toUInt(&ok3, 16);
+            if (ok1 && ok2 && ok3 && c2 >= c1 && (c2 - c1) <= 4096) {
+                for (int c = c1; c <= c2; ++c)
+                    map.insert(c, u0 + static_cast<uint32_t>(c - c1));
+            }
+        }
+    }
+    return map;
+}
+
+QHash<int, double> parseCidWArray(const QByteArray &cidDict)
+{
+    QHash<int, double> widths;
+    const int wPos = cidDict.indexOf("/W");
+    if (wPos < 0)
+        return widths;
+    const int arrStart = cidDict.indexOf('[', wPos);
+    if (arrStart < 0)
+        return widths;
+    int depth = 0;
+    int arrEnd = -1;
+    for (int i = arrStart; i < cidDict.size(); ++i) {
+        if (cidDict[i] == '[')
+            ++depth;
+        else if (cidDict[i] == ']') {
+            --depth;
+            if (depth == 0) {
+                arrEnd = i;
+                break;
+            }
+        }
+    }
+    if (arrEnd <= arrStart)
+        return widths;
+    const QString body = QString::fromLatin1(cidDict.mid(arrStart + 1, arrEnd - arrStart - 1));
+    static const QRegularExpression kTokRx(QStringLiteral("\\[|\\]|-?[0-9]+(?:\\.[0-9]+)?"));
+    QStringList toks;
+    auto it = kTokRx.globalMatch(body);
+    while (it.hasNext())
+        toks.append(it.next().captured(0));
+
+    int idx = 0;
+    while (idx < toks.size()) {
+        bool okC = false;
+        const int c1 = toks[idx].toInt(&okC);
+        if (!okC || idx + 1 >= toks.size()) {
+            ++idx;
+            continue;
+        }
+        if (toks[idx + 1] == QLatin1String("[")) {
+            idx += 2;
+            int curCid = c1;
+            while (idx < toks.size() && toks[idx] != QLatin1String("]")) {
+                bool okW = false;
+                const double w = toks[idx].toDouble(&okW);
+                if (okW)
+                    widths.insert(curCid++, w);
+                ++idx;
+            }
+            if (idx < toks.size() && toks[idx] == QLatin1String("]"))
+                ++idx;
+        } else if (idx + 2 < toks.size()) {
+            bool okC2 = false, okW = false;
+            const int c2 = toks[idx + 1].toInt(&okC2);
+            const double w = toks[idx + 2].toDouble(&okW);
+            if (okC2 && okW && c2 >= c1 && (c2 - c1) <= 4096) {
+                for (int c = c1; c <= c2; ++c)
+                    widths.insert(c, w);
+            }
+            idx += 3;
+        } else {
+            break;
+        }
+    }
+    return widths;
+}
+
+bool extractStreamData(const QByteArray &objBody, QByteArray &dictPart, QByteArray &streamData,
+                       int &streamStartInBody, int &streamEndInBody)
+{
+    streamStartInBody = -1;
+    streamEndInBody = -1;
+    const int stKw = objBody.indexOf("stream");
+    if (stKw < 0)
+        return false;
+    int dataStart = stKw + 6;
+    if (dataStart < objBody.size() && objBody[dataStart] == '\r')
+        ++dataStart;
+    if (dataStart < objBody.size() && objBody[dataStart] == '\n')
+        ++dataStart;
+    else
+        return false;
+
+    int endPos = objBody.lastIndexOf("endstream");
+    if (endPos < dataStart)
+        return false;
+    int dataEnd = endPos;
+    if (dataEnd > dataStart && objBody[dataEnd - 1] == '\n')
+        --dataEnd;
+    if (dataEnd > dataStart && objBody[dataEnd - 1] == '\r')
+        --dataEnd;
+
+    dictPart = objBody.left(stKw);
+    streamData = objBody.mid(dataStart, dataEnd - dataStart);
+    streamStartInBody = dataStart;
+    streamEndInBody = endPos;
+    return true;
+}
+
+} // namespace
+
+bool Plot::postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut)
+{
+    QFile f(pdfPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        if (errOut)
+            *errOut = tr("Failed to open PDF for post-processing: %1").arg(pdfPath);
+        return false;
+    }
+    const QByteArray pdf = f.readAll();
+    f.close();
+
+    if (!pdf.startsWith("%PDF-"))
+        return true;
+
+    const int xrefPos = pdf.lastIndexOf("\nxref");
+    const int trailerPos = pdf.lastIndexOf("trailer");
+    if (xrefPos < 0 || trailerPos < xrefPos)
+        return true;
+
+    // Parse indirect objects in file order without matching inside binary stream payloads.
+    QVector<PdfParsedObj> objs;
+    QHash<int, int> idToIndex;
+    int firstObjOffset = -1;
+    static const QRegularExpression kObjStartRx(QStringLiteral("(?:^|\\r|\\n)(\\d+)\\s+(\\d+)\\s+obj\\b"));
+    int cursor = 0;
+    while (cursor < xrefPos) {
+        const QString slice = QString::fromLatin1(
+                pdf.mid(cursor, qMin(256, xrefPos - cursor)));
+        const int searchLimit = xrefPos;
+        int matchOff = -1;
+        int objId = 0;
+        int objGen = 0;
+        int bodyStart = -1;
+
+        // Scan forward for "<digits> <digits> obj"
+        while (cursor < searchLimit) {
+            const int objKw = pdf.indexOf(" obj", cursor);
+            if (objKw < 0 || objKw >= searchLimit)
+                break;
+            int lineStart = objKw;
+            while (lineStart > 0 && pdf[lineStart - 1] != '\n' && pdf[lineStart - 1] != '\r')
+                --lineStart;
+            const QByteArray hdr = pdf.mid(lineStart, objKw - lineStart + 4);
+            const auto hm = kObjStartRx.match(QString::fromLatin1(hdr));
+            if (hm.hasMatch()) {
+                matchOff = lineStart;
+                objId = hm.captured(1).toInt();
+                objGen = hm.captured(2).toInt();
+                bodyStart = objKw + 4;
+                break;
+            }
+            cursor = objKw + 4;
+        }
+        if (matchOff < 0)
+            break;
+        if (firstObjOffset < 0)
+            firstObjOffset = matchOff;
+
+        // Find matching endobj, skipping over stream ... endstream if present before endobj.
+        int endObjPos = -1;
+        int probe = bodyStart;
+        const int nextEndObj = pdf.indexOf("endobj", probe);
+        const int stPos = pdf.indexOf("stream", probe);
+        if (stPos >= 0 && (nextEndObj < 0 || stPos < nextEndObj)) {
+            int afterSt = stPos + 6;
+            if (afterSt < searchLimit && pdf[afterSt] == '\r')
+                ++afterSt;
+            if (afterSt < searchLimit && pdf[afterSt] == '\n') {
+                // Find "\nendstream" followed by whitespace and "endobj"
+                int esProbe = afterSt;
+                while (esProbe < searchLimit) {
+                    const int es = pdf.indexOf("endstream", esProbe);
+                    if (es < 0 || es >= searchLimit)
+                        break;
+                    const int eo = pdf.indexOf("endobj", es + 9);
+                    if (eo >= 0 && eo < searchLimit) {
+                        const QByteArray between = pdf.mid(es + 9, eo - (es + 9)).trimmed();
+                        if (between.isEmpty()) {
+                            endObjPos = eo;
+                            break;
+                        }
+                    }
+                    esProbe = es + 9;
+                }
+            }
+        }
+        if (endObjPos < 0)
+            endObjPos = nextEndObj;
+        if (endObjPos < 0 || endObjPos > xrefPos)
+            return true;
+
+        PdfParsedObj po;
+        po.id = objId;
+        po.gen = objGen;
+        po.body = pdf.mid(bodyStart, endObjPos - bodyStart);
+        idToIndex.insert(objId, objs.size());
+        objs.append(po);
+        cursor = endObjPos + 6;
+    }
+
+    if (objs.isEmpty() || firstObjOffset < 0)
+        return true;
+
+    auto getObjBody = [&](int id) -> QByteArray {
+        const int idx = idToIndex.value(id, -1);
+        return (idx >= 0) ? objs[idx].body : QByteArray();
+    };
+
+    // Determine rescale ratio (< 1.0) per Type0 font object ID for over-scaled CJK fonts.
+    QHash<int, double> type0Scale;
+    static const QRegularExpression kBaseFontRx(QStringLiteral("/BaseFont\\s+/([^\\s/<>]+)"));
+    static const QRegularExpression kDescRx(QStringLiteral("/DescendantFonts\\s*\\[\\s*(\\d+)\\s+0\\s+R"));
+    static const QRegularExpression kFdRx(QStringLiteral("/FontDescriptor\\s+(\\d+)\\s+0\\s+R"));
+    static const QRegularExpression kTuRx(QStringLiteral("/ToUnicode\\s+(\\d+)\\s+0\\s+R"));
+    static const QRegularExpression kDwRx(QStringLiteral("/DW\\s+(\\d+(?:\\.\\d+)?)"));
+    static const QRegularExpression kAscentRx(QStringLiteral("/Ascent\\s+(\\d+(?:\\.\\d+)?)"));
+    static const QRegularExpression kDescentRx(QStringLiteral("/Descent\\s+(-?\\d+(?:\\.\\d+)?)"));
+    static const QRegularExpression kCjkFamilyRx(QStringLiteral(
+            "(?:BIZUDP|YuGoth|MSGoth|MSPGoth|MSMincho|Meiryo|Hiragino|NotoSansCJK|NotoSansJP|SimSun|SimHei|Malgun)"));
+
+    for (const PdfParsedObj &po : objs) {
+        if (!po.body.contains("/Subtype /Type0") && !po.body.contains("/Subtype/Type0"))
+            continue;
+        const QString t0Str = QString::fromLatin1(po.body);
+        const auto mDesc = kDescRx.match(t0Str);
+        if (!mDesc.hasMatch())
+            continue;
+        const int cidId = mDesc.captured(1).toInt();
+        const QByteArray cidBody = getObjBody(cidId);
+        if (cidBody.isEmpty())
+            continue;
+
+        QHash<int, uint32_t> gidToUni;
+        bool hasCjkUni = false;
+        const auto mTu = kTuRx.match(t0Str);
+        if (mTu.hasMatch()) {
+            const QByteArray tuBody = getObjBody(mTu.captured(1).toInt());
+            QByteArray tuDict, tuStream, tuPlain;
+            int ss = 0, se = 0;
+            if (extractStreamData(tuBody, tuDict, tuStream, ss, se)) {
+                if (tuDict.contains("/FlateDecode"))
+                    (void)inflateZlibBytes(tuStream, tuPlain);
+                else
+                    tuPlain = tuStream;
+                gidToUni = parseToUnicodeCMap(tuPlain);
+                for (auto it = gidToUni.constBegin(); it != gidToUni.constEnd(); ++it) {
+                    if (isPdfCjkCodepoint(it.value())) {
+                        hasCjkUni = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        const auto mBf = kBaseFontRx.match(t0Str);
+        const QString baseFont = mBf.hasMatch() ? mBf.captured(1) : QString();
+        const bool isCjkFam = kCjkFamilyRx.match(baseFont).hasMatch();
+        if (!isCjkFam && !hasCjkUni)
+            continue;
+
+        const QString cidStr = QString::fromLatin1(cidBody);
+        const QHash<int, double> wMap = parseCidWArray(cidBody);
+        double wEm = 0.0;
+        for (auto it = gidToUni.constBegin(); it != gidToUni.constEnd(); ++it) {
+            if (!isFullWidthCjkCodepoint(it.value()))
+                continue;
+            const double w = wMap.value(it.key(), 0.0);
+            if (w > 1020.0 && w < 1500.0) {
+                wEm = w;
+                break;
+            }
+        }
+        if (wEm <= 0.0) {
+            const auto mDw = kDwRx.match(cidStr);
+            if (mDw.hasMatch()) {
+                const double dw = mDw.captured(1).toDouble();
+                if (dw > 1020.0 && dw < 1500.0)
+                    wEm = dw;
+            }
+        }
+        if (wEm <= 0.0 && isCjkFam) {
+            const auto mFd = kFdRx.match(cidStr);
+            if (mFd.hasMatch()) {
+                const QString fdStr = QString::fromLatin1(getObjBody(mFd.captured(1).toInt()));
+                const auto mAsc = kAscentRx.match(fdStr);
+                const auto mDes = kDescentRx.match(fdStr);
+                if (mAsc.hasMatch() && mDes.hasMatch()) {
+                    const double asc = mAsc.captured(1).toDouble();
+                    const double des = mDes.captured(1).toDouble();
+                    if (std::abs(asc - 1000.0) < 1.0 && des < -20.0 && des > -350.0)
+                        wEm = 1000.0 - des;
+                }
+            }
+        }
+        if (wEm > 1020.0 && wEm < 1500.0) {
+            const double sc = 1000.0 / wEm;
+            if (sc > 0.65 && sc < 0.985)
+                type0Scale.insert(po.id, sc);
+        }
+    }
+
+    if (type0Scale.isEmpty())
+        return true;
+
+    // Collect page content stream rewrites using each page's /Resources /Font map.
+    static const QRegularExpression kResRefRx(QStringLiteral("/Resources\\s+(\\d+)\\s+0\\s+R"));
+    static const QRegularExpression kFontAliasRx(QStringLiteral("/(F\\d+)\\s+(\\d+)\\s+0\\s+R"));
+    static const QRegularExpression kContRefRx(QStringLiteral("/Contents\\s+(\\d+)\\s+0\\s+R"));
+    static const QRegularExpression kContArrRx(QStringLiteral("/Contents\\s*\\[([^\\]]+)\\]"));
+    static const QRegularExpression kObjRefRx(QStringLiteral("(\\d+)\\s+0\\s+R"));
+    static const QRegularExpression kLenRefRx(QStringLiteral("/Length\\s+(\\d+)\\s+0\\s+R"));
+    static const QRegularExpression kLenInlineRx(QStringLiteral("/Length\\s+\\d+"));
+    static const QRegularExpression kTfRx(
+            QStringLiteral("/(F\\d+)\\s+([0-9]+(?:\\.[0-9]+)?)\\s+Tf\\b"));
+
+    QHash<int, QByteArray> indirectLenUpdates;
+    bool anyModified = false;
+
+    for (const PdfParsedObj &pageObj : objs) {
+        if (!pageObj.body.contains("/Type /Page") && !pageObj.body.contains("/Type/Page"))
+            continue;
+        if (pageObj.body.contains("/Type /Pages") || pageObj.body.contains("/Type/Pages"))
+            continue;
+
+        const QString pageStr = QString::fromLatin1(pageObj.body);
+        QString resStr = pageStr;
+        const auto mRes = kResRefRx.match(pageStr);
+        if (mRes.hasMatch())
+            resStr = QString::fromLatin1(getObjBody(mRes.captured(1).toInt()));
+
+        QHash<QString, double> aliasScale;
+        const int fDictPos = resStr.indexOf(QStringLiteral("/Font"));
+        if (fDictPos >= 0) {
+            const QString sub = resStr.mid(fDictPos);
+            auto itF = kFontAliasRx.globalMatch(sub);
+            while (itF.hasNext()) {
+                const auto mf = itF.next();
+                const int fid = mf.captured(2).toInt();
+                if (type0Scale.contains(fid))
+                    aliasScale.insert(mf.captured(1), type0Scale.value(fid));
+            }
+        }
+        if (aliasScale.isEmpty())
+            continue;
+
+        QVector<int> contentIds;
+        const auto mContSingle = kContRefRx.match(pageStr);
+        if (mContSingle.hasMatch()) {
+            contentIds.append(mContSingle.captured(1).toInt());
+        } else {
+            const auto mContArr = kContArrRx.match(pageStr);
+            if (mContArr.hasMatch()) {
+                auto itC = kObjRefRx.globalMatch(mContArr.captured(1));
+                while (itC.hasNext())
+                    contentIds.append(itC.next().captured(1).toInt());
+            }
+        }
+
+        for (int cid : contentIds) {
+            const int cIdx = idToIndex.value(cid, -1);
+            if (cIdx < 0)
+                continue;
+            QByteArray &cBody = objs[cIdx].body;
+            QByteArray dictPart, rawStream;
+            int ss = 0, se = 0;
+            if (!extractStreamData(cBody, dictPart, rawStream, ss, se))
+                continue;
+
+            const bool isFlate = dictPart.contains("/FlateDecode");
+            QByteArray plain;
+            if (isFlate) {
+                if (!inflateZlibBytes(rawStream, plain))
+                    continue;
+            } else {
+                plain = rawStream;
+            }
+
+            const QString plainStr = QString::fromLatin1(plain);
+            QString rewritten;
+            rewritten.reserve(plainStr.size());
+            int lastPos = 0;
+            bool streamChanged = false;
+            auto itTf = kTfRx.globalMatch(plainStr);
+            while (itTf.hasNext()) {
+                const auto mTf = itTf.next();
+                const QString alias = mTf.captured(1);
+                if (!aliasScale.contains(alias))
+                    continue;
+                bool okSz = false;
+                const double sz = mTf.captured(2).toDouble(&okSz);
+                if (!okSz || !(sz > 0.0))
+                    continue;
+                rewritten += plainStr.midRef(lastPos, mTf.capturedStart() - lastPos);
+                rewritten += QStringLiteral("/%1 %2 Tf")
+                                     .arg(alias)
+                                     .arg(sz * aliasScale.value(alias), 0, 'f', 6);
+                lastPos = mTf.capturedEnd();
+                streamChanged = true;
+            }
+            if (!streamChanged)
+                continue;
+            rewritten += plainStr.midRef(lastPos);
+
+            QByteArray newStream = rewritten.toLatin1();
+            if (isFlate) {
+                QByteArray compressed;
+                if (!deflateZlibBytes(newStream, compressed))
+                    continue;
+                newStream = compressed;
+            }
+
+            const QString dictStr = QString::fromLatin1(dictPart);
+            const auto mLenRef = kLenRefRx.match(dictStr);
+            if (mLenRef.hasMatch()) {
+                indirectLenUpdates.insert(mLenRef.captured(1).toInt(),
+                                          QByteArray::number(newStream.size()));
+            } else {
+                QString newDict = dictStr;
+                newDict.replace(kLenInlineRx, QStringLiteral("/Length %1").arg(newStream.size()));
+                dictPart = newDict.toLatin1();
+            }
+
+            cBody = dictPart + "stream\n" + newStream + "\nendstream\n";
+            anyModified = true;
+        }
+    }
+
+    if (!anyModified)
+        return true;
+
+    for (auto it = indirectLenUpdates.constBegin(); it != indirectLenUpdates.constEnd(); ++it) {
+        const int idx = idToIndex.value(it.key(), -1);
+        if (idx >= 0)
+            objs[idx].body = " " + it.value() + " ";
+    }
+
+    QByteArray out = pdf.left(firstObjOffset);
+    int maxId = 0;
+    QHash<int, qint64> offsets;
+    for (const PdfParsedObj &po : objs) {
+        maxId = qMax(maxId, po.id);
+        offsets.insert(po.id, out.size());
+        out += QByteArray::number(po.id) + " " + QByteArray::number(po.gen) + " obj";
+        out += po.body;
+        out += "endobj\n";
+    }
+
+    const qint64 newXrefPos = out.size();
+    const int sizeCount = maxId + 1;
+    out += "xref\n0 " + QByteArray::number(sizeCount) + "\n";
+    out += "0000000000 65535 f \n";
+    for (int id = 1; id < sizeCount; ++id) {
+        if (offsets.contains(id)) {
+            char line[32];
+            std::snprintf(line, sizeof(line), "%010lld 00000 n \n",
+                          static_cast<long long>(offsets.value(id)));
+            out += line;
+        } else {
+            out += "0000000000 65535 f \n";
+        }
+    }
+
+    QByteArray trailerPart = pdf.mid(trailerPos);
+    const int startXrefIdx = trailerPart.indexOf("startxref");
+    if (startXrefIdx > 0)
+        trailerPart = trailerPart.left(startXrefIdx);
+    QString trailerStr = QString::fromLatin1(trailerPart);
+    static const QRegularExpression kSizeRx(QStringLiteral("/Size\\s+\\d+"));
+    trailerStr.replace(kSizeRx, QStringLiteral("/Size %1").arg(sizeCount));
+    out += trailerStr.toLatin1();
+    out += "startxref\n" + QByteArray::number(static_cast<qint64>(newXrefPos)) + "\n%%EOF\n";
+
+    QSaveFile sf(pdfPath);
+    if (!sf.open(QIODevice::WriteOnly) || sf.write(out) != out.size() || !sf.commit()) {
+        if (errOut)
+            *errOut = tr("Failed to write post-processed PDF: %1").arg(pdfPath);
+        return false;
+    }
+    return true;
 }

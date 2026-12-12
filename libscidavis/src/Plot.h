@@ -203,6 +203,14 @@ public:
     void drawAxisBreakSlashes(QPainter *painter, const QRect &rect,
                               const QwtScaleMap map[axisCnt], bool forceFrame = false) const;
 
+    //! Post-process QSvgGenerator XML to inject standard SVG <clipPath> wrappers around each
+    //! plot's clipped canvas items (sentinels emitted by Plot::drawItems) and upgrade to SVG 1.1.
+    static void injectSvgClipPaths(QByteArray &svg);
+    //! Post-process Qt5 QPdfEngine PDF output so CJK fonts whose embedded TrueType outlines were
+    //! scaled by 1000/ascent (e.g. BIZ UDPGothic /DW 1137) use matching scaled Tf sizes without
+    //! overlapping glyphs, while keeping /ToUnicode maps intact.
+    static bool postProcessPdfCjkFonts(const QString &pdfPath, QString *errOut = nullptr);
+
 protected:
     void drawItems(QPainter *painter, const QRect &rect, const QwtScaleMap map[axisCnt],
                    const QwtPlotPrintFilter &pfilter) const override;

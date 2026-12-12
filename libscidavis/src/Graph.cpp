@@ -117,6 +117,7 @@ ApplicationWindow *findGraphAppWindow(const QObject *from);
 #include <QRadioButton>
 #include <QCheckBox>
 #include <QSpinBox>
+#include <QBuffer>
 #include <QLabel>
 #include <QColorDialog>
 #include <QDialogButtonBox>
@@ -664,6 +665,10 @@ bool Graph::exportVectorChecked(const QString &fileName, int res, bool color, bo
             *errOut = tr("Failed to write vector output file: %1").arg(outPath);
         return false;
     }
+    if (printer.outputFormat() == QPrinter::PdfFormat
+        && !Plot::postProcessPdfCjkFonts(outPath, errOut)) {
+        return false;
+    }
     return true;
 }
 
@@ -752,29 +757,38 @@ bool Graph::exportSVGChecked(const QString &fname, QString *errOut)
         }
         return false;
     }
-    QSvgGenerator svg;
-    svg.setOutputDevice(&outFile);
+    QByteArray svgBytes;
+    bool endOk = false;
+    {
+        QBuffer svgBuf(&svgBytes);
+        svgBuf.open(QIODevice::WriteOnly);
+        QSvgGenerator svg;
+        svg.setOutputDevice(&svgBuf);
 #if QT_VERSION >= 0x040500
-    svg.setSize(d_plot->size());
-    svg.setViewBox(d_plot->rect());
-    svg.setResolution(96); // FIXME hardcored
-    svg.setTitle(this->objectName());
+        svg.setSize(d_plot->size());
+        svg.setViewBox(d_plot->rect());
+        svg.setResolution(96); // FIXME hardcored
+        svg.setTitle(this->objectName());
 #endif
-    QPainter p;
-    if (!p.begin(&svg)) {
-        outFile.close();
-        if (errOut)
-            *errOut = tr("Failed to initialize SVG painter.");
-        return false;
+        QPainter p;
+        if (!p.begin(&svg)) {
+            outFile.close();
+            if (errOut)
+                *errOut = tr("Failed to initialize SVG painter.");
+            return false;
+        }
+        exportPainter(p, false, QRect(), QSize(svg.width(), svg.height()));
+        endOk = p.end();
     }
-    exportPainter(p, false, QRect(), QSize(svg.width(), svg.height()));
-    const bool endOk = p.end();
+    if (endOk && !svgBytes.isEmpty())
+        Plot::injectSvgClipPaths(svgBytes);
+    const qint64 writtenBytes = (endOk && !svgBytes.isEmpty()) ? outFile.write(svgBytes) : -1;
     const bool flushOk = outFile.flush();
     const QFile::FileError ferr = outFile.error();
     const QString ferrStr = outFile.errorString();
-    const qint64 writtenBytes = outFile.size();
     outFile.close();
-    if (!endOk || !flushOk || ferr != QFile::NoError || writtenBytes <= 0) {
+    if (!endOk || !flushOk || ferr != QFile::NoError || writtenBytes != svgBytes.size()
+        || writtenBytes <= 0) {
         if (errOut)
             *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
         return false;

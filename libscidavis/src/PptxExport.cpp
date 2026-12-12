@@ -1471,25 +1471,33 @@ bool has3DPptxFramebufferForeground(const QImage &im)
 QImage captureGraph3D(Graph3D *g3d)
 {
     QImage fb;
-    if (!g3d)
+    QPointer<Graph3D> g3dGuard(g3d);
+    if (!g3dGuard)
         return fb;
-    g3d->update();
+    g3dGuard->update();
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    if (g3d->sp) {
-        g3d->sp->makeCurrent();
-        fb = g3d->sp->grabFramebuffer();
+    if (!g3dGuard)
+        return fb;
+    if (g3dGuard->sp) {
+        g3dGuard->sp->makeCurrent();
+        if (!g3dGuard)
+            return fb;
+        fb = g3dGuard->sp->grabFramebuffer();
     }
+    if (!g3dGuard)
+        return QImage();
     if (!has3DPptxFramebufferForeground(fb)) {
         QTemporaryFile tmpPng(QDir::temp().filePath(QStringLiteral("torigraph_pptx3d_XXXXXX.png")));
         if (tmpPng.open()) {
             const QString tmpPath = tmpPng.fileName();
             tmpPng.close();
-            g3d->exportImage(tmpPath, 100, false);
+            if (g3dGuard)
+                g3dGuard->exportImage(tmpPath, 100, false);
             fb.load(tmpPath);
             QFile::remove(tmpPath);
         }
     }
-    return fb;
+    return g3dGuard ? fb : QImage();
 }
 
 } // namespace
@@ -1526,15 +1534,17 @@ struct ScopedTransparentWhitePageGuard
 bool buildSlideItemImpl(ApplicationWindow *app, MyWidget *window, bool transparentWhitePage,
                         SlideItem *out, QString *outErr)
 {
-    if (!window || !out)
+    QPointer<ApplicationWindow> appGuard(app);
+    QPointer<MyWidget> windowGuard(window);
+    if (!windowGuard || !out)
         return false;
 #ifdef Q_OS_WIN
     SciDAVisOle::OleGraphPayload payload;
-    payload.targetWindow = window->name();
+    payload.targetWindow = windowGuard->name();
     payload.targetLayer = 0;
     OleRenderedGraph rg;
-    if (window->inherits("MultiLayer")) {
-        MultiLayer *ml = static_cast<MultiLayer *>(window);
+    if (windowGuard->inherits("MultiLayer")) {
+        MultiLayer *ml = static_cast<MultiLayer *>(windowGuard.data());
         for (Graph *lg : ml->layersList()) {
             if (lg) {
                 lg->updatePlot();
@@ -1545,9 +1555,9 @@ bool buildSlideItemImpl(ApplicationWindow *app, MyWidget *window, bool transpare
             ScopedTransparentWhitePageGuard bgGuard(ml, transparentWhitePage);
             rg = SciDAVisEmf::renderMultiLayer(ml, nullptr, false);
         }
-    } else if (window->inherits("Graph3D")) {
-        const QImage img = captureGraph3D(static_cast<Graph3D *>(window));
-        if (img.isNull()) {
+    } else if (windowGuard->inherits("Graph3D")) {
+        const QImage img = captureGraph3D(static_cast<Graph3D *>(windowGuard.data()));
+        if (!windowGuard || img.isNull()) {
             // renderFromImage() would return a blank 500 x 375 page
             if (outErr)
                 *outErr = T("The 3D graph could not be captured. Restore its window (not "
@@ -1555,6 +1565,11 @@ bool buildSlideItemImpl(ApplicationWindow *app, MyWidget *window, bool transpare
             return false;
         }
         rg = SciDAVisEmf::renderFromImage(img);
+    }
+    if (!windowGuard) {
+        if (outErr)
+            *outErr = T("The graph window was closed during export.");
+        return false;
     }
     if (rg.emfBytes.isEmpty()) {
         if (outErr)
@@ -1567,17 +1582,23 @@ bool buildSlideItemImpl(ApplicationWindow *app, MyWidget *window, bool transpare
     payload.pixelSize = rg.pixelSize;
 
     SciDAVisOle::EmbedScope scope = SciDAVisOle::embedScopeSetting();
-    payload.projectBytes = SciDAVisOle::buildEmbeddedProjectBytes(app, window, scope, nullptr);
+    payload.projectBytes =
+            SciDAVisOle::buildEmbeddedProjectBytes(appGuard.data(), windowGuard.data(), scope, nullptr);
     qint64 degradedFromBytes = 0;
     if (scope == SciDAVisOle::EmbedScope::WholeProject
         && payload.projectBytes.size() > SciDAVisOle::kMaxOleStreamBytes) {
         degradedFromBytes = payload.projectBytes.size();
         payload.projectBytes = SciDAVisOle::buildEmbeddedProjectBytes(
-                app, window, SciDAVisOle::EmbedScope::GraphOnly, nullptr);
+                appGuard.data(), windowGuard.data(), SciDAVisOle::EmbedScope::GraphOnly, nullptr);
         scope = SciDAVisOle::EmbedScope::GraphOnly;
     }
 
-    out->graphName = window->name();
+    if (!windowGuard) {
+        if (outErr)
+            *outErr = T("The graph window was closed during export.");
+        return false;
+    }
+    out->graphName = windowGuard->name();
     out->previewBytes = rg.emfBytes;
     out->previewExtension = QStringLiteral("emf");
     out->widthHm = rg.extentHm.cx;

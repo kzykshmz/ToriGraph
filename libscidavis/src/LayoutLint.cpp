@@ -93,7 +93,11 @@ QSize textExtent(const QwtText &text, const QFont &font, int avail)
     QSize sz = text.textSize(font);
     if ((flags & Qt::TextWordWrap) && avail > 0 && sz.width() > avail)
         sz = QSize(avail, text.heightForWidth(avail, font));
-    return sz;
+    // QwtRichTextEngine wraps HTML in a QTextDocument whose default 4 px documentMargin is
+    // blank whitespace on all four sides (mirrors the TickLabel adjustment below).
+    const int insetX = 2 * qMin(4, qMax(0, (sz.width() - 4) / 2));
+    const int insetY = 2 * qMin(4, qMax(0, (sz.height() - 4) / 2));
+    return QSize(sz.width() - insetX, sz.height() - insetY);
 }
 
 //! x of a run of \a len px placed in [0, room) by the horizontal flags.

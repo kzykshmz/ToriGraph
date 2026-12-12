@@ -47,6 +47,7 @@
 #include <QComboBox>
 #include <QDialog>
 #include <QDir>
+#include <QBuffer>
 #include <QDoubleSpinBox>
 #include <QFile>
 #include <QFileDialog>
@@ -130,6 +131,7 @@
 #include <QMenu>
 #include <QDialog>
 #include <QComboBox>
+#include <QBuffer>
 #include <QDoubleSpinBox>
 #include <QSpinBox>
 #include <QCheckBox>
@@ -784,6 +786,10 @@ bool MultiLayer::exportVectorImpl(const QString &fileName, int res, bool color, 
             *errOut = tr("Failed to write vector output file: %1").arg(outPath);
         return false;
     }
+    if (printer.outputFormat() == QPrinter::PdfFormat
+        && !Plot::postProcessPdfCjkFonts(outPath, errOut)) {
+        return false;
+    }
     return true;
 }
 
@@ -828,10 +834,13 @@ bool MultiLayer::exportSVGChecked(const QString &fname, QString *errOut)
         return false;
     }
 
+    QByteArray svgBytes;
     bool endOk = false;
     {
+        QBuffer svgBuf(&svgBytes);
+        svgBuf.open(QIODevice::WriteOnly);
         QSvgGenerator generator;
-        generator.setOutputDevice(&outFile);
+        generator.setOutputDevice(&svgBuf);
 #if QT_VERSION >= 0x040500
         generator.setSize(svgPxSize);
         generator.setViewBox(QRect(QPoint(0, 0), svgPxSize));
@@ -848,51 +857,34 @@ bool MultiLayer::exportSVGChecked(const QString &fname, QString *errOut)
         exportPainter(p, false, m.srcRect, svgPxSize);
         endOk = p.end();
     }
+
+    if (endOk && !svgBytes.isEmpty()) {
+        Plot::injectSvgClipPaths(svgBytes);
+        // E6: QSvgGenerator writes integer px / 96 dpi, so rewrite the root <svg> physical size in mm.
+        if (m.hasPhysicalPage && m.physWMm > 1.0 && m.physHMm > 1.0) {
+            const int rootPos = svgBytes.indexOf("<svg");
+            const int rootEnd = (rootPos >= 0) ? svgBytes.indexOf('>', rootPos) : -1;
+            if (rootPos >= 0 && rootEnd > rootPos) {
+                QString root = QString::fromUtf8(svgBytes.mid(rootPos, rootEnd - rootPos));
+                static const QRegularExpression kWRx(QStringLiteral("\\swidth=\"[^\"]*\""));
+                static const QRegularExpression kHRx(QStringLiteral("\\sheight=\"[^\"]*\""));
+                root.replace(kWRx, QStringLiteral(" width=\"%1mm\"").arg(m.physWMm, 0, 'f', 3));
+                root.replace(kHRx, QStringLiteral(" height=\"%1mm\"").arg(m.physHMm, 0, 'f', 3));
+                svgBytes.replace(rootPos, rootEnd - rootPos, root.toUtf8());
+            }
+        }
+    }
+
+    const qint64 writtenBytes = (endOk && !svgBytes.isEmpty()) ? outFile.write(svgBytes) : -1;
     const bool flushOk = outFile.flush();
     const QFile::FileError ferr = outFile.error();
     const QString ferrStr = outFile.errorString();
-    const qint64 writtenBytes = outFile.size();
     outFile.close();
-    if (!endOk || !flushOk || ferr != QFile::NoError || writtenBytes <= 0) {
+    if (!endOk || !flushOk || ferr != QFile::NoError || writtenBytes != svgBytes.size()
+        || writtenBytes <= 0) {
         if (errOut)
             *errOut = ferrStr.isEmpty() ? tr("Failed to write SVG file: %1").arg(fname) : ferrStr;
         return false;
-    }
-
-    // E6: QSvgGenerator writes integer px / 96 dpi, so rewrite the root <svg> physical size in mm.
-    if (m.hasPhysicalPage && m.physWMm > 1.0 && m.physHMm > 1.0) {
-        QFile f(fname);
-        if (!f.open(QIODevice::ReadOnly)) {
-            if (errOut)
-                *errOut = tr("Failed to update SVG dimensions in %1").arg(fname);
-            return false;
-        }
-        QByteArray svg = f.readAll();
-        f.close();
-        const int rootPos = svg.indexOf("<svg");
-        const int rootEnd = (rootPos >= 0) ? svg.indexOf('>', rootPos) : -1;
-        if (rootPos >= 0 && rootEnd > rootPos) {
-            QString root = QString::fromUtf8(svg.mid(rootPos, rootEnd - rootPos));
-            static const QRegularExpression kWRx(QStringLiteral("\\swidth=\"[^\"]*\""));
-            static const QRegularExpression kHRx(QStringLiteral("\\sheight=\"[^\"]*\""));
-            root.replace(kWRx, QStringLiteral(" width=\"%1mm\"").arg(m.physWMm, 0, 'f', 3));
-            root.replace(kHRx, QStringLiteral(" height=\"%1mm\"").arg(m.physHMm, 0, 'f', 3));
-            svg.replace(rootPos, rootEnd - rootPos, root.toUtf8());
-            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
-                if (errOut)
-                    *errOut = tr("Failed to update SVG dimensions in %1").arg(fname);
-                return false;
-            }
-            const qint64 rw = f.write(svg);
-            const bool rFlush = f.flush();
-            const QFile::FileError rErr = f.error();
-            f.close();
-            if (rw != svg.size() || !rFlush || rErr != QFile::NoError) {
-                if (errOut)
-                    *errOut = tr("Failed to update SVG dimensions in %1").arg(fname);
-                return false;
-            }
-        }
     }
     return true;
 #else

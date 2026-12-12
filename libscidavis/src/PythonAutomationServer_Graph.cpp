@@ -2227,6 +2227,149 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 return false;
             };
             LayoutLint::Report lintRep = LayoutLint::check(ml);
+            auto tryExpandFrameForAxisTitle = [&](const LayoutLint::Report &rep) -> bool {
+                if (!rep.page.isValid() || rep.page.isEmpty())
+                    return false;
+                const int pad = std::max(2, qRound(0.5 * std::max(1.0, rep.pxPerMm)));
+                const int gap = std::max(2, qRound(0.3 * std::max(1.0, rep.pxPerMm)));
+                auto primaryOfLayer = [&](Graph *g) -> Graph * {
+                    int gGuard = 0;
+                    while (g && g->linkedParentLayer() && gGuard++ < 16)
+                        g = g->linkedParentLayer();
+                    if (g && ml->isInsetLayer(g))
+                        return nullptr;
+                    return g;
+                };
+                for (const LayoutLint::TextElement &el : rep.elements) {
+                    if (el.kind != LayoutLint::ElementKind::AxisTitle || !el.clip.isValid())
+                        continue;
+                    if (el.layer < 1 || el.layer > layers.size())
+                        continue;
+                    Graph *elG = layers[el.layer - 1];
+                    Plot *elPlt = elG ? elG->plotWidget() : nullptr;
+                    const QwtScaleWidget *sw =
+                            elPlt ? elPlt->axisWidget(el.axis) : nullptr;
+                    const bool isHoriz =
+                            (el.axis == QwtPlot::xBottom || el.axis == QwtPlot::xTop);
+                    const int needSpan = (isHoriz ? el.rect.width() : el.rect.height())
+                            + 2 * reqTitleClear + 4;
+                    const int haveSpan = isHoriz ? el.clip.width() : el.clip.height();
+                    int deficit = needSpan - haveSpan;
+                    if (sw && sw->scaleDraw()) {
+                        const int room = isHoriz
+                                ? (sw->width() - sw->startBorderDist() - sw->endBorderDist())
+                                : (sw->height() - sw->startBorderDist() - sw->endBorderDist());
+                        const int unwrappedZoomed =
+                                static_cast<int>(std::ceil(sw->title().textSize(sw->font()).width()))
+                                + 6;
+                        const double z = std::max(0.25, ml->pageZoom());
+                        const QwtText title1x = elPlt->axisTitle(el.axis);
+                        const QFont font1x = elG->axisTitleFont(el.axis);
+                        const int unwrapped1xScaled = static_cast<int>(
+                                std::ceil(title1x.textSize(font1x).width() * z)) + 8;
+                        const int unwrappedSpan = std::max(unwrappedZoomed, unwrapped1xScaled);
+                        if (room > 0 && unwrappedSpan > room)
+                            deficit = std::max(deficit, unwrappedSpan - room);
+                    }
+                    if (deficit <= 0)
+                        continue;
+                    Graph *primaryG = primaryOfLayer(elG);
+                    if (!primaryG)
+                        continue;
+                    const QRect curFrame = MultiLayer::layerFrameRect(primaryG);
+                    if (!curFrame.isValid() || curFrame.isEmpty())
+                        continue;
+
+                    // Measure outer chrome extent of this primary panel along the growth axis,
+                    // excluding axis titles on the growing axes (they grow inside the frame).
+                    int outerLo = isHoriz ? curFrame.left() : curFrame.top();
+                    int outerHi = isHoriz ? curFrame.right() : curFrame.bottom();
+                    for (const LayoutLint::TextElement &oe : rep.elements) {
+                        if (oe.layer < 1 || oe.layer > layers.size())
+                            continue;
+                        if (primaryOfLayer(layers[oe.layer - 1]) != primaryG)
+                            continue;
+                        if (oe.kind == LayoutLint::ElementKind::AxisTitle) {
+                            const bool oeHoriz = (oe.axis == QwtPlot::xBottom
+                                                  || oe.axis == QwtPlot::xTop);
+                            if (oeHoriz == isHoriz)
+                                continue;
+                        }
+                        if (oe.kind == LayoutLint::ElementKind::Legend
+                            || oe.kind == LayoutLint::ElementKind::Annotation) {
+                            continue;
+                        }
+                        outerLo = std::min(outerLo, isHoriz ? oe.rect.left() : oe.rect.top());
+                        outerHi = std::max(outerHi,
+                                           isHoriz ? oe.rect.right() : oe.rect.bottom());
+                    }
+
+                    int minBound = (isHoriz ? rep.page.left() : rep.page.top()) + pad;
+                    int maxBound = (isHoriz ? rep.page.right() : rep.page.bottom()) - pad;
+                    // Respect neighboring primary panels in the same perpendicular band.
+                    for (Graph *otherG : layers) {
+                        if (!otherG || otherG->isHidden() || otherG->linkedParentLayer()
+                            || ml->isInsetLayer(otherG) || otherG == primaryG) {
+                            continue;
+                        }
+                        const QRect of = MultiLayer::layerFrameRect(otherG);
+                        if (!of.isValid() || of.isEmpty())
+                            continue;
+                        const bool sameBand = isHoriz
+                                ? (of.top() <= curFrame.bottom() && of.bottom() >= curFrame.top())
+                                : (of.left() <= curFrame.right() && of.right() >= curFrame.left());
+                        if (!sameBand)
+                            continue;
+                        int oLo = isHoriz ? of.left() : of.top();
+                        int oHi = isHoriz ? of.right() : of.bottom();
+                        for (const LayoutLint::TextElement &oe : rep.elements) {
+                            if (oe.layer < 1 || oe.layer > layers.size())
+                                continue;
+                            if (primaryOfLayer(layers[oe.layer - 1]) != otherG)
+                                continue;
+                            oLo = std::min(oLo, isHoriz ? oe.rect.left() : oe.rect.top());
+                            oHi = std::max(oHi, isHoriz ? oe.rect.right() : oe.rect.bottom());
+                        }
+                        if (oHi < outerLo)
+                            minBound = std::max(minBound, oHi + gap + 1);
+                        if (oLo > outerHi)
+                            maxBound = std::min(maxBound, oLo - gap - 1);
+                    }
+
+                    const int availLo = std::max(0, outerLo - minBound);
+                    const int availHi = std::max(0, maxBound - outerHi);
+                    const int growPx = std::min(deficit, availLo + availHi);
+                    if (growPx < 2)
+                        continue;
+
+                    int shiftLo = std::min(availLo, (growPx + 1) / 2);
+                    if (growPx - shiftLo > availHi)
+                        shiftLo = std::min(availLo, growPx - availHi);
+
+                    const QRect newFrame = isHoriz
+                            ? QRect(curFrame.x() - shiftLo, curFrame.y(),
+                                    curFrame.width() + growPx, curFrame.height())
+                            : QRect(curFrame.x(), curFrame.y() - shiftLo, curFrame.width(),
+                                    curFrame.height() + growPx);
+                    MultiLayer::setLayerFrameRect(primaryG, newFrame);
+                    primaryG->syncChildLinkedLayers();
+                    primaryG->replot();
+                    ml->syncChildOverlayAndInsetGeometries();
+                    if (ml->hasFixedFrameSize() && primaryIndices.size() == 1) {
+                        ml->recordFrameSizeFromCanvasPx(newFrame.width(), newFrame.height());
+                    }
+                    actionsTaken.append(
+                            QStringLiteral("Expanded layer %1 frame %2 by %3 px for axis title clearance")
+                                    .arg(el.layer - 1)
+                                    .arg(isHoriz ? QStringLiteral("width")
+                                                 : QStringLiteral("height"))
+                                    .arg(growPx));
+                    return true;
+                }
+                return false;
+            };
+            for (int expPass = 0; expPass < 4 && tryExpandFrameForAxisTitle(lintRep); ++expPass)
+                lintRep = LayoutLint::check(ml);
             int tightLayer = -1, tightAxis = -1;
             if (!lintRep.isClean() || hasTightAxisTitle(lintRep, tightLayer, tightAxis)) {
                 if (!lintRep.isClean() && LayoutLint::autoAdjustMargins(ml)) {
@@ -2265,6 +2408,10 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                     && (!lintRep.isClean()
                                         || hasTightAxisTitle(lintRep, tightLayer, tightAxis));
                      ++guard) {
+                    if (tryExpandFrameForAxisTitle(lintRep)) {
+                        lintRep = LayoutLint::check(ml);
+                        continue;
+                    }
                     bool healedOne = false;
                     for (const LayoutLint::Problem &p : lintRep.problems) {
                         const int li = p.element.layer - 1;
@@ -3187,14 +3334,21 @@ namespace {
 QImage captureGraph3DWithFallback(Graph3D *g3d, int dpi = 0)
 {
     QImage fb;
-    if (!g3d)
+    QPointer<Graph3D> g3dGuard(g3d);
+    if (!g3dGuard)
         return fb;
-    g3d->update();
+    g3dGuard->update();
     QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-    if (dpi == 0 && g3d->sp) {
-        g3d->sp->makeCurrent();
-        fb = g3d->sp->grabFramebuffer();
+    if (!g3dGuard)
+        return fb;
+    if (dpi == 0 && g3dGuard->sp) {
+        g3dGuard->sp->makeCurrent();
+        if (!g3dGuard)
+            return fb;
+        fb = g3dGuard->sp->grabFramebuffer();
     }
+    if (!g3dGuard)
+        return fb;
     bool hasFg = false;
     if (!fb.isNull() && fb.width() >= 16 && fb.height() >= 16) {
         const QImage p = fb.convertToFormat(QImage::Format_ARGB32);
@@ -3219,13 +3373,14 @@ QImage captureGraph3DWithFallback(Graph3D *g3d, int dpi = 0)
             }
         }
     }
-    if (!hasFg) {
+    if (!hasFg && g3dGuard) {
         QTemporaryFile tmpPng(
                 QDir::temp().filePath(QStringLiteral("torigraph_3dcap_XXXXXX.png")));
         if (tmpPng.open()) {
             const QString tmpPath = tmpPng.fileName();
             tmpPng.close();
-            g3d->exportImage(tmpPath, 100, false, dpi);
+            if (g3dGuard)
+                g3dGuard->exportImage(tmpPath, 100, false, dpi);
             fb.load(tmpPath);
             QFile::remove(tmpPath);
         }
@@ -5473,25 +5628,38 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 if (!tmp3d.isEmpty() && QFileInfo::exists(tmp3d))
                     QFile::remove(tmp3d);
             };
-            targetG3D->update();
+            QPointer<Graph3D> targetG3dGuard(targetG3D);
+            targetG3dGuard->update();
             QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
-            if (targetG3D->sp) {
-                targetG3D->sp->makeCurrent();
-                (void)targetG3D->sp->grabFramebuffer();
+            if (!targetG3dGuard) {
+                cleanup3dTemp();
+                throwRpcRuntime(QStringLiteral("3D graph window was closed during export."));
+            }
+            if (targetG3dGuard->sp) {
+                targetG3dGuard->sp->makeCurrent();
+                if (!targetG3dGuard) {
+                    cleanup3dTemp();
+                    throwRpcRuntime(QStringLiteral("3D graph window was closed during export."));
+                }
+                (void)targetG3dGuard->sp->grabFramebuffer();
+            }
+            if (!targetG3dGuard) {
+                cleanup3dTemp();
+                throwRpcRuntime(QStringLiteral("3D graph window was closed during export."));
             }
             if (effExt == QStringLiteral("pdf")) {
-                targetG3D->exportPDF(tmp3d);
+                targetG3dGuard->exportPDF(tmp3d);
             } else if (effExt == QStringLiteral("svg") || effExt == QStringLiteral("eps")
                        || effExt == QStringLiteral("ps")) {
-                targetG3D->exportVector(tmp3d, effExt);
+                targetG3dGuard->exportVector(tmp3d, effExt);
             } else if (is3dEmf) {
 #ifdef Q_OS_WIN
                 const int dpi3d = (params.contains(QStringLiteral("dpi"))
                                    && !params.value(QStringLiteral("dpi")).isNull())
                         ? parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400)
                         : 0;
-                const QImage fb = captureGraph3DWithFallback(targetG3D, dpi3d);
-                if (fb.isNull())
+                const QImage fb = captureGraph3DWithFallback(targetG3dGuard.data(), dpi3d);
+                if (!targetG3dGuard || fb.isNull())
                     throwRpcRuntime(QStringLiteral("Failed to capture 3D framebuffer for EMF export."));
                 const auto emfRendered = SciDAVisEmf::renderFromImage(fb);
                 if (emfRendered.emfBytes.isEmpty())
@@ -5514,10 +5682,10 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                                    && !params.value(QStringLiteral("dpi")).isNull())
                         ? parseBoundedInt(params, QStringLiteral("dpi"), 300, 36, 2400)
                         : 0;
-                targetG3D->exportImage(tmp3d,
-                                       parseBoundedInt(params, QStringLiteral("quality"), 100, 1, 100),
-                                       optionalJsonBool(params, QStringLiteral("transparent"), false),
-                                       dpi3d);
+                targetG3dGuard->exportImage(
+                        tmp3d,
+                        parseBoundedInt(params, QStringLiteral("quality"), 100, 1, 100),
+                        optionalJsonBool(params, QStringLiteral("transparent"), false), dpi3d);
             }
             if (!is3dEmf) {
                 if (!QFileInfo::exists(tmp3d) || QFileInfo(tmp3d).size() <= 0) {
@@ -5730,12 +5898,14 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 targetG3D = static_cast<Graph3D *>(actW);
         }
         if (targetG3D) {
-            const QImage fb = captureGraph3DWithFallback(targetG3D);
-            if (fb.isNull())
+            QPointer<Graph3D> targetG3dGuard(targetG3D);
+            const QImage fb = captureGraph3DWithFallback(targetG3dGuard.data());
+            if (!targetG3dGuard || fb.isNull())
                 throwRpcRuntime(QStringLiteral("Failed to render 3D graph image for OLE clipboard."));
-            const bool ok = SciDAVisOle::copyImageAsOle(d_app, fb, targetG3D->name());
+            const QString targetGName = targetG3dGuard->name();
+            const bool ok = SciDAVisOle::copyImageAsOle(d_app, fb, targetGName);
             outResult[QStringLiteral("ok")] = ok;
-            outResult[QStringLiteral("graph")] = targetG3D->name();
+            outResult[QStringLiteral("graph")] = targetGName;
             return true;
         }
         MultiLayer *ml = resolveMultiLayer(d_app, params);
@@ -5972,11 +6142,12 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         OleRenderedGraph rg;
         QString targetName;
         if (targetG3D) {
-            targetName = targetG3D->name();
+            QPointer<Graph3D> targetG3dGuard(targetG3D);
+            targetName = targetG3dGuard->name();
             payload.targetWindow = targetName;
             payload.targetLayer = 0;
-            const QImage fb = captureGraph3DWithFallback(targetG3D);
-            if (fb.isNull())
+            const QImage fb = captureGraph3DWithFallback(targetG3dGuard.data());
+            if (!targetG3dGuard || fb.isNull())
                 throwRpcRuntime(QStringLiteral("Failed to render 3D graph image for OLE export."));
             rg = SciDAVisEmf::renderFromImage(fb);
         } else {
