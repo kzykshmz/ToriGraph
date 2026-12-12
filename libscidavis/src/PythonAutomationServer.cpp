@@ -4597,7 +4597,13 @@ bool PythonAutomationServer::startTcp(quint16 port, const QHostAddress &bindAddr
             if (it.key()) {
                 it.key()->disconnect(this);
                 it.key()->disconnectFromHost();
-                it.key()->deleteLater();
+                if (it.key()->property("_tg_rpc_in_flight_depth").toInt() > 0
+                    || it.key()->property("_tg_rpc_in_flight").toBool()) {
+                    it.key()->setParent(nullptr);
+                    it.key()->setProperty("_tg_rpc_delete_pending", true);
+                } else {
+                    it.key()->deleteLater();
+                }
             }
         }
         d_tcp_buffers.clear();
@@ -4657,7 +4663,13 @@ bool PythonAutomationServer::startLocalPipe(const QString &pipeName)
             if (it.key()) {
                 it.key()->disconnect(this);
                 it.key()->disconnectFromServer();
-                it.key()->deleteLater();
+                if (it.key()->property("_tg_rpc_in_flight_depth").toInt() > 0
+                    || it.key()->property("_tg_rpc_in_flight").toBool()) {
+                    it.key()->setParent(nullptr);
+                    it.key()->setProperty("_tg_rpc_delete_pending", true);
+                } else {
+                    it.key()->deleteLater();
+                }
             }
         }
         d_local_buffers.clear();
@@ -4701,7 +4713,13 @@ void PythonAutomationServer::stop()
             if (it.key()) {
                 it.key()->disconnect(this);
                 it.key()->close();
-                it.key()->deleteLater();
+                if (it.key()->property("_tg_rpc_in_flight_depth").toInt() > 0
+                    || it.key()->property("_tg_rpc_in_flight").toBool()) {
+                    it.key()->setParent(nullptr);
+                    it.key()->setProperty("_tg_rpc_delete_pending", true);
+                } else {
+                    it.key()->deleteLater();
+                }
             }
         }
         d_tcp_buffers.clear();
@@ -4719,7 +4737,13 @@ void PythonAutomationServer::stop()
             if (it.key()) {
                 it.key()->disconnect(this);
                 it.key()->close();
-                it.key()->deleteLater();
+                if (it.key()->property("_tg_rpc_in_flight_depth").toInt() > 0
+                    || it.key()->property("_tg_rpc_in_flight").toBool()) {
+                    it.key()->setParent(nullptr);
+                    it.key()->setProperty("_tg_rpc_delete_pending", true);
+                } else {
+                    it.key()->deleteLater();
+                }
             }
         }
         d_local_buffers.clear();
@@ -4777,8 +4801,74 @@ void PythonAutomationServer::setCustomCommandHook(CustomCommandHook hook)
 }
 
 namespace {
+constexpr const char kRpcInFlightDepthProp[] = "_tg_rpc_in_flight_depth";
+constexpr const char kRpcInFlightProp[] = "_tg_rpc_in_flight";
+constexpr const char kRpcDeletePendingProp[] = "_tg_rpc_delete_pending";
+constexpr const char kRpcDrainQueuedProp[] = "_tg_rpc_drain_queued";
+constexpr const char kRpcDrainingProp[] = "_tg_rpc_draining";
+
+bool isRpcSocketInFlight(const QObject *sock)
+{
+    return sock
+            && (sock->property(kRpcInFlightDepthProp).toInt() > 0
+                || sock->property(kRpcInFlightProp).toBool());
+}
+
+void scheduleRpcSocketDeleteLater(QObject *sock)
+{
+    if (!sock)
+        return;
+    if (isRpcSocketInFlight(sock)) {
+        sock->setProperty(kRpcDeletePendingProp, true);
+        return;
+    }
+    sock->deleteLater();
+}
+
+struct ScopedRpcInFlightGuard
+{
+    QPointer<QObject> s;
+    explicit ScopedRpcInFlightGuard(QObject *ptr) : s(ptr)
+    {
+        if (s) {
+            const int depth = s->property(kRpcInFlightDepthProp).toInt() + 1;
+            s->setProperty(kRpcInFlightDepthProp, depth);
+            s->setProperty(kRpcInFlightProp, true);
+        }
+    }
+    ~ScopedRpcInFlightGuard()
+    {
+        if (!s)
+            return;
+        const int depth = qMax(0, s->property(kRpcInFlightDepthProp).toInt() - 1);
+        s->setProperty(kRpcInFlightDepthProp, depth);
+        if (depth == 0) {
+            s->setProperty(kRpcInFlightProp, false);
+            if (s->property(kRpcDeletePendingProp).toBool()) {
+                s->setProperty(kRpcDeletePendingProp, false);
+                s->deleteLater();
+            }
+        }
+    }
+};
+
+struct ScopedRpcDrainingGuard
+{
+    QPointer<QObject> s;
+    explicit ScopedRpcDrainingGuard(QObject *ptr) : s(ptr)
+    {
+        if (s)
+            s->setProperty(kRpcDrainingProp, true);
+    }
+    ~ScopedRpcDrainingGuard()
+    {
+        if (s)
+            s->setProperty(kRpcDrainingProp, false);
+    }
+};
+
 template <typename SocketT, typename MapT, typename StateT>
-bool writeSocketFrameAndFlush(QPointer<SocketT> &sockGuard, const MapT &buffers,
+bool writeSocketFrameAndFlush(const QPointer<SocketT> &sockGuard, const MapT &buffers,
                               StateT connectedState, QByteArray payload)
 {
     if (!sockGuard || !buffers.contains(sockGuard.data())
@@ -4796,6 +4886,89 @@ bool writeSocketFrameAndFlush(QPointer<SocketT> &sockGuard, const MapT &buffers,
     }
     sockGuard->flush();
     return !sockGuard.isNull() && buffers.contains(sockGuard.data());
+}
+
+template <typename SocketT, typename MapT, typename StateT, typename DisconnectFn>
+bool appendIncomingRpcBytes(const QPointer<SocketT> &sockGuard, MapT &buffers,
+                            StateT connectedState, const QByteArray &incoming, int maxFrameBytes,
+                            DisconnectFn &&disconnectFn)
+{
+    auto it = buffers.find(sockGuard.data());
+    if (it == buffers.end())
+        return false;
+    if (qint64(it.value().size()) + qint64(incoming.size()) > maxFrameBytes) {
+        it.value().clear();
+        QJsonObject errObj;
+        errObj[QStringLiteral("code")] = -32600;
+        errObj[QStringLiteral("message")] =
+                QStringLiteral("Invalid Request: JSON-RPC frame exceeds 64 MiB limit.");
+        QJsonObject resp;
+        resp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+        resp[QStringLiteral("id")] = QJsonValue::Null;
+        resp[QStringLiteral("error")] = errObj;
+        writeSocketFrameAndFlush(sockGuard, buffers, connectedState,
+                                 QJsonDocument(resp).toJson(QJsonDocument::Compact));
+        if (sockGuard && buffers.contains(sockGuard.data())
+            && sockGuard->state() == connectedState) {
+            disconnectFn(sockGuard.data());
+        }
+        return false;
+    }
+    it.value().append(incoming);
+    return true;
+}
+
+template <typename SocketT, typename MapT, typename ProcessLineFn>
+void drainSocketLines(QPointer<PythonAutomationServer> selfGuard, QPointer<SocketT> sockGuard,
+                      MapT &buffers, ProcessLineFn &&processLine)
+{
+    if (!selfGuard || !sockGuard)
+        return;
+    sockGuard->setProperty(kRpcDrainQueuedProp, false);
+    if (!buffers.contains(sockGuard.data()))
+        return;
+    if (sockGuard->property(kRpcDrainingProp).toBool())
+        return;
+
+    // Order matters: inFlightGuard outlives drainingGuard so deferred deleteLater()
+    // fires only after both _tg_rpc_draining and _tg_rpc_in_flight_depth unwind.
+    ScopedRpcInFlightGuard inFlightGuard(sockGuard.data());
+    ScopedRpcDrainingGuard drainingGuard(sockGuard.data());
+
+    while (selfGuard && sockGuard) {
+        auto bufIt = buffers.find(sockGuard.data());
+        if (bufIt == buffers.end())
+            break;
+        const int nlPos = bufIt.value().indexOf('\n');
+        if (nlPos < 0)
+            break;
+        QByteArray line = bufIt.value().left(nlPos);
+        bufIt.value().remove(0, nlPos + 1);
+        if (line.endsWith('\r'))
+            line.chop(1);
+        if (line.trimmed().isEmpty())
+            continue;
+
+        if (!processLine(line))
+            break;
+    }
+}
+
+template <typename SocketT, typename MapT, typename DrainFn>
+void scheduleSocketDrain(PythonAutomationServer *server, QPointer<SocketT> &sockGuard,
+                         const MapT &buffers, DrainFn &&drainFn)
+{
+    if (!server || !sockGuard)
+        return;
+    auto it = buffers.constFind(sockGuard.data());
+    if (it == buffers.constEnd() || !it.value().contains('\n'))
+        return;
+    if (sockGuard->property(kRpcDrainingProp).toBool()
+        || sockGuard->property(kRpcDrainQueuedProp).toBool()) {
+        return;
+    }
+    sockGuard->setProperty(kRpcDrainQueuedProp, true);
+    QMetaObject::invokeMethod(server, std::forward<DrainFn>(drainFn), Qt::QueuedConnection);
 }
 } // namespace
 
@@ -4822,9 +4995,12 @@ void PythonAutomationServer::onNewTcpConnection()
             d_authed_tcp_sockets.remove(sock);
         });
         // rpc.auth must arrive within the timeout; the timer dies with the socket.
-        QTimer::singleShot(d_tcp_auth_timeout_ms, sock, [this, sock]() {
-            if (d_tcp_buffers.contains(sock) && !d_authed_tcp_sockets.contains(sock))
-                dropTcpSocket(sock);
+        QPointer<PythonAutomationServer> selfGuard(this);
+        QTimer::singleShot(d_tcp_auth_timeout_ms, sock, [selfGuard, sock]() {
+            if (selfGuard && selfGuard->d_tcp_buffers.contains(sock)
+                && !selfGuard->d_authed_tcp_sockets.contains(sock)) {
+                selfGuard->dropTcpSocket(sock);
+            }
         });
     }
 }
@@ -4837,7 +5013,9 @@ void PythonAutomationServer::dropTcpSocket(QTcpSocket *sock)
     d_tcp_buffers.remove(sock);
     d_authed_tcp_sockets.remove(sock);
     sock->abort();
-    sock->deleteLater();
+    if (isRpcSocketInFlight(sock))
+        sock->setParent(nullptr);
+    scheduleRpcSocketDeleteLater(sock);
 }
 
 void PythonAutomationServer::rejectUnauthenticatedTcpLine(QTcpSocket *sock)
@@ -4868,13 +5046,16 @@ void PythonAutomationServer::rejectUnauthenticatedTcpLine(QTcpSocket *sock)
     d_tcp_buffers.remove(sockGuard.data());
     d_authed_tcp_sockets.remove(sockGuard.data());
     QTcpSocket *s = sockGuard.data();
-    connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+    connect(s, &QTcpSocket::disconnected, s, [s]() { scheduleRpcSocketDeleteLater(s); });
     if (s->state() == QAbstractSocket::ConnectedState) {
         s->disconnectFromHost();
         // If the peer never reads the reply, do not wait for it for ever.
-        QTimer::singleShot(2000, s, [s]() { s->abort(); s->deleteLater(); });
+        QTimer::singleShot(2000, s, [s]() {
+            s->abort();
+            scheduleRpcSocketDeleteLater(s);
+        });
     } else {
-        s->deleteLater();
+        scheduleRpcSocketDeleteLater(s);
     }
 }
 
@@ -4886,6 +5067,7 @@ void PythonAutomationServer::onTcpReadyRead()
         return;
 
     QPointer<QTcpSocket> sockGuard(sock);
+    ScopedRpcInFlightGuard readyReadGuard(sockGuard.data());
     const QByteArray incoming = sockGuard->readAll();
     if (!sockGuard || !d_tcp_buffers.contains(sockGuard.data()))
         return;
@@ -4907,144 +5089,112 @@ void PythonAutomationServer::onTcpReadyRead()
                 return;
             }
         }
-        if (qint64(it.value().size()) + qint64(incoming.size()) > kMaxRpcFrameBytes) {
-            it.value().clear();
-            QJsonObject errObj;
-            errObj[QStringLiteral("code")] = -32600;
-            errObj[QStringLiteral("message")] =
-                    QStringLiteral("Invalid Request: JSON-RPC frame exceeds 64 MiB limit.");
-            QJsonObject resp;
-            resp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
-            resp[QStringLiteral("id")] = QJsonValue::Null;
-            resp[QStringLiteral("error")] = errObj;
-            writeSocketFrameAndFlush(sockGuard, d_tcp_buffers, QAbstractSocket::ConnectedState,
-                                     QJsonDocument(resp).toJson(QJsonDocument::Compact));
-            if (sockGuard && d_tcp_buffers.contains(sockGuard.data())
-                && sockGuard->state() == QAbstractSocket::ConnectedState) {
-                sockGuard->disconnectFromHost();
-            }
+        if (!appendIncomingRpcBytes(sockGuard, d_tcp_buffers, QAbstractSocket::ConnectedState,
+                                    incoming, kMaxRpcFrameBytes,
+                                    [](QTcpSocket *s) { s->disconnectFromHost(); })) {
             return;
         }
-        it.value().append(incoming);
     }
 
-    // Prevent re-entrant readyRead draining (e.g. during nested event loops) from
-    // reordering pipelined frames or mutating buffers concurrently.
-    if (!sockGuard || sockGuard->property("_tg_rpc_in_flight").toBool())
-        return;
+    // Decouple synchronous RPC execution (which may pump nested processEvents()) from
+    // QIODevice::readyRead so socket objects and Qt I/O stack frames are never live during
+    // a mid-call client disconnect.
+    QPointer<PythonAutomationServer> selfGuard(this);
+    scheduleSocketDrain(this, sockGuard, d_tcp_buffers, [this, selfGuard, sockGuard]() {
+        drainSocketLines(selfGuard, sockGuard, d_tcp_buffers, [&](const QByteArray &line) -> bool {
+            if (!selfGuard || !sockGuard)
+                return false;
+            if (!d_authed_tcp_sockets.contains(sockGuard.data())) {
+                QJsonParseError authParseErr;
+                const QJsonDocument authDoc = QJsonDocument::fromJson(line, &authParseErr);
+                QJsonValue idVal = QJsonValue::Null;
+                bool authOk = false;
+                bool hasId = false;
+                QString authMethod;
 
-    struct ScopedInFlightGuard
-    {
-        QPointer<QTcpSocket> s;
-        explicit ScopedInFlightGuard(QTcpSocket *ptr) : s(ptr)
-        {
-            if (s)
-                s->setProperty("_tg_rpc_in_flight", true);
-        }
-        ~ScopedInFlightGuard()
-        {
-            if (s)
-                s->setProperty("_tg_rpc_in_flight", false);
-        }
-    } inFlightGuard(sockGuard.data());
-
-    while (sockGuard) {
-        auto bufIt = d_tcp_buffers.find(sockGuard.data());
-        if (bufIt == d_tcp_buffers.end())
-            break;
-        const int nlPos = bufIt.value().indexOf('\n');
-        if (nlPos < 0)
-            break;
-        QByteArray line = bufIt.value().left(nlPos);
-        bufIt.value().remove(0, nlPos + 1);
-        if (line.endsWith('\r'))
-            line.chop(1);
-        if (line.trimmed().isEmpty())
-            continue;
-
-        if (!d_authed_tcp_sockets.contains(sockGuard.data())) {
-            QJsonParseError authParseErr;
-            const QJsonDocument authDoc = QJsonDocument::fromJson(line, &authParseErr);
-            QJsonValue idVal = QJsonValue::Null;
-            bool authOk = false;
-            bool hasId = false;
-            QString authMethod;
-
-            if (authParseErr.error == QJsonParseError::NoError && authDoc.isObject()) {
-                const QJsonObject reqObj = authDoc.object();
-                hasId = reqObj.contains(QStringLiteral("id"));
-                if (hasId) {
-                    const QJsonValue rawId = reqObj.value(QStringLiteral("id"));
-                    if (rawId.isNull() || rawId.isString()
-                        || (rawId.isDouble() && !rawId.isBool()
-                            && std::isfinite(rawId.toDouble()))) {
-                        idVal = rawId.isString() ? QJsonValue(sanitizeUtf16Surrogates(rawId.toString()))
-                                                 : rawId;
+                if (authParseErr.error == QJsonParseError::NoError && authDoc.isObject()) {
+                    const QJsonObject reqObj = authDoc.object();
+                    hasId = reqObj.contains(QStringLiteral("id"));
+                    if (hasId) {
+                        const QJsonValue rawId = reqObj.value(QStringLiteral("id"));
+                        if (rawId.isNull() || rawId.isString()
+                            || (rawId.isDouble() && !rawId.isBool()
+                                && std::isfinite(rawId.toDouble()))) {
+                            idVal = rawId.isString()
+                                    ? QJsonValue(sanitizeUtf16Surrogates(rawId.toString()))
+                                    : rawId;
+                        }
+                    }
+                    authMethod = reqObj.value(QStringLiteral("method")).toString().trimmed();
+                    if (authMethod == QStringLiteral("rpc.auth")
+                        || authMethod == QStringLiteral("auth")) {
+                        const QJsonObject paramsObj =
+                                reqObj.value(QStringLiteral("params")).toObject();
+                        const QString providedToken =
+                                paramsObj.value(QStringLiteral("token")).toString().trimmed();
+                        if (constantTimeTokenEquals(providedToken, d_tcp_auth_token))
+                            authOk = true;
                     }
                 }
-                authMethod = reqObj.value(QStringLiteral("method")).toString().trimmed();
-                if (authMethod == QStringLiteral("rpc.auth")
-                    || authMethod == QStringLiteral("auth")) {
-                    const QJsonObject paramsObj = reqObj.value(QStringLiteral("params")).toObject();
-                    const QString providedToken =
-                            paramsObj.value(QStringLiteral("token")).toString().trimmed();
-                    if (constantTimeTokenEquals(providedToken, d_tcp_auth_token))
-                        authOk = true;
+
+                if (!authOk) {
+                    if (auto clearIt = d_tcp_buffers.find(sockGuard.data());
+                        clearIt != d_tcp_buffers.end()) {
+                        clearIt.value().clear();
+                    }
+                    emit rpcRequestHandled(
+                            authMethod.isEmpty() ? QStringLiteral("rpc.auth") : authMethod, false);
+                    if (!selfGuard || !sockGuard || !d_tcp_buffers.contains(sockGuard.data()))
+                        return false;
+                    QJsonObject errObj;
+                    errObj[QStringLiteral("code")] = -32001;
+                    errObj[QStringLiteral("message")] =
+                            QStringLiteral("Unauthorized: rpc.auth required");
+                    QJsonObject errResp;
+                    errResp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+                    errResp[QStringLiteral("id")] = idVal;
+                    errResp[QStringLiteral("error")] = errObj;
+                    writeSocketFrameAndFlush(sockGuard, d_tcp_buffers,
+                                             QAbstractSocket::ConnectedState,
+                                             QJsonDocument(errResp).toJson(QJsonDocument::Compact));
+                    if (selfGuard && sockGuard && d_tcp_buffers.contains(sockGuard.data())
+                        && sockGuard->state() == QAbstractSocket::ConnectedState) {
+                        sockGuard->disconnectFromHost();
+                    }
+                    return false;
                 }
+
+                d_authed_tcp_sockets.insert(sockGuard.data());
+                // Authenticated: lift the pre-auth read buffer cap (frames up to 64 MiB again).
+                sockGuard->setReadBufferSize(0);
+                emit rpcRequestHandled(authMethod, true);
+                if (!selfGuard || !sockGuard)
+                    return false;
+                if (hasId && d_tcp_buffers.contains(sockGuard.data())) {
+                    QJsonObject resObj;
+                    resObj[QStringLiteral("ok")] = true;
+                    resObj[QStringLiteral("authenticated")] = true;
+                    QJsonObject okResp;
+                    okResp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+                    okResp[QStringLiteral("id")] = idVal;
+                    okResp[QStringLiteral("result")] = resObj;
+                    writeSocketFrameAndFlush(sockGuard, d_tcp_buffers,
+                                             QAbstractSocket::ConnectedState,
+                                             QJsonDocument(okResp).toJson(QJsonDocument::Compact));
+                }
+                return true;
             }
 
-            if (!authOk) {
-                if (auto clearIt = d_tcp_buffers.find(sockGuard.data());
-                    clearIt != d_tcp_buffers.end()) {
-                    clearIt.value().clear();
-                }
-                emit rpcRequestHandled(
-                        authMethod.isEmpty() ? QStringLiteral("rpc.auth") : authMethod, false);
-                if (!sockGuard || !d_tcp_buffers.contains(sockGuard.data()))
-                    return;
-                QJsonObject errObj;
-                errObj[QStringLiteral("code")] = -32001;
-                errObj[QStringLiteral("message")] =
-                        QStringLiteral("Unauthorized: rpc.auth required");
-                QJsonObject errResp;
-                errResp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
-                errResp[QStringLiteral("id")] = idVal;
-                errResp[QStringLiteral("error")] = errObj;
-                writeSocketFrameAndFlush(sockGuard, d_tcp_buffers,
-                                         QAbstractSocket::ConnectedState,
-                                         QJsonDocument(errResp).toJson(QJsonDocument::Compact));
-                if (sockGuard && d_tcp_buffers.contains(sockGuard.data())
-                    && sockGuard->state() == QAbstractSocket::ConnectedState) {
-                    sockGuard->disconnectFromHost();
-                }
-                return;
+            QByteArray resp = handleRpcLine(line);
+            if (!selfGuard || !sockGuard)
+                return false;
+            if (!resp.isEmpty()) {
+                writeSocketFrameAndFlush(sockGuard, d_tcp_buffers, QAbstractSocket::ConnectedState,
+                                         std::move(resp));
             }
-
-            d_authed_tcp_sockets.insert(sockGuard.data());
-            // Authenticated: lift the pre-auth read buffer cap (frames up to 64 MiB again).
-            sockGuard->setReadBufferSize(0);
-            emit rpcRequestHandled(authMethod, true);
-            if (hasId && sockGuard && d_tcp_buffers.contains(sockGuard.data())) {
-                QJsonObject resObj;
-                resObj[QStringLiteral("ok")] = true;
-                resObj[QStringLiteral("authenticated")] = true;
-                QJsonObject okResp;
-                okResp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
-                okResp[QStringLiteral("id")] = idVal;
-                okResp[QStringLiteral("result")] = resObj;
-                writeSocketFrameAndFlush(sockGuard, d_tcp_buffers,
-                                         QAbstractSocket::ConnectedState,
-                                         QJsonDocument(okResp).toJson(QJsonDocument::Compact));
-            }
-            continue;
-        }
-
-        QByteArray resp = handleRpcLine(line);
-        if (!resp.isEmpty()) {
-            writeSocketFrameAndFlush(sockGuard, d_tcp_buffers, QAbstractSocket::ConnectedState,
-                                     std::move(resp));
-        }
-    }
+            return true;
+        });
+    });
 }
 
 void PythonAutomationServer::onTcpDisconnected()
@@ -5054,7 +5204,7 @@ void PythonAutomationServer::onTcpDisconnected()
         return;
     d_tcp_buffers.remove(sock);
     d_authed_tcp_sockets.remove(sock);
-    sock->deleteLater();
+    scheduleRpcSocketDeleteLater(sock);
 }
 
 void PythonAutomationServer::onNewLocalConnection()
@@ -5079,72 +5229,31 @@ void PythonAutomationServer::onLocalReadyRead()
         return;
 
     QPointer<QLocalSocket> sockGuard(sock);
+    ScopedRpcInFlightGuard readyReadGuard(sockGuard.data());
     const QByteArray incoming = sockGuard->readAll();
     if (!sockGuard || !d_local_buffers.contains(sockGuard.data()))
         return;
-    {
-        auto it = d_local_buffers.find(sockGuard.data());
-        if (it == d_local_buffers.end())
-            return;
-        if (qint64(it.value().size()) + qint64(incoming.size()) > kMaxRpcFrameBytes) {
-            it.value().clear();
-            QJsonObject errObj;
-            errObj[QStringLiteral("code")] = -32600;
-            errObj[QStringLiteral("message")] =
-                    QStringLiteral("Invalid Request: JSON-RPC frame exceeds 64 MiB limit.");
-            QJsonObject resp;
-            resp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
-            resp[QStringLiteral("id")] = QJsonValue::Null;
-            resp[QStringLiteral("error")] = errObj;
-            writeSocketFrameAndFlush(sockGuard, d_local_buffers, QLocalSocket::ConnectedState,
-                                     QJsonDocument(resp).toJson(QJsonDocument::Compact));
-            if (sockGuard && d_local_buffers.contains(sockGuard.data())
-                && sockGuard->state() == QLocalSocket::ConnectedState) {
-                sockGuard->disconnectFromServer();
-            }
-            return;
-        }
-        it.value().append(incoming);
-    }
-
-    if (!sockGuard || sockGuard->property("_tg_rpc_in_flight").toBool())
+    if (!appendIncomingRpcBytes(sockGuard, d_local_buffers, QLocalSocket::ConnectedState, incoming,
+                                kMaxRpcFrameBytes,
+                                [](QLocalSocket *s) { s->disconnectFromServer(); })) {
         return;
-
-    struct ScopedLocalInFlightGuard
-    {
-        QPointer<QLocalSocket> s;
-        explicit ScopedLocalInFlightGuard(QLocalSocket *ptr) : s(ptr)
-        {
-            if (s)
-                s->setProperty("_tg_rpc_in_flight", true);
-        }
-        ~ScopedLocalInFlightGuard()
-        {
-            if (s)
-                s->setProperty("_tg_rpc_in_flight", false);
-        }
-    } inFlightGuard(sockGuard.data());
-
-    while (sockGuard) {
-        auto bufIt = d_local_buffers.find(sockGuard.data());
-        if (bufIt == d_local_buffers.end())
-            break;
-        const int nlPos = bufIt.value().indexOf('\n');
-        if (nlPos < 0)
-            break;
-        QByteArray line = bufIt.value().left(nlPos);
-        bufIt.value().remove(0, nlPos + 1);
-        if (line.endsWith('\r'))
-            line.chop(1);
-        if (line.trimmed().isEmpty())
-            continue;
-
-        QByteArray resp = handleRpcLine(line);
-        if (!resp.isEmpty()) {
-            writeSocketFrameAndFlush(sockGuard, d_local_buffers, QLocalSocket::ConnectedState,
-                                     std::move(resp));
-        }
     }
+
+    QPointer<PythonAutomationServer> selfGuard(this);
+    scheduleSocketDrain(this, sockGuard, d_local_buffers, [this, selfGuard, sockGuard]() {
+        drainSocketLines(selfGuard, sockGuard, d_local_buffers, [&](const QByteArray &line) -> bool {
+            if (!selfGuard || !sockGuard)
+                return false;
+            QByteArray resp = handleRpcLine(line);
+            if (!selfGuard || !sockGuard)
+                return false;
+            if (!resp.isEmpty()) {
+                writeSocketFrameAndFlush(sockGuard, d_local_buffers, QLocalSocket::ConnectedState,
+                                         std::move(resp));
+            }
+            return true;
+        });
+    });
 }
 
 void PythonAutomationServer::onLocalDisconnected()
@@ -5153,7 +5262,7 @@ void PythonAutomationServer::onLocalDisconnected()
     if (!sock)
         return;
     d_local_buffers.remove(sock);
-    sock->deleteLater();
+    scheduleRpcSocketDeleteLater(sock);
 }
 
 QByteArray PythonAutomationServer::handleRpcLine(const QByteArray &line)

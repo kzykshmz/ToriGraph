@@ -4896,12 +4896,13 @@ bool Table::load(XmlStreamReader *reader)
             reader->raiseError(tr("invalid row or column count"));
             return false;
         }
-        // A crafted rows="2000000000" made the vertical header (one entry per row) and every
-        // later resize of the columns allocate gigabytes; the limits match those of a <row>
-        // index (Column::load) and of the column count of an import.
-        constexpr int kMaxLoadRows = 1 << 26;
+        // Enforce both per-axis bounds and a 25M-cell product cap (matching OPJ/OPJU/Matrix
+        // loaders) so crafted XML cannot allocate unbounded headers or column buffers.
+        constexpr int kMaxLoadRows = 25000000;
         constexpr int kMaxLoadColumns = 65536;
-        if (rows < 0 || rows > kMaxLoadRows || cols < 0 || cols > kMaxLoadColumns) {
+        constexpr qint64 kMaxLoadCells = 25000000LL;
+        if (rows < 0 || rows > kMaxLoadRows || cols < 0 || cols > kMaxLoadColumns
+            || static_cast<qint64>(rows) * cols > kMaxLoadCells) {
             reader->raiseError(tr("row or column count out of range"));
             return false;
         }
@@ -4918,6 +4919,12 @@ bool Table::load(XmlStreamReader *reader)
                 appendColumns(pendingColumns);
             pendingColumns.clear();
         };
+        auto cleanupOnLoadFailure = [&]() {
+            qDeleteAll(pendingColumns);
+            pendingColumns.clear();
+            setColumnCount(0);
+            setRowCount(0);
+        };
         // read child elements
         while (!reader->atEnd()) {
             reader->readNext();
@@ -4929,20 +4936,30 @@ bool Table::load(XmlStreamReader *reader)
                 if (reader->name() != "column")
                     flushColumns();
                 if (reader->name() == "comment") {
-                    if (!readCommentElement(reader))
+                    if (!readCommentElement(reader)) {
+                        cleanupOnLoadFailure();
                         return false;
+                    }
                 } else if (reader->name() == "column") {
+                    const int nextCols = columnCount() + pendingColumns.size() + 1;
+                    if (nextCols > cols || nextCols > kMaxLoadColumns
+                        || static_cast<qint64>(rows) * nextCols > kMaxLoadCells) {
+                        cleanupOnLoadFailure();
+                        reader->raiseError(tr("row or column count out of range"));
+                        return false;
+                    }
                     Column *column = new Column(tr("Column %1").arg(1), SciDAVis::ColumnMode::Text);
                     if (!column->load(reader)) {
                         delete column;
-                        qDeleteAll(pendingColumns);
-                        setColumnCount(0);
+                        cleanupOnLoadFailure();
                         return false;
                     }
                     pendingColumns.append(column);
                 } else if (reader->name() == "column_width") {
-                    if (!readColumnWidthElement(reader))
+                    if (!readColumnWidthElement(reader)) {
+                        cleanupOnLoadFailure();
                         return false;
+                    }
                 } else if (reader->name() == "mixed_text") {
                     bool okCol = false;
                     bool okRow = false;
@@ -4956,8 +4973,10 @@ bool Table::load(XmlStreamReader *reader)
                 } else // unknown element
                 {
                     reader->raiseWarning(tr("unknown element '%1'").arg(reader->name().toString()));
-                    if (!reader->skipToEndElement())
+                    if (!reader->skipToEndElement()) {
+                        cleanupOnLoadFailure();
                         return false;
+                    }
                 }
             }
         }

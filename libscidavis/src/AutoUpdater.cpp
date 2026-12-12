@@ -223,7 +223,15 @@ ParsedSemVer parseSemVerInternal(const QString &input)
                 preStr = QStringList(coreParts.mid(i)).join(QLatin1Char('.'));
             break;
         }
-        out.core.push_back(part.left(digitCount).toLongLong());
+        bool ok = false;
+        const qint64 num = part.left(digitCount).toLongLong(&ok);
+        if (!ok) {
+            out.core.clear();
+            out.preRelease.clear();
+            out.valid = false;
+            return out;
+        }
+        out.core.push_back(num);
         out.valid = true;
         if (digitCount < part.size()) {
             QString suffix = part.mid(digitCount);
@@ -1840,6 +1848,31 @@ QString AutoUpdater::currentAppVersion()
             + SciDAVis::extraVersion();
 }
 
+int compareUnsignedDecimalStrings(const QString &a, const QString &b)
+{
+    int ia = 0;
+    while (ia < a.size() && a.at(ia) == QLatin1Char('0'))
+        ++ia;
+    int ib = 0;
+    while (ib < b.size() && b.at(ib) == QLatin1Char('0'))
+        ++ib;
+    const int lenA = a.size() - ia;
+    const int lenB = b.size() - ib;
+    if (lenA < lenB)
+        return -1;
+    if (lenA > lenB)
+        return 1;
+    for (int i = 0; i < lenA; ++i) {
+        const QChar ca = a.at(ia + i);
+        const QChar cb = b.at(ib + i);
+        if (ca < cb)
+            return -1;
+        if (ca > cb)
+            return 1;
+    }
+    return 0;
+}
+
 int AutoUpdater::compareSemVer(const QString &v1, const QString &v2)
 {
     const ParsedSemVer a = parseSemVerInternal(v1);
@@ -1882,12 +1915,20 @@ int AutoUpdater::compareSemVer(const QString &v1, const QString &v2)
         const bool numA = isAllDigits(pa);
         const bool numB = isAllDigits(pb);
         if (numA && numB) {
-            const qint64 na = pa.toLongLong();
-            const qint64 nb = pb.toLongLong();
-            if (na < nb)
-                return -1;
-            if (na > nb)
-                return 1;
+            bool okA = false;
+            bool okB = false;
+            const qint64 na = pa.toLongLong(&okA);
+            const qint64 nb = pb.toLongLong(&okB);
+            if (okA && okB) {
+                if (na < nb)
+                    return -1;
+                if (na > nb)
+                    return 1;
+                continue;
+            }
+            const int cmpNum = compareUnsignedDecimalStrings(pa, pb);
+            if (cmpNum != 0)
+                return cmpNum;
             continue;
         }
         if (numA != numB) {
@@ -1899,12 +1940,20 @@ int AutoUpdater::compareSemVer(const QString &v1, const QString &v2)
         const QRegularExpressionMatch ma = alphaNumRe.match(pa);
         const QRegularExpressionMatch mb = alphaNumRe.match(pb);
         if (ma.hasMatch() && mb.hasMatch() && ma.captured(1) == mb.captured(1)) {
-            const qint64 na = ma.captured(2).toLongLong();
-            const qint64 nb = mb.captured(2).toLongLong();
-            if (na < nb)
-                return -1;
-            if (na > nb)
-                return 1;
+            bool okA = false;
+            bool okB = false;
+            const qint64 na = ma.captured(2).toLongLong(&okA);
+            const qint64 nb = mb.captured(2).toLongLong(&okB);
+            if (okA && okB) {
+                if (na < nb)
+                    return -1;
+                if (na > nb)
+                    return 1;
+            } else {
+                const int cmpNum = compareUnsignedDecimalStrings(ma.captured(2), mb.captured(2));
+                if (cmpNum != 0)
+                    return cmpNum;
+            }
         }
 
         const int cmp = QString::compare(pa, pb, Qt::CaseSensitive);

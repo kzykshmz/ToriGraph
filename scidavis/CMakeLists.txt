@@ -305,6 +305,7 @@ if( WIN32 )
     "src/ole_test_suites_185.cpp"
     "src/ole_test_suites_186.cpp"
     "src/ole_test_suites_187.cpp"
+    "src/ole_test_suites_188.cpp"
     "src/ole_test_suites_189.cpp"
     "src/ole_test_suites_190.cpp"
     "src/ole_test_common.h"
@@ -333,7 +334,7 @@ if( WIN32 )
   foreach( _sid RANGE 36 139 )
     list( APPEND _ole_suite_ids ${_sid} )
   endforeach()
-  list( APPEND _ole_suite_ids 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 189 190 )
+  list( APPEND _ole_suite_ids 141 142 143 144 145 146 147 148 149 150 151 152 153 154 155 156 157 158 159 160 161 162 163 164 165 166 167 168 169 170 171 172 173 174 175 176 177 178 179 180 181 182 183 184 185 186 187 188 189 190 )
   foreach( _sid IN LISTS _ole_suite_ids )
     if( NOT _sid EQUAL 54 )
       add_test(
