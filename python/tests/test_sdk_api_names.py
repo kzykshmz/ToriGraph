@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import inspect
 import json
+import os
 import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -127,6 +128,38 @@ def test_fit_linear_sends_names_for_proxies(app: Session, rec: RecordingTranspor
     assert rec.sent[-1]["params"] == {"graph": "G1", "x_min": 0.0, "x_max": 0.2}
 
 
+def test_fit_weighting_and_scale_errors_are_sent_by_all_three_fits(
+    app: Session, rec: RecordingTransport
+) -> None:
+    """R7N-01: fit_linear / fit_polynomial / fit_nonlinear all pass weighting and scale_errors."""
+    for func in (Session.fit_linear, Session.fit_polynomial, Session.fit_nonlinear):
+        sig = inspect.signature(func)
+        for name in ("weighting", "weight_col", "scale_errors"):
+            assert name in sig.parameters, f"{func.__qualname__} lacks {name}"
+            assert sig.parameters[name].annotation is not inspect.Parameter.empty
+        doc = func.__doc__ or ""
+        # The text must describe the real defaults and the reported fields.
+        assert "errors_scaled" in doc and "instrumental" in doc, func.__qualname__
+        assert '``"none"`` (default)' not in doc
+        assert "sqrt(reduced chi^2) (default ``True``)" not in doc
+
+    app.fit_linear(graph="G1", weighting="none", scale_errors=False)
+    assert rec.sent[-1]["params"] == {"graph": "G1", "weighting": "none", "scale_errors": False}
+    app.fit_polynomial(3, graph="G1", weighting="instrumental", scale_errors=True)
+    assert rec.sent[-1]["method"] == "analysis.fit_polynomial"
+    assert rec.sent[-1]["params"] == {
+        "order": 3,
+        "graph": "G1",
+        "weighting": "instrumental",
+        "scale_errors": True,
+    }
+    app.fit_nonlinear("Gauss", graph="G1", scale_errors=True)
+    assert rec.sent[-1]["params"] == {"model": "Gauss", "graph": "G1", "scale_errors": True}
+    # Not given -> not sent, so the server keeps its defaults.
+    app.fit_polynomial(2, graph="G1")
+    assert rec.sent[-1]["params"] == {"order": 2, "graph": "G1"}
+
+
 def test_smooth_lambda_keyword(app: Session, rec: RecordingTransport) -> None:
     app.smooth("whittaker", graph="G1", lambda_=50.0)
     assert rec.sent[-1]["params"] == {"method": "whittaker", "graph": "G1", "lambda": 50.0}
@@ -171,6 +204,62 @@ def test_plot_xy_worksheet_mode_unchanged(app: Session, rec: RecordingTransport)
     assert rec.methods() == ["plot.xy"]
     p = rec.sent[0]["params"]
     assert p["table"] == "Data1" and p["x_col"] == "Strain" and p["y_cols"] == ["Stress"]
+
+
+def test_graph_export_leaves_dpi_to_the_server_and_sends_absolute_paths(
+    app: Session, rec: RecordingTransport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R8X-04: GraphProxy.export used to send dpi=300 always (1004 px on a 600-dpi isij_85mm page
+    instead of 2008 px) and relative paths as given (written to ToriGraph.exe's folder)."""
+    monkeypatch.chdir(tmp_path)
+    g = app.graph("G1")
+    assert inspect.signature(GraphProxy.export).parameters["dpi"].default is None
+
+    g.export("f4.png")
+    assert rec.sent[-1]["method"] == "graph.export"
+    p = rec.sent[-1]["params"]
+    assert "dpi" not in p
+    assert p["path"] == str(tmp_path / "f4.png")
+    assert os.path.isabs(p["path"])
+
+    g.export(Path("sub") / "f5.pdf", dpi=600, format="pdf")
+    p = rec.sent[-1]["params"]
+    assert p["dpi"] == 600 and p["format"] == "pdf"
+    assert p["path"] == str(tmp_path / "sub" / "f5.pdf")
+
+    abs_target = str(tmp_path / "abs.png")
+    g.export(abs_target)
+    assert rec.sent[-1]["params"]["path"] == abs_target
+
+
+def test_other_sdk_writers_send_absolute_paths(
+    app: Session, rec: RecordingTransport, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R8X-04: the other methods that make ToriGraph write a file resolve relative paths here."""
+    monkeypatch.chdir(tmp_path)
+    g = app.graph("G1")
+
+    g.export_ole("o.emf")
+    assert rec.sent[-1]["params"]["emf_path"] == str(tmp_path / "o.emf")
+    app.export_ole("G1", "o2.emf")
+    assert rec.sent[-1]["params"]["emf_path"] == str(tmp_path / "o2.emf")
+    g.export_ole()
+    assert "emf_path" not in rec.sent[-1]["params"]
+
+    app.save_project("p.tgp")
+    assert rec.sent[-1]["method"] == "app.save_project"
+    assert rec.sent[-1]["params"]["path"] == str(tmp_path / "p.tgp")
+    app.save_project()
+    assert "path" not in rec.sent[-1]["params"]
+
+    app.table("T1").export_csv("t.csv")
+    assert rec.sent[-1]["method"] == "table.export_csv"
+    assert rec.sent[-1]["params"]["path"] == str(tmp_path / "t.csv")
+
+    g.to_python("s.py")
+    assert rec.sent[-1]["params"]["output_path"] == str(tmp_path / "s.py")
+    app.to_python("G1", "s2.py")
+    assert rec.sent[-1]["params"]["output_path"] == str(tmp_path / "s2.py")
 
 
 def test_launch_does_not_change_language_by_default() -> None:

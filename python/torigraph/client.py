@@ -19,7 +19,19 @@ import time
 import warnings
 import weakref
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (
+    Any,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Mapping,
+    Optional,
+    Sequence,
+    Tuple,
+    Union,
+    overload,
+)
 
 
 class ToriGraphError(RuntimeError):
@@ -855,6 +867,40 @@ def _name_of(
     if hasattr(obj, "name"):
         return _keep_token_str(obj.name)
     return str(obj)
+
+
+@overload
+def _abs_path(path: None) -> None: ...
+
+
+@overload
+def _abs_path(path: Union[str, "os.PathLike[str]"]) -> str: ...
+
+
+def _abs_path(path: Optional[Union[str, "os.PathLike[str]"]]) -> Optional[str]:
+    """Return ``path`` as an absolute local path for sending to ToriGraph.
+
+    ToriGraph runs with its own working folder (``tg.launch`` uses the folder of
+    ToriGraph.exe), so every file path the SDK sends is resolved here first: a leading
+    ``~`` or ``~/`` (the current user's home) is expanded and a relative path is taken relative to the current directory of
+    this Python process.  ``None`` stays ``None`` (an omitted optional argument) and an
+    empty string stays empty (the server's "use the default" value).
+    """
+    if path is None:
+        return None
+    text = os.fspath(path)
+    if isinstance(text, bytes):
+        text = os.fsdecode(text)
+    if not text.strip():
+        return text
+    # On Windows expand only the current user's home ("~", "~/x", "~\x"):
+    # ntpath.expanduser("~draft.sciprj") would become C:\Users\draft.sciprj,
+    # sending a file whose name merely starts with "~" to another folder.
+    # POSIX expanduser resolves "~alice/x" through the password database and
+    # leaves names of unknown users alone, so it keeps its full behaviour there.
+    if os.name != "nt" or text == "~" or text.startswith(("~/", "~\\")):
+        text = os.path.expanduser(text)
+    return os.path.abspath(text)
 
 
 def _coerce_col_list(
@@ -1899,7 +1945,7 @@ class TableProxy:
         return self.session.call(
             "table.export_csv",
             table=self.name,
-            path=os.fspath(path),
+            path=_abs_path(path),
             separator=separator,
             header=use_header,
             with_labels=use_header,
@@ -3159,7 +3205,7 @@ class GraphProxy:
     def export(
         self,
         path: Union[str, os.PathLike[str]],
-        dpi: int = 300,
+        dpi: Optional[int] = None,
         transparent: bool = False,
         *,
         format: Optional[str] = None,
@@ -3172,10 +3218,18 @@ class GraphProxy:
         ``.pdf``, ``.svg``, ``.eps``, ``.emf``) unless ``format`` is given.
 
         Args:
-            path: output file; missing folders are created.
-            dpi: resolution for raster formats (36-2400, default 300).
+            path: output file; missing folders are created. ``~`` is expanded and a relative
+                path is taken relative to the current directory of this Python process (it is
+                made absolute before it is sent, so ToriGraph's own working folder does not
+                matter; the same holds for every file path the SDK sends).
+            dpi: resolution for raster formats (36-2400). When omitted ToriGraph uses the
+                graph's page dpi (e.g. 600 for the ``isij_85mm`` preset), the same as the GUI;
+                300 for a page without one.
             transparent: transparent background for PNG/TIFF.
-            format: force the format (e.g. ``"png"``) regardless of the extension.
+            format: force the format (e.g. ``"pdf"`` or ``"emf"``) regardless of the
+                extension; the file is checked to really be in that format. ``"eps"``/``"ps"``
+                are written as PDF to ``path + ".pdf"`` (Qt5 has no PostScript engine; the
+                result then carries ``warning`` and ``actual_path``).
             quality: JPEG quality 1-100 (default 100).
 
         Returns:
@@ -3184,8 +3238,8 @@ class GraphProxy:
         return self.session.call(
             "graph.export",
             graph=self.name,
-            path=os.fspath(path),
-            dpi=dpi,
+            path=_abs_path(path),
+            dpi=(int(dpi) if dpi is not None else None),
             transparent=transparent,
             format=format,
             quality=quality,
@@ -3205,7 +3259,7 @@ class GraphProxy:
         return self.session.call(
             "graph.export_ole",
             graph=self.name,
-            emf_path=(os.fspath(emf_path) if emf_path is not None else None),
+            emf_path=_abs_path(emf_path),
             dpi=int(dpi),
             include_base64=include_base64,
             skip_project_stream=skip_project_stream,
@@ -3223,7 +3277,7 @@ class GraphProxy:
     ) -> Dict[str, Any]:
         """Generate a reproducible Python script dict for this graph (`graph.to_python`)."""
         out_p = output_path if output_path is not None else path
-        out_str = os.fspath(out_p) if out_p is not None else None
+        out_str = _abs_path(out_p)
         res = self.session.call(
             "graph.to_python",
             graph=self.name,
@@ -3530,7 +3584,14 @@ class GraphProxy:
 
 
 class Session:
-    """Connected ToriGraph JSON-RPC 2.0 Automation Session."""
+    """Connected ToriGraph JSON-RPC 2.0 Automation Session.
+
+    File paths: every method that takes a file path (open/save/import/export, digitize,
+    VASP files, GUI recordings and screenshots, ...) expands ``~`` and makes a relative
+    path absolute against the current directory of this Python process before sending
+    it, so ``save_project("p.sciprj")`` and ``open_project("p.sciprj")`` refer to the same
+    file no matter which folder ToriGraph itself runs in.
+    """
 
     def __init__(
         self,
@@ -3958,7 +4019,7 @@ class Session:
         force: Optional[bool] = None,
     ) -> Dict[str, Any]:
         return self.call(
-            "app.open_project", path=os.fspath(path), append=append, force=force
+            "app.open_project", path=_abs_path(path), append=append, force=force
         )
 
     def save_project(
@@ -3970,7 +4031,7 @@ class Session:
     ) -> Dict[str, Any]:
         return self.call(
             "app.save_project",
-            path=os.fspath(path) if path is not None else None,
+            path=_abs_path(path),
             compress=compress,
             snapshot=(True if snapshot else None),
         )
@@ -3991,7 +4052,7 @@ class Session:
     ) -> TableProxy:
         res = self.call(
             "app.import_csv",
-            path=os.fspath(path),
+            path=_abs_path(path),
             separator=separator,
             skip_lines=skip_lines,
             header=header,
@@ -4038,7 +4099,7 @@ class Session:
     def import_opj(
         self, path: Union[str, os.PathLike[str]], codec: Optional[str] = ""
     ) -> Dict[str, Any]:
-        return self.call("app.import_opj", path=os.fspath(path), codec=(codec or ""))
+        return self.call("app.import_opj", path=_abs_path(path), codec=(codec or ""))
 
     def import_xlsx(
         self,
@@ -4053,7 +4114,7 @@ class Session:
         workbook named after the file; ``workbook=False`` keeps separate worksheet windows.
         """
         res = self.call(
-            "app.import_xlsx", path=os.fspath(path), sheet=(sheet or ""), workbook=bool(workbook)
+            "app.import_xlsx", path=_abs_path(path), sheet=(sheet or ""), workbook=bool(workbook)
         )
         return [TableProxy(self, str(n)) for n in res.get("tables", [])]
 
@@ -5188,7 +5249,7 @@ class Session:
         return self.call(
             "graph.export_ole",
             graph=_name_of(graph),
-            emf_path=(os.fspath(emf_path) if emf_path is not None else None),
+            emf_path=_abs_path(emf_path),
             dpi=int(dpi),
             include_base64=include_base64,
             skip_project_stream=skip_project_stream,
@@ -5206,7 +5267,7 @@ class Session:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         out_p = output_path if output_path is not None else path
-        out_str = os.fspath(out_p) if out_p is not None else None
+        out_str = _abs_path(out_p)
         res = self.call(
             "graph.to_python",
             graph=_name_of(graph),
@@ -5318,6 +5379,7 @@ class Session:
         weighting: Optional[str] = None,
         scale_errors: Optional[bool] = None,
         apparent: Optional[bool] = None,
+        weight_col: Optional[Union[int, str]] = None,
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """Straight-line least-squares fit ``y = a + b x`` (RPC ``analysis.fit_linear``).
@@ -5331,15 +5393,26 @@ class Session:
                 not given is the end of the data.
             plot_curve: draw the fitted line on the graph (default ``True``).
             fit_label: name of the fit curve / result entry.
-            weighting: ``"none"`` (default), ``"instrumental"`` (1/error-bar^2),
-                ``"statistical"``, ``"proportional"`` or ``"dataset"``.
-            scale_errors: scale parameter errors by sqrt(reduced chi^2) (default ``True``).
+            weighting: how the points are weighted. Not given: ``"instrumental"``
+                (1/sigma^2 from the curve's Y error bars) when the fitted curve has Y error
+                bars, otherwise ``"none"`` (unweighted). An explicit value always applies
+                (``"none"`` fits unweighted even with error bars); one of ``"none"``,
+                ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
+                ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
+            weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
+                optionally, the error column for ``"instrumental"``).
+            scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
+                given: ``False`` for a weighted fit (errors from the weights alone, like
+                ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
+                always scaled, whatever this says.
             apparent: report the "apparent" fit statistics.
             **kwargs: further RPC parameters (see ``app.describe_api("analysis.fit_linear")``).
 
         Returns:
             dict with ``slope``, ``intercept``, ``slope_se``, ``intercept_se``, ``r2``,
-            ``adj_r2``, ``pearson_r``, ``p_value`` and ``n``.
+            ``adj_r2``, ``pearson_r``, ``p_value``, ``n``, ``weighting`` (the weighting actually used, e.g. ``"instrumental"`` when error bars
+            were picked up on their own) and ``errors_scaled`` (whether the standard errors
+            were scaled by sqrt(reduced chi^2)).
         """
         return self.call(
             "analysis.fit_linear",
@@ -5355,6 +5428,7 @@ class Session:
             weighting=weighting,
             scale_errors=scale_errors,
             apparent=apparent,
+            weight_col=weight_col,
             **kwargs,
         )
 
@@ -5380,8 +5454,50 @@ class Session:
             **kwargs,
         )
 
-    def fit_polynomial(self, order: int = 2, **kwargs: Any) -> Dict[str, Any]:
-        return self.call("analysis.fit_polynomial", order=order, **kwargs)
+    def fit_polynomial(
+        self,
+        order: int = 2,
+        *,
+        weighting: Optional[str] = None,
+        weight_col: Optional[Union[int, str]] = None,
+        scale_errors: Optional[bool] = None,
+        **kwargs: Any,
+    ) -> Dict[str, Any]:
+        """Polynomial least-squares fit of degree ``order`` (RPC ``analysis.fit_polynomial``).
+
+        Give the data as for :meth:`fit_linear` (``graph`` / ``curve`` or ``table`` /
+        ``x_col`` / ``y_col`` in ``kwargs``).
+
+        Args:
+            order: polynomial degree, 1..9 (default 2).
+            weighting: how the points are weighted. Not given: ``"instrumental"``
+                (1/sigma^2 from the curve's Y error bars) when the fitted curve has Y error
+                bars, otherwise ``"none"`` (unweighted). An explicit value always applies
+                (``"none"`` fits unweighted even with error bars); one of ``"none"``,
+                ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
+                ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
+            weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
+                optionally, the error column for ``"instrumental"``).
+            scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
+                given: ``False`` for a weighted fit (errors from the weights alone, like
+                ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
+                always scaled, whatever this says.
+            **kwargs: further RPC parameters (``app.describe_api("analysis.fit_polynomial")``).
+
+        Returns:
+            dict with ``params`` (coefficients a0, a1, ...), ``errors``, ``param_names``,
+            ``r2``, ``adj_r2``, ``chi2_dof``, ``aic``, ``aicc``, ``bic``, ``weighting`` (the weighting actually used, e.g. ``"instrumental"`` when error bars
+            were picked up on their own) and ``errors_scaled`` (whether the standard errors
+            were scaled by sqrt(reduced chi^2)).
+        """
+        return self.call(
+            "analysis.fit_polynomial",
+            order=order,
+            weighting=weighting,
+            weight_col=weight_col,
+            scale_errors=scale_errors,
+            **kwargs,
+        )
 
     def fit_nonlinear(
         self,
@@ -5404,6 +5520,7 @@ class Session:
         points: Optional[int] = None,
         weighting: Optional[str] = None,
         weight_col: Optional[Union[int, str]] = None,
+        scale_errors: Optional[bool] = None,
         algorithm: Optional[str] = None,
         conf_band: Optional[bool] = None,
         plot_curve: Optional[bool] = None,
@@ -5427,9 +5544,18 @@ class Session:
             x_min, x_max: fit range in x; a side that is not given is the end of the data.
             max_iter: iteration limit (default 1000); tolerance: default 1e-7.
             points: number of points of the drawn fit curve (default 200).
-            weighting, weight_col: weighting method (``"none"``, ``"instrumental"``,
-                ``"statistical"``, ``"proportional"``, ``"dataset"``) and, for ``"dataset"``,
-                the weight column.
+            weighting: how the points are weighted. Not given: ``"instrumental"``
+                (1/sigma^2 from the curve's Y error bars) when the fitted curve has Y error
+                bars, otherwise ``"none"`` (unweighted). An explicit value always applies
+                (``"none"`` fits unweighted even with error bars); one of ``"none"``,
+                ``"instrumental"``, ``"direct"``, ``"statistical"``, ``"proportional"``,
+                ``"variance"`` or ``"dataset"`` (an unknown value is an invalid-params error).
+            weight_col: the column for ``"dataset"`` / ``"direct"`` / ``"variance"`` (and,
+                optionally, the error column for ``"instrumental"``).
+            scale_errors: scale the parameter standard errors by sqrt(reduced chi^2). Not
+                given: ``False`` for a weighted fit (errors from the weights alone, like
+                ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
+                always scaled, whatever this says.
             algorithm: Levenberg-Marquardt (default), ``"lm_unscaled"`` or ``"simplex"``.
             conf_band: also draw the confidence band.
             plot_curve: draw the fitted curve (default ``True``).
@@ -5437,10 +5563,13 @@ class Session:
 
         Returns:
             dict with ``params`` / ``param_names`` / ``param_values``, ``errors``, ``chi2``,
-            ``chi2_dof``, ``r2``, ``adj_r2``, ``aic``, ``bic``, ``converged`` and
-            ``convergence_message`` (statistics that are not defined, e.g. ``adj_r2`` without
-            residual degrees of freedom, are ``None``), plus ``notes`` when there is something to
-            report (e.g. a parameter that ended on its bound). Unknown parameter names in
+            ``chi2_dof``, ``r2``, ``adj_r2``, ``aic``, ``bic``, ``converged``,
+            ``convergence_message``, ``weighting`` (the weighting actually used, e.g.
+            ``"instrumental"`` when error bars were picked up on their own) and
+            ``errors_scaled`` (whether the standard errors were scaled by sqrt(reduced chi^2));
+            statistics that are not defined (e.g. ``adj_r2`` without residual degrees of
+            freedom) are ``None``. Also ``notes`` when there is something to report (e.g. a
+            parameter that ended on its bound). Unknown parameter names in
             ``init_params`` / ``bounds`` / ``fixed`` raise an invalid-params error.
         """
         eff_fixed: Optional[Union[List[Any], Dict[str, bool]]] = None
@@ -5471,6 +5600,7 @@ class Session:
             points=points,
             weighting=weighting,
             weight_col=weight_col,
+            scale_errors=scale_errors,
             algorithm=algorithm,
             conf_band=conf_band,
             plot_curve=plot_curve,
@@ -6055,7 +6185,7 @@ class Session:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """Plot VASP / DFT total or projected Density of States (`curvemath.vasp_dos`)."""
-        eff_doscar: Optional[str] = os.fspath(doscar_path) if doscar_path is not None else None
+        eff_doscar: Optional[str] = _abs_path(doscar_path)
         eff_table: Optional[str] = None
         if table is not None:
             if eff_doscar is None and (
@@ -6065,7 +6195,7 @@ class Session:
                     and (os.path.isfile(table) or "/" in table or "\\" in table)
                 )
             ):
-                eff_doscar = os.fspath(table)
+                eff_doscar = _abs_path(table)
             else:
                 eff_table = self._ensure_table_ref(table)
 
@@ -6106,7 +6236,7 @@ class Session:
         **kwargs: Any,
     ) -> Dict[str, Any]:
         """Plot VASP / DFT electronic band structure with high-symmetry k-ticks (`curvemath.vasp_bands`)."""
-        eff_eigenval: Optional[str] = os.fspath(eigenval_path) if eigenval_path is not None else None
+        eff_eigenval: Optional[str] = _abs_path(eigenval_path)
         eff_table: Optional[str] = None
         if table is not None:
             if eff_eigenval is None and (
@@ -6116,7 +6246,7 @@ class Session:
                     and (os.path.isfile(table) or "/" in table or "\\" in table)
                 )
             ):
-                eff_eigenval = os.fspath(table)
+                eff_eigenval = _abs_path(table)
             else:
                 eff_table = self._ensure_table_ref(table)
 
@@ -6170,9 +6300,9 @@ class Session:
         if dos_table is not None:
             params["dos_table"] = self._ensure_table_ref(dos_table)
         if eigenval_path is not None:
-            params["eigenval_path"] = str(Path(eigenval_path).resolve())
+            params["eigenval_path"] = _abs_path(eigenval_path)
         if doscar_path is not None:
-            params["doscar_path"] = str(Path(doscar_path).resolve())
+            params["doscar_path"] = _abs_path(doscar_path)
         return self.call("curvemath.vasp_band_dos", **params)
 
     vasp_band_dos = _deprecated_alias("plot_vasp_band_dos", "vasp_band_dos")
@@ -6697,7 +6827,7 @@ class Session:
         eff_path = path if path is not None else image_path
         if eff_path is None:
             raise ValueError("Provide 'path' (or 'image_path') to image file.")
-        return self.call("digitizer.extract", path=os.fspath(eff_path), **kwargs)
+        return self.call("digitizer.extract", path=_abs_path(eff_path), **kwargs)
 
     extract_digitizer = _deprecated_alias("digitize", "extract_digitizer")
     digitize_image = _deprecated_alias("digitize", "digitize_image")
@@ -6724,7 +6854,7 @@ class Session:
     ) -> Dict[str, Any]:
         return self.call(
             "app.grab_gui_diagnostic",
-            path=(os.fspath(path) if path is not None else ""),
+            path=(_abs_path(path) if path is not None else ""),
             **kwargs,
         )
 
@@ -6747,7 +6877,7 @@ class Session:
         """
         return self.call(
             "gui.record_start",
-            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            path=_abs_path(path),
             record_hover=record_hover,
             move_interval_ms=move_interval_ms,
             **kwargs,
@@ -6765,7 +6895,7 @@ class Session:
         :meth:`gui_replay` accepts)."""
         return self.call(
             "gui.record_stop",
-            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            path=_abs_path(path),
             include_recording=include_recording,
             **kwargs,
         )
@@ -6812,14 +6942,14 @@ class Session:
         return self.call(
             "gui.replay",
             recording=rec_obj,
-            path=(os.path.abspath(os.fspath(path)) if path is not None else None),
+            path=_abs_path(path),
             speed=speed,
             max_gap_ms=max_gap_ms,
             settle_ms=settle_ms,
             timeout_ms=timeout_ms,
             coords=coords,
             shortcuts=shortcuts,
-            screenshot=(os.path.abspath(os.fspath(screenshot)) if screenshot is not None else None),
+            screenshot=_abs_path(screenshot),
             screenshot_target=screenshot_target,
             check=check,
             **kwargs,
@@ -6925,7 +7055,7 @@ class Session:
         """Save a PNG screenshot of 'main', 'active', 'screen', window/objectName, or widget_target."""
         return self.call(
             "gui.screenshot",
-            path=os.path.abspath(os.fspath(path)),
+            path=_abs_path(path),
             target=target,
             widget_target=(dict(widget_target) if widget_target is not None else None),
             **kwargs,

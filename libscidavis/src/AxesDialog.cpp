@@ -5399,7 +5399,7 @@ bool AxesDialog::commitScaleRow(int row)
     Graph::AxisBreakSpec prevBrk = d_graph->axisBreak(a);
     d_graph->setScale(a, start, end, stp, st.majorValue, parseLeadingMinorInt(st.minorText, 0),
                       st.scaleType, st.inverted);
-    d_graph->setAxisUserLocked(a, true);
+    d_graph->setAxisRangeUserFixed(a, true);
     if (prevBrk.enabled) {
         const double lo = std::min(start, end);
         const double hi = std::max(start, end);

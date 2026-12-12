@@ -204,6 +204,23 @@ int runSuite64XlsxImport(ApplicationWindow *mw)
     CHECK_COND(suite59WriteFile(path, xlsx), "64d: write xlsx");
     QStringList created;
     {
+        // 64d checks Origin column naming (short names A, B, ...; the header becomes the Long
+        // Name). Column naming follows the importing window's UI style, so switch this window to
+        // the Origin style for the import and restore the suite baseline (ToriGraph) afterwards.
+        // Relying on the style a previous suite left behind made Suite 64 fail when run alone.
+        const ApplicationWindow::UiStyle prevStyle = mw->uiStyle();
+        struct RestoreStyle64
+        {
+            ApplicationWindow *w;
+            ApplicationWindow::UiStyle style;
+            ~RestoreStyle64()
+            {
+                if (w->uiStyle() != style)
+                    w->setUiStyle(style, false);
+            }
+        } restoreStyle64{ mw, prevStyle };
+        if (prevStyle != ApplicationWindow::UiStyle::OriginPro)
+            mw->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
         QString err;
         XlsxImport::ImportResult res;
         CHECK_COND(XlsxImport::importIntoProject(mw, path, QString(), &err, &res),
@@ -3350,9 +3367,15 @@ int runSuite74LegacyUiHidden(ApplicationWindow *mw)
     }
 
     // ---- 74c: the actions still work from code (scripts, OLE, Python SDK)
+    //      Qt 5's QAction::setVisible(false) also clears isEnabled() (74b) and so turns the key
+    //      off, but QAction::trigger() still emits triggered(): code can run hidden actions.
     {
         Graph *g = ml->activeGraph();
         const int before = g->textMarkerKeys().size();
+        // Run alone, the main window has never been shown, so QMdiArea::activeSubWindow() is
+        // null; the action must still find the graph (P2-02: it passed only after Suite 42's
+        // mw->show()).
+        CHECK_COND(mw->d_workspace.currentSubWindow() == ml, "74c: G74 is not the current window");
         timeStamp->trigger();
         CHECK_COND(g->textMarkerKeys().size() == before + 1,
                    "74c: hidden Add Time Stamp did not run on trigger()");

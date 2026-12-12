@@ -745,5 +745,43 @@ int runSuite163FuzzCampaignRegressions(ApplicationWindow *mw);
 int runSuite164SpecDataRegressions(ApplicationWindow *mw);
 int runSuite165SpecPlotRegressions(ApplicationWindow *mw);
 int runSuite166Gui100AndUpdater(ApplicationWindow *mw);
+int runSuite169RecalcLinkIntegrity(ApplicationWindow *mw);
+int runSuite170SchemaHeaderAndTcpPreAuth(ApplicationWindow *mw);
+int runSuite167MixedTextFormulaRefsMatrixValues(ApplicationWindow *mw);
+int runSuite171JapaneseUiFontMenusAndOleFonts(ApplicationWindow *mw);
+int runSuite168StackedBarsMarkersPresets(ApplicationWindow *mw);
+int runSuite172DecimalCommaHeaderRpcNamesPasteStatus(ApplicationWindow *mw);
+int runSuite173StatsPValuesSmallSamples(ApplicationWindow *mw);
+int runSuite174OriginDateAndFormulaImport(ApplicationWindow *mw);
+int runSuite175FormulaIntoDateColumns(ApplicationWindow *mw);
+int runSuite176ProjectCutAtWindowBoundary(ApplicationWindow *mw);
+int runSuite177FitWeightingAndErrorScaling(ApplicationWindow *mw);
+int runSuite178GraphExportFormatOverride(ApplicationWindow *mw);
+int runSuite180JapaneseGraphTextInPdf(ApplicationWindow *mw);
+int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw);
+
+//! For a failed keyboard check: which window Qt treats as active, where the focus is, and
+//! which other top-level windows are still shown (a window left by an earlier suite takes the
+//! shortcuts of keys the test sends; on the CI runner that made Ctrl+V / Ctrl+Q go astray).
+inline std::string oleTestKeyboardStateText()
+{
+    auto name = [](QObject *o) -> std::string {
+        if (!o)
+            return "none";
+        return std::string(o->metaObject()->className()) + " '"
+                + o->objectName().toStdString() + "'";
+    };
+    std::string s = "activeWindow=" + name(QApplication::activeWindow())
+            + " focusWidget=" + name(QApplication::focusWidget())
+            + " focusObject=" + name(QGuiApplication::focusObject())
+            + " modal=" + name(QApplication::activeModalWidget())
+            + " popup=" + name(QApplication::activePopupWidget()) + " shownTopLevels=[";
+    for (QWidget *tl : QApplication::topLevelWidgets()) {
+        if (tl->isVisible())
+            s += name(tl) + (tl->testAttribute(Qt::WA_DontShowOnScreen) ? " (off-screen)" : "")
+                    + "; ";
+    }
+    return s + "]";
+}
 
 #endif // TORIGRAPH_OLE_TEST_COMMON_H

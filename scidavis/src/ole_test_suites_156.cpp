@@ -90,10 +90,21 @@ int runSuite156Wave4GraphDialogs(ApplicationWindow *mw)
         QVariant prevNonInteractive;
         QPointer<ApplicationWindow> win;
         bool prevHeadless = false;
+        // The suite shows the shared main window and gives it the OriginPro look. Left shown, it
+        // stayed the active window for every later suite: a key that a later test sent to a
+        // widget of its own (hidden) window went to this window's shortcuts first, so Ctrl+V
+        // pasted here instead of into the graph of Suite 165 B-63 (CI only, where all suites run
+        // in one process). Put the window back as it was.
+        bool prevVisible = false;
+        ApplicationWindow::UiStyle prevStyle = ApplicationWindow::UiStyle::ToriGraph;
+        QSize prevSize;
         explicit InteractiveGuard156(ApplicationWindow *appWin)
             : prevNonInteractive(qApp ? qApp->property("torigraph_noninteractive") : QVariant())
             , win(appWin)
             , prevHeadless(appWin ? appWin->isHeadlessMode() : false)
+            , prevVisible(appWin && appWin->isVisible())
+            , prevStyle(appWin ? appWin->uiStyle() : ApplicationWindow::UiStyle::ToriGraph)
+            , prevSize(appWin ? appWin->size() : QSize())
         {
             if (qApp)
                 qApp->setProperty("torigraph_noninteractive", false);
@@ -104,8 +115,16 @@ int runSuite156Wave4GraphDialogs(ApplicationWindow *mw)
         {
             if (qApp)
                 qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
-            if (win)
+            if (win) {
                 win->setHeadlessMode(prevHeadless);
+                if (win->uiStyle() != prevStyle)
+                    win->setUiStyle(prevStyle, false);
+                if (!prevVisible && win->isVisible())
+                    win->hide();
+                win->resize(prevSize);
+                for (int i = 0; i < 10; ++i)
+                    QApplication::processEvents();
+            }
         }
     } interactiveGuard(mw);
 

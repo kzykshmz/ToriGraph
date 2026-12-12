@@ -386,7 +386,9 @@ int runSuite99DateTimeParsingAndWideTables(ApplicationWindow *mw)
     {
         const int nCols = 2000;
         const int nRows = 5;
-        const qint64 limitMs = 30000; // a few seconds on a developer PC; generous for CI
+        // A few seconds on a developer PC; generous for CI. The AddressSanitizer build runs
+        // several times slower (an import took 31.9 s there), hence kTestTimingScale.
+        const qint64 limitMs = 30000LL * kTestTimingScale;
 
         QElapsedTimer timer;
         timer.start();

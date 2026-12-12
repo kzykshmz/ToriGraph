@@ -35,6 +35,7 @@
 #include <QVector>
 #include <QEvent>
 #include <QMap>
+#include <QPixmap>
 #include <functional>
 #include <limits>
 
@@ -547,7 +548,21 @@ public slots:
                               const QColor &bkgColor);
     void setCopiedArrowOptions(int width, Qt::PenStyle style, const QColor &color, bool start,
                                bool end, int headLength, int headAngle, bool filledHead);
-    void setCopiedImageName(const QString &fn) { auxMrkFileName = fn; };
+    //! Name of the image copied from another graph. An embedded image (no file name) keeps
+    //! the pixmap copied by copyMarker(); a different name drops it so pasteMarker() reloads
+    //! the file.
+    void setCopiedImageName(const QString &fn)
+    {
+        if (fn != auxMrkFileName)
+            auxMrkPixmap = QPixmap();
+        auxMrkFileName = fn;
+    };
+    //! Pixmap of an embedded image copied from another graph (pasteMarker() draws it).
+    void setCopiedImage(const QString &fn, const QPixmap &pix)
+    {
+        auxMrkFileName = fn;
+        auxMrkPixmap = pix;
+    };
     QRect copiedMarkerRect() { return QRect(auxMrkStart, auxMrkEnd); };
     QVector<int> textMarkerKeys() { return d_texts; };
     Legend *textMarker(long id);
@@ -652,6 +667,9 @@ public:
         int headAngle = 45;
         bool filledHead = true;
         QString fileName;
+        //! Pixmap of an image marker. Clipboard images are embedded (no file name), so
+        //! pasting must rebuild the marker from these pixels, not from fileName.
+        QPixmap pixmap;
     };
     QVector<MarkerCopySpec> captureSelectedMarkers() const;
     QList<long> pasteCopiedMarkers(const QVector<MarkerCopySpec> &specs,
@@ -1136,6 +1154,8 @@ public:
         bool isLog[4] = { false, false, false, false };
         bool inverted[4] = { false, false, false, false };
         bool userLocked[4] = { false, false, false, false };
+        //! isAxisRangeUserFixed() at the time: back / forward restore it with the range.
+        bool userRangeFixed[4] = { false, false, false, false };
         bool autoscale = true;
     };
     void recordZoomHistorySnapshot();
@@ -1202,6 +1222,12 @@ public:
     void setAutoScaleAxis(int qwtAxisId);
     bool isAxisUserLocked(int axis) const;
     void setAxisUserLocked(int axis, bool locked);
+    //! True when the user chose this axis' range (axis dialog, inspector, axis zoom / pan, API
+    //! limits). isAxisUserLocked() is set by every setScale(), the program's own included, so it
+    //! cannot tell such a range apart; automatic layout (style presets) must keep this one.
+    //! Unlocking the axis clears it.
+    bool isAxisRangeUserFixed(int axis) const;
+    void setAxisRangeUserFixed(int axis, bool fixed);
     void cancelInlineScaleEditor();
 
     enum class AxisDblClickRegion {
@@ -1505,6 +1531,8 @@ private:
     QPoint auxMrkStart, auxMrkEnd;
     Qt::PenStyle auxMrkStyle;
     QString auxMrkFileName, auxMrkText;
+    //! Pixmap of the copied image marker (embedded images have no file to reload).
+    QPixmap auxMrkPixmap;
 
     int n_curves;
     int widthLine, defaultMarkerFrame;

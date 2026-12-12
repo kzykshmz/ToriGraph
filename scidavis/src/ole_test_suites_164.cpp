@@ -141,12 +141,17 @@ int runSuite164SpecDataRegressions(ApplicationWindow *)
         const QString f1 = dst->column(1)->formula(0);
         const QString f2 = dst->column(2)->formula(0);
         const QString f3 = dst->column(3)->formula(0);
-        CHECK164(f0.contains(QStringLiteral("SrcTbl/C")), "164a: SrcTbl/B must rewrite to SrcTbl/C");
-        CHECK164(f1.contains(QStringLiteral("SrcTbl/3")), "164a: SrcTbl/2 must rewrite to SrcTbl/3");
-        CHECK164(f2.contains(QStringLiteral("tablecol(\"SrcTbl\", \"C\")"))
+        // D1-03: a positional reference that moves names its column (a letter or number of the
+        // new position could be another column's name); an index-only argument stays a number.
+        CHECK164(f0.contains(QStringLiteral("SrcTbl/Signal")),
+                 "164a: SrcTbl/B must rewrite to SrcTbl/Signal");
+        CHECK164(f1.contains(QStringLiteral("SrcTbl/Signal")),
+                 "164a: SrcTbl/2 must rewrite to SrcTbl/Signal");
+        CHECK164(f2.contains(QStringLiteral("tablecol(\"SrcTbl\", \"Signal\")"))
                          && f2.contains(QStringLiteral("tablecol(\"SrcTbl\", 3)")),
-                 "164a: tablecol cross-table args must rewrite to C and 3");
-        CHECK164(f3.contains(QStringLiteral("SrcTbl/C")), "164a: cell(SrcTbl/B, i) must rewrite");
+                 "164a: tablecol cross-table args must rewrite to Signal and 3");
+        CHECK164(f3.contains(QStringLiteral("SrcTbl/Signal")),
+                 "164a: cell(SrcTbl/B, i) must rewrite");
 
         for (int c = 0; c < 4; ++c)
             CHECK164(dst->recalculate(c, false), "164a: post-insert recalc failed");
@@ -156,11 +161,11 @@ int runSuite164SpecDataRegressions(ApplicationWindow *)
                          && std::abs(dst->cell(1, 3) - 20.0) < 1e-9,
                  "164a: cross-table evaluated values must stay unchanged after insert");
 
-        // Move Signal from index 2 to index 0 -> Signal is now at A / 1
+        // Move Signal from index 2 to index 0 -> the reference by name needs no rewrite
         src->d_future_table->moveColumn(2, 0);
         pump164();
-        CHECK164(dst->column(0)->formula(0).contains(QStringLiteral("SrcTbl/A")),
-                 "164a: moveColumn must rewrite SrcTbl/C -> SrcTbl/A");
+        CHECK164(dst->column(0)->formula(0).contains(QStringLiteral("SrcTbl/Signal")),
+                 "164a: moveColumn must keep SrcTbl/Signal");
         CHECK164(dst->recalculate(0, false) && std::abs(dst->cell(0, 0) - 11.0) < 1e-9,
                  "164a: moveColumn recalc mismatch");
 
@@ -741,8 +746,9 @@ int runSuite164SpecDataRegressions(ApplicationWindow *)
                  "164j: col(\"A\") must evaluate positionally to col 0 ('x')");
         Column *insCol = new Column(QStringLiteral("ins"), SciDAVis::ColumnMode::Numeric);
         fTbl->d_future_table->insertColumns(0, QList<Column *>{ insCol });
-        CHECK164(fTbl->column(3)->formula(0).contains(QStringLiteral("\"B\"")),
-                 "164j: insertColumns must rewrite positional col(\"A\") to col(\"B\"), got: "
+        // D1-03: the moved positional reference names its column ('x'), not the letter B
+        CHECK164(fTbl->column(3)->formula(0).contains(QStringLiteral("col(\"x\")")),
+                 "164j: insertColumns must rewrite positional col(\"A\") to col(\"x\"), got: "
                          << fTbl->column(3)->formula(0).toStdString());
     }
 

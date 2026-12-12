@@ -3859,7 +3859,7 @@ Rate Constant Column:	速度定数列:
 Ratio (W/H)	比率 (幅/高さ)
 Re&member the above options	上記の設定を記憶する(&M)
 Re&move Pie Curve	円グラフの削除(&M)
-Re&size Window...	ウィンドウサイズ変更(&S)...
+Resize Wind&ow...	ウィンドウサイズ変更(&O)...
 Read error while copying local asset file.	ローカルアセットファイルのコピー中に読み取りエラーが発生しました。
 Ready to download update package.	更新パッケージをダウンロードする準備ができました。
 Real	実部
@@ -5806,6 +5806,7 @@ XRD Peak & Williamson-Hall Analysis	XRDピーク・Williamson-Hall解析
 Add Bragg Linked Axis	ブラッグ面間隔 d リンク軸を追加
 Plotted Columns	プロット列
 Plotted Columns ▾	プロット列 ▾
+Columns	プロット列	MultiLayer
 Plotted Columns...	プロット列...
 Peak-aged Al-5.6Zn-2.5Mg-1.6Cu (T6) engineering stress-strain curve (E = 71.2 GPa, σ0.2 ≈ 508 MPa, UTS ≈ 578 MPa) for 0.2% offset yield & Kocks-Mecking Considère analysis.	ピーク時効 Al-5.6Zn-2.5Mg-1.6Cu (T6) 公称応力-ひずみ曲線(E = 71.2 GPa, σ0.2 ≈ 508 MPa, UTS ≈ 578 MPa)— 0.2%耐力および Kocks-Mecking・Considère くびれ解析用。
 First-order Polanyi-Wigner thermal desorption spectra of H-charged martensitic steel with dislocation (26.8 kJ/mol) and TiC precipitate (58.4 kJ/mol) traps.	水素チャージしたマルテンサイト鋼の1次 Polanyi-Wigner 昇温脱離 (TDS) スペクトル(転位トラップ 26.8 kJ/mol・TiC析出物トラップ 58.4 kJ/mol)。
@@ -6431,7 +6432,7 @@ Font Size	フォントサイズ
 %n column(s) imported as text	文字列として読んだ列 %n
 %n empty cell(s)	空欄 %n 個
 %n line(s) skipped	読み飛ばした行 %n
-%n pasted cell(s) were not numbers and were left empty.	数値でない %n 個のセルは空欄にしました。
+%n pasted cell(s) were not numbers; their text is kept in the numeric column.	数値でない %n 個のセルは、文字のまま数値列に残しました。
 %n undecodable character(s) - the text encoding may be wrong	文字コードの不一致により %n 文字が正しく読めませんでした
 &Add Sheet	シートを追加(&A)
 &Delete Sheet...	シートを削除(&D)...
@@ -8204,6 +8205,8 @@ AU: ON	自動: ON
 AU: OFF	自動: OFF
 AU: ON *	自動: ON *
 AU: OFF *	自動: OFF *
+AU: ON (sheet OFF)	自動: ON (シート OFF)
+Auto Recalculate is ON, but this worksheet keeps it off (its formulas were imported from Origin with the file's values). Use Recalculate Now to evaluate them.	自動再計算はオンですが、このワークシートはオフのままです (式はファイルの値とともに Origin から取り込まれました)。式を評価するには「今すぐ再計算」を使います。
 Active Window Indicator	アクティブウィンドウ表示
 Worksheet Selection Statistics	ワークシート選択統計
 Cursor or Cell Coordinate	カーソルまたはセル座標
@@ -8774,3 +8777,4 @@ Curve Color	曲線の色	SmoothCurveDialog
 Plot 0.2% offset construction line && yield marker	0.2% オフセット基準線と降伏点マーカーを作図	QObject
 Create Considere (θ && σt vs εt) Plot	Considere 解析 (θ と σt vs εt) グラフを作成	QObject
 Strip Kα2 Doublet (Rachinger, per-anode wavelengths)	Kα2 二重線の除去 (Rachinger 法、対陰極別波長)	QObject
+(Select a worksheet)	(ワークシートを選択)

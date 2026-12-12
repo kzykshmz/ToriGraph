@@ -1471,7 +1471,9 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 gr->placeLegendAnchor(static_cast<Graph::LegendAnchor>(ancProp.toInt()));
             } else if (gr->isTernaryPlot() || gr->isPolarPlot() || gr->isPoleFigurePlot()) {
                 gr->placeLegendAnchor(Graph::LegendTopRight);
-            } else if (legendWasDefaultTopLeft[i] || isSlidePreset || !gr->lineMarkerKeys().isEmpty()) {
+            } else if (legendWasDefaultTopLeft[i]) {
+                // No anchor: a legend away from the default top-left corner was placed by the
+                // user (dragged, or positioned through the API) and stays where it is.
                 gr->placeLegendAnchor(Graph::LegendAutoAvoidData);
             }
             if (legPtr && !gr->isTernaryPlot()
@@ -1598,6 +1600,10 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         Plot *plt = gr ? gr->plotWidget() : nullptr;
         if (!gr || !plt || gr->axisBreak(QwtPlot::yLeft).enabled)
             return false;
+        // A Y range the user fixed (axis dialog, inspector, axis zoom, API limits) is not
+        // widened. isAxisUserLocked() alone would also stop ranges the program set.
+        if (gr->isAxisRangeUserFixed(QwtPlot::yLeft))
+            return false;
         for (QwtPlotItem *it : plt->itemList()) {
             if (it && it->rtti() == QwtPlotItem::Rtti_PlotSpectrogram)
                 return false;
@@ -1636,14 +1642,27 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         if (d_inset_specs.contains(gr) || gr->linkedParentLayer())
             continue;
         const QVariant ancPostProp = gr->plotWidget()->property("_toriLegendAnchor");
+        // d_texts holds the legend itself: only other text markers count as annotations.
+        bool hasOtherTextMarker = false;
+        for (int tk : gr->textMarkerKeys()) {
+            Legend *tm = gr->textMarker(tk);
+            if (tm && tm != gr->legend()) {
+                hasOtherTextMarker = true;
+                break;
+            }
+        }
+        // Re-place only a legend that follows the auto-avoid anchor or still sits at the
+        // default position; one the user moved (anchor cleared) stays put.
+        const bool legendIsAutoPlaced = ancPostProp.isValid()
+                ? (ancPostProp.toInt() == int(Graph::LegendAutoAvoidData))
+                : legendWasDefaultTopLeft[i];
         const bool autoLegendAllowed = !gr->isPiePlot() && !gr->isTernaryPlot()
                 && !gr->isPolarPlot() && !gr->isPoleFigurePlot() && gr->hasLegend()
                 && gr->isLegendVisible() && gr->legend()
                 && gr->plotWidget()->property("_outsideRightMargin").toInt() <= 0
                 && (legendWasDefaultTopLeft[i] || isSlidePreset || !gr->lineMarkerKeys().isEmpty()
-                    || !gr->textMarkerKeys().isEmpty())
-                && (!ancPostProp.isValid()
-                    || ancPostProp.toInt() == int(Graph::LegendAutoAvoidData));
+                    || hasOtherTextMarker)
+                && legendIsAutoPlaced;
         auto healLegendOverlap = [&](Legend *legPtr) {
             Plot *plLeg = gr->plotWidget();
             const QRect crZ = plLeg->plotLayout()->canvasRect();
@@ -1704,7 +1723,14 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             const QString t = mrk->text().trimmed();
             if (t.isEmpty() || kPanelLabelMarkerRx.match(t).hasMatch())
                 continue;
-            const bool isCallout = mrk->frameStyle() != Legend::None || isFitCalloutText(t);
+            // Re-place only callouts the program made (marked when it placed them). The fit /
+            // stats text is consulted only for a box whose mark is unknown, i.e. one read from
+            // a project written before the mark was saved. A box the user wrote or moved (even
+            // one reading "E = 70 ± 2 GPa") is the user's layout and keeps its place, font and
+            // the axis range.
+            const bool isCallout = mrk->isAutoCallout()
+                    || (mrk->autoCalloutMark() == Legend::AutoCalloutMark::Unknown
+                        && isFitCalloutText(t));
             if (isCallout) {
                 double cScore = GraphStatsAndSurfaceFit::placeCalloutAutoAvoid(gr, mrk, 6);
                 int calloutHits = gr->countRectCurveOverlapSamples(mrk->rect(), 3);

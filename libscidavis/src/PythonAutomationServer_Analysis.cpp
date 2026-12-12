@@ -363,6 +363,83 @@ Fit::WeightingMethod parseWeightingMethod(const QString &wStr)
                     .arg(wStr));
 }
 
+QString weightingMethodName(Fit::WeightingMethod m)
+{
+    switch (m) {
+    case Fit::WeightNone:
+        return QStringLiteral("none");
+    case Fit::WeightInstrumental:
+        return QStringLiteral("instrumental");
+    case Fit::WeightDirect:
+        return QStringLiteral("direct");
+    case Fit::WeightStatistical:
+        return QStringLiteral("statistical");
+    case Fit::WeightProportional:
+        return QStringLiteral("proportional");
+    case Fit::WeightVariance:
+        return QStringLiteral("variance");
+    case Fit::WeightArbitraryDataset:
+        return QStringLiteral("dataset");
+    }
+    return QStringLiteral("none");
+}
+
+// R7N-01: 'weighting' / 'weight_col' / 'scale_errors' of analysis.fit_linear, fit_polynomial and
+// fit_nonlinear. Call after the fit data was set (setDataCurve picks Instrumental 1/sigma^2
+// weights on its own when the curve has Y error bars; an explicit value here replaces that, so
+// weighting="none" gives an unweighted fit even with error bars). A value that is not understood
+// is an error: fit_polynomial used to drop both keys and fit_nonlinear dropped 'scale_errors'.
+void applyRpcFitWeighting(ApplicationWindow *app, const QJsonObject &params, Graph *g,
+                          const QString &curveTitle, Fit &fit, const QString &method)
+{
+    const QJsonValue wVal = params.value(QStringLiteral("weighting"));
+    if (!wVal.isUndefined() && !wVal.isNull()) {
+        if (!wVal.isString()) {
+            throwInvalidParams(
+                    QStringLiteral("%1: 'weighting' must be a string (none|instrumental|direct|"
+                                   "statistical|proportional|variance|dataset).")
+                            .arg(method));
+        }
+        const auto wm = parseWeightingMethod(wVal.toString());
+        const QJsonValue wColVal = params.value(QStringLiteral("weight_col"));
+        const bool hasWCol = !wColVal.isUndefined() && !wColVal.isNull()
+                && (!wColVal.isString() || !wColVal.toString().trimmed().isEmpty());
+        QString wCol;
+        if (wm == Fit::WeightArbitraryDataset && !hasWCol) {
+            throwInvalidParams(QStringLiteral("Weighting 'dataset' requires a valid 'weight_col'."));
+        }
+        if (hasWCol) {
+            Table *wtTbl = nullptr;
+            if (params.contains(QStringLiteral("table"))
+                && !params.value(QStringLiteral("table")).isNull()) {
+                wtTbl = resolveTable(app, params, QStringLiteral("table"), true);
+            } else if (g && g->curveIndex(curveTitle) >= 0) {
+                if (auto *dc = dynamic_cast<DataCurve *>(g->curve(g->curveIndex(curveTitle))))
+                    wtTbl = dc->table();
+            }
+            if (!wtTbl) {
+                throwInvalidParams(QStringLiteral("Cannot resolve source table for 'weight_col'."));
+            }
+            const int wi = resolveColumnIndex(wtTbl, wColVal, true);
+            wCol = fullColumnName(wtTbl, wi);
+        }
+        if (!fit.setWeightingMethod(wm, wCol)) {
+            throwInvalidParams(QStringLiteral("Failed to apply weighting '%1' (weight_col='%2').")
+                                       .arg(wVal.toString(), wCol));
+        }
+    }
+    if (params.contains(QStringLiteral("scale_errors"))
+        && !params.value(QStringLiteral("scale_errors")).isNull())
+        fit.scaleErrors(optionalJsonBool(params, QStringLiteral("scale_errors"), false));
+}
+
+// R7N-01: what the fit really did, so a caller can tell a 1/sigma^2 fit from an unweighted one.
+void addRpcFitWeightingResult(QJsonObject &out, const Fit &fit)
+{
+    out[QStringLiteral("weighting")] = weightingMethodName(fit.weightingMethod());
+    out[QStringLiteral("errors_scaled")] = fit.errorsScaled();
+}
+
 RoiGadgetTool::GadgetMode parseRoiGadgetMode(const QString &modeStr)
 {
     const QString s = modeStr.trimmed().toLower();
@@ -974,8 +1051,6 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 : true;
         lf.setSuppressCurveOutput(!plotCurve);
         lf.setApparentFit(params.value(QStringLiteral("apparent")).toBool(false));
-        if (params.contains(QStringLiteral("scale_errors")))
-            lf.scaleErrors(params.value(QStringLiteral("scale_errors")).toBool(true));
 
         bool dataOk = false;
         double xMin = 0.0, xMax = 0.0;
@@ -1010,40 +1085,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             }
         }
 
-        if (params.contains(QStringLiteral("weighting"))
-            && !params.value(QStringLiteral("weighting")).isNull()) {
-            const auto wm =
-                    parseWeightingMethod(params.value(QStringLiteral("weighting")).toString());
-            const QJsonValue wColVal = params.value(QStringLiteral("weight_col"));
-            const bool hasWCol = !wColVal.isUndefined() && !wColVal.isNull()
-                    && (!wColVal.isString() || !wColVal.toString().trimmed().isEmpty());
-            QString wCol;
-            if (wm == Fit::WeightArbitraryDataset && !hasWCol) {
-                throwInvalidParams(
-                        QStringLiteral("Weighting 'dataset' requires a valid 'weight_col'."));
-            }
-            if (hasWCol) {
-                Table *wtTbl = nullptr;
-                if (params.contains(QStringLiteral("table"))
-                    && !params.value(QStringLiteral("table")).isNull()) {
-                    wtTbl = resolveTable(d_app, params, QStringLiteral("table"), true);
-                } else if (g && g->curveIndex(curveTitle) >= 0) {
-                    if (auto *dc = dynamic_cast<DataCurve *>(g->curve(g->curveIndex(curveTitle))))
-                        wtTbl = dc->table();
-                }
-                if (!wtTbl) {
-                    throwInvalidParams(
-                            QStringLiteral("Cannot resolve source table for 'weight_col'."));
-                }
-                const int wi = resolveColumnIndex(wtTbl, wColVal, true);
-                wCol = fullColumnName(wtTbl, wi);
-            }
-            if (!lf.setWeightingMethod(wm, wCol)) {
-                throwInvalidParams(
-                        QStringLiteral("Failed to apply weighting '%1' (weight_col='%2').")
-                                .arg(params.value(QStringLiteral("weighting")).toString(), wCol));
-            }
-        }
+        applyRpcFitWeighting(d_app, params, g, curveTitle, lf,
+                             QStringLiteral("analysis.fit_linear"));
         const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
             lf.enableConfidenceBand(true, confLevel);
@@ -1108,6 +1151,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("f_value")] = safeJsonDouble(lf.anovaFValue());
         outResult[QStringLiteral("p_value")] = safeJsonDouble(pValue);
         outResult[QStringLiteral("n")] = lf.dataSize();
+        addRpcFitWeightingResult(outResult, lf);
         return true;
     }
 
@@ -1200,6 +1244,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (!pf.setDataFromCurve(curveTitle, g) || pf.error())
             throwInvalidParams(
                     QStringLiteral("Insufficient data for polynomial fit (order %1).").arg(order));
+        applyRpcFitWeighting(d_app, params, g, curveTitle, pf,
+                             QStringLiteral("analysis.fit_polynomial"));
         const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
             pf.enableConfidenceBand(true, confLevel);
@@ -1229,6 +1275,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         outResult[QStringLiteral("aic")] = safeJsonDouble(pf.aic());
         outResult[QStringLiteral("aicc")] = safeJsonDouble(pf.aicc());
         outResult[QStringLiteral("bic")] = safeJsonDouble(pf.bic());
+        addRpcFitWeightingResult(outResult, pf);
         return true;
     }
 
@@ -1474,40 +1521,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 nlf.setLinearConstraintExpr(cExpr);
         }
 
-        if (params.contains(QStringLiteral("weighting"))
-            && !params.value(QStringLiteral("weighting")).isNull()) {
-            const auto wm =
-                    parseWeightingMethod(params.value(QStringLiteral("weighting")).toString());
-            const QJsonValue wColVal = params.value(QStringLiteral("weight_col"));
-            const bool hasWCol = !wColVal.isUndefined() && !wColVal.isNull()
-                    && (!wColVal.isString() || !wColVal.toString().trimmed().isEmpty());
-            QString wCol;
-            if (wm == Fit::WeightArbitraryDataset && !hasWCol) {
-                throwInvalidParams(
-                        QStringLiteral("Weighting 'dataset' requires a valid 'weight_col'."));
-            }
-            if (hasWCol) {
-                Table *wtTbl = nullptr;
-                if (params.contains(QStringLiteral("table"))
-                    && !params.value(QStringLiteral("table")).isNull()) {
-                    wtTbl = resolveTable(d_app, params, QStringLiteral("table"), true);
-                } else if (g && g->curveIndex(curveTitle) >= 0) {
-                    if (auto *dc = dynamic_cast<DataCurve *>(g->curve(g->curveIndex(curveTitle))))
-                        wtTbl = dc->table();
-                }
-                if (!wtTbl) {
-                    throwInvalidParams(
-                            QStringLiteral("Cannot resolve source table for 'weight_col'."));
-                }
-                const int wi = resolveColumnIndex(wtTbl, wColVal, true);
-                wCol = fullColumnName(wtTbl, wi);
-            }
-            if (!nlf.setWeightingMethod(wm, wCol)) {
-                throwInvalidParams(
-                        QStringLiteral("Failed to apply weighting '%1' (weight_col='%2').")
-                                .arg(params.value(QStringLiteral("weighting")).toString(), wCol));
-            }
-        }
+        applyRpcFitWeighting(d_app, params, g, curveTitle, nlf,
+                             QStringLiteral("analysis.fit_nonlinear"));
 
         const double confLevel = params.value(QStringLiteral("conf_level")).toDouble(0.95);
         if (params.value(QStringLiteral("conf_band")).toBool(false))
@@ -1598,6 +1613,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 validChi2 ? safeJsonDouble(nlf.anovaFValue()) : QJsonValue::Null;
         outResult[QStringLiteral("p_value")] =
                 validChi2 ? safeJsonDouble(nlf.anovaPValue()) : QJsonValue::Null;
+        addRpcFitWeightingResult(outResult, nlf);
 
         const int bootSamples = params.contains(QStringLiteral("bootstrap"))
                 ? parseBoundedInt(params, QStringLiteral("bootstrap"), 0, 0, 10000)

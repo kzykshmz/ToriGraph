@@ -266,6 +266,7 @@ using namespace std;
 #include "ApplicationWindow_Internal.h"
 #include "LayoutLint.h"
 #include "GuiEventRecorder.h"
+#include "MenuDisposal.h"
 
 using namespace std;
 using namespace Qwt3D;
@@ -672,6 +673,50 @@ void ApplicationWindow::retranslateOpenModelessDialogs()
     }
 }
 
+// Menu entries that keep the language they were built in unless they are set again here:
+// actions created inline with tr() in initMainMenu() (no QAction member), the Window menu
+// (windowsMenuAboutToShow() fills it with tr() texts) and Help > Developer (its texts are set
+// on aboutToShow). Without this they were Japanese only when the UI started in Japanese
+// (Japanese Windows locale); switching to Japanese at run time - or starting on an English
+// Windows, as on the CI runners - left them in English (Suite 20).
+void ApplicationWindow::retranslateInlineMenuEntries()
+{
+    if (graph) {
+        if (QMenu *newLayerSub = graph->findChild<QMenu *>(QStringLiteral("Menu_Graph_NewLayer"),
+                                                           Qt::FindDirectChildrenOnly))
+            newLayerSub->setTitle(tr("New Layer (A&xes)"));
+        static const struct
+        {
+            const char *objectName;
+            const char *text;
+        } inlineGraphActions[] = {
+            { "actionGraphLinkedTopX", QT_TR_NOOP("Linked: &Top X") },
+            { "actionGraphLinkedRightY", QT_TR_NOOP("Linked: &Right Y") },
+            { "actionGraphIndependentRightY", QT_TR_NOOP("Independent: Ri&ght Y") },
+            { "actionGraphIndependentTopX", QT_TR_NOOP("Independent: T&op X") },
+            { "actionGraphIndependentTopRight", QT_TR_NOOP("Independent: &Both (Top X + Right Y)") },
+            { "actionGraphExtractToGraph", QT_TR_NOOP("Extract to &Graph") },
+            { "actionGraphExtractToLayers", QT_TR_NOOP("Extract to La&yers") },
+        };
+        for (const auto &entry : inlineGraphActions) {
+            if (QAction *act = graph->findChild<QAction *>(QLatin1String(entry.objectName)))
+                act->setText(tr(entry.text));
+        }
+    }
+
+    // Rebuild a Window menu that was already filled. The OriginPro UI style shares these
+    // actions with its own Window menu and rebuilds both in customMenu(), which
+    // insertTranslatedStrings() calls; rebuilding here as well would strand the shared
+    // actions (windowsMenuAboutToShow() cannot delete actions another menu still shows).
+    if (windowsMenu && !windowsMenu->actions().isEmpty() && !isOriginProUiStyle())
+        windowsMenuAboutToShow();
+
+    if (help) {
+        LayoutLint::retranslateDeveloperMenuActions(help);
+        GuiEventRecorder::retranslateDeveloperMenu(help);
+    }
+}
+
 void ApplicationWindow::insertTranslatedStrings()
 {
     struct ScopedInInsertTranslated {
@@ -822,6 +867,7 @@ void ApplicationWindow::insertTranslatedStrings()
     format->setTitle(tr("F&ormat"));
     windowsMenu->setTitle(tr("&Windows"));
     help->setTitle(tr("&Help"));
+    retranslateInlineMenuEntries();
     if (colorPaletteMenu) {
         colorPaletteMenu->setTitle(tr("Apply &Color Palette"));
         for (QAction *palAct : colorPaletteMenu->actions()) {
@@ -1249,20 +1295,28 @@ void ApplicationWindow::initMainMenu()
         newLayerSub->setFont(appFont);
         newLayerSub->addAction(actionAddLayer);
         newLayerSub->addSeparator();
-        newLayerSub->addAction(tr("Linked: &Top X"), this, SLOT(addLinkedTopXLayer()));
-        newLayerSub->addAction(tr("Linked: &Right Y"), this, SLOT(addLinkedRightYLayer()));
+        // Object names: insertTranslatedStrings() finds these inline actions to retranslate them.
+        newLayerSub->addAction(tr("Linked: &Top X"), this, SLOT(addLinkedTopXLayer()))
+                ->setObjectName(QStringLiteral("actionGraphLinkedTopX"));
+        newLayerSub->addAction(tr("Linked: &Right Y"), this, SLOT(addLinkedRightYLayer()))
+                ->setObjectName(QStringLiteral("actionGraphLinkedRightY"));
         newLayerSub->addAction(actionAddLinkedLayer);
         newLayerSub->addSeparator();
         newLayerSub->addAction(tr("Independent: Ri&ght Y"), this,
-                               SLOT(addIndependentRightYLayer()));
-        newLayerSub->addAction(tr("Independent: T&op X"), this, SLOT(addIndependentTopXLayer()));
+                               SLOT(addIndependentRightYLayer()))
+                ->setObjectName(QStringLiteral("actionGraphIndependentRightY"));
+        newLayerSub->addAction(tr("Independent: T&op X"), this, SLOT(addIndependentTopXLayer()))
+                ->setObjectName(QStringLiteral("actionGraphIndependentTopX"));
         newLayerSub->addAction(tr("Independent: &Both (Top X + Right Y)"), this,
-                               SLOT(addIndependentTopRightLayer()));
+                               SLOT(addIndependentTopRightLayer()))
+                ->setObjectName(QStringLiteral("actionGraphIndependentTopRight"));
         newLayerSub->addSeparator();
         newLayerSub->addAction(actionAddInsetLayer);
     }
-    graph->addAction(tr("Extract to &Graph"), this, SLOT(extractToGraph()));
-    graph->addAction(tr("Extract to La&yers"), this, SLOT(extractToLayers()));
+    graph->addAction(tr("Extract to &Graph"), this, SLOT(extractToGraph()))
+            ->setObjectName(QStringLiteral("actionGraphExtractToGraph"));
+    graph->addAction(tr("Extract to La&yers"), this, SLOT(extractToLayers()))
+            ->setObjectName(QStringLiteral("actionGraphExtractToLayers"));
     if (actionMergeGraphs)
         graph->addAction(actionMergeGraphs);
     graph->addAction(actionDeleteLayer);
@@ -1295,10 +1349,12 @@ void ApplicationWindow::initMainMenu()
     plot3DMenu->addAction(actionGrayMap);
 
     matrixMenu = new QMenu(this);
+    matrixMenu->setObjectName(QStringLiteral("ClassicMatrixMenu"));
     matrixMenu->setFont(appFont);
     matrixMenu->setTitle(tr("&Matrix"));
 
     tableMenu = new QMenu(this);
+    tableMenu->setObjectName(QStringLiteral("ClassicTableMenu"));
     tableMenu->setFont(appFont);
     tableMenu->setTitle(tr("&Table"));
 
@@ -1583,6 +1639,7 @@ void ApplicationWindow::initMainMenu()
     scriptingMenu->setTitle(tr("&Scripting"));
 
     windowsMenu = new QMenu(this);
+    windowsMenu->setObjectName(QStringLiteral("ClassicWindowsMenu"));
     windowsMenu->setFont(appFont);
     windowsMenu->setTitle(tr("&Windows"));
     connect(windowsMenu, SIGNAL(aboutToShow()), this, SLOT(windowsMenuAboutToShow()));
@@ -1815,7 +1872,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
     if (scriptingMenu && scriptingMenu->menuAction())
         scriptingMenu->menuAction()->setVisible(true);
 
-    scriptingMenu->clear();
+    MenuDisposal::clearDeferred(scriptingMenu);
     if (actionOpenPythonConsole)
         scriptingMenu->addAction(actionOpenPythonConsole);
     if (actionRunPythonScript)
@@ -1868,7 +1925,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
             actionShowExportASCIIDialog->setEnabled(false);
             // file->setItemEnabled (closeID,true);
 
-            format->clear();
+            MenuDisposal::clearDeferred(format);
             format->addAction(actionShowPlotDialog);
             format->addSeparator();
             format->addAction(actionShowScaleDialog);
@@ -1925,7 +1982,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
                 actionCopyGraphOle->setEnabled(true);
             // file->setItemEnabled (closeID,true);
 
-            format->clear();
+            MenuDisposal::clearDeferred(format);
             format->addAction(actionShowPlotDialog);
             format->addAction(actionShowScaleDialog);
             format->addAction(actionShowAxisDialog);
@@ -1941,8 +1998,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
             exportPlot->setEnabled(false);
             // file->setItemEnabled (closeID,true);
 
-            qDeleteAll(tableMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-            tableMenu->clear();
+            MenuDisposal::clearWithSubmenusDeferred(tableMenu);
             static_cast<Table *>(w)->d_future_table->fillProjectMenu(tableMenu);
             for (QAction *ta : tableMenu->actions()) {
                 if (!ta)
@@ -1971,8 +2027,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
         } else if (w->inherits("Matrix")) {
             desiredMenus << plot3DMenu;
 
-            qDeleteAll(matrixMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-            matrixMenu->clear();
+            MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
             static_cast<Matrix *>(w)->d_future_matrix->fillProjectMenu(matrixMenu);
             for (QAction *ma : matrixMenu->actions()) {
                 if (!ma)
@@ -2814,7 +2869,7 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
 
 void ApplicationWindow::windowsMenuAboutToShow()
 {
-    windowsMenu->clear();
+    MenuDisposal::clearDeferred(windowsMenu);
     if (actionTabbedWorkspaceView) {
         actionTabbedWorkspaceView->setChecked(isTabbedWorkspaceView());
         windowsMenu->addAction(actionTabbedWorkspaceView);
@@ -4308,7 +4363,7 @@ void ApplicationWindow::createActions()
     actionMaximizeWindow = new QAction(tr("Maximi&ze Window"), this);
     connect(actionMaximizeWindow, SIGNAL(triggered()), this, SLOT(maximizeWindow()));
 
-    actionResizeWindow = new QAction(IconLoader::load("fit-page"), tr("Re&size Window..."), this);
+    actionResizeWindow = new QAction(IconLoader::load("fit-page"), tr("Resize Wind&ow..."), this);
     connect(actionResizeWindow, SIGNAL(triggered()), this, SLOT(resizeWindow()));
 
     actionPrintWindow = new QAction(IconLoader::load("print"), tr("&Print Window"), this);
@@ -5859,7 +5914,7 @@ void ApplicationWindow::translateActionsStrings()
     actionActivateWindow->setText(tr("&Activate Window"));
     actionMinimizeWindow->setText(tr("Mi&nimize Window"));
     actionMaximizeWindow->setText(tr("Maximi&ze Window"));
-    actionResizeWindow->setText(tr("Re&size Window..."));
+    actionResizeWindow->setText(tr("Resize Wind&ow..."));
     actionPrintWindow->setText(tr("&Print Window"));
     actionShowPlotGeometryDialog->setText(tr("&Layer Geometry"));
     actionEditSurfacePlot->setText(tr("&Surface..."));
@@ -6878,7 +6933,7 @@ void ApplicationWindow::rebuildFramePresetsMenu()
 {
     if (!framePresetsMenu)
         return;
-    framePresetsMenu->clear();
+    MenuDisposal::clearDeferred(framePresetsMenu);
     if (actionFrameBoxInward)
         framePresetsMenu->addAction(actionFrameBoxInward);
     if (actionFrameBoxPlain)
@@ -6909,8 +6964,7 @@ void ApplicationWindow::rebuildStylePresetsMenu()
 {
     if (!stylePresetsMenu)
         return;
-    qDeleteAll(stylePresetsMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    stylePresetsMenu->clear();
+    MenuDisposal::clearWithSubmenusDeferred(stylePresetsMenu);
     if (actionStyleISIJ)
         stylePresetsMenu->addAction(actionStyleISIJ);
     if (actionStyleSlide)

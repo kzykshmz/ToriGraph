@@ -1204,9 +1204,12 @@ void ApplicationWindow::analyzeCurve(Graph *g, const QString &whichFit, const QS
                         diff->lastOutputY(), false);
             }
             if (RecalcManager::instance(this)->recalcMode() != RecalcManager::Disabled && srcTbl) {
+                // The derivative is drawn on a graph of its own; the link keeps its hidden table
+                // up to date (N1-03).
                 RecalcManager::instance(this)->registerLink(
                         this, g, srcTbl, curveTitle, outCurveTitle,
-                        RecalcManager::OpDifferentiate, QVariantMap(), outSheet);
+                        RecalcManager::OpDifferentiate, QVariantMap(), outSheet,
+                        RecalcManager::Auto, diff->lastPlotTable());
             } else if (srcTbl && outSheet) {
                 RecalcManager::instance(this)->markStaticResultTable(srcTbl, outSheet,
                                                                     tr("Differentiate"));
@@ -4436,21 +4439,28 @@ static int recalculateAllTableFormulasBounded(ApplicationWindow *app, const QLis
 void ApplicationWindow::setRecalcModeAuto()
 {
     RecalcManager::instance(this)->setRecalcMode(RecalcManager::Auto);
+    applyRecalcModeToTables();
     syncRecalcMenuState();
 }
 
 void ApplicationWindow::setRecalcModeManual()
 {
     RecalcManager::instance(this)->setRecalcMode(RecalcManager::Manual);
+    applyRecalcModeToTables();
     syncRecalcMenuState();
 }
 
 void ApplicationWindow::setRecalcModeDisabled()
 {
     RecalcManager::instance(this)->setRecalcMode(RecalcManager::Disabled);
+    applyRecalcModeToTables();
     syncRecalcMenuState();
 }
 
+// Called on aboutToShow of the Recalculation menus and before the AU button's context menu: it
+// only shows the mode. It used to apply the mode to every worksheet as well, so opening a menu
+// turned automatic recalculation back on for worksheets imported from Origin with their formulas
+// and evaluated them, emptying the columns ToriGraph cannot parse (R6I-02).
 void ApplicationWindow::syncRecalcMenuState()
 {
     const RecalcManager::RecalcMode mode = RecalcManager::instance(this)->recalcMode();
@@ -4460,7 +4470,11 @@ void ApplicationWindow::syncRecalcMenuState()
         actionRecalcManual->setChecked(mode == RecalcManager::Manual);
     if (actionRecalcDisabled)
         actionRecalcDisabled->setChecked(mode == RecalcManager::Disabled);
+}
 
+void ApplicationWindow::applyRecalcModeToTables()
+{
+    const RecalcManager::RecalcMode mode = RecalcManager::instance(this)->recalcMode();
     const bool autoFormula = (mode == RecalcManager::Auto);
     const QList<Table *> allTables = collectAllProjectTables(this, hiddenWindows);
     QList<QPointer<Table>> safeTables;
@@ -4469,19 +4483,43 @@ void ApplicationWindow::syncRecalcMenuState()
         if (t)
             safeTables.append(QPointer<Table>(t));
     }
+    auto hasAnyFormula = [](Table *t) {
+        for (int c = 0; c < t->numCols(); ++c) {
+            Column *col = t->column(c);
+            if (!col)
+                continue;
+            for (const Interval<int> &iv : col->formulaIntervals()) {
+                if (!col->formula(iv.start()).trimmed().isEmpty())
+                    return true;
+            }
+        }
+        return false;
+    };
     bool anyNewlyEnabledAuto = false;
+    QList<QPointer<Table>> autoTables;
     for (const QPointer<Table> &tp : safeTables) {
         Table *t = tp.data();
         if (!t)
             continue;
+        // A worksheet holding Origin formulas with the file's values stays off: the formulas
+        // are LabTalk, and evaluating them emptied the columns ToriGraph cannot parse. Once no
+        // formula is left there is nothing to keep, and the worksheet follows the mode again.
+        if (autoFormula && t->originFormulasPending()) {
+            if (hasAnyFormula(t)) {
+                t->setAutoRecalcFormulas(false);
+                continue;
+            }
+            t->setOriginFormulasPending(false);
+        }
         if (autoFormula && !t->autoRecalcFormulas())
             anyNewlyEnabledAuto = true;
         t->setAutoRecalcFormulas(autoFormula);
+        autoTables.append(tp);
     }
     if (anyNewlyEnabledAuto) {
         QList<Table *> liveTables;
-        liveTables.reserve(safeTables.size());
-        for (const QPointer<Table> &tp : safeTables) {
+        liveTables.reserve(autoTables.size());
+        for (const QPointer<Table> &tp : autoTables) {
             if (Table *t = tp.data())
                 liveTables.append(t);
         }

@@ -40,6 +40,7 @@
 #include "core/datatypes/Double2StringFilter.h"
 #include "core/datatypes/String2DoubleFilter.h"
 #include "core/datatypes/DateTime2StringFilter.h"
+#include "core/datatypes/Double2DateTimeFilter.h"
 #include "table/AsciiTableImportFilter.h"
 #include "table/TableDoubleHeaderView.h"
 #include "XlsxImport.h"
@@ -138,6 +139,449 @@ bool parseTableDoubleToken(const QString &s, double &outVal)
     // and Fortran exponents ("1.0D+00").
     return AsciiTableImportFilter::parseNumberToken(s.trimmed(), outVal);
 }
+} // namespace
+
+namespace {
+// A date as the date/time columns write it or read it (String2DateTimeFilter::date_formats):
+// "2026-12-11", "2026/12/11", "11.12.2026", "12/11/26".
+const QRegularExpression &pastedDateRx()
+{
+    static const QRegularExpression rx(QStringLiteral(
+            "^(?:\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2}[-/.](?:\\d{4}|\\d{2}))$"));
+    return rx;
+}
+
+// A clock time: "10:20", "10:20:30", "10:20:30.000", "10:20:30,5", "10:20:30:000".
+const QRegularExpression &pastedTimeRx()
+{
+    static const QRegularExpression rx(
+            QStringLiteral("^\\d{1,2}:\\d{2}(?::\\d{2}(?:[.,:]\\d+)?)?$"));
+    return rx;
+}
+
+// A date, a clock time, or a date and a time joined by splitPastedLineAtBlanks().
+bool isPastedDateOrTimeToken(const QString &tok)
+{
+    const int blank = tok.indexOf(QLatin1Char(' '));
+    return pastedDateRx().match(blank < 0 ? tok : tok.left(blank)).hasMatch()
+            || pastedTimeRx().match(tok).hasMatch();
+}
+
+// A number (read as the paste reads numbers: decimal commas, full-width digits, Fortran
+// exponents) or a date/time: the data of a pasted table, as opposed to words. Missing-value
+// tokens ("--", "NaN" written as a word aside) are not counted: "hello - world" is a sentence.
+bool isPastedDataToken(QString tok)
+{
+    if (tok.size() >= 2 && tok.startsWith(QLatin1Char('"')) && tok.endsWith(QLatin1Char('"')))
+        tok = tok.mid(1, tok.size() - 2).trimmed();
+    if (tok.isEmpty())
+        return false;
+    if (isPastedDateOrTimeToken(tok))
+        return true;
+    double v = 0.0;
+    return parseTableDoubleToken(tok, v);
+}
+
+// pastedQuoteOpensCell() for text split at its blanks (no tab, ',' or ';' outside quotes): the
+// rule of R11V-02 and R12Z-01, kept as it was.
+bool pastedQuoteOpensBlankCell(const QString &s, int i)
+{
+    const int n = s.size();
+    const QChar next = s.at(i + 1);
+    auto isBreak = [](QChar c) { return c == QLatin1Char('\n') || c == QLatin1Char('\r'); };
+    auto isSep = [](QChar c) {
+        return c == QLatin1Char('\t') || c == QLatin1Char(',') || c == QLatin1Char(';');
+    };
+    // a tab (the separator): the ditto mark ("x\ty\n1\t2\n\"\t3")
+    if (next == QLatin1Char('\t'))
+        return false;
+    if (next.isSpace()) {
+        // A blank or a line break: the ditto mark ("A 1\n\" 2\n\" 3", "\" 1 \" 2"), unless a
+        // closing quote follows that ends a cell: a quoted cell that starts with a blank, as
+        // R's write.csv and LibreOffice write it ("\" a, b\",1", "\" a\"\t1", "\" a b\" 1",
+        // "A\t\" \"\nB\t1"), read as in 9db7c1e0 (R12Z-01). The closing quote is followed by a
+        // separator, the end of the line or of the text, or a blank after a character that is
+        // not one ("\" 1 \" 2" and "\" 2 \"" in blank-separated lines stay ditto marks).
+        // Over line breaks (an Excel cell of several lines that starts with a blank or a line
+        // break, "\" indented\nline2\"\t1", "\"\nline2\"\t1") only in tab-separated text: no tab
+        // inside, the closing quote after a character other than a line break, a tab after it
+        // (or the end of the line when a tab is before the opening quote). A ditto mark that a
+        // line break follows ("1\t\"\n2\t\"", "Name\nA\n\"\n\"\nB") is not joined to the next.
+        const bool sepBefore = i > 0 && isSep(s.at(i - 1));
+        bool crossed = false;
+        for (int p = i + 1; p < n; ++p) {
+            const QChar c = s.at(p);
+            if (isBreak(c)) {
+                crossed = true;
+                continue;
+            }
+            // a tab inside: the '"' is the ditto mark of a tab-separated line ("\" \t2")
+            if (c == QLatin1Char('\t'))
+                return false;
+            if (c != QLatin1Char('"'))
+                continue;
+            if (p + 1 < n && s.at(p + 1) == QLatin1Char('"')) {
+                ++p;
+                continue;
+            }
+            const QChar prev = s.at(p - 1);
+            const bool atEnd = p + 1 == n || isBreak(s.at(p + 1));
+            if (crossed) {
+                if (isBreak(prev))
+                    return false;
+                return (p + 1 < n && s.at(p + 1) == QLatin1Char('\t'))
+                        || (atEnd && i > 0 && s.at(i - 1) == QLatin1Char('\t'));
+            }
+            if (p + 1 < n && isSep(s.at(p + 1)))
+                return true;
+            if (atEnd)
+                return !prev.isSpace() || sepBefore;
+            return s.at(p + 1).isSpace() && !prev.isSpace();
+        }
+        return false;
+    }
+    if (next != QLatin1Char(',') && next != QLatin1Char(';'))
+        return true;
+    // ',' or ';': the ditto mark in a CSV ("A,1\n\",2\n\",3"), unless the quote closes on the
+    // same line before a separator, a blank or the end: a quoted ',' ("x,\",\",y")
+    for (int p = i + 1; p < n; ++p) {
+        const QChar c = s.at(p);
+        if (c == QLatin1Char('\n') || c == QLatin1Char('\r'))
+            return false;
+        if (c != QLatin1Char('"'))
+            continue;
+        if (p + 1 < n && s.at(p + 1) == QLatin1Char('"')) {
+            ++p;
+            continue;
+        }
+        return p + 1 == n || s.at(p + 1).isSpace() || s.at(p + 1) == QLatin1Char(',')
+                || s.at(p + 1) == QLatin1Char(';');
+    }
+    return false;
+}
+} // namespace
+
+bool Table::pastedQuoteOpensCell(const QString &s, int i, QChar sep)
+{
+    const int n = s.size();
+    if (i + 1 >= n)
+        return false;
+    if (sep == QLatin1Char(' '))
+        return pastedQuoteOpensBlankCell(s, i);
+    // Separated text (tab, ',', ';' or another character; a null sep stands for any of tab,
+    // ',' and ';' while the separator is looked for) is read as in 9db7c1e0 (RFC 4180): the
+    // '"' opens a quoted cell that runs to the next '"' ("" is a quote inside), line breaks
+    // included. The '"' is the ditto mark, a value of its own (R11V-02), only
+    //  (a) when the separator follows it ("x\ty\n1\t2\n\"\t3", "A,1\n\",2\n\",3"); after ','
+    //      or ';' not when the quote closes on the same line: a quoted separator ("x,\",\",y");
+    //  (b) when no closing quote ends a cell after it. The closing quote is the first '"'
+    //      after it (not ""); it ends a cell when blanks and then a separator (tab, ',' or ';'
+    //      as in 9db7c1e0, or the separator of the text), a line break or the end of the text
+    //      follow it. When only blanks follow the '"' up to the end of its line or to a
+    //      separator, a closing quote at the start of a line or, over a line break, right after
+    //      a separator starts a cell of a later line, and so does one that a separator on a
+    //      later line comes before and no separator follows ("1\t\"\n2\t\"",
+    //      "x\ty\n\"\n\"\t3", "B\t\"\nC\t6\"" are ditto marks; R14K-01, R14K-02). While the
+    //      separator is looked for, a blank after the closing quote also ends the cell (the
+    //      text may be split at its blanks: "\"a, b\" 1").
+    // Cells that start with a blank or a line break (R's write.csv, LibreOffice, Excel cells of
+    // several lines: "1,\" a\nb\",2", "1;\"\nx\";2", "1\t\" a\tb\"\t2") are quoted cells again,
+    // as in 9db7c1e0 (R12Z-01, R13Y-01, R13Y-02).
+    auto isBreak = [](QChar c) { return c == QLatin1Char('\n') || c == QLatin1Char('\r'); };
+    auto isAnySep = [](QChar c) {
+        return c == QLatin1Char('\t') || c == QLatin1Char(',') || c == QLatin1Char(';');
+    };
+    auto isSep = [sep, isAnySep](QChar c) { return sep.isNull() ? isAnySep(c) : c == sep; };
+    const QChar next = s.at(i + 1);
+    const bool sepNext = isSep(next);
+    if (sepNext && next == QLatin1Char('\t'))
+        return false; // (a)
+    // Whether the '"' is followed by blanks only up to the end of its line or to a separator:
+    // a ditto mark that ends its cell ("B\t\"\nC\t6\"", "\" \t2\n\" \t3") rather than a quoted
+    // cell that starts with text ("\"abc\n\"\t1", "\"Tottori,\nJapan,\",1"; R14K-01).
+    bool blankCell = true;
+    for (int p = i + 1; p < n && !isBreak(s.at(p)) && !isSep(s.at(p)); ++p) {
+        if (s.at(p) != QLatin1Char(' ')) {
+            blankCell = false;
+            break;
+        }
+    }
+    bool crossed = false;
+    bool sepAfterBreak = false;
+    for (int p = i + 1; p < n; ++p) {
+        const QChar c = s.at(p);
+        if (isBreak(c)) {
+            if (sepNext)
+                return false; // (a): no quoted separator on the line ("\",3\n")
+            crossed = true;
+            continue;
+        }
+        if (crossed && isSep(c))
+            sepAfterBreak = true;
+        if (c != QLatin1Char('"'))
+            continue;
+        if (p + 1 < n && s.at(p + 1) == QLatin1Char('"')) {
+            ++p;
+            continue;
+        }
+        // (b): the closing quote. At the start of a line or, over a line break, right after a
+        // separator it starts a cell of a later line when the '"' ended its cell (the ditto
+        // mark: "1\t\"\n2\t\"", "x\ty\n\"\n\"\t3"); after text it closes the cell, whose
+        // text ends with a line break (Excel's Alt+Enter, R and LibreOffice: "\"abc\n\"\t1",
+        // "\"a\n\n\"\t1", "\"x\n\",1"; R14K-01).
+        const QChar prev = s.at(p - 1);
+        if (blankCell && (isBreak(prev) || (crossed && isSep(prev))))
+            return false;
+        int q = p + 1;
+        while (q < n && s.at(q) == QLatin1Char(' '))
+            ++q;
+        // A separator on a later line before it, and no separator after it: the ditto mark,
+        // and the quote is an inch mark at the end of a later line ("B\t\"\nC\t6\"",
+        // "B,\"\nC,6\"", "B\t\"\nC\t10\", sch40"; R14K-02). A cell of several lines that
+        // starts with a line break stays quoted when no separator is inside ("\"\nline2\"\t1",
+        // "1;\"\nx\";2") or the separator follows its closing quote ("\"\n1\t2\"\t3").
+        if (blankCell && sepAfterBreak && !(q < n && isSep(s.at(q))))
+            return false;
+        if (q == n || isBreak(s.at(q)) || isSep(s.at(q)) || isAnySep(s.at(q)))
+            return true;
+        return sep.isNull() && !sepNext && q > p + 1;
+    }
+    return false;
+}
+
+QStringList Table::splitPastedLineAtBlanks(const QString &line)
+{
+    // QChar::isSpace(): ASCII blanks and tabs, U+3000, U+00A0 and the other Unicode spaces, as
+    // QString::trimmed() and the QRegExp("\\s+") split used before R8X-02 (R9P-02)
+    QStringList raw;
+    const int n = line.size();
+    int i = 0;
+    while (i < n) {
+        while (i < n && line.at(i).isSpace())
+            ++i;
+        if (i >= n)
+            break;
+        int end = -1;
+        if (line.at(i) == QLatin1Char('"') && pastedQuoteOpensCell(line, i, QLatin1Char(' '))) {
+            // "a b": up to the closing quote ("" is a quote inside) when a blank or the end of
+            // the line follows it; an unclosed quote is an ordinary character, and so is a
+            // quote followed by a blank (R11V-02)
+            int p = i + 1;
+            while (p < n) {
+                if (line.at(p) == QLatin1Char('"')) {
+                    if (p + 1 < n && line.at(p + 1) == QLatin1Char('"')) {
+                        p += 2;
+                        continue;
+                    }
+                    if (p + 1 == n || line.at(p + 1).isSpace())
+                        end = p + 1;
+                    break;
+                }
+                ++p;
+            }
+        }
+        if (end < 0) {
+            end = i;
+            while (end < n && !line.at(end).isSpace())
+                ++end;
+        }
+        raw << line.mid(i, end - i);
+        i = end;
+    }
+
+    // A date followed by a clock time is one cell (R9P-01): what a date/time column puts on the
+    // clipboard ("2026-12-11 10:20:30.000"), with an am/pm word ("10:20 PM") or a weekday note
+    // between them ("2024/01/02 (Tue) 10:00") as the date/time columns read it.
+    static const QRegularExpression kNote(QStringLiteral("^(?:\\(.*\\)|\\x{FF08}.*\\x{FF09})$"));
+    static const QRegularExpression kAmPm(QStringLiteral("^[AaPp]\\.?[Mm]\\.?$"));
+    QStringList cells;
+    for (int k = 0; k < raw.size(); ++k) {
+        if (pastedDateRx().match(raw.at(k)).hasMatch()) {
+            int t = k + 1;
+            if (t + 1 < raw.size() && kNote.match(raw.at(t)).hasMatch())
+                ++t;
+            if (t < raw.size() && pastedTimeRx().match(raw.at(t)).hasMatch()) {
+                if (t + 1 < raw.size() && kAmPm.match(raw.at(t + 1)).hasMatch())
+                    ++t;
+                cells << raw.mid(k, t - k + 1).join(QLatin1Char(' '));
+                k = t;
+                continue;
+            }
+        }
+        cells << raw.at(k);
+    }
+    return cells;
+}
+
+bool Table::pastedLinesSplitAtBlanks(const QStringList &lines)
+{
+    QVector<QStringList> rows;
+    int maxTokens = 0;
+    bool leading = true;
+    for (const QString &line : lines) {
+        const QString tl = line.trimmed();
+        if (tl.isEmpty())
+            continue;
+        // '#' lines above the table are comments (the paste drops them); a '#' further down is
+        // a cell ("Sample Stress\n#1 100\n#2 200": two columns, as in 9db7c1e0) (R10Q-03)
+        if (leading && tl.startsWith(QLatin1Char('#')))
+            continue;
+        leading = false;
+        rows << splitPastedLineAtBlanks(tl);
+        maxTokens = std::max(maxTokens, int(rows.last().size()));
+    }
+    // one token per line (a copied date/time column, "2026-12-11 10:20:30.000"): one cell each
+    if (maxTokens < 2)
+        return false;
+    auto hasData = [](const QStringList &cells) {
+        return std::any_of(cells.cbegin(), cells.cend(), isPastedDataToken);
+    };
+    // words or sentences without a number ("hello world"): one cell per line (R8X-02)
+    if (std::none_of(rows.cbegin(), rows.cend(), hasData))
+        return false;
+    // A title of one to three lines over one column of data lines of one token each is not
+    // split, whatever else the title holds ("Stress (MPa)\n1\n2", "Sample 1\n1.2\n1.3",
+    // "Al 7075\nMPa\n1.2"), as in 9db7c1e0 (R10Q-01). A title line holds a word: a token that is
+    // not a number, a date/time or a missing value. Lines of values only are data, however
+    // many cells the last of them has: "1\n2 3\n4", "Stress\n1\n2 3\n4", "Time Load\n0 1\n1 2\n2",
+    // "1 2\n3\n4" and "x\n1 2\n3" are split as there (R11V-01).
+    auto isTitleLine = [](const QStringList &cells) {
+        return std::any_of(cells.cbegin(), cells.cend(), [](const QString &tok) {
+            return !isPastedDataToken(tok) && !AsciiTableImportFilter::isMissingDataToken(tok)
+                    && !AsciiTableImportFilter::isOverflowNumberToken(tok);
+        });
+    };
+    for (int h = 1; h <= 3 && h < rows.size(); ++h) {
+        if (!isTitleLine(rows.at(h - 1)))
+            break;
+        const auto data = rows.cbegin() + h;
+        if (std::all_of(data, rows.cend(), [](const QStringList &cells) { return cells.size() <= 1; })
+            && std::any_of(data, rows.cend(), hasData))
+            return false;
+    }
+    // Everything else is split at its blanks, as in 9db7c1e0 (R9P-01): two header lines
+    // ("Time Stress\ns MPa"), units with blanks ("Strain (%)"), a text column ("A 1.2 3.4"), a
+    // text cell among numbers ("5 x"), a header with fewer words than the data ("Stress\n1 2").
+    return true;
+}
+
+namespace {
+// Whether the quotes of '\n'-separated pasted text are left open at its end. Excel copies a
+// cell that starts with a double quote but holds no line break as it is ("abc, 5" ...): such
+// quotes are ordinary characters and must not swallow the following cells and rows.
+bool pastedQuotesUnclosed(const QString &normalized, QChar sep)
+{
+    if (!normalized.contains(QLatin1Char('"')))
+        return false;
+    bool inQuotes = false;
+    bool atFieldStart = true;
+    const int n = normalized.size();
+    for (int i = 0; i < n; ++i) {
+        const QChar ch = normalized.at(i);
+        if (inQuotes) {
+            if (ch == QLatin1Char('"')) {
+                if (i + 1 < n && normalized.at(i + 1) == QLatin1Char('"'))
+                    ++i;
+                else
+                    inQuotes = false;
+            }
+        } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t') || ch == QLatin1Char(',')
+                   || ch == QLatin1Char(';')) {
+            atFieldStart = true;
+        } else if (atFieldStart && ch == QLatin1Char('"')) {
+            inQuotes = Table::pastedQuoteOpensCell(normalized, i, sep);
+            atFieldStart = false;
+        } else if (ch != QLatin1Char(' ')) {
+            atFieldStart = false;
+        }
+    }
+    return inQuotes;
+}
+} // namespace
+
+QChar Table::pastedSeparator(const QString &text)
+{
+    QString src = text;
+    src.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    src.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    const bool literalQuotes =
+            !src.contains(QLatin1Char('"')) || pastedQuotesUnclosed(src, QChar());
+    for (const QChar target : { QLatin1Char('\t'), QLatin1Char(','), QLatin1Char(';') }) {
+        if (!src.contains(target))
+            continue;
+        if (literalQuotes)
+            return target;
+        bool inQuotes = false;
+        bool atFieldStart = true;
+        const int n = src.size();
+        for (int i = 0; i < n; ++i) {
+            const QChar ch = src.at(i);
+            if (inQuotes) {
+                if (ch == QLatin1Char('"')) {
+                    if (i + 1 < n && src.at(i + 1) == QLatin1Char('"'))
+                        ++i;
+                    else
+                        inQuotes = false;
+                }
+            } else if (ch == target) {
+                return target;
+            } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t')
+                       || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
+                atFieldStart = true;
+            } else if (atFieldStart && ch == QLatin1Char('"')) {
+                inQuotes = pastedQuoteOpensCell(src, i, QChar());
+                atFieldStart = false;
+            } else if (ch != QLatin1Char(' ')) {
+                atFieldStart = false;
+            }
+        }
+    }
+    return QLatin1Char(' ');
+}
+
+QStringList Table::splitPastedRecords(const QString &text, QChar sep)
+{
+    QString src = text;
+    src.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    src.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    if (sep.isNull())
+        sep = pastedSeparator(src);
+    if (pastedQuotesUnclosed(src, sep) || !src.contains(QLatin1Char('"')))
+        return src.split(QLatin1Char('\n'));
+    QStringList out;
+    int recStart = 0;
+    bool inQuotes = false;
+    bool atFieldStart = true;
+    const int n = src.size();
+    for (int i = 0; i < n; ++i) {
+        const QChar ch = src.at(i);
+        if (inQuotes) {
+            if (ch == QLatin1Char('"')) {
+                if (i + 1 < n && src.at(i + 1) == QLatin1Char('"'))
+                    ++i;
+                else
+                    inQuotes = false;
+            }
+        } else if (ch == QLatin1Char('\n')) {
+            out.append(src.mid(recStart, i - recStart));
+            recStart = i + 1;
+            atFieldStart = true;
+        } else if (ch == QLatin1Char('\t') || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
+            atFieldStart = true;
+        } else if (atFieldStart && ch == QLatin1Char('"')) {
+            // a lone '"' (the ditto mark) is a value, not an opening quote (R11V-02)
+            inQuotes = pastedQuoteOpensCell(src, i, sep);
+            atFieldStart = false;
+        } else if (ch != QLatin1Char(' ')) {
+            atFieldStart = false;
+        }
+    }
+    if (recStart <= n)
+        out.append(src.mid(recStart));
+    return out;
+}
+
+namespace {
 
 void registerTableWorksheetTranslations()
 {
@@ -148,8 +592,8 @@ void registerTableWorksheetTranslations()
                                                                       QString::fromUtf8(ja));
         };
         // paste (D2)
-        reg("%n pasted cell(s) were not numbers and were left empty.",
-            "数値でない %n 個のセルは空欄にしました。");
+        reg("%n pasted cell(s) were not numbers; their text is kept in the numeric column.",
+            "数値でない %n 個のセルは、文字のまま数値列に残しました。");
         // fill down / find & replace (D3)
         reg("%1: fill down", "%1: 下方向へコピー");
         reg("%1: replace", "%1: 置換");
@@ -685,7 +1129,7 @@ void Table::setColumnTypes(const QStringList &ctl)
             column(i)->setColumnMode(SciDAVis::ColumnMode::Numeric);
             break;
         case 1:
-            column(i)->setColumnMode(SciDAVis::ColumnMode::Text);
+            future::Table::convertColumnToTextKeepingMixed(column(i));
             break;
         case 2:
         case 3:
@@ -872,6 +1316,60 @@ bool Table::recalculate(int col, bool only_selected_rows)
     return ok;
 }
 
+namespace {
+//! Whether the result of a formula is a number (not a text, not empty).
+bool isFormulaNumber(const QVariant &v)
+{
+    switch (static_cast<QMetaType::Type>(v.userType())) {
+    case QMetaType::Double:
+    case QMetaType::Float:
+    case QMetaType::Int:
+    case QMetaType::UInt:
+    case QMetaType::LongLong:
+    case QMetaType::ULongLong:
+        return true;
+    default:
+        return false;
+    }
+}
+
+//! The number `value` a formula gave for a cell of the date/time, month or day column `column`,
+//! as the cell content: the inverse of what col() hands to the formula (MuParserScript.cpp,
+//! formulaCellValue()). A date/time is the offset from the column's numeric base (days since
+//! 1970-01-01 00:00 by default), a month its number (January = 1, as Double2MonthFilter), a day
+//! of the week its number (Monday = 1, as Double2DayOfWeekFilter). A value that is not finite or
+//! out of range gives an invalid date/time (an empty cell). R5E-03: the number was written as the
+//! text "19844", which the date/time input filter could not read, so every row became empty.
+QDateTime formulaNumberToDateTime(const Column *column, double value)
+{
+    if (!std::isfinite(value))
+        return QDateTime();
+    switch (column->columnMode()) {
+    case SciDAVis::ColumnMode::DateTime: {
+        if (const NumericDateTimeBaseFilter *base = column->numericDateTimeBaseFilter())
+            return base->makeDateTime(value);
+        return Double2DateTimeFilter(NumericDateTimeBaseFilter::UnitInterval::Day,
+                                     NumericDateTimeBaseFilter::zeroOffsetDate)
+                .makeDateTime(value);
+    }
+    case SciDAVis::ColumnMode::Month: {
+        if (std::fabs(value) > 1e6)
+            return QDateTime();
+        const QDate d = QDate(1900, 1, 1).addMonths(qRound(value - 1.0));
+        return d.isValid() ? QDateTime(d, QTime(0, 0, 0, 0)) : QDateTime();
+    }
+    case SciDAVis::ColumnMode::Day: {
+        if (std::fabs(value) > 1e8)
+            return QDateTime();
+        const QDate d = QDate(1900, 1, 1).addDays(qRound(value - 1.0));
+        return d.isValid() ? QDateTime(d, QTime(0, 0, 0, 0)) : QDateTime();
+    }
+    default:
+        return QDateTime();
+    }
+}
+} // namespace
+
 bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool silentErrors,
                                       QString *errorOut)
 {
@@ -997,6 +1495,89 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
             }
+            // The formula owns the rows start_row..end_row: a value computed over a text left in
+            // the cell replaces the text (D1-01), and so does an empty result (R2A-02), or the
+            // old text would show again in the cell the formula left empty.
+            if (d_future_table && !isUndoRedoReplaying())
+                d_future_table->dropMixedCellTextsInRows(col_ptr, start_row, end_row);
+            break;
+        }
+        case SciDAVis::ColumnMode::DateTime:
+        case SciDAVis::ColumnMode::Month:
+        case SciDAVis::ColumnMode::Day: {
+            // R5E-03: a number (col() of a date/time cell, col(A)+1, a plain number) becomes the
+            // date/time it stands for; an empty result an empty cell; a text is read by the
+            // column's input filter as before.
+            const int span = end_row - start_row + 1;
+            QList<QDateTime> dates;
+            dates.reserve(span);
+            QVector<bool> isText(span, false);
+            QStringList texts;
+            bool anyNumber = false;
+            bool anyText = false;
+            for (int i = start_row; i <= end_row; i++) {
+                colscript->setInt(i + 1, "i");
+                ret = colscript->eval();
+                if (!ret.isValid()) {
+                    delete colscript;
+                    return false;
+                }
+                QString text;
+                if (isFormulaNumber(ret)) {
+                    dates << formulaNumberToDateTime(col_ptr, ret.toDouble());
+                    anyNumber = true;
+                } else {
+                    dates << QDateTime();
+                    if (ret.canConvert(QVariant::String))
+                        text = ret.toString();
+                    if (!text.isEmpty()) {
+                        isText[i - start_row] = true;
+                        anyText = true;
+                    }
+                }
+                texts << text;
+            }
+            if (!anyNumber) {
+                // only texts or empty results: the text path as before
+                bool anyChanged = (col_ptr->rowCount() <= end_row);
+                for (int k = 0; !anyChanged && k < texts.size(); ++k)
+                    anyChanged = col_ptr->asStringColumn()->textAt(start_row + k) != texts.at(k);
+                if (anyChanged)
+                    col_ptr->asStringColumn()->replaceTexts(start_row, texts);
+                break;
+            }
+            bool anyChanged = anyText || (col_ptr->rowCount() <= end_row);
+            for (int k = 0; !anyChanged && k < span; ++k) {
+                const int r = start_row + k;
+                const bool newInvalid = !dates.at(k).isValid();
+                if (col_ptr->isInvalid(r) != newInvalid
+                    || (!newInvalid && col_ptr->dateTimeAt(r) != dates.at(k)))
+                    anyChanged = true;
+            }
+            if (!anyChanged)
+                break;
+            const bool macro = anyText && d_future_table;
+            if (macro)
+                d_future_table->beginMacro(
+                        tr("%1: apply formula to column").arg(name()));
+            col_ptr->replaceDateTimes(start_row, dates);
+            if (anyText) {
+                int k = 0;
+                while (k < span) {
+                    if (!isText[k]) {
+                        ++k;
+                        continue;
+                    }
+                    int kEnd = k;
+                    while (kEnd + 1 < span && isText[kEnd + 1])
+                        ++kEnd;
+                    col_ptr->asStringColumn()->replaceTexts(start_row + k,
+                                                            texts.mid(k, kEnd - k + 1));
+                    k = kEnd + 1;
+                }
+            }
+            if (macro)
+                d_future_table->endMacro();
             break;
         }
         default: {
@@ -2895,103 +3476,18 @@ bool Table::pasteText(const QString &rawText, bool transposed)
     normalized.replace("\r\n", "\n");
     normalized.replace('\r', '\n');
 
+    // The separator first: a tab, else ',', else ';' outside quotes, else blanks. The quotes
+    // are read by its rule (pastedQuoteOpensCell): RFC 4180 in separated text, the ditto mark
+    // rule of R11V-02 in text split at its blanks (R13Y-01).
+    const QChar pasteSep = pastedSeparator(normalized);
+    bool hasTab = pasteSep == QLatin1Char('\t');
+    bool hasComma = pasteSep == QLatin1Char(',');
+    bool hasSemicolon = pasteSep == QLatin1Char(';');
+
     // Excel copies a cell that starts with a double quote but holds no line break as it is
     // ("abc, 5" ...). Such an unterminated quote must not swallow the following cells and rows
     // into one field: when the quotes do not close, they are read as ordinary characters.
-    bool literalQuotes = false;
-    if (normalized.contains(QLatin1Char('"'))) {
-        bool inQuotes = false;
-        bool atFieldStart = true;
-        const int n = normalized.size();
-        for (int i = 0; i < n; ++i) {
-            const QChar ch = normalized.at(i);
-            if (inQuotes) {
-                if (ch == QLatin1Char('"')) {
-                    if (i + 1 < n && normalized.at(i + 1) == QLatin1Char('"'))
-                        ++i;
-                    else
-                        inQuotes = false;
-                }
-            } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t')
-                       || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
-                atFieldStart = true;
-            } else if (atFieldStart && ch == QLatin1Char('"')) {
-                inQuotes = true;
-                atFieldStart = false;
-            } else if (ch != QLatin1Char(' ')) {
-                atFieldStart = false;
-            }
-        }
-        literalQuotes = inQuotes;
-    }
-
-    auto splitLogicalRecords = [literalQuotes](const QString &src) -> QStringList {
-        if (literalQuotes || !src.contains(QLatin1Char('"')))
-            return src.split(QLatin1Char('\n'));
-        QStringList out;
-        int recStart = 0;
-        bool inQuotes = false;
-        bool atFieldStart = true;
-        const int n = src.size();
-        for (int i = 0; i < n; ++i) {
-            const QChar ch = src.at(i);
-            if (inQuotes) {
-                if (ch == QLatin1Char('"')) {
-                    if (i + 1 < n && src.at(i + 1) == QLatin1Char('"'))
-                        ++i;
-                    else
-                        inQuotes = false;
-                }
-            } else if (ch == QLatin1Char('\n')) {
-                out.append(src.mid(recStart, i - recStart));
-                recStart = i + 1;
-                atFieldStart = true;
-            } else if (ch == QLatin1Char('\t') || ch == QLatin1Char(',')
-                       || ch == QLatin1Char(';')) {
-                atFieldStart = true;
-            } else if (atFieldStart && ch == QLatin1Char('"')) {
-                inQuotes = true;
-                atFieldStart = false;
-            } else if (ch != QLatin1Char(' ')) {
-                atFieldStart = false;
-            }
-        }
-        if (recStart <= n)
-            out.append(src.mid(recStart));
-        return out;
-    };
-
-    auto hasUnquotedChar = [literalQuotes](const QString &src, QChar target) -> bool {
-        if (!src.contains(target))
-            return false;
-        if (literalQuotes || !src.contains(QLatin1Char('"')))
-            return true;
-        bool inQuotes = false;
-        bool atFieldStart = true;
-        const int n = src.size();
-        for (int i = 0; i < n; ++i) {
-            const QChar ch = src.at(i);
-            if (inQuotes) {
-                if (ch == QLatin1Char('"')) {
-                    if (i + 1 < n && src.at(i + 1) == QLatin1Char('"'))
-                        ++i;
-                    else
-                        inQuotes = false;
-                }
-            } else if (ch == target) {
-                return true;
-            } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\t')
-                       || ch == QLatin1Char(',') || ch == QLatin1Char(';')) {
-                atFieldStart = true;
-            } else if (atFieldStart && ch == QLatin1Char('"')) {
-                inQuotes = true;
-                atFieldStart = false;
-            } else if (ch != QLatin1Char(' ')) {
-                atFieldStart = false;
-            }
-        }
-        return false;
-    };
+    const bool literalQuotes = pastedQuotesUnclosed(normalized, pasteSep);
 
     auto splitDelimitedLine = [literalQuotes](const QString &line, QChar sep) -> QStringList {
         if (literalQuotes || !line.contains(QLatin1Char('"'))) {
@@ -3010,7 +3506,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 while (scan < n && line.at(scan) == QLatin1Char(' '))
                     ++scan;
             }
-            if (scan < n && line.at(scan) == QLatin1Char('"')) {
+            if (scan < n && line.at(scan) == QLatin1Char('"')
+                && pastedQuoteOpensCell(line, scan, sep)) {
                 QString val;
                 int p = scan + 1;
                 while (p < n) {
@@ -3051,15 +3548,13 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         return cells;
     };
 
-    QStringList lines = splitLogicalRecords(normalized);
+    // records: a line break inside a quoted cell belongs to the cell (shared with
+    // table.paste_tsv, R10Q-03)
+    QStringList lines = splitPastedRecords(normalized, pasteSep);
     while (!lines.isEmpty() && lines.last().isEmpty())
         lines.removeLast();
     if (lines.isEmpty())
         return false;
-
-    bool hasTab = hasUnquotedChar(normalized, QLatin1Char('\t'));
-    bool hasComma = !hasTab && hasUnquotedChar(normalized, QLatin1Char(','));
-    bool hasSemicolon = !hasTab && !hasComma && hasUnquotedChar(normalized, QLatin1Char(';'));
 
     // A number that overflows a double ("1e400") is a missing value, as in the text import;
     // read as text it would make a header of the first row or a text column of the column.
@@ -3200,35 +3695,13 @@ bool Table::pasteText(const QString &rawText, bool transposed)
             return false;
     }
 
-    if (!keepSingleColumn && !hasTab && !hasComma && !hasSemicolon && lines.size() >= 2) {
-        const QString h0 = lines.at(0).trimmed();
-        double dummy0 = 0.0;
-        if (!h0.isEmpty() && !tryParseDouble(h0, dummy0)) {
-            int dataCheckStart = 1;
-            if (lines.size() >= 3) {
-                const QString h1 = lines.at(1).trimmed();
-                double dummy1 = 0.0;
-                if (!h1.isEmpty() && !tryParseDouble(h1, dummy1) && !isMissingToken(h1))
-                    dataCheckStart = 2;
-            }
-            bool allDataSingleToken = true;
-            bool anyDataNumeric = false;
-            for (int li = dataCheckStart; li < lines.size(); ++li) {
-                const QString tl = lines.at(li).trimmed();
-                if (tl.isEmpty())
-                    continue;
-                if (tl.contains(QRegularExpression(QStringLiteral("\\s")))) {
-                    allDataSingleToken = false;
-                    break;
-                }
-                double dv = 0.0;
-                if (tryParseDouble(tl, dv))
-                    anyDataNumeric = true;
-            }
-            if (allDataSingleToken && anyDataNumeric)
-                keepSingleColumn = true;
-        }
-    }
+    // Without tab, comma or ';' the lines are split at their blanks (any Unicode space), a date
+    // and its clock time staying one cell ("2026-12-11 10:20:30.000 5": two cells); words
+    // without a number ("hello world") or a title over one column stay one cell per line
+    // (R8X-02, R9P-01, R9P-02). The same rule as table.paste_tsv.
+    if (!keepSingleColumn && !hasTab && !hasComma && !hasSemicolon
+        && !pastedLinesSplitAtBlanks(lines))
+        keepSingleColumn = true;
 
     const bool usedDelimitedSplit = hasTab || hasComma || hasSemicolon;
     QList<QStringList> grid;
@@ -3244,16 +3717,11 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         } else if (keepSingleColumn) {
             rowCells << line.trimmed();
         } else {
-            QString trimmedLine = line.trimmed();
-            if (trimmedLine.isEmpty()) {
+            const QString trimmedLine = line.trimmed();
+            if (trimmedLine.isEmpty())
                 rowCells << QString();
-            } else {
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-                rowCells = trimmedLine.split(QRegExp("\\s+"), Qt::SkipEmptyParts);
-#else
-                rowCells = trimmedLine.split(QRegExp("\\s+"), QString::SkipEmptyParts);
-#endif
-            }
+            else
+                rowCells = splitPastedLineAtBlanks(trimmedLine);
         }
         for (int i = 0; i < rowCells.size(); ++i) {
             QString cell = usedDelimitedSplit ? rowCells[i].trimmed() : unquoteCellTrim(rowCells[i]);
@@ -3346,7 +3814,8 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             otherNumbers = true;
                     }
                     if (!otherNumbers && colPtr->formulaIntervals().isEmpty()) {
-                        colPtr->setColumnMode(SciDAVis::ColumnMode::Text);
+                        // the texts left in the other empty cells stay, with Undo (R2A-01)
+                        future::Table::convertColumnToTextKeepingMixed(colPtr);
                     } else {
                         droppedTextCells += rowsList.size();
                         dropAsInvalid = true;
@@ -3364,6 +3833,16 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                         } else {
                             QVector<qreal> vals(span, parsedNum);
                             colPtr->replaceValues(iv.start(), vals);
+                        }
+                        if (dropAsInvalid) {
+                            // a text that is not a number is kept as the text of each empty
+                            // cell, with Undo, as the paste of a cell range does (R3A-03)
+                            for (int r = iv.start(); r <= iv.end(); ++r)
+                                d_future_table->setMixedCellTextWithUndo(colPtr, r, scalarVal);
+                        } else {
+                            // the pasted cells drop a text left in them before (R2A-02)
+                            d_future_table->dropMixedCellTextsInRows(colPtr, iv.start(),
+                                                                     iv.end());
                         }
                     } else if (colPtr->columnMode() == SciDAVis::ColumnMode::Text) {
                         QStringList strs;
@@ -3389,8 +3868,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 registerTableWorksheetTranslations();
                 if (ApplicationWindow *aw = owningApplicationWindowForTable(this)) {
                     aw->statusBar()->showMessage(
-                            tr("%n pasted cell(s) were not numbers and were left empty.", "",
-                               droppedTextCells),
+                            tr("%n pasted cell(s) were not numbers; their text is kept in the "
+                               "numeric column.",
+                               "", droppedTextCells),
                             10000);
                 }
             }
@@ -3856,22 +4336,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                             otherNumbers = true;
                     }
                     if (!otherNumbers && colPtr->formulaIntervals().isEmpty()) {
-                        const QVariantMap savedMixed = future::Table::mixedCellTextsMap(colPtr);
-                        if (d_future_table)
-                            d_future_table->clearMixedCellTextsWithUndo(colPtr);
-                        else
-                            future::Table::clearMixedCellTexts(colPtr);
-                        colPtr->setColumnMode(SciDAVis::ColumnMode::Text);
-                        for (auto it = savedMixed.constBegin(); it != savedMixed.constEnd(); ++it) {
-                            bool okRow = false;
-                            const int r = it.key().toInt(&okRow);
-                            if (!okRow || r < 0)
-                                continue;
-                            if (r >= startRow && r < startRow + dataRowCount)
-                                continue;
-                            colPtr->setTextAt(r, it.value().toString());
-                            colPtr->setInvalid(r, false);
-                        }
+                        // the texts left in the empty cells outside the pasted rows stay, with
+                        // Undo; the pasted rows are overwritten below (R2A-01)
+                        future::Table::convertColumnToTextKeepingMixed(colPtr);
                     } else {
                         droppedTextCells += textCells;
                     }
@@ -3950,8 +4417,9 @@ bool Table::pasteText(const QString &rawText, bool transposed)
         registerTableWorksheetTranslations();
         if (ApplicationWindow *aw = owningApplicationWindowForTable(this))
             aw->statusBar()->showMessage(
-                    tr("%n pasted cell(s) were not numbers and were left empty.", "",
-                       droppedTextCells),
+                    tr("%n pasted cell(s) were not numbers; their text is kept in the "
+                       "numeric column.",
+                       "", droppedTextCells),
                     10000);
     }
     return true;
@@ -4018,6 +4486,23 @@ void Table::fillSelectionDown()
         }
         if (srcInvalid)
             col->setInvalid(Interval<int>(fillFrom, lastRow), true);
+        // the filled cells take the source cell as it is shown: its number replaces a text left
+        // in them, an empty source with a text left in it fills that text (D1-01)
+        if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
+            const QVariantMap oldMixed = future::Table::mixedCellTextsMap(col);
+            const QString srcMixed =
+                    srcInvalid ? future::Table::mixedCellText(col, srcRow) : QString();
+            if (!oldMixed.isEmpty() || !srcMixed.isEmpty()) {
+                QVariantMap nextMixed = oldMixed;
+                for (int r = fillFrom; r <= lastRow; ++r) {
+                    if (srcMixed.isEmpty())
+                        nextMixed.remove(QString::number(r));
+                    else
+                        nextMixed.insert(QString::number(r), srcMixed);
+                }
+                d_future_table->setMixedCellTextsMapWithUndo(col, nextMixed);
+            }
+        }
     }
     d_future_table->endMacro();
 }
@@ -4196,7 +4681,7 @@ int Table::replaceAllCells(const QString &what, const QString &with, bool matchC
     d_future_table->beginMacro(tr("%1: replace").arg(name()));
     for (int c : colsToConvertToText) {
         if (Column *col = column(c))
-            col->setColumnMode(SciDAVis::ColumnMode::Text);
+            future::Table::convertColumnToTextKeepingMixed(col); // keeps the texts left (R2A-01)
     }
     for (const PlannedEdit &pe : edits) {
         Column *col = column(pe.col);
@@ -4339,7 +4824,7 @@ void Table::showFindReplaceDialog(bool replace)
                         if (canApply && nextStr != curRaw) {
                             d_future_table->beginMacro(tr("%1: replace").arg(name()));
                             if (convertColToText)
-                                col->setColumnMode(SciDAVis::ColumnMode::Text);
+                                future::Table::convertColumnToTextKeepingMixed(col);
                             if (formulaMode) {
                                 col->setFormula(curRow, nextStr);
                                 col->setInvalid(curRow, false);
@@ -4780,6 +5265,7 @@ void Table::copy(Table *m)
     d_future_table->copy(m->d_future_table);
     d_auto_recalc_formulas = m->d_auto_recalc_formulas;
     d_future_table->setAutoRecalcFormulas(d_auto_recalc_formulas);
+    setOriginFormulasPending(m->originFormulasPending());
 }
 
 QString Table::saveAsTemplate(const QString &geometryInfo)
@@ -4991,14 +5477,14 @@ void Table::setColumnTypes(QList<SciDAVis::ColumnMode> ctl)
     const int n = qMin(ctl.size(), d_future_table->columnCount());
     for (int i = 0; i < n; i++) {
         if (Column *c = column(i))
-            c->setColumnMode(ctl.at(i));
+            future::Table::changeColumnModeKeepingMixed(c, ctl.at(i));
     }
 }
 
 void Table::setColumnType(int col, SciDAVis::ColumnMode mode)
 {
     if (Column *c = column(col))
-        c->setColumnMode(mode);
+        future::Table::changeColumnModeKeepingMixed(c, mode);
 }
 
 QString Table::columnFormat(int col)
@@ -5311,6 +5797,17 @@ void Table::setAutoRecalcFormulas(bool on)
 bool Table::autoRecalcFormulas() const
 {
     return d_auto_recalc_formulas;
+}
+
+bool Table::originFormulasPending() const
+{
+    return d_future_table && d_future_table->originFormulasPending();
+}
+
+void Table::setOriginFormulasPending(bool on)
+{
+    if (d_future_table)
+        d_future_table->setOriginFormulasPending(on);
 }
 
 bool Table::recalculateFormulaColumnsChecked(const QVector<int> &cols)
@@ -5633,6 +6130,10 @@ void Table::showColumnPropertiesDialog(int col)
             return false;
 
         registerTableWorksheetTranslations();
+        // Turning automatic recalculation on for this sheet is the user's own decision: the
+        // imported Origin formulas no longer keep it off on later mode switches.
+        if (chkAutoRecalc->isChecked() && !d_auto_recalc_formulas)
+            setOriginFormulasPending(false);
         d_auto_recalc_formulas = chkAutoRecalc->isChecked();
         d_future_table->setAutoRecalcFormulas(d_auto_recalc_formulas);
 
@@ -5690,7 +6191,7 @@ void Table::showColumnPropertiesDialog(int col)
         if (newPd != cp->plotDesignation())
             cp->setPlotDesignation(newPd);
         if (modeChanged)
-            cp->setColumnMode(newMode);
+            future::Table::changeColumnModeKeepingMixed(cp, newMode);
 
         if (fxChanged) {
             if (!newFx.isEmpty()) {

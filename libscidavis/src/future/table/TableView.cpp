@@ -2288,26 +2288,10 @@ void TableView::applyType()
         break;
     }
     case SciDAVis::ColumnMode::Text:
-        foreach (Column *col, list) {
-            col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
-            const QVariantMap savedMixed = future::Table::mixedCellTextsMap(col);
-            if (d_table)
-                d_table->clearMixedCellTextsWithUndo(col);
-            else
-                future::Table::clearMixedCellTexts(col);
-            col->setColumnMode(new_mode);
-            if (!savedMixed.isEmpty()) {
-                for (auto it = savedMixed.constBegin(); it != savedMixed.constEnd(); ++it) {
-                    bool ok = false;
-                    const int r = it.key().toInt(&ok);
-                    if (ok && r >= 0) {
-                        col->setTextAt(r, it.value().toString());
-                        col->setInvalid(r, false);
-                    }
-                }
-            }
-            col->endMacro();
-        }
+        // the texts left in empty numeric cells become the cell text; rows holding a value keep
+        // the value (D1-01). The same conversion as the Label role and the RPC (D1-02).
+        foreach (Column *col, list)
+            future::Table::convertColumnToTextKeepingMixed(col);
         break;
     case SciDAVis::ColumnMode::Month:
     case SciDAVis::ColumnMode::Day:
@@ -3967,7 +3951,7 @@ void TableView::applyQuickColumnRole(int roleCode)
         if (roleCode == QuickRoleLabel) {
             c->setProperty("_tg_label_role", true);
             if (c->columnMode() != SciDAVis::ColumnMode::Text)
-                c->setColumnMode(SciDAVis::ColumnMode::Text);
+                future::Table::convertColumnToTextKeepingMixed(c);
             c->setPlotDesignation(SciDAVis::noDesignation);
         } else {
             c->setProperty("_tg_label_role", false);

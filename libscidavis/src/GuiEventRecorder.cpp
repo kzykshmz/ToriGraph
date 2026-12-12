@@ -1349,10 +1349,8 @@ void GuiEventRecorder::addDeveloperMenu(QMenu *help, ApplicationWindow *app)
     QAction *play = dev->addAction(tr("Re&play Recording..."));
     play->setObjectName(QStringLiteral("actionGuiReplay"));
     QPointer<ApplicationWindow> appPtr(app);
-    QObject::connect(help, &QMenu::aboutToShow, dev, [dev, rec, play]() {
-        dev->setTitle(tr("&Developer"));
-        rec->setText(tr("Start/Stop &Recording Operations"));
-        play->setText(tr("Re&play Recording..."));
+    QObject::connect(help, &QMenu::aboutToShow, dev, [help, rec]() {
+        retranslateDeveloperMenu(help);
         rec->setChecked(GuiEventRecorder::instance()->isRecording());
     });
     QObject::connect(rec, &QAction::triggered, app, [appPtr]() {
@@ -1363,6 +1361,22 @@ void GuiEventRecorder::addDeveloperMenu(QMenu *help, ApplicationWindow *app)
         if (appPtr)
             replayFromMenu(appPtr);
     });
+}
+
+void GuiEventRecorder::retranslateDeveloperMenu(QMenu *help)
+{
+    if (!help)
+        return;
+    QMenu *dev = help->findChild<QMenu *>(QStringLiteral("DeveloperMenu"), Qt::FindDirectChildrenOnly);
+    if (!dev)
+        return;
+    dev->setTitle(tr("&Developer"));
+    if (QAction *rec = dev->findChild<QAction *>(QStringLiteral("actionGuiRecordToggle"),
+                                                 Qt::FindDirectChildrenOnly))
+        rec->setText(tr("Start/Stop &Recording Operations"));
+    if (QAction *play = dev->findChild<QAction *>(QStringLiteral("actionGuiReplay"),
+                                                  Qt::FindDirectChildrenOnly))
+        play->setText(tr("Re&play Recording..."));
 }
 
 void GuiEventRecorder::toggleRecordingFromMenu(ApplicationWindow *app)

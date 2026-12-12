@@ -351,9 +351,9 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
                 }
                 p->zoomAxisAroundPos(targetAxis, pixelCoord, factor);
                 if (g) {
-                    g->setAxisUserLocked(targetAxis, true);
+                    g->setAxisRangeUserFixed(targetAxis, true);
                     if (twinAxisId >= 0 && p->isMirrorOppositeAxis(targetAxis, twinAxisId))
-                        g->setAxisUserLocked(twinAxisId, true);
+                        g->setAxisRangeUserFixed(twinAxisId, true);
                     g->enableAutoscaling(false);
                     g->syncChildLinkedLayers();
                     p->replot();
@@ -479,9 +479,9 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
                         }
                         p->panAxisByPixels(targetAxis, prevCoord, curCoord);
                         if (g) {
-                            g->setAxisUserLocked(targetAxis, true);
+                            g->setAxisRangeUserFixed(targetAxis, true);
                             if (twinAxisId >= 0 && p->isMirrorOppositeAxis(targetAxis, twinAxisId))
-                                g->setAxisUserLocked(twinAxisId, true);
+                                g->setAxisRangeUserFixed(twinAxisId, true);
                             g->enableAutoscaling(false);
                             g->syncChildLinkedLayers();
                             p->replot();
@@ -867,7 +867,7 @@ bool ScalePicker::commitInlineScaleEditor(bool openOppositeEnd)
         if (breakValid)
             g->setAxisBreak(axisId, brk);
     }
-    g->setAxisUserLocked(axisId, true);
+    g->setAxisRangeUserFixed(axisId, true);
     g->enableAutoscaling(false);
     g->syncChildLinkedLayers();
     g->notifyChanges();

@@ -494,6 +494,8 @@ void SelectionMoveResizer::operateOnTargets()
         const QRect old_rect = i->rect();
         QRect new_rect = operateOn(old_rect);
         i->setOrigin(new_rect.topLeft());
+        if (new_rect.topLeft() != old_rect.topLeft())
+            i->setAutoCallout(false); // placed by hand now: presets leave it alone
         if (QwtPlot *plt = i->plot()) {
             if (isMainLegend)
                 plt->setProperty("_toriLegendAnchor", QVariant());
@@ -1211,6 +1213,7 @@ void applyAlignedRect(const AlignTarget &t, const QRect &newRect, Graph *ownerGr
         if (!t.legend)
             return;
         t.legend->setOrigin(newRect.topLeft());
+        t.legend->setAutoCallout(false); // aligned by hand: presets leave it alone
         if (QwtPlot *plt = t.legend->plot()) {
             if (ownerGraph && ownerGraph->legend() == t.legend)
                 plt->setProperty("_toriLegendAnchor", QVariant());

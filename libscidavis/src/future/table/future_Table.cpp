@@ -813,12 +813,30 @@ void Table::insertColumns(int before, QList<Column *> new_cols)
     BulkColumnChangeGuard bulk(d_view);
     beginMacro(QObject::tr("%1: insert %2 column(s)").arg(name()).arg(new_cols.size()));
     const int oldColCount = columnCount();
-    if (before < oldColCount) {
+    // An appended column moves nothing, but a position-like name ("D", "4") can take over a
+    // positional reference or make the table name its columns in that style (D1-03).
+    bool positionLikeNewName = false;
+    QHash<int, QString> insertedNames;
+    for (int k = 0; k < new_cols.size(); ++k) {
+        const QString nm = new_cols.at(k) ? new_cols.at(k)->name() : QString();
+        insertedNames.insert(before + k, nm);
+        bool allUpper = !nm.isEmpty();
+        bool allDigit = !nm.isEmpty();
+        for (const QChar ch : nm) {
+            if (ch < QLatin1Char('A') || ch > QLatin1Char('Z'))
+                allUpper = false;
+            if (ch < QLatin1Char('0') || ch > QLatin1Char('9'))
+                allDigit = false;
+        }
+        if (allUpper || allDigit)
+            positionLikeNewName = true;
+    }
+    if (oldColCount > 0 && (before < oldColCount || positionLikeNewName)) {
         QHash<int, int> oldToNew;
         oldToNew.reserve(oldColCount);
         for (int i = 0; i < oldColCount; ++i)
             oldToNew.insert(i, i < before ? i : i + new_cols.size());
-        rewriteFormulaColumnPositions(oldToNew, {}, oldColCount);
+        rewriteFormulaColumnPositions(oldToNew, {}, oldColCount, insertedNames);
     }
     auto bulkView = std::make_shared<QPointer<TableView>>();
     exec(new BulkColumnChangeMarkerCmd(this, true, bulkView));
@@ -1440,7 +1458,7 @@ void Table::pasteIntoSelection(const bool isTransposed)
                     if (nullptr != filter)
                         for (const auto &value : cols_texts.at(c))
                             if (("-" != value) && (filter->isInvalid(value))) {
-                                col_ptr->setColumnMode(SciDAVis::ColumnMode::Text);
+                                convertColumnToTextKeepingMixed(col_ptr);
                                 break;
                             }
                 }
@@ -1565,8 +1583,11 @@ void Table::fillSelectedCellsWithRowNumbers()
         case SciDAVis::ColumnMode::Numeric: {
             QVector<qreal> run;
             auto flushRun = [&]() {
-                if (runStart >= 0 && !run.isEmpty())
+                if (runStart >= 0 && !run.isEmpty()) {
                     col_ptr->replaceValues(runStart, run);
+                    // the rows written hold a value now: a text left there before goes (R2A-02)
+                    dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
+                }
                 runStart = -1;
                 run.clear();
             };
@@ -1635,8 +1656,11 @@ void Table::fillSelectedCellsWithRandomNumbers()
         case SciDAVis::ColumnMode::Numeric: {
             QVector<qreal> run;
             auto flushRun = [&]() {
-                if (runStart >= 0 && !run.isEmpty())
+                if (runStart >= 0 && !run.isEmpty()) {
                     col_ptr->replaceValues(runStart, run);
+                    // the rows written hold a value now: a text left there before goes (R2A-02)
+                    dropMixedCellTextsInRows(col_ptr, runStart, runStart + run.size() - 1);
+                }
                 runStart = -1;
                 run.clear();
             };
@@ -2168,7 +2192,8 @@ bool Table::fillProjectMenu(QMenu *menu)
     menu->addMenu(submenuFill);
     menu->addSeparator();
 
-    connect(menu, SIGNAL(aboutToShow()), this, SLOT(adjustActionNames()));
+    // customMenu() refills the same project menu on every Table activation: keep one connection.
+    connect(menu, SIGNAL(aboutToShow()), this, SLOT(adjustActionNames()), Qt::UniqueConnection);
     menu->addAction(action_edit_column_labels_formula);
     menu->addAction(action_toggle_comments);
     menu->addAction(action_toggle_tabbar);
@@ -3035,7 +3060,8 @@ void Table::dimensionsDialog()
 }
 
 void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
-                                          const QSet<int> &removedOldColIndices, int oldColCount)
+                                          const QSet<int> &removedOldColIndices, int oldColCount,
+                                          const QHash<int, QString> &insertedNamesAtNewIdx)
 {
     if (oldColCount <= 0)
         return;
@@ -3090,6 +3116,58 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
 
     const bool usesAlphaPosStyle = tableUsesStyle(isUpperAlphaName, letterIndex);
     const bool usesDigitPosStyle = tableUsesStyle(isDigitName, digitIndex);
+
+    // The column names after the operation (removed columns gone, moved columns at their new
+    // index, inserted columns with their names). A positional reference is read by Table::column()
+    // after the operation: an exact short name wins, and the reading is refused when half of the
+    // columns carry position-like names. Both can change with the operation (D1-03).
+    const int postColCount = oldToNewColIdx.size() + insertedNamesAtNewIdx.size();
+    QVector<QString> postNames(qMax(0, postColCount));
+    for (auto it = oldToNewColIdx.constBegin(); it != oldToNewColIdx.constEnd(); ++it) {
+        const Column *c = d_table_private.column(it.key());
+        if (c && it.value() >= 0 && it.value() < postNames.size())
+            postNames[it.value()] = c->name();
+    }
+    for (auto it = insertedNamesAtNewIdx.constBegin(); it != insertedNamesAtNewIdx.constEnd();
+         ++it) {
+        if (it.key() >= 0 && it.key() < postNames.size())
+            postNames[it.key()] = it.value();
+    }
+    auto postUsesStyle = [&](bool (*styleOf)(const QString &),
+                             qint64 (*indexOf)(const QString &)) -> bool {
+        int styled = 0;
+        bool posLike = false;
+        for (const QString &nm : postNames) {
+            if (styleOf(nm)) {
+                ++styled;
+                const qint64 idx = indexOf(nm);
+                if (idx >= 1 && idx <= 2 * qint64(postColCount))
+                    posLike = true;
+            }
+        }
+        return posLike && (2 * styled >= postColCount);
+    };
+    const bool postUsesAlphaPosStyle = postUsesStyle(isUpperAlphaName, letterIndex);
+    const bool postUsesDigitPosStyle = postUsesStyle(isDigitName, digitIndex);
+    // The column (index after the operation) that a key read as a position before the
+    // operation names after it; -1 when it names none.
+    auto postPositionalTarget = [&](const QString &key, bool quoted) -> int {
+        for (int i = 0; i < postNames.size(); ++i) {
+            if (postNames.at(i) == key)
+                return i;
+        }
+        qint64 oneBased = 0;
+        if (isUpperAlphaName(key)) {
+            if (postUsesAlphaPosStyle)
+                return -1;
+            oneBased = letterIndex(key);
+        } else if (isDigitName(key)) {
+            if (postUsesDigitPosStyle && quoted)
+                return -1;
+            oneBased = digitIndex(key);
+        }
+        return (oneBased >= 1 && oneBased <= postColCount) ? int(oneBased) - 1 : -1;
+    };
 
     auto findOldColByExactShort = [&](const QString &name) -> int {
         for (int i = 0; i < oldColCount; ++i) {
@@ -3161,8 +3239,15 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
     };
 
     enum class TokenRewriteKind { Unchanged, Rewritten, Deleted };
-    auto resolveColTokenChange = [&](const QString &key, bool quoted,
-                                     QString *newTokenOut) -> TokenRewriteKind {
+    // byName: the argument takes a column name (col(), column(), cell(), Cell(), a quoted
+    // tablecol() column); false for the index-only functions (column_(), cell_(), wcol(), an
+    // unquoted tablecol() index), whose positions cannot collide with a name.
+    // newTokenIsName: set when *newTokenOut is the real column name (to be quoted).
+    auto resolveColTokenChange = [&](const QString &key, bool quoted, bool byName,
+                                     QString *newTokenOut,
+                                     bool *newTokenIsName) -> TokenRewriteKind {
+        if (newTokenIsName)
+            *newTokenIsName = false;
         // Match Table::column() priority: (1) exact short -> (2) positional -> (3) long / CI
         const int exactShortIdx = findOldColByExactShort(key);
         if (exactShortIdx >= 0) {
@@ -3193,9 +3278,33 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
                 return TokenRewriteKind::Deleted;
 
             const int newIdx = oldToNewColIdx.value(oldPosIdx, oldPosIdx);
-            if (newIdx == oldPosIdx)
+            if (!byName) {
+                if (newIdx == oldPosIdx)
+                    return TokenRewriteKind::Unchanged;
+                if (newTokenOut)
+                    *newTokenOut = isAlphaPos ? originColumnLetter(newIdx)
+                                              : QString::number(newIdx + 1);
+                return TokenRewriteKind::Rewritten;
+            }
+            // Read the same way after the operation: nothing to change.
+            if (newIdx == oldPosIdx && postPositionalTarget(key, quoted) == newIdx)
                 return TokenRewriteKind::Unchanged;
 
+            // The reference now names the column by its real name: the letter or number of its
+            // new position can be the short name of another column (a default-named column
+            // inserted before it), or the table can start to name its columns in that style so
+            // that positions are no longer read (D1-03).
+            const Column *target = d_table_private.column(oldPosIdx);
+            const QString targetName = target ? target->name() : QString();
+            if (!targetName.isEmpty() && !targetName.contains(QLatin1Char('/'))) {
+                if (newTokenOut)
+                    *newTokenOut = targetName;
+                if (newTokenIsName)
+                    *newTokenIsName = true;
+                return TokenRewriteKind::Rewritten;
+            }
+            if (newIdx == oldPosIdx)
+                return TokenRewriteKind::Unchanged;
             if (newTokenOut)
                 *newTokenOut = isAlphaPos ? originColumnLetter(newIdx) : QString::number(newIdx + 1);
             return TokenRewriteKind::Rewritten;
@@ -3212,7 +3321,7 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
     };
 
     auto rewriteColToken = [&](const QString &rawArg, bool isBareIdent, bool isSelfTarget,
-                               bool allowCrossTablePath) -> QString {
+                               bool allowCrossTablePath, bool byName) -> QString {
         int leadLen = 0;
         while (leadLen < rawArg.size() && rawArg.at(leadLen).isSpace())
             ++leadLen;
@@ -3246,7 +3355,8 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
                 return rawArg;
             const QString colKey = key.mid(slash + 1);
             QString newToken;
-            const TokenRewriteKind kind = resolveColTokenChange(colKey, true, &newToken);
+            const TokenRewriteKind kind =
+                    resolveColTokenChange(colKey, true, byName, &newToken, nullptr);
             if (kind == TokenRewriteKind::Unchanged)
                 return rawArg;
             if (kind == TokenRewriteKind::Deleted) {
@@ -3261,7 +3371,9 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
             return rawArg;
 
         QString newToken;
-        const TokenRewriteKind kind = resolveColTokenChange(key, quoted, &newToken);
+        bool newTokenIsName = false;
+        const TokenRewriteKind kind =
+                resolveColTokenChange(key, quoted, byName, &newToken, &newTokenIsName);
         if (kind == TokenRewriteKind::Unchanged)
             return rawArg;
         if (kind == TokenRewriteKind::Deleted) {
@@ -3269,6 +3381,11 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
             return leadWs
                     + (isBareIdent ? (QStringLiteral("col(") + deletedLit + QLatin1Char(')'))
                                    : deletedLit)
+                    + trailWs;
+        }
+        if (newTokenIsName) {
+            const QString lit = encodeQuoted(newToken);
+            return leadWs + (isBareIdent ? (QStringLiteral("col(") + lit + QLatin1Char(')')) : lit)
                     + trailWs;
         }
         return leadWs + (quoted ? encodeQuoted(newToken) : newToken) + trailWs;
@@ -3403,9 +3520,14 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
                                     rewrittenArgs.reserve(args.size());
                                     for (int ai = 0; ai < args.size(); ++ai) {
                                         if (ai == 1) {
+                                            const QString a1 = args.at(ai).trimmed();
+                                            const bool a1Quoted = a1.size() >= 2
+                                                    && a1.startsWith(QLatin1Char('"'))
+                                                    && a1.endsWith(QLatin1Char('"'));
                                             if (targetsThis)
                                                 rewrittenArgs.append(rewriteColToken(
-                                                        args.at(ai), false, true, false));
+                                                        args.at(ai), false, true, false,
+                                                        a1Quoted));
                                             else if (args.at(ai).contains(QLatin1Char('(')))
                                                 rewrittenArgs.append(rewriteExpr(args.at(ai)));
                                             else
@@ -3436,10 +3558,15 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
                                 if (colArgIdx >= 0) {
                                     QStringList rewrittenArgs;
                                     rewrittenArgs.reserve(args.size());
+                                    // column_(), cell_() and wcol() take an index only
+                                    const bool argByName = !(ident == QLatin1String("column_")
+                                                             || ident == QLatin1String("cell_")
+                                                             || ident == QLatin1String("wcol"));
                                     for (int ai = 0; ai < args.size(); ++ai) {
                                         if (ai == colArgIdx)
                                             rewrittenArgs.append(rewriteColToken(
-                                                    args.at(ai), false, isSelfTarget, true));
+                                                    args.at(ai), false, isSelfTarget, true,
+                                                    argByName));
                                         else
                                             rewrittenArgs.append(rewriteExpr(args.at(ai)));
                                     }
@@ -3468,7 +3595,7 @@ void Table::rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
                         && ident != QLatin1String("i") && ident != QLatin1String("j")
                         && ident != QLatin1String("pi") && ident != QLatin1String("Pi")
                         && ident != QLatin1String("PI") && ident != QLatin1String("e")) {
-                        out.append(rewriteColToken(ident, true, true, false));
+                        out.append(rewriteColToken(ident, true, true, false, true));
                         continue;
                     }
                     out.append(ident);
@@ -4346,6 +4473,143 @@ void Table::clearMixedCellTextsWithUndo(Column *col)
     }
 }
 
+void Table::setMixedCellTextsMapWithUndo(Column *col, const QVariantMap &next)
+{
+    if (!col)
+        return;
+    pushMixedTextsMapChange(this, col, mixedCellTextsMap(col), next);
+}
+
+void Table::dropMixedCellTextsOfValidRows(Column *col, int firstRow, int lastRow)
+{
+    if (!col)
+        return;
+    const QVariantMap oldMap = mixedCellTextsMap(col);
+    if (oldMap.isEmpty())
+        return;
+    QVariantMap next = oldMap;
+    const int rows = col->rowCount();
+    for (auto it = oldMap.constBegin(); it != oldMap.constEnd(); ++it) {
+        bool ok = false;
+        const int r = it.key().toInt(&ok);
+        if (!ok || r < firstRow || (lastRow >= 0 && r > lastRow))
+            continue;
+        if (r < rows && !col->isInvalid(r))
+            next.remove(it.key());
+    }
+    if (next != oldMap)
+        pushMixedTextsMapChange(this, col, oldMap, next);
+}
+
+void Table::dropMixedCellTextsInRows(Column *col, int firstRow, int lastRow)
+{
+    if (!col || lastRow < firstRow)
+        return;
+    const QVariantMap oldMap = mixedCellTextsMap(col);
+    if (oldMap.isEmpty())
+        return;
+    QVariantMap next = oldMap;
+    for (auto it = oldMap.constBegin(); it != oldMap.constEnd(); ++it) {
+        bool ok = false;
+        const int r = it.key().toInt(&ok);
+        if (ok && r >= firstRow && r <= lastRow)
+            next.remove(it.key());
+    }
+    if (next != oldMap)
+        pushMixedTextsMapChange(this, col, oldMap, next);
+}
+
+void Table::changeColumnModeKeepingMixed(Column *col, SciDAVis::ColumnMode mode,
+                                         AbstractFilter *conversionFilter)
+{
+    if (!col)
+        return;
+    if (mode == SciDAVis::ColumnMode::Text && col->columnMode() != SciDAVis::ColumnMode::Text) {
+        convertColumnToTextKeepingMixed(col);
+        return;
+    }
+    if (mode == col->columnMode() || mode == SciDAVis::ColumnMode::Numeric
+        || mixedCellTextsMap(col).isEmpty()) {
+        col->setColumnMode(mode, conversionFilter);
+        return;
+    }
+    Table *owner = nullptr;
+    if (AbstractAspect *p = col->parentAspect())
+        owner = qobject_cast<Table *>(p);
+    col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
+    if (owner)
+        owner->clearMixedCellTextsWithUndo(col);
+    else
+        clearMixedCellTexts(col);
+    col->setColumnMode(mode, conversionFilter);
+    col->endMacro();
+}
+
+void Table::convertColumnToTextKeepingMixed(Column *col, bool exactNumbers)
+{
+    if (!col || col->columnMode() == SciDAVis::ColumnMode::Text)
+        return;
+    Table *owner = nullptr;
+    if (AbstractAspect *p = col->parentAspect())
+        owner = qobject_cast<Table *>(p);
+    const bool numeric = (col->columnMode() == SciDAVis::ColumnMode::Numeric);
+    const QVariantMap saved = mixedCellTextsMap(col);
+    // Only an empty cell shows the text left in it; a row that holds a value now (a formula,
+    // Set Column Values or a number typed over the text) keeps that value.
+    QMap<int, QString> keep;
+    if (numeric) {
+        for (auto it = saved.constBegin(); it != saved.constEnd(); ++it) {
+            bool ok = false;
+            const int r = it.key().toInt(&ok);
+            const QString txt = it.value().toString();
+            if (!ok || r < 0 || txt.isEmpty())
+                continue;
+            if (r >= col->rowCount() || col->isInvalid(r))
+                keep.insert(r, txt);
+        }
+    }
+
+    col->beginMacro(QObject::tr("%1: change column type").arg(col->name()));
+    // Cleared with Undo before the type changes: handleModeChange() would otherwise drop the
+    // texts without Undo, and Ctrl+Z would bring back the numeric column with empty cells.
+    if (!saved.isEmpty()) {
+        if (owner)
+            owner->clearMixedCellTextsWithUndo(col);
+        else
+            clearMixedCellTexts(col);
+    }
+    if (numeric && exactNumbers) {
+        const int rows = col->rowCount();
+        QStringList texts;
+        texts.reserve(rows);
+        QVector<Interval<int>> invalid;
+        for (int r = 0; r < rows; ++r) {
+            if (col->isInvalid(r)) {
+                texts << QString();
+                if (!invalid.isEmpty() && invalid.last().end() == r - 1)
+                    invalid.last().setEnd(r);
+                else
+                    invalid << Interval<int>(r, r);
+            } else {
+                texts << QString::number(col->valueAt(r), 'g', QLocale::FloatingPointShortest);
+            }
+        }
+        col->setColumnMode(SciDAVis::ColumnMode::Text);
+        if (rows > 0) {
+            col->replaceTexts(0, texts);
+            for (const Interval<int> &iv : invalid)
+                col->setInvalid(iv, true);
+        }
+    } else {
+        col->setColumnMode(SciDAVis::ColumnMode::Text);
+    }
+    for (auto it = keep.constBegin(); it != keep.constEnd(); ++it) {
+        col->setTextAt(it.key(), it.value());
+        col->setInvalid(it.key(), false);
+    }
+    col->endMacro();
+}
+
 void Table::shiftMixedCellTextsOnRowsInserted(Column *col, int before, int count)
 {
     if (!col || count <= 0)
@@ -4483,6 +4747,8 @@ void Table::save(QXmlStreamWriter *writer) const
     writer->writeAttribute("columns", QString::number(cols));
     writer->writeAttribute("rows", QString::number(rows));
     writer->writeAttribute("auto_recalc_formulas", QString::number(d_auto_recalc_formulas ? 1 : 0));
+    if (d_origin_formulas_pending)
+        writer->writeAttribute("origin_formulas_pending", QStringLiteral("1"));
     writer->writeAttribute("formula_log_base", "10");
     const QString sheetLabel = property("_tg_sheet_label").toString();
     if (!sheetLabel.isEmpty())
@@ -4552,6 +4818,8 @@ bool Table::load(XmlStreamReader *reader)
 
         const QString arAttr = reader->attributes().value("auto_recalc_formulas").toString();
         const bool loadedAutoRecalc = arAttr.isEmpty() ? true : (arAttr.toInt() != 0);
+        d_origin_formulas_pending =
+                reader->attributes().value("origin_formulas_pending").toString().toInt() != 0;
         const bool migrateLegacyLog =
                 (reader->attributes().value("formula_log_base") != QLatin1String("10")
                  && property("_tg_formula_log_base").toString() != QLatin1String("10"));

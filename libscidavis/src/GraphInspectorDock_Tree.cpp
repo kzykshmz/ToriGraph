@@ -559,6 +559,7 @@ void GraphInspectorDock::refreshObjectTree()
 {
     if (!d_object_tree)
         return;
+    d_object_tree_stale = false;
 
     if (d_scope_strip)
         d_scope_strip->setVisible(d_target_ml && d_target_ml->layers() > 1);
@@ -1481,7 +1482,7 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
             lg->setAxisBreak(ax, in.brk);
         else if (lg->axisBreak(ax).enabled)
             lg->clearAxisBreak(ax);
-        lg->setAxisUserLocked(ax, true);
+        lg->setAxisRangeUserFixed(ax, true);
         if (ml)
             syncLinkedChildrenOf(ml, lg);
     };

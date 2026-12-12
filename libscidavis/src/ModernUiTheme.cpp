@@ -45,6 +45,7 @@
 #include <QDockWidget>
 #include <QDoubleSpinBox>
 #include <QEvent>
+#include <QFont>
 #include <QFontDatabase>
 #include <QHash>
 #include <QIcon>
@@ -1527,6 +1528,101 @@ static void collectMenuActionsRecursive(QMenu *menu, QSet<QAction *> &out)
 }
 
 } // namespace
+
+QString ModernUiTheme::japaneseUiFamily()
+{
+    // On Japanese Windows the font database lists the localized name ("BIZ UDPゴシック") and
+    // knows the English one only as an alias, so take whichever name is listed.
+    static const QString cached = []() {
+        const QString english = QStringLiteral("BIZ UDPGothic");
+        const QString localized = QStringLiteral("BIZ UDPゴシック");
+        const QStringList families = QFontDatabase().families();
+        for (const QString &fam : families) {
+            if (fam.compare(english, Qt::CaseInsensitive) == 0
+                || fam.compare(localized, Qt::CaseInsensitive) == 0)
+                return fam;
+        }
+        return QString();
+    }();
+    return cached;
+}
+
+void ModernUiTheme::applyJapaneseUiFontFallback(QFont &f, bool japaneseUi)
+{
+    const QString primary = f.family().trimmed();
+    if (primary.compare(QLatin1String("Arial"), Qt::CaseInsensitive) != 0)
+        return;
+    const QString jaFamily = japaneseUiFamily();
+    if (japaneseUi && !jaFamily.isEmpty()) {
+        const QStringList wanted{ primary, jaFamily };
+        if (f.families() != wanted)
+            f.setFamilies(wanted);
+    } else if (!f.families().isEmpty()) {
+        f.setFamilies(QStringList());
+    }
+}
+
+bool ModernUiTheme::hasJapaneseUiFontFallback(const QFont &f)
+{
+    const QString jaFamily = japaneseUiFamily();
+    return !jaFamily.isEmpty() && f.families().contains(jaFamily, Qt::CaseInsensitive);
+}
+
+QFont ModernUiTheme::withoutJapaneseUiFontFallback(QFont f)
+{
+    if (hasJapaneseUiFontFallback(f))
+        f.setFamilies(QStringList());
+    return f;
+}
+
+QStringList ModernUiTheme::japaneseGraphSubstitutedFamilies()
+{
+    // Latin faces without kana / kanji that graphs use by default or that users commonly pick.
+    // Japanese faces and Segoe UI (the English UI face) are left to Windows.
+    return QStringList{
+        QStringLiteral("Arial"),       QStringLiteral("Arial Narrow"),
+        QStringLiteral("Helvetica"),   QStringLiteral("Times New Roman"),
+        QStringLiteral("Times"),       QStringLiteral("Courier New"),
+        QStringLiteral("Calibri"),     QStringLiteral("Cambria"),
+        QStringLiteral("Georgia"),     QStringLiteral("Verdana"),
+        QStringLiteral("Tahoma"),
+    };
+}
+
+QStringList ModernUiTheme::installJapaneseGraphFontSubstitutes()
+{
+    const QString jaFamily = japaneseUiFamily();
+    if (jaFamily.isEmpty())
+        return QStringList();
+    const QStringList families = japaneseGraphSubstitutedFamilies();
+    for (const QString &fam : families) {
+        // insertSubstitution() appends only when the substitute is not listed yet.
+        QFont::insertSubstitution(fam, jaFamily);
+    }
+    return families;
+}
+
+void ModernUiTheme::applyJapaneseUiClassFonts(const QFont &uiFont)
+{
+    // None of these is an ancestor of a graph window (MultiLayer is a QMdiSubWindow and its
+    // plot widgets are QFrame / QWidget subclasses); widgets inside them (dialog contents,
+    // dock contents) inherit the font from them. Text editors are left out because the
+    // in-place label editors of graphs use them.
+    static const char *const kUiClasses[] = {
+        "QDialog",     "QDockWidget",      "QToolBar",          "QMenu",
+        "QMenuBar",    "QStatusBar",       "QTipLabel",         "QTabBar",
+        "QHeaderView", "QAbstractItemView", "QLabel",           "QAbstractButton",
+        "QComboBox",   "QAbstractSpinBox", "QGroupBox",         "QTabWidget",
+    };
+    static bool s_registered = false;
+    const bool withFallback = hasJapaneseUiFontFallback(uiFont);
+    if (!withFallback && !s_registered)
+        return;
+    const QFont f = withFallback ? uiFont : withoutJapaneseUiFontFallback(uiFont);
+    for (const char *cls : kUiClasses)
+        QApplication::setFont(f, cls);
+    s_registered = withFallback;
+}
 
 void ModernUiTheme::applyModernTheme(QApplication *app)
 {

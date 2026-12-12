@@ -1,4 +1,7 @@
 #include "ole_test_common.h"
+#include "OriginStyleTheme.h"
+
+#include <functional>
 
 // =========================================================================================
 // Suite 73 (E8): "Send to PowerPoint" from the GUI. A self-written ZIP writer (no Qt private
@@ -3892,10 +3895,37 @@ int runSuite78ZeroBaseUxAndQualityGate(ApplicationWindow *mw)
     QCoreApplication::processEvents();
     CHECK_COND(w78->activeWindow() == mlActiveKeep, "78b: failed to activate mlActiveKeep");
 
-    ModernUiTheme::applyModernTheme(qApp);
+    // P4-02: a real switch of the application style sheet (OriginPro <-> ToriGraph, or a
+    // window that left the OriginPro sheet behind, as Suite 164 does) repolishes every widget.
+    // QMdiSubWindow restores a maximized subwindow on StyleChange, which hides the widget that
+    // holds the focus; Qt then asks the graph to move the focus. Graph::focusNextPrevChild used
+    // to treat that as Tab and put the focus into the other subwindow (T78Other), activating it
+    // in the middle of the repolish. ApplicationWindow::customMenu() then deleted the Table
+    // submenus that Qt was still about to repolish (access violation in QWidget::style()), or
+    // the test saw the active subwindow change. Run both switches here so that Suite 78 alone
+    // covers the case, whatever ran before it.
+    mlActiveKeep->showMaximized();
+    w78->activateWindow();
+    if (Graph *gKeep = mlActiveKeep->activeGraph()) {
+        if (gKeep->plotWidget() && gKeep->plotWidget()->canvas())
+            gKeep->plotWidget()->canvas()->setFocus(Qt::OtherFocusReason);
+    }
     QCoreApplication::processEvents();
-    CHECK_COND(w78->activeWindow() == mlActiveKeep,
-               "78b: ModernUiTheme::applyModernTheme altered active MDI subwindow!");
+    CHECK_COND(w78->activeWindow() == mlActiveKeep, "78b: maximized mlActiveKeep lost activation");
+    for (int pass = 0; pass < 2; ++pass) {
+        qApp->setStyleSheet(OriginStyleTheme::originStyleSheet());
+        QCoreApplication::processEvents();
+        CHECK_COND(w78->activeWindow() == mlActiveKeep,
+                   "78b: switching to the OriginPro style sheet altered active MDI subwindow!");
+        ModernUiTheme::applyModernTheme(qApp);
+        QCoreApplication::processEvents();
+        CHECK_COND(w78->activeWindow() == mlActiveKeep,
+                   "78b: ModernUiTheme::applyModernTheme altered active MDI subwindow!");
+    }
+    CHECK_COND(qApp->styleSheet() == ModernUiTheme::modernStyleSheet(),
+               "78b: modern style sheet not restored");
+    mlActiveKeep->showNormal();
+    QCoreApplication::processEvents();
 
     CHECK_COND(w78->stylePresetsMenu != nullptr, "78b: stylePresetsMenu null");
     const int baseSubMenus = w78->stylePresetsMenu
@@ -3930,6 +3960,192 @@ int runSuite78ZeroBaseUxAndQualityGate(ApplicationWindow *mw)
         CHECK_COND(!pdEn.windowTitle().contains(QChar(0x30B0)) && pdEn.windowTitle() == QStringLiteral("Plot details"),
                    "78b: stale JA translator leaked into PlotDialog after multi-window en switch!");
         w78Twin.reset();
+    }
+
+    // P4-03: a subwindow switch while qApp->setStyleSheet() is repolishing every widget.
+    // QStyleSheetStyle::repolish() takes a snapshot of the styled widgets and then sends each
+    // one a StyleChange event. Switching the active Table/Matrix from inside that loop calls
+    // ApplicationWindow::customMenu(), which used to qDeleteAll() the Table menu submenus (and
+    // OriginStyleUiManager deleted the submenus of its Worksheet/Matrix/... menus) on the spot,
+    // leaving dangling pointers in Qt's snapshot (access violation in QWidget::style()).
+    // The menus must now be detached and deleted later: no QMenu owned by the main window may
+    // die synchronously inside customMenu(), and after DeferredDelete the detached menus must
+    // really be gone (no leak), whatever the number of customMenu() calls.
+    {
+        Table *tSwA = w78->newTable(3, 2, "T78MenuSwA", "MenuSwA");
+        Table *tSwB = w78->newTable(3, 2, "T78MenuSwB", "MenuSwB");
+        Matrix *mSw = w78->newMatrix("M78MenuSw", 3, 3);
+        CHECK_COND(tSwA != nullptr && tSwB != nullptr && mSw != nullptr,
+                   "78b P4-03: failed to create Table/Matrix windows");
+        w78->activateSubWindow(tSwA);
+        w78->customMenu(tSwA);
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QCoreApplication::processEvents();
+
+        auto flushDeferred = []() {
+            for (int i = 0; i < 3; ++i) {
+                QCoreApplication::processEvents();
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+            QCoreApplication::processEvents();
+        };
+        auto ownedMenus = [&w78]() {
+            QList<QPointer<QMenu>> out;
+            for (QMenu *m : w78->findChildren<QMenu *>())
+                out << QPointer<QMenu>(m);
+            return out;
+        };
+        // Make sure every menu owned by the window is in the style sheet cache, so that the
+        // next repolish visits it after the first StyleChange event.
+        auto polishOwnedMenus = [&w78]() {
+            for (QMenu *m : w78->findChildren<QMenu *>())
+                m->ensurePolished();
+        };
+
+        class MenuSwitchDuringRepolish : public QObject
+        {
+        public:
+            ApplicationWindow *app = nullptr;
+            MyWidget *target = nullptr;
+            std::function<QList<QPointer<QMenu>>()> snapshot;
+            bool fired = false;
+            int syncDeleted = 0;
+            QList<QPointer<QMenu>> detached;
+
+        protected:
+            // QWidget::isAncestorOf() stops at window boundaries and every QMenu is a popup
+            // window, so follow the QObject parent chain instead.
+            bool ownedByApp(const QObject *o) const
+            {
+                for (const QObject *p = o ? o->parent() : nullptr; p; p = p->parent()) {
+                    if (p == app)
+                        return true;
+                }
+                return false;
+            }
+            bool eventFilter(QObject *obj, QEvent *ev) override
+            {
+                if (!fired && ev->type() == QEvent::StyleChange && obj && obj->isWidgetType()) {
+                    fired = true;
+                    const QList<QPointer<QMenu>> before = snapshot();
+                    app->activateSubWindow(target);
+                    app->customMenu(target);
+                    for (const QPointer<QMenu> &p : before) {
+                        if (p.isNull())
+                            ++syncDeleted;
+                        else if (!ownedByApp(p.data()))
+                            detached << p;
+                    }
+                }
+                return QObject::eventFilter(obj, ev);
+            }
+        };
+
+        const int baseOwnedMenus = w78->findChildren<QMenu *>().size();
+        const int baseTopLevels = QApplication::topLevelWidgets().size();
+        MyWidget *targets[] = { tSwB, mSw, tSwA, tSwB, mSw, tSwA };
+        int pass = 0;
+        int detachedTotal = 0;
+        for (MyWidget *target : targets) {
+            polishOwnedMenus();
+            MenuSwitchDuringRepolish flt;
+            flt.app = w78.get();
+            flt.target = target;
+            flt.snapshot = ownedMenus;
+            qApp->installEventFilter(&flt);
+            if (pass % 2 == 0)
+                qApp->setStyleSheet(OriginStyleTheme::originStyleSheet());
+            else
+                ModernUiTheme::applyModernTheme(qApp);
+            qApp->removeEventFilter(&flt);
+            CHECK_COND(flt.fired, "78b P4-03: setStyleSheet() sent no StyleChange event");
+            CHECK_COND(flt.syncDeleted == 0,
+                       "78b P4-03: customMenu() deleted " << flt.syncDeleted
+                       << " menu(s) synchronously during a style sheet repolish (pass " << pass << ")");
+            flushDeferred();
+            detachedTotal += flt.detached.size();
+            for (const QPointer<QMenu> &p : flt.detached)
+                CHECK_COND(p.isNull(),
+                           "78b P4-03: a detached menu survived DeferredDelete (leak, pass " << pass << ")");
+            CHECK_COND(w78->activeWindow() == target,
+                       "78b P4-03: switched subwindow not active after the repolish (pass " << pass << ")");
+            ++pass;
+        }
+        // Table -> Table switches rebuild the two Table submenus: the test must have seen them.
+        CHECK_COND(detachedTotal >= 4,
+                   "78b P4-03: expected detached Table submenus during the repolish, saw "
+                   << detachedTotal);
+        ModernUiTheme::applyModernTheme(qApp);
+        flushDeferred();
+
+        // Repeated customMenu() calls without an event loop in between: the menus must keep
+        // a single set of submenus, and nothing may pile up once DeferredDelete has run.
+        w78->activateSubWindow(tSwA);
+        for (int i = 0; i < 5; ++i)
+            w78->customMenu(tSwA);
+        QMenu *tableMenu78 = w78->findChild<QMenu *>(QStringLiteral("ClassicTableMenu"),
+                                                     Qt::FindDirectChildrenOnly);
+        CHECK_COND(tableMenu78 != nullptr, "78b P4-03: ClassicTableMenu not found");
+        const QList<QMenu *> tblSubs =
+                tableMenu78->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly);
+        CHECK_COND(tblSubs.size() == 2,
+                   "78b P4-03: tableMenu has " << tblSubs.size()
+                   << " direct submenus after 5 customMenu() calls (expected 2)");
+        int tblSubMenuActions = 0;
+        for (QAction *a : tableMenu78->actions()) {
+            if (a && a->menu()) {
+                ++tblSubMenuActions;
+                CHECK_COND(tblSubs.contains(a->menu()),
+                           "78b P4-03: tableMenu shows a submenu it does not own");
+            }
+        }
+        CHECK_COND(tblSubMenuActions == 2,
+                   "78b P4-03: tableMenu lists " << tblSubMenuActions << " submenus (expected 2)");
+        flushDeferred();
+        w78->customMenu(tSwA);
+        flushDeferred();
+        CHECK_COND(w78->findChildren<QMenu *>().size() == baseOwnedMenus,
+                   "78b P4-03: owned QMenu count changed " << baseOwnedMenus << " -> "
+                   << w78->findChildren<QMenu *>().size());
+        CHECK_COND(QApplication::topLevelWidgets().size() <= baseTopLevels,
+                   "78b P4-03: detached menus leaked as top-level widgets " << baseTopLevels
+                   << " -> " << QApplication::topLevelWidgets().size());
+    }
+
+    // 78b R5M-01: leaving the OriginPro style must release the classic Window-menu actions
+    // that the Origin Window menu still shows; otherwise windowsMenuAboutToShow() keeps them
+    // (they look shared) and windowsMenu gains one set of children per style round trip.
+    {
+        Table *tWin = w78->newTable(3, 2, "T78WinMenuLeak", "WinMenuLeak");
+        CHECK_COND(tWin != nullptr, "78b R5M-01: failed to create table");
+        w78->activateSubWindow(tWin);
+        QMenu *winMenu = w78->findChild<QMenu *>(QStringLiteral("ClassicWindowsMenu"));
+        CHECK_COND(winMenu != nullptr, "78b R5M-01: ClassicWindowsMenu not found");
+        const ApplicationWindow::UiStyle styleBefore = w78->uiStyle();
+        auto flushWin = []() {
+            QCoreApplication::processEvents();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            QCoreApplication::processEvents();
+        };
+        int childrenAfterFirst = -1;
+        for (int round = 0; round < 4 && winMenu; ++round) {
+            w78->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+            flushWin();
+            w78->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
+            flushWin();
+            QMetaObject::invokeMethod(w78, "windowsMenuAboutToShow", Qt::DirectConnection);
+            flushWin();
+            const int n = winMenu->children().size();
+            if (round == 0)
+                childrenAfterFirst = n;
+            else
+                CHECK_COND(n == childrenAfterFirst,
+                           "78b R5M-01: windowsMenu children grew " << childrenAfterFirst << " -> " << n
+                           << " after " << (round + 1) << " OriginPro/ToriGraph round trips");
+        }
+        w78->setUiStyle(styleBefore, false);
+        flushWin();
     }
 
     // -------------------------------------------------------------------------

@@ -49,6 +49,7 @@ class QPoint;
 class QAction;
 class QSettings;
 class AbstractColumn;
+class AbstractFilter;
 class ActionManager;
 class TableStatistics;
 class TeXTableSettings;
@@ -371,6 +372,11 @@ public:
     int columnWidth(int col) const;
     void setAutoRecalcFormulas(bool on);
     bool autoRecalcFormulas() const { return d_auto_recalc_formulas; }
+    //! Column formulas imported from Origin wait with the file's values (see
+    //! ::Table::originFormulasPending()). Saved as the attribute origin_formulas_pending="1",
+    //! which older versions ignore.
+    bool originFormulasPending() const { return d_origin_formulas_pending; }
+    void setOriginFormulasPending(bool on) { d_origin_formulas_pending = on; }
     //! True while a multi-column operation (e.g. sortColumns()) rewrites several columns and
     //! dependent formula columns must not be recalculated after each single column.
     /** The owning ::Table checks this before its automatic dependent-column recalculation; the
@@ -415,6 +421,29 @@ public:
     static void clearMixedCellTexts(Column *col);
     void setMixedCellTextWithUndo(Column *col, int row, const QString &text);
     void clearMixedCellTextsWithUndo(Column *col);
+    //! Replaces the whole map of texts left in \a col with \a next, as one Undo step.
+    void setMixedCellTextsMapWithUndo(Column *col, const QVariantMap &next);
+    //! Removes, with Undo, the texts left in the rows firstRow..lastRow (lastRow < 0: to the
+    //! end) of \a col that hold a value now: a value written over a text left in a numeric
+    //! column (formula, Set Column Values, fill down) replaces that text.
+    void dropMixedCellTextsOfValidRows(Column *col, int firstRow = 0, int lastRow = -1);
+    //! Removes, with Undo, every text left in the rows firstRow..lastRow of \a col, whether
+    //! the row holds a value or is empty now. For operations that write the rows (a column
+    //! formula whose result is empty in a row, row numbers, random values): a text left there
+    //! before must not show again in a cell the operation left empty (R2A-02).
+    void dropMixedCellTextsInRows(Column *col, int firstRow, int lastRow);
+    //! Changes the type of \a col as Column::setColumnMode() does, without losing the texts left
+    //! in its empty numeric cells: to Text through convertColumnToTextKeepingMixed(), to another
+    //! non-numeric type after clearing the texts with Undo (handleModeChange() would drop them
+    //! without Undo). Every path that changes the type of a column holding user data uses it.
+    static void changeColumnModeKeepingMixed(Column *col, SciDAVis::ColumnMode mode,
+                                             AbstractFilter *conversionFilter = nullptr);
+    //! The one way to turn a column into a Text column: the texts left in the empty cells of a
+    //! numeric column become the text of those cells (rows that hold a value keep the value as
+    //! text), and Undo brings back the numeric column with its texts. \a exactNumbers writes
+    //! the numbers as the shortest text that reads back as the same double instead of the
+    //! column's display format. Used by Column Properties, the Label role, the RPC and paste.
+    static void convertColumnToTextKeepingMixed(Column *col, bool exactNumbers = false);
     static void shiftMixedCellTextsOnRowsInserted(Column *col, int before, int count);
     static void shiftMixedCellTextsOnRowsRemoved(Column *col, int first, int count);
     void notifyMixedCellDataChanged(int row, int col);
@@ -471,7 +500,8 @@ private:
     void addActionsToView();
     void translateActionsStrings();
     void rewriteFormulaColumnPositions(const QHash<int, int> &oldToNewColIdx,
-                                       const QSet<int> &removedOldColIndices, int oldColCount);
+                                       const QSet<int> &removedOldColIndices, int oldColCount,
+                                       const QHash<int, QString> &insertedNamesAtNewIdx = {});
     QMenu *d_plot_menu;
     static bool d_default_comment_visibility;
 
@@ -697,6 +727,7 @@ public:
 private:
     Private d_table_private;
     bool d_auto_recalc_formulas = true;
+    bool d_origin_formulas_pending = false;
     int d_formula_recalc_defer_depth = 0;
     int d_masking_change_depth = 0;
     int d_mixed_shift_suppress_depth = 0;

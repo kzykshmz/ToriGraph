@@ -5,6 +5,7 @@
                            status bar, and active window synchronization
  ***************************************************************************/
 
+#include "MenuDisposal.h"
 #include "OriginStyleUiManager.h"
 #include "OriginStyleSideRail.h"
 
@@ -337,6 +338,12 @@ void OriginStyleUiManager::deactivate()
     }
 
     updateStatusBarVisibility(false);
+
+    // The Origin Window menu still shows the classic windowsMenu actions. While it does,
+    // windowsMenuAboutToShow() cannot delete them (they look shared) and they pile up as
+    // children of windowsMenu at every style switch (R5M-01).
+    if (d_menu_window)
+        MenuDisposal::clearDeferred(d_menu_window);
 
     if (d_app->d_ribbon_toolbar)
         d_app->d_ribbon_toolbar->show();
@@ -682,11 +689,21 @@ void OriginStyleUiManager::updateAutoRecalcIndicator()
     RecalcManager *rm = RecalcManager::existing(d_app);
     const bool isAuto = !rm || (rm->recalcMode() == RecalcManager::Auto);
     const bool hasDirty = rm && rm->hasDirtyLinks();
+    // The active worksheet may keep automatic recalculation off in Auto mode (formulas imported
+    // from Origin wait with the file's values, R6I-02); say so instead of a plain "ON".
+    const Table *activeTable = qobject_cast<Table *>(d_app->activeWindow());
+    const bool sheetOff = isAuto && activeTable && !activeTable->autoRecalcFormulas();
     {
         QSignalBlocker b(d_status_recalc_btn);
         d_status_recalc_btn->setChecked(isAuto);
     }
-    if (hasDirty) {
+    if (sheetOff && !hasDirty) {
+        d_status_recalc_btn->setText(tr("AU: ON (sheet OFF)"));
+        d_status_recalc_btn->setToolTip(
+                tr("Auto Recalculate is ON, but this worksheet keeps it off (its formulas were "
+                   "imported from Origin with the file's values). Use Recalculate Now to "
+                   "evaluate them."));
+    } else if (hasDirty) {
         d_status_recalc_btn->setText(isAuto ? tr("AU: ON *") : tr("AU: OFF *"));
         d_status_recalc_btn->setToolTip(
                 tr("Pending recalculation links exist — click to recalculate now"));

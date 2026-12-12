@@ -137,6 +137,20 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 164, "runSuite164SpecDataRegressions", &runSuite164SpecDataRegressions },
     { 165, "runSuite165SpecPlotRegressions", &runSuite165SpecPlotRegressions },
     { 166, "runSuite166Gui100AndUpdater", &runSuite166Gui100AndUpdater },
+    { 169, "runSuite169RecalcLinkIntegrity", &runSuite169RecalcLinkIntegrity },
+    { 170, "runSuite170SchemaHeaderAndTcpPreAuth", &runSuite170SchemaHeaderAndTcpPreAuth },
+    { 167, "runSuite167MixedTextFormulaRefsMatrixValues", &runSuite167MixedTextFormulaRefsMatrixValues },
+    { 171, "runSuite171JapaneseUiFontMenusAndOleFonts", &runSuite171JapaneseUiFontMenusAndOleFonts },
+    { 168, "runSuite168StackedBarsMarkersPresets", &runSuite168StackedBarsMarkersPresets },
+    { 172, "runSuite172DecimalCommaHeaderRpcNamesPasteStatus", &runSuite172DecimalCommaHeaderRpcNamesPasteStatus },
+    { 173, "runSuite173StatsPValuesSmallSamples", &runSuite173StatsPValuesSmallSamples },
+    { 174, "runSuite174OriginDateAndFormulaImport", &runSuite174OriginDateAndFormulaImport },
+    { 175, "runSuite175FormulaIntoDateColumns", &runSuite175FormulaIntoDateColumns },
+    { 176, "runSuite176ProjectCutAtWindowBoundary", &runSuite176ProjectCutAtWindowBoundary },
+    { 177, "runSuite177FitWeightingAndErrorScaling", &runSuite177FitWeightingAndErrorScaling },
+    { 178, "runSuite178GraphExportFormatOverride", &runSuite178GraphExportFormatOverride },
+    { 180, "runSuite180JapaneseGraphTextInPdf", &runSuite180JapaneseGraphTextInPdf },
+    { 179, "runSuite179PasteBlankSplitOnlyForNumbers", &runSuite179PasteBlankSplitOnlyForNumbers },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)
@@ -392,8 +406,20 @@ static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *m
     if (suiteUsesClipboard(entry.id)
         && !clipboardLock.acquire(QStringLiteral("Suite %1").arg(entry.id)))
         return 1;
+    // A suite that shows the shared main window leaves it shown, and so the active window, for
+    // every later suite of a full run. A key another suite then sent to a widget of its own
+    // window went to this window's shortcuts first: Ctrl+V pasted into it (Suite 165 B-63) and
+    // Ctrl+Q ran its command (166f) on the CI runner, which runs all suites in one process. A
+    // suite run on its own (--suite, dev.ps1 test -Parallel) starts with the window hidden:
+    // hide it again after each suite, so a full run gives every suite the same start.
+    const bool mwWasVisible = mw->isVisible();
     const int rc = entry.run(mw);
     mw->savedProject();
+    if (!mwWasVisible && mw->isVisible()) {
+        mw->hide();
+        for (int i = 0; i < 5; ++i)
+            QApplication::processEvents();
+    }
     clipboardLock.release();
     restoreSuiteSettingsBaseline(baseline);
     return rc;
@@ -417,6 +443,38 @@ static QList<int> fullRunSuiteOrder()
             order << entry.id;
     }
     return order;
+}
+
+//! Runs the given modular suites in order. A failing suite does not stop the run (unless
+//! failFast): every suite is run and the IDs of the failed ones are listed at the end in a line
+//! "[SUMMARY] Failed suites: a,b,..." (dev.ps1 test -Parallel collects these lines). Returns the
+//! first non-zero suite result, or 0 when all passed.
+static int runSuiteList(const QList<int> &ids, ApplicationWindow *mw,
+                        const SuiteSettingsBaseline &baseline, bool failFast)
+{
+    int rcFirst = 0;
+    QStringList failed;
+    int ran = 0;
+    for (int sid : ids) {
+        const ModularSuiteEntry *entry = findModularSuite(sid);
+        if (!entry)
+            continue;
+        ++ran;
+        const int rc = runIsolatedSuite(*entry, mw, baseline);
+        if (rc == 0)
+            continue;
+        std::cerr << "[FAIL] Suite " << sid << " failed (rc=" << rc << ")" << std::endl;
+        failed << QString::number(sid);
+        if (rcFirst == 0)
+            rcFirst = rc;
+        if (failFast)
+            break;
+    }
+    if (!failed.isEmpty()) {
+        std::cerr << "[SUMMARY] Failed suites: " << failed.join(',').toStdString() << " ("
+                  << failed.size() << " of " << ran << " run)" << std::endl;
+    }
+    return rcFirst;
 }
 
 static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir);
@@ -467,6 +525,17 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
                       .arg(QCoreApplication::applicationPid() ? QCoreApplication::applicationPid()
                                                               : qint64(GetCurrentProcessId()));
     QFile::remove(testIniPath);
+    // The fresh settings file has no /General/Language, so ApplicationWindow starts in the
+    // language of the Windows user locale (QLocale::system()): Japanese on most development
+    // PCs, English on the GitHub runners. Suite 20 passed locally and failed on CI because of
+    // that. TORIGRAPH_TEST_LANGUAGE=en|ja starts the run in the given language instead, so
+    // either start can be reproduced on any PC.
+    const QString initialLanguage = qEnvironmentVariable("TORIGRAPH_TEST_LANGUAGE").trimmed();
+    if (!initialLanguage.isEmpty()) {
+        QSettings seed(testIniPath, QSettings::IniFormat);
+        seed.setValue(QStringLiteral("/General/Language"), initialLanguage);
+        seed.sync();
+    }
     qputenv("TORIGRAPH_SETTINGS_INI", testIniPath.toLocal8Bit());
     if (qEnvironmentVariableIsEmpty("QT_FONT_DPI"))
         qputenv("QT_FONT_DPI", "96");
@@ -475,6 +544,8 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     else
         QCoreApplication::setAttribute(Qt::AA_UseDesktopOpenGL, true);
     QApplication app(argc, argv);
+    // As in ToriGraph's main(): BIZ UDPGothic for kana / kanji in Latin graph faces (R8X-03).
+    ModernUiTheme::installJapaneseGraphFontSubstitutes();
     // No first-run guide (GUI improvement 11) on graphs created by the tests
     app.setProperty("torigraph_automated_test", true);
     QStringList args = app.arguments();
@@ -582,15 +653,11 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     }
 
     if (!requestedSuites.isEmpty()) {
-        int rcSelected = 0;
-        for (int sid : requestedSuites) {
-            const ModularSuiteEntry *entry = findModularSuite(sid);
-            if (!entry)
-                continue;
-            rcSelected = runIsolatedSuite(*entry, mw, settingsBaseline);
-            if (rcSelected != 0)
-                break;
-        }
+        // Run every requested suite even after a failure, so that a -Parallel bucket reports
+        // all of its failures instead of hiding the suites after the first failed one.
+        // --fail-fast keeps the old stop-at-first-failure behaviour.
+        const int rcSelected = runSuiteList(requestedSuites, mw, settingsBaseline,
+                                            args.contains("--fail-fast"));
         mw->setOleEmbeddedMode(true);
         delete mw;
         SciDAVisOle::shutdownOleServer();
@@ -5757,10 +5824,9 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     }
     legacyClipboardLock.release();
 
-    for (int sid : fullRunSuiteOrder()) {
-        if (runIsolatedSuite(*findModularSuite(sid), mw, settingsBaseline) != 0)
-            return 1;
-    }
+    if (runSuiteList(fullRunSuiteOrder(), mw, settingsBaseline, args.contains("--fail-fast"))
+        != 0)
+        return 1;
     mw->savedProject();
     std::cout << "[PASS] All 53 ToriGraph OriginPro Parity, Phase 12 .opju Importer/Graph-Math/Modern-UI Gate, Campaign 6 Final End-to-End Invariants, Mega-Wave 1..6 Specialty Plots/MatSci/Autonomy/Undo/Perf, Phase 6/7/8/B Full-Width Ribbon & Dock Layout, Caption Visibility, Worksheet Quick Bar, Graph Inspector & Direct Canvas UX, 600-DPI Non-Cosmetic Render & Lossless PNG/PDF Export, Lab CSV/Shift-JIS/Rigaku .ras Importer, Tensile 0.2% Proof Stress & Non-Bold Arial Arrhenius, Nonlinear Linked Scales & Locale-Free Ticks, Dual EMF+ Translucent Pills, Python JSON-RPC 2.0 Automation, Japanese Zero-Miss Localization, and OLE EMF+ Anti-Aliased Vector suites passed!\n";
 

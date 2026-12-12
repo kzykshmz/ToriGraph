@@ -321,6 +321,63 @@ public slots:
     //! implementation used by Ctrl+V, Edit > Paste and the context menu). Returns false if
     //! nothing was pasted.
     bool pasteText(const QString &text, bool transposed = false);
+public:
+    //! Whether pasted lines without tab, comma or ';' are split into columns at their blanks
+    //! (R8X-02, R9P-01). They are, with splitPastedLineAtBlanks(), unless
+    //!  - no line holds a number or a date/time: words or sentences ("hello world") stay one
+    //!    cell per line;
+    //!  - one to three leading lines, each holding a word (a token that is not a number, a
+    //!    date/time or a missing value), stand above data lines of one token each: a title over
+    //!    one column ("Stress (MPa)\n1\n2", "Sample 1\n1.2", "Al 7075\nMPa\n1.2"), as in
+    //!    9db7c1e0 (R10Q-01). Lines of values only are data ("Time Load\n0 1\n1 2\n2" is
+    //!    split, R11V-01);
+    //!  - no line has two tokens (a copied date/time column, "2026-12-11 10:20:30.000", is one
+    //!    token per line).
+    //! Leading lines starting with '#' are comments and not looked at; a '#' further down is a
+    //! cell ("#1 100", R10Q-03). Blank lines are not looked at.
+    //! Shared by the GUI paste and table.paste_tsv.
+    static bool pastedLinesSplitAtBlanks(const QStringList &lines);
+    //! The separator of pasted text: a tab, else ',', else ';' outside quoted cells, else ' '
+    //! (the text is split at its blanks). The quotes are read while it is looked for by
+    //! pastedQuoteOpensCell() with a null separator (any of tab, ',' and ';'). Shared by the GUI
+    //! paste and splitPastedRecords() (R13Y-01).
+    static QChar pastedSeparator(const QString &text);
+    //! The records of pasted text (CR LF, CR and LF line breaks): a line break inside a quoted
+    //! cell ("\"a\nb\" 1") belongs to the cell; quotes left open at the end of the text are
+    //! ordinary characters, and so is a lone '"' (pastedQuoteOpensCell(): the ditto mark,
+    //! "A 1\n\" 2\n\" 3" is three records, R11V-02). The quotes are read by the rule of sep
+    //! (' ': split at blanks); a null sep is pastedSeparator() of the text. Shared by the GUI
+    //! paste and table.paste_tsv (R10Q-03).
+    static QStringList splitPastedRecords(const QString &text, QChar sep = QChar());
+    //! The cells of one pasted line split at its blanks (any Unicode white space: the
+    //! full-width space U+3000 and the no-break space included, R9P-02). A date followed by a
+    //! clock time ("2026-12-11 10:20:30.000", "2026/12/11 10:20 PM", "2024/01/02 (Tue) 10:00")
+    //! stays one cell, so "2026-12-11 10:20:30.000 5" gives two cells. A token in double quotes
+    //! ("\"a b\"") is one cell; its quotes are kept for the caller to remove.
+    static QStringList splitPastedLineAtBlanks(const QString &line);
+    //! Whether the '"' at index i of pasted text, at the start of a cell, opens a quoted cell,
+    //! by the rule of the separator sep (R13Y-01):
+    //!  - tab, ',', ';' or another character: as in 9db7c1e0 (RFC 4180), unless the separator
+    //!    follows the '"' (a quoted ',' or ';' that closes on the same line aside:
+    //!    "x,\",\",y") or no closing quote ends a cell after it (the first '"' after it,
+    //!    followed by blanks and the separator, a line break or the end of the text). When
+    //!    only blanks follow the '"' up to the end of its line or to a separator, a closing
+    //!    quote at the start of a line or, over a line break, right after a separator, or one
+    //!    that a separator on a later line comes before and no separator follows, also makes
+    //!    it a value (R14K-01, R14K-02). Such a
+    //!    '"' is a value of its own, the ditto mark ("x\ty\n\"\t3", "A,1\n\",2\n\",3",
+    //!    "1\t\"\n2\t\"", "B\t\"\nC\t6\""), and two of them must not join the lines between them
+    //!    into one cell (R11V-02); a cell whose text ends with a line break ("\"abc\n\"\t1")
+    //!    stays one cell;
+    //!  - a null sep (the separator is being looked for, pastedSeparator()): any of tab, ','
+    //!    and ';' is the separator, and a blank after the closing quote also ends the cell;
+    //!  - ' ' (text split at its blanks): a '"' that a blank or a line break follows is the
+    //!    ditto mark ("A 1\n\" 2\n\" 3", "\" 1 \" 2") unless a closing quote on the line
+    //!    ends a cell ("\" a b\" 1", "\" a\"", R12Z-01).
+    //! Shared by the GUI paste and table.paste_tsv.
+    static bool pastedQuoteOpensCell(const QString &s, int i, QChar sep);
+
+public slots:
     //! Fill the rest of the selection with the values of its first row (Ctrl+D).
     void fillSelectionDown();
     //! Find (Ctrl+F) / Find and Replace (Ctrl+H) in the cells of this worksheet.
@@ -418,6 +475,12 @@ public slots:
     //! Live Worksheet F(x)= Formula Auto-Recalculation
     void setAutoRecalcFormulas(bool on);
     bool autoRecalcFormulas() const;
+    //! The sheet holds column formulas imported from Origin (LabTalk) together with the values
+    //! the file stored. Switching the recalculation mode to Auto leaves automatic recalculation
+    //! of such a sheet off (evaluating the formulas would empty the columns ToriGraph cannot
+    //! parse); a manual recalculation still evaluates them. Saved with the project.
+    bool originFormulasPending() const;
+    void setOriginFormulasPending(bool on);
     //! Evaluates only the formula columns `cols` of this worksheet, in dependency order and
     //! regardless of the recalculation mode. The dependency graph spans the formulas of every
     //! worksheet (manual ones included), so circular references -- also across worksheets -- get

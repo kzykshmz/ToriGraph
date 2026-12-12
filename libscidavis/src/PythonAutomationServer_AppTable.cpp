@@ -769,6 +769,12 @@ void writeBulkColumnArray(Table *t, int colIdx, const QJsonArray &arr, const QSt
     if (!col)
         throwRpcRuntime(QStringLiteral("Null column at index %1.").arg(colIdx));
 
+    // the whole column is written: the texts left in its empty numeric cells go with Undo (D1-01)
+    if (t->d_future_table)
+        t->d_future_table->clearMixedCellTextsWithUndo(col);
+    else
+        future::Table::clearMixedCellTexts(col);
+
     const int n = arr.size();
     if (n > t->numRows())
         t->setNumRows(n);
@@ -1108,12 +1114,15 @@ void applyColumnMetadataObject(Table *t, int colIdx, const QJsonObject &meta)
     if (hasNewComment)
         t->setColComment(colIdx, newComment);
 
-    if (hasNewMode && col->columnMode() != targetMode)
-        col->setColumnMode(targetMode);
+    if (hasNewMode && col->columnMode() != targetMode) {
+        // to Text the texts left in empty numeric cells become the cell text (D1-02); to
+        // date/time, month or day they are cleared with Undo, so Undo brings them back (R3A-01)
+        future::Table::changeColumnModeKeepingMixed(col, targetMode);
+    }
 
     if (hasNewPd) {
         if (forceLabelTextMode && col->columnMode() != SciDAVis::ColumnMode::Text)
-            col->setColumnMode(SciDAVis::ColumnMode::Text);
+            future::Table::convertColumnToTextKeepingMixed(col);
         if (t->colPlotDesignation(colIdx) != targetPd)
             t->setColPlotDesignation(colIdx, targetPd);
     }
@@ -1525,43 +1534,11 @@ bool isImportMissingNumericCell(const QString &trimmed, bool wasQuoted)
 //! is not a number) with its numbers written exactly: the shortest text that reads back as the
 //! same double (at most 17 digits), not the column's display format, whose 6 digits would cut
 //! 1000.3333333333334 to 1000.33. Invalid cells stay invalid.
-void convertNumericColumnToTextExactly(Column *col, future::Table *ft = nullptr)
+void convertNumericColumnToTextExactly(Column *col)
 {
     if (!col || col->columnMode() != SciDAVis::ColumnMode::Numeric)
         return;
-    const int rows = col->rowCount();
-    const QVariantMap savedMixed = future::Table::mixedCellTextsMap(col);
-    QStringList texts;
-    texts.reserve(rows);
-    QVector<Interval<int>> invalid;
-    for (int r = 0; r < rows; ++r) {
-        if (col->isInvalid(r)) {
-            const auto mixedIt = savedMixed.constFind(QString::number(r));
-            if (mixedIt != savedMixed.constEnd() && !mixedIt.value().toString().isEmpty()) {
-                texts << mixedIt.value().toString();
-                continue;
-            }
-            texts << QString();
-            if (!invalid.isEmpty() && invalid.last().end() == r - 1)
-                invalid.last().setEnd(r);
-            else
-                invalid << Interval<int>(r, r);
-        } else {
-            texts << QString::number(col->valueAt(r), 'g', QLocale::FloatingPointShortest);
-        }
-    }
-    if (!savedMixed.isEmpty()) {
-        if (ft)
-            ft->clearMixedCellTextsWithUndo(col);
-        else
-            future::Table::clearMixedCellTexts(col);
-    }
-    col->setColumnMode(SciDAVis::ColumnMode::Text);
-    if (rows > 0) {
-        col->replaceTexts(0, texts);
-        for (const Interval<int> &iv : invalid)
-            col->setInvalid(iv, true);
-    }
+    future::Table::convertColumnToTextKeepingMixed(col, true);
 }
 
 int countUnquotedImportChar(const QString &line, QChar ch)
@@ -2173,6 +2150,16 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                 }
                 keepType = !col->isInvalid(r);
             }
+            // a text left in an empty cell outside the pasted rows is data too (R3A-02)
+            if (!keepType) {
+                const QVariantMap mixed = future::Table::mixedCellTextsMap(col);
+                for (auto it = mixed.constBegin(); !keepType && it != mixed.constEnd(); ++it) {
+                    bool ok = false;
+                    const int r = it.key().toInt(&ok);
+                    keepType = ok && r >= 0 && (r < startRowOffset || r >= pasteEnd)
+                            && !it.value().toString().isEmpty();
+                }
+            }
         }
         if (keepType) {
             QStringList texts;
@@ -2237,7 +2224,7 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                     }
                 } else {
                     // the rows that are not pasted over keep their numbers (and mixed texts) exactly
-                    convertNumericColumnToTextExactly(col, t->d_future_table);
+                    convertNumericColumnToTextExactly(col);
                     if (dataRowCount > 0)
                         col->replaceTexts(startRowOffset, texts);
                 }
@@ -2329,8 +2316,12 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
             }
 
             if (useText) {
-                if (col->columnMode() != SciDAVis::ColumnMode::Text)
-                    col->setColumnMode(SciDAVis::ColumnMode::Text);
+                // the rows that are not pasted over keep their numbers exactly and the texts
+                // left in their empty cells, with Undo (R3A-02)
+                if (col->columnMode() == SciDAVis::ColumnMode::Numeric && dstCol < colsBeforeImport)
+                    convertNumericColumnToTextExactly(col);
+                else if (col->columnMode() != SciDAVis::ColumnMode::Text)
+                    future::Table::convertColumnToTextKeepingMixed(col);
                 if (dataRowCount > 0) {
                     QStringList texts;
                     texts.reserve(dataRowCount);
@@ -2365,8 +2356,17 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
                         col->setInvalid(Interval<int>(startR, endR), true);
                         ++k;
                     }
+                    // the rows written here drop the texts left in them, with Undo, as the
+                    // keepType path above does (R4A-01): an empty pasted cell must not show the
+                    // old text again, and a value must not keep it behind
+                    if (dstCol < colsBeforeImport && t->d_future_table)
+                        t->d_future_table->dropMixedCellTextsInRows(
+                                col, startRowOffset, startRowOffset + dataRowCount - 1);
                 } else if (startRowOffset == 0) {
                     col->setInvalid(Interval<int>(0, t->numRows() - 1), true);
+                    // the emptied column must not show its old texts again (R4A-01)
+                    if (dstCol < colsBeforeImport && t->d_future_table && t->numRows() > 0)
+                        t->d_future_table->dropMixedCellTextsInRows(col, 0, t->numRows() - 1);
                 }
             }
         }
@@ -3856,7 +3856,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             std::unique_ptr<future::Table> rasFt(AsciiTableImportFilter::importLabTextData(
                     rawBytes, QStringLiteral("RasImportTmp"), absPath,
                     optionalJsonString(params, QStringLiteral("separator")), encodingHint,
-                    unitsRowHint));
+                    unitsRowHint, 0 /*header names, as the other RPC imports (R3E-02)*/));
             if (!rasFt || rasFt->columnCount() <= 0)
                 throwInvalidParams(
                         QStringLiteral("Failed to parse Rigaku .ras data in '%1'.").arg(absPath));
@@ -3982,9 +3982,12 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     && !optionalJsonBool(params, QStringLiteral("comments"), false);
             if (defaultLayout
                 && AsciiTableImportFilter::hasDataPreamble(rawBytes, absPath, encodingHint)) {
+                // The columns are named after the header in either UI style, as the import
+                // below names them for a file without a preamble: a script finds "Time" in
+                // both cases (R3E-02).
                 std::unique_ptr<future::Table> preFt(AsciiTableImportFilter::importLabTextData(
                         rawBytes, QStringLiteral("PreambleImportTmp"), absPath, QString(),
-                        encodingHint, unitsRowHint));
+                        encodingHint, unitsRowHint, 0 /*header names, not A, B...*/));
                 if (preFt && preFt->columnCount() > 0 && preFt->rowCount() > 0) {
                     Table *t = createTableFromImportedColumns(d_app, preFt.get(), reqImportName,
                                                               absPath, QStringLiteral("__pre_col_"));
@@ -4130,8 +4133,11 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const bool asWorkbook = optionalJsonBool(params, QStringLiteral("workbook"), true);
         QString xlsxErr;
         XlsxImport::ImportResult res;
+        // Columns are named after the header in every UI style, as app.import_csv does, so a
+        // script that refers to a column by name works whatever the window's style.
         if (!XlsxImport::importIntoProject(d_app, xfi.absoluteFilePath(), sheet, &xlsxErr, &res,
-                                           asWorkbook))
+                                           asWorkbook, false,
+                                           XlsxImport::ColumnNaming::Header))
             throwRpcRuntime(xlsxErr.isEmpty()
                                     ? QStringLiteral("Failed to import Excel file '%1'.").arg(path)
                                     : xlsxErr);
@@ -4439,11 +4445,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
     if (method == QStringLiteral("app.set_recalc_mode")) {
         const QString m = optionalJsonString(params, QStringLiteral("mode")).trimmed().toLower();
         RecalcManager *rm = RecalcManager::instance(d_app);
-        bool autoMode = false;
+        // setRecalcMode*() applies the mode to every worksheet (ApplicationWindow::
+        // applyRecalcModeToTables, hidden ones included). Worksheets whose imported Origin
+        // formulas wait with the file's values stay off in Auto; turning them on here as well
+        // evaluated those formulas and emptied the columns (R6I-02).
         if (m == QStringLiteral("auto")) {
             rm->setRecalcMode(RecalcManager::Auto);
             d_app->setRecalcModeAuto();
-            autoMode = true;
         } else if (m == QStringLiteral("manual")) {
             rm->setRecalcMode(RecalcManager::Manual);
             d_app->setRecalcModeManual();
@@ -4454,10 +4462,6 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             throwInvalidParams(
                     QStringLiteral("Invalid recalc mode '%1' (expected 'auto'|'manual'|'disabled').")
                             .arg(m));
-        }
-        for (MyWidget *w : d_app->windowsList()) {
-            if (w && w->inherits("Table"))
-                static_cast<Table *>(w)->setAutoRecalcFormulas(autoMode);
         }
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("mode")] = m;
@@ -5598,6 +5602,66 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const bool nonInteractive = d_app->isNonInteractive()
                 || ApplicationWindow::isNonInteractiveContext(d_app);
 
+        // R3C-02: the plot and window commands act on the active window and return silently
+        // when there is none. Report that as ok:false instead of claiming success: a plot
+        // command made from a worksheet (or with no window at all) must add a window, and the
+        // window commands need a window to act on.
+        auto createsWindow = [](const QString &id) {
+            return id.startsWith(QStringLiteral("actionPlot")) || id == QStringLiteral("actionBoxPlot");
+        };
+        auto actsOnActiveWindow = [](const QString &id) {
+            static const QSet<QString> kWindowTargets = {
+                QStringLiteral("hideActiveWindow"),     QStringLiteral("actionHideActiveWindow"),
+                QStringLiteral("actionMinimizeWindow"), QStringLiteral("minimizeWindow"),
+                QStringLiteral("actionMaximizeWindow"), QStringLiteral("maximizeWindow"),
+                QStringLiteral("actionShowAllCurves"),  QStringLiteral("showAllCurves"),
+                QStringLiteral("actionUnzoom"),         QStringLiteral("setAutoScale"),
+                QStringLiteral("zoomIn"),               QStringLiteral("zoomOut"),
+            };
+            return kWindowTargets.contains(id);
+        };
+        struct TargetSnapshot
+        {
+            QPointer<MyWidget> target;
+            QString targetName;
+            bool targetIsGraph = false;
+            int windows = 0;
+        };
+        auto snapshotTarget = [&](const QString &id) {
+            TargetSnapshot s;
+            if (!createsWindow(id) && !actsOnActiveWindow(id))
+                return s;
+            s.target = d_app->activeWindow();
+            s.targetName = s.target ? s.target->name() : QString();
+            // A graph can be changed in place (Double-Y, Y offset); a worksheet, matrix or
+            // note can only give a new window.
+            s.targetIsGraph = qobject_cast<MultiLayer *>(s.target.data())
+                    || qobject_cast<Graph3D *>(s.target.data());
+            s.windows = d_app->windowsList().size();
+            return s;
+        };
+        auto reportNoOp = [&](const QString &id, const TargetSnapshot &s) {
+            if (createsWindow(id)) {
+                if (d_app->windowsList().size() > s.windows)
+                    return;
+                if (s.targetName.isEmpty()) {
+                    outResult[QStringLiteral("ok")] = false;
+                    outResult[QStringLiteral("reason")] = QStringLiteral(
+                            "No active window: activate a worksheet or matrix first.");
+                } else if (!s.targetIsGraph) {
+                    outResult[QStringLiteral("ok")] = false;
+                    outResult[QStringLiteral("reason")] = QStringLiteral(
+                            "No graph was created from '%1' (check the column selection and "
+                            "designations).")
+                                                                  .arg(s.targetName);
+                }
+            } else if (actsOnActiveWindow(id) && s.targetName.isEmpty()) {
+                outResult[QStringLiteral("ok")] = false;
+                outResult[QStringLiteral("reason")] =
+                        QStringLiteral("No active window to act on.");
+            }
+        };
+
         const QList<QAction *> actions = d_app->findChildren<QAction *>();
         for (QAction *act : actions) {
             if (!act)
@@ -5615,6 +5679,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             QStringLiteral("Interactive modal dialog action '%1' cannot be triggered headlessly via RPC; use the dedicated JSON-RPC method instead.")
                                     .arg(act->objectName().isEmpty() ? cleanTxt : act->objectName()));
                 }
+                const TargetSnapshot snap = snapshotTarget(act->objectName());
                 if (params.contains(QStringLiteral("checked"))
                     && !params.value(QStringLiteral("checked")).isNull() && act->isCheckable()) {
                     const bool want = optionalJsonBool(params, QStringLiteral("checked"), false);
@@ -5633,6 +5698,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                         act->objectName().isEmpty() ? cleanTxt : act->objectName();
                 if (act->isCheckable())
                     outResult[QStringLiteral("checked")] = act->isChecked();
+                reportNoOp(act->objectName(), snap);
                 return true;
             }
         }
@@ -5653,10 +5719,13 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             QStringLiteral("Interactive modal dialog slot '%1' cannot be invoked headlessly via RPC; use the dedicated JSON-RPC method instead.")
                                     .arg(name));
                 }
+                const TargetSnapshot snap = snapshotTarget(name);
                 const bool ok = mm.invoke(d_app, Qt::DirectConnection);
                 outResult[QStringLiteral("ok")] = ok;
                 outResult[QStringLiteral("triggered")] = QStringLiteral("slot");
                 outResult[QStringLiteral("name")] = name;
+                if (ok)
+                    reportNoOp(name, snap);
                 return true;
             }
         }
@@ -6191,7 +6260,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     : encParam;
             std::unique_ptr<future::Table> rasFt(AsciiTableImportFilter::importLabTextData(
                     rawText.toUtf8(), QStringLiteral("RasPasteTmp"), QStringLiteral("paste.ras"),
-                    optionalJsonString(params, QStringLiteral("separator")), encHint, unitsRowHint));
+                    optionalJsonString(params, QStringLiteral("separator")), encHint, unitsRowHint,
+                    0 /*header names, as the other RPC imports (R3E-02)*/));
             if (!rasFt || rasFt->columnCount() <= 0) {
                 throwInvalidParams(
                         QStringLiteral("Failed to parse Rigaku .ras data in table.paste_tsv."));
@@ -6264,12 +6334,125 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             sep = rawText.contains(QLatin1Char('\t'))
                     ? QStringLiteral("\t")
                     : autoDetectCsvSeparator(rawText, 0, QString());
-            // one line without tab, comma or ';': a single cell ("2025-05-06 07:08", "Al 7075")
-            // is not split at its blanks (an explicit separator=" " still splits it)
+            // Lines without tab, comma or ';' are split at their blanks as the GUI paste splits
+            // them (Table::pastedLinesSplitAtBlanks / splitPastedLineAtBlanks): any run of
+            // Unicode spaces (U+3000, no-break space, leading blanks of aligned columns) is one
+            // separator, a date and its clock time stay one cell ("2026-12-11 10:20:30.000 5");
+            // words without a number ("hello world") or a title over one column stay one cell
+            // per line (R8X-02, R9P-01, R9P-02). An explicit separator=" " splits at every blank.
+            // One line is one cell ("Sample 1", "Al 7075", "2025-05-06 07:08"), as in 9db7c1e0
+            // (R10Q-01). The lines are the records of the GUI paste: a line break inside a quoted
+            // cell ("\"a\nb\" 1\n2 3") stays in the cell (R10Q-03).
+            const bool noDelimiter = !rawText.contains(QLatin1Char('\t'))
+                    && !rawText.contains(QLatin1Char(',')) && !rawText.contains(QLatin1Char(';'));
             const QString oneLine = rawText.trimmed();
-            if (sep == QLatin1String(" ") && !oneLine.contains(QLatin1Char('\n'))
-                && !oneLine.contains(QLatin1Char('\r')))
+            const bool singleLine =
+                    !oneLine.contains(QLatin1Char('\n')) && !oneLine.contains(QLatin1Char('\r'));
+            if (sep == QLatin1String(" ") || (noDelimiter && sep == QLatin1String(","))) {
+                const QStringList lines = Table::splitPastedRecords(rawText, QLatin1Char(' '));
+                if (!singleLine && Table::pastedLinesSplitAtBlanks(lines)) {
+                    // the cells, written back as tab-separated text for the parser below
+                    QStringList tsvLines;
+                    bool preamble = true; // leading '#' lines, skipped by the parser
+                    for (const QString &line : lines) {
+                        if (preamble && line.trimmed().startsWith(QLatin1Char('#'))) {
+                            tsvLines << line;
+                            continue;
+                        }
+                        preamble = false;
+                        QStringList cells = Table::splitPastedLineAtBlanks(line);
+                        for (QString &cell : cells) {
+                            const bool quoted = cell.size() >= 2
+                                    && cell.startsWith(QLatin1Char('"'))
+                                    && cell.endsWith(QLatin1Char('"'));
+                            if (!quoted && cell.contains(QLatin1Char('"')))
+                                cell = QLatin1Char('"')
+                                        + cell.replace(QLatin1String("\""), QLatin1String("\"\""))
+                                        + QLatin1Char('"');
+                        }
+                        tsvLines << cells.join(QLatin1Char('\t'));
+                    }
+                    rawText = tsvLines.join(QLatin1Char('\n'));
+                } else if (rawText.contains(QLatin1Char('"'))) {
+                    // One cell per line, as the GUI paste keeps them: a line in quotes is the
+                    // quoted value ("x\n\" a \"\n1" gives ' a ', as in 9db7c1e0), any other line
+                    // holding a '"' is the value as it stands ("5\" pipe", a ditto mark '"'), each
+                    // written as a quoted cell for the parser below (R13Y-03).
+                    QStringList tsvLines;
+                    bool preamble = true; // leading '#' lines, skipped by the parser
+                    for (const QString &line : lines) {
+                        if (preamble && line.trimmed().startsWith(QLatin1Char('#'))) {
+                            tsvLines << line;
+                            continue;
+                        }
+                        preamble = false;
+                        if (!line.contains(QLatin1Char('"'))) {
+                            tsvLines << line;
+                            continue;
+                        }
+                        QString cell = line.trimmed();
+                        if (cell.size() >= 2 && cell.startsWith(QLatin1Char('"'))
+                            && cell.endsWith(QLatin1Char('"')))
+                            cell = cell.mid(1, cell.size() - 2)
+                                           .replace(QLatin1String("\"\""), QLatin1String("\""));
+                        else
+                            cell = line;
+                        tsvLines << QLatin1Char('"')
+                                        + cell.replace(QLatin1String("\""), QLatin1String("\"\""))
+                                        + QLatin1Char('"');
+                    }
+                    rawText = tsvLines.join(QLatin1Char('\n'));
+                }
                 sep = QStringLiteral("\t");
+            }
+        }
+
+        // A '"' at the start of a cell that a blank, the separator or a line break follows is a
+        // value of its own (the ditto mark), as the GUI paste reads it (Table::
+        // pastedQuoteOpensCell): written as a quoted cell, so that two of them do not join the
+        // lines between them ("Name\tValue\nA\t1\n\"\t2\n\"\t3") (R11V-02).
+        if (sep.size() == 1 && rawText.contains(QLatin1Char('"'))) {
+            const QChar sepCh = sep.at(0);
+            const int n = rawText.size();
+            QString out;
+            out.reserve(n + 8);
+            bool inQuotes = false;
+            bool atCellStart = true;
+            for (int i = 0; i < n; ++i) {
+                const QChar ch = rawText.at(i);
+                if (inQuotes) {
+                    out.append(ch);
+                    if (ch == QLatin1Char('"')) {
+                        if (i + 1 < n && rawText.at(i + 1) == QLatin1Char('"'))
+                            out.append(rawText.at(++i));
+                        else
+                            inQuotes = false;
+                    }
+                } else if (ch == QLatin1Char('\n') || ch == QLatin1Char('\r') || ch == sepCh) {
+                    out.append(ch);
+                    atCellStart = true;
+                } else if (atCellStart && ch == QLatin1Char('"')) {
+                    atCellStart = false;
+                    if (Table::pastedQuoteOpensCell(rawText, i, sepCh)) {
+                        inQuotes = true;
+                        out.append(ch);
+                        continue;
+                    }
+                    int end = i;
+                    while (end < n && rawText.at(end) != QLatin1Char('\n')
+                           && rawText.at(end) != QLatin1Char('\r') && rawText.at(end) != sepCh)
+                        ++end;
+                    QString cell = rawText.mid(i, end - i);
+                    cell.replace(QLatin1String("\""), QLatin1String("\"\""));
+                    out.append(QLatin1Char('"') + cell + QLatin1Char('"'));
+                    i = end - 1;
+                } else {
+                    if (ch != QLatin1Char(' '))
+                        atCellStart = false;
+                    out.append(ch);
+                }
+            }
+            rawText = out;
         }
 
         int maxCols = 1;

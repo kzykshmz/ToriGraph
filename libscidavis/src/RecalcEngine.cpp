@@ -8,6 +8,7 @@
 
 #include "AdvancedSignalProc.h"
 #include "ApplicationWindow.h"
+#include "ApplicationWindow_Internal.h"
 #include "CurveMathTools.h"
 #include "Differentiation.h"
 #include "FunctionCurve.h"
@@ -50,6 +51,7 @@
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QSet>
 #include <QIODevice>
 #include <QInputDialog>
 #include <QJsonDocument>
@@ -327,43 +329,187 @@ void updateFitSummaryTable(Table *resultTable, const QStringList &names,
     if (resultTable->numCols() < 2)
         resultTable->setNumCols(3);
 
+    // Parameter rows (R3C-01): a row is written by position only when its label is the name of
+    // the parameter (or the row is still empty). Otherwise the row carrying that name is looked
+    // up; a parameter whose row the user removed is not written at all. This keeps a row the
+    // user inserted above the parameters, and the R^2 row that moved up after a parameter row
+    // was deleted, out of reach (same rule as the statistic rows below).
+    Column *paramLblCol = (resultTable->column(0)
+                           && resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text)
+            ? resultTable->column(0)
+            : nullptr;
+
+    // Sheets written by writeFitResultSheet() have a fixed layout: the p parameters, then
+    // R^2, reduced chi^2, RSS and the degrees of freedom. The layout counts as untouched when
+    // the sheet still has that many rows and the four statistic rows still carry their labels,
+    // in English, in the current language or in Japanese (the labels are translated in the
+    // Japanese GUI, N1-04). A sheet whose rows were moved by the user (a row inserted above R^2,
+    // R2C-03; a parameter row inserted or deleted, R3C-01) fails this check.
+    auto labelIs = [](const QString &lbl, const char *en) {
+        const QString t = lbl.trimmed();
+        if (t.isEmpty())
+            return false;
+        const QString enStr = QString::fromLatin1(en);
+        if (t.compare(enStr, Qt::CaseInsensitive) == 0
+            || t.compare(QObject::tr(en), Qt::CaseInsensitive) == 0)
+            return true;
+        const QString ja = ToriGraphFullJapaneseTranslator::lookupJapanese(enStr);
+        return !ja.isEmpty() && t.compare(ja, Qt::CaseInsensitive) == 0;
+    };
+    auto isR2Label = [](const QString &lbl) {
+        return lbl.contains(QStringLiteral("R^2"), Qt::CaseInsensitive);
+    };
+    const QVariant layoutParams = resultTable->property("torigraph_fit_summary_params");
+    const bool ownLayout = layoutParams.isValid() && layoutParams.toInt() == p;
+    const bool layoutKnown = (ownLayout && resultTable->numRows() >= p + 4)
+            // A sheet read back from a project file has lost the property.
+            || resultTable->numRows() == p + 4;
+    const bool fixedLayout = paramLblCol && layoutKnown && isR2Label(paramLblCol->textAt(p))
+            && labelIs(paramLblCol->textAt(p + 1), "Reduced Chi^2")
+            && labelIs(paramLblCol->textAt(p + 2), "RSS")
+            && labelIs(paramLblCol->textAt(p + 3), "Degrees of freedom");
+    // No row was deleted (the sheet still has all p + 4 rows, layoutKnown for the parameters):
+    // a value that finds no row here sits under a label the user rewrote, so the sheet is
+    // flagged as stale below (R4C-01). With fewer rows the user removed a row on purpose and
+    // the missing value is not flagged.
+    const bool allRowsPresent = resultTable->numRows() >= p + 4;
+    bool staleRows = false;
+
+    QSet<int> paramRows;
+    QSet<QString> paramNameSet;
     for (int i = 0; i < p; ++i) {
-        if (i < names.size() && resultTable->column(0)) {
-            if (resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text)
-                resultTable->column(0)->setTextAt(i, names[i]);
+        const QString nm = (i < names.size()) ? names[i] : QStringLiteral("p%1").arg(i + 1);
+        paramNameSet.insert(nm.trimmed());
+        int row = -1;
+        if (!paramLblCol) {
+            // No label column to check against: legacy behaviour, by position.
+            row = i;
+        } else {
+            const QString lbl = paramLblCol->textAt(i).trimmed();
+            const bool emptyRow = lbl.isEmpty()
+                    && (!resultTable->column(1) || resultTable->column(1)->isInvalid(i));
+            if (!paramRows.contains(i) && lbl == nm.trimmed()) {
+                row = i;
+            } else {
+                for (int r = 0; r < resultTable->numRows(); ++r) {
+                    if (!paramRows.contains(r) && paramLblCol->textAt(r).trimmed() == nm.trimmed()) {
+                        row = r;
+                        break;
+                    }
+                }
+                // A row added for a new parameter (the sheet was shorter) is still empty.
+                if (row < 0 && emptyRow && !paramRows.contains(i))
+                    row = i;
+                // R4C-01: on an untouched layout a parameter row the user relabelled (A ->
+                // "slope" in Japanese) is still the row of parameter i: write it by position and keep the
+                // user's label. The rows of a moved layout are never written by position.
+                // When the user rewrote the statistic labels as well, the layout can no longer
+                // be told apart from one moved by an insert/delete, so the relabelled row is
+                // left alone and the sheet is flagged as stale instead.
+                if (row < 0 && fixedLayout && !paramRows.contains(i))
+                    row = i;
+            }
         }
+        if (row < 0) {
+            if (paramLblCol && layoutKnown)
+                staleRows = true;
+            continue;
+        }
+        paramRows.insert(row);
+        if (paramLblCol && paramLblCol->textAt(row).trimmed().isEmpty())
+            paramLblCol->setTextAt(row, nm);
         if (resultTable->column(1)
             && resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
-            resultTable->column(1)->setValueAt(i, vals[static_cast<size_t>(i)]);
+            resultTable->column(1)->setValueAt(row, vals[static_cast<size_t>(i)]);
         }
         if (resultTable->numCols() >= 3 && resultTable->column(2)
             && resultTable->column(2)->columnMode() == SciDAVis::ColumnMode::Numeric
             && i < static_cast<int>(errs.size())) {
-            resultTable->column(2)->setValueAt(i, errs[static_cast<size_t>(i)]);
+            resultTable->column(2)->setValueAt(row, errs[static_cast<size_t>(i)]);
         }
     }
     if (resultTable->column(0)
         && resultTable->column(0)->columnMode() == SciDAVis::ColumnMode::Text
         && resultTable->column(1)
         && resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
-        for (int r = p; r < resultTable->numRows(); ++r) {
-            const QString lbl = resultTable->column(0)->textAt(r);
-            if (r == p && (lbl.contains(QStringLiteral("R^2"), Qt::CaseInsensitive) || lbl.isEmpty())) {
-                if (lbl.isEmpty())
-                    resultTable->column(0)->setTextAt(r, QObject::tr("R^2 (COD)"));
-                resultTable->column(1)->setValueAt(r, r2);
-            } else if (lbl.contains(QStringLiteral("Chi^2"), Qt::CaseInsensitive)
-                       && std::isfinite(chi2dof)) {
-                resultTable->column(1)->setValueAt(r, chi2dof);
-            } else if ((lbl.contains(QStringLiteral("Degrees of Freedom"), Qt::CaseInsensitive)
-                        || lbl.compare(QStringLiteral("DOF"), Qt::CaseInsensitive) == 0)
-                       && dof >= 0) {
-                resultTable->column(1)->setValueAt(r, double(dof));
-            } else if ((lbl.contains(QStringLiteral("Residual Sum"), Qt::CaseInsensitive)
-                        || lbl.compare(QStringLiteral("RSS"), Qt::CaseInsensitive) == 0)
-                       && std::isfinite(rss)) {
-                resultTable->column(1)->setValueAt(r, rss);
+        // The statistic rows are written by position only on an untouched layout (fixedLayout
+        // above). A sheet whose rows were moved by the user (a row inserted above R^2, R2C-03)
+        // falls back to the search by label, so no value lands in a row the user typed.
+        Column *lblCol = resultTable->column(0);
+        Column *valCol = resultTable->column(1);
+        auto setOrInvalid = [&](int row, double v) {
+            if (std::isfinite(v))
+                valCol->setValueAt(row, v);
+            else
+                valCol->setInvalid(row, true);
+        };
+        if (fixedLayout) {
+            setOrInvalid(p, r2);
+            setOrInvalid(p + 1, chi2dof);
+            setOrInvalid(p + 2, rss);
+            if (dof >= 0)
+                valCol->setValueAt(p + 3, double(dof));
+        } else {
+            // Search by label over the whole sheet (a deleted parameter row moves R^2 above row
+            // p, R3C-01), skipping the parameter rows found above.
+            int r2Row = -1;
+            bool chi2Found = false, rssFound = false, dofFound = false;
+            for (int r = 0; r < resultTable->numRows(); ++r) {
+                if (paramRows.contains(r) || paramNameSet.contains(lblCol->textAt(r).trimmed()))
+                    continue;
+                const QString lbl = lblCol->textAt(r);
+                if (labelIs(lbl, "Reduced Chi^2")
+                    || lbl.contains(QStringLiteral("Chi^2"), Qt::CaseInsensitive)) {
+                    chi2Found = true;
+                    if (std::isfinite(chi2dof))
+                        valCol->setValueAt(r, chi2dof);
+                } else if (labelIs(lbl, "RSS")
+                           || lbl.contains(QStringLiteral("Residual Sum"), Qt::CaseInsensitive)) {
+                    rssFound = true;
+                    if (std::isfinite(rss))
+                        valCol->setValueAt(r, rss);
+                } else if (labelIs(lbl, "Degrees of freedom")
+                           || lbl.contains(QStringLiteral("Degrees of Freedom"),
+                                           Qt::CaseInsensitive)
+                           || lbl.trimmed().compare(QStringLiteral("DOF"), Qt::CaseInsensitive)
+                                   == 0) {
+                    dofFound = true;
+                    if (dof >= 0)
+                        valCol->setValueAt(r, double(dof));
+                } else if (r2Row < 0 && isR2Label(lbl)) {
+                    r2Row = r;
+                    valCol->setValueAt(r, r2);
+                }
             }
+            // A sheet without any R^2 row: the row right after the parameters takes it, but
+            // only when the user left that row empty.
+            if (r2Row < 0 && p < resultTable->numRows() && !paramRows.contains(p)
+                && lblCol->textAt(p).trimmed().isEmpty() && valCol->isInvalid(p)) {
+                lblCol->setTextAt(p, QObject::tr("R^2 (COD)"));
+                valCol->setValueAt(p, r2);
+                r2Row = p;
+            }
+            // R4C-01: a sheet of ours (the layout property is set) that still has all its rows
+            // but whose statistic labels were rewritten by the user: the values found no row,
+            // so they are stale. Sheets of other layouts may simply lack a statistic row and
+            // are not flagged.
+            if (ownLayout && allRowsPresent
+                && (r2Row < 0 || (!chi2Found && std::isfinite(chi2dof))
+                    || (!rssFound && std::isfinite(rss)) || (!dofFound && dof >= 0)))
+                staleRows = true;
+        }
+    }
+
+    // R4C-01: some values found no row although no row was deleted (the user rewrote their
+    // labels and the layout could not be confirmed). Flag the sheet like a static result whose
+    // source changed, instead of keeping the old values silently. Every recalculation clears
+    // the flag first (clearStaleMarker), so it goes away once all values land again.
+    if (staleRows) {
+        resultTable->setProperty("torigraph_recalc_stale", true);
+        const QString lbl = resultTable->windowLabel();
+        if (!hasStaleMarker(lbl)) {
+            resultTable->setWindowLabel(lbl.isEmpty() ? QStringLiteral("[Stale]")
+                                                      : QStringLiteral("%1 [Stale]").arg(lbl));
         }
     }
 }
@@ -473,7 +619,7 @@ void RecalcManager::endDeferAutoRecalc()
         if (!Table::isUndoRedoReplaying()) {
             QVector<int> autoDirtyIds;
             for (const RecalcLink &lnk : d_links) {
-                if (isLinkAlive(lnk) && lnk.dirty && lnk.mode == Auto)
+                if (isLinkAlive(lnk) && lnk.dirty && effectiveMode(lnk) == Auto)
                     autoDirtyIds.append(lnk.id);
             }
             for (int id : autoDirtyIds)
@@ -503,15 +649,25 @@ void RecalcManager::pruneDeadLinks()
     }
 }
 
+RecalcManager::RecalcMode RecalcManager::effectiveMode(const RecalcLink &lnk) const
+{
+    return static_cast<RecalcMode>(std::max(int(lnk.mode), int(d_mode)));
+}
+
 void RecalcManager::setRecalcMode(RecalcMode mode)
 {
+    // The global switch is layered over the links' own modes instead of overwriting them, so
+    // switching it back restores every link to the mode chosen for it (N1-01).
     d_mode = mode;
-    for (RecalcLink &lnk : d_links)
-        lnk.mode = mode;
     pruneDeadLinks();
 
-    if (d_mode == Auto && hasDirtyLinks())
-        recalculateAll();
+    QVector<int> autoDirtyIds;
+    for (const RecalcLink &lnk : d_links) {
+        if (isLinkAlive(lnk) && lnk.dirty && effectiveMode(lnk) == Auto)
+            autoDirtyIds.append(lnk.id);
+    }
+    for (int id : autoDirtyIds)
+        executeLinkById(id);
 
     QList<Graph *> graphs;
     for (const RecalcLink &lnk : d_links) {
@@ -528,6 +684,12 @@ RecalcManager::RecalcMode RecalcManager::linkRecalcMode(int linkId) const
     return idx >= 0 ? d_links[idx].mode : d_mode;
 }
 
+RecalcManager::RecalcMode RecalcManager::effectiveLinkRecalcMode(int linkId) const
+{
+    const int idx = findLinkIndexById(linkId);
+    return idx >= 0 ? effectiveMode(d_links[idx]) : d_mode;
+}
+
 void RecalcManager::setLinkRecalcMode(int linkId, RecalcMode mode)
 {
     const int idx = findLinkIndexById(linkId);
@@ -535,10 +697,56 @@ void RecalcManager::setLinkRecalcMode(int linkId, RecalcMode mode)
         return;
     d_links[idx].mode = mode;
     QPointer<Graph> g = d_links[idx].graph;
-    if (mode == Auto && d_links[idx].dirty)
+    if (effectiveMode(d_links[idx]) == Auto && d_links[idx].dirty)
         executeLinkById(linkId);
     if (g)
         updateLockBadge(g.data());
+}
+
+void RecalcManager::setGraphRecalcMode(Graph *g, RecalcMode mode)
+{
+    if (!g)
+        return;
+    QPointer<Graph> guard(g);
+    QVector<int> ids;
+    for (RecalcLink &lnk : d_links) {
+        if (lnk.graph.data() == g) {
+            lnk.mode = mode;
+            ids.append(lnk.id);
+        }
+    }
+    for (int id : ids) {
+        const int idx = findLinkIndexById(id);
+        if (idx >= 0 && isLinkAlive(d_links[idx]) && d_links[idx].dirty
+            && effectiveMode(d_links[idx]) == Auto)
+            executeLinkById(id);
+    }
+    if (guard)
+        updateLockBadge(guard.data());
+}
+
+QVector<int> RecalcManager::linkIds(Graph *g) const
+{
+    QVector<int> ids;
+    for (const RecalcLink &lnk : d_links) {
+        if (!isLinkAlive(lnk))
+            continue;
+        if (g ? lnk.graph.data() == g : lnk.graph.isNull())
+            ids.append(lnk.id);
+    }
+    return ids;
+}
+
+QVariantMap RecalcManager::linkParams(int linkId) const
+{
+    const int idx = findLinkIndexById(linkId);
+    return idx >= 0 ? d_links[idx].params : QVariantMap();
+}
+
+Table *RecalcManager::linkResultTable(int linkId) const
+{
+    const int idx = findLinkIndexById(linkId);
+    return idx >= 0 ? d_links[idx].resultTable.data() : nullptr;
 }
 
 int RecalcManager::findLinkIndexById(int id) const
@@ -635,7 +843,7 @@ void RecalcManager::connectLinkSources(Graph *g, Table *srcTable, Table *resultT
 int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTable,
                                 const QString &srcCurveTitle, const QString &outCurveTitle,
                                 OpType op, const QVariantMap &params, Table *resultTable,
-                                RecalcMode mode)
+                                RecalcMode mode, Table *plotTable)
 {
     ApplicationWindow *effApp = app ? app : d_app.data();
     if (effApp)
@@ -683,14 +891,19 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
 
     QPointer<Graph> gGuard(g);
 
-    // Update in place if an identical link already exists
+    // Update in place if an identical link already exists. A link without an output curve on
+    // the graph (integration not plotted, derivative drawn on a graph of its own) is only the
+    // same link if it writes to the same result sheet / plot table: running the operation again
+    // with another range makes a second result, which must keep its own link (N1-02).
     for (int i = 0; i < d_links.size(); ++i) {
         RecalcLink &existing = d_links[i];
+        const bool sameOutput = !effOut.isEmpty()
+                ? (existing.outCurveTitle == effOut || existing.desiredOutTitle == outCurveTitle)
+                : (existing.resultTable == resultTable && existing.plotTable == plotTable
+                   && (existing.outCurveTitle.isEmpty() || existing.params == params));
         const bool sameTarget = g
                 ? (existing.graph == g && existing.srcTable == effSrcTable
-                   && existing.srcCurveTitle == resolvedSrc && existing.op == op
-                   && (effOut.isEmpty() || existing.outCurveTitle == effOut
-                       || existing.desiredOutTitle == outCurveTitle))
+                   && existing.srcCurveTitle == resolvedSrc && existing.op == op && sameOutput)
                 : (existing.graph.isNull() && existing.srcTable == effSrcTable
                    && existing.resultTable == resultTable && existing.op == op);
         if (sameTarget) {
@@ -698,6 +911,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
             existing.app = effApp;
             existing.params = params;
             existing.resultTable = resultTable;
+            existing.plotTable = plotTable;
             existing.mode = mode;
             if (!outCurveTitle.isEmpty())
                 existing.desiredOutTitle = outCurveTitle;
@@ -725,6 +939,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
     link.op = op;
     link.params = params;
     link.resultTable = resultTable;
+    link.plotTable = plotTable;
     link.mode = mode;
     link.dirty = false;
 
@@ -814,7 +1029,7 @@ int RecalcManager::recalculateAll(Graph *filterGraph)
     QVector<int> linkIds;
     linkIds.reserve(d_links.size());
     for (const RecalcLink &lnk : d_links) {
-        if (!isLinkAlive(lnk) || lnk.mode == Disabled)
+        if (!isLinkAlive(lnk) || effectiveMode(lnk) == Disabled)
             continue;
         if (filterGraph && lnk.graph != filterGraph)
             continue;
@@ -823,7 +1038,7 @@ int RecalcManager::recalculateAll(Graph *filterGraph)
 
     for (int id : linkIds) {
         const int idx = findLinkIndexById(id);
-        if (idx < 0 || !isLinkAlive(d_links[idx]) || d_links[idx].mode == Disabled)
+        if (idx < 0 || !isLinkAlive(d_links[idx]) || effectiveMode(d_links[idx]) == Disabled)
             continue;
         QPointer<Graph> gPtr = d_links[idx].graph;
         if (executeLinkById(id)) {
@@ -886,7 +1101,7 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
         if (curIdx < 0 || !isLinkAlive(d_links[curIdx]))
             continue;
 
-        const RecalcMode effMode = d_links[curIdx].mode;
+        const RecalcMode effMode = effectiveMode(d_links[curIdx]);
         if (effMode == Disabled)
             continue;
 
@@ -1068,6 +1283,19 @@ bool RecalcManager::executeLink(RecalcLink &link)
     const QString wsYCol = link.params.value(QStringLiteral("yCol")).toString();
     const int wsStartRow = link.params.value(QStringLiteral("startRow"), 0).toInt();
     const int wsEndRow = link.params.value(QStringLiteral("endRow"), -1).toInt();
+    // X window of a worksheet link: the stored range, or every X when the link was saved with
+    // an automatic (full) range (N1-05). readTableXYData() keeps only xFrom <= x <= xTo, so the
+    // automatic range must be open on both sides, not [0, 0].
+    double wsXLo = -std::numeric_limits<double>::infinity();
+    double wsXHi = std::numeric_limits<double>::infinity();
+    if (link.params.contains(QStringLiteral("xFrom")) && link.params.contains(QStringLiteral("xTo"))) {
+        const double lo = link.params.value(QStringLiteral("xFrom")).toDouble();
+        const double hi = link.params.value(QStringLiteral("xTo")).toDouble();
+        if (lo < hi) {
+            wsXLo = lo;
+            wsXHi = hi;
+        }
+    }
 
     auto runOp = [&]() -> bool {
     struct NonInteractiveScopeGuard
@@ -1106,8 +1334,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
                     ? fitter.setDataFromCurve(srcCurve, xFrom, xTo)
                     : fitter.setDataFromCurve(srcCurve);
         } else {
-            dataOk = fitter.setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, xFrom,
-                                             xTo);
+            dataOk = fitter.setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, wsXLo,
+                                             wsXHi);
         }
         if (!dataOk || fitter.error())
             return false;
@@ -1146,8 +1374,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
                     ? fitter.setDataFromCurve(cTitle, xFrom, xTo)
                     : fitter.setDataFromCurve(cTitle);
         } else {
-            dataOk = fitter.setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, xFrom,
-                                             xTo);
+            dataOk = fitter.setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, wsXLo,
+                                             wsXHi);
         }
         if (!dataOk || fitter.error())
             return false;
@@ -1208,6 +1436,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
         fitVals = fitter.results();
         fitErrs = fitter.errors();
         fitR2 = fitter.rSquare();
+        fitChi2 = fitter.reducedChiSquare();
+        fitDof = fitter.degreesOfFreedom();
+        fitRss = fitter.rss();
         summaryBoxText = fitter.formatFitSummaryBoxText();
         break;
     }
@@ -1237,6 +1468,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
         fitVals = fitter.results();
         fitErrs = fitter.errors();
         fitR2 = fitter.rSquare();
+        fitChi2 = fitter.reducedChiSquare();
+        fitDof = fitter.degreesOfFreedom();
+        fitRss = fitter.rss();
         summaryBoxText = fitter.formatFitSummaryBoxText();
         break;
     }
@@ -1246,16 +1480,18 @@ bool RecalcManager::executeLink(RecalcLink &link)
                              .toInt();
         std::unique_ptr<SmoothFilter> sf;
         if (g) {
-            sf.reset(new SmoothFilter(app, g, srcCurve, method));
-        } else {
+            // The X range chosen in the dialog is part of the link (N1-07); without one the
+            // whole curve is smoothed.
             const bool hasRange = link.params.contains(QStringLiteral("xFrom"))
                     && link.params.contains(QStringLiteral("xTo"));
-            const double xFrom = link.params.value(QStringLiteral("xFrom"), 0.0).toDouble();
-            const double xTo = link.params.value(QStringLiteral("xTo"), 0.0).toDouble();
+            const double xFrom = link.params.value(QStringLiteral("xFrom")).toDouble();
+            const double xTo = link.params.value(QStringLiteral("xTo")).toDouble();
+            sf.reset((hasRange && xFrom < xTo)
+                             ? new SmoothFilter(app, g, srcCurve, xFrom, xTo, method)
+                             : new SmoothFilter(app, g, srcCurve, method));
+        } else {
             sf.reset(new SmoothFilter(app, method));
-            sf->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow,
-                                 (hasRange && xFrom < xTo) ? xFrom : 0.0,
-                                 (hasRange && xFrom < xTo) ? xTo : 0.0);
+            sf->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, wsXLo, wsXHi);
             sf->setPlotResult(false);
         }
         sf->setSilent(true);
@@ -1307,9 +1543,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
                                : new Differentiation(app, g, srcCurve));
         } else {
             diff.reset(new Differentiation(app, static_cast<Graph *>(nullptr)));
-            diff->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow,
-                                   (hasRange && xFrom < xTo) ? xFrom : 0.0,
-                                   (hasRange && xFrom < xTo) ? xTo : 0.0);
+            diff->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, wsXLo, wsXHi);
         }
         diff->setSilent(true);
         diff->setPlotResult(false);
@@ -1561,9 +1795,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
                                  : new Interpolation(app, g, srcCurve, method));
         } else {
             interp.reset(new Interpolation(app, method));
-            interp->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow,
-                                     (hasRange && xFrom < xTo) ? xFrom : 0.0,
-                                     (hasRange && xFrom < xTo) ? xTo : 0.0);
+            interp->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, wsXLo, wsXHi);
             interp->setPlotResult(false);
         }
         interp->setSilent(true);
@@ -1592,9 +1824,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
                                 : new Integration(app, g, srcCurve));
         } else {
             integ.reset(new Integration(app, static_cast<Graph *>(nullptr)));
-            integ->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow,
-                                    (hasRange && xFrom < xTo) ? xFrom : 0.0,
-                                    (hasRange && xFrom < xTo) ? xTo : 0.0);
+            integ->setDataFromTable(srcTbl, wsXCol, wsYCol, wsStartRow, wsEndRow, wsXLo, wsXHi);
         }
         integ->setSilent(true);
         integ->setMethod(static_cast<Integration::InterpolationMethod>(method));
@@ -1633,7 +1863,7 @@ bool RecalcManager::executeLink(RecalcLink &link)
         for (const RecalcLink &other : d_links) {
             if (other.id == link.id)
                 continue;
-            if (other.srcTable == t || other.resultTable == t)
+            if (other.srcTable == t || other.resultTable == t || other.plotTable == t)
                 return true;
         }
         if (app) {
@@ -1731,6 +1961,10 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     if (addedCurves.isEmpty() && allowNoCurve) {
         link.lastError.clear();
+        // The derivative drawn on a graph of its own reads a hidden table: rewrite it so that
+        // the derivative graph follows the source (N1-03).
+        if (link.plotTable && link.op == OpDifferentiate && !diffOutX.empty())
+            syncXYResultTable(link.plotTable.data(), diffOutX, diffOutY);
         clearStaleMarker(link.resultTable.data());
         if (link.resultTable && !fitVals.empty()) {
             updateFitSummaryTable(link.resultTable.data(), fitParamNames, fitVals, fitErrs, fitR2,
@@ -1915,17 +2149,17 @@ void RecalcManager::updateLockBadge(Graph *g)
     const int nActive = activeLinkCount(g);
     bool anyEnabled = false;
     bool anyAuto = false;
-    bool allManual = true;
     for (const RecalcLink &lnk : d_links) {
-        if (!isLinkAlive(lnk) || lnk.graph != g || lnk.mode == Disabled)
+        if (!isLinkAlive(lnk) || lnk.graph != g || effectiveMode(lnk) == Disabled)
             continue;
         anyEnabled = true;
-        if (lnk.mode == Auto) {
+        if (effectiveMode(lnk) == Auto)
             anyAuto = true;
-            allManual = false;
-        }
     }
-    if (nActive <= 0 || !anyEnabled) {
+    // A graph whose own links were all switched off from the badge keeps a (grey) badge, so
+    // that the menu to switch them on again stays reachable (N1-01). The badge is hidden only
+    // when the graph has no links or the global switch turned recalculation off.
+    if (nActive <= 0 || (!anyEnabled && d_mode == Disabled)) {
         if (badge)
             badge->hide();
         g->setProperty("recalcLockBadgeText", QString());
@@ -1943,10 +2177,18 @@ void RecalcManager::updateLockBadge(Graph *g)
             if (!safeG)
                 return;
             Graph *grp = safeG.data();
-            if (hasDirtyLinks(grp) && lastError(grp).isEmpty()) {
+            bool anyRunnable = false;
+            for (const RecalcLink &lnk : d_links) {
+                if (isLinkAlive(lnk) && lnk.graph == grp && effectiveMode(lnk) != Disabled)
+                    anyRunnable = true;
+            }
+            // A click on a pending badge recalculates; switched-off links cannot be run, so the
+            // menu (to switch them on) opens instead.
+            if (anyRunnable && hasDirtyLinks(grp) && lastError(grp).isEmpty()) {
                 recalculateAll(grp);
                 return;
             }
+            // The checks show the modes chosen for this graph's links (not the global switch).
             bool curAnyEnabled = false;
             bool curAnyAuto = false;
             bool curAllManual = true;
@@ -1995,12 +2237,13 @@ void RecalcManager::updateLockBadge(Graph *g)
                 return;
             if (actionId == 1)
                 recalculateAll(safeG.data());
+            // Only this graph's links: other graphs and the worksheet links keep their modes.
             else if (actionId == 2)
-                setRecalcMode(Auto);
+                setGraphRecalcMode(safeG.data(), Auto);
             else if (actionId == 3)
-                setRecalcMode(Manual);
+                setGraphRecalcMode(safeG.data(), Manual);
             else if (actionId == 4)
-                setRecalcMode(Disabled);
+                setGraphRecalcMode(safeG.data(), Disabled);
             else if (actionId == 5)
                 removeLinksForGraph(safeG.data());
         });
@@ -2013,7 +2256,14 @@ void RecalcManager::updateLockBadge(Graph *g)
 
     const QString errText = lastError(g);
 
-    if (!errText.isEmpty()) {
+    if (!anyEnabled) {
+        text = QStringLiteral("[Recalc Off]");
+        state = QStringLiteral("Disabled");
+        style = QStringLiteral(
+                "QPushButton { background-color: rgba(120, 120, 120, 210); color: #ffffff; "
+                "font-weight: bold; font-size: 9pt; border: 1px solid #505050; "
+                "border-radius: 4px; padding: 2px 6px; }");
+    } else if (!errText.isEmpty()) {
         text = QStringLiteral("[Recalc Error !]");
         state = QStringLiteral("Error");
         style = QStringLiteral(
@@ -2087,6 +2337,8 @@ QString RecalcManager::serializeLinksXml(const QVector<const RecalcLink *> &link
         w.writeAttribute(QStringLiteral("desiredOut"), lnk.desiredOutTitle);
         w.writeAttribute(QStringLiteral("resultTable"),
                          lnk.resultTable ? lnk.resultTable->name() : QString());
+        if (lnk.plotTable)
+            w.writeAttribute(QStringLiteral("plotTable"), lnk.plotTable->name());
         w.writeAttribute(QStringLiteral("dirty"), lnk.dirty ? QStringLiteral("1")
                                                             : QStringLiteral("0"));
         const int smIdx =
@@ -2137,15 +2389,30 @@ void RecalcManager::restoreLinkXmlForGraph(ApplicationWindow *app, Graph *g, con
     restoreLinksXmlInternal(app, g, xml);
 }
 
-void RecalcManager::restoreWorksheetLinksXml(ApplicationWindow *app, const QString &xml)
+void RecalcManager::restoreWorksheetLinksXml(ApplicationWindow *app, const QString &xml,
+                                             const QStringList &renamedTables)
 {
     const QLatin1String prefix("<ToriWorksheetRecalcLinks>\t");
     const QString payload = xml.startsWith(prefix) ? xml.mid(prefix.size()).trimmed() : xml;
-    restoreLinksXmlInternal(app, nullptr, payload);
+    restoreLinksXmlInternal(app, nullptr, payload, renamedTables);
 }
 
-void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, const QString &xml)
+void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, const QString &xml,
+                                            const QStringList &renamedTables)
 {
+    // Name of a table in this project: a table renamed on appendProject (pairs of saved name,
+    // new name) is looked up by its new name, never by the saved one, which may belong to a
+    // table of the project the file was appended to (N1-06).
+    auto mappedTableName = [&renamedTables](const QString &saved) -> QString {
+        if (saved.isEmpty())
+            return saved;
+        QString out = saved;
+        for (int k = 0; k + 1 < renamedTables.size(); k += 2) {
+            if (renamedTables.at(k) == saved)
+                out = renamedTables.at(k + 1);
+        }
+        return out;
+    };
     if (d_recalculating)
         return;
     ApplicationWindow *effApp = app ? app : d_app.data();
@@ -2153,6 +2420,21 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         d_app = effApp;
     if (!effApp || xml.trimmed().isEmpty())
         return;
+
+    // mappedTableName() already gives the final name, so ApplicationWindow::table() must not apply
+    // its own renamedTables lookup on top: with tables T and T1 appended to a project that
+    // has T, the saved T would go T -> T1 -> T11 and bind to the appended T1 (R2C-01). This
+    // is the same "remap once, then look up with the lookup disabled" rule as the curve
+    // restore of ApplicationWindow_ProjectIO.cpp. Without a rename list (graph links, plain
+    // loads) table() keeps its usual lookup.
+    auto findTable = [&renamedTables, effApp](const QString &name) -> Table * {
+        if (name.isEmpty())
+            return nullptr;
+        if (renamedTables.isEmpty())
+            return effApp->table(name);
+        ApplicationWindowInternal::ScopedDisableRenamedLookup guard;
+        return effApp->table(name);
+    };
 
     pruneDeadLinks();
 
@@ -2184,8 +2466,10 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         const QVector<int> textKeys = g ? g->textMarkerKeys() : QVector<int>();
         if (g && smOk && smIdx >= 0 && smIdx < textKeys.size())
             link.summaryMarkerId = textKeys.at(smIdx);
-        const QString srcTblName = a.value(QLatin1String("srcTable")).toString();
-        const QString resTblName = a.value(QLatin1String("resultTable")).toString();
+        const QString savedSrcTblName = a.value(QLatin1String("srcTable")).toString();
+        const QString srcTblName = mappedTableName(savedSrcTblName);
+        const QString resTblName = mappedTableName(a.value(QLatin1String("resultTable")).toString());
+        const QString plotTblName = mappedTableName(a.value(QLatin1String("plotTable")).toString());
 
         while (!r.atEnd()) {
             r.readNext();
@@ -2208,19 +2492,19 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         if (!opOk || opInt < int(OpLinearFit) || opInt > int(OpIntegrate))
             continue;
 
-        Table *src = srcTblName.isEmpty() ? nullptr : effApp->table(srcTblName);
+        Table *src = findTable(srcTblName);
         if (!src && g) {
             if (auto *dc = dynamic_cast<DataCurve *>(g->curve(link.srcCurveTitle)))
                 src = dc->table();
         }
         if (!src)
             continue; // the source table is gone; nothing to link to
-        Table *res = resTblName.isEmpty() ? nullptr : effApp->table(resTblName);
+        Table *res = findTable(resTblName);
         if (!g && !res)
             continue; // graphless link requires its result table
 
-        if (!srcTblName.isEmpty() && src->name() != srcTblName) {
-            const QString oldPrefix = srcTblName + QLatin1Char('_');
+        if (!savedSrcTblName.isEmpty() && src->name() != savedSrcTblName) {
+            const QString oldPrefix = savedSrcTblName + QLatin1Char('_');
             const QString newPrefix = src->name() + QLatin1Char('_');
             auto remapPrefix = [&](QString &title) {
                 if (title.startsWith(oldPrefix))
@@ -2237,6 +2521,7 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         link.graph = g;
         link.srcTable = src;
         link.resultTable = res;
+        link.plotTable = findTable(plotTblName);
 
         int found = -1;
         for (int i = 0; i < d_links.size(); ++i) {
@@ -2248,8 +2533,8 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
                         && (ex.desiredOutTitle == link.desiredOutTitle
                             || ex.outCurveTitle == link.desiredOutTitle));
             if (ex.graph.data() == g && ex.op == link.op && ex.srcTable.data() == src
-                && ex.resultTable.data() == res && ex.srcCurveTitle == link.srcCurveTitle
-                && sameOut) {
+                && ex.resultTable.data() == res && ex.plotTable == link.plotTable
+                && ex.srcCurveTitle == link.srcCurveTitle && sameOut) {
                 found = i;
                 break;
             }
@@ -2337,6 +2622,26 @@ void RecalcManager::notifyColumnRenamed(const QString &tblName, const QString &o
             lnk.desiredOutTitle = lnk.outCurveTitle;
         for (QString &extra : lnk.extraCurveTitles)
             rewriteTitleRef(g, extra, mapper, owners, nullptr);
+    }
+
+    // Worksheet links name their input columns by short name in the parameters; follow the
+    // rename so that the recalculation reads the same column (N1-08).
+    const QString oldShort = oldCol.startsWith(tblPrefix) ? oldCol.mid(tblPrefix.size()) : oldCol;
+    const QString newShort = newCol.startsWith(tblPrefix) ? newCol.mid(tblPrefix.size()) : newCol;
+    for (RecalcLink &lnk : d_links) {
+        if (!lnk.graph.isNull() || !lnk.srcTable || lnk.srcTable->name() != tblName)
+            continue;
+        bool changed = false;
+        for (const QString &key : { QStringLiteral("xCol"), QStringLiteral("yCol") }) {
+            if (lnk.params.value(key).toString() == oldShort) {
+                lnk.params.insert(key, newShort);
+                changed = true;
+            }
+        }
+        if (changed)
+            lnk.srcCurveTitle = QStringLiteral("%1:%2").arg(
+                    lnk.params.value(QStringLiteral("xCol")).toString(),
+                    lnk.params.value(QStringLiteral("yCol")).toString());
     }
 }
 
@@ -3248,6 +3553,8 @@ Table *RecalcManager::writeFitResultSheet(ApplicationWindow *app, Table *srcTabl
     sheet->column(0)->setTextAt(p + 3, QObject::tr("Degrees of freedom"));
     sheet->column(1)->setValueAt(p + 3, double(std::max(0, dof)));
     sheet->column(2)->setInvalid(p + 3, true);
+    // Layout key for the recalculation: the summary rows follow the p parameter rows.
+    sheet->setProperty("torigraph_fit_summary_params", p);
 
     return sheet;
 }
@@ -3654,6 +3961,7 @@ void XFunctionDialogFrame::onGraphDataRangeChanged()
     const double s = d_graph->selectedXStartValue();
     const double e = d_graph->selectedXEndValue();
     applyRangeDisplay(qMin(s, e), qMax(s, e));
+    d_range_auto = false; // a range picked with the data selectors is the user's choice
 }
 
 void XFunctionDialogFrame::updateRangeFromCurrentSelection()
@@ -3667,6 +3975,17 @@ void XFunctionDialogFrame::updateRangeFromCurrentSelection()
             double s = 0.0, e = 1.0;
             d_graph->range(ci, s, e);
             applyRangeDisplay(qMin(s, e), qMax(s, e));
+            // Graph::range() returns the span of the data selectors when they sit on this
+            // curve. A span narrower than the curve is the user's choice and is stored with the
+            // link; only the whole curve is left automatic (R2C-02).
+            bool wholeCurve = true;
+            if (d_graph->rangeSelectorsEnabled()) {
+                if (QwtPlotCurve *c = d_graph->curve(ci)) {
+                    if (c->dataSize() > 0)
+                        wholeCurve = qMin(s, e) <= c->minXValue() && qMax(s, e) >= c->maxXValue();
+                }
+            }
+            d_range_auto = wholeCurve;
         }
     } else if (Table *t = selectedTable()) {
         std::vector<double> xv, yv;
@@ -3677,6 +3996,7 @@ void XFunctionDialogFrame::updateRangeFromCurrentSelection()
                     std::numeric_limits<double>::infinity(), false, xv, yv, idx)) {
             auto mm = std::minmax_element(xv.cbegin(), xv.cend());
             applyRangeDisplay(*mm.first, *mm.second);
+            d_range_auto = true;
         }
     }
 }
@@ -3699,6 +4019,39 @@ void XFunctionDialogFrame::applyRangeDisplay(double lo, double hi)
 void XFunctionDialogFrame::setRangeFromExact(double lo, double hi)
 {
     applyRangeDisplay(lo, hi);
+    d_range_auto = false;
+}
+
+bool XFunctionDialogFrame::isRangeAuto() const
+{
+    if (!d_from_edit || !d_to_edit)
+        return true;
+    return d_range_auto && d_from_edit->text().trimmed() == d_default_from_text
+            && d_to_edit->text().trimmed() == d_default_to_text;
+}
+
+bool XFunctionDialogFrame::rowsRunToEnd() const
+{
+    return !d_row_to || d_row_to->value() >= d_row_to->maximum();
+}
+
+void XFunctionDialogFrame::writeRangeParams(QVariantMap &params, double xFrom, double xTo,
+                                            bool worksheetInput) const
+{
+    if (isRangeAuto()) {
+        params.remove(QStringLiteral("xFrom"));
+        params.remove(QStringLiteral("xTo"));
+        params.insert(QStringLiteral("autoRange"), true);
+    } else {
+        params.insert(QStringLiteral("xFrom"), xFrom);
+        params.insert(QStringLiteral("xTo"), xTo);
+    }
+    if (worksheetInput) {
+        params.insert(QStringLiteral("xCol"), selectedXColumnName());
+        params.insert(QStringLiteral("yCol"), selectedYColumnName());
+        params.insert(QStringLiteral("startRow"), selectedStartRow());
+        params.insert(QStringLiteral("endRow"), rowsRunToEnd() ? -1 : selectedEndRow());
+    }
 }
 
 double XFunctionDialogFrame::effectiveFrom(bool *ok) const
@@ -4038,8 +4391,7 @@ void LinearFitXDialog::accept()
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("points"), pts);
         linkParams.insert(QStringLiteral("apparent"), d_apparent_check->isChecked());
-        linkParams.insert(QStringLiteral("xFrom"), xFrom);
-        linkParams.insert(QStringLiteral("xTo"), xTo);
+        d_frame->writeRangeParams(linkParams, xFrom, xTo, g == nullptr);
         if (g) {
             const QStringList curvesAfter = g->curvesList();
             QString outCurveTitle;
@@ -4064,10 +4416,6 @@ void LinearFitXDialog::accept()
                 }
             }
         } else if (outSheet) {
-            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
-            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
-            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
-            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
             const QString wsLabel = QStringLiteral("%1:%2")
                                             .arg(d_frame->selectedXColumnName(),
                                                  d_frame->selectedYColumnName());
@@ -4235,8 +4583,7 @@ void IntegrationXDialog::accept()
         QVariantMap linkParams;
         linkParams.insert(QStringLiteral("method"), method);
         linkParams.insert(QStringLiteral("plotResult"), plotCurve);
-        linkParams.insert(QStringLiteral("xFrom"), xFrom);
-        linkParams.insert(QStringLiteral("xTo"), xTo);
+        d_frame->writeRangeParams(linkParams, xFrom, xTo, g == nullptr);
         if (g && !curveTitle.isEmpty()) {
             const QStringList curvesAfter = g->curvesList();
             QString outCurveTitle;
@@ -4251,10 +4598,6 @@ void IntegrationXDialog::accept()
                     linkParams, outSheet, rMode);
             linkRegistered = (linkId > 0);
         } else if (!g && outSheet) {
-            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
-            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
-            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
-            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
             const QString wsLabel = QStringLiteral("%1:%2")
                                             .arg(d_frame->selectedXColumnName(),
                                                  d_frame->selectedYColumnName());
@@ -4378,8 +4721,7 @@ void DifferentiationXDialog::accept()
     bool linkRegistered = false;
     if (rMode != RecalcManager::Disabled && srcTbl) {
         QVariantMap linkParams;
-        linkParams.insert(QStringLiteral("xFrom"), xFrom);
-        linkParams.insert(QStringLiteral("xTo"), xTo);
+        d_frame->writeRangeParams(linkParams, xFrom, xTo, g == nullptr);
         if (g && !curveTitle.isEmpty()) {
             const QStringList curvesAfter = g->curvesList();
             QString outCurveTitle;
@@ -4389,15 +4731,13 @@ void DifferentiationXDialog::accept()
                     break;
                 }
             }
+            // The derivative graph made by Differentiation::output() is redrawn from its
+            // hidden table, which the link rewrites on every recalculation (N1-03).
             const int linkId = RecalcManager::instance(d_app)->registerLink(
                     d_app, g, srcTbl, curveTitle, outCurveTitle, RecalcManager::OpDifferentiate,
-                    linkParams, outSheet, rMode);
+                    linkParams, outSheet, rMode, diff->lastPlotTable());
             linkRegistered = (linkId > 0);
         } else if (!g && outSheet) {
-            linkParams.insert(QStringLiteral("xCol"), d_frame->selectedXColumnName());
-            linkParams.insert(QStringLiteral("yCol"), d_frame->selectedYColumnName());
-            linkParams.insert(QStringLiteral("startRow"), d_frame->selectedStartRow());
-            linkParams.insert(QStringLiteral("endRow"), d_frame->selectedEndRow());
             const QString wsLabel = QStringLiteral("%1:%2")
                                             .arg(d_frame->selectedXColumnName(),
                                                  d_frame->selectedYColumnName());

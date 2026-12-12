@@ -1,0 +1,15 @@
+# 検証1（R1重大指摘の独立再現）判定
+- WS-01 再現 S。future_Table.cpp:325-363（351-359 で英字を位置解釈）、列移動 TableView.cpp:1508-1518→future_Table.cpp:2571。自己参照の検出なし
+- WIN-01 再現 S。原因推定: ApplicationWindow.cpp:4594 で子の blockSignals(true) 中に showNormal(4604/4607/4609)→QMdiSubWindow の aboutToActivate 遮断→アクティブ扱い子が2枚→setActiveSubWindow が「既にアクティブ」で無処理。証拠 win01_c_root_title.png（題名バー両方アクティブ描画）
+- AN-01 再現 S。Fit.cpp:4886 insertFitSummaryBoxOnGraph の文字ボックスが再計算と非連結、RecalcEngine.cpp:1422。追加: app.undo でデータ戻してもフィット直線再計算されず
+- AN-02 再現せず（3通り）。ダンプは本物 Graph::saveMarkers+0x112a→QwtPlotMarker::xValue null、Graph_Serialization.cpp:742 marker(d_texts[i]) null未確認。保存経路でもあるため要確認（再現すればS）
+- AN-03 再現 A(S寄り)。ApplicationWindow_Analysis.cpp:840-842、多項式696/平滑化642/補間676/積分721/指数505
+- TB-01 条件付き B〜C。OS上で非アクティブ時のみ activeSubWindow()=null。通常クリックでは起きにくい。_Plots.cpp:5173-5176 を activeWindow()(ApplicationWindow.cpp:2082) にそろえる
+- FILE-01 再現 A。ApplicationWindow.cpp:2867-2885、キャンセル3462/保存失敗3446で新窓未破棄
+- TB-04 再現 A。_Plots.cpp:3914-3920 addText が先に btnPointer をチェック、actionAddText は dataTools 外（_Menus.cpp:338,391-396）、Graph::disableTools(Graph.cpp:1458) が drawTextOn を落とさない。ポインタ後クリックでテキスト挿入
+- WS-04 再現 A。TableDoubleHeaderView.cpp:667-695（サブ行押下も列選択へ）、編集はDCのみ 829-835
+- GR-02 条件付き A。凡例がデータ座標の QwtPlotMarker（Graph_Serialization.cpp:748）、ホイール Plot.cpp:3367〜。拡大で凡例画面外、再スケールで戻らず
+- VIS-22 再現 A。ErrDialog.cpp:325-328 役割未確認で右隣列
+- WS-03 条件付き A。数値有り列で文字入力→invalid、既存値も消える（TableModel.cpp:370-392）。全空列は自動テキスト化
+- 親の裏取り: LY-01 コード確認（MultiLayer.cpp:209-219 clicked→setChecked(true) 後 QPushButton 既定処理でトグル、1444-1458 removeLayer は checked ボタンを探す）
+- 注意: replay の menu_action は & 付き文字列が必要（省くと先頭項目がクリックされる）

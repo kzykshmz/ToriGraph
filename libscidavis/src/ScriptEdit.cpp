@@ -31,6 +31,7 @@
  ***************************************************************************/
 #include "ScriptEdit.h"
 #include "Note.h"
+#include "MenuDisposal.h"
 
 #include <QAction>
 #include <QEvent>
@@ -211,8 +212,7 @@ void ScriptEdit::contextMenuEvent(QContextMenuEvent *e)
         menu->addAction(actionAutoexec);
     }
 
-    qDeleteAll(functionsMenu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly));
-    functionsMenu->clear();
+    MenuDisposal::clearWithSubmenusDeferred(functionsMenu);
     functionsMenu->setTearOffEnabled(true);
     QStringList flist = scriptEnv->mathFunctions();
     QMenu *submenu = NULL;

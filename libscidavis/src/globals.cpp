@@ -119,9 +119,14 @@ int SciDAVis::schemaFileVersion()
 
 QString SciDAVis::schemaVersion()
 {
-    return "SciDAVis " + QString::number((version() & 0xFF0000) >> 16) + "."
-            + QString::number((version() & 0x00FF00) >> 8) + "."
-            + QString::number(version() & 0x0000FF);
+    // The header of saved projects and templates carries the schema version, not the release
+    // version: SciDAVis 3.0.x and older ToriGraph builds decide from this number alone whether the
+    // file stores the line cap / join / custom dash fields (>= 1.24.0) and a relative 3D zoom
+    // (>= 3.0.0). "SciDAVis 1.0.0" made them read a modern file as a pre-1.24 one, so every curve
+    // field after the line style shifted and the 3D zoom was taken as absolute.
+    const int v = schemaFileVersion();
+    return "SciDAVis " + QString::number((v & 0xFF0000) >> 16) + "."
+            + QString::number((v & 0x00FF00) >> 8) + "." + QString::number(v & 0x0000FF);
 }
 
 QString SciDAVis::versionString()

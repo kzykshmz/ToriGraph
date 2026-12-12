@@ -1808,9 +1808,9 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "List built-in Origin-class nonlinear fit models, formulas, and parameter names.",
       "category:str=''", "app.list_fit_models()" },
     { "analysis.fit_linear", "analysis",
-      "Session.fit_linear(*, graph=None, curve=None, table=None, x_col=None, y_col=None, x_min=None, x_max=None, plot_curve=True, fit_label=None)",
-      "Perform weighted/unweighted linear regression returning slope, intercept, errors, R2, Pearson r, and ANOVA p-value.",
-      "graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; x_min:float=null; x_max:float=null; plot_curve:bool=true; fit_label:str=''",
+      "Session.fit_linear(*, graph=None, curve=None, table=None, x_col=None, y_col=None, x_min=None, x_max=None, plot_curve=True, fit_label=None, weighting=None, scale_errors=None, apparent=None, weight_col=None)",
+      "Perform weighted/unweighted linear regression returning slope, intercept, errors, R2, Pearson r, and ANOVA p-value. Without 'weighting', a curve with Y error bars is fitted with instrumental 1/sigma^2 weights and unscaled errors (scale_errors=false), otherwise unweighted; 'weighting' and 'errors_scaled' in the result tell which.",
+      "graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; x_min:float=null; x_max:float=null; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null",
       "res = app.fit_linear(graph=g, x_min=0.0, x_max=0.2)" },
     { "analysis.fit_york", "analysis",
       "Session.fit_york(table=None, x_col=None, y_col=None, x_err_col=None, y_err_col=None)",
@@ -1818,14 +1818,14 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "graph:str=''; table:str=''; x_col:int|str=null; y_col:int|str=null; x_err_col:int|str=''; y_err_col:int|str=''",
       "app.fit_york(tbl, 'X', 'Y', 'sX', 'sY')" },
     { "analysis.fit_polynomial", "analysis",
-      "Session.fit_polynomial(*, order=2, graph=None, curve=None, table=None, x_col=None, y_col=None, plot_curve=True, fit_label=None)",
-      "Fit an N-th order polynomial returning coefficients, errors, R2, and optional fit curve.",
-      "order:int=2; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; plot_curve:bool=true; fit_label:str=''",
+      "Session.fit_polynomial(order=2, *, weighting=None, weight_col=None, scale_errors=None, graph=None, curve=None, table=None, x_col=None, y_col=None, plot_curve=True, fit_label=None)",
+      "Fit an N-th order polynomial returning coefficients, errors, R2, and optional fit curve. Weighting defaults as in analysis.fit_linear; 'weighting' and 'errors_scaled' in the result tell which was used.",
+      "order:int=2; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null",
       "res = app.fit_polynomial(graph=g, order=3)" },
     { "analysis.fit_nonlinear", "analysis",
       "Session.fit_nonlinear(*, model=None, formula=None, graph=None, curve=None, init_params=None, bounds=None, fixed=None, max_iter=1000, plot_curve=True, fit_label=None)",
-      "Fit a built-in nonlinear model ('Gauss'/'Gaussian', 'GaussAmp', 'Lorentz'/'Lorentzian', 'PseudoVoigt1', 'Boltzmann', 'Arrhenius', 'Hollomon', 'Voce') or custom muParser formula.",
-      "model:str=''; formula:str=''; param_names:list=null; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; init_params:dict=null; bounds:dict=null; fixed:list|dict=null; max_iter:int=1000; tolerance:float=1e-7; points:int=200; plot_curve:bool=true; fit_label:str=''",
+      "Fit a built-in nonlinear model ('Gauss'/'Gaussian', 'GaussAmp', 'Lorentz'/'Lorentzian', 'PseudoVoigt1', 'Boltzmann', 'Arrhenius', 'Hollomon', 'Voce') or custom muParser formula. Weighting defaults as in analysis.fit_linear; 'weighting' and 'errors_scaled' in the result tell which was used.",
+      "model:str=''; formula:str=''; param_names:list=null; graph:str=''; curve:int|str=null; table:str=''; x_col:int|str=null; y_col:int|str=null; init_params:dict=null; bounds:dict=null; fixed:list|dict=null; max_iter:int=1000; tolerance:float=1e-7; points:int=200; plot_curve:bool=true; fit_label:str=''; weighting:str=null[none|instrumental|direct|statistical|proportional|variance|dataset]; weight_col:int|str=null; scale_errors:bool=null",
       "res = app.fit_nonlinear(graph=g, model='Gaussian')" },
     { "analysis.fit_global", "analysis",
       "Session.fit_global(*, graph=None, curves=None, model=None, formula=None, shared_params=None, max_iter=200)",
@@ -4793,6 +4793,16 @@ void PythonAutomationServer::onNewTcpConnection()
     if (!d_tcp_server)
         return;
     while (QTcpSocket *sock = d_tcp_server->nextPendingConnection()) {
+        // Connections that have not authenticated are limited in number (and in total), so that
+        // another local process cannot hold an unbounded number of sockets and buffers open.
+        const int pending = d_tcp_buffers.size() - d_authed_tcp_sockets.size();
+        if (d_tcp_buffers.size() >= kMaxTcpConnections || pending >= kMaxTcpPendingAuthConnections) {
+            sock->abort();
+            sock->deleteLater();
+            continue;
+        }
+        // Before rpc.auth, Qt itself buffers at most two request lines' worth of data.
+        sock->setReadBufferSize(2 * qint64(kMaxTcpPreAuthLineBytes));
         d_tcp_buffers.insert(sock, QByteArray());
         connect(sock, &QTcpSocket::readyRead, this, &PythonAutomationServer::onTcpReadyRead);
         connect(sock, &QTcpSocket::disconnected, this, &PythonAutomationServer::onTcpDisconnected);
@@ -4800,6 +4810,60 @@ void PythonAutomationServer::onNewTcpConnection()
             d_tcp_buffers.remove(sock);
             d_authed_tcp_sockets.remove(sock);
         });
+        // rpc.auth must arrive within the timeout; the timer dies with the socket.
+        QTimer::singleShot(d_tcp_auth_timeout_ms, sock, [this, sock]() {
+            if (d_tcp_buffers.contains(sock) && !d_authed_tcp_sockets.contains(sock))
+                dropTcpSocket(sock);
+        });
+    }
+}
+
+void PythonAutomationServer::dropTcpSocket(QTcpSocket *sock)
+{
+    if (!sock)
+        return;
+    sock->disconnect(this);
+    d_tcp_buffers.remove(sock);
+    d_authed_tcp_sockets.remove(sock);
+    sock->abort();
+    sock->deleteLater();
+}
+
+void PythonAutomationServer::rejectUnauthenticatedTcpLine(QTcpSocket *sock)
+{
+    QPointer<QTcpSocket> sockGuard(sock);
+    if (!sockGuard || !d_tcp_buffers.contains(sockGuard.data()))
+        return;
+    d_tcp_buffers[sockGuard.data()].clear();
+    emit rpcRequestHandled(QStringLiteral("rpc.auth"), false);
+    if (!sockGuard || !d_tcp_buffers.contains(sockGuard.data()))
+        return;
+    QJsonObject errObj;
+    errObj[QStringLiteral("code")] = -32600;
+    errObj[QStringLiteral("message")] =
+            QStringLiteral("Invalid Request: a request line before rpc.auth exceeds %1 KiB.")
+                    .arg(kMaxTcpPreAuthLineBytes / 1024);
+    QJsonObject resp;
+    resp[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+    resp[QStringLiteral("id")] = QJsonValue::Null;
+    resp[QStringLiteral("error")] = errObj;
+    writeSocketFrameAndFlush(sockGuard, d_tcp_buffers, QAbstractSocket::ConnectedState,
+                             QJsonDocument(resp).toJson(QJsonDocument::Compact));
+    // Stop buffering anything else from this peer: the socket leaves the tables now and is
+    // closed once the error reply is out (abort() would discard it).
+    if (!sockGuard)
+        return;
+    sockGuard->disconnect(this);
+    d_tcp_buffers.remove(sockGuard.data());
+    d_authed_tcp_sockets.remove(sockGuard.data());
+    QTcpSocket *s = sockGuard.data();
+    connect(s, &QTcpSocket::disconnected, s, &QObject::deleteLater);
+    if (s->state() == QAbstractSocket::ConnectedState) {
+        s->disconnectFromHost();
+        // If the peer never reads the reply, do not wait for it for ever.
+        QTimer::singleShot(2000, s, [s]() { s->abort(); s->deleteLater(); });
+    } else {
+        s->deleteLater();
     }
 }
 
@@ -4818,6 +4882,20 @@ void PythonAutomationServer::onTcpReadyRead()
         auto it = d_tcp_buffers.find(sockGuard.data());
         if (it == d_tcp_buffers.end())
             return;
+        if (!d_authed_tcp_sockets.contains(sockGuard.data())) {
+            // Before rpc.auth only one short line (the rpc.auth request) is accepted: its
+            // length is checked here, before the data is kept, instead of the 64 MiB frame limit.
+            const QByteArray &buf = it.value();
+            qint64 lineLen = buf.indexOf('\n');
+            if (lineLen < 0) {
+                const int nlIn = incoming.indexOf('\n');
+                lineLen = qint64(buf.size()) + (nlIn < 0 ? qint64(incoming.size()) : qint64(nlIn));
+            }
+            if (lineLen > kMaxTcpPreAuthLineBytes) {
+                rejectUnauthenticatedTcpLine(sockGuard.data());
+                return;
+            }
+        }
         if (qint64(it.value().size()) + qint64(incoming.size()) > kMaxRpcFrameBytes) {
             it.value().clear();
             QJsonObject errObj;
@@ -4932,6 +5010,8 @@ void PythonAutomationServer::onTcpReadyRead()
             }
 
             d_authed_tcp_sockets.insert(sockGuard.data());
+            // Authenticated: lift the pre-auth read buffer cap (frames up to 64 MiB again).
+            sockGuard->setReadBufferSize(0);
             emit rpcRequestHandled(authMethod, true);
             if (hasId && sockGuard && d_tcp_buffers.contains(sockGuard.data())) {
                 QJsonObject resObj;

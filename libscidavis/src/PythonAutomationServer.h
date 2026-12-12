@@ -61,6 +61,20 @@ public:
     QString tcpAuthToken() const;
     bool callerWasNonInteractive() const { return d_caller_noninteractive; }
 
+    // Limits on TCP connections that have not passed rpc.auth yet (the named pipe needs no
+    // token and is not limited): one request line of at most kMaxTcpPreAuthLineBytes, rpc.auth
+    // within tcpAuthTimeoutMs() of the connection, and at most kMaxTcpPendingAuthConnections such
+    // connections (kMaxTcpConnections in all). Anything else is disconnected, so that another
+    // process cannot make ToriGraph buffer data for it without knowing the token.
+    static constexpr int kMaxTcpPreAuthLineBytes = 8 * 1024;
+    static constexpr int kMaxTcpPendingAuthConnections = 16;
+    static constexpr int kMaxTcpConnections = 64;
+    static constexpr int kDefaultTcpAuthTimeoutMs = 10000;
+    void setTcpAuthTimeoutMs(int ms) { d_tcp_auth_timeout_ms = ms > 0 ? ms : kDefaultTcpAuthTimeoutMs; }
+    int tcpAuthTimeoutMs() const { return d_tcp_auth_timeout_ms; }
+    //! Open TCP connections (authenticated or not).
+    int tcpConnectionCount() const { return d_tcp_buffers.size(); }
+
     // Local Named Pipe / Domain Socket JSON-RPC 2.0 transport (newline-delimited UTF-8 JSON)
     bool startLocalPipe(const QString &pipeName = QString());
     QString localPipeName() const;
@@ -128,6 +142,8 @@ private:
     QJsonObject dispatchMethod(const QString &method, const QJsonObject &params);
     void writeTcpTokenFile(quint16 port);
     void removeTcpTokenFile();
+    void dropTcpSocket(QTcpSocket *sock);
+    void rejectUnauthenticatedTcpLine(QTcpSocket *sock);
 
     ApplicationWindow *d_app = nullptr;
     QTcpServer *d_tcp_server = nullptr;
@@ -137,6 +153,7 @@ private:
     QString d_tcp_token_file_path;
     QHash<QTcpSocket *, QByteArray> d_tcp_buffers;
     QSet<QTcpSocket *> d_authed_tcp_sockets;
+    int d_tcp_auth_timeout_ms = kDefaultTcpAuthTimeoutMs;
     bool d_caller_noninteractive = true;
     bool d_rpc_dispatching = false; // re-entrancy guard for dispatchMethod()
 

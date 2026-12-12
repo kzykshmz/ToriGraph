@@ -830,11 +830,30 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
             CHECK165(cb->mimeData() && cb->mimeData()->hasImage(),
                      "B-63: OS clipboard did not accept QImage");
 
+            const std::string kbState = oleTestKeyboardStateText();
+            // This main window is never shown, so the press is for this graph alone. Qt offers a
+            // sent press to the shortcuts of the active window first: a window another suite
+            // left shown and active took Ctrl+V for its own Paste (CI). No active window, as on
+            // a PC where this suite runs on its own.
+            QApplication::setActiveWindow(nullptr);
             QKeyEvent pasteKey(QEvent::KeyPress, Qt::Key_V, Qt::ControlModifier);
             pasteKey.setAccepted(false);
             QCoreApplication::sendEvent(ml, &pasteKey);
             pump165(4);
             const bool keyAccepted = pasteKey.isAccepted();
+            // A key press sent to a widget becomes QGuiApplication::keyboardModifiers() (Qt
+            // stores the modifiers when it offers the press as a shortcut first); a sent release
+            // does not undo that. Ctrl then stayed "held" for the rest of the process, and a
+            // later suite (107f) saw its graph resizes as Ctrl+resize, which scales the fonts.
+            // A press without modifiers on a throwaway widget puts the state back.
+            {
+                QWidget keyReset;
+                QKeyEvent resetKey(QEvent::KeyPress, Qt::Key_unknown, Qt::NoModifier);
+                QCoreApplication::sendEvent(&keyReset, &resetKey);
+            }
+            pump165(2);
+            CHECK165(QGuiApplication::keyboardModifiers() == Qt::NoModifier,
+                     "B-63: Ctrl still reported as held after the paste key was released");
             if (!keyAccepted)
                 w->pasteSelection();
 
@@ -844,7 +863,8 @@ int runSuite165SpecPlotRegressions(ApplicationWindow * /*mw*/)
                 std::cerr << "[DEBUG B-63] keyAccepted=" << keyAccepted
                           << " activeGraph=" << (g != nullptr)
                           << " cbHasImage=" << (cb->mimeData() && cb->mimeData()->hasImage())
-                          << " cbImgNull=" << cb->image().isNull() << "\n";
+                          << " cbImgNull=" << cb->image().isNull() << " "
+                          << kbState << "\n";
             }
             CHECK165(imgKeys.size() == 1, "B-63: Ctrl+V did not paste clipboard QImage as ImageMarker");
             if (!imgKeys.isEmpty()) {

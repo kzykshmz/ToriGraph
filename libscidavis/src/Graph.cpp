@@ -1615,6 +1615,18 @@ bool Graph::focusNextPrevChild(bool next)
 {
     if (d_in_set_selection)
         return false;
+    // P4-02: Qt also calls focusNextPrevChild() when the widget holding the focus is hidden
+    // (QWidgetPrivate::hide_helper), e.g. when QMdiSubWindow restores a maximized subwindow on
+    // StyleChange during QApplication::setStyleSheet(). That is not Tab navigation: moving the
+    // focus to another pane here put it into another MDI subwindow and activated it in the
+    // middle of the repolish, and ApplicationWindow::customMenu() then deleted menus Qt was
+    // still iterating over (access violation in QWidget::style()). Leave the focus where it is;
+    // the widget comes back when the subwindow is shown again.
+    {
+        const QWidget *fw = QApplication::focusWidget();
+        if (!isVisible() || (fw && !fw->isVisible()))
+            return false;
+    }
     QVector<GraphSelection> targets;
     targets.reserve(n_curves + d_texts.size() + d_lines.size() + d_images.size()
                     + d_ref_lines.size() + 10);
@@ -3269,6 +3281,7 @@ Graph::AxisViewportState Graph::captureAxisViewportState() const
         st.inverted[a] =
                 (se && se->testAttribute(QwtScaleEngine::Inverted)) || (div && b1 > b2);
         st.userLocked[a] = isToriAxisUserLocked(d_plot, a);
+        st.userRangeFixed[a] = isAxisRangeUserFixed(a);
     }
     return st;
 }
@@ -3320,6 +3333,10 @@ void Graph::applyAxisViewportState(const AxisViewportState &st)
         }
         d_plot->setAxisScaleDiv(a, div);
         setToriAxisUserLocked(d_plot, a, st.userLocked[a]);
+        // Unlocking already cleared the user-range mark; a locked axis gets back the mark it
+        // had, so a zoom undone to a program-chosen range lets presets widen it again.
+        if (st.userLocked[a])
+            setAxisRangeUserFixed(a, st.userRangeFixed[a]);
 
         if (hasBreak) {
             const double bf = qMin(d_axis_breaks[a].breakFrom, d_axis_breaks[a].breakTo);
@@ -3496,6 +3513,7 @@ bool Graph::nudgeSelectedElement(int dx, int dy)
             mrk = dynamic_cast<Legend *>(d_plot->marker(selectedMarker));
         if (mrk) {
             mrk->setOrigin(mrk->rect().topLeft() + QPoint(dx, dy));
+            mrk->setAutoCallout(false); // nudged by hand: presets leave it alone
             if (mrk == legend())
                 d_plot->setProperty("_toriLegendAnchor", QVariant());
             if (d_markers_selector)

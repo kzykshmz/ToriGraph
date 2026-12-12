@@ -67,6 +67,7 @@
 #include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
+#include <functional>
 #include <iostream>
 
 namespace {
@@ -89,6 +90,49 @@ void pump166(int ms = 30)
         QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
     } while (t.elapsed() < ms);
 }
+
+//! Drives the modal dialog opened by the next blocking call. A 25 ms poll waits until a modal
+//! widget is really up, hands it to onDialog once, and only from then on closes any modal that is
+//! still open closeAfterMs later (fallback so the blocking call always returns). A fixed 150 ms
+//! single shot raced a 400/500 ms "close any modal" timer: under ASan the dialog came up late, the
+//! single shot found nothing and the fallback closed the dialog before it was ever handled.
+class ModalDriver166
+{
+public:
+    ModalDriver166(QObject *ctx, std::function<void(QWidget *)> onDialog, int closeAfterMs)
+        : d_onDialog(std::move(onDialog)), d_closeAfterMs(closeAfterMs)
+    {
+        d_poll.setInterval(25);
+        QObject::connect(&d_poll, &QTimer::timeout, ctx, [this]() { tick(); });
+        d_poll.start();
+    }
+    ~ModalDriver166() { d_poll.stop(); }
+    bool sawDialog() const { return d_seen; }
+
+private:
+    void tick()
+    {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!d_seen) {
+            if (!modal)
+                return;
+            d_seen = true;
+            d_sinceHandled.start();
+            d_onDialog(modal);
+            return;
+        }
+        if (modal && d_sinceHandled.elapsed() >= d_closeAfterMs) {
+            modal->close();
+            d_sinceHandled.restart();
+        }
+    }
+
+    std::function<void(QWidget *)> d_onDialog;
+    int d_closeAfterMs;
+    QTimer d_poll;
+    QElapsedTimer d_sinceHandled;
+    bool d_seen = false;
+};
 
 struct InteractiveGuard166
 {
@@ -833,14 +877,27 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
         QWidget *matVp = matTv ? matTv->viewport() : nullptr;
         CHECK166(matVp != nullptr, "f: Matrix QTableView viewport missing");
         if (matVp) {
+            // The keys are typed into this window. Qt matches a sent key against the shortcuts
+            // of the active window: another window left active took Ctrl+Q for its own command
+            // (on the CI runner the shared main window, shown by an earlier suite). This window
+            // is off screen, so Windows never activates it; make it Qt's active window.
+            QApplication::setActiveWindow(w.w);
             matVp->setFocus(Qt::MouseFocusReason);
             pump166(10);
+            if (QApplication::activeWindow() != w.w) { // taken back while events were processed
+                QApplication::setActiveWindow(w.w);
+                matVp->setFocus(Qt::MouseFocusReason);
+            }
+            const std::string kbState = oleTestKeyboardStateText();
             QKeyEvent ov(QEvent::ShortcutOverride, Qt::Key_Q, Qt::ControlModifier);
             QApplication::sendEvent(matVp, &ov);
             QKeyEvent kp(QEvent::KeyPress, Qt::Key_Q, Qt::ControlModifier);
             QApplication::sendEvent(matVp, &kp);
             pump166(20);
             QDialog *mvDlg = mat->findChild<QDialog *>(QStringLiteral("MatrixValuesDialog"));
+            if (!(mvDlg && mvDlg->isVisible()))
+                std::cerr << "[DEBUG 166f] dialog " << (mvDlg ? "hidden" : "missing")
+                          << ", before the key: " << kbState << "\n";
             CHECK166(mvDlg && mvDlg->isVisible(),
                      "f: Ctrl+Q sent to focused Matrix viewport must open MatrixValuesDialog");
             if (mvDlg) {
@@ -1231,40 +1288,34 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
 
         // Step 1: Open Sample Gallery (Learning Center) -> AA7075-T6 -> Generate & Run Recommended Analysis
         bool sawGallery = false;
-        QTimer::singleShot(150, w.w, [&]() {
-            QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (!dlg)
-                return;
-            sawGallery = true;
-            QListWidget *lw = dlg->findChild<QListWidget *>();
-            if (lw) {
-                for (int i = 0; i < lw->count(); ++i) {
-                    if (lw->item(i)->data(Qt::UserRole).toString()
-                        == QLatin1String("tensile_alznmg")) {
-                        lw->setCurrentRow(i);
-                        break;
-                    }
-
-                }
-            }
-            for (QPushButton *pb : dlg->findChildren<QPushButton *>()) {
-                if (pb->text().contains(QStringLiteral("Recommended"))
-                    || pb->text().contains(QStringLiteral("推奨"))) {
-                    pb->click();
+        {
+            ModalDriver166 galDriver(w.w, [&](QWidget *modal) {
+                QDialog *dlg = qobject_cast<QDialog *>(modal);
+                if (!dlg)
                     return;
+                sawGallery = true;
+                QListWidget *lw = dlg->findChild<QListWidget *>();
+                if (lw) {
+                    for (int i = 0; i < lw->count(); ++i) {
+                        if (lw->item(i)->data(Qt::UserRole).toString()
+                            == QLatin1String("tensile_alznmg")) {
+                            lw->setCurrentRow(i);
+                            break;
+                        }
+
+                    }
                 }
-            }
-            dlg->accept();
-        });
-        QTimer galFallback;
-        galFallback.setInterval(500);
-        QObject::connect(&galFallback, &QTimer::timeout, w.w, [&]() {
-            if (QWidget *mw = QApplication::activeModalWidget())
-                mw->close();
-        });
-        galFallback.start();
-        w->showSampleGalleryDialog();
-        galFallback.stop();
+                for (QPushButton *pb : dlg->findChildren<QPushButton *>()) {
+                    if (pb->text().contains(QStringLiteral("Recommended"))
+                        || pb->text().contains(QStringLiteral("推奨"))) {
+                        pb->click();
+                        return;
+                    }
+                }
+                dlg->accept();
+            }, 500);
+            w->showSampleGalleryDialog();
+        }
         pump166(40);
         CHECK166(sawGallery, "j: Sample Gallery modal dialog did not open");
 
@@ -1287,22 +1338,16 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
 
         // Step 2: Open WorkHardeningAnalysisDialog and accept to create ConsiderePlot12
         bool sawWh = false;
-        QTimer::singleShot(150, w.w, [&]() {
-            QDialog *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
-            if (dlg && dlg->objectName() == QLatin1String("WorkHardeningAnalysisDialog")) {
-                sawWh = true;
-                dlg->accept();
-            }
-        });
-        QTimer whFallback;
-        whFallback.setInterval(400);
-        QObject::connect(&whFallback, &QTimer::timeout, w.w, [&]() {
-            if (QWidget *mw = QApplication::activeModalWidget())
-                mw->close();
-        });
-        whFallback.start();
-        CurveMathTools::showWorkHardeningDialog(w.w);
-        whFallback.stop();
+        {
+            ModalDriver166 whDriver(w.w, [&](QWidget *modal) {
+                QDialog *dlg = qobject_cast<QDialog *>(modal);
+                if (dlg && dlg->objectName() == QLatin1String("WorkHardeningAnalysisDialog")) {
+                    sawWh = true;
+                    dlg->accept();
+                }
+            }, 400);
+            CurveMathTools::showWorkHardeningDialog(w.w);
+        }
         pump166(30);
         CHECK166(sawWh, "j: WorkHardeningAnalysisDialog did not open");
 

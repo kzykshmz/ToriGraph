@@ -130,6 +130,8 @@ public:
 
     //! Adds Help > Developer > "Start/Stop Recording Operations" and "Replay Recording...".
     static void addDeveloperMenu(QMenu *help, ApplicationWindow *app);
+    //! Sets the texts of addDeveloperMenu() again in the current UI language.
+    static void retranslateDeveloperMenu(QMenu *help);
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override;

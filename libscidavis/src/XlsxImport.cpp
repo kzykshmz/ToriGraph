@@ -1068,7 +1068,8 @@ bool readWorkbook(const QString &path, Workbook &out, QString *outError, const Q
     return readWorkbookData(data, out, outError, onlySheet);
 }
 
-QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *outLayout)
+QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *outLayout,
+                               int keepOriginShortNamesMode)
 {
     SheetLayout layout;
     QList<Column *> cols;
@@ -1520,7 +1521,9 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         return cols;
     }
 
-    const bool keepOriginShortNames = AsciiTableImportFilter::defaultKeepOriginShortNames();
+    const bool keepOriginShortNames = keepOriginShortNamesMode >= 0
+            ? keepOriginShortNamesMode != 0
+            : AsciiTableImportFilter::defaultKeepOriginShortNames();
     QSet<QString> usedNames;
     QVector<bool> colIsNumeric;
     int outColIdx = 0;
@@ -1738,7 +1741,7 @@ void setImportAsWorkbookSetting(bool on)
 
 bool importIntoProject(ApplicationWindow *app, const QString &path, const QString &sheet,
                        QString *outError, ImportResult *outResult, bool asWorkbook,
-                       bool includeHidden)
+                       bool includeHidden, ColumnNaming naming)
 {
     ImportResult result;
     if (!app) {
@@ -1759,6 +1762,15 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
     }
     const bool skipHidden = !includeHidden && sheet.isEmpty() && visibleCount > 0;
 
+    // Column naming: by default the importing window's UI style, not the process-wide value
+    // (that one belongs to whichever window switched its style last). Scripts (RPC) ask for
+    // the header so that a column keeps its name whatever the UI style.
+    int keepOriginShortNames = app->isOriginProUiStyle() ? 1 : 0;
+    if (naming == ColumnNaming::Header)
+        keepOriginShortNames = 0;
+    else if (naming == ColumnNaming::OriginLetters)
+        keepOriginShortNames = 1;
+
     const QFileInfo fi(path);
     Table *blankInitial = findBlankInitialTable(app);
     QStringList parts;
@@ -1767,7 +1779,7 @@ bool importIntoProject(ApplicationWindow *app, const QString &path, const QStrin
         result.uncachedFormulas += sh.uncachedFormulas;
         result.trimmedStrayCells += sh.trimmedStrayCells;
         SheetLayout layout;
-        QList<Column *> cols = sheetToColumns(sh, wb.date1904, &layout);
+        QList<Column *> cols = sheetToColumns(sh, wb.date1904, &layout, keepOriginShortNames);
         if (cols.isEmpty()) {
             if (layout.dataRows < 0 && oversizedSheetName.isEmpty())
                 oversizedSheetName = sh.name;

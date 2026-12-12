@@ -95,6 +95,27 @@ SAMPLE_IDS = (
 )
 
 
+# Graphs whose Japanese text is drawn with BIZ UDPGothic: ToriGraph registers it as the
+# substitute for Arial/Times etc. (ModernUiTheme installJapaneseGraphFontSubstitutes) only
+# when the font is installed.  Windows images without the Japanese supplemental fonts
+# (the GitHub runner) fall back to another face, so these baselines cannot match there.
+JA_FONT_GOLDEN_KEYS = frozenset(
+    {
+        "weibull_ceramics__WeibullPlot-Si3N4Weibull11",
+        "project_metal_mechanics_suite__AlZnMgTemperPlot11",
+        "project_alznmg_he_research__KissingerPlot11",
+    }
+)
+
+
+def _biz_udpgothic_installed() -> bool:
+    dirs = [Path(os.environ.get("WINDIR", r"C:\Windows")) / "Fonts"]
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        dirs.append(Path(local) / "Microsoft" / "Windows" / "Fonts")
+    return any((d / "BIZ-UDGothicR.ttc").is_file() for d in dirs)
+
+
 def _updating() -> bool:
     return os.environ.get("TORIGRAPH_UPDATE_GOLDENS", "").strip() == "1"
 
@@ -151,8 +172,12 @@ def test_sample_gallery_matches_golden(gallery_app: tg.Session, sample_id: str) 
 
     created: List[str] = []
     failures: List[str] = []
+    no_ja_font: List[str] = []
     for graph in graphs:
         key = _file_key(sample_id, graph)
+        if key in JA_FONT_GOLDEN_KEYS and not _biz_udpgothic_installed() and not _updating():
+            no_ja_font.append(key)
+            continue
         actual_path = OUTPUT_DIR / "actual" / f"{key}.png"
         gallery_app.graph(graph).export(actual_path, dpi=GALLERY_DPI)
         assert actual_path.is_file(), f"export of {graph} wrote nothing"
@@ -199,6 +224,8 @@ def test_sample_gallery_matches_golden(gallery_app: tg.Session, sample_id: str) 
             f"{GOLDEN_DIR}\n" + "\n".join(failures) + extra,
             pytrace=False,
         )
+    if no_ja_font and len(no_ja_font) == len(graphs):
+        pytest.skip(f"BIZ UDPGothic is not installed; not compared: {', '.join(no_ja_font)}")
     if created:
         why = "TORIGRAPH_UPDATE_GOLDENS=1" if _updating() else "baseline missing"
         pytest.skip(f"{why}: wrote {len(created)} baseline(s) to {GOLDEN_DIR}: {', '.join(created)}")

@@ -863,7 +863,13 @@ public slots:
     void setRecalcModeAuto();
     void setRecalcModeManual();
     void setRecalcModeDisabled();
+    //! Only updates the check marks of the recalculation actions (menu aboutToShow, AU
+    //! right-click); worksheets are not touched.
     void syncRecalcMenuState();
+    //! Applies the current recalculation mode to every worksheet (an explicit mode switch).
+    //! Switching to Auto recalculates the worksheets it turns on, except those whose imported
+    //! Origin formulas wait with the file's values (Table::originFormulasPending()).
+    void applyRecalcModeToTables();
     void recalculatePendingLinksNow();
     void repeatLinearFitForAllCurves();
     void repeatNormalizationForAllCurves();
@@ -1352,6 +1358,12 @@ public slots:
 
 signals:
     void modified();
+    //! The columns graphs plot from changed: a column renamed, its Long Name / units / comment
+    //! changed, a table renamed, or column data changed (\a table: the table, nullptr when it is
+    //! not known). Emitted after the graphs were updated. A graph whose legend and axis titles
+    //! were typed by hand does not change then (no modifiedGraph), so views that show the curve
+    //! names from the columns (the Graph Inspector object list) listen to this.
+    void graphSourceTableChanged(Table *table);
 
 private slots:
     void showHelp();
@@ -1498,6 +1510,8 @@ public:
     QPoint auxMrkStart, auxMrkEnd;
     Qt::PenStyle auxMrkStyle;
     QString auxMrkFileName;
+    //! Pixels of the copied image marker (embedded clipboard images have no file).
+    QPixmap auxMrkPixmap;
     int auxMrkBkg, auxMrkWidth;
     //@}
 
@@ -2030,6 +2044,7 @@ private:
     static bool isInternalHelperWindow(const MyWidget *w);
     void updateExplorerFolderPaneVisibility();
     void retranslateOpenModelessDialogs();
+    void retranslateInlineMenuEntries();
     bool d_suppress_explorer_user_track = false;
     bool d_explorer_user_shown_in_narrow_split = false;
     bool d_explorer_auto_collapsed_for_split = false;

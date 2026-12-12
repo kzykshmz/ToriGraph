@@ -299,6 +299,7 @@ void Differentiation::output()
                            .arg(nTurnPts)
                            .arg(firstTurnX, 0, 'g', 8);
 
+    d_last_plot_table.clear();
     if (!d_plot_result) {
         delete xCol;
         delete yCol;
@@ -329,6 +330,7 @@ void Differentiation::output()
     Table *t = app->newHiddenTable(
             tableName, tr("Derivative") + " " + tr("of", "Derivative of") + " " + curveTitle,
             QList<Column *>() << xCol << yCol);
+    d_last_plot_table = t;
     MultiLayer *ml = app->newGraph(tr("Plot") + tr("Derivative"));
     if (ml && ml->activeGraph()) {
         Graph *dg = ml->activeGraph();

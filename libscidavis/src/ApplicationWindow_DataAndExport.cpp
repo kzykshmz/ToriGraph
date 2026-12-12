@@ -389,6 +389,8 @@ void ApplicationWindow::updateTableNames(const QString &oldName, const QString &
     }
     refreshAllGraphsAutoAxisTitles();
     RecalcManager::instance(this)->notifyTableRenamed(oldName, newName);
+    // R6T-01: views listing the curves by column name (Graph Inspector) follow the rename.
+    emit graphSourceTableChanged(renamedTable);
 }
 
 void ApplicationWindow::updateColNames(const QString &oldName, const QString &newName)
@@ -462,6 +464,10 @@ void ApplicationWindow::updateColNames(const QString &oldName, const QString &ne
         }
     }
     refreshAllGraphsAutoAxisTitles();
+    // R6T-01: a graph whose legend and axis titles were typed by hand does not change with the
+    // rename (no modifiedGraph), but its curve rows in the Graph Inspector must.
+    Table *owner = table(newName);
+    emit graphSourceTableChanged(owner ? owner : table(oldName));
 }
 
 void ApplicationWindow::changeMatrixName(const QString &oldName, const QString &newName)
@@ -3093,8 +3099,10 @@ void ApplicationWindow::copyMarker()
             }
         } else if (copiedMarkerType == Graph::Image) {
             ImageMarker *im = dynamic_cast<ImageMarker *>(g->selectedMarkerPtr());
-            if (im)
+            if (im) {
                 auxMrkFileName = im->fileName();
+                auxMrkPixmap = im->pixmap();
+            }
         }
     }
     copiedLayer = false;
@@ -3113,6 +3121,12 @@ void ApplicationWindow::copyMarker()
 void ApplicationWindow::pasteSelection()
 {
     QWidget *m = (QWidget *)d_workspace.activeSubWindow();
+    // A main window that was never shown (a script, the automated tests) has no active MDI
+    // window: QMdiArea refuses the activation. activeWindow() keeps the window activated there
+    // (R3C-02); without this a graph's paste fell through to the ribbon's smart paste and the
+    // clipboard image never reached the graph (Suite 165 B-63 on the CI runner).
+    if (!m && !isVisible())
+        m = activeWindow();
     if (!m) {
         static bool s_inSmartPaste = false;
         if (!s_inSmartPaste && d_modern_ribbon) {
@@ -3194,7 +3208,7 @@ void ApplicationWindow::pasteSelection()
                                              endArrowOn, arrowHeadLength, arrowHeadAngle,
                                              fillArrowHead);
                 if (copiedMarkerType == Graph::Image)
-                    g->setCopiedImageName(auxMrkFileName);
+                    g->setCopiedImage(auxMrkFileName, auxMrkPixmap);
                 g->pasteMarker();
             } else if (QClipboard *cb = QApplication::clipboard()) {
                 const QMimeData *md = cb->mimeData();
