@@ -173,6 +173,8 @@ static const ModularSuiteEntry kModularSuites[] = {
       &runSuite195DateTimeAndZoomInsetAutoLayout },
     { 196, "runSuite196MdiUndoInspectorExplorerFixes",
       &runSuite196MdiUndoInspectorExplorerFixes },
+    { 197, "runSuite197Plot3DCalloutCjkMergeFixes",
+      &runSuite197Plot3DCalloutCjkMergeFixes },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

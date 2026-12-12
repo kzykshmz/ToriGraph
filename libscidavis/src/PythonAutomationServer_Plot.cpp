@@ -1885,6 +1885,10 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             }
         }
         const int reqClear = std::max(8, qRound(8.0 * std::max(0.25, ml->pageZoom())));
+        const int unzoomOuterComp =
+                (ml->pageZoom() > 1.0 + 1e-4) ? qRound((ml->pageZoom() - 1.0) * 10.0) : 0;
+        const int reqOuterClear =
+                std::max(4, qRound(4.0 * std::max(0.25, ml->pageZoom()))) + unzoomOuterComp;
         for (const LayoutLint::TextElement &el : lintRep.elements) {
             if (el.kind != LayoutLint::ElementKind::AxisTitle || !el.clip.isValid())
                 continue;
@@ -1893,12 +1897,23 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             if (axKey.isEmpty())
                 continue;
             const bool isHoriz = (el.axis == QwtPlot::xBottom || el.axis == QwtPlot::xTop);
-            const bool tight = isHoriz
+            const bool tightAlong = isHoriz
                     ? (el.rect.left() < el.clip.left() + reqClear
                        || el.rect.right() > el.clip.right() - reqClear)
                     : (el.rect.top() < el.clip.top() + reqClear
                        || el.rect.bottom() > el.clip.bottom() - reqClear);
-            if (!tight)
+            bool tightOuter = false;
+            if (lintRep.page.isValid() && !lintRep.page.isEmpty()) {
+                if (el.axis == QwtPlot::yLeft)
+                    tightOuter = (el.rect.left() < lintRep.page.left() + reqOuterClear);
+                else if (el.axis == QwtPlot::yRight)
+                    tightOuter = (el.rect.right() > lintRep.page.right() - reqOuterClear);
+                else if (el.axis == QwtPlot::xTop)
+                    tightOuter = (el.rect.top() < lintRep.page.top() + reqOuterClear);
+                else if (el.axis == QwtPlot::xBottom)
+                    tightOuter = (el.rect.bottom() > lintRep.page.bottom() - reqOuterClear);
+            }
+            if (!tightAlong && !tightOuter)
                 continue;
             const QString key = QStringLiteral("%1/%2").arg(pLayer).arg(axKey);
             if (!seenTitleClip.contains(key)) {
@@ -1906,15 +1921,19 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                 QJsonObject det;
                 det[QStringLiteral("axis")] = axKey;
                 det[QStringLiteral("title")] = el.text;
-                det[QStringLiteral("reason")] = QStringLiteral("export_clearance");
+                det[QStringLiteral("reason")] = (tightOuter && !tightAlong)
+                        ? QStringLiteral("outer_page_clearance")
+                        : QStringLiteral("export_clearance");
                 det[QStringLiteral("bbox_px")] = rectToJsonArray(el.rect);
                 det[QStringLiteral("clip_px")] = rectToJsonArray(el.clip);
                 pushWarning(
                         QStringLiteral("AXIS_TITLE_CLIPPED"), QStringLiteral("warning"), pLayer,
-                        QStringLiteral("Axis title '%1' on layer %2 axis '%3' is clipped or too close to axis bounds for export.")
+                        QStringLiteral("Axis title '%1' on layer %2 axis '%3' is clipped or too close to %4 for export.")
                                 .arg(el.text)
                                 .arg(pLayer)
-                                .arg(axKey),
+                                .arg(axKey, (tightOuter && !tightAlong)
+                                                    ? QStringLiteral("page bounds")
+                                                    : QStringLiteral("axis bounds")),
                         det);
             }
         }

@@ -77,7 +77,7 @@ QString shortText(const QString &raw)
 
 //! Length along the reading direction and thickness of \a text drawn with \a font in a room of
 //! \a avail px along the reading direction (word wrap as QwtText draws it).
-QSize textExtent(const QwtText &text, const QFont &font, int avail)
+QSize textExtent(const QwtText &text, const QFont &font, int avail, bool stripDocMargin = true)
 {
     const QFont used = text.usedFont(font);
     const int flags = text.renderFlags();
@@ -93,6 +93,8 @@ QSize textExtent(const QwtText &text, const QFont &font, int avail)
     QSize sz = text.textSize(font);
     if ((flags & Qt::TextWordWrap) && avail > 0 && sz.width() > avail)
         sz = QSize(avail, text.heightForWidth(avail, font));
+    if (!stripDocMargin)
+        return sz;
     // QwtRichTextEngine wraps HTML in a QTextDocument whose default 4 px documentMargin is
     // blank whitespace on all four sides (mirrors the TickLabel adjustment below).
     const int insetX = 2 * qMin(4, qMax(0, (sz.width() - 4) / 2));
@@ -154,7 +156,7 @@ QRect axisTitleLocalRect(const Plot *plot, const QwtScaleWidget *sw, bool *shift
     if (align == QwtScaleDraw::LeftScale || align == QwtScaleDraw::RightScale) {
         // drawn rotated by -90 / +90 degrees in a room of tr.height() x tr.width()
         const int room = tr.height();
-        const QSize ext = textExtent(title, sw->font(), room);
+        const QSize ext = textExtent(title, sw->font(), room, false);
         const int x0 = alignedStart(flags, room, ext.width());
         if (align == QwtScaleDraw::LeftScale) {
             const int bottom = tr.top() + tr.height() - 1;
@@ -165,7 +167,7 @@ QRect axisTitleLocalRect(const Plot *plot, const QwtScaleWidget *sw, bool *shift
         }
     } else {
         const int room = tr.width();
-        const QSize ext = textExtent(title, sw->font(), room);
+        const QSize ext = textExtent(title, sw->font(), room, false);
         const int x0 = tr.left() + alignedStart(flags, room, ext.width());
         if (align == QwtScaleDraw::BottomScale)
             box = QRect(x0, tr.top() + tr.height() - ext.height(), ext.width(), ext.height());
@@ -629,15 +631,19 @@ Report check(MultiLayer *ml)
     };
 
     for (const TextElement &e : rep.elements) {
-        if (!pageTol.contains(e.rect)) {
+        const bool strictTitle = (e.kind == ElementKind::AxisTitle);
+        const QRect outerBounds = strictTitle ? rep.page : pageTol;
+        if (!outerBounds.contains(e.rect)) {
             const QRegion outside = QRegion(e.rect) - QRegion(rep.page);
             add(ProblemKind::OutsidePage, e, TextElement(), outside.boundingRect());
         }
         if (e.clip.isValid()) {
-            QRegion cut = QRegion(e.rect) - QRegion(e.clip.adjusted(-1, -1, 1, 1));
+            const QRect clipBounds = strictTitle ? e.clip : e.clip.adjusted(-1, -1, 1, 1);
+            QRegion cut = QRegion(e.rect) - QRegion(clipBounds);
             cut &= QRegion(rep.page);
             const QRect cb = cut.boundingRect();
-            if (!cut.isEmpty() && cb.width() >= 2 && cb.height() >= 2)
+            const int minCutPx = strictTitle ? 1 : 2;
+            if (!cut.isEmpty() && cb.width() >= minCutPx && cb.height() >= minCutPx)
                 add(ProblemKind::Clipped, e, TextElement(), cb);
         }
     }
@@ -1029,7 +1035,9 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
 
     const QString snap = ml->captureUndoSnapshot();
     const bool lockShape = ml->keepAspectRatio() || ml->hasFixedFrameSize();
-    const int pad = qMax(2, qRound(0.5 * before.pxPerMm));
+    const int unzoomPad = (ml->pageZoom() > 1.0 + 1e-4) ? qRound((ml->pageZoom() - 1.0) * 10.0) : 0;
+    const int pad = qMax(qMax(4, qRound(4.0 * qMax(0.25, ml->pageZoom()))) + unzoomPad,
+                         qRound(0.5 * before.pxPerMm));
     const int gap = qMax(2, qRound(0.3 * before.pxPerMm));
     // the frames as they are, put back when the result is no better
     QVector<QPair<QPointer<Graph>, QRect>> original;
