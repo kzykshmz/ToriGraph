@@ -1913,6 +1913,17 @@ void ApplicationWindow::initFonts()
 
 void ApplicationWindow::applyUserSettings(bool resetScriptingLang)
 {
+    if (d_project && projectname == QLatin1String("untitled")) {
+        const QString curProjName = d_project->name();
+        if (curProjName == QLatin1String("Unnamed") || curProjName == QLatin1String("untitled")
+            || curProjName == QString::fromUtf8("\xE7\x84\xA1\xE9\xA1\x8C")) {
+            const QString wantProjName = tr("untitled");
+            if (curProjName != wantProjName) {
+                ScopedProjectUndoSuppressor undoSuppress(d_project);
+                d_project->setName(wantProjName);
+            }
+        }
+    }
     updateAppFonts();
     if (resetScriptingLang)
         setScriptingLang(defaultScriptingLang);
@@ -2292,13 +2303,17 @@ void ApplicationWindow::readSettings(bool restoreWindowLayout)
     Graph::reloadDefaultCurvePaletteName();
     if (d_graph_inspector_dock)
         d_graph_inspector_dock->syncSeriesSchemeToDefaultPalette();
+    const QString rootLangFallback = settings.value(QStringLiteral("Language")).toString();
     /* ---------------- group General --------------- */
     settings.beginGroup("/General");
 #ifdef SEARCH_FOR_UPDATES
     autoSearchUpdates = settings.value("/AutoSearchUpdates", false).toBool();
 #endif
-    appLanguage =
-            settings.value("/Language", QLocale::system().name().section('_', 0, 0)).toString();
+    const QString groupLang = settings.value("/Language").toString();
+    appLanguage = !groupLang.isEmpty()
+            ? groupLang
+            : (!rootLangFallback.isEmpty() ? rootLangFallback
+                                           : QLocale::system().name().section('_', 0, 0));
     show_windows_policy =
             (ShowWindowsPolicy)settings.value("/ShowWindowsPolicy", ApplicationWindow::ActiveFolder)
                     .toInt();

@@ -745,6 +745,18 @@ void ApplicationWindow::insertTranslatedStrings()
     if (projectname == "untitled")
         setWindowTitle(tr("ToriGraph - untitled"));
 
+    if (d_project && projectname == QLatin1String("untitled")) {
+        const QString curProjName = d_project->name();
+        if (curProjName == QLatin1String("Unnamed") || curProjName == QLatin1String("untitled")
+            || curProjName == QString::fromUtf8("\xE7\x84\xA1\xE9\xA1\x8C")) {
+            const QString wantProjName = tr("untitled");
+            if (curProjName != wantProjName) {
+                ScopedProjectUndoSuppressor undoSuppress(d_project);
+                d_project->setName(wantProjName);
+            }
+        }
+    }
+
     if (Folder *rf = projectFolder()) {
         if (rf->name() == QLatin1String("UNTITLED")
             || rf->name() == QString::fromUtf8("\xE7\x84\xA1\xE9\xA1\x8C")) {

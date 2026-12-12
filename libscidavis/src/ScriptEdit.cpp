@@ -142,22 +142,36 @@ void ScriptEdit::customEvent(QEvent *e)
 
 bool ScriptEdit::event(QEvent *e)
 {
-    if (e && e->type() == QEvent::ShortcutOverride
-        && (!parent() || !parent()->inherits("Note"))) {
+    if (e && e->type() == QEvent::ShortcutOverride) {
         auto *ke = static_cast<QKeyEvent *>(e);
         const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
-        if (mods == Qt::ControlModifier && ke->key() == Qt::Key_J) {
-            e->accept();
-            return true;
+        const bool isUndoKey = ke->matches(QKeySequence::Undo)
+                || (mods == Qt::ControlModifier && ke->key() == Qt::Key_Z);
+        if (isUndoKey && (isReadOnly() || !document() || !document()->isUndoAvailable())) {
+            e->ignore();
+            return false;
         }
-        if (mods == (Qt::ControlModifier | Qt::ShiftModifier) && ke->key() == Qt::Key_J) {
-            e->accept();
-            return true;
+        const bool isRedoKey = ke->matches(QKeySequence::Redo)
+                || (mods == (Qt::ControlModifier | Qt::ShiftModifier) && ke->key() == Qt::Key_Z)
+                || (mods == Qt::ControlModifier && ke->key() == Qt::Key_Y);
+        if (isRedoKey && (isReadOnly() || !document() || !document()->isRedoAvailable())) {
+            e->ignore();
+            return false;
         }
-        if (mods == Qt::ControlModifier
-            && (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)) {
-            e->accept();
-            return true;
+        if (!parent() || !parent()->inherits("Note")) {
+            if (mods == Qt::ControlModifier && ke->key() == Qt::Key_J) {
+                e->accept();
+                return true;
+            }
+            if (mods == (Qt::ControlModifier | Qt::ShiftModifier) && ke->key() == Qt::Key_J) {
+                e->accept();
+                return true;
+            }
+            if (mods == Qt::ControlModifier
+                && (ke->key() == Qt::Key_Return || ke->key() == Qt::Key_Enter)) {
+                e->accept();
+                return true;
+            }
         }
     }
     return QTextEdit::event(e);
@@ -294,11 +308,21 @@ int ScriptEdit::lineNumber(int pos) const
 
 void ScriptEdit::handleContentsChange(int position, int, int)
 {
-    if (d_changing_fmt)
+    if (d_changing_fmt || !document())
         return; // otherwise we overwrite our own changes
-    QTextCursor cursor = textCursor();
-    cursor.setPosition(position);
+    const int maxPos = qMax(0, document()->characterCount() - 1);
+    QTextCursor cursor(document());
+    cursor.setPosition(qBound(0, position, maxPos));
+    const QBrush bg = cursor.blockFormat().background();
+    if (bg != d_fmt_success.background() && bg != d_fmt_failure.background())
+        return;
+    // Clear execution highlight within the triggering edit block without creating
+    // a standalone undo step (which otherwise re-fires contentsChange on Ctrl+Z).
+    d_changing_fmt = true;
+    cursor.joinPreviousEditBlock();
     cursor.mergeBlockFormat(d_fmt_default);
+    cursor.endEditBlock();
+    d_changing_fmt = false;
 }
 
 void ScriptEdit::execute()

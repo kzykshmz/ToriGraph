@@ -492,14 +492,18 @@ ApplicationWindow::ApplicationWindow()
     {
         auto &earlySettings = getSettings();
         earlySettings.beginGroup("/General");
-        appLanguage = earlySettings
-                              .value("/Language", QLocale::system().name().section('_', 0, 0))
-                              .toString();
+        QString earlyLang = earlySettings.value("/Language").toString();
         earlySettings.endGroup();
+        if (earlyLang.isEmpty())
+            earlyLang = earlySettings.value(QStringLiteral("Language")).toString();
+        appLanguage = earlyLang.isEmpty() ? QLocale::system().name().section('_', 0, 0)
+                                          : earlyLang;
     }
     d_builtin_ja_translator = sharedBuiltinJaTranslator();
     if (appLanguage.startsWith("ja") && d_builtin_ja_translator) {
         qApp->installTranslator(d_builtin_ja_translator);
+    } else if (d_builtin_ja_translator) {
+        qApp->removeTranslator(d_builtin_ja_translator);
     }
     if (current_folder)
         current_folder->setName(tr("UNTITLED"));
@@ -536,6 +540,10 @@ ApplicationWindow::ApplicationWindow()
     }
 
     d_project = new Project();
+    if (d_project && projectname == QLatin1String("untitled")) {
+        ScopedProjectUndoSuppressor undoSuppress(d_project);
+        d_project->setName(tr("untitled"));
+    }
     if (d_project->undoStack())
         d_project->undoStack()->setUndoLimit(undoLimit);
     connect(d_project, SIGNAL(aspectAdded(const AbstractAspect *, int)), this,
@@ -3093,6 +3101,12 @@ void ApplicationWindow::closeWindow(MyWidget *window)
         delete items.at(0);
 
     window->hide();
+    // Drop maximized/minimized/active states before QMdiArea::removeSubWindow() so Qt5 does not
+    // turn a detached undo-retained Table/Matrix in TabbedView into a visible native top-level
+    // window that later steals QApplication::activeWindow() and breaks Qt::WindowShortcut Ctrl+Z.
+    window->setWindowState(window->windowState()
+                           & ~(Qt::WindowMaximized | Qt::WindowMinimized | Qt::WindowFullScreen
+                               | Qt::WindowActive));
     d_workspace.removeSubWindow(window);
 
     const bool undoReplayActive = Table::isUndoRedoReplaying();
@@ -3111,6 +3125,7 @@ void ApplicationWindow::closeWindow(MyWidget *window)
         }
         window->setAttribute(Qt::WA_DeleteOnClose, false);
         window->setParent(nullptr);
+        window->hide();
         if (!undoReplayActive && !calledFromAspectRemoval) {
             if (tbl->d_future_table && tbl->d_future_table->parentAspect() != nullptr) {
                 tbl->d_future_table->remove();
@@ -3122,6 +3137,7 @@ void ApplicationWindow::closeWindow(MyWidget *window)
     } else if (Matrix *mat = qobject_cast<Matrix *>(window)) {
         window->setAttribute(Qt::WA_DeleteOnClose, false);
         window->setParent(nullptr);
+        window->hide();
         if (!undoReplayActive && !calledFromAspectRemoval) {
             if (mat->d_future_matrix && mat->d_future_matrix->parentAspect() != nullptr) {
                 mat->d_future_matrix->remove();

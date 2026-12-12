@@ -175,6 +175,8 @@ static const ModularSuiteEntry kModularSuites[] = {
       &runSuite196MdiUndoInspectorExplorerFixes },
     { 197, "runSuite197Plot3DCalloutCjkMergeFixes",
       &runSuite197Plot3DCalloutCjkMergeFixes },
+    { 198, "runSuite198CtrlZUndoAndUntitledProjectFixes",
+      &runSuite198CtrlZUndoAndUntitledProjectFixes },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)
