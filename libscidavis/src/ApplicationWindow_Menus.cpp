@@ -2064,6 +2064,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
             if (((Graph3D *)w)->coordStyle() == Qwt3D::NOCOORD)
                 actionShowAxisDialog->setEnabled(false);
         } else if (w->inherits("Table")) {
+            MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
             desiredMenus << plot2D << dataMenu;
 
             actionShowExportASCIIDialog->setEnabled(true);
@@ -2101,6 +2102,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
             ModernUiTheme::upgradeMenuIcons(tableMenu);
             desiredMenus << tableMenu;
         } else if (w->inherits("Matrix")) {
+            MenuDisposal::clearWithSubmenusDeferred(tableMenu);
             desiredMenus << plot3DMenu;
 
             MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
@@ -2115,15 +2117,21 @@ void ApplicationWindow::customMenu(MyWidget *w)
                     ma->setText(
                             QCoreApplication::translate("OriginStyleUiManager", "Dimensio&ns"));
                 } else if (mt == QLatin1String("Set &Coordinates")
-                           || mt == QString::fromUtf8("XY 座標範囲の設定(&C)")) {
+                           || mt == QLatin1String("Set C&oordinates")
+                           || mt == QString::fromUtf8("XY 座標範囲の設定(&C)")
+                           || mt == QString::fromUtf8("XY 座標範囲の設定(&O)")) {
                     ma->setText(QCoreApplication::translate("OriginStyleUiManager",
                                                             "Set C&oordinates"));
                 } else if (mt == QLatin1String("Set Display &Format")
-                           || mt == QString::fromUtf8("数値表示書式の設定(&F)")) {
+                           || mt == QLatin1String("Set Displa&y Format")
+                           || mt == QString::fromUtf8("数値表示書式の設定(&F)")
+                           || mt == QString::fromUtf8("数値表示書式の設定(&Y)")) {
                     ma->setText(QCoreApplication::translate("OriginStyleUiManager",
                                                             "Set Displa&y Format"));
                 } else if (mt == QLatin1String("&Import Image")
-                           || mt == QString::fromUtf8("画像のインポート(&I)")) {
+                           || mt == QLatin1String("Im&port Image")
+                           || mt == QString::fromUtf8("画像のインポート(&I)")
+                           || mt == QString::fromUtf8("画像のインポート(&P)")) {
                     ma->setText(
                             QCoreApplication::translate("OriginStyleUiManager", "Im&port Image"));
                 }
@@ -2159,10 +2167,16 @@ void ApplicationWindow::customMenu(MyWidget *w)
             connect(actionNoteExecute, SIGNAL(triggered()), w, SLOT(execute()));
             connect(actionNoteExecuteAll, SIGNAL(triggered()), w, SLOT(executeAll()));
             connect(actionNoteEvaluate, SIGNAL(triggered()), w, SLOT(evaluate()));
-        } else
+        } else {
+            MenuDisposal::clearWithSubmenusDeferred(tableMenu);
+            MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
             disableActions();
-    } else
+        }
+    } else {
+        MenuDisposal::clearWithSubmenusDeferred(tableMenu);
+        MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
         disableActions();
+    }
 
     if (windowsMenu)
         windowsMenu->setEnabled(w != nullptr);

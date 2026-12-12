@@ -309,7 +309,8 @@ static void ensureWorkspaceTabCloseWatched(ApplicationWindow *app)
     }
     if (app->d_workspace.viewMode() != QMdiArea::TabbedView)
         return;
-    for (QTabBar *tb : app->d_workspace.findChildren<QTabBar *>()) {
+    for (QTabBar *tb : app->d_workspace.findChildren<QTabBar *>(QString(),
+                                                               Qt::FindDirectChildrenOnly)) {
         if (!tb)
             continue;
         if (!tb->property("_tg_tab_close_watched").toBool()) {
@@ -373,7 +374,7 @@ static void syncWorkspaceHiddenTabs(ApplicationWindow *app)
     }
 
     ensureWorkspaceTabCloseWatched(app);
-    if (QTabBar *tb = app->d_workspace.findChild<QTabBar *>()) {
+    if (QTabBar *tb = app->d_workspace.findChild<QTabBar *>(QString(), Qt::FindDirectChildrenOnly)) {
         Folder *curFolder = app->currentFolder();
         for (int i = 0; i < tb->count(); ++i) {
             MyWidget *mw = (i < creationOrder.size())
@@ -1315,6 +1316,7 @@ void ApplicationWindow::setTabbedWorkspaceView(bool tabbed)
         d_workspace.setTabsClosable(true);
         d_workspace.setTabsMovable(true);
         d_workspace.setTabShape(QTabWidget::Rounded);
+        ensureWorkspaceTabCloseWatched(this);
     }
     if (d_btn_tabbed_view && d_btn_tabbed_view->isChecked() != tabbed) {
         d_btn_tabbed_view->blockSignals(true);
@@ -2678,18 +2680,32 @@ void ApplicationWindow::updateWindowLists(MyWidget *w)
         w->setProperty("_tg_geo_filter", true);
         w->installEventFilter(this);
     }
-    if (QMenu *sysMenu = w->systemMenu()) {
-        for (QAction *act : sysMenu->actions()) {
-            if (!act || act->isSeparator())
-                continue;
-            const QList<QKeySequence> scs = act->shortcuts();
-            if (scs.contains(QKeySequence(Qt::CTRL | Qt::Key_F4))
+    auto stripCloseShortcuts = [](QAction *act) {
+        if (!act || act->isSeparator())
+            return;
+        const QList<QKeySequence> scs = act->shortcuts();
+        bool hasCloseKey = scs.contains(QKeySequence(Qt::CTRL | Qt::Key_F4))
                 || scs.contains(QKeySequence(Qt::CTRL | Qt::Key_W))
-                || act->shortcut() == QKeySequence::Close) {
-                act->setShortcuts(QList<QKeySequence>());
+                || act->shortcut() == QKeySequence::Close;
+        if (!hasCloseKey) {
+            for (const QKeySequence &closeSeq : QKeySequence::keyBindings(QKeySequence::Close)) {
+                if (scs.contains(closeSeq)) {
+                    hasCloseKey = true;
+                    break;
+                }
             }
         }
+        if (hasCloseKey && !scs.isEmpty())
+            act->setShortcuts(QList<QKeySequence>());
+    };
+    if (QMenu *sysMenu = w->systemMenu()) {
+        for (QAction *act : sysMenu->actions())
+            stripCloseShortcuts(act);
     }
+    for (QAction *act : w->actions())
+        stripCloseShortcuts(act);
+    if (isTabbedWorkspaceView())
+        ensureWorkspaceTabCloseWatched(this);
 
     if (hiddenWindows.contains(w)) {
         hiddenWindows.takeAt(hiddenWindows.indexOf(w));
@@ -3269,6 +3285,11 @@ void ApplicationWindow::changeEvent(QEvent *e)
     if (e->type() == QEvent::WindowTitleChange && !d_syncing_window_title) {
         syncDirtyWindowTitleMarker();
     } else if (e->type() == QEvent::LanguageChange) {
+#ifdef SCRIPTING_CONSOLE
+        if (d_command_window_container)
+            d_command_window_container->setAccessibleName(tr("Command Window"));
+        console.setAccessibleName(tr("Command Window Output"));
+#endif
         if (d_command_input) {
             d_command_input->setAccessibleName(tr("Command Input"));
             d_command_input->setPlaceholderText(
@@ -6052,7 +6073,8 @@ bool ApplicationWindow::eventFilter(QObject *watched, QEvent *event)
     if (event && watched
         && (qobject_cast<QTabBar *>(watched) != nullptr
             || qobject_cast<QAbstractButton *>(watched) != nullptr)) {
-        for (QTabBar *tb : d_workspace.findChildren<QTabBar *>()) {
+        for (QTabBar *tb : d_workspace.findChildren<QTabBar *>(QString(),
+                                                             Qt::FindDirectChildrenOnly)) {
             if (!tb)
                 continue;
             const QEvent::Type et = event->type();

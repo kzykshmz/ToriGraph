@@ -167,6 +167,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 191, "runSuite191RecalcChainAndProjectLoadFailure",
       &runSuite191RecalcChainAndProjectLoadFailure },
     { 192, "runSuite192Graph3DFramingAndExport", &runSuite192Graph3DFramingAndExport },
+    { 193, "runSuite193R4UiI18nUndoFixes", &runSuite193R4UiI18nUndoFixes },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

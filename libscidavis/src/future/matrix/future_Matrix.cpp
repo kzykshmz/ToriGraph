@@ -679,7 +679,7 @@ void Matrix::createActions()
     actionManager()->addAction(action_mirror_vertically, "mirror_vertically");
 
     action_import_image = new QAction(IconLoader::duotoneIcon("import_image"),
-                                      tr("&Import Image", "import image as matrix"), this);
+                                      tr("Im&port Image", "import image as matrix"), this);
     actionManager()->addAction(action_import_image, "import_image");
 
     action_duplicate = new QAction(IconLoader::duotoneIcon("duplicate"),
@@ -691,11 +691,11 @@ void Matrix::createActions()
     actionManager()->addAction(action_dimensions_dialog, "dimensions_dialog");
 
     action_edit_coordinates =
-            new QAction(IconLoader::duotoneIcon("edit_coordinates"), tr("Set &Coordinates"), this);
+            new QAction(IconLoader::duotoneIcon("edit_coordinates"), tr("Set C&oordinates"), this);
     actionManager()->addAction(action_edit_coordinates, "edit_coordinates");
 
     action_edit_format =
-            new QAction(IconLoader::duotoneIcon("edit_format"), tr("Set Display &Format"), this);
+            new QAction(IconLoader::duotoneIcon("edit_format"), tr("Set Displa&y Format"), this);
     actionManager()->addAction(action_edit_format, "edit_format");
 
     // column related actions
@@ -846,13 +846,13 @@ void Matrix::translateActionsStrings()
     action_transpose->setText(tr("&Transpose"));
     action_mirror_horizontally->setText(tr("Mirror &Horizontally"));
     action_mirror_vertically->setText(tr("Mirror &Vertically"));
-    action_import_image->setText(tr("&Import Image", "import image as matrix"));
+    action_import_image->setText(tr("Im&port Image", "import image as matrix"));
 #ifndef LEGACY_CODE_0_2_x
     action_duplicate->setText(tr("&Duplicate", "duplicate matrix"));
 #endif
     action_dimensions_dialog->setText(tr("Dimensio&ns", "matrix size"));
-    action_edit_coordinates->setText(tr("Set &Coordinates"));
-    action_edit_format->setText(tr("Set Display &Format"));
+    action_edit_coordinates->setText(tr("Set C&oordinates"));
+    action_edit_format->setText(tr("Set Displa&y Format"));
     action_insert_columns->setText(tr("&Insert Empty Columns"));
     action_remove_columns->setText(tr("Remo&ve Columns"));
     action_clear_columns->setText(tr("Clea&r Columns"));

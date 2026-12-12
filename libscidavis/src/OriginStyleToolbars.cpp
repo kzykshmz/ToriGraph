@@ -20,6 +20,7 @@
 #include "I18nJapanese.h"
 #include "IconLoader.h"
 #include "Legend.h"
+#include "MenuDisposal.h"
 #include "Matrix.h"
 #include "MultiLayer.h"
 #include "MyWidget.h"
@@ -1441,7 +1442,7 @@ void OriginStyleUiManager::populateColorMenu(QMenu *menu, bool isFillColor)
 {
     if (!menu)
         return;
-    menu->clear();
+    MenuDisposal::clearWithSubmenusDeferred(menu);
 
     if (isFillColor) {
         QAction *hollowAct = menu->addAction(makeHollowSymbolSwatchIcon(), tr("Hollow (White)"));
@@ -1911,14 +1912,25 @@ void OriginStyleUiManager::retranslateOriginToolbars()
         else if (b.act && !b.act->icon().isNull())
             b.btn->setIcon(b.act->icon());
     }
+    if (d_fmt_line_color_menu)
+        populateColorMenu(d_fmt_line_color_menu, false);
+    if (d_fmt_fill_color_menu)
+        populateColorMenu(d_fmt_fill_color_menu, true);
     if (d_tools_reader_btn) {
-        d_tools_reader_btn->setAccessibleName(
-                cleanActionLabelForToolbarTip(d_app ? d_app->btnPicker : nullptr, tr("Screen Reader")));
+        const QString readerTip =
+                cleanActionLabelForToolbarTip(d_app ? d_app->btnPicker : nullptr, tr("Screen Reader"));
+        d_tools_reader_btn->setAccessibleName(readerTip);
+        d_tools_reader_btn->setToolTip(readerTip);
     }
     if (d_tools_selector_btn) {
-        d_tools_selector_btn->setAccessibleName(
-                cleanActionLabelForToolbarTip(d_app ? d_app->btnSelect : nullptr, tr("Data Selector")));
+        const QString selTip =
+                cleanActionLabelForToolbarTip(d_app ? d_app->btnSelect : nullptr, tr("Data Selector"));
+        d_tools_selector_btn->setAccessibleName(selTip);
+        d_tools_selector_btn->setToolTip(selTip);
     }
+    MyWidget *syncWin =
+            d_bound_window ? d_bound_window.data() : (d_app ? d_app->activeWindow() : nullptr);
+    syncMirroredButtonsForWindow(syncWin);
     for (QToolBar *tb : originToolBars()) {
         if (tb) {
             tb->ensurePolished();
@@ -1929,8 +1941,7 @@ void OriginStyleUiManager::retranslateOriginToolbars()
             tb->updateGeometry();
         }
     }
-    updateToolbarsForWindow(d_bound_window ? d_bound_window.data()
-                                           : (d_app ? d_app->activeWindow() : nullptr));
+    updateToolbarsForWindow(syncWin);
     syncFormatToolbarFromSelection();
     updateResponsiveToolbarBreaks();
     if (d_app && d_app->layout()) {

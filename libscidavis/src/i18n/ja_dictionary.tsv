@@ -8715,6 +8715,9 @@ Paste Transposed (Ctrl+T)	転置貼り付け (Ctrl+T)	OriginStyleUiManager
 row index out of range	行の番号が範囲外です
 row or column count out of range	行数または列数が範囲外です
 Dimensio&ns	行数・列数の設定(&N)
+Im&port Image	画像のインポート(&P)
+Set C&oordinates	XY 座標範囲の設定(&O)
+Set Displa&y Format	数値表示書式の設定(&Y)
 Significant Digits (n)	有効桁数 (n)
 Significant Digits:	有効桁数:
 Use thousands separator (1,000)	桁区切り記号を使用 (1,000)

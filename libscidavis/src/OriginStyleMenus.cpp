@@ -1238,13 +1238,19 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
                 || mt == QString::fromUtf8("次元(&D)")) {
                 ma->setText(tr("Dimensio&ns"));
             } else if (mt == QLatin1String("Set &Coordinates")
-                       || mt == QString::fromUtf8("XY 座標範囲の設定(&C)")) {
+                       || mt == QLatin1String("Set C&oordinates")
+                       || mt == QString::fromUtf8("XY 座標範囲の設定(&C)")
+                       || mt == QString::fromUtf8("XY 座標範囲の設定(&O)")) {
                 ma->setText(tr("Set C&oordinates"));
             } else if (mt == QLatin1String("Set Display &Format")
-                       || mt == QString::fromUtf8("数値表示書式の設定(&F)")) {
+                       || mt == QLatin1String("Set Displa&y Format")
+                       || mt == QString::fromUtf8("数値表示書式の設定(&F)")
+                       || mt == QString::fromUtf8("数値表示書式の設定(&Y)")) {
                 ma->setText(tr("Set Displa&y Format"));
             } else if (mt == QLatin1String("&Import Image")
-                       || mt == QString::fromUtf8("画像のインポート(&I)")) {
+                       || mt == QLatin1String("Im&port Image")
+                       || mt == QString::fromUtf8("画像のインポート(&I)")
+                       || mt == QString::fromUtf8("画像のインポート(&P)")) {
                 ma->setText(tr("Im&port Image"));
             }
             if (ma->shortcut() == QKeySequence(Qt::ALT | Qt::Key_Q)

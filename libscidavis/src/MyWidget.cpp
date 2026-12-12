@@ -52,12 +52,20 @@ void neutralizeSystemCloseAction(MyWidget *w)
         if (!act || act->isSeparator())
             return;
         const QList<QKeySequence> scs = act->shortcuts();
-        const bool hasCloseKey = scs.contains(QKeySequence(Qt::CTRL | Qt::Key_F4))
+        bool hasCloseKey = scs.contains(QKeySequence(Qt::CTRL | Qt::Key_F4))
                 || scs.contains(QKeySequence(Qt::CTRL | Qt::Key_W))
                 || act->shortcut() == QKeySequence::Close;
+        if (!hasCloseKey) {
+            for (const QKeySequence &closeSeq : QKeySequence::keyBindings(QKeySequence::Close)) {
+                if (scs.contains(closeSeq)) {
+                    hasCloseKey = true;
+                    break;
+                }
+            }
+        }
         if (!hasCloseKey && !act->property("_tg_sys_close_patched").toBool())
             return;
-        if (!scs.isEmpty())
+        if (hasCloseKey && !scs.isEmpty())
             act->setShortcuts(QList<QKeySequence>());
         if (!act->property("_tg_sys_close_patched").toBool()) {
             act->setProperty("_tg_sys_close_patched", true);
