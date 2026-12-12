@@ -124,6 +124,7 @@
 #include <QFileSystemWatcher>
 #include <QFont>
 #include <QFontDatabase>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QImage>
@@ -766,6 +767,390 @@ bool fitWideCalloutToCanvas(Graph *g, Plot *plt, Legend *tm, int maxAllowedWidth
     return changed;
 }
 
+QString axisKeyName(int ax)
+{
+    switch (ax) {
+    case QwtPlot::xBottom:
+        return QStringLiteral("x");
+    case QwtPlot::yLeft:
+        return QStringLiteral("y");
+    case QwtPlot::xTop:
+        return QStringLiteral("top");
+    case QwtPlot::yRight:
+        return QStringLiteral("right");
+    default:
+        return QString();
+    }
+}
+
+double axisPointSize(Graph *g, int ax)
+{
+    if (!g || ax < 0 || ax >= QwtPlot::axisCnt)
+        return 10.0;
+    const QFont f = g->axisFont(ax);
+    return (f.pointSizeF() > 0.0) ? f.pointSizeF() : double(std::max(7, f.pointSize()));
+}
+
+bool classifyLinearAxis(Graph *g, Plot *plt, int ax, bool &outIsNumeric, bool &outIsDateTime)
+{
+    outIsNumeric = false;
+    outIsDateTime = false;
+    if (!g || !plt || ax < 0 || ax >= QwtPlot::axisCnt || !plt->axisEnabled(ax))
+        return false;
+    const QList<Graph::AxisType> aTypes = g->axesType();
+    auto *sd = dynamic_cast<ScaleDraw *>(plt->axisScaleDraw(ax));
+    const bool isLog =
+            (dynamic_cast<const QwtLog10ScaleEngine *>(plt->axisScaleEngine(ax)) != nullptr);
+    const bool isWeibull = g->hasWeibullProbabilityAxis(ax);
+    const bool isCustom = g->hasCustomTickLabels(ax);
+    const bool isCat = (ax >= 0 && ax < aTypes.size() && aTypes[ax] == Graph::AxisType::Txt)
+            || !invokeGraphCategoryLabels(g, ax).isEmpty();
+    if (isLog || isWeibull || isCustom || isCat)
+        return false;
+    outIsNumeric = (ax >= 0 && ax < aTypes.size() && aTypes[ax] == Graph::AxisType::Numeric)
+            && !dynamic_cast<const DateTimeScaleDraw *>(sd)
+            && !dynamic_cast<const DateScaleDraw *>(sd)
+            && !dynamic_cast<const TimeScaleDraw *>(sd)
+            && !dynamic_cast<const WeekDayScaleDraw *>(sd)
+            && !dynamic_cast<const MonthScaleDraw *>(sd)
+            && !dynamic_cast<const QwtTextScaleDraw *>(sd);
+    outIsDateTime = !outIsNumeric
+            && (dynamic_cast<const DateTimeScaleDraw *>(sd) != nullptr
+                || dynamic_cast<const DateScaleDraw *>(sd) != nullptr
+                || dynamic_cast<const TimeScaleDraw *>(sd) != nullptr);
+    return outIsNumeric || outIsDateTime;
+}
+
+bool hasSameAxisTickCollision(Graph *g, Plot *plt, int ax)
+{
+    if (!g || !plt || !plt->axisEnabled(ax))
+        return false;
+    const QwtScaleDiv *sdiv = plt->axisScaleDiv(ax);
+    const QwtScaleDraw *sd = plt->axisScaleDraw(ax);
+    if (!sdiv || !sd || !sd->hasComponent(QwtAbstractScaleDraw::Labels))
+        return false;
+    const double lo = std::min(sdiv->lowerBound(), sdiv->upperBound());
+    const double hi = std::max(sdiv->lowerBound(), sdiv->upperBound());
+    const double span = hi - lo;
+    const double spanEps = (span > 0.0) ? (1e-7 * span) : 1e-12;
+    const QwtScaleWidget *sw = plt->axisWidget(ax);
+    const QFont axFont = sw ? sw->font() : plt->displayFont(g->axisFont(ax));
+    const int rotDeg = g->labelsRotation(ax);
+    const double rotRad = std::abs(double(rotDeg)) * 3.14159265358979323846 / 180.0;
+    const bool horizAxis = (ax == QwtPlot::xBottom || ax == QwtPlot::xTop);
+
+    struct TickBox
+    {
+        double posPx = 0.0;
+        double halfSpanPx = 0.0;
+    };
+    QVector<TickBox> boxes;
+    for (double tv : sdiv->ticks(QwtScaleDiv::MajorTick)) {
+        if (!std::isfinite(tv) || tv < lo - spanEps || tv > hi + spanEps)
+            continue;
+        const QwtText qtLbl = sd->label(tv);
+        const QString lblText = qtLbl.text().trimmed();
+        if (lblText.isEmpty())
+            continue;
+        const double px = double(plt->transform(ax, tv));
+        const QSizeF lsz = qtLbl.textSize(axFont);
+        const bool isRichLbl = Qt::mightBeRichText(qtLbl.text());
+        const double tw = (isRichLbl && rotDeg == 0)
+                ? std::max(1.0, lsz.width() - 8.0)
+                : lsz.width();
+        const double th = (isRichLbl && rotDeg == 0)
+                ? std::max(1.0, lsz.height() - 8.0)
+                : lsz.height();
+        const double spanAlongAxis = horizAxis
+                ? (tw * std::cos(rotRad) + th * std::sin(rotRad))
+                : (th * std::cos(rotRad) + tw * std::sin(rotRad));
+        boxes.append({ px, 0.5 * spanAlongAxis });
+    }
+    if (boxes.size() < 2)
+        return false;
+    std::sort(boxes.begin(), boxes.end(),
+              [](const TickBox &a, const TickBox &b) { return a.posPx < b.posPx; });
+    for (int i = 0; i + 1 < boxes.size(); ++i) {
+        const double gap = (boxes[i + 1].posPx - boxes[i + 1].halfSpanPx)
+                - (boxes[i].posPx + boxes[i].halfSpanPx);
+        if (gap < -1.5)
+            return true;
+    }
+    return false;
+}
+
+void setBalancedTickFont(Graph *g, int ax, double targetPt, bool harmonizePerp)
+{
+    if (!g || !g->plotWidget() || ax < 0 || ax >= QwtPlot::axisCnt)
+        return;
+    auto applyPt = [&](int targetAx, double pt) {
+        QFont nf = g->axisFont(targetAx);
+        nf.setFamily(QStringLiteral("Arial"));
+        nf.setBold(false);
+        nf.setHintingPreference(QFont::PreferNoHinting);
+        nf.setPointSizeF(pt);
+        g->setAxisFont(targetAx, nf);
+        if (g->hasWeibullProbabilityAxis(targetAx))
+            g->syncCustomAndWeibullAxes();
+    };
+    applyPt(ax, targetPt);
+    if (harmonizePerp) {
+        Plot *plt = g->plotWidget();
+        const bool isHoriz = (ax == QwtPlot::xBottom || ax == QwtPlot::xTop);
+        const int perpAxes[2] = { isHoriz ? QwtPlot::yLeft : QwtPlot::xBottom,
+                                  isHoriz ? QwtPlot::yRight : QwtPlot::xTop };
+        const double maxPerpPt = std::max(10.0, targetPt + 2.0);
+        for (int pax : perpAxes) {
+            if (!plt->axisEnabled(pax))
+                continue;
+            const QwtScaleDraw *psd = plt->axisScaleDraw(pax);
+            if (!psd || !psd->hasComponent(QwtAbstractScaleDraw::Labels))
+                continue;
+            const double curPerp = axisPointSize(g, pax);
+            if (curPerp > maxPerpPt + 0.05 && curPerp > 12.0 + 0.05)
+                applyPt(pax, maxPerpPt);
+        }
+    }
+    g->replot();
+}
+
+bool padAxisBoundKeepingStep(Graph *g, Plot *plt, MultiLayer *ml, int ax, bool padHighSide,
+                             double frac, QStringList &actionsTaken, int layerIdx,
+                             const QString &reason)
+{
+    bool isNum = false;
+    bool isDt = false;
+    if (!g || !plt || !classifyLinearAxis(g, plt, ax, isNum, isDt))
+        return false;
+    const QwtScaleDiv *sdiv = plt->axisScaleDiv(ax);
+    if (!sdiv)
+        return false;
+    const double rawLo = sdiv->lowerBound();
+    const double rawHi = sdiv->upperBound();
+    const bool inv = (rawLo > rawHi);
+    const double lo = std::min(rawLo, rawHi);
+    const double hi = std::max(rawLo, rawHi);
+    const double span = hi - lo;
+    if (!std::isfinite(span) || span <= 0.0)
+        return false;
+
+    double step = g->axisStep(ax);
+    QVector<double> majTicks;
+    for (double tv : sdiv->ticks(QwtScaleDiv::MajorTick)) {
+        if (std::isfinite(tv) && tv >= lo - 1e-7 * span && tv <= hi + 1e-7 * span)
+            majTicks.append(tv);
+    }
+    std::sort(majTicks.begin(), majTicks.end());
+    if (step <= 0.0 && majTicks.size() >= 2) {
+        const double d0 = majTicks[1] - majTicks[0];
+        bool uniform = (d0 > 0.0);
+        for (int i = 2; i < majTicks.size(); ++i) {
+            if (std::abs((majTicks[i] - majTicks[i - 1]) - d0) > 1e-4 * d0) {
+                uniform = false;
+                break;
+            }
+        }
+        if (uniform)
+            step = d0;
+    }
+    if (!std::isfinite(step) || step <= 0.0)
+        return false;
+
+    const double newLo = padHighSide ? lo : (lo - frac * span);
+    const double newHi = padHighSide ? (hi + frac * span) : hi;
+    if (!std::isfinite(newLo) || !std::isfinite(newHi) || newHi <= newLo)
+        return false;
+    const int maj = std::max(std::max(2, plt->axisMaxMajor(ax)), int(majTicks.size()) + 2);
+    const int minT = std::max(0, plt->axisMaxMinor(ax));
+    g->setScale(ax, newLo, newHi, step, maj, minT, 0, inv);
+
+    if (ml && ml->isInsetLayer(g) && ax == QwtPlot::yLeft && plt->axisEnabled(QwtPlot::yRight)) {
+        const QwtScaleDraw *rsd = plt->axisScaleDraw(QwtPlot::yRight);
+        const QwtScaleDiv *rdiv = plt->axisScaleDiv(QwtPlot::yRight);
+        if (rsd && !rsd->hasComponent(QwtAbstractScaleDraw::Labels) && rdiv) {
+            const double rLo = std::min(rdiv->lowerBound(), rdiv->upperBound());
+            const double rHi = std::max(rdiv->lowerBound(), rdiv->upperBound());
+            if (std::abs(rLo - lo) <= 1e-6 * span && std::abs(rHi - hi) <= 1e-6 * span)
+                g->setScale(QwtPlot::yRight, newLo, newHi, step, maj, minT, 0, inv);
+        }
+    }
+    g->syncChildLinkedLayers();
+    g->replot();
+    plt->updateLayout();
+    actionsTaken.append(
+            QStringLiteral("Added %1 axis margin on layer %2 axis '%3' (%4)")
+                    .arg(padHighSide ? QStringLiteral("upper") : QStringLiteral("lower"))
+                    .arg(layerIdx)
+                    .arg(axisKeyName(ax), reason));
+    return true;
+}
+
+bool resolveCrossAxisTickOverlap(MultiLayer *ml, Graph *g, int layerIdx,
+                                 QHash<int, double> &axisPadTotals, QStringList &actionsTaken)
+{
+    if (!ml || !g || !g->plotWidget())
+        return false;
+    Plot *plt = g->plotWidget();
+    const LayoutLint::Report rep = LayoutLint::check(ml);
+    LayoutLint::Problem synthProb;
+    const LayoutLint::Problem *hit = nullptr;
+    for (const LayoutLint::Problem &p : rep.problems) {
+        if (p.kind == LayoutLint::ProblemKind::Overlap
+            && p.element.kind == LayoutLint::ElementKind::TickLabel
+            && p.other.kind == LayoutLint::ElementKind::TickLabel
+            && p.element.layer == layerIdx + 1 && p.other.layer == layerIdx + 1
+            && p.element.axis != p.other.axis) {
+            hit = &p;
+            break;
+        }
+    }
+    if (!hit) {
+        for (int i = 0; i < rep.elements.size() && !hit; ++i) {
+            const LayoutLint::TextElement &a = rep.elements.at(i);
+            if (a.kind != LayoutLint::ElementKind::TickLabel || a.layer != layerIdx + 1)
+                continue;
+            const bool aHoriz = (a.axis == QwtPlot::xBottom || a.axis == QwtPlot::xTop);
+            const QRect va = a.clip.isValid() ? a.rect.intersected(a.clip) : a.rect;
+            if (va.isEmpty())
+                continue;
+            for (int j = i + 1; j < rep.elements.size(); ++j) {
+                const LayoutLint::TextElement &b = rep.elements.at(j);
+                if (b.kind != LayoutLint::ElementKind::TickLabel || b.layer != layerIdx + 1)
+                    continue;
+                const bool bHoriz = (b.axis == QwtPlot::xBottom || b.axis == QwtPlot::xTop);
+                if (aHoriz == bHoriz)
+                    continue;
+                const QRect vb = b.clip.isValid() ? b.rect.intersected(b.clip) : b.rect;
+                if (vb.isEmpty())
+                    continue;
+                const QRect &vh = aHoriz ? va : vb;
+                const QRect &vv = aHoriz ? vb : va;
+                const QRect inter = vh.adjusted(-1, -4, 1, 4).intersected(vv);
+                if (inter.width() >= 4 && inter.height() >= 1) {
+                    synthProb.kind = LayoutLint::ProblemKind::Overlap;
+                    synthProb.element = a;
+                    synthProb.other = b;
+                    synthProb.area = inter;
+                    hit = &synthProb;
+                    break;
+                }
+            }
+        }
+    }
+    if (!hit)
+        return false;
+
+    const bool elIsHoriz =
+            (hit->element.axis == QwtPlot::xBottom || hit->element.axis == QwtPlot::xTop);
+    const bool otherIsHoriz =
+            (hit->other.axis == QwtPlot::xBottom || hit->other.axis == QwtPlot::xTop);
+    if (elIsHoriz == otherIsHoriz)
+        return false;
+
+    const LayoutLint::TextElement &horizEl = elIsHoriz ? hit->element : hit->other;
+    const LayoutLint::TextElement &vertEl = elIsHoriz ? hit->other : hit->element;
+    const int horizAx = horizEl.axis;
+    const int vertAx = vertEl.axis;
+
+    const double ptH = axisPointSize(g, horizAx);
+    const double ptV = axisPointSize(g, vertAx);
+    if (std::max(ptH, ptV) > 12.0 + 1e-4 || std::abs(ptH - ptV) > 2.0 + 1e-4) {
+        if (ptV > ptH + 0.5 && ptV > 10.0 + 1e-4) {
+            const double nextV = std::max(10.0, ptV - ((ptV > 14.0) ? 2.0 : 1.0));
+            setBalancedTickFont(g, vertAx, nextV, false);
+            actionsTaken.append(
+                    QStringLiteral("Balanced tick font to %1 pt on layer %2 axis '%3'")
+                            .arg(nextV, 0, 'f', 1)
+                            .arg(layerIdx)
+                            .arg(axisKeyName(vertAx)));
+            return true;
+        }
+        if (ptH > ptV + 0.5 && ptH > 10.0 + 1e-4) {
+            const double nextH = std::max(10.0, ptH - ((ptH > 14.0) ? 2.0 : 1.0));
+            setBalancedTickFont(g, horizAx, nextH, true);
+            actionsTaken.append(
+                    QStringLiteral("Balanced tick font to %1 pt on layer %2 axis '%3'")
+                            .arg(nextH, 0, 'f', 1)
+                            .arg(layerIdx)
+                            .arg(axisKeyName(horizAx)));
+            return true;
+        }
+        if (std::max(ptH, ptV) > 12.0 + 1e-4) {
+            const double nextH = std::max(12.0, ptH - 2.0);
+            const double nextV = std::max(12.0, ptV - 2.0);
+            setBalancedTickFont(g, horizAx, nextH, false);
+            setBalancedTickFont(g, vertAx, nextV, false);
+            actionsTaken.append(
+                    QStringLiteral("Balanced X/Y tick fonts to %1/%2 pt on layer %3")
+                            .arg(nextH, 0, 'f', 1)
+                            .arg(nextV, 0, 'f', 1)
+                            .arg(layerIdx));
+            return true;
+        }
+    }
+
+    plt->updateLayout();
+    const QRect canvasInPage = plt->plotLayout()
+            ? plt->plotLayout()->canvasRect().translated(g->pos())
+            : g->geometry();
+    const bool atVertBottom = (vertEl.rect.center().y() > canvasInPage.center().y());
+    const bool atHorizLeft = (horizEl.rect.center().x() < canvasInPage.center().x());
+
+    const QwtScaleDiv *vDiv = plt->axisScaleDiv(vertAx);
+    const bool vInv = vDiv && (vDiv->lowerBound() > vDiv->upperBound());
+    const double vLo = vDiv ? std::min(vDiv->lowerBound(), vDiv->upperBound()) : 0.0;
+    const double vHi = vDiv ? std::max(vDiv->lowerBound(), vDiv->upperBound()) : 0.0;
+    const bool vPadHigh = atVertBottom ? vInv : !vInv;
+    const double vBound = vPadHigh ? vHi : vLo;
+
+    const QwtScaleDiv *hDiv = plt->axisScaleDiv(horizAx);
+    const bool hInv = hDiv && (hDiv->lowerBound() > hDiv->upperBound());
+    const bool hPadHigh = atHorizLeft ? hInv : !hInv;
+    const bool hRotated = (std::abs(g->labelsRotation(horizAx)) >= 1);
+
+    if (axisPadTotals.value(vertAx, 0.0) < 0.24 - 1e-4
+        && (std::abs(vBound) > 1e-12 || hRotated)
+        && padAxisBoundKeepingStep(g, plt, ml, vertAx, vPadHigh, 0.08, actionsTaken, layerIdx,
+                                   QStringLiteral("corner tick clearance"))) {
+        axisPadTotals[vertAx] = axisPadTotals.value(vertAx, 0.0) + 0.08;
+        return true;
+    }
+    if (!hRotated && axisPadTotals.value(horizAx, 0.0) < 0.24 - 1e-4
+        && padAxisBoundKeepingStep(g, plt, ml, horizAx, hPadHigh, 0.10, actionsTaken, layerIdx,
+                                   QStringLiteral("corner tick clearance"))) {
+        axisPadTotals[horizAx] = axisPadTotals.value(horizAx, 0.0) + 0.10;
+        return true;
+    }
+    if (axisPadTotals.value(vertAx, 0.0) < 0.24 - 1e-4
+        && padAxisBoundKeepingStep(g, plt, ml, vertAx, vPadHigh, 0.08, actionsTaken, layerIdx,
+                                   QStringLiteral("corner tick clearance"))) {
+        axisPadTotals[vertAx] = axisPadTotals.value(vertAx, 0.0) + 0.08;
+        return true;
+    }
+
+    if (std::max(ptH, ptV) > 7.0 + 1e-4) {
+        if (ptV >= ptH && ptV > 7.0 + 1e-4) {
+            const double nextV = std::max(7.0, ptV - 0.5);
+            setBalancedTickFont(g, vertAx, nextV, false);
+            actionsTaken.append(
+                    QStringLiteral("Reduced tick font to %1 pt on layer %2 axis '%3' for corner clearance")
+                            .arg(nextV, 0, 'f', 1)
+                            .arg(layerIdx)
+                            .arg(axisKeyName(vertAx)));
+            return true;
+        }
+        const double nextH = std::max(7.0, ptH - 0.5);
+        setBalancedTickFont(g, horizAx, nextH, true);
+        actionsTaken.append(
+                QStringLiteral("Reduced tick font to %1 pt on layer %2 axis '%3' for corner clearance")
+                        .arg(nextH, 0, 'f', 1)
+                        .arg(layerIdx)
+                        .arg(axisKeyName(horizAx)));
+        return true;
+    }
+    return false;
+}
+
 } // namespace
 
 namespace rpc_internal {
@@ -802,6 +1187,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
 
     QStringList actionsTaken;
     int passesExecuted = 0;
+    QHash<int, QHash<int, double>> axisPadTotals;
 
     auto countCalloutCurveHits = [](Plot *plt, Graph *g, const QRect &rectPx) -> int {
         if (!plt || !g || !rectPx.isValid())
@@ -1499,55 +1885,47 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     }
                 }
 
-                // Re-check if still colliding on this axis -> DateTime compaction / Rung 4c (rotate) / Rung 4d (font -1pt)
-                auto checkAxisStillCollides = [&]() -> bool {
-                    const QJsonObject snap = inspectGraphDetailed(ml, true, true);
-                    const QJsonArray wArr = snap.value(QStringLiteral("warnings")).toArray();
-                    for (int wi = 0; wi < wArr.size(); ++wi) {
-                        const QJsonObject wo2 = wArr.at(wi).toObject();
-                        if (wo2.value(QStringLiteral("code")).toString()
-                                    == QStringLiteral("TICK_LABEL_COLLISION")
-                            && wo2.value(QStringLiteral("layer")).toInt(-1) == li
-                            && wo2.value(QStringLiteral("details"))
-                                       .toObject()
-                                       .value(QStringLiteral("axis"))
-                                       .toString()
-                                    == axisKey) {
-                            return true;
-                        }
-                    }
-                    return false;
-                };
-                bool stillCollides = checkAxisStillCollides();
-                if (stillCollides && isDateTimeAxis) {
+                // Re-check if still colliding on this axis -> DateTime compaction / balanced font / Rung 4c (rotate) / Rung 4d
+                bool sameAxisCollides = hasSameAxisTickCollision(g, plt, ax);
+                if (sameAxisCollides && isDateTimeAxis) {
                     if (compactDateTimeFormat(true, true))
-                        stillCollides = checkAxisStillCollides();
+                        sameAxisCollides = hasSameAxisTickCollision(g, plt, ax);
                 }
-                const double curAxPt = (g->axisFont(ax).pointSizeF() > 0.0)
-                        ? g->axisFont(ax).pointSizeF()
-                        : double(g->axisFont(ax).pointSize());
-                if (stillCollides && horiz && allowTickRotation && std::abs(g->labelsRotation(ax)) < 35) {
+                double curAxPt = axisPointSize(g, ax);
+                if (sameAxisCollides && horiz && curAxPt > 14.0 + 1e-4) {
+                    for (int stepPass = 0; stepPass < 4 && sameAxisCollides && curAxPt > 14.0 + 1e-4;
+                         ++stepPass) {
+                        const double nextAxPt = std::max(14.0, curAxPt - 2.0);
+                        setBalancedTickFont(g, ax, nextAxPt, true);
+                        curAxPt = nextAxPt;
+                        actionsTaken.append(
+                                QStringLiteral("Reduced oversized tick font to %1 pt on layer %2 axis '%3'")
+                                        .arg(nextAxPt, 0, 'f', 1)
+                                        .arg(li)
+                                        .arg(axisKey));
+                        sameAxisCollides = hasSameAxisTickCollision(g, plt, ax);
+                    }
+                }
+                if (sameAxisCollides && horiz && allowTickRotation && std::abs(g->labelsRotation(ax)) < 35) {
                     g->setAxisLabelRotation(ax, -35);
                     g->replot();
                     actionsTaken.append(
                             QStringLiteral("Rotated tick labels -35 deg on layer %1 axis '%2'")
                                     .arg(li)
                                     .arg(axisKey));
-                } else if (stillCollides && curAxPt > 7.0) {
-                    QFont nf = g->axisFont(ax);
-                    nf.setFamily(QStringLiteral("Arial"));
-                    nf.setBold(false);
+                } else if (sameAxisCollides && curAxPt > 7.0) {
                     const double nextAxPt = std::max(7.0, curAxPt - 1.0);
-                    nf.setPointSizeF(nextAxPt);
-                    g->setAxisFont(ax, nf);
-                    if (isWeibullAx)
-                        g->syncCustomAndWeibullAxes();
-                    g->replot();
+                    setBalancedTickFont(g, ax, nextAxPt, true);
                     actionsTaken.append(
                             QStringLiteral("Reduced tick font to %1 pt on layer %2 axis '%3'")
                                     .arg(nextAxPt, 0, 'f', 1)
                                     .arg(li)
                                     .arg(axisKey));
+                }
+                for (int cGuard = 0;
+                     cGuard < 4
+                     && resolveCrossAxisTickOverlap(ml, g, li, axisPadTotals[li], actionsTaken);
+                     ++cGuard) {
                 }
                 if ((ml->pageViewMode() || ml->pageUnit() != MultiLayer::UnitPx)
                     && nPrimary >= 2) {
@@ -2404,7 +2782,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     }
                 }
 
-                for (int guard = 0; guard < 12
+                for (int guard = 0; guard < 16
                                     && (!lintRep.isClean()
                                         || hasTightAxisTitle(lintRep, tightLayer, tightAxis));
                      ++guard) {
@@ -2448,19 +2826,51 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         } else if ((p.kind == LayoutLint::ProblemKind::Clipped
                                     || p.kind == LayoutLint::ProblemKind::OutsidePage)
                                    && p.element.kind == LayoutLint::ElementKind::TickLabel) {
-                            QFont af = g->axisFont(ax);
-                            const double curPt = (af.pointSizeF() > 0.0)
-                                    ? af.pointSizeF()
-                                    : double(std::max(7, af.pointSize()));
+                            const double curPt = axisPointSize(g, ax);
+                            const bool isInset = ml->isInsetLayer(g);
+                            const bool preferPadFirst =
+                                    (p.kind == LayoutLint::ProblemKind::Clipped)
+                                    && ((isInset && curPt <= 8.0 + 1e-4) || curPt <= 7.0 + 1e-4);
+                            if (preferPadFirst && p.element.clip.isValid()
+                                && axisPadTotals[li].value(ax, 0.0) < 0.32 - 1e-4) {
+                                const QwtScaleDiv *sdiv = plt->axisScaleDiv(ax);
+                                const bool inv =
+                                        sdiv && (sdiv->lowerBound() > sdiv->upperBound());
+                                const bool isVert =
+                                        (ax == QwtPlot::yLeft || ax == QwtPlot::yRight);
+                                bool didPad = false;
+                                if (isVert) {
+                                    if (p.element.rect.top() < p.element.clip.top() - 1) {
+                                        didPad = padAxisBoundKeepingStep(
+                                                g, plt, ml, ax, !inv, 0.08, actionsTaken, li,
+                                                QStringLiteral("top tick clearance"));
+                                    } else if (p.element.rect.bottom()
+                                               > p.element.clip.bottom() + 1) {
+                                        didPad = padAxisBoundKeepingStep(
+                                                g, plt, ml, ax, inv, 0.08, actionsTaken, li,
+                                                QStringLiteral("bottom tick clearance"));
+                                    }
+                                } else {
+                                    if (p.element.rect.right() > p.element.clip.right() + 1) {
+                                        didPad = padAxisBoundKeepingStep(
+                                                g, plt, ml, ax, !inv, 0.08, actionsTaken, li,
+                                                QStringLiteral("right tick clearance"));
+                                    } else if (p.element.rect.left() < p.element.clip.left() - 1) {
+                                        didPad = padAxisBoundKeepingStep(
+                                                g, plt, ml, ax, inv, 0.08, actionsTaken, li,
+                                                QStringLiteral("left tick clearance"));
+                                    }
+                                }
+                                if (didPad) {
+                                    axisPadTotals[li][ax] =
+                                            axisPadTotals[li].value(ax, 0.0) + 0.08;
+                                    healedOne = true;
+                                    break;
+                                }
+                            }
                             if (curPt > 7.0 + 1e-4) {
                                 const double nextPt = std::max(7.0, curPt - 0.5);
-                                af.setPointSizeF(nextPt);
-                                af.setFamily(QStringLiteral("Arial"));
-                                af.setHintingPreference(QFont::PreferNoHinting);
-                                g->setAxisFont(ax, af);
-                                if (g->hasWeibullProbabilityAxis(ax))
-                                    g->syncCustomAndWeibullAxes();
-                                g->replot();
+                                setBalancedTickFont(g, ax, nextPt, curPt > 12.0 + 1e-4);
                                 actionsTaken.append(
                                         QStringLiteral("Reduced tick font to %1 pt on layer %2 to prevent clipping")
                                                 .arg(nextPt, 0, 'f', 1)
@@ -2471,33 +2881,24 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         } else if (p.kind == LayoutLint::ProblemKind::Overlap
                                    && p.element.kind == LayoutLint::ElementKind::TickLabel
                                    && p.other.kind == LayoutLint::ElementKind::TickLabel) {
-                            const int targetAx =
-                                    (p.element.axis == QwtPlot::xBottom
-                                     || p.element.axis == QwtPlot::xTop)
-                                    ? p.element.axis
-                                    : ((p.other.axis == QwtPlot::xBottom
-                                        || p.other.axis == QwtPlot::xTop)
-                                               ? p.other.axis
-                                               : ax);
-                            QFont af = g->axisFont(targetAx);
-                            const double curPt = (af.pointSizeF() > 0.0)
-                                    ? af.pointSizeF()
-                                    : double(std::max(7, af.pointSize()));
-                            if (curPt > 7.0 + 1e-4) {
-                                const double nextPt = std::max(7.0, curPt - 0.5);
-                                af.setPointSizeF(nextPt);
-                                af.setFamily(QStringLiteral("Arial"));
-                                af.setHintingPreference(QFont::PreferNoHinting);
-                                g->setAxisFont(targetAx, af);
-                                if (g->hasWeibullProbabilityAxis(targetAx))
-                                    g->syncCustomAndWeibullAxes();
-                                g->replot();
-                                actionsTaken.append(
-                                        QStringLiteral("Reduced tick font to %1 pt on layer %2 to resolve tick overlap")
-                                                .arg(nextPt, 0, 'f', 1)
-                                                .arg(li));
-                                healedOne = true;
-                                break;
+                            if (p.element.axis != p.other.axis) {
+                                if (resolveCrossAxisTickOverlap(ml, g, li, axisPadTotals[li],
+                                                                actionsTaken)) {
+                                    healedOne = true;
+                                    break;
+                                }
+                            } else {
+                                const double curPt = axisPointSize(g, ax);
+                                if (curPt > 7.0 + 1e-4) {
+                                    const double nextPt = std::max(7.0, curPt - 0.5);
+                                    setBalancedTickFont(g, ax, nextPt, true);
+                                    actionsTaken.append(
+                                            QStringLiteral("Reduced tick font to %1 pt on layer %2 to resolve tick overlap")
+                                                    .arg(nextPt, 0, 'f', 1)
+                                                    .arg(li));
+                                    healedOne = true;
+                                    break;
+                                }
                             }
                         }
                     }

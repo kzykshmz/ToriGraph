@@ -169,6 +169,8 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 192, "runSuite192Graph3DFramingAndExport", &runSuite192Graph3DFramingAndExport },
     { 193, "runSuite193R4UiI18nUndoFixes", &runSuite193R4UiI18nUndoFixes },
     { 194, "runSuite194ExplicitXColumnMetadata", &runSuite194ExplicitXColumnMetadata },
+    { 195, "runSuite195DateTimeAndZoomInsetAutoLayout",
+      &runSuite195DateTimeAndZoomInsetAutoLayout },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)
