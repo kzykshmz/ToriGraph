@@ -617,6 +617,7 @@ void RecalcManager::endDeferAutoRecalc()
     if (d_defer_auto_depth == 0 && d_has_deferred_dirty) {
         d_has_deferred_dirty = false;
         if (!Table::isUndoRedoReplaying()) {
+            ScopedPendingModDrain drainGuard(this);
             QVector<int> autoDirtyIds;
             for (const RecalcLink &lnk : d_links) {
                 if (isLinkAlive(lnk) && lnk.dirty && effectiveMode(lnk) == Auto)
@@ -660,6 +661,7 @@ void RecalcManager::setRecalcMode(RecalcMode mode)
     // switching it back restores every link to the mode chosen for it (N1-01).
     d_mode = mode;
     pruneDeadLinks();
+    ScopedPendingModDrain drainGuard(this);
 
     QVector<int> autoDirtyIds;
     for (const RecalcLink &lnk : d_links) {
@@ -697,8 +699,10 @@ void RecalcManager::setLinkRecalcMode(int linkId, RecalcMode mode)
         return;
     d_links[idx].mode = mode;
     QPointer<Graph> g = d_links[idx].graph;
-    if (effectiveMode(d_links[idx]) == Auto && d_links[idx].dirty)
+    if (effectiveMode(d_links[idx]) == Auto && d_links[idx].dirty) {
+        ScopedPendingModDrain drainGuard(this);
         executeLinkById(linkId);
+    }
     if (g)
         updateLockBadge(g.data());
 }
@@ -708,6 +712,7 @@ void RecalcManager::setGraphRecalcMode(Graph *g, RecalcMode mode)
     if (!g)
         return;
     QPointer<Graph> guard(g);
+    ScopedPendingModDrain drainGuard(this);
     QVector<int> ids;
     for (RecalcLink &lnk : d_links) {
         if (lnk.graph.data() == g) {
@@ -765,6 +770,8 @@ bool RecalcManager::executeLinkById(int id)
     const int idx = findLinkIndexById(id);
     if (idx < 0)
         return false;
+    ScopedPendingModDrain drainGuard(this);
+    const quint64 execStartSeq = ++d_event_seq;
     RecalcLink copy = d_links[idx];
     copy.lastError.clear();
     const bool ok = executeLink(copy);
@@ -775,6 +782,7 @@ bool RecalcManager::executeLinkById(int id)
         dst.resultTable = copy.resultTable;
         if (ok) {
             dst.dirty = false;
+            dst.lastExecSeq = execStartSeq;
             dst.srcCurveTitle = copy.srcCurveTitle;
             dst.outCurveTitle = copy.outCurveTitle;
             dst.extraCurveTitles = copy.extraCurveTitles;
@@ -1022,6 +1030,7 @@ int RecalcManager::recalculateAll(Graph *filterGraph)
         return 0;
 
     pruneDeadLinks();
+    ScopedPendingModDrain drainGuard(this);
     int updated = 0;
     QVector<QPointer<Graph>> touchedGraphs;
     QPointer<Graph> filterGuard(filterGraph);
@@ -1061,9 +1070,55 @@ int RecalcManager::recalculateAll(Graph *filterGraph)
     return updated;
 }
 
-void RecalcManager::onTableDataModified(Table *t, const QString &colName)
+void RecalcManager::enqueuePendingTableMod(Table *t, const QString &colName)
 {
-    if (d_recalculating || !t)
+    if (!t)
+        return;
+    const quint64 seq = ++d_event_seq;
+    for (PendingTableMod &pm : d_pending_table_mods) {
+        if (pm.table.data() == t && pm.colName == colName) {
+            pm.seq = seq;
+            return;
+        }
+    }
+    constexpr int kMaxPendingTableMods = 4096;
+    if (d_pending_table_mods.size() >= kMaxPendingTableMods)
+        return;
+    d_pending_table_mods.append(PendingTableMod{ QPointer<Table>(t), colName, seq });
+}
+
+void RecalcManager::drainPendingTableMods()
+{
+    if (d_recalculating || d_draining_pending_mods)
+        return;
+
+    QScopedValueRollback<bool> drainRunning(d_draining_pending_mods, true);
+    QVector<QPointer<Graph>> touchedGraphs;
+    const int maxWaves = qBound(8, d_links.size() * 3 + 4, 64);
+    for (int wave = 0; wave < maxWaves && !d_pending_table_mods.isEmpty(); ++wave) {
+        const QVector<PendingTableMod> batch = d_pending_table_mods;
+        d_pending_table_mods.clear();
+        for (const PendingTableMod &pm : batch) {
+            if (!pm.table)
+                continue;
+            processTableDataModified(pm.table.data(), pm.colName, pm.seq, d_pass_exec_counts,
+                                     touchedGraphs);
+        }
+    }
+    d_pending_table_mods.clear();
+    d_pass_exec_counts.clear();
+
+    for (const QPointer<Graph> &g : touchedGraphs) {
+        if (g)
+            updateLockBadge(g.data());
+    }
+}
+
+void RecalcManager::processTableDataModified(Table *t, const QString &colName, quint64 minModSeq,
+                                             QHash<int, int> &execCountsInPass,
+                                             QVector<QPointer<Graph>> &touchedGraphs)
+{
+    if (!t)
         return;
 
     pruneDeadLinks();
@@ -1085,7 +1140,7 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
     enqueueForTable(t);
 
     const bool undoReplay = Table::isUndoRedoReplaying();
-    QVector<QPointer<Graph>> touchedGraphs;
+    constexpr int kMaxLinkExecsPerPass = 3;
     for (int qi = 0; qi < queue.size(); ++qi) {
         const int id = queue[qi];
         const int idx = findLinkIndexById(id);
@@ -1100,6 +1155,11 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
         const int curIdx = findLinkIndexById(id);
         if (curIdx < 0 || !isLinkAlive(d_links[curIdx]))
             continue;
+
+        if (minModSeq > 0 && d_links[curIdx].srcTable == t
+            && d_links[curIdx].lastExecSeq >= minModSeq) {
+            continue;
+        }
 
         const RecalcMode effMode = effectiveMode(d_links[curIdx]);
         if (effMode == Disabled)
@@ -1123,6 +1183,9 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
                 }
             }
         } else if (effMode == Auto) {
+            if (execCountsInPass.value(id, 0) >= kMaxLinkExecsPerPass)
+                continue;
+            execCountsInPass[id] = execCountsInPass.value(id, 0) + 1;
             if (executeLinkById(id)) {
                 const int postIdx = findLinkIndexById(id);
                 if (postIdx >= 0) {
@@ -1142,6 +1205,26 @@ void RecalcManager::onTableDataModified(Table *t, const QString &colName)
                 touchedGraphs.append(g);
         }
     }
+}
+
+void RecalcManager::onTableDataModified(Table *t, const QString &colName)
+{
+    if (!t)
+        return;
+
+    // Cross-table formulas (e.g. evaluateCrossTableDag triggered when executeLink writes a
+    // result sheet) mutate downstream tables while d_recalculating == true. Queue those
+    // triggers so downstream <ToriRecalcLinks> / <ToriWorksheetRecalcLinks> run after the
+    // outer link pass instead of being dropped.
+    if (d_recalculating || d_draining_pending_mods || d_in_mod_dispatch) {
+        enqueuePendingTableMod(t, colName);
+        return;
+    }
+
+    ScopedPendingModDrain drainGuard(this);
+    QScopedValueRollback<bool> dispatchGuard(d_in_mod_dispatch, true);
+    QVector<QPointer<Graph>> touchedGraphs;
+    processTableDataModified(t, colName, 0, d_pass_exec_counts, touchedGraphs);
 
     for (const QPointer<Graph> &g : touchedGraphs) {
         if (g)

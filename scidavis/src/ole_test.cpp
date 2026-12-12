@@ -164,6 +164,8 @@ static const ModularSuiteEntry kModularSuites[] = {
       &runSuite188RpcDisconnectTableBoundsAndSemVer },
     { 189, "runSuite189RenderSvgPdfAndQPointer", &runSuite189RenderSvgPdfAndQPointer },
     { 190, "runSuite190AppWinUiFixes", &runSuite190AppWinUiFixes },
+    { 191, "runSuite191RecalcChainAndProjectLoadFailure",
+      &runSuite191RecalcChainAndProjectLoadFailure },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

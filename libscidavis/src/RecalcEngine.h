@@ -8,6 +8,7 @@
 #define RECALC_ENGINE_H
 
 #include <QDialog>
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -214,7 +215,43 @@ private:
         long summaryMarkerId = -1;
         RecalcMode mode = Auto;
         bool dirty = false;
+        quint64 lastExecSeq = 0;
         QString lastError;
+    };
+
+    struct PendingTableMod
+    {
+        QPointer<Table> table;
+        QString colName;
+        quint64 seq = 0;
+    };
+
+    class ScopedPendingModDrain
+    {
+    public:
+        explicit ScopedPendingModDrain(RecalcManager *mgr = nullptr) : d_mgr(mgr)
+        {
+            if (d_mgr)
+                ++d_mgr->d_pending_drain_depth;
+        }
+        ~ScopedPendingModDrain()
+        {
+            if (d_mgr) {
+                --d_mgr->d_pending_drain_depth;
+                if (d_mgr->d_pending_drain_depth == 0 && !d_mgr->d_recalculating
+                    && !d_mgr->d_draining_pending_mods) {
+                    if (!d_mgr->d_pending_table_mods.isEmpty())
+                        d_mgr->drainPendingTableMods();
+                    else
+                        d_mgr->d_pass_exec_counts.clear();
+                }
+            }
+        }
+        ScopedPendingModDrain(const ScopedPendingModDrain &) = delete;
+        ScopedPendingModDrain &operator=(const ScopedPendingModDrain &) = delete;
+
+    private:
+        QPointer<RecalcManager> d_mgr;
     };
 
     bool isLinkAlive(const RecalcLink &lnk) const;
@@ -222,6 +259,11 @@ private:
     int findLinkIndexById(int id) const;
     bool executeLinkById(int id);
     bool executeLink(RecalcLink &link);
+    void enqueuePendingTableMod(Table *t, const QString &colName);
+    void drainPendingTableMods();
+    void processTableDataModified(Table *t, const QString &colName, quint64 minModSeq,
+                                  QHash<int, int> &execCountsInPass,
+                                  QVector<QPointer<Graph>> &touchedGraphs);
     void reportLinkFailure(const RecalcLink &link, const QString &message);
     void connectLinkSources(Graph *g, Table *srcTable, Table *resultTable = nullptr);
     QString serializeLinksXml(const QVector<const RecalcLink *> &links, const Graph *g) const;
@@ -232,10 +274,16 @@ private:
     QPointer<ApplicationWindow> d_app;
     RecalcMode d_mode = Auto;
     bool d_recalculating = false;
+    bool d_in_mod_dispatch = false;
+    bool d_draining_pending_mods = false;
+    int d_pending_drain_depth = 0;
     int d_defer_auto_depth = 0;
     bool d_has_deferred_dirty = false;
+    quint64 d_event_seq = 0;
     int d_next_id = 1;
     QVector<RecalcLink> d_links;
+    QVector<PendingTableMod> d_pending_table_mods;
+    QHash<int, int> d_pass_exec_counts;
 };
 
 class DialogThemeManager

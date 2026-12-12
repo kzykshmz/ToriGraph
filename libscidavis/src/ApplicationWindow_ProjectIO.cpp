@@ -1822,7 +1822,10 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             recordFolderMarker(&f);
         } else if (s == "<table>") {
             ++aux;
-            openTable(this, t);
+            if (!openTable(this, t)) {
+                truncatedProject = true;
+                break;
+            }
             updateProgressStep(aux);
         } else if (s.startsWith(QLatin1String("<workbook>\t"))) {
             WorkbookManager::instance(this)->restoreFromLine(s, current_folder, renamedTables);
@@ -1859,7 +1862,10 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             }
             if (!lst.isEmpty())
                 lst.pop_back();
-            openMatrix(this, lst);
+            if (!openMatrix(this, lst)) {
+                truncatedProject = true;
+                break;
+            }
             updateProgressStep(aux);
         } else if (s == "<note>") {
             ++aux;
@@ -3472,14 +3478,22 @@ Matrix *ApplicationWindow::openMatrix(ApplicationWindow *app, const QStringList 
             tempCap = QStringLiteral("__loading_matrix_%1__").arg(++s_loading_matrix_seq);
         Matrix *w = app->newMatrix(tempCap, 1, 1);
         {
-            ScopedMatrixRenameBlock renameBlocker(w);
-            if (isModernFormulaLogBase10(app) && w->d_future_matrix)
+            std::optional<ScopedMatrixRenameBlock> renameBlocker(std::in_place, w);
+            if (isModernFormulaLogBase10(app) && w && w->d_future_matrix)
                 w->d_future_matrix->setProperty("_tg_formula_log_base", QStringLiteral("10"));
-            if (w->d_future_matrix->load(&reader) == false) {
+            if (!w || !w->d_future_matrix || w->d_future_matrix->load(&reader) == false) {
                 QString msg_text = reader.errorString();
                 if (!isNonInteractiveContext(this))
                     QMessageBox::critical(this, tr("Error reading matrix from project file"),
                                           msg_text);
+                if (app)
+                    app->setProperty("_tg_load_truncated", true);
+                renameBlocker.reset();
+                if (w) {
+                    w->askOnCloseEvent(false);
+                    app->closeWindow(w);
+                }
+                return nullptr;
             }
             if (reader.hasWarnings()) {
                 QString msg_text =
@@ -3751,12 +3765,20 @@ Table *ApplicationWindow::openTable(ApplicationWindow *app, QTextStream &stream)
         // those renames are recorded (renamedTables, explorer item below) instead of reaching
         // every graph, graph undo snapshot and formula of the project once per table.
         std::optional<Table::RenamePropagationBlocker> renameBlocker(std::in_place, w);
-        if (isModernFormulaLogBase10(app) && w->d_future_table)
+        if (isModernFormulaLogBase10(app) && w && w->d_future_table)
             w->d_future_table->setProperty("_tg_formula_log_base", QStringLiteral("10"));
-        if (w->d_future_table->load(&reader) == false) {
+        if (!w || !w->d_future_table || w->d_future_table->load(&reader) == false) {
             QString msg_text = reader.errorString();
             if (!isNonInteractiveContext(this))
                 QMessageBox::critical(this, tr("Error reading table from project file"), msg_text);
+            if (app)
+                app->setProperty("_tg_load_truncated", true);
+            renameBlocker.reset();
+            if (w) {
+                w->askOnCloseEvent(false);
+                app->closeWindow(w);
+            }
+            return nullptr;
         }
         if (reader.hasWarnings()) {
             QString msg_text =
@@ -5570,8 +5592,7 @@ void ApplicationWindow::appendProject(const QString &fn)
                 current_folder = &f;
                 recordFolderMarker(&f);
             } else if (s == "<table>") {
-                openTable(this, t);
-                if (property("_tg_load_truncated").toBool()) {
+                if (!openTable(this, t) || property("_tg_load_truncated").toBool()) {
                     truncatedProject = true;
                     break;
                 }
@@ -5608,7 +5629,10 @@ void ApplicationWindow::appendProject(const QString &fn)
                 }
                 if (!lst.isEmpty())
                     lst.pop_back();
-                openMatrix(this, lst);
+                if (!openMatrix(this, lst) || property("_tg_load_truncated").toBool()) {
+                    truncatedProject = true;
+                    break;
+                }
             } else if (s == "<note>") {
                 for (int i = 0; i < 3 && !t.atEnd(); i++) {
                     s = t.readLine();

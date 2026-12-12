@@ -769,6 +769,7 @@ int runSuite187AppWindowFixes(ApplicationWindow *mw);
 int runSuite188RpcDisconnectTableBoundsAndSemVer(ApplicationWindow *mw);
 int runSuite189RenderSvgPdfAndQPointer(ApplicationWindow *mw);
 int runSuite190AppWinUiFixes(ApplicationWindow *mw);
+int runSuite191RecalcChainAndProjectLoadFailure(ApplicationWindow *mw);
 
 //! For a failed keyboard check: which window Qt treats as active, where the focus is, and
 //! which other top-level windows are still shown (a window left by an earlier suite takes the
