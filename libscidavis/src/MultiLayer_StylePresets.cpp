@@ -790,7 +790,12 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 c->setSymbol(sym);
             }
         }
-        if ((isIsijFormat || isSlidePreset || isInset)
+        const bool isLabSlidePreset =
+                (spec.id.compare(QLatin1String("lab_slide_83mm"), Qt::CaseInsensitive) == 0
+                 || spec.slidePastePercent > 100.0
+                 || (!isInset && spec.pageWidthMm > 0.0 && spec.pageWidthMm <= 100.0
+                     && spec.tickLabelPt >= 12.0));
+        if ((isIsijFormat || isSlidePreset || isLabSlidePreset || isInset)
             && !isLinkedOverlay && !gr->isTernaryPlot() && !gr->isPolarPlot()
             && !gr->isPoleFigurePlot() && !gr->isPiePlot()) {
             plot->updateAxes();
@@ -908,21 +913,33 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 if (!(hi > lo) || !std::isfinite(lo) || !std::isfinite(hi))
                     continue;
 
-                bool crowdedHorizTicks = false;
-                if (!isInset && !isLog && a == QwtPlot::xBottom && majTicks.size() > 5) {
+                const int physEstCanvasW = (spec.pageWidthMm > 0.0)
+                        ? qMax(100, qRound((isSquarePagePreset ? 0.70 : 0.72)
+                                           * (pageW / double(qMax(1, panelCols)))
+                                           * screenPxPerMm()))
+                        : 0;
+                const int layoutCanvasW =
+                        (plot->plotLayout() && plot->plotLayout()->canvasRect().width() >= 80)
+                        ? plot->plotLayout()->canvasRect().width()
+                        : qMax(140, qRound(0.70 * qMax(160, canvas ? canvas->width() : 321)));
+                const int estCanvasW =
+                        (physEstCanvasW > 0) ? qMin(layoutCanvasW, physEstCanvasW) : layoutCanvasW;
+
+                auto measureTickListWidthPx = [&](const QwtValueList &ticksList) -> int {
                     const QFontMetrics tfm(gr->axisFont(a));
-                    int sumLabelW = 0;
-                    for (int ti = 0; ti < majTicks.size(); ++ti) {
+                    int sumW = 0;
+                    for (int ti = 0; ti < ticksList.size(); ++ti) {
                         const QString lbl = plot->axisScaleDraw(a)
-                                ? plot->axisScaleDraw(a)->label(majTicks[ti]).text()
-                                : QString::number(majTicks[ti], 'g', 6);
-                        sumLabelW += tfm.horizontalAdvance(lbl) + 8;
+                                ? plot->axisScaleDraw(a)->label(ticksList[ti]).text()
+                                : QString::number(ticksList[ti], 'g', 6);
+                        sumW += tfm.horizontalAdvance(lbl) + 4;
                     }
-                    const int estCanvasW =
-                            (plot->plotLayout() && plot->plotLayout()->canvasRect().width() >= 80)
-                            ? plot->plotLayout()->canvasRect().width()
-                            : qMax(140, qRound(0.70 * qMax(160, canvas ? canvas->width() : 321)));
-                    if (sumLabelW > qRound(0.88 * double(estCanvasW)))
+                    return sumW;
+                };
+
+                bool crowdedHorizTicks = false;
+                if (!isInset && !isLog && a == QwtPlot::xBottom && majTicks.size() >= 4) {
+                    if (measureTickListWidthPx(majTicks) > qRound(0.90 * double(estCanvasW)))
                         crowdedHorizTicks = true;
                 }
 
@@ -943,6 +960,15 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                         : static_cast<QwtScaleEngine *>(new QwtLinearScaleEngine());
                 QwtScaleDiv newDiv =
                         newEng->divideScale(lo, hi, maj, maxMinInt, isLog ? 0.0 : step);
+                if (!isInset && !isLog && a == QwtPlot::xBottom && crowdedHorizTicks) {
+                    while (maj > 2 && newDiv.ticks(QwtScaleDiv::MajorTick).size() >= 3
+                           && measureTickListWidthPx(newDiv.ticks(QwtScaleDiv::MajorTick))
+                                   > qRound(0.90 * double(estCanvasW))) {
+                        --maj;
+                        step = 0.0;
+                        newDiv = newEng->divideScale(lo, hi, maj, maxMinInt, 0.0);
+                    }
+                }
                 if (!isLog && targetMinTicks == 1
                     && newDiv.ticks(QwtScaleDiv::MinorTick).isEmpty()
                     && newDiv.ticks(QwtScaleDiv::MediumTick).isEmpty()) {

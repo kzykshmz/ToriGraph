@@ -763,6 +763,7 @@ int runSuite181MatrixCellMixedExportPasteBomAndComments(ApplicationWindow *mw);
 int runSuite182PlotAnd3DFixes(ApplicationWindow *mw);
 int runSuite183RuntimeRetranslationAndAccessibleNames(ApplicationWindow *mw);
 int runSuite184StylePresetCatalogAndSdkSync(ApplicationWindow *mw);
+int runSuite185LayoutAndInspectParity(ApplicationWindow *mw);
 
 //! For a failed keyboard check: which window Qt treats as active, where the focus is, and
 //! which other top-level windows are still shown (a window left by an earlier suite takes the

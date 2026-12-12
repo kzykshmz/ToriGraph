@@ -42,6 +42,7 @@
 #include "Workbook.h"
 #include "Integration.h"
 #include "Interpolation.h"
+#include "LayoutLint.h"
 #include "Legend.h"
 #include "Matrix.h"
 #include "ModernRibbonAndHud.h"
@@ -1283,6 +1284,110 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         && !dynamic_cast<const WeekDayScaleDraw *>(sd)
                         && !dynamic_cast<const MonthScaleDraw *>(sd)
                         && !dynamic_cast<const QwtTextScaleDraw *>(sd);
+                const bool isDateTimeAxis = !isNumericAxis
+                        && (dynamic_cast<const DateTimeScaleDraw *>(sd) != nullptr
+                            || dynamic_cast<const DateScaleDraw *>(sd) != nullptr
+                            || dynamic_cast<const TimeScaleDraw *>(sd) != nullptr);
+                const bool isTimeScaleOnly =
+                        (dynamic_cast<const TimeScaleDraw *>(sd) != nullptr);
+
+                auto compactDateTimeFormat = [&](bool allowDropSec, bool allowDropTime) -> bool {
+                    if (!isDateTimeAxis || ax < 0 || ax >= aTypes.size())
+                        return false;
+                    const QString info = g->axisFormatInfo(ax);
+                    QStringList parts = info.split(QLatin1Char(';'), Qt::KeepEmptyParts);
+                    if (parts.size() < 2 || parts[1].isEmpty() || !sdiv || !sd)
+                        return false;
+                    const double loB = std::min(sdiv->lowerBound(), sdiv->upperBound());
+                    const double hiB = std::max(sdiv->lowerBound(), sdiv->upperBound());
+                    const double spanB = hiB - loB;
+                    if (!std::isfinite(spanB) || spanB <= 0.0)
+                        return false;
+
+                    QStringList tickStrs;
+                    for (double tv : sdiv->ticks(QwtScaleDiv::MajorTick)) {
+                        if (tv >= loB - 1e-7 * spanB && tv <= hiB + 1e-7 * spanB) {
+                            const QString s = sd->label(tv).text().trimmed();
+                            if (!s.isEmpty())
+                                tickStrs.append(s);
+                        }
+                    }
+                    if (tickStrs.isEmpty())
+                        return false;
+
+                    QString fmt = parts[1];
+                    const QString origFmt = fmt;
+                    if (fmt.contains(QStringLiteral("zzz"))) {
+                        const bool spanOk = spanB >= (isTimeScaleOnly ? 10000.0 : (10.0 / 86400.0));
+                        bool allZeroMs = true;
+                        for (const QString &ts : tickStrs) {
+                            if (!ts.endsWith(QStringLiteral(".000"))) {
+                                allZeroMs = false;
+                                break;
+                            }
+                        }
+                        if (spanOk && allZeroMs) {
+                            fmt.replace(QStringLiteral(".zzz"), QString());
+                            fmt.replace(QStringLiteral("zzz"), QString());
+                            for (QString &ts : tickStrs) {
+                                if (ts.endsWith(QStringLiteral(".000")))
+                                    ts.chop(4);
+                            }
+                        }
+                    }
+                    if (allowDropSec && fmt.contains(QStringLiteral(":ss"))) {
+                        const bool spanOk = spanB >= (isTimeScaleOnly ? 300000.0 : 0.04);
+                        bool allZeroSec = true;
+                        for (const QString &ts : tickStrs) {
+                            if (!ts.endsWith(QStringLiteral(":00"))) {
+                                allZeroSec = false;
+                                break;
+                            }
+                        }
+                        if (spanOk && allZeroSec) {
+                            fmt.replace(QStringLiteral(":ss"), QString());
+                            for (QString &ts : tickStrs) {
+                                if (ts.endsWith(QStringLiteral(":00")))
+                                    ts.chop(3);
+                            }
+                        }
+                    }
+                    if (allowDropTime && !isTimeScaleOnly
+                        && (fmt.contains(QStringLiteral("hh:mm"), Qt::CaseInsensitive))
+                        && fmt.contains(QLatin1Char(' '))) {
+                        bool allMidnight = true;
+                        for (const QString &ts : tickStrs) {
+                            if (!ts.endsWith(QStringLiteral(" 00:00"))
+                                && !ts.endsWith(QStringLiteral(" 00:00:00"))) {
+                                allMidnight = false;
+                                break;
+                            }
+                        }
+                        if (spanB >= 1.5 && allMidnight) {
+                            const int spIdx = fmt.indexOf(QLatin1Char(' '));
+                            if (spIdx > 0)
+                                fmt = fmt.left(spIdx).trimmed();
+                        }
+                    }
+
+                    if (fmt == origFmt || fmt.trimmed().isEmpty())
+                        return false;
+                    g->setLabelsDateTimeFormat(ax, aTypes[ax],
+                                               parts[0] + QLatin1Char(';') + fmt);
+                    g->replot();
+                    sd = dynamic_cast<ScaleDraw *>(plt->axisScaleDraw(ax));
+                    sdiv = plt->axisScaleDiv(ax);
+                    actionsTaken.append(
+                            QStringLiteral("Condensed DateTime format to '%1' on layer %2 axis '%3'")
+                                    .arg(fmt)
+                                    .arg(li)
+                                    .arg(axisKey));
+                    return true;
+                };
+
+                if (isDateTimeAxis)
+                    compactDateTimeFormat(false, false);
+
                 if (isWeibullAx) {
                     g->syncCustomAndWeibullAxes();
                     g->replot();
@@ -1303,7 +1408,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                                            : QRect(0, 0, g->width(), g->height());
                         const double axisLenPx =
                                 std::max(60.0, double(horiz ? cr.width() : cr.height()));
-                        const QFont axFont = g->axisFont(ax);
+                        const QwtScaleWidget *sw = plt->axisWidget(ax);
+                        const QFont axFont = sw ? sw->font() : plt->displayFont(g->axisFont(ax));
                         int maxLblPx = 24;
                         int maxChars = 0;
                         static const QRegularExpression kTickHtmlStripRx(QStringLiteral("<[^>]*>"));
@@ -1314,8 +1420,15 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             plainTxt = plainTxt.trimmed();
                             maxChars = std::max(maxChars, plainTxt.size());
                             const QSizeF lsz = qtLbl.textSize(axFont);
+                            const bool isRichLbl = Qt::mightBeRichText(qtLbl.text());
+                            const double effW = (isRichLbl && g->labelsRotation(ax) == 0)
+                                    ? std::max(1.0, lsz.width() - 8.0)
+                                    : lsz.width();
+                            const double effH = (isRichLbl && g->labelsRotation(ax) == 0)
+                                    ? std::max(1.0, lsz.height() - 8.0)
+                                    : lsz.height();
                             maxLblPx = std::max(maxLblPx,
-                                                int(std::ceil(horiz ? lsz.width() : lsz.height())));
+                                                int(std::ceil(horiz ? effW : effH)));
                         }
                         if (isNumericAxis && maxChars >= 7
                             && (std::abs(hi) >= 1e4 || std::abs(lo) >= 1e4
@@ -1337,35 +1450,78 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         const double minStep = span / double(maxIntervals);
                         const double nextStep = niceCeilAxisStep(
                                 (curStep > 0.0 && minStep <= curStep) ? (curStep * 1.6) : minStep);
-                        const double maxStepLimit = span * (isNumericAxis ? 0.95 : 0.48);
-                        if (std::isfinite(nextStep) && nextStep > 0.0 && nextStep < maxStepLimit) {
-                            g->setScale(ax, lo, hi, nextStep, std::max(2, maxIntervals), 1, 0, inv);
-                            g->replot();
-                            actionsTaken.append(
-                                    QStringLiteral("Coarsened layer %1 axis '%2' major step to %3")
-                                            .arg(li)
-                                            .arg(axisKey)
-                                            .arg(nextStep, 0, 'g', 5));
+                        const double maxStepLimit =
+                                span * ((isNumericAxis || isDateTimeAxis) ? 0.95 : 0.48);
+                        auto countMajorTicksForStep = [&](double candidateStep) -> int {
+                            if (!std::isfinite(candidateStep) || candidateStep <= 0.0)
+                                return 0;
+                            QwtLinearScaleEngine tmpEng;
+                            const QwtScaleDiv tmpDiv = tmpEng.divideScale(
+                                    lo, hi, std::max(2, maxIntervals), 1, candidateStep);
+                            int cnt = 0;
+                            for (double tv : tmpDiv.ticks(QwtScaleDiv::MajorTick)) {
+                                if (tv >= lo - 1e-9 * span && tv <= hi + 1e-9 * span)
+                                    ++cnt;
+                            }
+                            return cnt;
+                        };
+                        double chosenStep = nextStep;
+                        if (std::isfinite(chosenStep) && chosenStep > 0.0
+                            && chosenStep < maxStepLimit) {
+                            if (countMajorTicksForStep(chosenStep) < 2) {
+                                const double fallbacks[] = {
+                                    chosenStep * 0.5,
+                                    niceCeilAxisStep(span * 0.45),
+                                    niceCeilAxisStep(span * 0.30),
+                                    span / 2.5
+                                };
+                                chosenStep = 0.0;
+                                for (double fb : fallbacks) {
+                                    if (std::isfinite(fb) && fb > 0.0 && fb < maxStepLimit
+                                        && countMajorTicksForStep(fb) >= 2) {
+                                        chosenStep = fb;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (chosenStep > 0.0 && countMajorTicksForStep(chosenStep) >= 2) {
+                                g->setScale(ax, lo, hi, chosenStep, std::max(2, maxIntervals), 1,
+                                            0, inv);
+                                g->replot();
+                                sdiv = plt->axisScaleDiv(ax);
+                                actionsTaken.append(
+                                        QStringLiteral("Coarsened layer %1 axis '%2' major step to %3")
+                                                .arg(li)
+                                                .arg(axisKey)
+                                                .arg(chosenStep, 0, 'g', 5));
+                            }
                         }
                     }
                 }
 
-                // Re-check if still colliding on this axis -> Rung 4c (rotate) / Rung 4d (font -1pt)
-                const QJsonObject postStepSnap = inspectGraphDetailed(ml, true, true);
-                bool stillCollides = false;
-                for (const QJsonValue &w2 : postStepSnap.value(QStringLiteral("warnings")).toArray()) {
-                    const QJsonObject wo2 = w2.toObject();
-                    if (wo2.value(QStringLiteral("code")).toString()
-                                == QStringLiteral("TICK_LABEL_COLLISION")
-                        && wo2.value(QStringLiteral("layer")).toInt(-1) == li
-                        && wo2.value(QStringLiteral("details"))
-                                   .toObject()
-                                   .value(QStringLiteral("axis"))
-                                   .toString()
-                                == axisKey) {
-                        stillCollides = true;
-                        break;
+                // Re-check if still colliding on this axis -> DateTime compaction / Rung 4c (rotate) / Rung 4d (font -1pt)
+                auto checkAxisStillCollides = [&]() -> bool {
+                    const QJsonObject snap = inspectGraphDetailed(ml, true, true);
+                    const QJsonArray wArr = snap.value(QStringLiteral("warnings")).toArray();
+                    for (int wi = 0; wi < wArr.size(); ++wi) {
+                        const QJsonObject wo2 = wArr.at(wi).toObject();
+                        if (wo2.value(QStringLiteral("code")).toString()
+                                    == QStringLiteral("TICK_LABEL_COLLISION")
+                            && wo2.value(QStringLiteral("layer")).toInt(-1) == li
+                            && wo2.value(QStringLiteral("details"))
+                                       .toObject()
+                                       .value(QStringLiteral("axis"))
+                                       .toString()
+                                    == axisKey) {
+                            return true;
+                        }
                     }
+                    return false;
+                };
+                bool stillCollides = checkAxisStillCollides();
+                if (stillCollides && isDateTimeAxis) {
+                    if (compactDateTimeFormat(true, true))
+                        stillCollides = checkAxisStillCollides();
                 }
                 const double curAxPt = (g->axisFont(ax).pointSizeF() > 0.0)
                         ? g->axisFont(ax).pointSizeF()
@@ -2043,6 +2199,189 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             finalR.setWidth(std::clamp(tightW, 12, std::max(12, finalR.width())));
                         placedCalloutRects.append(finalR);
                     }
+                }
+            }
+        }
+
+        // Stage 6: LayoutLint margin / page-bounds / axis-title & tick-clipping healing
+        {
+            const int reqTitleClear = std::max(8, qRound(8.0 * std::max(0.25, ml->pageZoom())));
+            auto hasTightAxisTitle = [reqTitleClear](const LayoutLint::Report &rep, int &outLayer,
+                                                     int &outAxis) -> bool {
+                for (const LayoutLint::TextElement &el : rep.elements) {
+                    if (el.kind != LayoutLint::ElementKind::AxisTitle || !el.clip.isValid())
+                        continue;
+                    const bool isHoriz =
+                            (el.axis == QwtPlot::xBottom || el.axis == QwtPlot::xTop);
+                    const bool tight = isHoriz
+                            ? (el.rect.left() < el.clip.left() + reqTitleClear
+                               || el.rect.right() > el.clip.right() - reqTitleClear)
+                            : (el.rect.top() < el.clip.top() + reqTitleClear
+                               || el.rect.bottom() > el.clip.bottom() - reqTitleClear);
+                    if (tight) {
+                        outLayer = el.layer - 1;
+                        outAxis = el.axis;
+                        return true;
+                    }
+                }
+                return false;
+            };
+            LayoutLint::Report lintRep = LayoutLint::check(ml);
+            int tightLayer = -1, tightAxis = -1;
+            if (!lintRep.isClean() || hasTightAxisTitle(lintRep, tightLayer, tightAxis)) {
+                if (!lintRep.isClean() && LayoutLint::autoAdjustMargins(ml)) {
+                    actionsTaken.append(QStringLiteral("Adjusted layer margins via LayoutLint"));
+                    lintRep = LayoutLint::check(ml);
+                }
+
+                if (ml->pageUnit() == MultiLayer::UnitPx && !ml->pageViewMode()) {
+                    int extraL = 0, extraR = 0, extraT = 0, extraB = 0;
+                    for (const LayoutLint::Problem &p : lintRep.problems) {
+                        if (p.kind != LayoutLint::ProblemKind::OutsidePage)
+                            continue;
+                        if (p.element.rect.left() < lintRep.page.left())
+                            extraL = std::max(extraL, lintRep.page.left() - p.element.rect.left() + 6);
+                        if (p.element.rect.right() > lintRep.page.right())
+                            extraR = std::max(extraR, p.element.rect.right() - lintRep.page.right() + 6);
+                        if (p.element.rect.top() < lintRep.page.top())
+                            extraT = std::max(extraT, lintRep.page.top() - p.element.rect.top() + 6);
+                        if (p.element.rect.bottom() > lintRep.page.bottom())
+                            extraB = std::max(extraB, p.element.rect.bottom() - lintRep.page.bottom() + 6);
+                    }
+                    if (extraL > 0 || extraR > 0 || extraT > 0 || extraB > 0) {
+                        ml->setMargins(ml->leftMargin() + extraL, ml->rightMargin() + extraR,
+                                       ml->topMargin() + extraT, ml->bottomMargin() + extraB);
+                        actionsTaken.append(
+                                QStringLiteral("Expanded page margins (+%1,+%2,+%3,+%4 px) for outer labels")
+                                        .arg(extraL)
+                                        .arg(extraR)
+                                        .arg(extraT)
+                                        .arg(extraB));
+                        lintRep = LayoutLint::check(ml);
+                    }
+                }
+
+                for (int guard = 0; guard < 12
+                                    && (!lintRep.isClean()
+                                        || hasTightAxisTitle(lintRep, tightLayer, tightAxis));
+                     ++guard) {
+                    bool healedOne = false;
+                    for (const LayoutLint::Problem &p : lintRep.problems) {
+                        const int li = p.element.layer - 1;
+                        if (li < 0 || li >= layers.size() || !layers[li])
+                            continue;
+                        Graph *g = layers[li];
+                        Plot *plt = g->plotWidget();
+                        const int ax = p.element.axis;
+                        if (!plt || ax < 0 || ax >= QwtPlot::axisCnt)
+                            continue;
+
+                        if ((p.kind == LayoutLint::ProblemKind::Clipped
+                             || p.kind == LayoutLint::ProblemKind::OutsidePage)
+                            && p.element.kind == LayoutLint::ElementKind::AxisTitle) {
+                            QFont tf = g->axisTitleFont(ax);
+                            const double curPt = (tf.pointSizeF() > 0.0)
+                                    ? tf.pointSizeF()
+                                    : double(std::max(8, tf.pointSize()));
+                            if (curPt > 8.0 + 1e-4) {
+                                const double nextPt =
+                                        std::max(8.0, curPt - (curPt > 14.0 ? 1.0 : 0.5));
+                                tf.setPointSizeF(nextPt);
+                                tf.setFamily(QStringLiteral("Arial"));
+                                tf.setHintingPreference(QFont::PreferNoHinting);
+                                g->setAxisTitleFont(ax, tf);
+                                g->replot();
+                                actionsTaken.append(
+                                        QStringLiteral("Reduced axis title font to %1 pt on layer %2 to prevent clipping")
+                                                .arg(nextPt, 0, 'f', 1)
+                                                .arg(li));
+                                healedOne = true;
+                                break;
+                            }
+                        } else if ((p.kind == LayoutLint::ProblemKind::Clipped
+                                    || p.kind == LayoutLint::ProblemKind::OutsidePage)
+                                   && p.element.kind == LayoutLint::ElementKind::TickLabel) {
+                            QFont af = g->axisFont(ax);
+                            const double curPt = (af.pointSizeF() > 0.0)
+                                    ? af.pointSizeF()
+                                    : double(std::max(7, af.pointSize()));
+                            if (curPt > 7.0 + 1e-4) {
+                                const double nextPt = std::max(7.0, curPt - 0.5);
+                                af.setPointSizeF(nextPt);
+                                af.setFamily(QStringLiteral("Arial"));
+                                af.setHintingPreference(QFont::PreferNoHinting);
+                                g->setAxisFont(ax, af);
+                                if (g->hasWeibullProbabilityAxis(ax))
+                                    g->syncCustomAndWeibullAxes();
+                                g->replot();
+                                actionsTaken.append(
+                                        QStringLiteral("Reduced tick font to %1 pt on layer %2 to prevent clipping")
+                                                .arg(nextPt, 0, 'f', 1)
+                                                .arg(li));
+                                healedOne = true;
+                                break;
+                            }
+                        } else if (p.kind == LayoutLint::ProblemKind::Overlap
+                                   && p.element.kind == LayoutLint::ElementKind::TickLabel
+                                   && p.other.kind == LayoutLint::ElementKind::TickLabel) {
+                            const int targetAx =
+                                    (p.element.axis == QwtPlot::xBottom
+                                     || p.element.axis == QwtPlot::xTop)
+                                    ? p.element.axis
+                                    : ((p.other.axis == QwtPlot::xBottom
+                                        || p.other.axis == QwtPlot::xTop)
+                                               ? p.other.axis
+                                               : ax);
+                            QFont af = g->axisFont(targetAx);
+                            const double curPt = (af.pointSizeF() > 0.0)
+                                    ? af.pointSizeF()
+                                    : double(std::max(7, af.pointSize()));
+                            if (curPt > 7.0 + 1e-4) {
+                                const double nextPt = std::max(7.0, curPt - 0.5);
+                                af.setPointSizeF(nextPt);
+                                af.setFamily(QStringLiteral("Arial"));
+                                af.setHintingPreference(QFont::PreferNoHinting);
+                                g->setAxisFont(targetAx, af);
+                                if (g->hasWeibullProbabilityAxis(targetAx))
+                                    g->syncCustomAndWeibullAxes();
+                                g->replot();
+                                actionsTaken.append(
+                                        QStringLiteral("Reduced tick font to %1 pt on layer %2 to resolve tick overlap")
+                                                .arg(nextPt, 0, 'f', 1)
+                                                .arg(li));
+                                healedOne = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!healedOne && hasTightAxisTitle(lintRep, tightLayer, tightAxis)
+                        && tightLayer >= 0 && tightLayer < layers.size() && layers[tightLayer]
+                        && tightAxis >= 0 && tightAxis < QwtPlot::axisCnt) {
+                        Graph *tg = layers[tightLayer];
+                        QFont tf = tg->axisTitleFont(tightAxis);
+                        const double curPt = (tf.pointSizeF() > 0.0)
+                                ? tf.pointSizeF()
+                                : double(std::max(8, tf.pointSize()));
+                        if (curPt > 8.0 + 1e-4) {
+                            const double nextPt =
+                                    std::max(8.0, curPt - (curPt > 14.0 ? 1.0 : 0.5));
+                            tf.setPointSizeF(nextPt);
+                            tf.setFamily(QStringLiteral("Arial"));
+                            tf.setHintingPreference(QFont::PreferNoHinting);
+                            tg->setAxisTitleFont(tightAxis, tf);
+                            tg->replot();
+                            actionsTaken.append(
+                                    QStringLiteral("Reduced axis title font to %1 pt on layer %2 for export clearance")
+                                            .arg(nextPt, 0, 'f', 1)
+                                            .arg(tightLayer));
+                            healedOne = true;
+                        }
+                    }
+                    if (!healedOne)
+                        break;
+                    if (LayoutLint::autoAdjustMargins(ml))
+                        actionsTaken.append(QStringLiteral("Re-adjusted layer margins after font fit"));
+                    lintRep = LayoutLint::check(ml);
                 }
             }
         }

@@ -42,6 +42,7 @@
 #include "Workbook.h"
 #include "Integration.h"
 #include "Interpolation.h"
+#include "LayoutLint.h"
 #include "Legend.h"
 #include "Matrix.h"
 #include "ModernRibbonAndHud.h"
@@ -964,7 +965,10 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                     const double hi = std::max(sdiv->lowerBound(), sdiv->upperBound());
                     const double spanEps = std::max(1e-12, 1e-7 * std::abs(hi - lo));
                     const QwtValueList majTicks = sdiv->ticks(QwtScaleDiv::MajorTick);
-                    const QFont axFont = g->axisFont(qwtAxis);
+                    const QwtScaleWidget *sw = plt ? plt->axisWidget(qwtAxis) : nullptr;
+                    const QFont axFont = sw
+                            ? sw->font()
+                            : (plt ? plt->displayFont(g->axisFont(qwtAxis)) : g->axisFont(qwtAxis));
                     const int rotDeg = g->labelsRotation(qwtAxis);
                     const double rotRad = std::abs(double(rotDeg)) * 3.14159265358979323846 / 180.0;
                     const bool horizAxis =
@@ -984,8 +988,15 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                         if (showLabels && !lblText.isEmpty()) {
                             const double px = double(plt->transform(qwtAxis, tv));
                             const QSizeF lsz = qtLbl.textSize(axFont);
-                            const double tw = lsz.width();
-                            const double th = lsz.height();
+                            // QwtRichTextEngine wraps HTML tick labels (e.g. "10<sup>-3</sup>")
+                            // in a QTextDocument whose default 4 px documentMargin is blank space.
+                            const bool isRichLbl = Qt::mightBeRichText(qtLbl.text());
+                            const double tw = (isRichLbl && std::abs(rotDeg) == 0)
+                                    ? std::max(1.0, lsz.width() - 8.0)
+                                    : lsz.width();
+                            const double th = (isRichLbl && std::abs(rotDeg) == 0)
+                                    ? std::max(1.0, lsz.height() - 8.0)
+                                    : lsz.height();
                             const double spanAlongAxis = horizAxis
                                     ? (tw * std::cos(rotRad) + th * std::sin(rotRad))
                                     : (th * std::cos(rotRad) + tw * std::sin(rotRad));
@@ -1709,6 +1720,203 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             .arg(minH)
                             .arg(maxH),
                     det);
+        }
+    }
+
+    if (diagnose) {
+        auto axisKeyFromQwt = [](int qwtAx) -> QString {
+            switch (qwtAx) {
+            case QwtPlot::xBottom:
+                return QStringLiteral("x");
+            case QwtPlot::yLeft:
+                return QStringLiteral("y");
+            case QwtPlot::xTop:
+                return QStringLiteral("top");
+            case QwtPlot::yRight:
+                return QStringLiteral("right");
+            default:
+                return QString();
+            }
+        };
+        QSet<QString> existingTickCollisions;
+        for (const QJsonValue &wv : warningsArr) {
+            const QJsonObject wo = wv.toObject();
+            if (wo.value(QStringLiteral("code")).toString()
+                == QLatin1String("TICK_LABEL_COLLISION")) {
+                existingTickCollisions.insert(
+                        QStringLiteral("%1/%2")
+                                .arg(wo.value(QStringLiteral("layer")).toInt(-1))
+                                .arg(wo.value(QStringLiteral("details"))
+                                             .toObject()
+                                             .value(QStringLiteral("axis"))
+                                             .toString()));
+            }
+        }
+        const LayoutLint::Report lintRep = LayoutLint::check(ml);
+        QSet<QString> seenTitleClip;
+        QSet<QString> seenTickClip;
+        QSet<QString> seenTitleTickOverlap;
+        bool seenGraphTitleClip = false;
+        for (const LayoutLint::Problem &p : lintRep.problems) {
+            const int pLayer = (p.element.layer >= 1 && p.element.layer <= layers.size())
+                    ? (p.element.layer - 1)
+                    : 0;
+            const QString axKey = axisKeyFromQwt(p.element.axis);
+            if (p.kind == LayoutLint::ProblemKind::Clipped
+                || p.kind == LayoutLint::ProblemKind::OutsidePage) {
+                const QString reason = (p.kind == LayoutLint::ProblemKind::OutsidePage)
+                        ? QStringLiteral("outside_page")
+                        : QStringLiteral("clipped");
+                if (p.element.kind == LayoutLint::ElementKind::AxisTitle) {
+                    const QString key = QStringLiteral("%1/%2").arg(pLayer).arg(axKey);
+                    if (!seenTitleClip.contains(key)) {
+                        seenTitleClip.insert(key);
+                        QJsonObject det;
+                        det[QStringLiteral("axis")] = axKey;
+                        det[QStringLiteral("title")] = p.element.text;
+                        det[QStringLiteral("reason")] = reason;
+                        det[QStringLiteral("bbox_px")] = rectToJsonArray(p.element.rect);
+                        det[QStringLiteral("clip_px")] = rectToJsonArray(p.element.clip);
+                        det[QStringLiteral("area_px")] = rectToJsonArray(p.area);
+                        pushWarning(
+                                QStringLiteral("AXIS_TITLE_CLIPPED"), QStringLiteral("warning"),
+                                pLayer,
+                                QStringLiteral("Axis title '%1' on layer %2 axis '%3' is %4.")
+                                        .arg(p.element.text)
+                                        .arg(pLayer)
+                                        .arg(axKey, reason == QLatin1String("outside_page")
+                                                            ? QStringLiteral("outside page bounds")
+                                                            : QStringLiteral("clipped by axis bounds")),
+                                det);
+                    }
+                } else if (p.element.kind == LayoutLint::ElementKind::TickLabel) {
+                    const QString key = QStringLiteral("%1/%2").arg(pLayer).arg(axKey);
+                    if (!seenTickClip.contains(key)) {
+                        seenTickClip.insert(key);
+                        QJsonObject det;
+                        det[QStringLiteral("axis")] = axKey;
+                        det[QStringLiteral("label")] = p.element.text;
+                        det[QStringLiteral("reason")] = reason;
+                        det[QStringLiteral("bbox_px")] = rectToJsonArray(p.element.rect);
+                        det[QStringLiteral("clip_px")] = rectToJsonArray(p.element.clip);
+                        det[QStringLiteral("area_px")] = rectToJsonArray(p.area);
+                        pushWarning(
+                                QStringLiteral("TICK_LABEL_CLIPPED"), QStringLiteral("warning"),
+                                pLayer,
+                                QStringLiteral("Tick label '%1' on layer %2 axis '%3' is %4.")
+                                        .arg(p.element.text)
+                                        .arg(pLayer)
+                                        .arg(axKey, reason == QLatin1String("outside_page")
+                                                            ? QStringLiteral("outside page bounds")
+                                                            : QStringLiteral("clipped by axis bounds")),
+                                det);
+                    }
+                } else if (p.element.kind == LayoutLint::ElementKind::GraphTitle
+                           && !seenGraphTitleClip) {
+                    seenGraphTitleClip = true;
+                    QJsonObject det;
+                    det[QStringLiteral("title")] = p.element.text;
+                    det[QStringLiteral("reason")] = reason;
+                    det[QStringLiteral("bbox_px")] = rectToJsonArray(p.element.rect);
+                    det[QStringLiteral("area_px")] = rectToJsonArray(p.area);
+                    pushWarning(
+                            QStringLiteral("GRAPH_TITLE_CLIPPED"), QStringLiteral("warning"),
+                            pLayer,
+                            QStringLiteral("Graph title '%1' on layer %2 is clipped or outside page bounds.")
+                                    .arg(p.element.text)
+                                    .arg(pLayer),
+                            det);
+                }
+            } else if (p.kind == LayoutLint::ProblemKind::Overlap) {
+                if (p.element.kind == LayoutLint::ElementKind::TickLabel
+                    && p.other.kind == LayoutLint::ElementKind::TickLabel
+                    && p.element.layer == p.other.layer) {
+                    const int prefAxis = (p.element.axis == QwtPlot::xBottom
+                                          || p.element.axis == QwtPlot::xTop)
+                            ? p.element.axis
+                            : p.other.axis;
+                    const QString prefAxKey = axisKeyFromQwt(prefAxis);
+                    if (!prefAxKey.isEmpty()) {
+                        const QString key = QStringLiteral("%1/%2").arg(pLayer).arg(prefAxKey);
+                        if (!existingTickCollisions.contains(key)) {
+                            existingTickCollisions.insert(key);
+                            QJsonObject det;
+                            det[QStringLiteral("axis")] = prefAxKey;
+                            det[QStringLiteral("label_a")] = p.element.text;
+                            det[QStringLiteral("label_b")] = p.other.text;
+                            det[QStringLiteral("overlap_px")] = safeJsonDouble(
+                                    std::max(1, std::min(p.area.width(), p.area.height())));
+                            pushWarning(
+                                    QStringLiteral("TICK_LABEL_COLLISION"),
+                                    QStringLiteral("warning"), pLayer,
+                                    QStringLiteral("Tick labels '%1' and '%2' collide on layer %3 axis '%4'.")
+                                            .arg(p.element.text, p.other.text)
+                                            .arg(pLayer)
+                                            .arg(prefAxKey),
+                                    det);
+                        }
+                    }
+                } else if (((p.element.kind == LayoutLint::ElementKind::AxisTitle
+                             && p.other.kind == LayoutLint::ElementKind::TickLabel)
+                            || (p.element.kind == LayoutLint::ElementKind::TickLabel
+                                && p.other.kind == LayoutLint::ElementKind::AxisTitle))
+                           && p.element.layer == p.other.layer) {
+                    const LayoutLint::TextElement &axEl =
+                            (p.element.kind == LayoutLint::ElementKind::AxisTitle) ? p.element
+                                                                                   : p.other;
+                    const QString titleAxKey = axisKeyFromQwt(axEl.axis);
+                    const QString key = QStringLiteral("%1/%2").arg(pLayer).arg(titleAxKey);
+                    if (!seenTitleTickOverlap.contains(key)) {
+                        seenTitleTickOverlap.insert(key);
+                        QJsonObject det;
+                        det[QStringLiteral("axis")] = titleAxKey;
+                        det[QStringLiteral("title")] = axEl.text;
+                        det[QStringLiteral("area_px")] = rectToJsonArray(p.area);
+                        pushWarning(
+                                QStringLiteral("AXIS_TITLE_OVERLAPS_TICKS"),
+                                QStringLiteral("warning"), pLayer,
+                                QStringLiteral("Axis title '%1' overlaps tick labels on layer %2 axis '%3'.")
+                                        .arg(axEl.text)
+                                        .arg(pLayer)
+                                        .arg(titleAxKey),
+                                det);
+                    }
+                }
+            }
+        }
+        const int reqClear = std::max(8, qRound(8.0 * std::max(0.25, ml->pageZoom())));
+        for (const LayoutLint::TextElement &el : lintRep.elements) {
+            if (el.kind != LayoutLint::ElementKind::AxisTitle || !el.clip.isValid())
+                continue;
+            const int pLayer = (el.layer >= 1 && el.layer <= layers.size()) ? (el.layer - 1) : 0;
+            const QString axKey = axisKeyFromQwt(el.axis);
+            if (axKey.isEmpty())
+                continue;
+            const bool isHoriz = (el.axis == QwtPlot::xBottom || el.axis == QwtPlot::xTop);
+            const bool tight = isHoriz
+                    ? (el.rect.left() < el.clip.left() + reqClear
+                       || el.rect.right() > el.clip.right() - reqClear)
+                    : (el.rect.top() < el.clip.top() + reqClear
+                       || el.rect.bottom() > el.clip.bottom() - reqClear);
+            if (!tight)
+                continue;
+            const QString key = QStringLiteral("%1/%2").arg(pLayer).arg(axKey);
+            if (!seenTitleClip.contains(key)) {
+                seenTitleClip.insert(key);
+                QJsonObject det;
+                det[QStringLiteral("axis")] = axKey;
+                det[QStringLiteral("title")] = el.text;
+                det[QStringLiteral("reason")] = QStringLiteral("export_clearance");
+                det[QStringLiteral("bbox_px")] = rectToJsonArray(el.rect);
+                det[QStringLiteral("clip_px")] = rectToJsonArray(el.clip);
+                pushWarning(
+                        QStringLiteral("AXIS_TITLE_CLIPPED"), QStringLiteral("warning"), pLayer,
+                        QStringLiteral("Axis title '%1' on layer %2 axis '%3' is clipped or too close to axis bounds for export.")
+                                .arg(el.text)
+                                .arg(pLayer)
+                                .arg(axKey),
+                        det);
+            }
         }
     }
 
