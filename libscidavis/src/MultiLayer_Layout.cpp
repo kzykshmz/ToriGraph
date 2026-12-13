@@ -3937,6 +3937,7 @@ void MultiLayer::applySquareCanvasFrame70Percent()
 
     checkCrowdedTicks(targetSide);
 
+    int titleShrinkSteps = 0;
     for (int iter = 0; iter < 8; ++iter) {
         QVector<int> ownL(nPrimary, 0), ownR(nPrimary, 0), ownT(nPrimary, 0), ownB(nPrimary, 0);
         QVector<int> reqL(nPrimary, 0), reqR(nPrimary, 0), reqT(nPrimary, 0), reqB(nPrimary, 0);
@@ -4039,6 +4040,44 @@ void MultiLayer::applySquareCanvasFrame70Percent()
                 (pageSz.height() - 2 * outerPad - (nRows - 1) * gapY - sumChromeH) / nRows;
 
         const int nextSide = qMax(50, qMin(ideal70, qMin(maxFitW, maxFitH)));
+
+        // Guard against runaway positive-feedback collapse where multi-line CJK/long GraphTitles
+        // wrap onto 3-5 lines inside a narrow frame, inflating ownT and collapsing nextSide.
+        if (titleShrinkSteps < 4 && nextSide < qRound(0.45 * qMin(cellBudgetW, cellBudgetH))) {
+            bool shrunkAnyTitle = false;
+            for (int i = 0; i < nPrimary; ++i) {
+                Graph *gr = primaryGraphs.at(i);
+                Plot *pl = gr ? gr->plotWidget() : nullptr;
+                if (!pl || pl->title().text().trimmed().isEmpty())
+                    continue;
+                QwtText t = pl->title();
+                QFont tf = t.font();
+                double curPt = tf.pointSizeF();
+                if (curPt <= 0.0 && tf.pointSize() > 0)
+                    curPt = double(tf.pointSize());
+                if (curPt <= 8.55)
+                    continue;
+                const QwtTextLabel *tl = pl->titleLabel();
+                const double lineH = QFontMetricsF(tf).height();
+                const bool multiLineWrap = tl && !tl->isHidden() && lineH > 1.0
+                        && double(tl->height()) > 2.3 * lineH;
+                if (multiLineWrap || ownT[i] > qRound(0.28 * cellBudgetH)) {
+                    const double nextPt = qMax(8.5, curPt * 0.88);
+                    if (nextPt < curPt - 0.05) {
+                        tf.setPointSizeF(nextPt);
+                        tf.setHintingPreference(QFont::PreferNoHinting);
+                        t.setFont(tf);
+                        pl->setTitle(t);
+                        pl->updateLayout();
+                        shrunkAnyTitle = true;
+                    }
+                }
+            }
+            if (shrunkAnyTitle) {
+                ++titleShrinkSteps;
+                continue;
+            }
+        }
 
         QVector<int> colOriginX(nCols, 0);
         int accW = 0;

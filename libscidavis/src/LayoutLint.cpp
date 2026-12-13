@@ -268,7 +268,11 @@ QRect graphTitleLocalRect(const QwtTextLabel *label)
     const QRect tr = label->textRect();
     if (tr.isEmpty())
         return QRect();
-    const QSize ext = textExtent(t, label->font(), tr.width());
+    QSize ext = textExtent(t, label->font(), tr.width());
+    if (t.heightForWidth(tr.width(), label->font()) <= tr.height()
+        && ext.height() > tr.height() && ext.height() <= tr.height() + 2) {
+        ext.setHeight(tr.height());
+    }
     const int flags = t.renderFlags();
     const int x = tr.left() + alignedStart(flags, tr.width(), ext.width());
     int y = tr.top() + (tr.height() - ext.height()) / 2;
@@ -547,7 +551,23 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut)
                 e.layer = layerNo;
                 e.axis = a;
                 e.rect = titleLocal.translated(swOrigin);
-                e.clip = shifted ? plotRect : swRect.intersected(plotRect);
+                if (shifted) {
+                    e.clip = plotRect;
+                } else {
+                    int hintStart = 0, hintEnd = 0;
+                    sw->getBorderDistHint(hintStart, hintEnd);
+                    const int effStart = qMax(sw->startBorderDist(), hintStart);
+                    const int effEnd = qMax(sw->endBorderDist(), hintEnd);
+                    QRect titleClip = swRect;
+                    if (a == QwtPlot::xBottom || a == QwtPlot::xTop) {
+                        titleClip.setLeft(swRect.left() + effStart);
+                        titleClip.setRight(swRect.right() - effEnd);
+                    } else {
+                        titleClip.setTop(swRect.top() + effStart);
+                        titleClip.setBottom(swRect.bottom() - effEnd);
+                    }
+                    e.clip = titleClip.intersected(plotRect);
+                }
                 e.text = shortText(sw->title().text());
                 out.append(e);
             }
@@ -569,9 +589,10 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut)
                 // QwtRichTextEngine wraps HTML tick labels (e.g. "10<sup>-3</sup>") in a
                 // QTextDocument whose default 4 px documentMargin is blank whitespace on all sides.
                 const bool isRichLbl = Qt::mightBeRichText(lbl.text());
-                if (isRichLbl && std::abs(sd->labelRotation()) < 1e-3) {
-                    const int insetX = qMin(4, qMax(0, (br.width() - 4) / 2));
-                    const int insetY = qMin(4, qMax(0, (br.height() - 4) / 2));
+                if (isRichLbl) {
+                    const int maxInset = (std::abs(sd->labelRotation()) < 1e-3) ? 4 : 2;
+                    const int insetX = qMin(maxInset, qMax(0, (br.width() - 4) / 2));
+                    const int insetY = qMin(maxInset, qMax(0, (br.height() - 4) / 2));
                     br.adjust(insetX, insetY, -insetX, -insetY);
                 }
                 TextElement e;
@@ -722,6 +743,104 @@ Report check(MultiLayer *ml)
             const int minCutPx = strictTitle ? 1 : 2;
             if (!cut.isEmpty() && cb.width() >= minCutPx && cb.height() >= minCutPx)
                 add(ProblemKind::Clipped, e, TextElement(), cb);
+        }
+    }
+
+    // Export unzooms zoomed physical pages (e.g. isij_85mm / lab_slide_83mm at 1.6x) to 1.0x
+    // while keeping baseFrame fixed; non-scaling margins/spacings/CJK wrapping can push
+    // GraphTitle above y=0 at 1.0x even when the zoomed rect is still inside the page.
+    if (ml->pageZoom() > 1.0 + 1e-4 && (ml->pageUnit() != MultiLayer::UnitPx || ml->pageViewMode())
+        && rep.page.isValid() && !rep.page.isEmpty()) {
+        const double z = ml->pageZoom();
+        const QList<Graph *> layers = ml->layersList();
+        for (const TextElement &e : rep.elements) {
+            if (e.kind != ElementKind::GraphTitle || e.layer < 1 || e.layer > layers.size())
+                continue;
+            Graph *g = layers.at(e.layer - 1);
+            Plot *plt = g ? g->plotWidget() : nullptr;
+            if (!g || !plt || !plt->plotLayout())
+                continue;
+            const QwtText title1x = plt->title();
+            if (title1x.text().trimmed().isEmpty())
+                continue;
+            const QRect curFrame = MultiLayer::layerFrameRect(g);
+            if (!curFrame.isValid() || curFrame.isEmpty())
+                continue;
+            const int frameTop1x = qRound(double(curFrame.y()) / z);
+            const int frameW1x = qMax(20, qRound(double(curFrame.width()) / z));
+            const int plotMargin1x = qMax(0, plt->margin());
+            const QRect crNow = plt->plotLayout()->canvasRect();
+            const int leftW1x = plt->axisEnabled(QwtPlot::yLeft)
+                    ? qRound(double(qMax(0, crNow.left())) / z)
+                    : 0;
+            const int rightW1x = plt->axisEnabled(QwtPlot::yRight)
+                    ? qRound(double(qMax(0, plt->width() - (crNow.left() + crNow.width()))) / z)
+                    : 0;
+            const bool bothY = plt->axisEnabled(QwtPlot::yLeft) == plt->axisEnabled(QwtPlot::yRight);
+            const int titleW1x = qMax(
+                    40, bothY ? (frameW1x + leftW1x + rightW1x - 2 * plotMargin1x) : frameW1x);
+            const QFont tf1x = title1x.font();
+            const int titleH1x = qMax(textExtent(title1x, tf1x, titleW1x, true).height(),
+                                      title1x.heightForWidth(titleW1x, tf1x));
+
+            int xTopH1x = 0;
+            if (plt->axisEnabled(QwtPlot::xTop)) {
+                if (const QwtScaleWidget *swTop = plt->axisWidget(QwtPlot::xTop)) {
+                    int dim1x = swTop->margin();
+                    if (swTop->scaleDraw()) {
+                        dim1x += swTop->scaleDraw()->extent(
+                                QPen(Qt::black, swTop->penWidth()), g->axisFont(QwtPlot::xTop));
+                    }
+                    const QwtText topTitle1x = plt->axisTitle(QwtPlot::xTop);
+                    if (!topTitle1x.text().trimmed().isEmpty()) {
+                        const QFont topTf1x = g->axisTitleFont(QwtPlot::xTop);
+                        const int th = qMax(textExtent(topTitle1x, topTf1x, frameW1x, false).height(),
+                                            topTitle1x.heightForWidth(frameW1x, topTf1x));
+                        dim1x += swTop->spacing() + th;
+                    }
+                    if (swTop->isColorBarEnabled() && swTop->colorBarInterval().isValid())
+                        dim1x += swTop->colorBarWidth() + swTop->spacing();
+                    xTopH1x = qMax(dim1x, 8);
+                }
+            }
+
+            int spacing1x = plt->plotLayout()->spacing();
+            if (plt->property("_toriLinkedTopTitleSpacing").isValid()) {
+                int childTop1x = 0;
+                for (Graph *ch : layers) {
+                    if (!ch || ch == g || ch->isHidden() || ch->linkedParentLayer() != g)
+                        continue;
+                    Plot *cPlot = ch->plotWidget();
+                    if (!cPlot || !cPlot->axisEnabled(QwtPlot::xTop))
+                        continue;
+                    const QwtScaleWidget *cSw = cPlot->axisWidget(QwtPlot::xTop);
+                    if (!cSw || cSw->isHidden())
+                        continue;
+                    int cd = cSw->margin();
+                    if (cSw->scaleDraw()) {
+                        cd += cSw->scaleDraw()->extent(QPen(Qt::black, cSw->penWidth()),
+                                                       ch->axisFont(QwtPlot::xTop));
+                    }
+                    const QwtText ct = cPlot->axisTitle(QwtPlot::xTop);
+                    if (!ct.text().trimmed().isEmpty()) {
+                        const QFont ctf = ch->axisTitleFont(QwtPlot::xTop);
+                        cd += cSw->spacing()
+                                + qMax(textExtent(ct, ctf, frameW1x, false).height(),
+                                       ct.heightForWidth(frameW1x, ctf));
+                    }
+                    childTop1x = qMax(childTop1x, cd);
+                }
+                if (childTop1x > 0)
+                    spacing1x = qMax(5, childTop1x - xTopH1x + 12);
+            }
+
+            const int crTop1x = plotMargin1x + titleH1x + spacing1x + xTopH1x;
+            const int titleTop1x = frameTop1x - crTop1x + plotMargin1x;
+            if (titleTop1x < 0) {
+                const int overZ = qMax(1, qRound(double(-titleTop1x) * z));
+                QRect area(e.rect.x(), rep.page.top() - overZ, qMax(1, e.rect.width()), overZ);
+                add(ProblemKind::OutsidePage, e, TextElement(), area);
+            }
         }
     }
 

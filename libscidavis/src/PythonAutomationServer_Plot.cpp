@@ -1740,10 +1740,11 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             }
         };
         QSet<QString> existingTickCollisions;
+        QSet<int> seenLegendClip;
         for (const QJsonValue &wv : warningsArr) {
             const QJsonObject wo = wv.toObject();
-            if (wo.value(QStringLiteral("code")).toString()
-                == QLatin1String("TICK_LABEL_COLLISION")) {
+            const QString wCode = wo.value(QStringLiteral("code")).toString();
+            if (wCode == QLatin1String("TICK_LABEL_COLLISION")) {
                 existingTickCollisions.insert(
                         QStringLiteral("%1/%2")
                                 .arg(wo.value(QStringLiteral("layer")).toInt(-1))
@@ -1751,6 +1752,8 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                              .toObject()
                                              .value(QStringLiteral("axis"))
                                              .toString()));
+            } else if (wCode == QLatin1String("LEGEND_CLIPPED")) {
+                seenLegendClip.insert(wo.value(QStringLiteral("layer")).toInt(-1));
             }
         }
         const LayoutLint::Report lintRep = LayoutLint::check(ml);
@@ -1758,7 +1761,9 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
         QSet<QString> seenTickClip;
         QSet<QString> seenTitleTickOverlap;
         QSet<QString> seenGraphTitleOverlap;
+        QSet<QString> seenAnnotationOutside;
         bool seenGraphTitleClip = false;
+        bool seenPanelLabelClip = false;
         for (const LayoutLint::Problem &p : lintRep.problems) {
             const int pLayer = (p.element.layer >= 1 && p.element.layer <= layers.size())
                     ? (p.element.layer - 1)
@@ -1826,6 +1831,61 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             pLayer,
                             QStringLiteral("Graph title '%1' on layer %2 is clipped or outside page bounds.")
                                     .arg(p.element.text)
+                                    .arg(pLayer),
+                            det);
+                } else if (p.element.kind == LayoutLint::ElementKind::Legend
+                           && (!seenLegendClip.contains(pLayer)
+                               || p.kind == LayoutLint::ProblemKind::OutsidePage)) {
+                    seenLegendClip.insert(pLayer);
+                    QJsonObject det;
+                    det[QStringLiteral("reason")] = reason;
+                    det[QStringLiteral("legend_bbox_px")] = rectToJsonArray(p.element.rect);
+                    if (p.kind == LayoutLint::ProblemKind::OutsidePage)
+                        det[QStringLiteral("page_px")] = rectToJsonArray(lintRep.page);
+                    else if (p.element.clip.isValid())
+                        det[QStringLiteral("clip_px")] = rectToJsonArray(p.element.clip);
+                    det[QStringLiteral("area_px")] = rectToJsonArray(p.area);
+                    pushWarning(
+                            QStringLiteral("LEGEND_CLIPPED"), QStringLiteral("warning"), pLayer,
+                            QStringLiteral("Legend on layer %1 is %2.")
+                                    .arg(pLayer)
+                                    .arg(reason == QLatin1String("outside_page")
+                                                 ? QStringLiteral("outside page bounds")
+                                                 : QStringLiteral("clipped")),
+                            det);
+                } else if (p.element.kind == LayoutLint::ElementKind::Annotation
+                           && p.kind == LayoutLint::ProblemKind::OutsidePage) {
+                    const QString aKey = QStringLiteral("%1/%2").arg(pLayer).arg(p.element.markerId);
+                    if (!seenAnnotationOutside.contains(aKey)) {
+                        seenAnnotationOutside.insert(aKey);
+                        QJsonObject det;
+                        det[QStringLiteral("marker_id")] = p.element.markerId;
+                        det[QStringLiteral("text")] = p.element.text;
+                        det[QStringLiteral("reason")] = reason;
+                        det[QStringLiteral("callout_bbox_px")] = rectToJsonArray(p.element.rect);
+                        det[QStringLiteral("page_px")] = rectToJsonArray(lintRep.page);
+                        det[QStringLiteral("area_px")] = rectToJsonArray(p.area);
+                        pushWarning(
+                                QStringLiteral("CALLOUT_CLIPPED_BY_CANVAS"),
+                                QStringLiteral("warning"), pLayer,
+                                QStringLiteral("Text callout '%1' on layer %2 extends outside page bounds.")
+                                        .arg(p.element.text)
+                                        .arg(pLayer),
+                                det);
+                    }
+                } else if (p.element.kind == LayoutLint::ElementKind::PanelLabel
+                           && p.kind == LayoutLint::ProblemKind::OutsidePage
+                           && !seenPanelLabelClip) {
+                    seenPanelLabelClip = true;
+                    QJsonObject det;
+                    det[QStringLiteral("reason")] = reason;
+                    det[QStringLiteral("bbox_px")] = rectToJsonArray(p.element.rect);
+                    det[QStringLiteral("page_px")] = rectToJsonArray(lintRep.page);
+                    det[QStringLiteral("area_px")] = rectToJsonArray(p.area);
+                    pushWarning(
+                            QStringLiteral("PANEL_LABEL_CLIPPED"), QStringLiteral("warning"),
+                            pLayer,
+                            QStringLiteral("Panel label on layer %1 extends outside page bounds.")
                                     .arg(pLayer),
                             det);
                 }
@@ -1962,6 +2022,35 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
         const int reqOuterClear =
                 std::max(4, qRound(4.0 * std::max(0.25, ml->pageZoom()))) + unzoomOuterComp;
         for (const LayoutLint::TextElement &el : lintRep.elements) {
+            if (el.kind == LayoutLint::ElementKind::Legend) {
+                const int pLayer =
+                        (el.layer >= 1 && el.layer <= layers.size()) ? (el.layer - 1) : 0;
+                if (pLayer >= 0 && pLayer < layers.size() && layers[pLayer]
+                    && layers[pLayer]->plotWidget()
+                    && layers[pLayer]->plotWidget()->property("_outsideRightMargin").toInt() > 0
+                    && lintRep.page.isValid() && !lintRep.page.isEmpty()
+                    && !seenLegendClip.contains(pLayer)
+                    && (el.rect.right() > lintRep.page.right() - reqOuterClear
+                        || el.rect.top() < lintRep.page.top() + reqOuterClear
+                        || el.rect.bottom() > lintRep.page.bottom() - reqOuterClear)) {
+                    seenLegendClip.insert(pLayer);
+                    QJsonObject det;
+                    det[QStringLiteral("reason")] =
+                            (el.rect.right() > lintRep.page.right()
+                             || el.rect.top() < lintRep.page.top()
+                             || el.rect.bottom() > lintRep.page.bottom())
+                            ? QStringLiteral("outside_page")
+                            : QStringLiteral("outer_page_clearance");
+                    det[QStringLiteral("legend_bbox_px")] = rectToJsonArray(el.rect);
+                    det[QStringLiteral("page_px")] = rectToJsonArray(lintRep.page);
+                    pushWarning(
+                            QStringLiteral("LEGEND_CLIPPED"), QStringLiteral("warning"), pLayer,
+                            QStringLiteral("Legend on layer %1 is outside or too close to page bounds for export.")
+                                    .arg(pLayer),
+                            det);
+                }
+                continue;
+            }
             if (el.kind == LayoutLint::ElementKind::GraphTitle) {
                 const int pLayer =
                         (el.layer >= 1 && el.layer <= layers.size()) ? (el.layer - 1) : 0;

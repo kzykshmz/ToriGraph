@@ -2417,6 +2417,61 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                         ml->fitLayersToPage();
                                     g->replot();
                                     plt->updateLayout();
+                                    if (allowPageResize
+                                        && (ml->pageViewMode()
+                                            || ml->pageUnit() != MultiLayer::UnitPx)) {
+                                        const MultiLayer::PageUnit u =
+                                                (ml->pageUnit() != MultiLayer::UnitPx)
+                                                ? ml->pageUnit()
+                                                : MultiLayer::UnitMm;
+                                        const double toMm = (u == MultiLayer::UnitInch)
+                                                ? 25.4
+                                                : ((u == MultiLayer::UnitCm) ? 10.0 : 1.0);
+                                        const int outClear5d =
+                                                std::max(4,
+                                                         qRound(4.0
+                                                                * std::max(0.25, ml->pageZoom())))
+                                                + ((ml->pageZoom() > 1.0 + 1e-4)
+                                                           ? qRound((ml->pageZoom() - 1.0) * 10.0)
+                                                           : 0);
+                                        for (int wp = 0; wp < 2; ++wp) {
+                                            const LayoutLint::Report legRep = LayoutLint::check(ml);
+                                            int overPx = 0;
+                                            for (const LayoutLint::TextElement &le :
+                                                 legRep.elements) {
+                                                if (le.kind == LayoutLint::ElementKind::Legend
+                                                    && le.layer == li + 1 && legRep.page.isValid()) {
+                                                    overPx = std::max(
+                                                            overPx,
+                                                            le.rect.right()
+                                                                    - (legRep.page.right()
+                                                                       - outClear5d));
+                                                }
+                                            }
+                                            if (overPx <= 0)
+                                                break;
+                                            const double pxPerMm = (legRep.pxPerMm > 0.0)
+                                                    ? legRep.pxPerMm
+                                                    : (MultiLayer::screenPxPerMm()
+                                                       * std::max(0.25, ml->pageZoom()));
+                                            const double curWMm = ml->pageWidthPhysical() * toMm;
+                                            const double curHMm = ml->pageHeightPhysical() * toMm;
+                                            const double extraMm = std::max(
+                                                    4.0, double(overPx) / std::max(1.0, pxPerMm)
+                                                            + 2.5);
+                                            const double nextWMm = std::min(250.0, curWMm + extraMm);
+                                            if (nextWMm <= curWMm + 0.1)
+                                                break;
+                                            ml->setPageSizePhysical(nextWMm / toMm, curHMm / toMm,
+                                                                    u, ml->pageDpi());
+                                            ml->fitLayersToPage();
+                                            g->placeLegendAnchor(Graph::LegendOutsideRight, &score,
+                                                                 12);
+                                            ml->fitLayersToPage();
+                                            g->replot();
+                                            plt->updateLayout();
+                                        }
+                                    }
                                     const int postCw =
                                             plt->canvas() ? plt->canvas()->width() : g->width();
                                     if (hasDualY && postCw < 140) {
@@ -3072,6 +3127,96 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 }
                 return false;
             };
+            auto projectedGraphTitleTop1x = [&](Graph *tg) -> int {
+                if (!ml || !tg || !tg->plotWidget() || !tg->plotWidget()->plotLayout()
+                    || ml->pageZoom() <= 1.0 + 1e-4
+                    || (ml->pageUnit() == MultiLayer::UnitPx && !ml->pageViewMode())) {
+                    return INT_MAX;
+                }
+                Plot *tPlt = tg->plotWidget();
+                const QwtText title1x = tPlt->title();
+                if (title1x.text().trimmed().isEmpty())
+                    return INT_MAX;
+                const QRect curFrame = MultiLayer::layerFrameRect(tg);
+                if (!curFrame.isValid() || curFrame.isEmpty())
+                    return INT_MAX;
+                const double z = ml->pageZoom();
+                const int frameTop1x = qRound(double(curFrame.y()) / z);
+                const int frameW1x = std::max(20, qRound(double(curFrame.width()) / z));
+                const int plotMargin1x = std::max(0, tPlt->margin());
+                const QRect crNow = tPlt->plotLayout()->canvasRect();
+                const int leftW1x = tPlt->axisEnabled(QwtPlot::yLeft)
+                        ? qRound(double(std::max(0, crNow.left())) / z)
+                        : 0;
+                const int rightW1x = tPlt->axisEnabled(QwtPlot::yRight)
+                        ? qRound(double(std::max(0, tPlt->width() - (crNow.left() + crNow.width())))
+                                 / z)
+                        : 0;
+                const bool bothY = tPlt->axisEnabled(QwtPlot::yLeft)
+                        == tPlt->axisEnabled(QwtPlot::yRight);
+                const int titleW1x = std::max(
+                        40, bothY ? (frameW1x + leftW1x + rightW1x - 2 * plotMargin1x) : frameW1x);
+                const QFont tf1x = title1x.font();
+                const int titleH1x = std::max(
+                        LayoutLint::measureWrappedTextExtent(title1x, tf1x, titleW1x, true).height(),
+                        title1x.heightForWidth(titleW1x, tf1x));
+                int xTopH1x = 0;
+                if (tPlt->axisEnabled(QwtPlot::xTop)) {
+                    if (const QwtScaleWidget *swTop = tPlt->axisWidget(QwtPlot::xTop)) {
+                        int dim1x = swTop->margin();
+                        if (swTop->scaleDraw()) {
+                            dim1x += swTop->scaleDraw()->extent(
+                                    QPen(Qt::black, swTop->penWidth()), tg->axisFont(QwtPlot::xTop));
+                        }
+                        const QwtText topTitle1x = tPlt->axisTitle(QwtPlot::xTop);
+                        if (!topTitle1x.text().trimmed().isEmpty()) {
+                            const QFont topTf1x = tg->axisTitleFont(QwtPlot::xTop);
+                            const int th = std::max(
+                                    LayoutLint::measureWrappedTextExtent(topTitle1x, topTf1x,
+                                                                         frameW1x, false)
+                                            .height(),
+                                    topTitle1x.heightForWidth(frameW1x, topTf1x));
+                            dim1x += swTop->spacing() + th;
+                        }
+                        if (swTop->isColorBarEnabled() && swTop->colorBarInterval().isValid())
+                            dim1x += swTop->colorBarWidth() + swTop->spacing();
+                        xTopH1x = std::max(dim1x, 8);
+                    }
+                }
+                int spacing1x = tPlt->plotLayout()->spacing();
+                if (tPlt->property("_toriLinkedTopTitleSpacing").isValid()) {
+                    int childTop1x = 0;
+                    for (Graph *ch : layers) {
+                        if (!ch || ch == tg || ch->isHidden() || ch->linkedParentLayer() != tg)
+                            continue;
+                        Plot *cPlot = ch->plotWidget();
+                        if (!cPlot || !cPlot->axisEnabled(QwtPlot::xTop))
+                            continue;
+                        const QwtScaleWidget *cSw = cPlot->axisWidget(QwtPlot::xTop);
+                        if (!cSw || cSw->isHidden())
+                            continue;
+                        int cd = cSw->margin();
+                        if (cSw->scaleDraw()) {
+                            cd += cSw->scaleDraw()->extent(QPen(Qt::black, cSw->penWidth()),
+                                                           ch->axisFont(QwtPlot::xTop));
+                        }
+                        const QwtText ct = cPlot->axisTitle(QwtPlot::xTop);
+                        if (!ct.text().trimmed().isEmpty()) {
+                            const QFont ctf = ch->axisTitleFont(QwtPlot::xTop);
+                            cd += cSw->spacing()
+                                    + std::max(LayoutLint::measureWrappedTextExtent(
+                                                       ct, ctf, frameW1x, false)
+                                                       .height(),
+                                               ct.heightForWidth(frameW1x, ctf));
+                        }
+                        childTop1x = std::max(childTop1x, cd);
+                    }
+                    if (childTop1x > 0)
+                        spacing1x = std::max(5, childTop1x - xTopH1x + 12);
+                }
+                const int crTop1x = plotMargin1x + titleH1x + spacing1x + xTopH1x;
+                return frameTop1x - crTop1x + plotMargin1x;
+            };
             auto hasTightGraphTitle = [&, reqOuterClear](const LayoutLint::Report &rep,
                                                          int &outLayer) -> bool {
                 for (const LayoutLint::TextElement &el : rep.elements) {
@@ -3101,7 +3246,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             const int w1x = LayoutLint::measureWrappedTextExtent(
                                                     title1x, title1x.font(), avail1x, true)
                                                     .width();
-                            if (w1x > pageW1x - 2 * 4) {
+                            if (w1x > pageW1x - 2 * 4 || projectedGraphTitleTop1x(layers[li]) < 4) {
                                 outLayer = li;
                                 return true;
                             }
@@ -3141,9 +3286,12 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     const int haveSpan = isHoriz ? el.clip.width() : el.clip.height();
                     int deficit = needSpan - haveSpan;
                     if (sw && sw->scaleDraw()) {
-                        const int room = isHoriz
-                                ? (sw->width() - sw->startBorderDist() - sw->endBorderDist())
-                                : (sw->height() - sw->startBorderDist() - sw->endBorderDist());
+                        int hintS = 0, hintE = 0;
+                        sw->getBorderDistHint(hintS, hintE);
+                        const int effS = std::max(sw->startBorderDist(), hintS);
+                        const int effE = std::max(sw->endBorderDist(), hintE);
+                        const int room = isHoriz ? (sw->width() - effS - effE)
+                                                 : (sw->height() - effS - effE);
                         const int unwrappedZoomed =
                                 static_cast<int>(std::ceil(sw->title().textSize(sw->font()).width()))
                                 + 6;
@@ -3185,7 +3333,16 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             if (oeHoriz == isHoriz)
                                 continue;
                         }
-                        if (oe.kind == LayoutLint::ElementKind::Legend
+                        const bool isOutsideLeg =
+                                (oe.kind == LayoutLint::ElementKind::Legend
+                                 && oe.layer >= 1 && oe.layer <= layers.size()
+                                 && layers[oe.layer - 1] && layers[oe.layer - 1]->plotWidget()
+                                 && layers[oe.layer - 1]
+                                                    ->plotWidget()
+                                                    ->property("_outsideRightMargin")
+                                                    .toInt()
+                                            > 0);
+                        if ((oe.kind == LayoutLint::ElementKind::Legend && !isOutsideLeg)
                             || oe.kind == LayoutLint::ElementKind::Annotation) {
                             continue;
                         }
@@ -3245,8 +3402,19 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     primaryG->syncChildLinkedLayers();
                     primaryG->replot();
                     ml->syncChildOverlayAndInsetGeometries();
+                    const QRect afterFrame = MultiLayer::layerFrameRect(primaryG);
+                    const bool expanded = isHoriz
+                            ? (afterFrame.width() > curFrame.width() + 1)
+                            : (afterFrame.height() > curFrame.height() + 1);
+                    if (!expanded) {
+                        MultiLayer::setLayerFrameRect(primaryG, curFrame);
+                        primaryG->syncChildLinkedLayers();
+                        primaryG->replot();
+                        ml->syncChildOverlayAndInsetGeometries();
+                        continue;
+                    }
                     if (ml->hasFixedFrameSize() && primaryIndices.size() == 1) {
-                        ml->recordFrameSizeFromCanvasPx(newFrame.width(), newFrame.height());
+                        ml->recordFrameSizeFromCanvasPx(afterFrame.width(), afterFrame.height());
                     }
                     actionsTaken.append(
                             QStringLiteral("Expanded layer %1 frame %2 by %3 px for axis title clearance")
@@ -3317,10 +3485,34 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 for (const LayoutLint::TextElement &el : rep.elements) {
                     if (el.kind == LayoutLint::ElementKind::GraphTitle) {
                         defT = std::max(defT, rep.page.top() + reqOuterClear - el.rect.top());
+                        if (el.layer >= 1 && el.layer <= layers.size() && layers[el.layer - 1]) {
+                            const int top1x = projectedGraphTitleTop1x(layers[el.layer - 1]);
+                            if (top1x < 4) {
+                                defT = std::max(
+                                        defT,
+                                        qRound(double(4 - top1x) * std::max(0.25, ml->pageZoom())));
+                            }
+                        }
                         if (el.rect.width() <= rep.page.width() - 2 * reqOuterClear) {
                             defL = std::max(defL, rep.page.left() + reqOuterClear - el.rect.left());
                             defR = std::max(defR,
                                             el.rect.right() - (rep.page.right() - reqOuterClear));
+                        }
+                        continue;
+                    }
+                    if (el.kind == LayoutLint::ElementKind::Legend) {
+                        if (el.layer >= 1 && el.layer <= layers.size() && layers[el.layer - 1]
+                            && layers[el.layer - 1]->plotWidget()
+                            && layers[el.layer - 1]
+                                               ->plotWidget()
+                                               ->property("_outsideRightMargin")
+                                               .toInt()
+                                    > 0) {
+                            defR = std::max(defR,
+                                            el.rect.right() - (rep.page.right() - reqOuterClear));
+                            defT = std::max(defT, rep.page.top() + reqOuterClear - el.rect.top());
+                            defB = std::max(defB,
+                                            el.rect.bottom() - (rep.page.bottom() - reqOuterClear));
                         }
                         continue;
                     }
@@ -3559,19 +3751,25 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
 
                 const double minTitlePt = (nPrimary >= 2) ? 5.5 : 8.0;
                 const double fallbackMinTitlePt = 5.5;
+                int expandCount = 0;
+                int outerHealCount = 0;
                 for (int guard = 0;
-                     guard < 24
+                     guard < 64
                      && (!lintRep.isClean()
                          || hasTightAxisTitle(lintRep, tightLayer, tightAxis, nullptr,
                                               &tightOuterFlag)
                          || hasTightGraphTitle(lintRep, tightTitleLayer));
                      ++guard) {
-                    if (tryExpandFrameForAxisTitle(lintRep)) {
+                    if (expandCount < 4 && outerHealCount == 0
+                        && tryExpandFrameForAxisTitle(lintRep)) {
+                        ++expandCount;
                         lintRep = LayoutLint::check(ml);
                         continue;
                     }
-                    if (healOuterPageClearance(lintRep))
+                    if (outerHealCount < 6 && healOuterPageClearance(lintRep)) {
+                        ++outerHealCount;
                         continue;
+                    }
                     bool hasGraphTitleAxisOverlap = false;
                     for (const LayoutLint::Problem &p : lintRep.problems) {
                         if (p.kind == LayoutLint::ProblemKind::Overlap
@@ -4352,6 +4550,37 @@ QJsonObject serializeGraph3DInfo(Graph3D *g3d)
 //    evaluates to NaN into a hidden-Table-backed DataCurve preserving all points and styling.
 //    A NaN formula whose curve has finite points saved with it (<sampled_xy>, up to 20000) is
 //    kept: reopening draws it from those points (functionCurveDrawnFromSavedPoints).
+static bool isFitBandFunctionCurve(FunctionCurve *fc)
+{
+    if (!fc || fc->functionType() != FunctionCurve::Normal
+        || fc->testItemAttribute(QwtPlotItem::Legend)) {
+        return false;
+    }
+    const QStringList forms = fc->formulas();
+    const bool emptyFormula = forms.isEmpty()
+            || std::all_of(forms.cbegin(), forms.cend(),
+                           [](const QString &f) { return f.trimmed().isEmpty(); });
+    if (!emptyFormula)
+        return false;
+    const QString t = fc->title().text();
+    static const QStringList kBandSuffixes = { QStringLiteral("_PredUpper"),
+                                               QStringLiteral("_PredLower"),
+                                               QStringLiteral("_ConfUpper"),
+                                               QStringLiteral("_ConfLower") };
+    const bool hasBandSuffix = std::any_of(kBandSuffixes.cbegin(), kBandSuffixes.cend(),
+                                           [&](const QString &s) { return t.endsWith(s); });
+    if (!hasBandSuffix)
+        return false;
+    const int n = fc->dataSize();
+    if (n < 2 || n > 20000)
+        return false;
+    for (int k = 0; k < n; ++k) {
+        if (std::isfinite(fc->x(k)) && std::isfinite(fc->y(k)))
+            return true;
+    }
+    return false;
+}
+
 void sanitizeGraphFunctionCurves(ApplicationWindow *app, Graph *g)
 {
     if (!app || !g)
@@ -4370,6 +4599,11 @@ void sanitizeGraphFunctionCurves(ApplicationWindow *app, Graph *g)
             fc->setTitle(cleanTitle);
 
         if (validateFunctionCurveSilent(app, fc))
+            continue;
+        // FitDialog CI/PI band FunctionCurves have empty formulas and finite sampled points
+        // (<sampled_xy> up to 20000); preserve them natively so .sciprj save/reload keeps
+        // their exact curve titles for RecalcEngine cleanup without RpcFitCurve* orphans.
+        if (isFitBandFunctionCurve(fc))
             continue;
         // A formula that gives no number but whose points are saved with the curve: reopening
         // draws it from those points (ApplicationWindow::openGraph), so it stays a function

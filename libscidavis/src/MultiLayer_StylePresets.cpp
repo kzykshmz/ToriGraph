@@ -471,6 +471,11 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         }
 
         Plot *plot = gr->plotWidget();
+        if (plot->property("_toriLinkedTopTitleSpacing").isValid()) {
+            if (plot->plotLayout())
+                plot->plotLayout()->setSpacing(5);
+            plot->setProperty("_toriLinkedTopTitleSpacing", QVariant());
+        }
         QwtText pTitle = plot->title();
         QString cleanPlotTitle = pTitle.text();
         if (!cleanPlotTitle.trimmed().isEmpty() && !titleFnt.bold()
@@ -1052,6 +1057,77 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
     else
         fitLayersToPage();
 
+    auto syncPresetLinkedTopTitleSpacing = [&](bool preserveFrames) -> bool {
+        bool anyAdjusted = false;
+        const int reqClear = std::max(8, qRound(8.0 * std::max(0.25, d_page_zoom)));
+        for (int k = 0; k < graphsList.count(); ++k) {
+            Graph *pg = qobject_cast<Graph *>(graphsList.at(k));
+            if (!pg || pg->isHidden() || pg->linkedParentLayer() || d_inset_specs.contains(pg))
+                continue;
+            Plot *pPlot = pg->plotWidget();
+            if (!pPlot || !pPlot->plotLayout())
+                continue;
+            const bool hasTitle = !pPlot->title().text().trimmed().isEmpty();
+            int childTopAboveCanvas = 0;
+            if (hasTitle) {
+                for (int ck = 0; ck < graphsList.count(); ++ck) {
+                    Graph *ch = qobject_cast<Graph *>(graphsList.at(ck));
+                    if (!ch || ch == pg || ch->isHidden() || ch->linkedParentLayer() != pg)
+                        continue;
+                    Plot *cPlot = ch->plotWidget();
+                    if (!cPlot || !cPlot->plotLayout() || !cPlot->axisEnabled(QwtPlot::xTop))
+                        continue;
+                    QwtScaleWidget *cSw = cPlot->axisWidget(QwtPlot::xTop);
+                    if (!cSw || cSw->isHidden())
+                        continue;
+                    const bool hasTopLabels = cSw->scaleDraw()
+                            && cSw->scaleDraw()->hasComponent(QwtAbstractScaleDraw::Labels);
+                    const bool hasTopTitle = !ch->axisTitle(QwtPlot::xTop).trimmed().isEmpty();
+                    if (!hasTopLabels && !hasTopTitle)
+                        continue;
+                    cPlot->updateLayout();
+                    QResizeEvent re(cSw->size(), cSw->size());
+                    QCoreApplication::sendEvent(cSw, &re);
+                    const QRect cCanvas = cPlot->plotLayout()->canvasRect();
+                    if (cCanvas.isValid() && !cSw->geometry().isEmpty()) {
+                        childTopAboveCanvas = std::max(
+                                childTopAboveCanvas, cCanvas.top() - cSw->geometry().top());
+                    }
+                }
+            }
+            if (!hasTitle || childTopAboveCanvas <= 0)
+                continue;
+            const QRect savedFrame = preserveFrames ? layerFrameRect(pg) : QRect();
+            pPlot->updateLayout();
+            const QRect pCanvas = pPlot->plotLayout()->canvasRect();
+            const int curSpacing = pPlot->plotLayout()->spacing();
+            const QwtTextLabel *tl = pPlot->titleLabel();
+            const int pTitleBottom =
+                    (tl && !tl->isHidden()) ? (tl->y() + tl->height()) : pCanvas.top();
+            const int pNonSpacingTop = std::max(0, (pCanvas.top() - pTitleBottom) - curSpacing);
+            const int neededSpacing =
+                    std::max(5, childTopAboveCanvas - pNonSpacingTop + reqClear + 4);
+            if (curSpacing != neededSpacing
+                || !pPlot->property("_toriLinkedTopTitleSpacing").isValid()) {
+                pPlot->plotLayout()->setSpacing(neededSpacing);
+                pPlot->setProperty("_toriLinkedTopTitleSpacing", true);
+                if (preserveFrames && savedFrame.isValid())
+                    setLayerFrameRect(pg, savedFrame);
+                else
+                    pPlot->updateLayout();
+                anyAdjusted = true;
+            }
+        }
+        return anyAdjusted;
+    };
+
+    if (syncPresetLinkedTopTitleSpacing(false)) {
+        if (isSquarePagePreset)
+            applySquareCanvasFrame70Percent();
+        else
+            fitLayersToPage();
+    }
+
     {
         bool anyPostRotated = false;
         for (int i = 0; i < graphsList.count(); ++i) {
@@ -1598,6 +1674,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         d_internal_zoom_change = true;
         setPageZoom(initialViewZoom);
         d_internal_zoom_change = prevInternalZoom;
+        if (syncPresetLinkedTopTitleSpacing(true))
+            syncChildOverlayAndInsetGeometries();
     }
     for (int i = 0; i < graphsList.count(); ++i) {
         Graph *gr = (Graph *)graphsList.at(i);
@@ -2218,7 +2296,8 @@ QString canonicalBuiltInAlias(const QString &raw)
         || k == QLatin1String("slide_140"))
         return QStringLiteral("lab_slide_83mm");
     if (k == QLatin1String("2col") || k == QLatin1String("two_column")
-        || k == QLatin1String("journal_2col_175mm") || k == QLatin1String("175mm"))
+        || k == QLatin1String("journal_2col_175mm") || k == QLatin1String("isij_175mm")
+        || k == QLatin1String("175mm"))
         return QStringLiteral("journal_2col_175mm");
     return raw.trimmed();
 }
