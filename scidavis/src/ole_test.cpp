@@ -443,6 +443,9 @@ static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *m
                             const SuiteSettingsBaseline &baseline)
 {
     restoreSuiteSettingsBaseline(baseline);
+    const QVariant prevNonInteractive =
+            qApp ? qApp->property("torigraph_noninteractive") : QVariant();
+    const bool prevTestMode = QStandardPaths::isTestModeEnabled();
     ClipboardSuiteLock clipboardLock;
     if (suiteUsesClipboard(entry.id)
         && !clipboardLock.acquire(QStringLiteral("Suite %1").arg(entry.id)))
@@ -461,6 +464,9 @@ static int runIsolatedSuite(const ModularSuiteEntry &entry, ApplicationWindow *m
         for (int i = 0; i < 5; ++i)
             QApplication::processEvents();
     }
+    if (qApp)
+        qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
+    QStandardPaths::setTestModeEnabled(prevTestMode);
     clipboardLock.release();
     restoreSuiteSettingsBaseline(baseline);
     return rc;
