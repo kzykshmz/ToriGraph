@@ -207,13 +207,13 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
     // =========================================================================
     // 166a: Version 1.0.0, GUI 1.0.0 rebranding (EN/JA), B-45 persist=false
     // =========================================================================
-    CHECK166(SciDAVis::versionString() == QLatin1String("ToriGraph 1.0.0"),
-             "a: versionString() must be 'ToriGraph 1.0.0' (got "
+    CHECK166(SciDAVis::versionString() == QLatin1String("ToriGraph 1.0.1"),
+             "a: versionString() must be 'ToriGraph 1.0.1' (got "
                      << SciDAVis::versionString().toStdString() << ")");
-    CHECK166(SciDAVis::releaseDateString() == QLatin1String("2026-12-10"),
-             "a: releaseDateString() must be 2026-12-10");
-    CHECK166(AutoUpdater::currentAppVersion() == QLatin1String("1.0.0"),
-             "a: AutoUpdater::currentAppVersion() must be 1.0.0");
+    CHECK166(SciDAVis::releaseDateString() == QLatin1String("2026-12-14"),
+             "a: releaseDateString() must be 2026-12-14");
+    CHECK166(AutoUpdater::currentAppVersion() == QLatin1String("1.0.1"),
+             "a: AutoUpdater::currentAppVersion() must be 1.0.1");
 
     {
         QSettings &stInit = ApplicationWindow::getSettings();
@@ -380,8 +380,10 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
                     const bool isSums = req.contains("/dl/SHA256SUMS.txt");
                     const bool isCurrent = req.contains("/current");
                     const QByteArray curPayload = QJsonDocument(QJsonObject {
-                            { QStringLiteral("tag_name"), QStringLiteral("v1.0.0") },
-                            { QStringLiteral("name"), QStringLiteral("ToriGraph 1.0.0") },
+                            { QStringLiteral("tag_name"),
+                              QStringLiteral("v") + AutoUpdater::currentAppVersion() },
+                            { QStringLiteral("name"),
+                              QStringLiteral("ToriGraph ") + AutoUpdater::currentAppVersion() },
                             { QStringLiteral("body"), QStringLiteral("Current release.") } })
                                                           .toJson(QJsonDocument::Compact);
                     const QByteArray body = isSums ? sumsPayload
