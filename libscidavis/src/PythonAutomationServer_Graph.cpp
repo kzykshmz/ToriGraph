@@ -1885,6 +1885,111 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     QStringLiteral("Reserved top headroom for GraphTitle above linked xTop axis"));
         }
 
+        auto expandPageForOutsideRightLegend = [&](Graph *targetG, int layerIdx, double &scoreOut,
+                                                   bool forceWidenForTightTitle = false) -> bool {
+            Plot *tPlt = targetG ? targetG->plotWidget() : nullptr;
+            if (!tPlt || nPrimary != 1 || !allowPageResize
+                || (!ml->pageViewMode() && ml->pageUnit() == MultiLayer::UnitPx)
+                || !targetG->isLegendVisible() || !targetG->legend()
+                || tPlt->property("_outsideRightMargin").toInt() <= 0) {
+                return false;
+            }
+            const MultiLayer::PageUnit u =
+                    (ml->pageUnit() != MultiLayer::UnitPx) ? ml->pageUnit() : MultiLayer::UnitMm;
+            const double toMm = (u == MultiLayer::UnitInch)
+                    ? 25.4
+                    : ((u == MultiLayer::UnitCm) ? 10.0 : 1.0);
+            const double z = std::max(0.25, ml->pageZoom());
+            const int outClear5d = std::max(4, qRound(4.0 * z))
+                    + ((ml->pageZoom() > 1.0 + 1e-4) ? qRound((ml->pageZoom() - 1.0) * 10.0) : 0);
+            const int reqTitleClr = std::max(8, qRound(8.0 * z));
+            const bool hasDualY = tPlt->axisEnabled(QwtPlot::yRight);
+            const int legMarginPx = tPlt->property("_toriOutsideRightTopPx").isValid()
+                    ? std::max(2, tPlt->property("_toriOutsideRightTopPx").toInt())
+                    : 12;
+
+            bool expandedAny = false;
+            for (int wp = 0; wp < 3; ++wp) {
+                tPlt->updateLayout();
+                const LayoutLint::Report legRep = LayoutLint::check(ml);
+                const QRect cr = tPlt->plotLayout()
+                        ? tPlt->plotLayout()->canvasRect()
+                        : (tPlt->canvas() ? tPlt->canvas()->rect()
+                                            : QRect(0, 0, targetG->width(), targetG->height()));
+                int overPx = 0;
+                bool horizTitleTight = false;
+                for (const LayoutLint::TextElement &le : legRep.elements) {
+                    if (le.layer != layerIdx + 1)
+                        continue;
+                    if (le.kind == LayoutLint::ElementKind::Legend && legRep.page.isValid()) {
+                        overPx = std::max(
+                                overPx, le.rect.right() - (legRep.page.right() - outClear5d));
+                    } else if (le.kind == LayoutLint::ElementKind::AxisTitle && le.clip.isValid()
+                               && (le.axis == QwtPlot::xBottom || le.axis == QwtPlot::xTop)) {
+                        if (le.rect.left() < le.clip.left() + reqTitleClr
+                            || le.rect.right() > le.clip.right() - reqTitleClr) {
+                            horizTitleTight = true;
+                        }
+                    }
+                }
+
+                const int leftChromeW = std::max(0, cr.left());
+                const int rightChromeW = std::max(0, tPlt->width() - (cr.left() + cr.width()));
+                int targetW = hasDualY ? qRound(140.0 * std::max(1.0, z))
+                                       : qRound(125.0 * std::max(1.0, z));
+                if (cr.height() > 0)
+                    targetW = std::max(targetW, qRound(0.90 * double(cr.height())));
+                if (horizTitleTight)
+                    targetW = std::max(targetW, qRound(180.0 * std::max(1.0, z)));
+                const int desiredPageW = ml->leftMargin() + ml->rightMargin() + leftChromeW
+                        + rightChromeW + targetW + 2 * outClear5d;
+                const int pageWNow = legRep.page.isValid() ? legRep.page.width() : 0;
+                int needPx = std::max(overPx, std::max(0, desiredPageW - pageWNow));
+                if (needPx <= 0 && forceWidenForTightTitle && wp == 0
+                    && pageWNow < qRound(145.0 * MultiLayer::screenPxPerMm() * z)) {
+                    needPx = qRound(18.0 * std::max(1.0, z));
+                }
+                if (needPx <= 0)
+                    break;
+
+                const double pxPerMm = (legRep.pxPerMm > 0.0)
+                        ? legRep.pxPerMm
+                        : (MultiLayer::screenPxPerMm() * z);
+                const double curWMm = ml->pageWidthPhysical() * toMm;
+                const double curHMm = ml->pageHeightPhysical() * toMm;
+                const double extraMm = std::max(4.0, double(needPx) / std::max(1.0, pxPerMm) + 2.5);
+                const double nextWMm = std::min(250.0, curWMm + extraMm);
+                if (nextWMm <= curWMm + 0.1)
+                    break;
+
+                ml->setPageSizePhysical(nextWMm / toMm, curHMm / toMm, u, ml->pageDpi());
+                ml->fitLayersToPage();
+                targetG->placeLegendAnchor(Graph::LegendOutsideRight, &scoreOut, legMarginPx);
+                targetG->replot();
+                tPlt->updateLayout();
+                expandedAny = true;
+            }
+            return expandedAny;
+        };
+
+        // Pre-Stage 4: if LegendOutsideRight is already active on a single-panel physical page,
+        // expand page width before Stage 4 tick-collision checks measure the horizontal axis.
+        for (int li = 0; li < layers.size(); ++li) {
+            Graph *g = layers[li];
+            Plot *plt = g ? g->plotWidget() : nullptr;
+            if (!g || !plt || invokeGraphIsPolarPlot(g) || g->isTernaryPlot() || g->isPiePlot())
+                continue;
+            if (plt->property("_outsideRightMargin").toInt() > 0 && g->isLegendVisible()
+                && g->legend()) {
+                double outScore = 0.0;
+                if (expandPageForOutsideRightLegend(g, li, outScore)) {
+                    actionsTaken.append(
+                            QStringLiteral("Expanded page width for outside_right legend on layer %1")
+                                    .arg(li));
+                }
+            }
+        }
+
         // Stage 4: TICK_LABEL_COLLISION (4-rung escalation ladder)
         {
             const QJsonObject midSnap = inspectGraphDetailed(ml, true, true);
@@ -2417,60 +2522,10 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                         ml->fitLayersToPage();
                                     g->replot();
                                     plt->updateLayout();
-                                    if (allowPageResize
-                                        && (ml->pageViewMode()
-                                            || ml->pageUnit() != MultiLayer::UnitPx)) {
-                                        const MultiLayer::PageUnit u =
-                                                (ml->pageUnit() != MultiLayer::UnitPx)
-                                                ? ml->pageUnit()
-                                                : MultiLayer::UnitMm;
-                                        const double toMm = (u == MultiLayer::UnitInch)
-                                                ? 25.4
-                                                : ((u == MultiLayer::UnitCm) ? 10.0 : 1.0);
-                                        const int outClear5d =
-                                                std::max(4,
-                                                         qRound(4.0
-                                                                * std::max(0.25, ml->pageZoom())))
-                                                + ((ml->pageZoom() > 1.0 + 1e-4)
-                                                           ? qRound((ml->pageZoom() - 1.0) * 10.0)
-                                                           : 0);
-                                        for (int wp = 0; wp < 2; ++wp) {
-                                            const LayoutLint::Report legRep = LayoutLint::check(ml);
-                                            int overPx = 0;
-                                            for (const LayoutLint::TextElement &le :
-                                                 legRep.elements) {
-                                                if (le.kind == LayoutLint::ElementKind::Legend
-                                                    && le.layer == li + 1 && legRep.page.isValid()) {
-                                                    overPx = std::max(
-                                                            overPx,
-                                                            le.rect.right()
-                                                                    - (legRep.page.right()
-                                                                       - outClear5d));
-                                                }
-                                            }
-                                            if (overPx <= 0)
-                                                break;
-                                            const double pxPerMm = (legRep.pxPerMm > 0.0)
-                                                    ? legRep.pxPerMm
-                                                    : (MultiLayer::screenPxPerMm()
-                                                       * std::max(0.25, ml->pageZoom()));
-                                            const double curWMm = ml->pageWidthPhysical() * toMm;
-                                            const double curHMm = ml->pageHeightPhysical() * toMm;
-                                            const double extraMm = std::max(
-                                                    4.0, double(overPx) / std::max(1.0, pxPerMm)
-                                                            + 2.5);
-                                            const double nextWMm = std::min(250.0, curWMm + extraMm);
-                                            if (nextWMm <= curWMm + 0.1)
-                                                break;
-                                            ml->setPageSizePhysical(nextWMm / toMm, curHMm / toMm,
-                                                                    u, ml->pageDpi());
-                                            ml->fitLayersToPage();
-                                            g->placeLegendAnchor(Graph::LegendOutsideRight, &score,
-                                                                 12);
-                                            ml->fitLayersToPage();
-                                            g->replot();
-                                            plt->updateLayout();
-                                        }
+                                    if (expandPageForOutsideRightLegend(g, li, score)) {
+                                        actionsTaken.append(
+                                                QStringLiteral("Expanded page width for outside_right legend on layer %1")
+                                                        .arg(li));
                                     }
                                     const int postCw =
                                             plt->canvas() ? plt->canvas()->width() : g->width();
@@ -2492,6 +2547,15 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         hideGuard.restore();
                     }
                     g->replot();
+                } else if (plt->property("_outsideRightMargin").toInt() > 0 && g->isLegendVisible()
+                           && g->legend()) {
+                    double outScore = 0.0;
+                    if (expandPageForOutsideRightLegend(g, li, outScore)) {
+                        g->replot();
+                        actionsTaken.append(
+                                QStringLiteral("Expanded page width for outside_right legend on layer %1")
+                                        .arg(li));
+                    }
                 }
 
                 // Re-check callout overlaps / clipping / tick-margin violations after legend placement
@@ -3753,6 +3817,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 const double fallbackMinTitlePt = 5.5;
                 int expandCount = 0;
                 int outerHealCount = 0;
+                int outsideLegendWidenCount = 0;
                 for (int guard = 0;
                      guard < 64
                      && (!lintRep.isClean()
@@ -3954,6 +4019,16 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         && tightLayer >= 0 && tightLayer < layers.size() && layers[tightLayer]
                         && tightAxis >= 0 && tightAxis < QwtPlot::axisCnt) {
                         Graph *tg = layers[tightLayer];
+                        double dummyOutScore = 0.0;
+                        if (outsideLegendWidenCount < 1
+                            && (tightAxis == QwtPlot::xBottom || tightAxis == QwtPlot::xTop)
+                            && expandPageForOutsideRightLegend(tg, tightLayer, dummyOutScore, true)) {
+                            ++outsideLegendWidenCount;
+                            actionsTaken.append(
+                                    QStringLiteral("Expanded page width for outside_right legend axis title clearance on layer %1")
+                                            .arg(tightLayer));
+                            healedOne = true;
+                        } else {
                         QFont tf = tg->axisTitleFont(tightAxis);
                         const double curPt = (tf.pointSizeF() > 0.0)
                                 ? tf.pointSizeF()
@@ -4011,6 +4086,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                                 .arg(tightLayer));
                                 healedOne = true;
                             }
+                        }
                         }
                     }
                     if (!healedOne)

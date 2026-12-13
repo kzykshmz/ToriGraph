@@ -741,8 +741,34 @@ Report check(MultiLayer *ml)
             cut &= QRegion(rep.page);
             const QRect cb = cut.boundingRect();
             const int minCutPx = strictTitle ? 1 : 2;
-            if (!cut.isEmpty() && cb.width() >= minCutPx && cb.height() >= minCutPx)
+            if (!cut.isEmpty() && cb.width() >= minCutPx && cb.height() >= minCutPx) {
                 add(ProblemKind::Clipped, e, TextElement(), cb);
+            } else if (e.kind == ElementKind::AxisTitle) {
+                const QList<Graph *> &allL = ml->layersList();
+                Graph *axG = (e.layer >= 1 && e.layer <= allL.size()) ? allL.at(e.layer - 1)
+                                                                      : nullptr;
+                Plot *axPlt = axG ? axG->plotWidget() : nullptr;
+                const QRect axCr = (axPlt && axPlt->plotLayout())
+                        ? axPlt->plotLayout()->canvasRect()
+                        : QRect();
+                const double z = qMax(0.25, ml->pageZoom());
+                const bool squashedCanvas = axCr.isValid() && !axCr.isEmpty()
+                        && (axCr.width() < qRound(75.0 * z) || axCr.height() < qRound(60.0 * z)
+                            || double(axCr.width()) < 0.55 * double(axCr.height()));
+                const int reqAxisClear = qMax(8, qRound(8.0 * z));
+                const bool isHoriz = (e.axis == QwtPlot::xBottom || e.axis == QwtPlot::xTop);
+                const bool tightAlong = isHoriz
+                        ? (e.rect.left() < e.clip.left() + reqAxisClear
+                           || e.rect.right() > e.clip.right() - reqAxisClear)
+                        : (e.rect.top() < e.clip.top() + reqAxisClear
+                           || e.rect.bottom() > e.clip.bottom() - reqAxisClear);
+                if (squashedCanvas && tightAlong) {
+                    QRect tightArea = e.rect.intersected(rep.page);
+                    if (tightArea.isEmpty())
+                        tightArea = e.rect;
+                    add(ProblemKind::Clipped, e, TextElement(), tightArea);
+                }
+            }
         }
     }
 
@@ -1286,7 +1312,7 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
             continue;
         Graph *g = allLayers.at(li);
         Legend *leg = g ? g->legend() : nullptr;
-        if (!leg)
+        if (!leg || (g->plotWidget() && g->plotWidget()->property("_outsideRightMargin").toInt() > 0))
             continue;
         bool alreadySaved = false;
         for (const auto &sp : savedLegendPos) {
