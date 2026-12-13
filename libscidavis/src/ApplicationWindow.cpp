@@ -3495,8 +3495,45 @@ void ApplicationWindow::changeEvent(QEvent *e)
                 }
             }
         }
+        retranslateDockWidgetTitleButtons(this);
     }
 }
+
+namespace ApplicationWindowInternal {
+
+void retranslateDockWidgetTitleButtons(QWidget *root)
+{
+    if (!root)
+        return;
+    QString floatTxt = QCoreApplication::translate("QDockWidget", "Float");
+    if (floatTxt == QLatin1String("Float")) {
+        const QString trFallback = ApplicationWindow::tr("Float");
+        if (trFallback != QLatin1String("Float"))
+            floatTxt = trFallback;
+    }
+    QString closeTxt = QCoreApplication::translate("QDockWidget", "Close");
+    if (closeTxt == QLatin1String("Close")) {
+        const QString trFallback = ApplicationWindow::tr("Close");
+        if (trFallback != QLatin1String("Close"))
+            closeTxt = trFallback;
+    }
+    for (QDockWidget *dw : root->findChildren<QDockWidget *>()) {
+        if (!dw)
+            continue;
+        if (auto *floatBtn = dw->findChild<QAbstractButton *>(
+                    QStringLiteral("qt_dockwidget_floatbutton"))) {
+            floatBtn->setAccessibleName(floatTxt);
+            floatBtn->setToolTip(floatTxt);
+        }
+        if (auto *closeBtn = dw->findChild<QAbstractButton *>(
+                    QStringLiteral("qt_dockwidget_closebutton"))) {
+            closeBtn->setAccessibleName(closeTxt);
+            closeBtn->setToolTip(closeTxt);
+        }
+    }
+}
+
+} // namespace ApplicationWindowInternal
 
 void ApplicationWindow::modifiedProject(MyWidget *w)
 {

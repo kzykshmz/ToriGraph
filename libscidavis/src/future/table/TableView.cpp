@@ -1544,6 +1544,9 @@ void TableView::retranslateStrings()
                                    int(NumericDateTimeBaseFilter::UnitInterval::Millisecond));
     ui.date_time_interval->setCurrentIndex(index);
 
+    if (d_table)
+        d_table->retranslateStrings();
+
     // TODO: implement formula stuff
     // ui.formula_info->document()->setPlainText("not implemented yet");
 }

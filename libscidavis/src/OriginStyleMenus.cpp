@@ -2044,14 +2044,12 @@ void OriginStyleUiManager::retranslateOriginMenus()
         populateColumnMenu(tbl);
         populateWorksheetMenu(tbl);
     } else {
-        if (d_last_col_menu_table)
-            populateColumnMenu(d_last_col_menu_table.data());
-        if (d_last_ws_menu_table)
-            populateWorksheetMenu(d_last_ws_menu_table.data());
+        populateColumnMenu(d_last_col_menu_table.data());
+        populateWorksheetMenu(d_last_ws_menu_table.data());
     }
     if (Matrix *mat = qobject_cast<Matrix *>(d_app->activeWindow()))
         populateMatrixMenu(mat);
-    else if (d_last_mat_menu_matrix)
+    else
         populateMatrixMenu(d_last_mat_menu_matrix.data());
     populateInsertMenu();
     populateAnalysisMenu(d_last_menu_kind);

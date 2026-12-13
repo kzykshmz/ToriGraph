@@ -58,6 +58,7 @@ namespace ApplicationWindowInternal {
 bool &creatingHiddenTableFlag();
 QTranslator *sharedBuiltinJaTranslator();
 void registerApplicationWindowJapaneseStrings();
+void retranslateDockWidgetTitleButtons(QWidget *root);
 QSet<const ApplicationWindow *> &applicationWindowsBeingDestroyed();
 int &renamedLookupSuppressionDepth();
 void applyWorksheetMetadataToGraph(Graph *ag, Table *fallbackTable = nullptr,

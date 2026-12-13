@@ -214,6 +214,8 @@ public:
      * \return true on success, otherwise false (e.g. part has no actions to be shown in a toolbar).
      */
     virtual bool fillProjectToolBar(QToolBar *bar);
+    //! Retranslate table actions and any tracked project/context submenus
+    void retranslateStrings();
 
     //! Determine the corresponding X column
     int colX(int col);

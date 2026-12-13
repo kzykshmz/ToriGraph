@@ -1074,6 +1074,7 @@ void ApplicationWindow::insertTranslatedStrings()
     updateExplorerAdaptiveLayout(false);
     ModernUiTheme::upgradeAllWindowIcons(this);
     ToriUserAssist::retranslate(this);
+    retranslateDockWidgetTitleButtons(this);
     if (isOriginProUiStyle() && d_origin_ui)
         d_origin_ui->reapplyOriginShortcuts();
 }
@@ -1986,6 +1987,8 @@ void ApplicationWindow::customMenu(MyWidget *w)
         actionSaveTemplate->setEnabled(true);
 
         if (w->inherits("MultiLayer")) {
+            MenuDisposal::clearWithSubmenusDeferred(tableMenu);
+            MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
             desiredMenus << graph << plotDataMenu << calcul;
             if (gadgetsMenu)
                 desiredMenus << gadgetsMenu;
@@ -2053,6 +2056,8 @@ void ApplicationWindow::customMenu(MyWidget *w)
             format->addAction(actionToggleMiniToolbar);
             syncGraphPageAndToolbarMenuState();
         } else if (w->inherits("Graph3D")) {
+            MenuDisposal::clearWithSubmenusDeferred(tableMenu);
+            MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
             disableActions();
 
             desiredMenus << format;
@@ -2162,6 +2167,8 @@ void ApplicationWindow::customMenu(MyWidget *w)
             ModernUiTheme::upgradeMenuIcons(matrixMenu);
             desiredMenus << matrixMenu;
         } else if (w->inherits("Note")) {
+            MenuDisposal::clearWithSubmenusDeferred(tableMenu);
+            MenuDisposal::clearWithSubmenusDeferred(matrixMenu);
             actionSaveTemplate->setEnabled(false);
             if (actionSaveNote)
                 actionSaveNote->setEnabled(true);

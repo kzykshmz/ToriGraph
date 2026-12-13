@@ -104,6 +104,7 @@
 #include "ui_DimensionsDialog.h"
 #include <QEvent>
 #include <QPointer>
+#include <QVector>
 #include <functional>
 
 #define WAIT_CURSOR QApplication::setOverrideCursor(QCursor(Qt::WaitCursor))
@@ -116,31 +117,124 @@ class TableLangChangeFilter : public QObject
 {
 public:
     std::function<void()> onLanguageChange;
-    QPointer<QMenu> projectMenu;
-    QPointer<QMenu> submenuSetAs;
-    QPointer<QMenu> submenuFill;
+    QPointer<QObject> viewObj;
+    QVector<QPointer<QMenu>> watchedMenus;
+    QVector<QPointer<QMenu>> projectTitleMenus;
+    QVector<QPointer<QMenu>> setAsSubmenus;
+    QVector<QPointer<QMenu>> fillSubmenus;
+
     explicit TableLangChangeFilter(QObject *parent) : QObject(parent)
     {
         setObjectName(QStringLiteral("_tg_table_lang_flt"));
     }
 
+    void watchMenu(QMenu *menu)
+    {
+        if (!menu)
+            return;
+        if (!watchedMenus.contains(menu)) {
+            watchedMenus.append(menu);
+            menu->removeEventFilter(this);
+            menu->installEventFilter(this);
+        }
+        prune();
+    }
+
+    void trackProjectTitleMenu(QMenu *menu)
+    {
+        watchMenu(menu);
+        if (menu && !projectTitleMenus.contains(menu))
+            projectTitleMenus.append(menu);
+        prune();
+    }
+
+    void trackSetAsSubmenu(QMenu *menu)
+    {
+        if (menu && !setAsSubmenus.contains(menu))
+            setAsSubmenus.append(menu);
+        prune();
+    }
+
+    void trackFillSubmenu(QMenu *menu)
+    {
+        if (menu && !fillSubmenus.contains(menu))
+            fillSubmenus.append(menu);
+        prune();
+    }
+
+    void retranslateTrackedMenus()
+    {
+        prune();
+        for (const QPointer<QMenu> &pm : projectTitleMenus) {
+            if (pm && pm->objectName() != QLatin1String("OriginMenu_Worksheet")
+                && pm->objectName() != QLatin1String("OriginMenu_Column")) {
+                pm->setTitle(Table::tr("&Table"));
+            }
+        }
+        const QString setAsTitle = Table::tr("S&et Column(s) As");
+        for (const QPointer<QMenu> &sm : setAsSubmenus) {
+            if (sm) {
+                sm->setTitle(setAsTitle);
+                if (QAction *ma = sm->menuAction())
+                    ma->setText(setAsTitle);
+            }
+        }
+        const QString fillTitle = Table::tr("Fi&ll Selection with");
+        for (const QPointer<QMenu> &fm : fillSubmenus) {
+            if (fm) {
+                fm->setTitle(fillTitle);
+                if (QAction *ma = fm->menuAction())
+                    ma->setText(fillTitle);
+            }
+        }
+    }
+
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        if (event && event->type() == QEvent::LanguageChange && onLanguageChange
-            && (watched == parent() || watched == projectMenu.data()))
-            onLanguageChange();
+        if (event && event->type() == QEvent::LanguageChange && onLanguageChange) {
+            bool match = (watched == parent() || (viewObj && watched == viewObj.data()));
+            if (!match) {
+                for (const QPointer<QMenu> &wm : watchedMenus) {
+                    if (wm && watched == wm.data()) {
+                        match = true;
+                        break;
+                    }
+                }
+            }
+            if (match)
+                onLanguageChange();
+        }
         return QObject::eventFilter(watched, event);
+    }
+
+private:
+    void prune()
+    {
+        auto pruneList = [](QVector<QPointer<QMenu>> &vec) {
+            for (int i = vec.size() - 1; i >= 0; --i) {
+                if (vec.at(i).isNull())
+                    vec.remove(i);
+            }
+        };
+        pruneList(watchedMenus);
+        pruneList(projectTitleMenus);
+        pruneList(setAsSubmenus);
+        pruneList(fillSubmenus);
     }
 };
 
-TableLangChangeFilter *ensureTableLangFilter(Table *tbl, std::function<void()> cb)
+TableLangChangeFilter *ensureTableLangFilter(Table *tbl)
 {
     auto *flt = tbl->findChild<TableLangChangeFilter *>(QStringLiteral("_tg_table_lang_flt"),
                                                         Qt::FindDirectChildrenOnly);
     if (!flt) {
         flt = new TableLangChangeFilter(tbl);
-        flt->onLanguageChange = std::move(cb);
+        QPointer<Table> self(tbl);
+        flt->onLanguageChange = [self]() {
+            if (self)
+                self->retranslateStrings();
+        };
         tbl->installEventFilter(flt);
     }
     return flt;
@@ -2232,32 +2326,11 @@ bool Table::fillProjectMenu(QMenu *menu)
     menu->addAction(action_find_replace);
     menu->addAction(action_go_to_cell);
 
-    translateActionsStrings();
-    adjustActionNames();
-
-    QPointer<Table> self(this);
-    auto *flt = ensureTableLangFilter(this, [self]() {
-        if (!self)
-            return;
-        self->translateActionsStrings();
-        self->adjustActionNames();
-        if (auto *f = self->findChild<TableLangChangeFilter *>(
-                    QStringLiteral("_tg_table_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu
-                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Worksheet")) {
-                f->projectMenu->setTitle(Table::tr("&Table"));
-            }
-            if (f->submenuSetAs)
-                f->submenuSetAs->setTitle(Table::tr("S&et Column(s) As"));
-            if (f->submenuFill)
-                f->submenuFill->setTitle(Table::tr("Fi&ll Selection with"));
-        }
-    });
-    flt->projectMenu = menu;
-    flt->submenuSetAs = submenuSetAs;
-    flt->submenuFill = submenuFill;
-    menu->removeEventFilter(flt);
-    menu->installEventFilter(flt);
+    auto *flt = ensureTableLangFilter(this);
+    flt->trackProjectTitleMenu(menu);
+    flt->trackSetAsSubmenu(submenuSetAs);
+    flt->trackFillSubmenu(submenuFill);
+    retranslateStrings();
 
     ModernUiTheme::upgradeMenuIcons(menu);
     return true;
@@ -2492,24 +2565,7 @@ void Table::createActions()
     action_statistics_rows->setToolTip(tr("statistics on rows"));
     actionManager()->addAction(action_statistics_rows, "statistics_rows");
 
-    QPointer<Table> self(this);
-    ensureTableLangFilter(this, [self]() {
-        if (!self)
-            return;
-        self->translateActionsStrings();
-        self->adjustActionNames();
-        if (auto *f = self->findChild<TableLangChangeFilter *>(
-                    QStringLiteral("_tg_table_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu
-                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Worksheet")) {
-                f->projectMenu->setTitle(Table::tr("&Table"));
-            }
-            if (f->submenuSetAs)
-                f->submenuSetAs->setTitle(Table::tr("S&et Column(s) As"));
-            if (f->submenuFill)
-                f->submenuFill->setTitle(Table::tr("Fi&ll Selection with"));
-        }
-    });
+    ensureTableLangFilter(this);
 }
 
 void Table::connectActions()
@@ -2574,28 +2630,10 @@ void Table::addActionsToView()
 {
     if (!d_view)
         return;
-    QPointer<Table> self(this);
-    auto *flt = ensureTableLangFilter(this, [self]() {
-        if (!self)
-            return;
-        self->translateActionsStrings();
-        self->adjustActionNames();
-        if (auto *f = self->findChild<TableLangChangeFilter *>(
-                    QStringLiteral("_tg_table_lang_flt"), Qt::FindDirectChildrenOnly)) {
-            if (f->projectMenu
-                && f->projectMenu->objectName() != QLatin1String("OriginMenu_Worksheet")) {
-                f->projectMenu->setTitle(Table::tr("&Table"));
-            }
-            if (f->submenuSetAs)
-                f->submenuSetAs->setTitle(Table::tr("S&et Column(s) As"));
-            if (f->submenuFill)
-                f->submenuFill->setTitle(Table::tr("Fi&ll Selection with"));
-        }
-    });
-    if (d_view) {
-        d_view->removeEventFilter(flt);
-        d_view->installEventFilter(flt);
-    }
+    auto *flt = ensureTableLangFilter(this);
+    flt->viewObj = d_view.data();
+    d_view->removeEventFilter(flt);
+    d_view->installEventFilter(flt);
 
     connect(action_toggle_comments, SIGNAL(triggered()), d_view, SLOT(toggleComments()));
     connect(action_toggle_tabbar, SIGNAL(triggered()), d_view, SLOT(toggleControlTabBar()));
@@ -2709,6 +2747,16 @@ void Table::translateActionsStrings()
     } else {
         action_toggle_comments->setText(tr("Show/Hide comments"));
         action_toggle_tabbar->setText(tr("Show/Hide Controls"));
+    }
+}
+
+void Table::retranslateStrings()
+{
+    translateActionsStrings();
+    adjustActionNames();
+    if (auto *f = findChild<TableLangChangeFilter *>(QStringLiteral("_tg_table_lang_flt"),
+                                                     Qt::FindDirectChildrenOnly)) {
+        f->retranslateTrackedMenus();
     }
 }
 void Table::showTableViewContextMenu(const QPoint &pos)
@@ -2925,6 +2973,11 @@ QMenu *Table::createSelectionMenu(QMenu *append_to)
     menu->addAction(action_set_formula);
     menu->addAction(action_recalculate);
     menu->addSeparator();
+    auto *flt = ensureTableLangFilter(this);
+    flt->trackFillSubmenu(submenu);
+    if (append_to)
+        flt->watchMenu(append_to);
+    retranslateStrings();
     ModernUiTheme::upgradeMenuIcons(menu);
 
     return menu;
@@ -2944,22 +2997,22 @@ QMenu *Table::createColumnMenu(QMenu *append_to)
     menu->addAction(action_copy_with_headers);
     menu->addSeparator();
 
-    QMenu *submenu = new QMenu(tr("S&et Column(s) As"), menu);
-    submenu->addAction(action_set_as_x);
-    submenu->addAction(action_set_as_y);
-    submenu->addAction(action_set_as_z);
-    submenu->addSeparator();
-    submenu->addAction(action_set_as_xerr);
-    submenu->addAction(action_set_as_yerr);
-    submenu->addSeparator();
-    submenu->addAction(action_set_as_none);
-    menu->addMenu(submenu);
+    QMenu *submenuSetAs = new QMenu(tr("S&et Column(s) As"), menu);
+    submenuSetAs->addAction(action_set_as_x);
+    submenuSetAs->addAction(action_set_as_y);
+    submenuSetAs->addAction(action_set_as_z);
+    submenuSetAs->addSeparator();
+    submenuSetAs->addAction(action_set_as_xerr);
+    submenuSetAs->addAction(action_set_as_yerr);
+    submenuSetAs->addSeparator();
+    submenuSetAs->addAction(action_set_as_none);
+    menu->addMenu(submenuSetAs);
     menu->addSeparator();
 
-    submenu = new QMenu(tr("Fi&ll Selection with"), menu);
-    submenu->addAction(action_fill_row_numbers);
-    submenu->addAction(action_fill_random);
-    menu->addMenu(submenu);
+    QMenu *submenuFill = new QMenu(tr("Fi&ll Selection with"), menu);
+    submenuFill->addAction(action_fill_row_numbers);
+    submenuFill->addAction(action_fill_random);
+    menu->addMenu(submenuFill);
     menu->addSeparator();
 
     menu->addAction(action_insert_columns);
@@ -2974,11 +3027,17 @@ QMenu *Table::createColumnMenu(QMenu *append_to)
 
     menu->addAction(action_edit_description);
     menu->addAction(action_type_format);
-    connect(menu, SIGNAL(aboutToShow()), this, SLOT(adjustActionNames()));
+    connect(menu, SIGNAL(aboutToShow()), this, SLOT(adjustActionNames()), Qt::UniqueConnection);
     menu->addAction(action_toggle_comments);
     menu->addSeparator();
 
     menu->addAction(action_statistics_columns);
+    auto *flt = ensureTableLangFilter(this);
+    flt->trackSetAsSubmenu(submenuSetAs);
+    flt->trackFillSubmenu(submenuFill);
+    if (append_to)
+        flt->watchMenu(append_to);
+    retranslateStrings();
     ModernUiTheme::upgradeMenuIcons(menu);
 
     return menu;
@@ -2990,7 +3049,7 @@ QMenu *Table::createTableMenu(QMenu *append_to)
     if (!menu)
         menu = new QMenu();
 
-    connect(menu, SIGNAL(aboutToShow()), this, SLOT(adjustActionNames()));
+    connect(menu, SIGNAL(aboutToShow()), this, SLOT(adjustActionNames()), Qt::UniqueConnection);
     QPointer<QAction> reimportAct(action_reimport_source);
     connect(menu, &QMenu::aboutToShow, this, [this, reimportAct]() {
         if (reimportAct)
@@ -3014,6 +3073,9 @@ QMenu *Table::createTableMenu(QMenu *append_to)
     menu->addSeparator();
     menu->addAction(action_find_replace);
     menu->addAction(action_go_to_cell);
+    if (append_to)
+        ensureTableLangFilter(this)->watchMenu(append_to);
+    retranslateStrings();
     ModernUiTheme::upgradeMenuIcons(menu);
 
     return menu;
@@ -3036,6 +3098,11 @@ QMenu *Table::createRowMenu(QMenu *append_to)
     menu->addMenu(submenu);
     menu->addSeparator();
     menu->addAction(action_statistics_rows);
+    auto *flt = ensureTableLangFilter(this);
+    flt->trackFillSubmenu(submenu);
+    if (append_to)
+        flt->watchMenu(append_to);
+    retranslateStrings();
     ModernUiTheme::upgradeMenuIcons(menu);
 
     return menu;

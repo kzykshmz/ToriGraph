@@ -1610,6 +1610,14 @@ void registerApplicationWindowJapaneseStrings()
         add("Maximize", "最大化");
         add("&Close", "閉じる(&C)");
 
+        // QDockWidget title-bar buttons (fallback when qtbase_*.qm is absent)
+        ToriGraphFullJapaneseTranslator::registerContextTranslation(
+                QStringLiteral("QDockWidget"), QStringLiteral("Float"),
+                QString::fromUtf8("フロート"));
+        ToriGraphFullJapaneseTranslator::registerContextTranslation(
+                QStringLiteral("QDockWidget"), QStringLiteral("Close"),
+                QString::fromUtf8("閉じる"));
+
         // ImageProfile & Tensile / 0.2% Yield & Inspector & Worksheet
         add("ImageProfile", "断面プロファイル");
         add("ImageProfileGraph", "断面プロファイル図");
