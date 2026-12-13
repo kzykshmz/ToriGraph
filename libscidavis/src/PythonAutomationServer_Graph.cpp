@@ -99,6 +99,7 @@
 #include <qwt_scale_engine.h>
 #include <qwt_scale_widget.h>
 #include <qwt_symbol.h>
+#include <qwt_text_label.h>
 
 #include <gsl/gsl_cdf.h>
 #include <gsl/gsl_errno.h>
@@ -1149,6 +1150,170 @@ bool resolveCrossAxisTickOverlap(MultiLayer *ml, Graph *g, int layerIdx,
         return true;
     }
     return false;
+}
+
+QString unwrapRichNoWrap(const QString &raw)
+{
+    QString s = raw;
+    static const QString kOpen = QStringLiteral("<span style=\"white-space:nowrap;\">");
+    static const QString kClose = QStringLiteral("</span>");
+    while (s.startsWith(kOpen, Qt::CaseInsensitive) && s.endsWith(kClose, Qt::CaseInsensitive)
+           && s.size() > kOpen.size() + kClose.size()) {
+        s = s.mid(kOpen.size(), s.size() - kOpen.size() - kClose.size());
+    }
+    return s;
+}
+
+int measureTitleSingleLineWidth(const QString &text, const QFont &font, bool isRich)
+{
+    QwtText qt(text, isRich ? QwtText::RichText : QwtText::PlainText);
+    qt.setRenderFlags(Qt::AlignCenter);
+    qt.setFont(font);
+    return LayoutLint::measureWrappedTextExtent(qt, font, 0, true).width();
+}
+
+QString wrapTitleTextBalanced(const QString &rawTitle, const QFont &font, int maxWidthPx,
+                              bool *changedOut = nullptr)
+{
+    if (changedOut)
+        *changedOut = false;
+    const QString clean = unwrapRichNoWrap(rawTitle).trimmed();
+    if (clean.isEmpty())
+        return rawTitle;
+    if (clean.contains(QLatin1Char('\n'))
+        || clean.contains(QLatin1String("<br"), Qt::CaseInsensitive)) {
+        return rawTitle;
+    }
+    const bool isRich = Qt::mightBeRichText(clean);
+    if (measureTitleSingleLineWidth(clean, font, isRich) <= maxWidthPx)
+        return rawTitle;
+
+    struct BreakCand
+    {
+        int pos = 0;
+        int consume = 0;
+        int priority = 0;
+    };
+    QVector<BreakCand> cands;
+    bool inTag = false;
+    int tagDepth = 0;
+    int parenDepth = 0;
+    auto isNoBreakAfter = [](QChar c) {
+        const ushort u = c.unicode();
+        return c == QLatin1Char('(') || c == QLatin1Char('[') || u == 0xFF08;
+    };
+    auto isNoBreakBefore = [](QChar c) {
+        const ushort u = c.unicode();
+        return c == QLatin1Char(')') || c == QLatin1Char(']') || c == QLatin1Char('/')
+                || c == QLatin1Char(',') || c == QLatin1Char('.') || u == 0xFF09
+                || u == 0x3001 || u == 0x3002 || u == 0x30FB;
+    };
+    auto isCjkChar = [](QChar c) {
+        const ushort u = c.unicode();
+        return (u >= 0x3040 && u <= 0x30FF) || (u >= 0x4E00 && u <= 0x9FFF)
+                || (u >= 0xFF00 && u <= 0xFFEF);
+    };
+
+    for (int i = 0; i < clean.size(); ++i) {
+        const QChar ch = clean.at(i);
+        if (ch == QLatin1Char('<')) {
+            inTag = true;
+            const int endTag = clean.indexOf(QLatin1Char('>'), i);
+            if (endTag > i) {
+                const QString tag = clean.mid(i, endTag - i + 1).toLower();
+                if (tag.startsWith(QLatin1String("</")))
+                    tagDepth = std::max(0, tagDepth - 1);
+                else if (!tag.endsWith(QLatin1String("/>")))
+                    ++tagDepth;
+            }
+            continue;
+        }
+        if (inTag) {
+            if (ch == QLatin1Char('>'))
+                inTag = false;
+            continue;
+        }
+        if (ch == QLatin1Char('(') || ch.unicode() == 0xFF08) {
+            if (tagDepth == 0 && parenDepth == 0 && i > 0) {
+                int p = i;
+                while (p > 0 && clean.at(p - 1).isSpace())
+                    --p;
+                if (p > 0)
+                    cands.append({ p, i - p, 3 });
+            }
+            ++parenDepth;
+            continue;
+        }
+        if (ch == QLatin1Char(')') || ch.unicode() == 0xFF09) {
+            parenDepth = std::max(0, parenDepth - 1);
+            continue;
+        }
+        if (tagDepth > 0)
+            continue;
+        if (ch.isSpace()) {
+            if (i > 0 && !clean.at(i - 1).isSpace()) {
+                int len = 1;
+                while (i + len < clean.size() && clean.at(i + len).isSpace())
+                    ++len;
+                if (i + len < clean.size())
+                    cands.append({ i, len, (parenDepth == 0) ? 2 : 1 });
+            }
+        } else if (i > 0 && (isCjkChar(ch) || isCjkChar(clean.at(i - 1)))
+                   && !isNoBreakAfter(clean.at(i - 1)) && !isNoBreakBefore(ch)) {
+            cands.append({ i, 0, 0 });
+        }
+    }
+
+    if (cands.isEmpty())
+        return rawTitle;
+
+    int bestFitIdx = -1;
+    long long bestFitScore = std::numeric_limits<long long>::max();
+    int bestAnyIdx = -1;
+    int bestAnyMaxW = std::numeric_limits<int>::max();
+
+    for (int ci = 0; ci < cands.size(); ++ci) {
+        const BreakCand &c = cands.at(ci);
+        const QString l = clean.left(c.pos).trimmed();
+        const QString r = clean.mid(c.pos + c.consume).trimmed();
+        if (l.isEmpty() || r.isEmpty())
+            continue;
+        const int w1 = measureTitleSingleLineWidth(l, font, isRich);
+        const int w2 = measureTitleSingleLineWidth(r, font, isRich);
+        const int mx = std::max(w1, w2);
+        if (mx < bestAnyMaxW) {
+            bestAnyMaxW = mx;
+            bestAnyIdx = ci;
+        }
+        if (w1 <= maxWidthPx && w2 <= maxWidthPx) {
+            const long long score =
+                    static_cast<long long>(3 - c.priority) * 100000LL + static_cast<long long>(mx);
+            if (score < bestFitScore) {
+                bestFitScore = score;
+                bestFitIdx = ci;
+            }
+        }
+    }
+
+    const int chosen = (bestFitIdx >= 0) ? bestFitIdx : bestAnyIdx;
+    if (chosen < 0)
+        return rawTitle;
+    const BreakCand &bc = cands.at(chosen);
+    QString line1 = clean.left(bc.pos).trimmed();
+    QString line2 = clean.mid(bc.pos + bc.consume).trimmed();
+    if (line1.isEmpty() || line2.isEmpty())
+        return rawTitle;
+    if (bestFitIdx < 0) {
+        if (measureTitleSingleLineWidth(line1, font, isRich) > maxWidthPx)
+            line1 = wrapTitleTextBalanced(line1, font, maxWidthPx);
+        if (measureTitleSingleLineWidth(line2, font, isRich) > maxWidthPx)
+            line2 = wrapTitleTextBalanced(line2, font, maxWidthPx);
+    }
+    const QString sep = isRich ? QStringLiteral("<br/>") : QStringLiteral("\n");
+    const QString joined = line1 + sep + line2;
+    if (changedOut)
+        *changedOut = (joined != rawTitle);
+    return joined;
 }
 
 } // namespace
@@ -2805,6 +2970,44 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 }
                 return false;
             };
+            auto hasTightGraphTitle = [&, reqOuterClear](const LayoutLint::Report &rep,
+                                                         int &outLayer) -> bool {
+                for (const LayoutLint::TextElement &el : rep.elements) {
+                    if (el.kind != LayoutLint::ElementKind::GraphTitle)
+                        continue;
+                    const int li = el.layer - 1;
+                    if (rep.page.isValid() && !rep.page.isEmpty()) {
+                        if (el.rect.left() < rep.page.left() + reqOuterClear
+                            || el.rect.right() > rep.page.right() - reqOuterClear
+                            || el.rect.top() < rep.page.top() + reqOuterClear) {
+                            outLayer = li;
+                            return true;
+                        }
+                    }
+                    if (ml->pageZoom() > 1.0 + 1e-4 && rep.page.isValid() && !rep.page.isEmpty()
+                        && li >= 0 && li < layers.size() && layers[li]
+                        && layers[li]->plotWidget()) {
+                        Plot *tPlt = layers[li]->plotWidget();
+                        const QwtText title1x = tPlt->title();
+                        if (!title1x.text().trimmed().isEmpty()) {
+                            const double z = std::max(0.25, ml->pageZoom());
+                            const int pageW1x = std::max(40, qRound(double(rep.page.width()) / z));
+                            const QwtTextLabel *tl = tPlt->titleLabel();
+                            const int avail1x = (tl && !tl->textRect().isEmpty())
+                                    ? std::max(40, qRound(double(tl->textRect().width()) / z))
+                                    : pageW1x;
+                            const int w1x = LayoutLint::measureWrappedTextExtent(
+                                                    title1x, title1x.font(), avail1x, true)
+                                                    .width();
+                            if (w1x > pageW1x - 2 * 4) {
+                                outLayer = li;
+                                return true;
+                            }
+                        }
+                    }
+                }
+                return false;
+            };
             LayoutLint::Report lintRep = LayoutLint::check(ml);
             auto tryExpandFrameForAxisTitle = [&](const LayoutLint::Report &rep) -> bool {
                 if (nPrimary >= 2 || !rep.page.isValid() || rep.page.isEmpty())
@@ -2864,6 +3067,11 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     // excluding axis titles on the growing axes (they grow inside the frame).
                     int outerLo = isHoriz ? curFrame.left() : curFrame.top();
                     int outerHi = isHoriz ? curFrame.right() : curFrame.bottom();
+                    const QRect pgGeo = primaryG->geometry();
+                    if (pgGeo.isValid() && !pgGeo.isEmpty()) {
+                        outerLo = std::min(outerLo, isHoriz ? pgGeo.left() : pgGeo.top());
+                        outerHi = std::max(outerHi, isHoriz ? pgGeo.right() : pgGeo.bottom());
+                    }
                     for (const LayoutLint::TextElement &oe : rep.elements) {
                         if (oe.layer < 1 || oe.layer > layers.size())
                             continue;
@@ -2966,6 +3174,17 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             extraB = std::max(extraB, p.element.rect.bottom() - rep.page.bottom() + 6);
                     }
                     for (const LayoutLint::TextElement &el : rep.elements) {
+                        if (el.kind == LayoutLint::ElementKind::GraphTitle) {
+                            extraT = std::max(extraT, rep.page.top() + reqOuterClear - el.rect.top());
+                            if (el.rect.width() <= rep.page.width() - 2 * reqOuterClear) {
+                                extraL = std::max(extraL,
+                                                  rep.page.left() + reqOuterClear - el.rect.left());
+                                extraR = std::max(extraR,
+                                                  el.rect.right()
+                                                          - (rep.page.right() - reqOuterClear));
+                            }
+                            continue;
+                        }
                         if (el.kind != LayoutLint::ElementKind::AxisTitle)
                             continue;
                         if (el.axis == QwtPlot::yLeft)
@@ -2994,6 +3213,15 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
 
                 int defL = 0, defR = 0, defT = 0, defB = 0;
                 for (const LayoutLint::TextElement &el : rep.elements) {
+                    if (el.kind == LayoutLint::ElementKind::GraphTitle) {
+                        defT = std::max(defT, rep.page.top() + reqOuterClear - el.rect.top());
+                        if (el.rect.width() <= rep.page.width() - 2 * reqOuterClear) {
+                            defL = std::max(defL, rep.page.left() + reqOuterClear - el.rect.left());
+                            defR = std::max(defR,
+                                            el.rect.right() - (rep.page.right() - reqOuterClear));
+                        }
+                        continue;
+                    }
                     if (el.kind != LayoutLint::ElementKind::AxisTitle)
                         continue;
                     if (el.axis == QwtPlot::yLeft)
@@ -3090,10 +3318,11 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
 
             for (int expPass = 0; expPass < 4 && tryExpandFrameForAxisTitle(lintRep); ++expPass)
                 lintRep = LayoutLint::check(ml);
-            int tightLayer = -1, tightAxis = -1;
+            int tightLayer = -1, tightAxis = -1, tightTitleLayer = -1;
             bool tightOuterFlag = false;
             if (!lintRep.isClean()
-                || hasTightAxisTitle(lintRep, tightLayer, tightAxis, nullptr, &tightOuterFlag)) {
+                || hasTightAxisTitle(lintRep, tightLayer, tightAxis, nullptr, &tightOuterFlag)
+                || hasTightGraphTitle(lintRep, tightTitleLayer)) {
                 if (!lintRep.isClean() && LayoutLint::autoAdjustMargins(ml)) {
                     actionsTaken.append(QStringLiteral("Adjusted layer margins via LayoutLint"));
                     if (nPrimary >= 2)
@@ -3102,12 +3331,130 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 }
                 healOuterPageClearance(lintRep);
 
+                auto healGraphTitle = [&](int targetLayerIdx) -> bool {
+                    if (targetLayerIdx < 0 || targetLayerIdx >= layers.size()
+                        || !layers[targetLayerIdx]) {
+                        return false;
+                    }
+                    Graph *tg = layers[targetLayerIdx];
+                    Plot *tplt = tg->plotWidget();
+                    if (!tplt)
+                        return false;
+                    const QwtText title1x = tplt->title();
+                    if (title1x.text().trimmed().isEmpty())
+                        return false;
+                    const double z = std::max(0.25, ml->pageZoom());
+                    const int pageW = lintRep.page.isValid() && !lintRep.page.isEmpty()
+                            ? lintRep.page.width()
+                            : (ml->canvasWidget() ? ml->canvasWidget()->width() : 321);
+                    const int pageW1x = std::max(40, qRound(double(pageW) / z));
+                    const int req1x = 8;
+                    const int maxW1x = std::max(40, pageW1x - 2 * req1x);
+                    const int reqZoom = std::max(reqOuterClear, reqTitleClear);
+                    const int maxWZoom = std::max(40, pageW - 2 * reqZoom);
+                    QFont tf1x = title1x.font();
+                    const double curPt = (tf1x.pointSizeF() > 0.0)
+                            ? tf1x.pointSizeF()
+                            : double(std::max(8, tf1x.pointSize()));
+                    tf1x.setFamily(QStringLiteral("Arial"));
+                    tf1x.setHintingPreference(QFont::PreferNoHinting);
+
+                    bool wrappedChanged = false;
+                    const QString wrapped = wrapTitleTextBalanced(title1x.text(), tf1x, maxW1x,
+                                                                  &wrappedChanged);
+                    if (wrappedChanged) {
+                        const QSignalBlocker sb(tg);
+                        tg->setTitle(wrapped);
+                        tg->setTitleFont(tf1x);
+                        tg->replot();
+                        actionsTaken.append(
+                                QStringLiteral("Wrapped graph title on layer %1 for outer page clearance")
+                                        .arg(targetLayerIdx));
+                        return true;
+                    }
+                    // Also check zoomed title width in case zoomed metrics differ from 1.0x
+                    const QwtTextLabel *tl = tplt->titleLabel();
+                    if (tl) {
+                        const QwtText titleZ = tl->text();
+                        bool zChanged = false;
+                        const QString zWrapped = wrapTitleTextBalanced(
+                                titleZ.text(), titleZ.usedFont(tl->font()), maxWZoom, &zChanged);
+                        if (zChanged) {
+                            const QSignalBlocker sb(tg);
+                            tg->setTitle(zWrapped);
+                            tg->setTitleFont(tf1x);
+                            tg->replot();
+                            actionsTaken.append(
+                                    QStringLiteral("Wrapped graph title on layer %1 for outer page clearance")
+                                            .arg(targetLayerIdx));
+                            return true;
+                        }
+                    }
+                    const double minGraphTitlePt = 7.0;
+                    if (curPt > minGraphTitlePt + 1e-4) {
+                        const double nextPt =
+                                std::max(minGraphTitlePt, curPt - (curPt > 14.0 ? 1.0 : 0.5));
+                        tf1x.setPointSizeF(nextPt);
+                        {
+                            const QSignalBlocker sb(tg);
+                            tg->setTitleFont(tf1x);
+                            tg->replot();
+                        }
+                        actionsTaken.append(
+                                QStringLiteral("Reduced graph title font to %1 pt on layer %2 for outer page clearance")
+                                        .arg(nextPt, 0, 'f', 1)
+                                        .arg(targetLayerIdx));
+                        return true;
+                    }
+                    return false;
+                };
+
+                auto wrapAxisTitleForFit = [&](Graph *tg, int liIdx, int axId,
+                                               int maxClipSpanZoom) -> bool {
+                    if (!tg || !tg->plotWidget() || axId < 0 || axId >= QwtPlot::axisCnt)
+                        return false;
+                    const QString raw = tg->axisTitle(axId);
+                    if (raw.trimmed().isEmpty())
+                        return false;
+                    const double z = std::max(0.25, ml->pageZoom());
+                    const int maxSpanZoom = std::max(36, maxClipSpanZoom - 2 * reqTitleClear - 2);
+                    const int maxSpan1x = std::max(36, qRound(double(maxSpanZoom) / z));
+                    QFont f1x = tg->axisTitleFont(axId);
+                    f1x.setFamily(QStringLiteral("Arial"));
+                    f1x.setHintingPreference(QFont::PreferNoHinting);
+                    bool changed = false;
+                    QString wrapped = wrapTitleTextBalanced(raw, f1x, maxSpan1x, &changed);
+                    if (!changed && z > 1.0 + 1e-4) {
+                        if (const QwtScaleWidget *sw = tg->plotWidget()->axisWidget(axId))
+                            wrapped = wrapTitleTextBalanced(raw, sw->font(), maxSpanZoom, &changed);
+                    }
+                    if (!changed)
+                        return false;
+                    const QColor tc = tg->axisTitleColor(axId);
+                    {
+                        const QSignalBlocker sb(tg);
+                        tg->setAxisTitleAuto(axId, false);
+                        tg->setAxisTitle(axId, wrapped);
+                        tg->setAxisTitleFont(axId, f1x);
+                        if (tc.isValid())
+                            tg->setAxisTitleColor(axId, tc);
+                        tg->replot();
+                    }
+                    actionsTaken.append(
+                            QStringLiteral("Wrapped long axis title on layer %1 axis %2 for export clearance")
+                                    .arg(liIdx)
+                                    .arg(axId));
+                    return true;
+                };
+
                 const double minTitlePt = (nPrimary >= 2) ? 5.5 : 8.0;
+                const double fallbackMinTitlePt = 5.5;
                 for (int guard = 0;
-                     guard < 16
+                     guard < 24
                      && (!lintRep.isClean()
                          || hasTightAxisTitle(lintRep, tightLayer, tightAxis, nullptr,
-                                              &tightOuterFlag));
+                                              &tightOuterFlag)
+                         || hasTightGraphTitle(lintRep, tightTitleLayer));
                      ++guard) {
                     if (tryExpandFrameForAxisTitle(lintRep)) {
                         lintRep = LayoutLint::check(ml);
@@ -3122,6 +3469,15 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             continue;
                         Graph *g = layers[li];
                         Plot *plt = g->plotWidget();
+                        if ((p.kind == LayoutLint::ProblemKind::Clipped
+                             || p.kind == LayoutLint::ProblemKind::OutsidePage)
+                            && p.element.kind == LayoutLint::ElementKind::GraphTitle) {
+                            if (healGraphTitle(li)) {
+                                healedOne = true;
+                                break;
+                            }
+                            continue;
+                        }
                         const int ax = p.element.axis;
                         if (!plt || ax < 0 || ax >= QwtPlot::axisCnt)
                             continue;
@@ -3136,6 +3492,33 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             if (curPt > minTitlePt + 1e-4) {
                                 const double nextPt =
                                         std::max(minTitlePt, curPt - (curPt > 14.0 ? 1.0 : 0.5));
+                                tf.setPointSizeF(nextPt);
+                                tf.setFamily(QStringLiteral("Arial"));
+                                tf.setHintingPreference(QFont::PreferNoHinting);
+                                {
+                                    const QSignalBlocker sb(g);
+                                    g->setAxisTitleFont(ax, tf);
+                                    g->replot();
+                                }
+                                actionsTaken.append(
+                                        QStringLiteral("Reduced axis title font to %1 pt on layer %2 to prevent clipping")
+                                                .arg(nextPt, 0, 'f', 1)
+                                                .arg(li));
+                                healedOne = true;
+                                break;
+                            }
+                            const bool isHorizAx = (ax == QwtPlot::xBottom || ax == QwtPlot::xTop);
+                            const int clipSpan = p.element.clip.isValid()
+                                    ? (isHorizAx ? p.element.clip.width()
+                                                 : p.element.clip.height())
+                                    : (isHorizAx ? plt->width() : plt->height());
+                            if (wrapAxisTitleForFit(g, li, ax, clipSpan)) {
+                                healedOne = true;
+                                break;
+                            }
+                            if (curPt > fallbackMinTitlePt + 1e-4) {
+                                const double nextPt =
+                                        std::max(fallbackMinTitlePt, curPt - 0.5);
                                 tf.setPointSizeF(nextPt);
                                 tf.setFamily(QStringLiteral("Arial"));
                                 tf.setHintingPreference(QFont::PreferNoHinting);
@@ -3230,6 +3613,10 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             }
                         }
                     }
+                    if (!healedOne && hasTightGraphTitle(lintRep, tightTitleLayer)) {
+                        if (healGraphTitle(tightTitleLayer))
+                            healedOne = true;
+                    }
                     if (!healedOne
                         && hasTightAxisTitle(lintRep, tightLayer, tightAxis, nullptr,
                                              &tightOuterFlag)
@@ -3256,6 +3643,43 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                             .arg(nextPt, 0, 'f', 1)
                                             .arg(tightLayer));
                             healedOne = true;
+                        } else {
+                            int clipSpan = 0;
+                            for (const LayoutLint::TextElement &cel : lintRep.elements) {
+                                if (cel.kind == LayoutLint::ElementKind::AxisTitle
+                                    && cel.layer == tightLayer + 1 && cel.axis == tightAxis
+                                    && cel.clip.isValid()) {
+                                    const bool isH = (tightAxis == QwtPlot::xBottom
+                                                      || tightAxis == QwtPlot::xTop);
+                                    clipSpan = isH ? cel.clip.width() : cel.clip.height();
+                                    break;
+                                }
+                            }
+                            if (clipSpan <= 0 && tg->plotWidget()) {
+                                const bool isH = (tightAxis == QwtPlot::xBottom
+                                                  || tightAxis == QwtPlot::xTop);
+                                clipSpan = isH ? tg->plotWidget()->width()
+                                               : tg->plotWidget()->height();
+                            }
+                            if (wrapAxisTitleForFit(tg, tightLayer, tightAxis, clipSpan)) {
+                                healedOne = true;
+                            } else if (curPt > fallbackMinTitlePt + 1e-4) {
+                                const double nextPt =
+                                        std::max(fallbackMinTitlePt, curPt - 0.5);
+                                tf.setPointSizeF(nextPt);
+                                tf.setFamily(QStringLiteral("Arial"));
+                                tf.setHintingPreference(QFont::PreferNoHinting);
+                                {
+                                    const QSignalBlocker sb(tg);
+                                    tg->setAxisTitleFont(tightAxis, tf);
+                                    tg->replot();
+                                }
+                                actionsTaken.append(
+                                        QStringLiteral("Reduced axis title font to %1 pt on layer %2 for export clearance")
+                                                .arg(nextPt, 0, 'f', 1)
+                                                .arg(tightLayer));
+                                healedOne = true;
+                            }
                         }
                     }
                     if (!healedOne)
@@ -3267,6 +3691,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     }
                     lintRep = LayoutLint::check(ml);
                     healOuterPageClearance(lintRep);
+                    ml->syncChildOverlayAndInsetGeometries();
                 }
             }
             if (nPrimary >= 2) {
@@ -3299,6 +3724,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
             lg->replot();
         }
     }
+    ml->syncChildOverlayAndInsetGeometries();
 
     const QJsonObject afterSnap = inspectGraphDetailed(ml, true, true);
     const QJsonArray afterWarnings = afterSnap.value(QStringLiteral("warnings")).toArray();

@@ -98,6 +98,7 @@
 #include <qwt_scale_engine.h>
 #include <qwt_scale_widget.h>
 #include <qwt_symbol.h>
+#include <qwt_text_label.h>
 
 #include <gsl/gsl_cdf.h>
 #include <gsl/gsl_errno.h>
@@ -1890,6 +1891,56 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
         const int reqOuterClear =
                 std::max(4, qRound(4.0 * std::max(0.25, ml->pageZoom()))) + unzoomOuterComp;
         for (const LayoutLint::TextElement &el : lintRep.elements) {
+            if (el.kind == LayoutLint::ElementKind::GraphTitle) {
+                const int pLayer =
+                        (el.layer >= 1 && el.layer <= layers.size()) ? (el.layer - 1) : 0;
+                bool tightTitleOuter = false;
+                if (lintRep.page.isValid() && !lintRep.page.isEmpty()) {
+                    tightTitleOuter = (el.rect.left() < lintRep.page.left() + reqOuterClear
+                                       || el.rect.right() > lintRep.page.right() - reqOuterClear
+                                       || el.rect.top() < lintRep.page.top() + reqOuterClear);
+                }
+                bool tightTitleClip = el.clip.isValid() && !el.clip.contains(el.rect);
+                if (!tightTitleOuter && !tightTitleClip && ml->pageZoom() > 1.0 + 1e-4
+                    && lintRep.page.isValid() && !lintRep.page.isEmpty()
+                    && pLayer >= 0 && pLayer < layers.size() && layers[pLayer]
+                    && layers[pLayer]->plotWidget()) {
+                    Plot *tPlt = layers[pLayer]->plotWidget();
+                    const QwtText title1x = tPlt->title();
+                    if (!title1x.text().trimmed().isEmpty()) {
+                        const double z = std::max(0.25, ml->pageZoom());
+                        const int pageW1x = std::max(40, qRound(double(lintRep.page.width()) / z));
+                        const QwtTextLabel *tl = tPlt->titleLabel();
+                        const int avail1x = (tl && !tl->textRect().isEmpty())
+                                ? std::max(40, qRound(double(tl->textRect().width()) / z))
+                                : pageW1x;
+                        const int w1x = LayoutLint::measureWrappedTextExtent(
+                                                title1x, title1x.font(), avail1x, true)
+                                                .width();
+                        if (w1x > pageW1x - 2 * 4)
+                            tightTitleOuter = true;
+                    }
+                }
+                if ((tightTitleOuter || tightTitleClip) && !seenGraphTitleClip) {
+                    seenGraphTitleClip = true;
+                    QJsonObject det;
+                    det[QStringLiteral("title")] = el.text;
+                    det[QStringLiteral("reason")] = tightTitleClip
+                            ? QStringLiteral("clipped")
+                            : QStringLiteral("outer_page_clearance");
+                    det[QStringLiteral("bbox_px")] = rectToJsonArray(el.rect);
+                    if (el.clip.isValid())
+                        det[QStringLiteral("clip_px")] = rectToJsonArray(el.clip);
+                    pushWarning(
+                            QStringLiteral("GRAPH_TITLE_CLIPPED"), QStringLiteral("warning"),
+                            pLayer,
+                            QStringLiteral("Graph title '%1' on layer %2 is clipped or too close to page bounds for export.")
+                                    .arg(el.text)
+                                    .arg(pLayer),
+                            det);
+                }
+                continue;
+            }
             if (el.kind != LayoutLint::ElementKind::AxisTitle || !el.clip.isValid())
                 continue;
             const int pLayer = (el.layer >= 1 && el.layer <= layers.size()) ? (el.layer - 1) : 0;

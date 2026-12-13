@@ -34,6 +34,10 @@
 #include <QSet>
 #include <QStatusBar>
 #include <QTextDocument>
+#include <QTextFrame>
+#include <QTextFrameFormat>
+#include <QTextLayout>
+#include <QTextOption>
 #include <QTimer>
 #include <QToolButton>
 #include <QUndoStack>
@@ -85,14 +89,76 @@ QSize textExtent(const QwtText &text, const QFont &font, int avail, bool stripDo
     if (!Qt::mightBeRichText(s)) {
         const QFontMetrics fm(used);
         if ((flags & Qt::TextWordWrap) && avail > 0) {
+            QTextOption opt;
+            opt.setWrapMode(QTextOption::WordWrap);
+            opt.setAlignment(static_cast<Qt::Alignment>(flags));
+            qreal maxW = 0.0;
+            qreal totalH = 0.0;
+            const qreal minLineH = qMax(1, fm.height());
+            const qreal lineGap = qMax<qreal>(0.0, fm.lineSpacing() - minLineH);
+            const QStringList paras = s.split(QLatin1Char('\n'));
+            int lineCount = 0;
+            for (const QString &para : paras) {
+                if (para.isEmpty()) {
+                    if (lineCount > 0)
+                        totalH += lineGap;
+                    totalH += minLineH;
+                    ++lineCount;
+                    continue;
+                }
+                QTextLayout layout(para, used);
+                layout.setTextOption(opt);
+                layout.beginLayout();
+                while (true) {
+                    QTextLine line = layout.createLine();
+                    if (!line.isValid())
+                        break;
+                    line.setLineWidth(avail);
+                    if (lineCount > 0)
+                        totalH += lineGap;
+                    line.setPosition(QPointF(0.0, totalH));
+                    const qreal lw = qMax(line.naturalTextWidth(), line.naturalTextRect().width());
+                    maxW = qMax(maxW, lw);
+                    totalH += qMax<qreal>(line.height(), minLineH);
+                    ++lineCount;
+                }
+                layout.endLayout();
+            }
             const QRect br = fm.boundingRect(QRect(0, 0, avail, 100000), flags, s);
-            return br.size();
+            const int wPx = qMax(br.width(), qMax(1, int(std::ceil(maxW))));
+            const int hPx = qMax(br.height(), qMax(1, int(std::ceil(totalH))));
+            return QSize(wPx, hPx);
         }
         return fm.boundingRect(QRect(0, 0, 100000, 100000), flags & ~Qt::TextWordWrap, s).size();
     }
-    QSize sz = text.textSize(font);
-    if ((flags & Qt::TextWordWrap) && avail > 0 && sz.width() > avail)
-        sz = QSize(avail, text.heightForWidth(avail, font));
+    QSize sz;
+    if ((flags & Qt::TextWordWrap) && avail > 0) {
+        QTextDocument doc;
+        doc.setUndoRedoEnabled(false);
+        doc.setDefaultFont(used);
+        doc.setHtml(s);
+        (void)doc.documentLayout();
+        QTextOption opt = doc.defaultTextOption();
+        opt.setWrapMode(QTextOption::WordWrap);
+        opt.setAlignment(static_cast<Qt::Alignment>(flags));
+        doc.setDefaultTextOption(opt);
+        if (QTextFrame *root = doc.rootFrame()) {
+            QTextFrameFormat rf = root->frameFormat();
+            rf.setBorder(0);
+            rf.setMargin(0);
+            rf.setPadding(0);
+            rf.setBottomMargin(0);
+            rf.setLeftMargin(0);
+            root->setFrameFormat(rf);
+        }
+        doc.setTextWidth(avail);
+        const int wPx = qMax(1, int(std::ceil(doc.idealWidth())));
+        const int hPx = qMax(text.heightForWidth(avail, font),
+                             qMax(1, int(std::ceil(doc.size().height()))));
+        sz = QSize(wPx, hPx);
+    } else {
+        sz = text.textSize(font);
+    }
     if (!stripDocMargin)
         return sz;
     // QwtRichTextEngine wraps HTML in a QTextDocument whose default 4 px documentMargin is
@@ -101,6 +167,16 @@ QSize textExtent(const QwtText &text, const QFont &font, int avail, bool stripDo
     const int insetY = 2 * qMin(4, qMax(0, (sz.height() - 4) / 2));
     return QSize(sz.width() - insetX, sz.height() - insetY);
 }
+
+} // namespace
+
+QSize measureWrappedTextExtent(const QwtText &text, const QFont &font, int avail,
+                               bool stripDocMargin)
+{
+    return textExtent(text, font, avail, stripDocMargin);
+}
+
+namespace {
 
 //! x of a run of \a len px placed in [0, room) by the horizontal flags.
 int alignedStart(int flags, int room, int len)
@@ -631,7 +707,8 @@ Report check(MultiLayer *ml)
     };
 
     for (const TextElement &e : rep.elements) {
-        const bool strictTitle = (e.kind == ElementKind::AxisTitle);
+        const bool strictTitle =
+                (e.kind == ElementKind::AxisTitle || e.kind == ElementKind::GraphTitle);
         const QRect outerBounds = strictTitle ? rep.page : pageTol;
         if (!outerBounds.contains(e.rect)) {
             const QRegion outside = QRegion(e.rect) - QRegion(rep.page);

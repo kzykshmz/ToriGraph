@@ -15,10 +15,13 @@
 #include <QVector>
 
 class MultiLayer;
+class QFont;
 class QMenu;
+class QSize;
 class QTimer;
 class QToolButton;
 class QWidget;
+class QwtText;
 
 //! グラフの文字のはみ出し・見切れ・重なりの検査（GUI 改良 項目 2・8）。
 //!
@@ -71,6 +74,11 @@ struct Report
     //! One line per problem (English, with layer, element text and rectangles in mm) for logs.
     QStringList logLines() const;
 };
+
+//! Measures the wrapped width and height of \a text in \a font constrained to \a avail px
+//! along the reading direction without clamping overflowing lines to \a avail.
+QSize measureWrappedTextExtent(const QwtText &text, const QFont &font, int avail,
+                               bool stripDocMargin = true);
 
 //! The text elements actually drawn on the page (axis titles, tick labels, legends,
 //! annotations, graph titles, panel labels), laid out as they are now.
