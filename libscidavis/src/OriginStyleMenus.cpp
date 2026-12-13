@@ -1243,8 +1243,10 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
     MenuDisposal::clearWithSubmenusDeferred(d_menu_matrix);
     d_last_mat_menu_matrix = mat;
 
+    QPointer<QAction> prevMatFormula = d_act_mat_formula;
     d_act_mat_formula.clear();
     if (mat && mat->d_future_matrix) {
+        const bool isActiveMat = d_active && (qobject_cast<Matrix *>(d_app->activeWindow()) == mat);
         mat->d_future_matrix->fillProjectMenu(d_menu_matrix);
         for (QAction *ma : d_menu_matrix->actions()) {
             if (!ma)
@@ -1276,12 +1278,31 @@ void OriginStyleUiManager::populateMatrixMenu(Matrix *mat)
                 || ma->objectName() == QLatin1String("OriginActMatrixFormula")) {
                 d_act_mat_formula = ma;
                 ma->setObjectName(QStringLiteral("OriginActMatrixFormula"));
-                ma->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
-                ma->setShortcutContext(Qt::WindowShortcut);
+                if (d_active) {
+                    if (prevMatFormula && prevMatFormula != ma)
+                        prevMatFormula->setShortcut(QKeySequence());
+                    ma->setShortcut(isActiveMat ? QKeySequence(Qt::CTRL | Qt::Key_Q)
+                                                : QKeySequence());
+                    ma->setShortcutContext(Qt::WindowShortcut);
+                } else {
+                    // Inactive Origin menus must never overwrite active ToriGraph/Ribbon Alt+Q.
+                    if (ma->shortcut() != QKeySequence(Qt::ALT | Qt::Key_Q))
+                        ma->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Q));
+                    ma->setShortcutContext(Qt::WindowShortcut);
+                }
             }
+        }
+        if (!d_active && prevMatFormula && prevMatFormula != d_act_mat_formula
+            && prevMatFormula->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Q)) {
+            prevMatFormula->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Q));
         }
         d_menu_matrix->setTitle(tr("&Matrix"));
         d_menu_matrix->addSeparator();
+    } else if (prevMatFormula) {
+        if (d_active)
+            prevMatFormula->setShortcut(QKeySequence());
+        else if (prevMatFormula->shortcut() == QKeySequence(Qt::CTRL | Qt::Key_Q))
+            prevMatFormula->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Q));
     }
     if (d_app->actionInvertMatrix)
         d_menu_matrix->addAction(d_app->actionInvertMatrix);
@@ -1673,7 +1694,8 @@ void OriginStyleUiManager::populatePreferencesMenu()
         settingsFiles->addAction(SettingsTransfer::action(d_app, SettingsTransfer::ActionId(i)));
 
     if (d_app->actionManageDialogThemes) {
-        d_app->actionManageDialogThemes->setVisible(true);
+        if (d_active)
+            d_app->actionManageDialogThemes->setVisible(true);
         d_menu_preferences->addAction(d_app->actionManageDialogThemes);
     }
 
@@ -1839,7 +1861,6 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
         d_app->actionManageDialogThemes->setVisible(true);
     if (QAction *actPptx = d_app->findChild<QAction *>(QStringLiteral("actionSendToPowerPoint")))
         actPptx->setEnabled(true);
-    syncOriginShortcutsForWindow(kind);
 
     if (d_menu_window) {
         d_menu_window->setEnabled(true);
@@ -1927,6 +1948,9 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
     }
     }
 
+    // Sync Origin shortcuts after window menus (e.g. populateMatrixMenu -> d_act_mat_formula)
+    // are populated so Matrix Ctrl+Q and Worksheet Ctrl+Q never both stay bound.
+    syncOriginShortcutsForWindow(kind);
     d_last_menu_kind = kind;
     d_app->syncGraphPageAndToolbarMenuState();
 
@@ -1953,7 +1977,8 @@ void OriginStyleUiManager::retranslateOriginMenus()
 
     // Clear recorded pre-switch classic tooltips so syncOriginShortcutsForWindow()
     // records fresh translated base tooltips in the new language.
-    d_classic_base_tips.clear();
+    if (d_active)
+        d_classic_base_tips.clear();
 
     if (d_menu_file)
         d_menu_file->setTitle(tr("&File"));
@@ -2078,7 +2103,7 @@ void OriginStyleUiManager::retranslateOriginMenus()
     populatePreferencesMenu();
     populateHelpMenu();
     if (d_active)
-        syncOriginShortcutsForWindow(d_last_menu_kind);
+        syncOriginShortcutsForWindow(classifyWindow(d_app->activeWindow()));
     retranslateOriginToolbars();
     refreshOriginMenuGeometries();
 }
@@ -2258,9 +2283,18 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
     // Ctrl+Q opens Set Column Values on a Worksheet, or Assign Formula on a Matrix (no duplicate shortcut).
     if (d_app->actionCloseAllWindows)
         d_app->actionCloseAllWindows->setShortcut(QKeySequence());
+    for (MyWidget *mw : d_app->windowsList()) {
+        Matrix *m = qobject_cast<Matrix *>(mw);
+        if (!m || !m->d_future_matrix)
+            continue;
+        if (QAction *ma = m->d_future_matrix->findChild<QAction *>(
+                    QStringLiteral("OriginActMatrixFormula"))) {
+            if (kind != WindowKind::Matrix || ma != d_act_mat_formula)
+                ma->setShortcut(QKeySequence());
+        }
+    }
     if (kind == WindowKind::Matrix && d_act_mat_formula) {
-        if (d_act_col_props)
-            d_act_col_props->setShortcut(QKeySequence());
+        setOriginKey(d_act_col_props, QKeySequence());
         d_act_mat_formula->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Q));
         d_act_mat_formula->setShortcutContext(Qt::WindowShortcut);
     } else {
@@ -2274,6 +2308,7 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
         recordClassicBaseTip(d_app->actionRedo, cleanOriginActionTextForTip(d_app->actionRedo));
         d_app->actionRedo->setShortcuts(
                 { QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z) });
+        d_app->actionRedo->setShortcutContext(Qt::WindowShortcut);
     }
 
     // A-02: Ctrl+F4 closes active window; Ctrl+W fits whole graph page.
@@ -2354,6 +2389,7 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
     setOriginKey(d_app->actionOpenPythonConsole, QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_Y));
     if (d_app->actionShowFitDialog) {
         d_app->actionShowFitDialog->setText(tr("Nonlinear Curve Fit (&W)..."));
+        d_app->actionShowFitDialog->setShortcutContext(Qt::WindowShortcut);
         setOriginKey(d_app->actionShowFitDialog, QKeySequence(Qt::CTRL | Qt::Key_Y));
     }
 
@@ -2430,6 +2466,15 @@ void OriginStyleUiManager::restoreClassicShortcuts()
     }
     if (d_act_mat_formula)
         d_act_mat_formula->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Q));
+    for (MyWidget *mw : d_app->windowsList()) {
+        Matrix *m = qobject_cast<Matrix *>(mw);
+        if (!m || !m->d_future_matrix)
+            continue;
+        if (QAction *ma = m->d_future_matrix->findChild<QAction *>(
+                    QStringLiteral("OriginActMatrixFormula"))) {
+            ma->setShortcut(QKeySequence(Qt::ALT | Qt::Key_Q));
+        }
+    }
     if (d_app->actionReimportData)
         d_app->actionReimportData->setShortcut(QKeySequence());
     if (d_app->actionRedo) {

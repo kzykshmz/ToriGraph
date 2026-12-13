@@ -739,7 +739,6 @@ void OriginStyleUiManager::retranslateUi()
         return;
     if (d_side_rail)
         d_side_rail->retranslateUi();
-    retranslateOriginToolbars();
     retranslateOriginMenus();
     if (d_status_target)
         d_status_target->setAccessibleName(tr("Active Window Indicator"));

@@ -787,6 +787,7 @@ int runSuite205R11DockButtonAndTableSubmenuI18n(ApplicationWindow *mw);
 int runSuite206R12MenuGeometryAndMatrixSpinUndoFixes(ApplicationWindow *mw);
 int runSuite207R14TableContextMenuMnemonics(ApplicationWindow *mw);
 int runSuite208R14RestoredGraphRedoFixes(ApplicationWindow *mw);
+int runSuite209R15LiveI18nShortcutsFixes(ApplicationWindow *mw);
 
 //! For a failed keyboard check: which window Qt treats as active, where the focus is, and
 //! which other top-level windows are still shown (a window left by an earlier suite takes the
