@@ -36,6 +36,8 @@
 
 #include <qwt_plot_canvas.h>
 #include <qwt_plot_curve.h>
+#include <qwt_scale_div.h>
+#include <qwt_scale_engine.h>
 
 #include <QApplication>
 #include <QByteArray>
@@ -562,6 +564,232 @@ RecalcManagerRegistry &recalcRegistry()
     return s_registry;
 }
 
+void finalizeRecalcGraphLayout(Graph *g, Legend *sumMrk, bool hasUserSummaryOrigin,
+                               const QPoint &userSummaryOrigin)
+{
+    if (!g || !g->plotWidget())
+        return;
+    Plot *pw = g->plotWidget();
+    Legend *mainLeg = (g->isLegendVisible() && g->legend()) ? g->legend() : nullptr;
+    const QVariant legAnchorVar = pw->property("_toriLegendAnchor");
+    const bool canAutoPlaceLegend = pw->canvas() && mainLeg
+            && !g->isPiePlot() && !g->isTernaryPlot() && !g->isPolarPlot()
+            && !g->isPoleFigurePlot()
+            && pw->property("_outsideRightMargin").toInt() <= 0
+            && legAnchorVar.isValid()
+            && legAnchorVar.toInt() == int(Graph::LegendAutoAvoidData);
+
+    auto legendNeedsHeal = [&](const Legend *excludeBox) -> bool {
+        if (!canAutoPlaceLegend || !pw->canvas() || !mainLeg || !mainLeg->isVisible())
+            return false;
+        const QRect cRect = pw->canvas()->rect();
+        if (cRect.width() < 20 || cRect.height() < 20)
+            return false;
+        const QRect lRect = mainLeg->rect();
+        const int trailPad =
+                (mainLeg->frameStyle() == Legend::None && mainLeg->numColumns() <= 1)
+                ? qRound(15.0 * qMax(0.25, pw->displayFontScale()))
+                : 0;
+        if (lRect.left() < -1 || lRect.top() < -1 || (lRect.right() - trailPad) > cRect.width() + 1
+            || lRect.bottom() > cRect.height() + 1) {
+            return true;
+        }
+        if (excludeBox && excludeBox->isVisible() && excludeBox != mainLeg
+            && lRect.intersects(excludeBox->rect())) {
+            return true;
+        }
+        return g->countRectCurveOverlapSamples(lRect, 0) > 0;
+    };
+
+    auto healAutoLegend = [&](Legend *tempHideBox, Legend *avoidBox) -> bool {
+        if (!canAutoPlaceLegend || !pw->canvas() || !mainLeg)
+            return false;
+        const bool wasBoxVis = tempHideBox ? tempHideBox->isVisible() : false;
+        if (tempHideBox)
+            tempHideBox->setVisible(false);
+
+        const QwtScaleDiv *yBefore = pw->axisScaleDiv(QwtPlot::yLeft);
+        const double yLoBefore = yBefore ? yBefore->lowerBound() : 0.0;
+        const double yHiBefore = yBefore ? yBefore->upperBound() : 0.0;
+
+        g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
+        g->replot();
+
+        int hits = g->countRectCurveOverlapSamples(mainLeg->rect(), 0);
+        if (hits == 0 && avoidBox && avoidBox->isVisible() && avoidBox != mainLeg
+            && mainLeg->rect().intersects(avoidBox->rect())) {
+            hits = 1;
+        }
+        for (int hp = 0; hp < 2 && hits > 0 && !g->isAxisUserLocked(QwtPlot::yLeft)
+                         && !g->isAxisRangeUserFixed(QwtPlot::yLeft);
+             ++hp) {
+            const QwtScaleDiv *ysd = pw->axisScaleDiv(QwtPlot::yLeft);
+            if (!ysd || Plot::isLog10ScaleEngine(pw->axisScaleEngine(QwtPlot::yLeft))
+                || !(ysd->lowerBound() < ysd->upperBound())) {
+                break;
+            }
+            const double span = ysd->upperBound() - ysd->lowerBound();
+            if (!std::isfinite(span) || span <= 0.0)
+                break;
+            const QwtValueList mTicks = ysd->ticks(QwtScaleDiv::MajorTick);
+            const double yStep = (mTicks.size() >= 2) ? std::fabs(mTicks[1] - mTicks[0]) : 0.0;
+            double newHi = ysd->upperBound() + 0.32 * span;
+            if (yStep > 0.0 && std::isfinite(yStep))
+                newHi = std::ceil((newHi - 1e-9 * yStep) / yStep) * yStep;
+            const bool wasLocked = g->isAxisUserLocked(QwtPlot::yLeft);
+            g->setScale(QwtPlot::yLeft, ysd->lowerBound(), newHi, 0.0,
+                        std::max(4, pw->axisMaxMajor(QwtPlot::yLeft)), 1, 0, false);
+            g->setAxisUserLocked(QwtPlot::yLeft, wasLocked);
+            if (pw->axisEnabled(QwtPlot::yRight))
+                g->updateSecondaryAxis(QwtPlot::yRight);
+            g->syncChildLinkedLayers();
+            g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 10);
+            g->replot();
+            hits = g->countRectCurveOverlapSamples(mainLeg->rect(), 0);
+            if (hits == 0 && avoidBox && avoidBox->isVisible() && avoidBox != mainLeg
+                && mainLeg->rect().intersects(avoidBox->rect())) {
+                hits = 1;
+            }
+        }
+
+        if (tempHideBox) {
+            tempHideBox->setVisible(wasBoxVis);
+            g->replot();
+        }
+        const QwtScaleDiv *yAfter = pw->axisScaleDiv(QwtPlot::yLeft);
+        return yBefore && yAfter
+                && (std::abs(yAfter->lowerBound() - yLoBefore) > 1e-12
+                    || std::abs(yAfter->upperBound() - yHiBefore) > 1e-12);
+    };
+
+    auto clampBoxInCanvas = [&](Legend *box) {
+        if (!box || !pw->canvas())
+            return;
+        const QRect cRectNow = pw->canvas()->rect();
+        const QRect finalRect = box->rect();
+        if (!cRectNow.contains(finalRect)) {
+            const int clampedL = qBound(
+                    cRectNow.left() + 2, finalRect.left(),
+                    std::max(cRectNow.left() + 2, cRectNow.right() - finalRect.width() - 2));
+            const int clampedT = qBound(
+                    cRectNow.top() + 2, finalRect.top(),
+                    std::max(cRectNow.top() + 2, cRectNow.bottom() - finalRect.height() - 2));
+            box->setOrigin(QPoint(clampedL, clampedT));
+        }
+    };
+
+    auto placeAutoSummaryBox = [&](Legend *box, bool allowInitialExpand) {
+        if (!box || !pw->canvas())
+            return;
+        auto needsFrameOrLegendFix = [&]() -> bool {
+            const QRect cRect = pw->canvas()->rect();
+            const QRect safeCanvas = (cRect.width() >= 20 && cRect.height() >= 20)
+                    ? cRect.adjusted(1, 1, -1, -1)
+                    : cRect;
+            const QRect bRect = box->rect();
+            if (!safeCanvas.contains(bRect))
+                return true;
+            Legend *legNow = (g->isLegendVisible() && g->legend() && g->legend() != box)
+                    ? g->legend()
+                    : nullptr;
+            if (legNow && legNow->isVisible() && bRect.intersects(legNow->rect()))
+                return true;
+            return false;
+        };
+        auto hasCurveOverlap = [&]() -> bool {
+            return g->countRectCurveOverlapSamples(box->rect(), 2) > 0;
+        };
+
+        const QwtScaleDiv *yPre = pw->axisScaleDiv(QwtPlot::yLeft);
+        const double yLoPre = yPre ? yPre->lowerBound() : 0.0;
+        const double yHiPre = yPre ? yPre->upperBound() : 0.0;
+        const double ySpanPre = yHiPre - yLoPre;
+        const double maxAllowedYHi = (ySpanPre > 0.0 && std::isfinite(ySpanPre))
+                ? (yLoPre + 2.6 * ySpanPre)
+                : std::numeric_limits<double>::infinity();
+        auto canStillExpandY = [&]() -> bool {
+            if (!allowInitialExpand)
+                return false;
+            const QwtScaleDiv *cur = pw->axisScaleDiv(QwtPlot::yLeft);
+            return cur && cur->upperBound() < maxAllowedYHi - 1e-6;
+        };
+
+        CurveMathTools::placeCalloutAutoAvoid(g, box, 14, allowInitialExpand, true);
+        g->replot();
+
+        const QRect cRect0 = pw->canvas()->rect();
+        if (cRect0.width() >= 40 && cRect0.height() >= 40
+            && (needsFrameOrLegendFix() || hasCurveOverlap())) {
+            const QFont savedFont = box->font();
+            const double savedX = box->xValue();
+            const double savedY = box->yValue();
+
+            CurveMathTools::placeCalloutAutoAvoid(g, box, 6, canStillExpandY(), true);
+            g->replot();
+            QFont fnt = box->font();
+            double curPt = (fnt.pointSizeF() > 0.0) ? fnt.pointSizeF() : double(fnt.pointSize());
+            const double minPt = needsFrameOrLegendFix() ? 5.5 : 6.0;
+            while ((needsFrameOrLegendFix() || hasCurveOverlap()) && curPt > minPt + 0.05) {
+                curPt = std::max(minPt, curPt - 0.5);
+                fnt.setPointSizeF(curPt);
+                fnt.setHintingPreference(QFont::PreferNoHinting);
+                box->setFont(fnt);
+                CurveMathTools::placeCalloutAutoAvoid(g, box, 6, canStillExpandY(), true);
+                g->replot();
+            }
+            if (!needsFrameOrLegendFix() && hasCurveOverlap()) {
+                const int shrunkHits = g->countRectCurveOverlapSamples(box->rect(), 2);
+                box->setFont(savedFont);
+                box->setOriginCoord(savedX, savedY);
+                g->replot();
+                if (needsFrameOrLegendFix()
+                    || g->countRectCurveOverlapSamples(box->rect(), 2) > shrunkHits) {
+                    box->setFont(fnt);
+                    CurveMathTools::placeCalloutAutoAvoid(g, box, 6, false, true);
+                    g->replot();
+                }
+            }
+            clampBoxInCanvas(box);
+        }
+    };
+
+    auto clampUserSummaryOrigin = [&](Legend *box) {
+        if (!box || !pw->canvas())
+            return;
+        const QRect cRect = pw->canvas()->rect();
+        const QRect bRect = box->rect();
+        if (hasUserSummaryOrigin || !cRect.contains(bRect)) {
+            const QPoint target = hasUserSummaryOrigin ? userSummaryOrigin : bRect.topLeft();
+            const int cx = qBound(cRect.left() + 2, target.x(),
+                                  std::max(cRect.left() + 2, cRect.right() - bRect.width() - 2));
+            const int cy = qBound(cRect.top() + 2, target.y(),
+                                  std::max(cRect.top() + 2, cRect.bottom() - bRect.height() - 2));
+            box->setOrigin(QPoint(cx, cy));
+        }
+    };
+
+    if (sumMrk) {
+        g->replot();
+        if (sumMrk->autoCalloutMark() != Legend::AutoCalloutMark::User) {
+            placeAutoSummaryBox(sumMrk, true);
+            if (legendNeedsHeal(sumMrk)) {
+                if (healAutoLegend(nullptr, sumMrk))
+                    placeAutoSummaryBox(sumMrk, false);
+            }
+        } else if (pw->canvas()) {
+            clampUserSummaryOrigin(sumMrk);
+            if (legendNeedsHeal(sumMrk)) {
+                if (healAutoLegend(nullptr, sumMrk))
+                    clampUserSummaryOrigin(sumMrk);
+            }
+        }
+    } else {
+        g->replot();
+        if (legendNeedsHeal(nullptr))
+            healAutoLegend(nullptr, nullptr);
+    }
+}
+
 } // namespace
 
 // ============================================================================
@@ -595,6 +823,35 @@ RecalcManager *RecalcManager::instance(ApplicationWindow *app)
     reg.perWindow.insert(app, mgr);
     if (!app || app->persistsUserSettings())
         future::Table::migrateLegacyUserFunctionsInSettings(ApplicationWindow::getSettings());
+    QObject::connect(app, &ApplicationWindow::graphSourceTableChanged, mgr, [mgr](Table *t) {
+        if (!t || mgr->d_recalculating || mgr->d_draining_pending_mods || mgr->d_in_mod_dispatch
+            || Table::isUndoRedoReplaying()) {
+            return;
+        }
+        QScopedValueRollback<bool> guard(mgr->d_recalculating, true);
+        QVector<QPointer<Graph>> touched;
+        for (const RecalcLink &lnk : mgr->d_links) {
+            if (!mgr->isLinkAlive(lnk) || lnk.srcTable != t || !lnk.graph
+                || mgr->effectiveMode(lnk) == Disabled) {
+                continue;
+            }
+            Graph *g = lnk.graph.data();
+            Plot *pw = g->plotWidget();
+            if (!pw)
+                continue;
+            Legend *sumMrk = (lnk.summaryMarkerId >= 0
+                              && g->textMarkerKeys().contains(lnk.summaryMarkerId))
+                    ? dynamic_cast<Legend *>(pw->marker(lnk.summaryMarkerId))
+                    : nullptr;
+            finalizeRecalcGraphLayout(g, sumMrk, false, QPoint());
+            if (!touched.contains(lnk.graph))
+                touched.append(lnk.graph);
+        }
+        for (const QPointer<Graph> &g : touched) {
+            if (g)
+                g->replot();
+        }
+    });
     // Release the manager together with its window. The links only hold QPointers, so nothing
     // dangles while the window is being torn down.
     QObject::connect(static_cast<QObject *>(app), &QObject::destroyed, mgr, [app, mgr]() {
@@ -2261,100 +2518,15 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
     }
 
+    Plot *pw = g->plotWidget();
+    Legend *sumMrk = nullptr;
     if (link.summaryMarkerId >= 0 && !summaryBoxText.isEmpty()
-        && g->textMarkerKeys().contains(link.summaryMarkerId) && g->plotWidget()) {
-        if (Legend *sumMrk = dynamic_cast<Legend *>(g->plotWidget()->marker(link.summaryMarkerId))) {
+        && g->textMarkerKeys().contains(link.summaryMarkerId) && pw) {
+        sumMrk = dynamic_cast<Legend *>(pw->marker(link.summaryMarkerId));
+        if (sumMrk)
             sumMrk->setText(summaryBoxText);
-            if (sumMrk->autoCalloutMark() != Legend::AutoCalloutMark::User) {
-                g->replot();
-                CurveMathTools::placeCalloutAutoAvoid(g, sumMrk, 14, false, true);
-                if (Plot *pw = g->plotWidget()) {
-                    if (pw->canvas()) {
-                        const QRect cRect = pw->canvas()->rect();
-                        Legend *mainLeg =
-                                (g->isLegendVisible() && g->legend() && g->legend() != sumMrk)
-                                ? g->legend()
-                                : nullptr;
-                        auto needsFrameOrLegendFix = [&]() -> bool {
-                            const QRect bRect = sumMrk->rect();
-                            if (!cRect.contains(bRect))
-                                return true;
-                            if (mainLeg
-                                && bRect.adjusted(1, 1, -1, -1)
-                                           .intersects(mainLeg->rect().adjusted(1, 1, -1, -1)))
-                                return true;
-                            return false;
-                        };
-                        auto hasCurveOverlap = [&]() -> bool {
-                            return g->countRectCurveOverlapSamples(sumMrk->rect(), 2) > 0;
-                        };
-                        if (cRect.width() >= 40 && cRect.height() >= 40
-                            && (needsFrameOrLegendFix() || hasCurveOverlap())) {
-                            const QFont savedFont = sumMrk->font();
-                            const double savedX = sumMrk->xValue();
-                            const double savedY = sumMrk->yValue();
-
-                            CurveMathTools::placeCalloutAutoAvoid(g, sumMrk, 6, false, true);
-                            g->replot();
-                            QFont fnt = sumMrk->font();
-                            double curPt = (fnt.pointSizeF() > 0.0) ? fnt.pointSizeF()
-                                                                    : double(fnt.pointSize());
-                            const double minPt = needsFrameOrLegendFix() ? 5.5 : 6.0;
-                            while ((needsFrameOrLegendFix() || hasCurveOverlap())
-                                   && curPt > minPt + 0.05) {
-                                curPt = std::max(minPt, curPt - 0.5);
-                                fnt.setPointSizeF(curPt);
-                                fnt.setHintingPreference(QFont::PreferNoHinting);
-                                sumMrk->setFont(fnt);
-                                CurveMathTools::placeCalloutAutoAvoid(g, sumMrk, 6, false, true);
-                                g->replot();
-                            }
-                            if (!needsFrameOrLegendFix() && hasCurveOverlap()) {
-                                const int shrunkHits =
-                                        g->countRectCurveOverlapSamples(sumMrk->rect(), 2);
-                                sumMrk->setFont(savedFont);
-                                sumMrk->setOriginCoord(savedX, savedY);
-                                g->replot();
-                                if (needsFrameOrLegendFix()
-                                    || g->countRectCurveOverlapSamples(sumMrk->rect(), 2)
-                                            > shrunkHits) {
-                                    sumMrk->setFont(fnt);
-                                    CurveMathTools::placeCalloutAutoAvoid(g, sumMrk, 6, false, true);
-                                    g->replot();
-                                }
-                            }
-                            const QRect finalRect = sumMrk->rect();
-                            if (!cRect.contains(finalRect)) {
-                                const int clampedL = qBound(
-                                        cRect.left() + 2, finalRect.left(),
-                                        std::max(cRect.left() + 2,
-                                                 cRect.right() - finalRect.width() - 2));
-                                const int clampedT = qBound(
-                                        cRect.top() + 2, finalRect.top(),
-                                        std::max(cRect.top() + 2,
-                                                 cRect.bottom() - finalRect.height() - 2));
-                                sumMrk->setOrigin(QPoint(clampedL, clampedT));
-                            }
-                        }
-                    }
-                }
-            } else if (g->plotWidget()->canvas()) {
-                g->replot();
-                const QRect cRect = g->plotWidget()->canvas()->rect();
-                const QRect bRect = sumMrk->rect();
-                if (hasUserSummaryOrigin || !cRect.contains(bRect)) {
-                    const QPoint target = hasUserSummaryOrigin ? userSummaryOrigin : bRect.topLeft();
-                    const int cx = qBound(
-                            cRect.left() + 2, target.x(),
-                            std::max(cRect.left() + 2, cRect.right() - bRect.width() - 2));
-                    const int cy = qBound(
-                            cRect.top() + 2, target.y(),
-                            std::max(cRect.top() + 2, cRect.bottom() - bRect.height() - 2));
-                    sumMrk->setOrigin(QPoint(cx, cy));
-                }
-            }
-        }
     }
+    finalizeRecalcGraphLayout(g, sumMrk, hasUserSummaryOrigin, userSummaryOrigin);
 
     if (link.resultTable && !fitVals.empty()) {
         clearStaleMarker(link.resultTable.data());
