@@ -1756,13 +1756,19 @@ private:
     struct UndoStackEntryMeta
     {
         const QUndoCommand *cmd = nullptr;
-        quint64 seq = 0;
+        quint64 undoSeq = 0;
+        quint64 redoSeq = 0;
         bool isWindowDelete = false;
     };
+    struct TrackedUndoStack
+    {
+        QVector<UndoStackEntryMeta> entries;
+        int lastIndex = 0;
+    };
     mutable quint64 d_undo_event_seq = 0;
-    mutable QVector<UndoStackEntryMeta> d_project_undo_entries;
-    mutable QHash<const QUndoStack *, QVector<UndoStackEntryMeta>> d_graph_undo_entries;
-    void syncUndoStackEntries(const QUndoStack *stack, QVector<UndoStackEntryMeta> &entries,
+    mutable TrackedUndoStack d_project_undo_entries;
+    mutable QHash<const QUndoStack *, TrackedUndoStack> d_graph_undo_entries;
+    void syncUndoStackEntries(const QUndoStack *stack, TrackedUndoStack &tracked,
                               bool isProjectStack, bool consumePendingAspectDelete) const;
     void ensureGraphUndoTracked(MultiLayer *ml) const;
     bool d_in_window_delete_step = false;

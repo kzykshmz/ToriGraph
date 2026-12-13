@@ -2859,6 +2859,8 @@ public:
         d_window.clear();
     }
 
+    MyWidget *restoredWindow() const { return d_window.data(); }
+
 private:
     QPointer<ApplicationWindow> d_app;
     std::unique_ptr<ApplicationWindow::DeletedWindowRecord> d_rec;
@@ -2971,34 +2973,40 @@ MyWidget *ApplicationWindow::restoreDeletedWindow(const DeletedWindowRecord &rec
 }
 
 void ApplicationWindow::syncUndoStackEntries(const QUndoStack *stack,
-                                             QVector<UndoStackEntryMeta> &entries,
+                                             TrackedUndoStack &tracked,
                                              bool isProjectStack,
                                              bool consumePendingAspectDelete) const
 {
     if (!stack) {
-        entries.clear();
+        tracked.entries.clear();
+        tracked.lastIndex = 0;
         return;
     }
     const int n = stack->count();
+    const int curIdx = stack->index();
+    const int prevIdx = qBound(0, tracked.lastIndex, tracked.entries.size());
+
     QVector<UndoStackEntryMeta> next;
     next.reserve(n);
+    QVector<int> matchedOldIdx;
+    matchedOldIdx.reserve(n);
     int prevSearch = 0;
     for (int i = 0; i < n; ++i) {
         const QUndoCommand *cmd = stack->command(i);
         int matched = -1;
-        for (int j = prevSearch; j < entries.size(); ++j) {
-            if (entries.at(j).cmd == cmd) {
+        for (int j = prevSearch; j < tracked.entries.size(); ++j) {
+            if (tracked.entries.at(j).cmd == cmd) {
                 matched = j;
                 break;
             }
         }
+        matchedOldIdx.append(matched);
         if (matched >= 0) {
-            next.append(entries.at(matched));
+            next.append(tracked.entries.at(matched));
             prevSearch = matched + 1;
         } else {
             UndoStackEntryMeta meta;
             meta.cmd = cmd;
-            meta.seq = ++d_undo_event_seq;
             if (isProjectStack) {
                 if (dynamic_cast<const WindowDeleteUndoCommand *>(cmd) != nullptr)
                     meta.isWindowDelete = true;
@@ -3008,7 +3016,20 @@ void ApplicationWindow::syncUndoStackEntries(const QUndoStack *stack,
             next.append(meta);
         }
     }
-    entries = std::move(next);
+
+    for (int i = 0; i < curIdx; ++i) {
+        const int matched = matchedOldIdx.at(i);
+        if (matched < 0 || matched >= prevIdx)
+            next[i].undoSeq = ++d_undo_event_seq;
+    }
+    for (int i = n - 1; i >= curIdx; --i) {
+        const int matched = matchedOldIdx.at(i);
+        if (matched < 0 || matched < prevIdx)
+            next[i].redoSeq = ++d_undo_event_seq;
+    }
+
+    tracked.entries = std::move(next);
+    tracked.lastIndex = curIdx;
 }
 
 void ApplicationWindow::ensureGraphUndoTracked(MultiLayer *ml) const
@@ -3037,9 +3058,9 @@ bool ApplicationWindow::windowDeletionUndoIsNext() const
         return false;
     syncUndoStackEntries(us, d_project_undo_entries, true, false);
     const int idx = us->index() - 1;
-    if (idx < 0 || idx >= d_project_undo_entries.size())
+    if (idx < 0 || idx >= d_project_undo_entries.entries.size())
         return false;
-    const UndoStackEntryMeta &entry = d_project_undo_entries.at(idx);
+    const UndoStackEntryMeta &entry = d_project_undo_entries.entries.at(idx);
     const bool isWinDel = entry.isWindowDelete
             || dynamic_cast<const WindowDeleteUndoCommand *>(us->command(idx)) != nullptr;
     if (!isWinDel)
@@ -3047,10 +3068,13 @@ bool ApplicationWindow::windowDeletionUndoIsNext() const
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow())) {
         if (QUndoStack *mlUs = ml->undoStack(); mlUs && mlUs->canUndo()) {
             ensureGraphUndoTracked(ml);
-            const QVector<UndoStackEntryMeta> &mlEntries = d_graph_undo_entries.value(mlUs);
+            const auto it = d_graph_undo_entries.constFind(mlUs);
             const int mlIdx = mlUs->index() - 1;
-            if (mlIdx >= 0 && mlIdx < mlEntries.size() && mlEntries.at(mlIdx).seq > entry.seq)
+            if (it != d_graph_undo_entries.constEnd() && mlIdx >= 0
+                && mlIdx < it.value().entries.size()
+                && it.value().entries.at(mlIdx).undoSeq > entry.undoSeq) {
                 return false;
+            }
         }
     }
     return true;
@@ -3065,20 +3089,26 @@ bool ApplicationWindow::windowDeletionRedoIsNext() const
         return false;
     syncUndoStackEntries(us, d_project_undo_entries, true, false);
     const int idx = us->index();
-    if (idx < 0 || idx >= d_project_undo_entries.size())
+    if (idx < 0 || idx >= d_project_undo_entries.entries.size())
         return false;
-    const UndoStackEntryMeta &entry = d_project_undo_entries.at(idx);
-    const bool isWinDel = entry.isWindowDelete
-            || dynamic_cast<const WindowDeleteUndoCommand *>(us->command(idx)) != nullptr;
+    const UndoStackEntryMeta &entry = d_project_undo_entries.entries.at(idx);
+    const auto *winDelCmd = dynamic_cast<const WindowDeleteUndoCommand *>(us->command(idx));
+    const bool isWinDel = entry.isWindowDelete || winDelCmd != nullptr;
     if (!isWinDel)
         return false;
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow())) {
         if (QUndoStack *mlUs = ml->undoStack(); mlUs && mlUs->canRedo()) {
-            ensureGraphUndoTracked(ml);
-            const QVector<UndoStackEntryMeta> &mlEntries = d_graph_undo_entries.value(mlUs);
-            const int mlIdx = mlUs->index();
-            if (mlIdx >= 0 && mlIdx < mlEntries.size() && mlEntries.at(mlIdx).seq < entry.seq)
+            // Never re-delete the active graph itself while it still has local Redo steps.
+            if (winDelCmd && winDelCmd->restoredWindow() == ml)
                 return false;
+            ensureGraphUndoTracked(ml);
+            const auto it = d_graph_undo_entries.constFind(mlUs);
+            const int mlIdx = mlUs->index();
+            if (it != d_graph_undo_entries.constEnd() && mlIdx >= 0
+                && mlIdx < it.value().entries.size()
+                && it.value().entries.at(mlIdx).redoSeq > entry.redoSeq) {
+                return false;
+            }
         }
     }
     return true;
