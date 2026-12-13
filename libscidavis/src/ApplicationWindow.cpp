@@ -140,6 +140,7 @@
 #include "UxNavigation.h"
 #include "AutoUpdater.h"
 #include "PythonAutomationServer.h"
+#include "PythonAutomationServer_Internal.h"
 #include "PiecewiseAndRobustFit.h"
 #include "GraphDigitizer.h"
 
@@ -979,13 +980,19 @@ ApplicationWindow::ApplicationWindow()
                     return out;
                 }
                 if (method == QStringLiteral("app.set_ui_style")) {
-                    const QString styleName =
-                            params.value(QStringLiteral("style")).toString().trimmed().toLower();
-                    const bool persist = params.value(QStringLiteral("persist")).toBool(false);
-                    if (!setUiStyleByName(styleName, persist))
-                        return QJsonObject();
                     if (handled)
                         *handled = true;
+                    const QJsonValue styleVal = params.value(QStringLiteral("style"));
+                    const QString rawStyle =
+                            styleVal.isString() ? styleVal.toString().trimmed() : QString();
+                    const QString styleName = rawStyle.toLower();
+                    const bool persist = params.value(QStringLiteral("persist")).toBool(false);
+                    if (styleName.isEmpty() || !setUiStyleByName(styleName, persist)) {
+                        rpc_internal::throwInvalidParamsWithAvailable(
+                                QStringLiteral("Invalid UI style '%1' (expected 'torigraph' or 'origin').")
+                                        .arg(rawStyle),
+                                { QStringLiteral("torigraph"), QStringLiteral("origin") });
+                    }
                     QJsonObject out;
                     out[QStringLiteral("ok")] = true;
                     out[QStringLiteral("style")] = uiStyleName();

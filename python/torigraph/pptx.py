@@ -1255,13 +1255,40 @@ def _atomic_save_presentation(prs: Any, out_path: Path) -> None:
             pass
 
 
-_LAB_SLIDE_PRESETS = frozenset({"lab_slide_83mm", "lab_slide"})
+_STYLE_PRESET_ALIASES: Dict[str, str] = {
+    "isij": "isij_85mm",
+    "isij_85mm": "isij_85mm",
+    "isij_journal": "isij_85mm",
+    "isij85": "isij_85mm",
+    "slide": "slide_28pt",
+    "slide_28pt": "slide_28pt",
+    "large_slide": "slide_28pt",
+    "presentation": "slide_28pt",
+    "presentation_slide": "slide_28pt",
+    "lab_slide": "lab_slide_83mm",
+    "lab_slide_83mm": "lab_slide_83mm",
+    "slide_140": "lab_slide_83mm",
+    "2col": "journal_2col_175mm",
+    "two_column": "journal_2col_175mm",
+    "journal_2col_175mm": "journal_2col_175mm",
+    "175mm": "journal_2col_175mm",
+}
+_LAB_SLIDE_PRESETS = frozenset({"lab_slide_83mm", "lab_slide", "slide_140"})
 #: Placement scale of the lab slide preset (83.3 mm / 12.9 pt x 1.4 = 18 pt on the slide).
 LAB_SLIDE_PLACEMENT_SCALE = 1.4
 
 
+def _canonical_style_preset(preset: Any) -> str:
+    if not preset:
+        return ""
+    raw = str(preset).strip().lower()
+    if not raw:
+        return ""
+    return _STYLE_PRESET_ALIASES.get(raw, raw)
+
+
 def _is_lab_slide_preset(preset: Any) -> bool:
-    return bool(preset) and str(preset).strip().lower() in _LAB_SLIDE_PRESETS
+    return _canonical_style_preset(preset) == "lab_slide_83mm"
 
 
 def _fetch_graph_ole_payload(
@@ -1495,6 +1522,20 @@ def _graph_info_safe(session: "Session", graph_name: str) -> Optional[Mapping[st
     except Exception:  # Graph3D windows and older servers have no 2D axis info
         return None
     return info if isinstance(info, Mapping) else None
+
+
+def _auto_layout_safe(session: "Session", graph_name: str) -> None:
+    """Run ``graph.auto_layout`` after applying a style preset; skip if server lacks it."""
+    from .client import RpcError
+
+    try:
+        session.call("graph.auto_layout", graph=graph_name)
+    except BatchReadError:
+        raise
+    except RpcError as exc:
+        if exc.code == -32601:
+            return
+        raise
 
 
 def _graph_slide_scale(session: "Session", graph_name: str, info: Optional[Mapping[str, Any]]) -> Optional[float]:
@@ -1863,12 +1904,25 @@ def export_graphs_to_pptx(
     if preset:
         # Style presets exist for 2D graphs only; Graph3D windows are exported as they are.
         # RpcErrors (unknown preset, misspelled graph name, ...) are not swallowed.
+        # Skip re-applying when the graph already carries the requested preset (normalized alias),
+        # so prior auto_layout() / zoom / CJK title adjustments are preserved; when the preset
+        # changes, run auto_layout() afterward to prevent label/title clipping on the new canvas.
+        req_preset_norm = _canonical_style_preset(preset)
         for g_nm in graph_names:
             if g_nm in graph3d_names:
                 msg = f"Style preset '{preset}' is not applied to 3D graph '{g_nm}' (2D graphs only)."
                 warn_list.append(msg)
                 continue
+            pre_info = _graph_info_safe(session, g_nm)
+            applied_raw = (
+                (pre_info.get("applied_style_preset") or pre_info.get("style_preset"))
+                if pre_info is not None
+                else None
+            )
+            if req_preset_norm and applied_raw and _canonical_style_preset(applied_raw) == req_preset_norm:
+                continue
             session.call("graph.apply_style_preset", graph=g_nm, preset=str(preset))
+            _auto_layout_safe(session, g_nm)
 
     # Normalize explicit per-graph boxes if provided
     per_graph_boxes: Optional[List[Sequence[float]]] = None

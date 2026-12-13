@@ -82,6 +82,8 @@ class FakeSession:
             ax = {"enabled": True, "title_font_pt": 20, "numbers_font_pt": 20}
             return {"layers": [{"axes": {"x": ax, "y": ax, "top": {"enabled": False},
                                          "right": {"enabled": False}}}]}
+        if method == "graph.auto_layout":
+            return {"ok": True}
         raise AssertionError(method)
 
 
@@ -806,6 +808,69 @@ def test_pptx_new_deck_has_exact_powerpoint_slide_size(emf_bytes, tmp_path):
     s = pptx.Presentation(str(tmp_path / "s.pptx"))
     assert (int(w.slide_width), int(w.slide_height)) == (12192000, 6858000)
     assert (int(s.slide_width), int(s.slide_height)) == (9144000, 6858000)
+
+
+def test_pptx_preset_skips_redundant_reapply_and_heals_on_change(emf_bytes, tmp_path):
+    """#719: Skip apply_style_preset (and auto_layout) when preset already matches (alias-aware);
+    apply preset + auto_layout when preset differs; ignore -32601 auto_layout on older servers."""
+
+    class PresetAwareSession(FakeSession):
+        def __init__(self, emf, current_preset="", auto_layout_missing=False):
+            super().__init__(emf)
+            self.current_preset = current_preset
+            self.auto_layout_missing = auto_layout_missing
+
+        def call(self, method, _params=None, **kw):
+            if method == "graph.get_info":
+                self.calls.append((method, kw))
+                ax = {"enabled": True, "title_font_pt": 12.9, "numbers_font_pt": 12.9}
+                return {
+                    "applied_style_preset": self.current_preset,
+                    "slide_paste_percent": 140.0 if self.current_preset == "lab_slide_83mm" else None,
+                    "layers": [{"axes": {"x": ax, "y": ax}}],
+                }
+            if method == "graph.apply_style_preset":
+                self.calls.append((method, kw))
+                self.current_preset = (
+                    "lab_slide_83mm"
+                    if kw["preset"] in ("lab_slide_83mm", "lab_slide", "slide_140")
+                    else kw["preset"]
+                )
+                return {"ok": True}
+            if method == "graph.auto_layout":
+                self.calls.append((method, kw))
+                if self.auto_layout_missing:
+                    raise RpcError(-32601, "Method not found: graph.auto_layout")
+                return {"ok": True}
+            return super().call(method, _params, **kw)
+
+    # 1. Exact or alias match -> neither apply_style_preset nor auto_layout is called, 140% preserved
+    for alias in ("lab_slide_83mm", "lab_slide", "slide_140"):
+        s_same = PresetAwareSession(emf_bytes, current_preset="lab_slide_83mm")
+        res_same = export_graphs_to_pptx(
+            s_same, tmp_path / f"same_{alias}.pptx", ["Graph1"], preset=alias
+        )
+        assert not [c for c in s_same.calls if c[0] == "graph.apply_style_preset"]
+        assert not [c for c in s_same.calls if c[0] == "graph.auto_layout"]
+        assert abs(res_same["placements"][0]["effective_scale"] - 1.4) < 1e-3
+
+    # 2. Different preset -> apply_style_preset then auto_layout
+    s_diff = PresetAwareSession(emf_bytes, current_preset="isij_85mm")
+    res_diff = export_graphs_to_pptx(
+        s_diff, tmp_path / "diff.pptx", ["Graph1"], preset="lab_slide_83mm"
+    )
+    methods_seq = [
+        c[0] for c in s_diff.calls if c[0] in ("graph.apply_style_preset", "graph.auto_layout")
+    ]
+    assert methods_seq == ["graph.apply_style_preset", "graph.auto_layout"]
+    assert abs(res_diff["placements"][0]["effective_scale"] - 1.4) < 1e-3
+
+    # 3. Older server lacking graph.auto_layout (-32601) does not fail
+    s_old = PresetAwareSession(emf_bytes, current_preset="isij_85mm", auto_layout_missing=True)
+    res_old = export_graphs_to_pptx(
+        s_old, tmp_path / "old.pptx", ["Graph1"], preset="lab_slide_83mm"
+    )
+    assert res_old["ok"] is True
 
 
 if __name__ == "__main__":
