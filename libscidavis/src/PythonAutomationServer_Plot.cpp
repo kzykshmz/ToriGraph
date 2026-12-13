@@ -1757,6 +1757,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
         QSet<QString> seenTitleClip;
         QSet<QString> seenTickClip;
         QSet<QString> seenTitleTickOverlap;
+        QSet<QString> seenGraphTitleOverlap;
         bool seenGraphTitleClip = false;
         for (const LayoutLint::Problem &p : lintRep.problems) {
             const int pLayer = (p.element.layer >= 1 && p.element.layer <= layers.size())
@@ -1828,10 +1829,79 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                     .arg(pLayer),
                             det);
                 }
-            } else if (p.kind == LayoutLint::ProblemKind::Overlap) {
-                if (p.element.kind == LayoutLint::ElementKind::TickLabel
-                    && p.other.kind == LayoutLint::ElementKind::TickLabel
-                    && p.element.layer == p.other.layer) {
+            } else if (p.kind == LayoutLint::ProblemKind::Overlap
+                       || p.kind == LayoutLint::ProblemKind::LegendOverlapsOuterText) {
+                if (p.element.kind == LayoutLint::ElementKind::GraphTitle
+                    || p.other.kind == LayoutLint::ElementKind::GraphTitle) {
+                    const LayoutLint::TextElement &gtEl =
+                            (p.element.kind == LayoutLint::ElementKind::GraphTitle) ? p.element
+                                                                                    : p.other;
+                    const LayoutLint::TextElement &otherEl =
+                            (p.element.kind == LayoutLint::ElementKind::GraphTitle) ? p.other
+                                                                                    : p.element;
+                    const int gtLayer = (gtEl.layer >= 1 && gtEl.layer <= layers.size())
+                            ? (gtEl.layer - 1)
+                            : 0;
+                    const int otherLayer = (otherEl.layer >= 1 && otherEl.layer <= layers.size())
+                            ? (otherEl.layer - 1)
+                            : 0;
+                    const QString otherAxKey = axisKeyFromQwt(otherEl.axis);
+                    const QString otherTag =
+                            (otherEl.kind == LayoutLint::ElementKind::TickLabel) ? QString()
+                                                                                 : otherEl.text;
+                    const QString key = QStringLiteral("%1/%2/%3/%4/%5")
+                                                .arg(gtLayer)
+                                                .arg(int(otherEl.kind))
+                                                .arg(otherLayer)
+                                                .arg(otherEl.axis)
+                                                .arg(otherTag);
+                    if (!seenGraphTitleOverlap.contains(key)) {
+                        seenGraphTitleOverlap.insert(key);
+                        QJsonObject det;
+                        det[QStringLiteral("title")] = gtEl.text;
+                        det[QStringLiteral("other_kind")] = LayoutLint::elementId(otherEl.kind);
+                        det[QStringLiteral("other_layer")] = otherLayer;
+                        if (!otherEl.text.isEmpty())
+                            det[QStringLiteral("other_text")] = otherEl.text;
+                        if (!otherAxKey.isEmpty())
+                            det[QStringLiteral("other_axis")] = otherAxKey;
+                        det[QStringLiteral("bbox_px")] = rectToJsonArray(gtEl.rect);
+                        det[QStringLiteral("other_bbox_px")] = rectToJsonArray(otherEl.rect);
+                        det[QStringLiteral("area_px")] = rectToJsonArray(p.area);
+                        QString code = QStringLiteral("GRAPH_TITLE_OVERLAP");
+                        QString msg;
+                        if (otherEl.kind == LayoutLint::ElementKind::AxisTitle) {
+                            code = QStringLiteral("GRAPH_TITLE_OVERLAPS_AXIS_TITLE");
+                            msg = QStringLiteral("Graph title '%1' on layer %2 overlaps layer %3 axis '%4' title '%5'.")
+                                          .arg(gtEl.text)
+                                          .arg(gtLayer)
+                                          .arg(otherLayer)
+                                          .arg(otherAxKey, otherEl.text);
+                        } else if (otherEl.kind == LayoutLint::ElementKind::TickLabel) {
+                            code = QStringLiteral("GRAPH_TITLE_OVERLAPS_TICKS");
+                            msg = QStringLiteral("Graph title '%1' on layer %2 overlaps layer %3 axis '%4' tick labels.")
+                                          .arg(gtEl.text)
+                                          .arg(gtLayer)
+                                          .arg(otherLayer)
+                                          .arg(otherAxKey);
+                        } else if (otherEl.kind == LayoutLint::ElementKind::PanelLabel) {
+                            code = QStringLiteral("GRAPH_TITLE_OVERLAPS_PANEL_LABEL");
+                            msg = QStringLiteral("Graph title '%1' on layer %2 overlaps panel label.")
+                                          .arg(gtEl.text)
+                                          .arg(gtLayer);
+                        } else {
+                            msg = QStringLiteral("Graph title '%1' on layer %2 overlaps %3 on layer %4.")
+                                          .arg(gtEl.text)
+                                          .arg(gtLayer)
+                                          .arg(LayoutLint::elementId(otherEl.kind))
+                                          .arg(otherLayer);
+                        }
+                        pushWarning(code, QStringLiteral("warning"), gtLayer, msg, det);
+                    }
+                } else if (p.kind == LayoutLint::ProblemKind::Overlap
+                           && p.element.kind == LayoutLint::ElementKind::TickLabel
+                           && p.other.kind == LayoutLint::ElementKind::TickLabel
+                           && p.element.layer == p.other.layer) {
                     const int prefAxis = (p.element.axis == QwtPlot::xBottom
                                           || p.element.axis == QwtPlot::xTop)
                             ? p.element.axis
@@ -1857,10 +1927,11 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                     det);
                         }
                     }
-                } else if (((p.element.kind == LayoutLint::ElementKind::AxisTitle
-                             && p.other.kind == LayoutLint::ElementKind::TickLabel)
-                            || (p.element.kind == LayoutLint::ElementKind::TickLabel
-                                && p.other.kind == LayoutLint::ElementKind::AxisTitle))
+                } else if (p.kind == LayoutLint::ProblemKind::Overlap
+                           && ((p.element.kind == LayoutLint::ElementKind::AxisTitle
+                                && p.other.kind == LayoutLint::ElementKind::TickLabel)
+                               || (p.element.kind == LayoutLint::ElementKind::TickLabel
+                                   && p.other.kind == LayoutLint::ElementKind::AxisTitle))
                            && p.element.layer == p.other.layer) {
                     const LayoutLint::TextElement &axEl =
                             (p.element.kind == LayoutLint::ElementKind::AxisTitle) ? p.element

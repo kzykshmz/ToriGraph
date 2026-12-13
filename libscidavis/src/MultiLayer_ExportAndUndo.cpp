@@ -197,6 +197,8 @@ ScopedUnzoomForExport::ScopedUnzoomForExport(MultiLayer *target) : ml(target)
                 }
             }
             pausedAutoAxes << mask;
+            if (pl->plotLayout() && pl->property("_toriLinkedTopTitleSpacing").isValid())
+                pl->setProperty("_toriSavedZoomTitleSpacing", pl->plotLayout()->spacing());
         }
         prevLayerCanvasW = ml->l_canvas_width;
         prevLayerCanvasH = ml->l_canvas_height;
@@ -214,6 +216,68 @@ ScopedUnzoomForExport::ScopedUnzoomForExport(MultiLayer *target) : ml(target)
         ml->d_internal_zoom_change = true;
         ml->setPageZoom(1.0);
         ml->d_internal_zoom_change = prevInternalZoom;
+        // Recompute linked top-axis title spacing at 1.0x so fixed pixel ticks/spacings do not
+        // leave excess or insufficient headroom during export.
+        {
+            const QList<Graph *> curLayers = ml->layersList();
+            bool adjustedAny = false;
+            for (Graph *pg : curLayers) {
+                if (!pg || pg->isHidden() || pg->linkedParentLayer() || ml->isInsetLayer(pg))
+                    continue;
+                Plot *pPlot = pg->plotWidget();
+                if (!pPlot || !pPlot->plotLayout()
+                    || !pPlot->property("_toriLinkedTopTitleSpacing").isValid()
+                    || pPlot->title().text().trimmed().isEmpty()) {
+                    continue;
+                }
+                int childTopAboveCanvas = 0;
+                for (Graph *ch : curLayers) {
+                    if (!ch || ch == pg || ch->isHidden() || ch->linkedParentLayer() != pg)
+                        continue;
+                    Plot *cPlot = ch->plotWidget();
+                    if (!cPlot || !cPlot->plotLayout() || !cPlot->axisEnabled(QwtPlot::xTop))
+                        continue;
+                    QwtScaleWidget *cSw = cPlot->axisWidget(QwtPlot::xTop);
+                    if (!cSw || cSw->isHidden())
+                        continue;
+                    const bool hasTopLabels = cSw->scaleDraw()
+                            && cSw->scaleDraw()->hasComponent(QwtAbstractScaleDraw::Labels);
+                    const bool hasTopTitle = !ch->axisTitle(QwtPlot::xTop).trimmed().isEmpty();
+                    if (!hasTopLabels && !hasTopTitle)
+                        continue;
+                    cPlot->updateLayout();
+                    QResizeEvent re(cSw->size(), cSw->size());
+                    QCoreApplication::sendEvent(cSw, &re);
+                    const QRect cCanvas = cPlot->plotLayout()->canvasRect();
+                    if (cCanvas.isValid() && !cSw->geometry().isEmpty()) {
+                        childTopAboveCanvas = qMax(childTopAboveCanvas,
+                                                   cCanvas.top() - cSw->geometry().top());
+                    }
+                }
+                if (childTopAboveCanvas <= 0)
+                    continue;
+                pPlot->updateLayout();
+                const QRect pCanvas = pPlot->plotLayout()->canvasRect();
+                const int curSpacing = pPlot->plotLayout()->spacing();
+                const QwtTextLabel *tl = pPlot->titleLabel();
+                const int pTitleBottom = (tl && !tl->isHidden()) ? (tl->y() + tl->height())
+                                                                 : pCanvas.top();
+                const int pNonSpacingTop = qMax(0, (pCanvas.top() - pTitleBottom) - curSpacing);
+                const int needed1x = qMax(5, childTopAboveCanvas - pNonSpacingTop + 12);
+                if (needed1x != curSpacing) {
+                    const QRect frame1x = MultiLayer::layerFrameRect(pg);
+                    pPlot->plotLayout()->setSpacing(needed1x);
+                    pPlot->updateLayout();
+                    if (frame1x.isValid() && !frame1x.isEmpty())
+                        MultiLayer::setLayerFrameRect(pg, frame1x);
+                    pg->syncChildLinkedLayers();
+                    pg->replot();
+                    adjustedAny = true;
+                }
+            }
+            if (adjustedAny)
+                ml->syncChildOverlayAndInsetGeometries();
+        }
         active = true;
     }
 }
@@ -227,6 +291,14 @@ void ScopedUnzoomForExport::restoreNow()
         return;
     {
         QSignalBlocker sb(ml);
+        for (const QPointer<Graph> &grPtr : prevLayers) {
+            Graph *gr = grPtr.data();
+            Plot *pl = gr ? gr->plotWidget() : nullptr;
+            if (pl && pl->plotLayout() && pl->property("_toriSavedZoomTitleSpacing").isValid()) {
+                pl->plotLayout()->setSpacing(pl->property("_toriSavedZoomTitleSpacing").toInt());
+                pl->setProperty("_toriSavedZoomTitleSpacing", QVariant());
+            }
+        }
         const bool prevInternalZoom = ml->d_internal_zoom_change;
         ml->d_internal_zoom_change = true;
         ml->setPageZoom(prevZoom);
@@ -3186,72 +3258,94 @@ QRect MultiLayer::panelLabelsBoundingRect() const
     return bounds;
 }
 
-QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
+namespace {
+
+struct PanelInsetAvoidSpec
 {
-    if (!d_panel_labels_enabled || graphsList.isEmpty())
-        return {};
+    Graph *inset = nullptr;
+    Graph *sourceLayer = nullptr;
+    QRectF zoomDataRect;
+    bool showConnectors = false;
+};
 
-    auto segIntersectsBox = [](const QLineF &seg, const QRectF &box) -> bool {
-        if (box.isEmpty())
-            return false;
-        const QRectF padBox = box.adjusted(-3.0, -3.0, 3.0, 3.0);
-        if (padBox.contains(seg.p1()) || padBox.contains(seg.p2())
-            || padBox.contains(seg.pointAt(0.5))) {
-            return true;
-        }
-        const QLineF edges[4] = {
-            QLineF(padBox.topLeft(), padBox.topRight()),
-            QLineF(padBox.topRight(), padBox.bottomRight()),
-            QLineF(padBox.bottomRight(), padBox.bottomLeft()),
-            QLineF(padBox.bottomLeft(), padBox.topLeft()),
-        };
-        for (const QLineF &e : edges) {
-            QPointF ip;
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-            if (seg.intersects(e, &ip) == QLineF::BoundedIntersection)
-                return true;
-#else
-            if (seg.intersect(e, &ip) == QLineF::BoundedIntersection)
-                return true;
-#endif
-        }
+struct PanelLabelItem
+{
+    Graph *gr = nullptr;
+    QFont fnt;
+    QString text;
+    int textW = 12;
+    int ascent = 10;
+    int descent = 3;
+    int height = 13;
+    int cx = 0;
+    int cy = 0;
+    int col = 0;
+    int row = 0;
+};
+
+bool panelSegIntersectsBox(const QLineF &seg, const QRectF &box)
+{
+    if (box.isEmpty())
         return false;
+    const QRectF padBox = box.adjusted(-3.0, -3.0, 3.0, 3.0);
+    if (padBox.contains(seg.p1()) || padBox.contains(seg.p2())
+        || padBox.contains(seg.pointAt(0.5))) {
+        return true;
+    }
+    const QLineF edges[4] = {
+        QLineF(padBox.topLeft(), padBox.topRight()),
+        QLineF(padBox.topRight(), padBox.bottomRight()),
+        QLineF(padBox.bottomRight(), padBox.bottomLeft()),
+        QLineF(padBox.bottomLeft(), padBox.topLeft()),
     };
+    for (const QLineF &e : edges) {
+        QPointF ip;
+#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
+        if (seg.intersects(e, &ip) == QLineF::BoundedIntersection)
+            return true;
+#else
+        if (seg.intersect(e, &ip) == QLineF::BoundedIntersection)
+            return true;
+#endif
+    }
+    return false;
+}
 
-    struct PanelInfo {
-        Graph *gr = nullptr;
-        QRect innerCanvas;
-        QFont fnt;
-        QString text;
-        int textW = 12;
-        int ascent = 10;
-        int descent = 3;
-        int height = 13;
-        int cx = 0;
-        int cy = 0;
-        int col = 0;
-        int row = 0;
-    };
+QVector<PanelLabelItem> computePanelLabelItems(const MultiLayer *ml, const QWidgetList &graphsList,
+                                               const QVector<PanelInsetAvoidSpec> &insetSpecs,
+                                               const QHash<Graph *, QPoint> &cells,
+                                               MultiLayer::PanelLabelPlacement placement,
+                                               const QString &pattern, int fontPt,
+                                               bool updateLayouts)
+{
+    QVector<PanelLabelItem> items;
+    if (!ml || graphsList.isEmpty())
+        return items;
 
-    QVector<PanelInfo> panels;
-    const QHash<Graph *, QPoint> cells = panelLabelGridCells();
-    int panelIdx = 0;
+    QVector<Graph *> allGraphs;
+    allGraphs.reserve(graphsList.count());
     for (int i = 0; i < graphsList.count(); ++i) {
-        Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
+        if (Graph *g = qobject_cast<Graph *>(graphsList.at(i)))
+            allGraphs.append(g);
+    }
+
+    int panelIdx = 0;
+    for (Graph *gr : allGraphs) {
         if (!gr || !gr->plotWidget())
             continue;
-        if (gr->linkedParentLayer() || d_inset_specs.contains(gr))
+        if (gr->linkedParentLayer() || ml->isInsetLayer(gr))
             continue;
 
         Plot *plot = gr->plotWidget();
-        plot->updateLayout();
+        if (updateLayouts)
+            plot->updateLayout();
         const QRect innerCanvas = plot->plotLayout()->canvasRect().translated(gr->pos());
         if (innerCanvas.width() < 20 || innerCanvas.height() < 20) {
             ++panelIdx;
             continue;
         }
 
-        double pt = double(d_panel_label_font_pt);
+        double pt = double(fontPt);
         if (pt <= 0.0) {
             const QFont tf = gr->axisTitleFont(QwtPlot::yLeft);
             const double titlePt =
@@ -3266,14 +3360,14 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
         fnt.setItalic(false);
         fnt.setBold(false);
         fnt.setHintingPreference(QFont::PreferNoHinting);
+        // Exports run at 100 % (ScopedUnzoomForExport), so this only enlarges the screen view.
         fnt = plot->displayFont(fnt);
         const QFontMetrics fm(fnt);
-        const QString text = formatPanelLabel(d_panel_label_pattern, panelIdx);
+        const QString text = formatPanelLabel(pattern, panelIdx);
         const int textW = qMax(12, fm.horizontalAdvance(text));
 
-        PanelInfo pi;
+        PanelLabelItem pi;
         pi.gr = gr;
-        pi.innerCanvas = innerCanvas;
         pi.fnt = fnt;
         pi.text = text;
         pi.textW = textW;
@@ -3285,7 +3379,7 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
         pi.cx = innerCanvas.left() + 8;
         pi.cy = innerCanvas.top() + 6 + pi.ascent;
 
-        if (d_panel_label_placement == PanelOutsideTopLeft) {
+        if (placement == MultiLayer::PanelOutsideTopLeft) {
             const int minOutsideDx = qMax(32, textW + 6);
             pi.cx = qMin(gr->pos().x() + 2, innerCanvas.left() - minOutsideDx);
             int baseCy = innerCanvas.top() - qMax(8, pi.descent + 4);
@@ -3304,11 +3398,34 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
                     || !gr->axisTitle(QwtPlot::xTop).trimmed().isEmpty())) {
                 baseCy = qMin(baseCy, gr->pos().y() - qMax(4, pi.descent + 2));
             }
+            if (const QwtTextLabel *tl = plot->titleLabel()) {
+                if (!tl->isHidden() && !tl->text().text().trimmed().isEmpty()) {
+                    const QRect tr = tl->textRect();
+                    const QPoint tlOrigin = gr->pos() + plot->pos() + tl->pos();
+                    const int titleTop =
+                            (tr.isValid() && !tr.isEmpty()) ? (tlOrigin.y() + tr.top()) : tlOrigin.y();
+                    baseCy = qMin(baseCy, titleTop - qMax(6, (pi.height - pi.ascent) + 6));
+                }
+            }
+            for (Graph *ch : allGraphs) {
+                if (!ch || ch == gr || ch->isHidden() || ch->linkedParentLayer() != gr
+                    || !ch->plotWidget()) {
+                    continue;
+                }
+                Plot *chPlot = ch->plotWidget();
+                if (updateLayouts)
+                    chPlot->updateLayout();
+                if (chPlot->axisEnabled(QwtPlot::xTop) && chPlot->axisScaleDraw(QwtPlot::xTop)
+                    && (chPlot->axisScaleDraw(QwtPlot::xTop)
+                                ->hasComponent(QwtAbstractScaleDraw::Labels)
+                        || !ch->axisTitle(QwtPlot::xTop).trimmed().isEmpty())) {
+                    baseCy = qMin(baseCy, ch->pos().y() - qMax(6, (pi.height - pi.ascent) + 6));
+                }
+            }
             pi.cy = baseCy;
-        } else if (d_panel_label_placement == PanelInsideTopLeft) {
+        } else if (placement == MultiLayer::PanelInsideTopLeft) {
             const QRectF srcCanvasRectF(innerCanvas);
             const QwtScaleMap xMap = plot->canvasMap(QwtPlot::xBottom);
-            const QwtScaleMap yMap = plot->canvasMap(QwtPlot::yLeft);
             QVector<QRectF> avoidBoxes;
             QVector<QLineF> avoidSegs;
             if (gr->isLegendVisible()) {
@@ -3327,17 +3444,17 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
                 if (!tr.isEmpty())
                     avoidBoxes.append(QRectF(tr.translated(innerCanvas.topLeft())));
             }
-            for (auto it = d_inset_specs.constBegin(); it != d_inset_specs.constEnd(); ++it) {
-                Graph *inset = it.key();
-                const InsetSpec &spec = it.value();
-                if (!inset || inset->isHidden() || spec.sourceLayer.data() != gr)
+            for (const PanelInsetAvoidSpec &spec : insetSpecs) {
+                Graph *inset = spec.inset;
+                if (!inset || inset->isHidden() || spec.sourceLayer != gr)
                     continue;
                 Plot *inPlot = inset->plotWidget();
                 if (inPlot) {
-                    inPlot->updateLayout();
+                    if (updateLayouts)
+                        inPlot->updateLayout();
                     avoidBoxes.append(QRectF(inset->pos(), inPlot->size()));
                 }
-                const int insetYAx = resolveInsetYAxis(inset, gr);
+                const int insetYAx = ml->resolveInsetYAxis(inset, gr);
                 const QwtScaleMap insetYMap = plot->canvasMap(insetYAx);
                 QRectF zoomData = spec.zoomDataRect;
                 if (inPlot) {
@@ -3400,10 +3517,11 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
                                 && QLineF(ip, l1.p2()).length() > 0.75)
                                 continue;
 #endif
-                            const int hits = (segIntersectsBox(l1, roiBox.adjusted(2, 2, -2, -2)) ? 1 : 0)
-                                    + (segIntersectsBox(l1, insetFrame.adjusted(2, 2, -2, -2)) ? 1 : 0)
-                                    + (segIntersectsBox(l2, roiBox.adjusted(2, 2, -2, -2)) ? 1 : 0)
-                                    + (segIntersectsBox(l2, insetFrame.adjusted(2, 2, -2, -2)) ? 1 : 0);
+                            const int hits =
+                                    (panelSegIntersectsBox(l1, roiBox.adjusted(2, 2, -2, -2)) ? 1 : 0)
+                                    + (panelSegIntersectsBox(l1, insetFrame.adjusted(2, 2, -2, -2)) ? 1 : 0)
+                                    + (panelSegIntersectsBox(l2, roiBox.adjusted(2, 2, -2, -2)) ? 1 : 0)
+                                    + (panelSegIntersectsBox(l2, insetFrame.adjusted(2, 2, -2, -2)) ? 1 : 0);
                             const double sc = hits * 1e6 + l1.length() + l2.length();
                             if (sc < bestScore) {
                                 bestScore = sc;
@@ -3423,7 +3541,7 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
                         return true;
                 }
                 for (const QLineF &sg : avoidSegs) {
-                    if (segIntersectsBox(sg, cBox))
+                    if (panelSegIntersectsBox(sg, cBox))
                         return true;
                 }
                 return false;
@@ -3464,26 +3582,51 @@ QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
             }
         }
 
-        panels.append(pi);
+        items.append(pi);
         ++panelIdx;
     }
 
-    if (d_panel_label_placement == PanelOutsideTopLeft && panels.size() > 1) {
+    if (placement == MultiLayer::PanelOutsideTopLeft && items.size() > 1) {
         QMap<int, int> colMinCx;
         QMap<int, int> rowMinCy;
-        for (const PanelInfo &pi : panels) {
+        for (const PanelLabelItem &pi : items) {
             colMinCx[pi.col] = colMinCx.contains(pi.col) ? qMin(colMinCx[pi.col], pi.cx) : pi.cx;
             rowMinCy[pi.row] = rowMinCy.contains(pi.row) ? qMin(rowMinCy[pi.row], pi.cy) : pi.cy;
         }
-        for (PanelInfo &pi : panels) {
+        for (PanelLabelItem &pi : items) {
             pi.cx = colMinCx[pi.col];
             pi.cy = rowMinCy[pi.row];
         }
     }
 
+    return items;
+}
+
+} // namespace
+
+QVector<MultiLayer::PanelLabelBox> MultiLayer::panelLabelBoxes() const
+{
+    if (!d_panel_labels_enabled || graphsList.isEmpty())
+        return {};
+
+    QVector<PanelInsetAvoidSpec> insets;
+    insets.reserve(d_inset_specs.size());
+    for (auto it = d_inset_specs.constBegin(); it != d_inset_specs.constEnd(); ++it) {
+        PanelInsetAvoidSpec s;
+        s.inset = it.key();
+        s.sourceLayer = it.value().sourceLayer.data();
+        s.zoomDataRect = it.value().zoomDataRect;
+        s.showConnectors = it.value().showConnectors;
+        insets.append(s);
+    }
+
+    const QVector<PanelLabelItem> panels = computePanelLabelItems(
+            this, graphsList, insets, panelLabelGridCells(true), d_panel_label_placement,
+            d_panel_label_pattern, d_panel_label_font_pt, true);
+
     QVector<PanelLabelBox> boxes;
     boxes.reserve(panels.size());
-    for (const PanelInfo &pi : panels) {
+    for (const PanelLabelItem &pi : panels) {
         PanelLabelBox pb;
         pb.graph = pi.gr;
         pb.row = pi.row;
@@ -3498,296 +3641,26 @@ void MultiLayer::drawPanelLabels(QPainter *painter, const QPoint &originOffset) 
     if (!d_panel_labels_enabled || !painter || graphsList.isEmpty())
         return;
 
-    auto segIntersectsBox = [](const QLineF &seg, const QRectF &box) -> bool {
-        if (box.isEmpty())
-            return false;
-        const QRectF padBox = box.adjusted(-3.0, -3.0, 3.0, 3.0);
-        if (padBox.contains(seg.p1()) || padBox.contains(seg.p2())
-            || padBox.contains(seg.pointAt(0.5))) {
-            return true;
-        }
-        const QLineF edges[4] = {
-            QLineF(padBox.topLeft(), padBox.topRight()),
-            QLineF(padBox.topRight(), padBox.bottomRight()),
-            QLineF(padBox.bottomRight(), padBox.bottomLeft()),
-            QLineF(padBox.bottomLeft(), padBox.topLeft()),
-        };
-        for (const QLineF &e : edges) {
-            QPointF ip;
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-            if (seg.intersects(e, &ip) == QLineF::BoundedIntersection)
-                return true;
-#else
-            if (seg.intersect(e, &ip) == QLineF::BoundedIntersection)
-                return true;
-#endif
-        }
-        return false;
-    };
+    QVector<PanelInsetAvoidSpec> insets;
+    insets.reserve(d_inset_specs.size());
+    for (auto it = d_inset_specs.constBegin(); it != d_inset_specs.constEnd(); ++it) {
+        PanelInsetAvoidSpec s;
+        s.inset = it.key();
+        s.sourceLayer = it.value().sourceLayer.data();
+        s.zoomDataRect = it.value().zoomDataRect;
+        s.showConnectors = it.value().showConnectors;
+        insets.append(s);
+    }
 
-    struct PanelDrawItem {
-        QFont fnt;
-        QString text;
-        int ascent = 10;
-        int cx = 0;
-        int cy = 0;
-        int col = 0;
-        int row = 0;
-    };
+    const bool updateLayouts = painter->device() && painter->device()->devType() != QInternal::Widget;
+    const QVector<PanelLabelItem> items = computePanelLabelItems(
+            this, graphsList, insets, panelLabelGridCells(updateLayouts), d_panel_label_placement,
+            d_panel_label_pattern, d_panel_label_font_pt, updateLayouts);
 
     painter->save();
     painter->setRenderHint(QPainter::TextAntialiasing, true);
-
-    QVector<PanelDrawItem> items;
-    const QHash<Graph *, QPoint> cells = panelLabelGridCells(
-            painter->device() && painter->device()->devType() != QInternal::Widget);
-    int panelIdx = 0;
-    for (int i = 0; i < graphsList.count(); ++i) {
-        Graph *gr = qobject_cast<Graph *>(graphsList.at(i));
-        if (!gr || !gr->plotWidget())
-            continue;
-        if (gr->linkedParentLayer() || d_inset_specs.contains(gr))
-            continue;
-
-        Plot *plot = gr->plotWidget();
-        if (painter->device() && painter->device()->devType() != QInternal::Widget)
-            plot->updateLayout();
-        const QRect innerCanvas = plot->plotLayout()->canvasRect().translated(gr->pos());
-        if (innerCanvas.width() < 20 || innerCanvas.height() < 20) {
-            ++panelIdx;
-            continue;
-        }
-
-        double pt = double(d_panel_label_font_pt);
-        if (pt <= 0.0) {
-            const QFont tf = gr->axisTitleFont(QwtPlot::yLeft);
-            const double titlePt =
-                    (tf.pointSizeF() > 0.0) ? tf.pointSizeF() : double(tf.pointSize());
-            pt = (titlePt > 0.0) ? qBound(9.0, titlePt >= 24.0 ? titlePt : titlePt + 1.0, 40.0)
-                                 : 12.0;
-        }
-
-        QFont fnt(QStringLiteral("Arial"));
-        fnt.setPointSizeF(pt);
-        fnt.setWeight(QFont::Normal);
-        fnt.setItalic(false);
-        fnt.setBold(false);
-        fnt.setHintingPreference(QFont::PreferNoHinting);
-        // Exports run at 100 % (ScopedUnzoomForExport), so this only enlarges the screen view.
-        fnt = plot->displayFont(fnt);
-
-        const QString text = formatPanelLabel(d_panel_label_pattern, panelIdx);
-        const QFontMetrics fm(fnt);
-        const int textW = qMax(12, fm.horizontalAdvance(text));
-
-        PanelDrawItem item;
-        item.fnt = fnt;
-        item.text = text;
-        item.ascent = fm.ascent();
-        item.col = cells.value(gr).x();
-        item.row = cells.value(gr).y();
-        item.cx = innerCanvas.left() + 8;
-        item.cy = innerCanvas.top() + 6 + fm.ascent();
-
-        if (d_panel_label_placement == PanelOutsideTopLeft) {
-            const int minOutsideDx = qMax(32, textW + 6);
-            item.cx = qMin(gr->pos().x() + 2, innerCanvas.left() - minOutsideDx);
-            int baseCy = innerCanvas.top() - qMax(8, fm.descent() + 4);
-            if (plot->axisEnabled(QwtPlot::yLeft)) {
-                const int yTitleSpan = plot->axisTitle(QwtPlot::yLeft)
-                                               .textSize(plot->displayFont(
-                                                       gr->axisTitleFont(QwtPlot::yLeft)))
-                                               .width();
-                if (yTitleSpan > 0 && item.cx + textW >= gr->pos().x() - 6) {
-                    const int yTitleTop = innerCanvas.center().y() - (yTitleSpan + 1) / 2;
-                    baseCy = qMin(baseCy, yTitleTop - qMax(6, fm.descent() + 3));
-                }
-            }
-            if (plot->axisEnabled(QwtPlot::xTop) && plot->axisScaleDraw(QwtPlot::xTop)
-                && (plot->axisScaleDraw(QwtPlot::xTop)->hasComponent(QwtAbstractScaleDraw::Labels)
-                    || !gr->axisTitle(QwtPlot::xTop).trimmed().isEmpty())) {
-                baseCy = qMin(baseCy, gr->pos().y() - qMax(4, fm.descent() + 2));
-            }
-            item.cy = baseCy;
-        } else if (d_panel_label_placement == PanelInsideTopLeft) {
-            const QRectF srcCanvasRectF(innerCanvas);
-            const QwtScaleMap xMap = plot->canvasMap(QwtPlot::xBottom);
-            const QwtScaleMap yMap = plot->canvasMap(QwtPlot::yLeft);
-            QVector<QRectF> avoidBoxes;
-            QVector<QLineF> avoidSegs;
-            if (gr->isLegendVisible()) {
-                if (Legend *leg = gr->legend()) {
-                    const QRect lr = leg->rect();
-                    if (!lr.isEmpty())
-                        avoidBoxes.append(QRectF(lr.translated(innerCanvas.topLeft())));
-                }
-            }
-            const QVector<int> txtKeys = gr->textMarkerKeys();
-            for (int tid : txtKeys) {
-                Legend *tm = gr->textMarker(tid);
-                if (!tm || !tm->isVisible() || tm == gr->legend())
-                    continue;
-                const QRect tr = tm->rect();
-                if (!tr.isEmpty())
-                    avoidBoxes.append(QRectF(tr.translated(innerCanvas.topLeft())));
-            }
-            for (auto it = d_inset_specs.constBegin(); it != d_inset_specs.constEnd(); ++it) {
-                Graph *inset = it.key();
-                const InsetSpec &spec = it.value();
-                if (!inset || inset->isHidden() || spec.sourceLayer.data() != gr)
-                    continue;
-                Plot *inPlot = inset->plotWidget();
-                if (inPlot) {
-                    if (painter->device() && painter->device()->devType() != QInternal::Widget)
-                        inPlot->updateLayout();
-                    avoidBoxes.append(QRectF(inset->pos(), inPlot->size()));
-                }
-                const int insetYAx = resolveInsetYAxis(inset, gr);
-                const QwtScaleMap insetYMap = plot->canvasMap(insetYAx);
-                QRectF zoomData = spec.zoomDataRect;
-                if (inPlot) {
-                    const QwtScaleDiv *ixSd = inPlot->axisScaleDiv(QwtPlot::xBottom);
-                    const QwtScaleDiv *iySd = inPlot->axisScaleDiv(insetYAx);
-                    if (ixSd && iySd) {
-                        const double xLo = qMin(ixSd->lowerBound(), ixSd->upperBound());
-                        const double xHi = qMax(ixSd->lowerBound(), ixSd->upperBound());
-                        const double yLo = qMin(iySd->lowerBound(), iySd->upperBound());
-                        const double yHi = qMax(iySd->lowerBound(), iySd->upperBound());
-                        if (std::isfinite(xLo) && std::isfinite(xHi) && std::isfinite(yLo)
-                            && std::isfinite(yHi) && (xHi > xLo + 1e-15 || yHi > yLo + 1e-15)) {
-                            zoomData = QRectF(QPointF(xLo, yLo), QPointF(xHi, yHi));
-                        }
-                    }
-                }
-                if (zoomData.isEmpty() && qAbs(zoomData.width()) <= 1e-15
-                    && qAbs(zoomData.height()) <= 1e-15)
-                    continue;
-                const double rx0 = innerCanvas.left() + xMap.xTransform(zoomData.left());
-                const double rx1 = innerCanvas.left() + xMap.xTransform(zoomData.right());
-                const double ry0 = innerCanvas.top() + insetYMap.xTransform(zoomData.top());
-                const double ry1 = innerCanvas.top() + insetYMap.xTransform(zoomData.bottom());
-                if (!std::isfinite(rx0) || !std::isfinite(rx1) || !std::isfinite(ry0)
-                    || !std::isfinite(ry1))
-                    continue;
-                const QRectF rawRoi(QPointF(qMin(rx0, rx1), qMin(ry0, ry1)),
-                                    QPointF(qMax(rx0, rx1), qMax(ry0, ry1)));
-                const QRectF roiBox = rawRoi.intersected(srcCanvasRectF);
-                if (roiBox.width() < 2.0 || roiBox.height() < 2.0)
-                    continue;
-                avoidBoxes.append(roiBox);
-
-                if (spec.showConnectors && inPlot) {
-                    const QRect inCanvasLocal = inPlot->plotLayout()->canvasRect();
-                    if (inCanvasLocal.width() >= 12 && inCanvasLocal.height() >= 12) {
-                        const QRectF insetFrame(inCanvasLocal.translated(inset->pos()));
-                        const QPointF rC[4] = { roiBox.topLeft(), roiBox.topRight(),
-                                                roiBox.bottomRight(), roiBox.bottomLeft() };
-                        const QPointF iC[4] = { insetFrame.topLeft(), insetFrame.topRight(),
-                                                insetFrame.bottomRight(), insetFrame.bottomLeft() };
-                        struct PairIdx { int r1, i1, r2, i2; };
-                        static const PairIdx kP[6] = { { 1, 0, 2, 3 }, { 0, 1, 3, 2 },
-                                                       { 0, 3, 1, 2 }, { 3, 0, 2, 1 },
-                                                       { 0, 0, 2, 2 }, { 3, 3, 1, 1 } };
-                        int bestP = 0;
-                        double bestScore = 1e30;
-                        for (int p = 0; p < 6; ++p) {
-                            const QLineF l1(rC[kP[p].r1], iC[kP[p].i1]);
-                            const QLineF l2(rC[kP[p].r2], iC[kP[p].i2]);
-                            QPointF ip;
-#if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
-                            if (l1.intersects(l2, &ip) == QLineF::BoundedIntersection
-                                && QLineF(ip, l1.p1()).length() > 0.75
-                                && QLineF(ip, l1.p2()).length() > 0.75)
-                                continue;
-#else
-                            if (l1.intersect(l2, &ip) == QLineF::BoundedIntersection
-                                && QLineF(ip, l1.p1()).length() > 0.75
-                                && QLineF(ip, l1.p2()).length() > 0.75)
-                                continue;
-#endif
-                            const int hits = (segIntersectsBox(l1, roiBox.adjusted(2, 2, -2, -2)) ? 1 : 0)
-                                    + (segIntersectsBox(l1, insetFrame.adjusted(2, 2, -2, -2)) ? 1 : 0)
-                                    + (segIntersectsBox(l2, roiBox.adjusted(2, 2, -2, -2)) ? 1 : 0)
-                                    + (segIntersectsBox(l2, insetFrame.adjusted(2, 2, -2, -2)) ? 1 : 0);
-                            const double sc = hits * 1e6 + l1.length() + l2.length();
-                            if (sc < bestScore) {
-                                bestScore = sc;
-                                bestP = p;
-                            }
-                        }
-                        avoidSegs.append(QLineF(rC[kP[bestP].r1], iC[kP[bestP].i1]));
-                        avoidSegs.append(QLineF(rC[kP[bestP].r2], iC[kP[bestP].i2]));
-                    }
-                }
-            }
-
-            auto hitsAny = [&](int testCx, int testCy) -> bool {
-                const QRectF cBox(testCx - 4, testCy - fm.ascent() - 4, textW + 8, fm.height() + 8);
-                for (const QRectF &b : avoidBoxes) {
-                    if (b.intersects(cBox))
-                        return true;
-                }
-                for (const QLineF &sg : avoidSegs) {
-                    if (segIntersectsBox(sg, cBox))
-                        return true;
-                }
-                return false;
-            };
-
-            if (hitsAny(item.cx, item.cy)) {
-                bool placed = false;
-                const int minX = innerCanvas.left() + 8;
-                const int maxX = qMax(minX, innerCanvas.right() - textW - 8);
-                const int minY = innerCanvas.top() + 6 + fm.ascent();
-                const int maxY = qMax(minY, innerCanvas.bottom() - 8);
-                for (int tx = minX; tx <= maxX && !placed; tx += 12) {
-                    if (!hitsAny(tx, item.cy)) {
-                        item.cx = tx;
-                        placed = true;
-                    }
-                }
-                for (int ty = minY + 12; ty <= maxY && !placed; ty += 12) {
-                    if (!hitsAny(minX, ty)) {
-                        item.cx = minX;
-                        item.cy = ty;
-                        placed = true;
-                    }
-                }
-                for (int ty = minY; ty <= maxY && !placed; ty += 14) {
-                    for (int tx = minX; tx <= maxX && !placed; tx += 14) {
-                        if (!hitsAny(tx, ty)) {
-                            item.cx = tx;
-                            item.cy = ty;
-                            placed = true;
-                        }
-                    }
-                }
-                if (!placed && !hitsAny(maxX, maxY)) {
-                    item.cx = maxX;
-                    item.cy = maxY;
-                }
-            }
-        }
-
-        items.append(item);
-        ++panelIdx;
-    }
-
-    if (d_panel_label_placement == PanelOutsideTopLeft && items.size() > 1) {
-        QMap<int, int> colMinCx;
-        QMap<int, int> rowMinCy;
-        for (const PanelDrawItem &it : items) {
-            colMinCx[it.col] = colMinCx.contains(it.col) ? qMin(colMinCx[it.col], it.cx) : it.cx;
-            rowMinCy[it.row] = rowMinCy.contains(it.row) ? qMin(rowMinCy[it.row], it.cy) : it.cy;
-        }
-        for (PanelDrawItem &it : items) {
-            it.cx = colMinCx[it.col];
-            it.cy = rowMinCy[it.row];
-        }
-    }
-
     painter->setPen(QColor(Qt::black));
-    for (const PanelDrawItem &it : items) {
+    for (const PanelLabelItem &it : items) {
         painter->setFont(it.fnt);
         const int tx = qMax(2, it.cx + originOffset.x());
         const int ty = qMax(it.ascent + 2, it.cy + originOffset.y());

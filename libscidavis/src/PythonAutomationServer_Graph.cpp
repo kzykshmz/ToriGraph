@@ -1316,6 +1316,102 @@ QString wrapTitleTextBalanced(const QString &rawTitle, const QFont &font, int ma
     return joined;
 }
 
+bool syncLinkedTopAxisTitleSpacing(MultiLayer *ml)
+{
+    if (!ml)
+        return false;
+    const QList<Graph *> layers = ml->layersList();
+    bool changed = false;
+    const int reqClear = std::max(8, qRound(8.0 * std::max(0.25, ml->pageZoom())));
+
+    for (Graph *pg : layers) {
+        if (!pg || pg->isHidden() || pg->linkedParentLayer() || ml->isInsetLayer(pg))
+            continue;
+        Plot *pPlot = pg->plotWidget();
+        if (!pPlot || !pPlot->plotLayout())
+            continue;
+        const bool hasTitle = !pPlot->title().text().trimmed().isEmpty();
+        int childTopAboveCanvas = 0;
+        if (hasTitle) {
+            for (Graph *ch : layers) {
+                if (!ch || ch == pg || ch->isHidden() || ch->linkedParentLayer() != pg)
+                    continue;
+                Plot *cPlot = ch->plotWidget();
+                if (!cPlot || !cPlot->plotLayout() || !cPlot->axisEnabled(QwtPlot::xTop))
+                    continue;
+                QwtScaleWidget *cSw = cPlot->axisWidget(QwtPlot::xTop);
+                if (!cSw || cSw->isHidden())
+                    continue;
+                const bool hasTopLabels = cSw->scaleDraw()
+                        && cSw->scaleDraw()->hasComponent(QwtAbstractScaleDraw::Labels);
+                const bool hasTopTitle = !ch->axisTitle(QwtPlot::xTop).trimmed().isEmpty();
+                if (!hasTopLabels && !hasTopTitle)
+                    continue;
+                cPlot->updateLayout();
+                QResizeEvent re(cSw->size(), cSw->size());
+                QCoreApplication::sendEvent(cSw, &re);
+                const QRect cCanvas = cPlot->plotLayout()->canvasRect();
+                if (cCanvas.isValid() && !cSw->geometry().isEmpty()) {
+                    childTopAboveCanvas = std::max(
+                            childTopAboveCanvas, cCanvas.top() - cSw->geometry().top());
+                }
+            }
+        }
+
+        if (!hasTitle || childTopAboveCanvas <= 0) {
+            if (pPlot->property("_toriLinkedTopTitleSpacing").isValid()) {
+                if (pPlot->plotLayout()->spacing() != 5) {
+                    pPlot->plotLayout()->setSpacing(5);
+                    pPlot->updateLayout();
+                    changed = true;
+                }
+                pPlot->setProperty("_toriLinkedTopTitleSpacing", QVariant());
+            }
+            continue;
+        }
+
+        pPlot->updateLayout();
+        const QRect pCanvas = pPlot->plotLayout()->canvasRect();
+        const int curSpacing = pPlot->plotLayout()->spacing();
+        const QwtTextLabel *tl = pPlot->titleLabel();
+        const int pTitleBottom =
+                (tl && !tl->isHidden()) ? (tl->y() + tl->height()) : pCanvas.top();
+        const int pNonSpacingTop = std::max(0, (pCanvas.top() - pTitleBottom) - curSpacing);
+        const int neededSpacing = std::max(5, childTopAboveCanvas - pNonSpacingTop + reqClear + 4);
+        if (curSpacing != neededSpacing
+            || !pPlot->property("_toriLinkedTopTitleSpacing").isValid()) {
+            pPlot->plotLayout()->setSpacing(neededSpacing);
+            pPlot->setProperty("_toriLinkedTopTitleSpacing", true);
+            pPlot->updateLayout();
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+void relayoutAfterTopTitleSpacing(MultiLayer *ml)
+{
+    if (!ml)
+        return;
+    for (Graph *lg : ml->layersList()) {
+        if (lg)
+            lg->syncCustomAndWeibullAxes();
+    }
+    if (ml->pageViewMode() || ml->pageUnit() != MultiLayer::UnitPx)
+        ml->fitLayersToPage();
+    else
+        ml->arrangeLayers(false, false);
+    for (Graph *lg : ml->layersList()) {
+        if (lg && !lg->linkedParentLayer())
+            lg->syncChildLinkedLayers();
+    }
+    for (Graph *lg : ml->layersList()) {
+        if (lg)
+            lg->replot();
+    }
+    ml->syncChildOverlayAndInsetGeometries();
+}
+
 } // namespace
 
 namespace rpc_internal {
@@ -1781,6 +1877,12 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
             }
             if (shrunkAnyTitle && (ml->pageViewMode() || ml->pageUnit() != MultiLayer::UnitPx))
                 ml->fitLayersToPage();
+        }
+
+        if (syncLinkedTopAxisTitleSpacing(ml)) {
+            relayoutAfterTopTitleSpacing(ml);
+            actionsTaken.append(
+                    QStringLiteral("Reserved top headroom for GraphTitle above linked xTop axis"));
         }
 
         // Stage 4: TICK_LABEL_COLLISION (4-rung escalation ladder)
@@ -3246,6 +3348,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     return true;
                 }
 
+                if (primaryIndices.isEmpty())
+                    return false;
                 Graph *pg = layers[primaryIndices.first()];
                 const QRect curFrame = pg ? MultiLayer::layerFrameRect(pg) : QRect();
                 if (!pg || !curFrame.isValid() || curFrame.isEmpty())
@@ -3367,6 +3471,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         tg->setTitle(wrapped);
                         tg->setTitleFont(tf1x);
                         tg->replot();
+                        tg->syncChildLinkedLayers();
+                        ml->syncChildOverlayAndInsetGeometries();
                         actionsTaken.append(
                                 QStringLiteral("Wrapped graph title on layer %1 for outer page clearance")
                                         .arg(targetLayerIdx));
@@ -3384,6 +3490,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             tg->setTitle(zWrapped);
                             tg->setTitleFont(tf1x);
                             tg->replot();
+                            tg->syncChildLinkedLayers();
+                            ml->syncChildOverlayAndInsetGeometries();
                             actionsTaken.append(
                                     QStringLiteral("Wrapped graph title on layer %1 for outer page clearance")
                                             .arg(targetLayerIdx));
@@ -3400,6 +3508,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             tg->setTitleFont(tf1x);
                             tg->replot();
                         }
+                        tg->syncChildLinkedLayers();
+                        ml->syncChildOverlayAndInsetGeometries();
                         actionsTaken.append(
                                 QStringLiteral("Reduced graph title font to %1 pt on layer %2 for outer page clearance")
                                         .arg(nextPt, 0, 'f', 1)
@@ -3462,6 +3572,29 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     }
                     if (healOuterPageClearance(lintRep))
                         continue;
+                    bool hasGraphTitleAxisOverlap = false;
+                    for (const LayoutLint::Problem &p : lintRep.problems) {
+                        if (p.kind == LayoutLint::ProblemKind::Overlap
+                            && (p.element.kind == LayoutLint::ElementKind::GraphTitle
+                                || p.other.kind == LayoutLint::ElementKind::GraphTitle)) {
+                            const LayoutLint::ElementKind ok =
+                                    (p.element.kind == LayoutLint::ElementKind::GraphTitle)
+                                    ? p.other.kind
+                                    : p.element.kind;
+                            if (ok == LayoutLint::ElementKind::AxisTitle
+                                || ok == LayoutLint::ElementKind::TickLabel) {
+                                hasGraphTitleAxisOverlap = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (hasGraphTitleAxisOverlap && syncLinkedTopAxisTitleSpacing(ml)) {
+                        relayoutAfterTopTitleSpacing(ml);
+                        actionsTaken.append(
+                                QStringLiteral("Adjusted GraphTitle spacing above linked xTop axis"));
+                        lintRep = LayoutLint::check(ml);
+                        continue;
+                    }
                     bool healedOne = false;
                     for (const LayoutLint::Problem &p : lintRep.problems) {
                         const int li = p.element.layer - 1;
@@ -4603,6 +4736,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                     parseColorValue(params.value(QStringLiteral("color")), QColor(Qt::black)));
         }
         g->replot();
+        if (syncLinkedTopAxisTitleSpacing(ml))
+            relayoutAfterTopTitleSpacing(ml);
         undoGuard.commit();
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("graph")] = ml->name();
