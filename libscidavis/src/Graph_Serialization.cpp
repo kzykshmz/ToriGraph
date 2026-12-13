@@ -909,10 +909,16 @@ QString Graph::saveToString(bool saveAsTemplate)
         QStringList alphaParts;
         QStringList widthParts;
         QStringList stackParts;
+        QStringList noLegendParts;
+        QStringList fitCurveParts;
         for (int ci = 0; ci < n_curves; ++ci) {
             QwtPlotCurve *cv = curve(ci);
             if (!cv)
                 continue;
+            if (!cv->testItemAttribute(QwtPlotItem::Legend))
+                noLegendParts << QString::number(ci);
+            if (d_fit_curves.contains(cv))
+                fitCurveParts << QString::number(ci);
             const double lw = cv->pen().widthF();
             const double sw = cv->symbol().pen().widthF();
             if (lw > 0.0 || sw > 0.0) {
@@ -961,6 +967,10 @@ QString Graph::saveToString(bool saveAsTemplate)
         if (!widthParts.isEmpty())
             legAnchorAttr += QString(" curveWidths=\"%1\"").arg(widthParts.join(";"));
         legAnchorAttr += QString(" textAuto=\"%1\"").arg(textAutoParts.join(";"));
+        if (!noLegendParts.isEmpty())
+            legAnchorAttr += QString(" curveNoLegend=\"%1\"").arg(noLegendParts.join(";"));
+        if (!fitCurveParts.isEmpty())
+            legAnchorAttr += QString(" fitCurves=\"%1\"").arg(fitCurveParts.join(";"));
         legAnchorAttr += QString(" legendPinned=\"%1\"").arg(d_legend_frame_pinned ? 1 : 0);
         if (d_legend_rel_pos_valid && std::isfinite(d_legend_rel_pos.x())
             && std::isfinite(d_legend_rel_pos.y())) {
@@ -2434,6 +2444,28 @@ bool Graph::restorePhase5Tag(const QString &line)
                 if (pc && vals.size() >= 3) {
                     pc->setStackNormalize01(vals[2].toInt() != 0);
                     pc->setStackOffset(vals[0].toDouble(), vals[1].toDouble());
+                }
+            }
+        }
+        const QString curveNoLegend = attrs.value("curveNoLegend");
+        if (!curveNoLegend.isEmpty()) {
+            for (const QString &tok : curveNoLegend.split(';', Qt::SkipEmptyParts)) {
+                bool okIdx = false;
+                const int ci = tok.toInt(&okIdx);
+                if (okIdx) {
+                    if (QwtPlotCurve *cv = curve(ci))
+                        cv->setItemAttribute(QwtPlotItem::Legend, false);
+                }
+            }
+        }
+        const QString fitCurvesAttr = attrs.value("fitCurves");
+        if (!fitCurvesAttr.isEmpty()) {
+            for (const QString &tok : fitCurvesAttr.split(';', Qt::SkipEmptyParts)) {
+                bool okIdx = false;
+                const int ci = tok.toInt(&okIdx);
+                if (okIdx) {
+                    if (QwtPlotCurve *cv = curve(ci))
+                        addFitCurve(cv);
                 }
             }
         }

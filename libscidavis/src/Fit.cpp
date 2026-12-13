@@ -4786,10 +4786,6 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
         predLower[k] = Y_hat[k] - t_pred * std::sqrt(var_pred);
     }
 
-    // Preserve the graph legend text so band boundaries do not pollute the legend with 4 extra rows.
-    Legend *existingLegend = d_graph->legend();
-    const QString savedLegendText = existingLegend ? existingLegend->text() : QString();
-
     auto insertBandCurve = [this](const QString &exactTitle, const std::vector<double> &Xb,
                                   const std::vector<double> &Yb, const QColor &col,
                                   Qt::PenStyle penStyle) {
@@ -4853,8 +4849,6 @@ void Fit::addConfidenceAndPredictionBands(const std::vector<double> &solverPar)
                         Qt::DashLine);
     }
 
-    if (existingLegend && d_graph->legend() == existingLegend)
-        existingLegend->setText(savedLegendText);
     d_graph->replot();
 }
 

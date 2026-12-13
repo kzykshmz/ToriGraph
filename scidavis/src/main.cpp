@@ -536,6 +536,16 @@ int main(int argc, char **argv)
 
         QPointer<ApplicationWindow> mw = new ApplicationWindow;
         mw->setHeadlessMode(headlessMode);
+        // Apply --lang/-l before applyUserSettings() and newTable() so cold-start default names
+        // (project "untitled", initial worksheet "Table1") follow the requested CLI language.
+        for (const QString &arg : filteredArgs) {
+            if (arg.startsWith(QLatin1String("--lang="))
+                || arg.startsWith(QLatin1String("-l="))) {
+                const QString locale = arg.mid(arg.indexOf(QLatin1Char('=')) + 1).trimmed();
+                if (!locale.isEmpty())
+                    mw->switchToLanguage(locale);
+            }
+        }
         mw->applyUserSettings();
         for (int ai = 0; ai < filteredArgs.size(); ++ai) {
             const QString &arg = filteredArgs.at(ai);

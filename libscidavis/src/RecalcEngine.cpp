@@ -2486,49 +2486,87 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     link.outCurveTitle = primaryTitle;
     link.extraCurveTitles.clear();
-    for (int k = 1; k < addedCurves.size(); ++k)
-        link.extraCurveTitles.append(addedCurves[k]->title().text());
+    static const QStringList kBandCurveSuffixes = { QStringLiteral("_PredUpper"),
+                                                  QStringLiteral("_PredLower"),
+                                                  QStringLiteral("_ConfUpper"),
+                                                  QStringLiteral("_ConfLower") };
+    for (int k = 1; k < addedCurves.size(); ++k) {
+        QwtPlotCurve *ec = addedCurves[k];
+        const QString ecTitle = ec->title().text();
+        link.extraCurveTitles.append(ecTitle);
+        for (const QString &sfx : kBandCurveSuffixes) {
+            if (ecTitle.endsWith(sfx) && ecTitle.size() > sfx.size()) {
+                ec->setItemAttribute(QwtPlotItem::Legend, false);
+                break;
+            }
+        }
+    }
     link.lastError.clear();
 
     const QString targetLegendLabel =
             !oldLegendLabel.isEmpty() ? oldLegendLabel : preferredTitle;
-    if (!targetLegendLabel.isEmpty()) {
-        if (Legend *leg = g->legend()) {
-            const int finalIdx = indexOfCurvePtr(g, newPrimary);
-            if (finalIdx >= 0) {
-                const QString nStr = QString::number(finalIdx + 1);
-                const QString txt = leg->text();
-                const bool trailingNl = txt.endsWith(QLatin1Char('\n'));
-                const QString core = trailingNl ? txt.chopped(1) : txt;
-                QStringList legLines = core.split(QLatin1Char('\n'));
-                bool changed = false;
-                for (QString &ln : legLines) {
-                    const QString cPfx = QStringLiteral("\\c{%1}").arg(nStr);
-                    const QString pPfx = QStringLiteral("\\p{%1}").arg(nStr);
-                    const QString lPfx = QStringLiteral("\\l(%1)").arg(nStr);
-                    QString pfx;
-                    if (ln.startsWith(cPfx))
-                        pfx = cPfx;
-                    else if (ln.startsWith(pPfx))
-                        pfx = pPfx;
-                    else if (ln.startsWith(lPfx))
-                        pfx = lPfx;
-                    if (!pfx.isEmpty()) {
-                        const QString rep = pfx + targetLegendLabel;
+    if (Legend *leg = g->legend()) {
+        const int finalIdx = indexOfCurvePtr(g, newPrimary);
+        const QString txt = leg->text();
+        const bool trailingNl = txt.endsWith(QLatin1Char('\n'));
+        const QString core = trailingNl ? txt.chopped(1) : txt;
+        QStringList legLines = core.isEmpty() ? QStringList() : core.split(QLatin1Char('\n'));
+        static const QRegularExpression kLegendTokenRx(
+                QStringLiteral(R"(^(?:\\c\{(\d+)\}|\\p\{(\d+)\}|\\l\((\d+)\)))"));
+        bool changed = false;
+
+        // Strip any stale legend lines pointing to curves excluded from the legend (e.g.
+        // CI/PI band curves) or out-of-range curve indices, and keep at most one line per
+        // curve index for the recalculated primary curve.
+        QStringList filteredLines;
+        filteredLines.reserve(legLines.size());
+        bool foundPrimaryLine = false;
+        for (QString ln : legLines) {
+            const QRegularExpressionMatch m = kLegendTokenRx.match(ln);
+            if (m.hasMatch()) {
+                int oneBased = -1;
+                for (int cap = 1; cap <= 3; ++cap) {
+                    if (!m.captured(cap).isEmpty()) {
+                        oneBased = m.captured(cap).toInt();
+                        break;
+                    }
+                }
+                const int ci = oneBased - 1;
+                if (ci >= 0 && ci < g->curves()) {
+                    QwtPlotCurve *cv = g->curve(ci);
+                    if (cv && !cv->testItemAttribute(QwtPlotItem::Legend)) {
+                        changed = true;
+                        continue;
+                    }
+                }
+                if (finalIdx >= 0 && ci == finalIdx) {
+                    if (foundPrimaryLine) {
+                        changed = true;
+                        continue;
+                    }
+                    foundPrimaryLine = true;
+                    if (!targetLegendLabel.isEmpty()) {
+                        const QString rep = m.captured(0) + targetLegendLabel;
                         if (ln != rep) {
                             ln = rep;
                             changed = true;
                         }
-                        break;
                     }
                 }
-                if (changed) {
-                    QString updated = legLines.join(QLatin1Char('\n'));
-                    if (trailingNl)
-                        updated.append(QLatin1Char('\n'));
-                    leg->setText(updated);
-                }
             }
+            filteredLines.append(ln);
+        }
+        if (finalIdx >= 0 && !foundPrimaryLine && !targetLegendLabel.isEmpty()
+            && newPrimary->testItemAttribute(QwtPlotItem::Legend)) {
+            filteredLines.append(
+                    QStringLiteral("\\c{%1}%2").arg(finalIdx + 1).arg(targetLegendLabel));
+            changed = true;
+        }
+        if (changed) {
+            QString updated = filteredLines.join(QLatin1Char('\n'));
+            if (trailingNl && !updated.isEmpty())
+                updated.append(QLatin1Char('\n'));
+            leg->setText(updated);
         }
     }
 

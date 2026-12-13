@@ -1116,7 +1116,8 @@ void Graph::insertPlotItem(QwtPlotItem *i, int type)
     c_keys[n_curves - 1] = d_plot->insertCurve(i);
     syncCurveZOrder();
 
-    if (i->rtti() != QwtPlotItem::Rtti_PlotSpectrogram)
+    if (i->rtti() != QwtPlotItem::Rtti_PlotSpectrogram
+        && i->testItemAttribute(QwtPlotItem::Legend))
         addLegendItem(i->title().text());
 }
 
@@ -3122,7 +3123,7 @@ void Graph::guessUniqueCurveLayout(int &colorIndex, int &symbolIndex)
 
 void Graph::addFitCurve(QwtPlotCurve *c)
 {
-    if (c)
+    if (c && !d_fit_curves.contains(c))
         d_fit_curves << c;
 }
 

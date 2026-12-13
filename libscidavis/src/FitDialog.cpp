@@ -547,9 +547,12 @@ void FitDialog::initFitPage()
     hbox1->addWidget(gb2);
     hbox1->addWidget(gb3);
 
-    QHBoxLayout *hbox2 = new QHBoxLayout();
-    hbox2->addWidget(new QLabel(tr("Weighting / Y Error")));
+    QGridLayout *gl4 = new QGridLayout();
+    gl4->addWidget(new QLabel(tr("Weighting / Y Error")), 0, 0);
     boxYErrorSource = new QComboBox();
+    boxYErrorSource->setObjectName(QStringLiteral("fitYErrorSourceBox"));
+    boxYErrorSource->setAccessibleName(tr("Weighting / Y Error"));
+    boxYErrorSource->setSizeAdjustPolicy(QComboBox::AdjustToContents);
     boxYErrorSource->addItem(tr("No Weighting (Errors Unknown)"));
     boxYErrorSource->addItem(tr("Instrumental (Associated Y Error)"));
     boxYErrorSource->addItem(tr("Statistical (Poisson 1/|Y|)"));
@@ -557,16 +560,30 @@ void FitDialog::initFitPage()
     boxYErrorSource->addItem(tr("Direct Weighting (w = col)"));
     boxYErrorSource->addItem(tr("Proportional (w = 1/Y^2)"));
     boxYErrorSource->addItem(tr("Variance (w = 1/s^2 col)"));
-    hbox2->addWidget(boxYErrorSource);
-    QGroupBox *gb4 = new QGroupBox();
-    gb4->setLayout(hbox2);
+    gl4->addWidget(boxYErrorSource, 0, 1, 1, 2);
 
     tableNamesBox = new QComboBox();
+    tableNamesBox->setObjectName(QStringLiteral("fitErrorTableBox"));
+    tableNamesBox->setAccessibleName(tr("Error Table"));
+    tableNamesBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    tableNamesBox->setMinimumContentsLength(22);
+    tableNamesBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     tableNamesBox->setEnabled(false);
-    hbox2->addWidget(tableNamesBox);
+    gl4->addWidget(tableNamesBox, 1, 1);
+
     colNamesBox = new QComboBox();
+    colNamesBox->setObjectName(QStringLiteral("fitErrorColBox"));
+    colNamesBox->setAccessibleName(tr("Error Column"));
+    colNamesBox->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    colNamesBox->setMinimumContentsLength(12);
+    colNamesBox->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
     colNamesBox->setEnabled(false);
-    hbox2->addWidget(colNamesBox);
+    gl4->addWidget(colNamesBox, 1, 2);
+    gl4->setColumnStretch(1, 2);
+    gl4->setColumnStretch(2, 1);
+
+    QGroupBox *gb4 = new QGroupBox();
+    gb4->setLayout(gl4);
 
     QHBoxLayout *hboxActionsTop = new QHBoxLayout();
     hboxActionsTop->setSpacing(6);

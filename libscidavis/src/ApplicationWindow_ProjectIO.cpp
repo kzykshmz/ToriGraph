@@ -4389,7 +4389,25 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                     func_spec[fi] = future::Table::migrateLegacyLogToLn(func_spec.at(fi));
             }
 
+            auto isFitBandCurveTitle = [](const QString &title) -> bool {
+                static const QStringList suffixes = {
+                    QStringLiteral("_PredUpper"), QStringLiteral("_PredLower"),
+                    QStringLiteral("_ConfUpper"), QStringLiteral("_ConfLower")
+                };
+                for (const QString &sfx : suffixes) {
+                    if (title.endsWith(sfx) && title.size() > sfx.size())
+                        return true;
+                }
+                return false;
+            };
+
             bool fnLoaded = ag->insertFunctionCurve(app, func_spec, curve[2].toInt(), d_file_version);
+            if (fnLoaded) {
+                if (auto *fc = dynamic_cast<FunctionCurve *>(ag->curve(curveID))) {
+                    if (isFitBandCurveTitle(fc->title().text()))
+                        fc->setItemAttribute(QwtPlotItem::Legend, false);
+                }
+            }
             if (fnLoaded && !isModernFormulaLogBase10(app)) {
                 if (auto *fc = dynamic_cast<FunctionCurve *>(ag->curve(curveID))) {
                     QStringList fList = fc->formulas();
@@ -4436,8 +4454,9 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                 if (func_spec.size() > 1)
                     fc->setFormulas(func_spec.mid(1));
                 fc->setData(sampledX.constData(), sampledY.constData(), sampledX.size());
+                if (isFitBandCurveTitle(fName))
+                    fc->setItemAttribute(QwtPlotItem::Legend, false);
                 ag->insertPlotItem(fc, Graph::Line);
-                ag->addLegendItem(fc->legend());
                 fnLoaded = true;
             }
 
