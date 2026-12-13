@@ -851,16 +851,47 @@ Report check(MultiLayer *ml)
         QRect v = e.clip.isValid() ? e.rect.intersected(e.clip) : e.rect;
         visible[i] = v.adjusted(1, 1, -1, -1);
     }
+    const QList<Graph *> checkLayers = ml->layersList();
+    const double minHorizTickGapPx = 3.0 * qMax(0.25, ml->pageZoom());
     for (int i = 0; i < n; ++i) {
-        if (visible[i].isEmpty())
-            continue;
         const TextElement &a = rep.elements.at(i);
         for (int j = i + 1; j < n; ++j) {
-            if (visible[j].isEmpty())
-                continue;
             const TextElement &b = rep.elements.at(j);
             // the same text printed twice at the same place (twin-axis layers) is one text
             if (a.rect == b.rect && a.text == b.text)
+                continue;
+            // Same-axis horizontal tick labels must keep clear horizontal separation even when
+            // they only touch or have a < 3 px gap (which visible[]'s 1 px inset would hide).
+            if (a.kind == ElementKind::TickLabel && b.kind == ElementKind::TickLabel
+                && a.layer == b.layer && a.axis == b.axis
+                && (a.axis == QwtPlot::xBottom || a.axis == QwtPlot::xTop)
+                && qMin(a.rect.bottom(), b.rect.bottom()) >= qMax(a.rect.top(), b.rect.top())) {
+                bool unrotated = true;
+                if (a.layer >= 1 && a.layer <= checkLayers.size()) {
+                    if (Graph *lg = checkLayers.at(a.layer - 1))
+                        unrotated = (lg->labelsRotation(a.axis) == 0);
+                }
+                if (unrotated) {
+                    const TextElement &leftEl = (a.rect.left() <= b.rect.left()) ? a : b;
+                    const TextElement &rightEl = (a.rect.left() <= b.rect.left()) ? b : a;
+                    const int gapX =
+                            rightEl.rect.left() - (leftEl.rect.left() + leftEl.rect.width());
+                    if (double(gapX) < minHorizTickGapPx) {
+                        QRect gapArea = a.rect.intersected(b.rect);
+                        if (gapArea.isEmpty()) {
+                            const int x0 = qMin(leftEl.rect.left() + leftEl.rect.width(),
+                                                rightEl.rect.left());
+                            const int y0 = qMin(leftEl.rect.top(), rightEl.rect.top());
+                            const int y1 = qMax(leftEl.rect.top() + leftEl.rect.height(),
+                                                rightEl.rect.top() + rightEl.rect.height());
+                            gapArea = QRect(x0, y0, qMax(1, gapX), qMax(1, y1 - y0));
+                        }
+                        add(ProblemKind::Overlap, leftEl, rightEl, gapArea);
+                        continue;
+                    }
+                }
+            }
+            if (visible[i].isEmpty() || visible[j].isEmpty())
                 continue;
             const QRect inter = visible[i].intersected(visible[j]);
             if (inter.width() < 2 || inter.height() < 2)
@@ -1364,6 +1395,8 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
             break;
         changed = true;
         ml->syncChildOverlayAndInsetGeometries();
+        extern void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
+        pruneCrowdedLinkedHorizontalTicks(ml);
         if (layoutProblemCount(check(ml), ml) == 0)
             break;
     }
@@ -1384,6 +1417,8 @@ bool autoAdjustMargins(MultiLayer *ml, QString *message)
                 o.first->replot();
             }
             ml->syncChildOverlayAndInsetGeometries();
+            extern void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
+            pruneCrowdedLinkedHorizontalTicks(ml);
             changed = false;
             shrunk = false;
             after = check(ml);
@@ -1495,6 +1530,182 @@ void retranslateDeveloperMenuActions(QMenu *helpMenu)
     for (QAction *act : dev->actions()) {
         if (act && act->objectName() == QLatin1String("actionLayoutLintOverlay"))
             act->setText(tl("Show Layout Problems (Red Boxes)"));
+    }
+}
+
+namespace {
+
+int linkedTickRoundnessRank(double v)
+{
+    if (!std::isfinite(v))
+        return 100;
+    if (std::fabs(v) <= 1e-12)
+        return 0;
+    const double av = std::fabs(v);
+    const double k = std::floor(std::log10(av) + 1e-12);
+    const double p10 = std::pow(10.0, k);
+    double m = av / p10;
+    if (m >= 9.999999)
+        m *= 0.1;
+    struct MantRank
+    {
+        double m;
+        int r;
+    };
+    static const MantRank kMantissas[] = {
+        { 1.0, 0 },  { 5.0, 1 },  { 2.0, 2 },  { 3.0, 4 },  { 2.5, 5 },  { 4.0, 6 },
+        { 8.0, 7 },  { 6.0, 8 },  { 7.0, 9 },  { 1.5, 10 }, { 9.0, 11 }, { 1.2, 13 },
+        { 1.4, 14 }, { 1.6, 14 }, { 1.8, 14 }, { 3.5, 15 }, { 4.5, 15 }, { 5.5, 15 },
+        { 6.5, 15 }, { 7.5, 15 }, { 8.5, 15 }
+    };
+    for (const MantRank &mr : kMantissas) {
+        if (std::fabs(m - mr.m) <= 1e-6)
+            return mr.r;
+    }
+    return 20;
+}
+
+} // namespace
+
+//! Prunes crowded major ticks on linked horizontal axes (such as Arrhenius xTop) while
+//! preserving the FormulaLinkedScaleEngine and keeping at least ~6 px (at 1.0x) clearance.
+void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml)
+{
+    if (!ml)
+        return;
+    const double zoom = qMax(0.25, ml->pageZoom());
+    const double minClearancePx = 6.0 * zoom;
+    const double fallbackClearancePx = 3.0 * zoom;
+
+    for (Graph *g : ml->layersList()) {
+        if (!g || g->isHidden() || !g->linkedParentLayer() || !g->plotWidget())
+            continue;
+        if (g->isTernaryPlot() || g->isPolarPlot() || g->isPoleFigurePlot() || g->isPiePlot())
+            continue;
+        Plot *plt = g->plotWidget();
+        plt->updateLayout();
+        for (int ax : { QwtPlot::xTop, QwtPlot::xBottom }) {
+            if (!plt->axisEnabled(ax))
+                continue;
+            if (QwtScaleWidget *sw = plt->axisWidget(ax)) {
+                QResizeEvent re(sw->size(), sw->size());
+                QCoreApplication::sendEvent(sw, &re);
+            }
+        }
+
+        bool layerChanged = false;
+        for (int ax : { QwtPlot::xTop, QwtPlot::xBottom }) {
+            if (!plt->axisEnabled(ax) || g->labelsRotation(ax) != 0)
+                continue;
+            if (g->hasWeibullProbabilityAxis(ax) || g->hasCustomTickLabels(ax)
+                || g->hasColorScaleOnAxis(ax))
+                continue;
+            const QwtScaleDiv *sdiv = plt->axisScaleDiv(ax);
+            const QwtScaleDraw *sd = plt->axisScaleDraw(ax);
+            if (!sdiv || !sd || !sd->hasComponent(QwtAbstractScaleDraw::Labels))
+                continue;
+            const QwtValueList origMaj = sdiv->ticks(QwtScaleDiv::MajorTick);
+            if (origMaj.size() <= 2)
+                continue;
+
+            const QwtScaleWidget *sw = plt->axisWidget(ax);
+            const QFont axFont = sw ? sw->font() : plt->displayFont(g->axisFont(ax));
+            const double lo = qMin(sdiv->lowerBound(), sdiv->upperBound());
+            const double hi = qMax(sdiv->lowerBound(), sdiv->upperBound());
+            const double span = hi - lo;
+            const double spanEps = (span > 0.0) ? (1e-7 * span) : 1e-12;
+
+            struct CandTick
+            {
+                double val = 0.0;
+                double px = 0.0;
+                double halfW = 0.0;
+                int rank = 0;
+                int origIdx = 0;
+            };
+            QVector<CandTick> cands;
+            cands.reserve(origMaj.size());
+            for (int ti = 0; ti < origMaj.size(); ++ti) {
+                const double v = origMaj[ti];
+                if (!std::isfinite(v) || v < lo - spanEps || v > hi + spanEps)
+                    continue;
+                const QwtText lbl = sd->label(v);
+                if (lbl.text().trimmed().isEmpty())
+                    continue;
+                const double px = double(plt->transform(ax, v));
+                const QSizeF lsz = lbl.textSize(axFont);
+                const bool isRich = Qt::mightBeRichText(lbl.text());
+                const double w = isRich ? qMax(1.0, lsz.width() - 8.0) : lsz.width();
+                cands.append({ v, px, 0.5 * w, linkedTickRoundnessRank(v), ti });
+            }
+            if (cands.size() <= 2)
+                continue;
+
+            QVector<CandTick> byPx = cands;
+            std::sort(byPx.begin(), byPx.end(),
+                      [](const CandTick &a, const CandTick &b) { return a.px < b.px; });
+            bool anyCrowded = false;
+            for (int i = 0; i + 1 < byPx.size(); ++i) {
+                const double gap = (byPx[i + 1].px - byPx[i + 1].halfW)
+                        - (byPx[i].px + byPx[i].halfW);
+                if (gap < minClearancePx) {
+                    anyCrowded = true;
+                    break;
+                }
+            }
+            if (!anyCrowded)
+                continue;
+
+            const double midPx = 0.5 * (byPx.first().px + byPx.last().px);
+            QVector<CandTick> ranked = cands;
+            std::sort(ranked.begin(), ranked.end(), [midPx](const CandTick &a, const CandTick &b) {
+                if (a.rank != b.rank)
+                    return a.rank < b.rank;
+                return std::fabs(a.px - midPx) < std::fabs(b.px - midPx);
+            });
+
+            auto selectWithClearance = [&](double reqGap) {
+                QVector<CandTick> picked;
+                for (const CandTick &c : ranked) {
+                    bool fits = true;
+                    for (const CandTick &p : picked) {
+                        const double gap = std::fabs(c.px - p.px) - (c.halfW + p.halfW);
+                        if (gap < reqGap) {
+                            fits = false;
+                            break;
+                        }
+                    }
+                    if (fits)
+                        picked.append(c);
+                }
+                return picked;
+            };
+
+            QVector<CandTick> kept = selectWithClearance(minClearancePx);
+            if (kept.size() < 2)
+                kept = selectWithClearance(fallbackClearancePx);
+            if (kept.size() < 2) {
+                kept.clear();
+                kept.append(byPx.first());
+                kept.append(byPx.last());
+            }
+            if (kept.size() == cands.size())
+                continue;
+
+            std::sort(kept.begin(), kept.end(),
+                      [](const CandTick &a, const CandTick &b) { return a.origIdx < b.origIdx; });
+            QwtValueList ticks[QwtScaleDiv::NTickTypes];
+            ticks[QwtScaleDiv::MinorTick] = sdiv->ticks(QwtScaleDiv::MinorTick);
+            ticks[QwtScaleDiv::MediumTick] = sdiv->ticks(QwtScaleDiv::MediumTick);
+            for (const CandTick &c : kept)
+                ticks[QwtScaleDiv::MajorTick].append(c.val);
+
+            QwtScaleDiv prunedDiv(sdiv->lowerBound(), sdiv->upperBound(), ticks);
+            plt->setAxisScaleDiv(ax, prunedDiv);
+            layerChanged = true;
+        }
+        if (layerChanged)
+            plt->replot();
     }
 }
 

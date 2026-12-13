@@ -43,6 +43,9 @@
 #include "Integration.h"
 #include "Interpolation.h"
 #include "LayoutLint.h"
+namespace LayoutLint {
+void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
+}
 #include "Legend.h"
 #include "Matrix.h"
 #include "ModernRibbonAndHud.h"
@@ -768,8 +771,17 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
         if (!g)
             continue;
         Plot *plt = g->plotWidget();
-        if (plt)
+        if (plt) {
             plt->updateLayout();
+            for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+                if (QwtScaleWidget *sw = plt->axisWidget(a)) {
+                    if (plt->axisEnabled(a)) {
+                        QResizeEvent re(sw->size(), sw->size());
+                        QCoreApplication::sendEvent(sw, &re);
+                    }
+                }
+            }
+        }
 
         const bool isInset = insetMap.contains(li);
         const bool isLinked = (!isInset && g->linkedParentLayer() != nullptr);
@@ -1012,23 +1024,32 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                 if (diagnose && !isNonCartesian && tickBoxes.size() >= 2) {
                     std::sort(tickBoxes.begin(), tickBoxes.end(),
                               [](const TickBox &a, const TickBox &b) { return a.posPx < b.posPx; });
+                    const bool isHorizAx = (qwtAxis == QwtPlot::xBottom || qwtAxis == QwtPlot::xTop);
+                    const double minGap = (isHorizAx && g->labelsRotation(qwtAxis) == 0)
+                            ? (3.0 * std::max(0.25, ml->pageZoom()))
+                            : -1.5;
                     for (int ti = 0; ti + 1 < tickBoxes.size(); ++ti) {
                         const double gap = (tickBoxes[ti + 1].posPx - tickBoxes[ti + 1].halfSpanPx)
                                 - (tickBoxes[ti].posPx + tickBoxes[ti].halfSpanPx);
-                        if (gap < -1.5) {
+                        if (gap < minGap) {
                             QJsonObject det;
                             det[QStringLiteral("axis")] = axisKey;
                             det[QStringLiteral("label_a")] = tickBoxes[ti].text;
                             det[QStringLiteral("label_b")] = tickBoxes[ti + 1].text;
-                            det[QStringLiteral("overlap_px")] = safeJsonDouble(-gap);
-                            pushWarning(
-                                    QStringLiteral("TICK_LABEL_COLLISION"),
-                                    QStringLiteral("warning"), li,
-                                    QStringLiteral("Tick labels '%1' and '%2' collide on layer %3 axis '%4' (overlap %5 px).")
-                                            .arg(tickBoxes[ti].text, tickBoxes[ti + 1].text)
-                                            .arg(li)
-                                            .arg(axisKey, QString::number(-gap, 'f', 1)),
-                                    det);
+                            det[QStringLiteral("gap_px")] = safeJsonDouble(gap);
+                            det[QStringLiteral("overlap_px")] = safeJsonDouble(std::max(0.0, -gap));
+                            const QString msg = (gap < 0.0)
+                                    ? QStringLiteral("Tick labels '%1' and '%2' collide on layer %3 axis '%4' (overlap %5 px).")
+                                              .arg(tickBoxes[ti].text, tickBoxes[ti + 1].text)
+                                              .arg(li)
+                                              .arg(axisKey, QString::number(-gap, 'f', 1))
+                                    : QStringLiteral("Tick labels '%1' and '%2' are too close on layer %3 axis '%4' (gap %5 px < %6 px).")
+                                              .arg(tickBoxes[ti].text, tickBoxes[ti + 1].text)
+                                              .arg(li)
+                                              .arg(axisKey, QString::number(gap, 'f', 1),
+                                                   QString::number(minGap, 'f', 1));
+                            pushWarning(QStringLiteral("TICK_LABEL_COLLISION"),
+                                        QStringLiteral("warning"), li, msg, det);
                             break;
                         }
                     }
@@ -5285,6 +5306,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Add Linked Layer"));
         Graph *childG = ml->addLinkedLayer(parentG, linkX, linkY, xExpr, yExpr);
         enforceArialGraphFonts(childG);
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         if (childG)
             undoGuard.commit();
         outResult = serializeGraphInfo(ml);
@@ -5871,9 +5893,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 lg->replot();
             }
         }
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(merged);
         if (!rawPreset.isEmpty()) {
             rpc_internal::runAutoLayoutSolver(
                     d_app, merged, QJsonObject{ { QStringLiteral("allow_tick_rotation"), true } });
+            LayoutLint::pruneCrowdedLinkedHorizontalTicks(merged);
         }
         QSizeF mergeGrownFrom = merged->takeLayoutPageGrowth();
         if (!mergeGrownFrom.isValid() && pxGrownFrom.isValid())
@@ -5991,6 +6015,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             ml->arrangeLayers(fitGrid && !(hasExplicitRows || hasExplicitCols), false);
             if (ml->pageViewMode() && !fitGrid)
                 ml->fitLayersToPage();
+            LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         }
         const QSizeF grownFrom = ml->takeLayoutPageGrowth();
         undoGuard.commit();
@@ -6053,6 +6078,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                        0.05, 10.0));
         if (optionalJsonBool(params, QStringLiteral("fit_layers"), true))
             ml->fitLayersToPage();
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);
         outResult[QStringLiteral("ok")] = true;
@@ -6064,6 +6090,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         const int margin = std::max(0, params.value(QStringLiteral("margin_px")).toInt(14));
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Fit Page to Layers"));
         ml->fitPageToLayers(margin);
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);
         outResult[QStringLiteral("ok")] = true;
@@ -6074,6 +6101,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Fit Layers to Page"));
         ml->fitLayersToPage();
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);
         outResult[QStringLiteral("ok")] = true;
@@ -6239,6 +6267,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         }
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Apply Style Preset"));
         applyResolvedStylePreset(ml, spec);
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);
         outResult[QStringLiteral("ok")] = true;

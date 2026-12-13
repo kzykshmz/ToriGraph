@@ -200,6 +200,8 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 214, "runSuite214RibbonLayoutSyncAndMatrixTabA11y",
       &runSuite214RibbonLayoutSyncAndMatrixTabA11y },
     { 215, "runSuite215OleGraphScopeReloadRecalc", &runSuite215OleGraphScopeReloadRecalc },
+    { 216, "runSuite216ArrheniusTopTickSpacingAndLint",
+      &runSuite216ArrheniusTopTickSpacingAndLint },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

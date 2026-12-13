@@ -16,6 +16,9 @@
 #include "GraphStatsAndSurfaceFit.h"
 #include "I18nJapanese.h"
 #include "Legend.h"
+namespace LayoutLint {
+void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
+}
 #include "Matrix.h"
 #include "MultiLayer.h"
 #include "Plot.h"
@@ -3126,6 +3129,7 @@ CurveMathTools::ArrheniusResult CurveMathTools::createArrheniusPlot(
             g->replot();
             if (topLayer)
                 topLayer->replot();
+            LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
             ml->setActiveGraph(g);
 
             g->placeLegendAnchor(Graph::LegendAutoAvoidData, nullptr, 12);
@@ -8617,6 +8621,7 @@ CurveMathTools::KissingerResult CurveMathTools::analyzeKissinger(
         g->replot();
         if (topLayer)
             topLayer->replot();
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         ml->setActiveGraph(g);
 
         const double xSpan = std::max(1e-9, colInvT.back() - colInvT.front());

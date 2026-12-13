@@ -166,6 +166,9 @@
 using namespace std;
 #include "MultiLayer_Internal.h"
 using namespace MultiLayerInternal;
+namespace LayoutLint {
+void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml);
+}
 
 ScopedUnzoomForExport::ScopedUnzoomForExport(MultiLayer *target) : ml(target)
 {
@@ -278,7 +281,10 @@ ScopedUnzoomForExport::ScopedUnzoomForExport(MultiLayer *target) : ml(target)
             if (adjustedAny)
                 ml->syncChildOverlayAndInsetGeometries();
         }
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         active = true;
+    } else if (ml) {
+        LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
     }
 }
 
@@ -348,16 +354,26 @@ void ScopedUnzoomForExport::restoreNow()
         // canvas, which gives back the ranges they had before the export.
         for (int i = 0; i < prevLayers.size() && i < pausedAutoAxes.size(); ++i) {
             Graph *gr = prevLayers.at(i);
-            if (!gr || !gr->plotWidget() || !pausedAutoAxes.at(i))
+            if (!gr || !gr->plotWidget())
+                continue;
+            Plot *pl = gr->plotWidget();
+            if (gr->linkedParentLayer()) {
+                for (int a : { QwtPlot::xBottom, QwtPlot::xTop }) {
+                    const int k = i * QwtPlot::axisCnt + a;
+                    if (k < pausedAutoDivs.size() && pausedAutoDivs.at(k).isValid())
+                        pl->setAxisScaleDiv(a, pausedAutoDivs.at(k));
+                }
+            }
+            if (!pausedAutoAxes.at(i))
                 continue;
             for (int a = 0; a < QwtPlot::axisCnt; ++a) {
                 // Only an axis nobody re-scaled meanwhile (the legend placement may add
                 // headroom with an explicit scale, which must stay).
-                const QwtScaleDiv *sd = gr->plotWidget()->axisScaleDiv(a);
+                const QwtScaleDiv *sd = pl->axisScaleDiv(a);
                 const int k = i * QwtPlot::axisCnt + a;
-                if ((pausedAutoAxes.at(i) & (1 << a)) && !gr->plotWidget()->axisAutoScale(a)
+                if ((pausedAutoAxes.at(i) & (1 << a)) && !pl->axisAutoScale(a)
                     && sd && k < pausedAutoDivs.size() && *sd == pausedAutoDivs.at(k))
-                    gr->plotWidget()->setAxisAutoScale(a);
+                    pl->setAxisAutoScale(a);
             }
         }
     }
