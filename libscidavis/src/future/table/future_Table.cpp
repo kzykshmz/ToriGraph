@@ -2460,7 +2460,7 @@ void Table::createActions()
     actionManager()->addAction(action_select_all, "select_all");
 
     action_add_column =
-            new QAction(IconLoader::duotoneIcon("add-column"), tr("&Add Column"), this);
+            new QAction(IconLoader::duotoneIcon("add-column"), tr("Add C&olumn"), this);
     action_add_column->setToolTip(tr("append a new column to the table"));
     actionManager()->addAction(action_add_column, "add_column");
 
@@ -2726,7 +2726,7 @@ void Table::translateActionsStrings()
     action_fill_random->setText(tr("Random Values"));
     action_formula_mode->setText(tr("Formula Edit Mode"));
     action_select_all->setText(tr("Select All"));
-    action_add_column->setText(tr("&Add Column"));
+    action_add_column->setText(tr("Add C&olumn"));
     action_clear_table->setText(tr("Clear Table"));
     action_export_to_TeX->setText(tr("Export to TeX..."));
     action_reimport_source->setText(tr("Re-&import from Source"));

@@ -1370,6 +1370,14 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
                             delete markerCtx;
                         }
                     } else if (auto *tbl = qobject_cast<Table *>(aw); tbl && tbl->d_future_table) {
+                        QMenu cellCtx(d_app);
+                        TableView::populateAddToGraphMenu(&cellCtx, tbl, tbl, true);
+                        cellCtx.addSeparator();
+                        tbl->d_future_table->createSelectionMenu(&cellCtx);
+                        cellCtx.addSeparator();
+                        tbl->d_future_table->createTableMenu(&cellCtx);
+                        checkMenuMnemonics(checkMenuMnemonics, &cellCtx,
+                                           QStringLiteral("ContextMenu_Table_Cell"));
                         QMenu tblCtx(d_app);
                         tbl->d_future_table->createTableMenu(&tblCtx);
                         checkMenuMnemonics(checkMenuMnemonics, &tblCtx,
@@ -1378,6 +1386,10 @@ bool dispatchGuiReplayMethod(ApplicationWindow *d_app, const QString &method,
                         tbl->d_future_table->createColumnMenu(&colCtx);
                         checkMenuMnemonics(checkMenuMnemonics, &colCtx,
                                            QStringLiteral("ContextMenu_Table_Column"));
+                        QMenu rowCtx(d_app);
+                        tbl->d_future_table->createRowMenu(&rowCtx);
+                        checkMenuMnemonics(checkMenuMnemonics, &rowCtx,
+                                           QStringLiteral("ContextMenu_Table_Row"));
                         QMenu selCtx(d_app);
                         tbl->d_future_table->createSelectionMenu(&selCtx);
                         checkMenuMnemonics(checkMenuMnemonics, &selCtx,

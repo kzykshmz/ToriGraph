@@ -121,6 +121,7 @@
 &Activate Window	ウィンドウをアクティブ化(&A)
 &Add	追加(&A)
 &Add Column	列を追加(&A)
+Add C&olumn	列を追加(&O)
 &Add Columns	列を追加(&A)
 &Add Rows	行を追加(&A)
 &Add to Custom Colors	カスタム色に追加(&A)
