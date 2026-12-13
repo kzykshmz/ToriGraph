@@ -113,6 +113,7 @@ public:
                      Table *resultTable = nullptr, RecalcMode mode = Auto,
                      Table *plotTable = nullptr);
     void setLinkSummaryMarkerId(int linkId, long markerId);
+    void setLinkExtraCurveTitles(int linkId, const QStringList &titles);
     void removeLinksForGraph(Graph *g);
     int activeLinkCount(Graph *g = nullptr) const;
     bool hasDirtyLinks(Graph *g = nullptr) const;

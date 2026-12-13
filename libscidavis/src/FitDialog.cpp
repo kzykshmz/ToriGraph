@@ -613,7 +613,11 @@ void FitDialog::initFitPage()
     chkLivePreview->setToolTip(
             tr("Render a live dashed initial-guess curve on the graph as parameters change"));
     confBandBox = new QCheckBox(tr("95% Confidence Band"));
+    confBandBox->setObjectName(QStringLiteral("fitConfBandCheck"));
+    confBandBox->setAccessibleName(tr("95% Confidence Band"));
     predBandBox = new QCheckBox(tr("95% Prediction Band"));
+    predBandBox->setObjectName(QStringLiteral("fitPredBandCheck"));
+    predBandBox->setAccessibleName(tr("95% Prediction Band"));
     summaryOnGraphBox = new QCheckBox(tr("Show Fit Results Box on Graph"));
     summaryOnGraphBox->setChecked(app ? app->pasteFitResultsToPlot : false);
     chkPlotFitCurve = new QCheckBox(tr("Plot Fit Curve"));
@@ -2411,7 +2415,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
     QPointer<QWidget> msgParent(parentWidget());
 
     QString curve;
-    QStringList curvesBefore;
+    bool isAutoFullRange = false;
     if (d_graph) {
         curve = boxCurve->currentText();
         QStringList curvesList = d_graph->analysableCurvesList();
@@ -2425,7 +2429,18 @@ bool FitDialog::performFit(int maxIterationsOverride)
             boxCurve->addItems(curvesList);
             return false;
         }
-        curvesBefore = d_graph->curvesList();
+        if (d_graph->curveIndex(curve) >= 0) {
+            double cMin = 0.0, cMax = 0.0;
+            d_graph->range(d_graph->curveIndex(curve), cMin, cMax);
+            if (cMin > cMax)
+                std::swap(cMin, cMax);
+            const QString fromTxt = boxFrom ? boxFrom->text().trimmed() : QString();
+            const QString toTxt = boxTo ? boxTo->text().trimmed() : QString();
+            isAutoFullRange =
+                    (!d_default_from_text.isEmpty() && fromTxt == d_default_from_text
+                     && !d_default_to_text.isEmpty() && toTxt == d_default_to_text
+                     && d_exact_from == cMin && d_exact_to == cMax);
+        }
     } else if (!d_source_table || inputXColBox->count() == 0 || inputYColBox->count() == 0) {
         QMessageBox::warning(msgParent.data(), tr("Warning"),
                              tr("Please select a valid table and X/Y columns."));
@@ -2606,7 +2621,7 @@ bool FitDialog::performFit(int maxIterationsOverride)
                 curve = newG->analysableCurvesList().isEmpty()
                         ? QString()
                         : newG->analysableCurvesList().first();
-                curvesBefore = newG->curvesList();
+                isAutoFullRange = true;
             }
         }
     }
@@ -2776,6 +2791,12 @@ bool FitDialog::performFit(int maxIterationsOverride)
     d_fitter->setProperty("_tg_skip_poly_legend", true);
     if (isStepIter)
         d_fitter->setSilent(true);
+    QVector<long> curveKeysBefore;
+    if (d_graph) {
+        curveKeysBefore.reserve(d_graph->curves());
+        for (int i = 0; i < d_graph->curves(); ++i)
+            curveKeysBefore.append(d_graph->curveKey(i));
+    }
     d_fitter->fit();
     if (!self || !d_fitter)
         return false;
@@ -2877,15 +2898,52 @@ bool FitDialog::performFit(int maxIterationsOverride)
                     d_fitter->degreesOfFreedom(), d_fitter->rss(), d_graph == nullptr);
         }
         if (d_graph && srcTbl && !curve.isEmpty()) {
-            const QStringList curvesAfter = d_graph->curvesList();
-            QString outCurveTitle;
-            for (int i = curvesAfter.size() - 1; i >= 0; --i) {
-                if (!curvesBefore.contains(curvesAfter[i])) {
-                    outCurveTitle = curvesAfter[i];
-                    break;
+            QStringList addedTitles;
+            for (int i = 0; i < d_graph->curves(); ++i) {
+                if (!curveKeysBefore.contains(d_graph->curveKey(i))) {
+                    if (QwtPlotCurve *c = d_graph->curve(i))
+                        addedTitles.append(c->title().text());
                 }
             }
+            const QString outCurveTitle =
+                    addedTitles.isEmpty() ? QString() : addedTitles.first();
+            const QStringList extraCurveTitles =
+                    (addedTitles.size() > 1) ? addedTitles.mid(1) : QStringList();
             if (!outCurveTitle.isEmpty()) {
+                auto populateCommonParams = [&](QVariantMap &lp) {
+                    if (isAutoFullRange) {
+                        lp.insert(QStringLiteral("autoRange"), true);
+                    } else {
+                        lp.insert(QStringLiteral("xFrom"), start);
+                        lp.insert(QStringLiteral("xTo"), end);
+                    }
+                    lp.insert(QStringLiteral("color"), btnColor->color().name());
+                    lp.insert(QStringLiteral("generateFunction"),
+                              generatePointsBtn ? generatePointsBtn->isChecked() : true);
+                    lp.insert(QStringLiteral("points"),
+                              generatePointsBox ? generatePointsBox->value() : app->fitPoints);
+                    lp.insert(QStringLiteral("scaleErrors"),
+                              scaleErrorsBox ? scaleErrorsBox->isChecked()
+                                             : app->fit_scale_errors);
+                    lp.insert(QStringLiteral("confBand"),
+                              confBandBox && confBandBox->isChecked());
+                    lp.insert(QStringLiteral("predBand"),
+                              predBandBox && predBandBox->isChecked());
+                    lp.insert(QStringLiteral("confLevel"), 0.95);
+                };
+                auto registerFitLink = [&](RecalcManager::OpType opType, const QVariantMap &lp) {
+                    RecalcManager *rm = RecalcManager::instance(app);
+                    const int linkId = rm->registerLink(app, d_graph, srcTbl, curve, outCurveTitle,
+                                                        opType, lp, outSheet, chosenRecalc);
+                    if (linkId > 0) {
+                        rm->setLinkExtraCurveTitles(linkId, extraCurveTitles);
+                        if (summaryOnGraphBox && summaryOnGraphBox->isChecked()
+                            && d_result_box_key >= 0 && d_result_box_graph == d_graph) {
+                            rm->setLinkSummaryMarkerId(linkId, d_result_box_key);
+                        }
+                    }
+                };
+
                 if (chosenRecalc == RecalcManager::Disabled) {
                     if (outSheet) {
                         RecalcManager::instance(app)->markStaticResultTable(
@@ -2895,33 +2953,24 @@ bool FitDialog::performFit(int maxIterationsOverride)
                 } else if (auto *pf = dynamic_cast<PolynomialFit *>(d_fitter)) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("order"), polynomOrderBox->value());
-                    lp.insert(QStringLiteral("xFrom"), start);
-                    lp.insert(QStringLiteral("xTo"), end);
-                    lp.insert(QStringLiteral("color"), btnColor->color().name());
-                    RecalcManager::instance(app)->registerLink(
-                            app, d_graph, srcTbl, curve, outCurveTitle,
-                            (dynamic_cast<LinearFit *>(pf) != nullptr) ? RecalcManager::OpLinearFit
-                                                                       : RecalcManager::OpPolyFit,
-                            lp, outSheet, chosenRecalc);
+                    populateCommonParams(lp);
+                    registerFitLink((dynamic_cast<LinearFit *>(pf) != nullptr)
+                                            ? RecalcManager::OpLinearFit
+                                            : RecalcManager::OpPolyFit,
+                                    lp);
                 } else if (auto *mpf = dynamic_cast<MultiPeakFit *>(d_fitter)) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("profile"), int(mpf->profile()));
                     lp.insert(QStringLiteral("peaks"), mpf->peaks());
-                    lp.insert(QStringLiteral("xFrom"), start);
-                    lp.insert(QStringLiteral("xTo"), end);
-                    lp.insert(QStringLiteral("color"), btnColor->color().name());
-                    RecalcManager::instance(app)->registerLink(
-                            app, d_graph, srcTbl, curve, outCurveTitle,
-                            RecalcManager::OpMultiPeakFit, lp, outSheet, chosenRecalc);
+                    lp.insert(QStringLiteral("peakCurves"),
+                              (mpf->peaks() > 1) && app->generatePeakCurves);
+                    populateCommonParams(lp);
+                    registerFitLink(RecalcManager::OpMultiPeakFit, lp);
                 } else if (useBuiltInCat && !builtInFuncName.isEmpty()) {
                     QVariantMap lp;
                     lp.insert(QStringLiteral("model"), builtInFuncName);
-                    lp.insert(QStringLiteral("xFrom"), start);
-                    lp.insert(QStringLiteral("xTo"), end);
-                    lp.insert(QStringLiteral("color"), btnColor->color().name());
-                    RecalcManager::instance(app)->registerLink(
-                            app, d_graph, srcTbl, curve, outCurveTitle,
-                            RecalcManager::OpNonLinearBuiltIn, lp, outSheet, chosenRecalc);
+                    populateCommonParams(lp);
+                    registerFitLink(RecalcManager::OpNonLinearBuiltIn, lp);
                 } else if (outSheet) {
                     RecalcManager::instance(app)->markStaticResultTable(
                             srcTbl, outSheet,

@@ -87,6 +87,7 @@
 #include "I18nJapanese.h"
 #include <mutex>
 #include <optional>
+#include <QScopedValueRollback>
 #include <QStatusBar>
 #include <QVBoxLayout>
 #include <QPushButton>
@@ -784,6 +785,28 @@ QHash<const Table *, QList<QStringList>> &pendingRemovedColNames()
     static QHash<const Table *, QList<QStringList>> map;
     return map;
 }
+
+bool s_validateFormulaErrorsOnly = false;
+
+QVector<QPointer<Table>> &pendingUndoRedoErrorRefreshTables()
+{
+    static QVector<QPointer<Table>> tables;
+    return tables;
+}
+
+void enqueueUndoRedoErrorRefresh(Table *t)
+{
+    if (!t)
+        return;
+    QVector<QPointer<Table>> &list = pendingUndoRedoErrorRefreshTables();
+    for (const QPointer<Table> &p : list) {
+        if (p.data() == t)
+            return;
+    }
+    list.append(QPointer<Table>(t));
+}
+
+bool prepareRuntimeFormulaErrorRefresh(Table *t, QVector<int> &fColsOut);
 } // namespace
 
 Table::~Table()
@@ -807,6 +830,17 @@ void Table::endUndoRedoReplay()
 {
     if (s_tableUndoRedoReplayDepth > 0)
         --s_tableUndoRedoReplayDepth;
+    if (s_tableUndoRedoReplayDepth == 0) {
+        const QVector<QPointer<Table>> tables = pendingUndoRedoErrorRefreshTables();
+        pendingUndoRedoErrorRefreshTables().clear();
+        for (const QPointer<Table> &tp : tables) {
+            QVector<int> fCols;
+            if (tp && prepareRuntimeFormulaErrorRefresh(tp.data(), fCols)) {
+                QScopedValueRollback<bool> valGuard(s_validateFormulaErrorsOnly, true);
+                tp->evaluateCrossTableDag(fCols, true);
+            }
+        }
+    }
 }
 
 bool Table::isUndoRedoReplaying()
@@ -849,6 +883,13 @@ void Table::init()
             SLOT(handleColumnsAboutToBeRemoved(int, int)));
     connect(d_future_table, SIGNAL(columnsRemoved(int, int)), this,
             SLOT(handleColumnsRemoved(int, int)));
+    connect(d_future_table, &future::Table::columnsInserted, this, [this](int first, int count) {
+        if (isUndoRedoReplaying()) {
+            enqueueUndoRedoErrorRefresh(this);
+        } else if (d_auto_recalc_formulas && !d_in_auto_recalc && numCols() > 0) {
+            scheduleOrRunDependentRecalc(first, count);
+        }
+    });
     connect(d_future_table, SIGNAL(rowsInserted(int, int)), this, SLOT(handleRowChange()));
     connect(d_future_table, SIGNAL(rowsRemoved(int, int)), this, SLOT(handleRowChange()));
     connect(d_future_table, SIGNAL(dataChanged(int, int, int, int)), this,
@@ -894,7 +935,9 @@ void Table::handleColumnChange(int first, int count)
 {
     for (int i = first; i < first + count; i++)
         emit modifiedData(this, colName(i));
-    if (d_auto_recalc_formulas && !d_in_auto_recalc && !isUndoRedoReplaying())
+    if (isUndoRedoReplaying())
+        enqueueUndoRedoErrorRefresh(this);
+    else if (d_auto_recalc_formulas && !d_in_auto_recalc)
         scheduleOrRunDependentRecalc(first, count);
 }
 
@@ -931,7 +974,9 @@ void Table::handleColumnsRemoved(int first, int count)
     }
     for (const QString &cn : names)
         emit removedCol(cn);
-    if (d_auto_recalc_formulas && !d_in_auto_recalc && !isUndoRedoReplaying() && numCols() > 0)
+    if (isUndoRedoReplaying())
+        enqueueUndoRedoErrorRefresh(this);
+    else if (d_auto_recalc_formulas && !d_in_auto_recalc && numCols() > 0)
         scheduleOrRunDependentRecalc(-1, 0);
 }
 
@@ -939,7 +984,9 @@ void Table::handleRowChange()
 {
     for (int i = 0; i < numCols(); i++)
         emit modifiedData(this, colName(i));
-    if (d_auto_recalc_formulas && !d_in_auto_recalc && !isUndoRedoReplaying())
+    if (isUndoRedoReplaying())
+        enqueueUndoRedoErrorRefresh(this);
+    else if (d_auto_recalc_formulas && !d_in_auto_recalc)
         scheduleOrRunDependentRecalc(-1, 0);
 }
 
@@ -1431,7 +1478,8 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             && tableRows > 0 && end_row < tableRows - 1
             && end_row >= qMax(0, col_ptr->rowCount() - 1)) {
             end_row = tableRows - 1;
-            col_ptr->setFormula(Interval<int>(0, end_row), formula);
+            if (!s_validateFormulaErrorsOnly)
+                col_ptr->setFormula(Interval<int>(0, end_row), formula);
         }
         if (tableRows > 0 && end_row >= tableRows)
             end_row = tableRows - 1;
@@ -1480,7 +1528,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
             }
-            if (anyChanged) {
+            if (!s_validateFormulaErrorsOnly && anyChanged) {
                 col_ptr->replaceValues(start_row, results);
                 int k = 0;
                 while (k < span) {
@@ -1498,7 +1546,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
             // The formula owns the rows start_row..end_row: a value computed over a text left in
             // the cell replaces the text (D1-01), and so does an empty result (R2A-02), or the
             // old text would show again in the cell the formula left empty.
-            if (d_future_table && !isUndoRedoReplaying())
+            if (!s_validateFormulaErrorsOnly && d_future_table && !isUndoRedoReplaying())
                 d_future_table->dropMixedCellTextsInRows(col_ptr, start_row, end_row);
             break;
         }
@@ -1542,7 +1590,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                 bool anyChanged = (col_ptr->rowCount() <= end_row);
                 for (int k = 0; !anyChanged && k < texts.size(); ++k)
                     anyChanged = col_ptr->asStringColumn()->textAt(start_row + k) != texts.at(k);
-                if (anyChanged)
+                if (!s_validateFormulaErrorsOnly && anyChanged)
                     col_ptr->asStringColumn()->replaceTexts(start_row, texts);
                 break;
             }
@@ -1554,7 +1602,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     || (!newInvalid && col_ptr->dateTimeAt(r) != dates.at(k)))
                     anyChanged = true;
             }
-            if (!anyChanged)
+            if (!anyChanged || s_validateFormulaErrorsOnly)
                 break;
             const bool macro = anyText && d_future_table;
             if (macro)
@@ -1605,7 +1653,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
                     }
                 }
             }
-            if (anyChanged)
+            if (!s_validateFormulaErrorsOnly && anyChanged)
                 col_ptr->asStringColumn()->replaceTexts(start_row, results);
             break;
         }
@@ -1614,7 +1662,7 @@ bool Table::recalculateColumnInternal(int col, bool only_selected_rows, bool sil
     }
     return true;
     }();
-    if (!ok) {
+    if (!ok && !s_validateFormulaErrorsOnly) {
         const int tableRows = numRows();
         for (const Interval<int> &iv : evalIntervals) {
             int startRow = qMax(0, iv.start());
@@ -2257,8 +2305,10 @@ bool Table::evaluateCrossTableDag(const QVector<int> &localEvalCols, bool includ
                 n.evaluate = localEvalSet.contains(c);
                 n.markErrors = includeProjectTables || localEvalSet.contains(c);
             } else {
-                n.evaluate = includeProjectTables && t->autoRecalcFormulas() && !t->d_in_auto_recalc
-                        && hasCross;
+                const bool hasErr = (t->column(c) && !t->column(c)->formulaError().isEmpty());
+                n.evaluate = includeProjectTables
+                        && (t->autoRecalcFormulas() || (s_validateFormulaErrorsOnly && hasErr))
+                        && !t->d_in_auto_recalc && hasCross;
                 n.markErrors = n.evaluate;
             }
             nodeIndex[t][c] = nodes.size();
@@ -2425,6 +2475,31 @@ bool Table::evaluateCrossTableDag(const QVector<int> &localEvalCols, bool includ
     }
     return anyChanged;
 }
+
+namespace {
+bool prepareRuntimeFormulaErrorRefresh(Table *t, QVector<int> &fColsOut)
+{
+    fColsOut.clear();
+    if (!t || !t->d_future_table)
+        return false;
+    fColsOut = collectFormulaColumnIndices(t, -1, 0);
+    if (!fColsOut.isEmpty())
+        return true;
+    if (ApplicationWindow *aw = owningApplicationWindowForTable(t)) {
+        for (MyWidget *mw : aw->windowsList()) {
+            if (mw && mw != t && mw->inherits("Table")) {
+                bool hasCross = false;
+                if (!collectFormulaColumnIndices(static_cast<Table *>(mw), -1, 0, &hasCross)
+                             .isEmpty()
+                    && hasCross) {
+                    return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+} // namespace
 
 bool Table::recalculateFormulaColumnsOrdered(const QVector<int> &fCols)
 {
@@ -2627,8 +2702,14 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
 
                 // 1) Undo decreased index (note: when stack is at undoLimit, push keeps newIdx == preIdx
                 //    while shifting command pointers so command(newIdx - 1) != preTopCmd).
-                if (newIdx < preIdx)
+                if (newIdx < preIdx) {
+                    QVector<int> fCols;
+                    if (prepareRuntimeFormulaErrorRefresh(self.data(), fCols)) {
+                        QScopedValueRollback<bool> valGuard(s_validateFormulaErrorsOnly, true);
+                        self->evaluateCrossTableDag(fCols, true);
+                    }
                     return;
+                }
                 if (newIdx == preIdx && newIdx > 0 && newIdx <= stackPtr->count()
                     && stackPtr->command(newIdx - 1) == preTopCmd) {
                     return;
@@ -2637,6 +2718,11 @@ void Table::scheduleOrRunDependentRecalc(int changedFirstCol, int changedCount)
                 // 2) Redo advanced over the exact pre-existing QUndoCommand* that was at preIdx.
                 if (newIdx > preIdx && preRedoCmd != nullptr && preIdx < stackPtr->count()
                     && stackPtr->command(preIdx) == preRedoCmd) {
+                    QVector<int> fCols;
+                    if (prepareRuntimeFormulaErrorRefresh(self.data(), fCols)) {
+                        QScopedValueRollback<bool> valGuard(s_validateFormulaErrorsOnly, true);
+                        self->evaluateCrossTableDag(fCols, true);
+                    }
                     return;
                 }
 
@@ -6812,6 +6898,8 @@ void Table::handleAspectDescriptionAboutToChange(const AbstractAspect *aspect)
 
 void Table::handleAspectDescriptionChange(const AbstractAspect *aspect)
 {
+    if (isUndoRedoReplaying())
+        enqueueUndoRedoErrorRefresh(this);
     if (aspect == d_future_table) {
         setObjectName(d_future_table->name());
         updateCaption();

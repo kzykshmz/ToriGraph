@@ -89,19 +89,39 @@ Column *resolveDataCurveColumn(Table *table, const QString &spec)
 
 DataCurve::DataCurve(Table *t, const QString &xColName, const QString &name, int startRow,
                      int endRow)
-    : PlotCurve(name), d_table(t), d_x_column(xColName), d_start_row(startRow), d_end_row(endRow)
+    : PlotCurve(name),
+      d_table(t),
+      d_x_column(xColName),
+      d_start_row(startRow),
+      d_end_row(endRow),
+      d_full_column(t && startRow == 0 && (endRow < 0 || endRow >= t->numRows() - 1))
 {
     if (t && d_end_row < 0)
         d_end_row = t->numRows() - 1;
 }
 
+void DataCurve::syncFullColumnRange()
+{
+    if (d_full_column && d_table) {
+        d_start_row = 0;
+        d_end_row = d_table->numRows() - 1;
+    }
+}
+
 void DataCurve::setRowRange(int startRow, int endRow)
 {
-    if (d_start_row == startRow && d_end_row == endRow)
+    if (d_table && endRow < 0)
+        endRow = d_table->numRows() - 1;
+    const bool nowFull =
+            (d_table && startRow == 0 && (endRow < 0 || endRow >= d_table->numRows() - 1));
+    if (d_start_row == startRow && d_end_row == endRow) {
+        d_full_column = nowFull;
         return;
+    }
 
     d_start_row = startRow;
     d_end_row = endRow;
+    d_full_column = nowFull;
 
     // As in SciDAVis, the error bars take over the new row range. Their points follow this
     // curve's point -> row mapping, so loadData() below reloads them once more after this
@@ -119,6 +139,7 @@ void DataCurve::setFullRange()
 {
     if (!d_table)
         return;
+    d_full_column = true;
     d_start_row = 0;
     d_end_row = d_table->numRows() - 1;
 
@@ -216,7 +237,6 @@ bool DataCurve::updateData(Table *t, const QString &colName)
     if (d_table != t)
         return false;
 
-    const bool matchesXY = (colName == title().text() || d_x_column == colName);
     auto matchesPointCol = [&](const QString &ref) -> bool {
         if (ref.isEmpty())
             return false;
@@ -226,11 +246,13 @@ bool DataCurve::updateData(Table *t, const QString &colName)
         return (colName.startsWith(pfx) && colName.mid(pfx.size()) == ref)
                 || (ref.startsWith(pfx) && ref.mid(pfx.size()) == colName);
     };
+    const bool matchesXY = matchesPointCol(title().text()) || matchesPointCol(d_x_column);
     const bool matchesPointMap = hasPointColorMap()
             && (matchesPointCol(d_point_cmap.zColumn) || matchesPointCol(d_point_cmap.sizeColumn));
     if (!matchesXY && !matchesPointMap)
         return false;
 
+    syncFullColumnRange();
     loadData();
     return true;
 }
@@ -388,6 +410,7 @@ QList<QVector<double>> DataCurve::convertData(const QList<Column *> &cols,
 
 bool DataCurve::loadData()
 {
+    syncFullColumnRange();
     Column *x_col_ptr = resolveDataCurveColumn(d_table, d_x_column);
     Column *y_col_ptr = resolveDataCurveColumn(d_table, title().text());
     if (!x_col_ptr || !y_col_ptr) {

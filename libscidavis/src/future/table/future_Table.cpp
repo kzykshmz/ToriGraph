@@ -924,9 +924,14 @@ void Table::insertRows(int before, int count)
     if (count < 1 || before < 0 || before > rowCount())
         return;
     WAIT_CURSOR;
-    int new_row_count = rowCount() + count;
+    const int old_row_count = rowCount();
+    int new_row_count = old_row_count + count;
     beginMacro(QObject::tr("%1: insert %2 row(s)").arg(name()).arg(count));
     exec(new MixedShiftSuppressMarkerCmd(this, true));
+    // Defer formula auto-recalculation until all columns have inserted the new rows and had
+    // full-column formulas extended; otherwise col 0's rowsAboutToBeInserted -> setRowCount()
+    // triggers dependent recalc mid-loop while later formula columns still have their old rows.
+    ++d_formula_recalc_defer_depth;
     int end = d_table_private.columnCount();
     QVector<QPair<Column *, QVariantMap>> oldMixed;
     oldMixed.reserve(end);
@@ -934,6 +939,14 @@ void Table::insertRows(int before, int count)
         Column *c = d_table_private.column(col);
         oldMixed.append(qMakePair(c, mixedCellTextsMap(c)));
         c->insertRows(before, count);
+        if (before > 0 && before == old_row_count) {
+            const QList<Interval<int>> fivs = c->formulaIntervals();
+            if (fivs.size() == 1 && fivs.first().start() == 0
+                && fivs.first().end() == old_row_count - 1) {
+                c->setFormula(Interval<int>(0, new_row_count - 1),
+                              c->formula(fivs.first().start()));
+            }
+        }
         shiftMixedCellTextsOnRowsInserted(c, before, count);
     }
     for (const auto &entry : oldMixed) {
@@ -943,6 +956,9 @@ void Table::insertRows(int before, int count)
     }
     setRowCount(new_row_count);
     exec(new MixedShiftSuppressMarkerCmd(this, false));
+    --d_formula_recalc_defer_depth;
+    if (d_formula_recalc_defer_depth == 0 && end > 0 && new_row_count > before)
+        emit dataChanged(before, 0, new_row_count - 1, end - 1);
     endMacro();
     RESET_CURSOR;
 }

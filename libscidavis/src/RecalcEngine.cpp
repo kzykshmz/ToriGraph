@@ -990,6 +990,13 @@ void RecalcManager::setLinkSummaryMarkerId(int linkId, long markerId)
         d_links[idx].summaryMarkerId = markerId;
 }
 
+void RecalcManager::setLinkExtraCurveTitles(int linkId, const QStringList &titles)
+{
+    const int idx = findLinkIndexById(linkId);
+    if (idx >= 0)
+        d_links[idx].extraCurveTitles = titles;
+}
+
 void RecalcManager::removeLinksForGraph(Graph *g)
 {
     if (!g)
@@ -1261,14 +1268,16 @@ bool RecalcManager::executeLink(RecalcLink &link)
     QScopedValueRollback<bool> pasteGuard(app->pasteFitResultsToPlot, false);
 
     QString srcCurve;
-    QList<QwtPlotCurve *> beforePtrs;
+    QVector<long> beforeKeys;
     QwtPlotCurve *srcCurvePtr = nullptr;
     QString oldOutTitle;
-    QwtPlotCurve *oldOutCurve = nullptr;
+    long oldOutKey = -1;
+    Table *oldOutTable = nullptr;
     bool hasSavedPen = false;
     QPen savedPen;
     QString oldLegendLabel;
-    QList<QwtPlotCurve *> oldExtraCurves;
+    QVector<long> oldExtraKeys;
+    QStringList oldExtraBandBases;
 
     if (g) {
         // Refresh all DataCurves on g backed by srcTbl so Fit/Filter sees up-to-date X/Y values
@@ -1286,23 +1295,26 @@ bool RecalcManager::executeLink(RecalcLink &link)
         link.srcCurveTitle = srcCurve;
 
         // The previous output (curves and hidden tables) stays on the graph until the new
-        // fit/filter result exists. Curves are tracked by pointer because the new output may get the
-        // same title as the old one.
-        for (int i = 0; i < g->curves(); ++i) {
-            if (QwtPlotCurve *c = g->curve(i))
-                beforePtrs.append(c);
-        }
+        // fit/filter result exists. Curves are tracked by monotonic Graph::curveKey() because
+        // Fit::addConfidenceAndPredictionBands() may delete and re-add same-named band curves
+        // (whose QwtPlotCurve* address could otherwise be reused by the allocator).
+        for (int i = 0; i < g->curves(); ++i)
+            beforeKeys.append(g->curveKey(i));
         srcCurvePtr = g->curve(srcCurve);
 
         oldOutTitle = link.outCurveTitle;
-        oldOutCurve = oldOutTitle.isEmpty() ? nullptr : g->curve(oldOutTitle);
+        QwtPlotCurve *oldOutCurve = oldOutTitle.isEmpty() ? nullptr : g->curve(oldOutTitle);
         if (oldOutCurve == srcCurvePtr)
             oldOutCurve = nullptr; // never delete the source
         if (oldOutCurve) {
+            const int oldIdx = indexOfCurvePtr(g, oldOutCurve);
+            if (oldIdx >= 0)
+                oldOutKey = g->curveKey(oldIdx);
+            if (auto *oldDc = dynamic_cast<DataCurve *>(oldOutCurve))
+                oldOutTable = oldDc->table();
             savedPen = oldOutCurve->pen();
             hasSavedPen = true;
             if (Legend *leg = g->legend()) {
-                const int oldIdx = indexOfCurvePtr(g, oldOutCurve);
                 if (oldIdx >= 0) {
                     const QString nStr = QString::number(oldIdx + 1);
                     const QStringList legLines = leg->text().split(QLatin1Char('\n'));
@@ -1328,8 +1340,26 @@ bool RecalcManager::executeLink(RecalcLink &link)
         }
         for (const QString &extraTitle : link.extraCurveTitles) {
             QwtPlotCurve *ec = extraTitle.isEmpty() ? nullptr : g->curve(extraTitle);
-            if (ec && ec != srcCurvePtr && ec != oldOutCurve && !oldExtraCurves.contains(ec))
-                oldExtraCurves.append(ec);
+            if (ec && ec != srcCurvePtr && ec != oldOutCurve) {
+                const int eIdx = indexOfCurvePtr(g, ec);
+                if (eIdx >= 0) {
+                    const long eKey = g->curveKey(eIdx);
+                    if (!oldExtraKeys.contains(eKey))
+                        oldExtraKeys.append(eKey);
+                }
+            }
+            static const QStringList bandSuffixes = { QStringLiteral("_PredUpper"),
+                                                      QStringLiteral("_PredLower"),
+                                                      QStringLiteral("_ConfUpper"),
+                                                      QStringLiteral("_ConfLower") };
+            for (const QString &sfx : bandSuffixes) {
+                if (extraTitle.endsWith(sfx) && extraTitle.size() > sfx.size()) {
+                    const QString base = extraTitle.left(extraTitle.size() - sfx.size());
+                    if (!oldExtraBandBases.contains(base))
+                        oldExtraBandBases.append(base);
+                    break;
+                }
+            }
         }
     }
 
@@ -1426,9 +1456,15 @@ bool RecalcManager::executeLink(RecalcLink &link)
                                     app->d_2_linear_fit_points ? 2 : std::max(2, app->fitPoints))
                           .toInt();
         bool genFn = g && link.params.value(QStringLiteral("generateFunction"), true).toBool();
-        fitter.scaleErrors(app->fit_scale_errors);
+        fitter.scaleErrors(link.params.value(QStringLiteral("scaleErrors"), app->fit_scale_errors)
+                                   .toBool());
         fitter.setOutputPrecision(app->fit_output_precision);
         fitter.generateFunction(genFn, std::max(2, pts));
+        const double confLevel = link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
+        if (link.params.value(QStringLiteral("confBand"), false).toBool())
+            fitter.enableConfidenceBand(true, confLevel);
+        if (link.params.value(QStringLiteral("predBand"), false).toBool())
+            fitter.enablePredictionBand(true, confLevel);
         fitter.fit();
         fitParamNames = fitter.parameterNames();
         fitVals = fitter.results();
@@ -1464,9 +1500,15 @@ bool RecalcManager::executeLink(RecalcLink &link)
             return false;
         int pts = std::max(2, link.params.value(QStringLiteral("points"), app->fitPoints).toInt());
         bool genFn = g && link.params.value(QStringLiteral("generateFunction"), true).toBool();
-        fitter.scaleErrors(app->fit_scale_errors);
+        fitter.scaleErrors(link.params.value(QStringLiteral("scaleErrors"), app->fit_scale_errors)
+                                   .toBool());
         fitter.setOutputPrecision(app->fit_output_precision);
         fitter.generateFunction(genFn, pts);
+        const double confLevel = link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
+        if (link.params.value(QStringLiteral("confBand"), false).toBool())
+            fitter.enableConfidenceBand(true, confLevel);
+        if (link.params.value(QStringLiteral("predBand"), false).toBool())
+            fitter.enablePredictionBand(true, confLevel);
         fitter.fit();
         fitParamNames = PolynomialFit::generateParameterList(order);
         fitVals = fitter.results();
@@ -1509,11 +1551,17 @@ bool RecalcManager::executeLink(RecalcLink &link)
         if (!dataOk || fitter.error())
             return false;
         fitter.guessInitialValues();
-        fitter.scaleErrors(app->fit_scale_errors);
+        fitter.scaleErrors(link.params.value(QStringLiteral("scaleErrors"), app->fit_scale_errors)
+                                   .toBool());
         fitter.setOutputPrecision(app->fit_output_precision);
         int pts = std::max(20, link.params.value(QStringLiteral("points"), app->fitPoints).toInt());
         fitter.generateFunction(link.params.value(QStringLiteral("generateFunction"), true).toBool(),
                                 pts);
+        const double confLevel = link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
+        if (link.params.value(QStringLiteral("confBand"), false).toBool())
+            fitter.enableConfidenceBand(true, confLevel);
+        if (link.params.value(QStringLiteral("predBand"), false).toBool())
+            fitter.enablePredictionBand(true, confLevel);
         fitter.fit();
         fitParamNames = resolvedParamNames;
         fitVals = fitter.results();
@@ -1542,10 +1590,16 @@ bool RecalcManager::executeLink(RecalcLink &link)
             return false;
         double prom = link.params.value(QStringLiteral("prominence"), 0.08).toDouble();
         fitter.autoDetectPeaks(peaks, prom);
-        fitter.scaleErrors(app->fit_scale_errors);
+        fitter.scaleErrors(link.params.value(QStringLiteral("scaleErrors"), app->fit_scale_errors)
+                                   .toBool());
         fitter.setOutputPrecision(app->fit_output_precision);
-        fitter.generateFunction(true,
+        fitter.generateFunction(link.params.value(QStringLiteral("generateFunction"), true).toBool(),
                                 std::max(50, link.params.value(QStringLiteral("points"), 200).toInt()));
+        const double confLevel = link.params.value(QStringLiteral("confLevel"), 0.95).toDouble();
+        if (link.params.value(QStringLiteral("confBand"), false).toBool())
+            fitter.enableConfidenceBand(true, confLevel);
+        if (link.params.value(QStringLiteral("predBand"), false).toBool())
+            fitter.enablePredictionBand(true, confLevel);
         fitter.fit();
         fitParamNames = MultiPeakFit::generateParameterList(peaks);
         fitVals = fitter.results();
@@ -1929,13 +1983,17 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     const bool opOk = runOp();
 
-    // Curves created by this run (pointer diff, in graph order).
+    // Curves created by this run (key diff, in graph order).
     QList<QwtPlotCurve *> addedCurves;
+    QVector<long> addedKeys;
     if (g) {
         for (int i = 0; i < g->curves(); ++i) {
+            const long key = g->curveKey(i);
             QwtPlotCurve *c = g->curve(i);
-            if (c && !beforePtrs.contains(c))
+            if (c && !beforeKeys.contains(key)) {
                 addedCurves.append(c);
+                addedKeys.append(key);
+            }
         }
     }
 
@@ -1981,13 +2039,16 @@ bool RecalcManager::executeLink(RecalcLink &link)
         return false;
     };
 
-    // Removes a curve of the graph by pointer and closes its hidden table if nothing else uses
+    // Removes a curve of the graph by key and closes its hidden table if nothing else uses
     // it. protectedTables are never closed (tables of the new output).
-    auto retireCurve = [&](QwtPlotCurve *c, const QList<Table *> &protectedTables,
-                           bool autoSignalTable) {
-        const int idx = indexOfCurvePtr(g, c);
+    auto retireCurveByKey = [&](long key, const QList<Table *> &protectedTables,
+                                bool autoSignalTable) {
+        if (key < 0)
+            return;
+        const int idx = g->curveIndex(key);
         if (idx < 0)
-            return; // already gone
+            return; // already gone (e.g., replaced in-place by insertBandCurve)
+        QwtPlotCurve *c = g->curve(idx);
         Table *bt = nullptr;
         if (auto *dc = dynamic_cast<DataCurve *>(c))
             bt = dc->table();
@@ -2010,8 +2071,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
     if (!opOk || (addedCurves.isEmpty() && !allowNoCurve)) {
         // Failure: discard whatever the failed run left behind and keep the old output intact.
         if (g) {
-            for (int k = addedCurves.size() - 1; k >= 0; --k)
-                retireCurve(addedCurves[k], QList<Table *>(), false);
+            for (int k = addedKeys.size() - 1; k >= 0; --k)
+                retireCurveByKey(addedKeys[k], QList<Table *>(), false);
             g->replot();
         }
         link.lastError = opOk ? tr("The operation produced no output curve for \"%1\".")
@@ -2075,9 +2136,6 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     // Success: rebind any downstream chained links referencing the replaced output curve/table
     // before retiring the old curve so chains (e.g., Smooth -> Fit) stay connected.
-    Table *oldOutTable = nullptr;
-    if (auto *oldDc = dynamic_cast<DataCurve *>(oldOutCurve))
-        oldOutTable = oldDc->table();
 
     QwtPlotCurve *newPrimary = addedCurves.first();
     Table *newOutTable = nullptr;
@@ -2096,9 +2154,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
             QwtPlotItem *it = g->plotItem(i);
             if (!it || it->title().text() != preferredTitle)
                 continue;
-            auto *holder = dynamic_cast<QwtPlotCurve *>(it);
-            if (holder && (holder == oldOutCurve || oldExtraCurves.contains(holder))
-                && !addedCurves.contains(holder))
+            const long holderKey = g->curveKey(i);
+            if ((holderKey == oldOutKey || oldExtraKeys.contains(holderKey))
+                && !addedKeys.contains(holderKey))
                 continue;
             return true;
         }
@@ -2127,12 +2185,18 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     const bool isAutoSignalTable = (link.op == OpIIRFilter || link.op == OpSavGolDeriv
                                     || link.op == OpWaveletDenoise);
-    for (QwtPlotCurve *ec : oldExtraCurves) {
-        if (!addedCurves.contains(ec))
-            retireCurve(ec, newTables, false);
+    for (long eKey : oldExtraKeys) {
+        if (!addedKeys.contains(eKey))
+            retireCurveByKey(eKey, newTables, false);
     }
-    if (oldOutCurve && !addedCurves.contains(oldOutCurve))
-        retireCurve(oldOutCurve, newTables, isAutoSignalTable);
+    if (oldOutKey >= 0 && !addedKeys.contains(oldOutKey))
+        retireCurveByKey(oldOutKey, newTables, isAutoSignalTable);
+    for (const QString &oldBase : oldExtraBandBases) {
+        if (!oldBase.isEmpty() && oldBase != srcCurve) {
+            g->removeShadedBandByTitle(oldBase + QStringLiteral("_PredBand"));
+            g->removeShadedBandByTitle(oldBase + QStringLiteral("_ConfBand"));
+        }
+    }
 
     link.outCurveTitle = primaryTitle;
     link.extraCurveTitles.clear();

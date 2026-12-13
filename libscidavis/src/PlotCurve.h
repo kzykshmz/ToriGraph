@@ -225,6 +225,7 @@ public:
     void setRowRange(int startRow, int endRow);
 
     bool isFullRange();
+    bool isFullColumn() const { return d_full_column; }
     void setFullRange();
 
     virtual bool updateData(Table *t, const QString &colName);
@@ -379,6 +380,8 @@ private:
     bool d_held_empty = false;
     //! Empty data, row mapping and error bars (see loadData()).
     void setEmptyData();
+    void syncFullColumnRange();
     bool validCurveType();
+    bool d_full_column = false;
 };
 #endif
