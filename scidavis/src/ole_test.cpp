@@ -191,6 +191,7 @@ static const ModularSuiteEntry kModularSuites[] = {
       &runSuite207R14TableContextMenuMnemonics },
     { 208, "runSuite208R14RestoredGraphRedoFixes", &runSuite208R14RestoredGraphRedoFixes },
     { 209, "runSuite209R15LiveI18nShortcutsFixes", &runSuite209R15LiveI18nShortcutsFixes },
+    { 210, "runSuite210R15FitSummaryBoxFixes", &runSuite210R15FitSummaryBoxFixes },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

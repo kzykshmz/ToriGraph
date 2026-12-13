@@ -55,10 +55,12 @@
 #include <gsl/gsl_version.h>
 
 #include <QApplication>
-#include <QMessageBox>
 #include <QDateTime>
+#include <QFontMetricsF>
 #include <QLocale>
+#include <QMessageBox>
 #include <QRegExp>
+#include <qwt_plot_canvas.h>
 
 #include <algorithm>
 #include <cctype>
@@ -4966,6 +4968,189 @@ double Fit::anovaPValue() const
     return std::max(0.0, std::min(1.0, p));
 }
 
+namespace {
+
+int effectiveSummaryCanvasWidth(const Graph *g)
+{
+    if (!g)
+        return 400;
+    if (const Plot *pw = g->plotWidget()) {
+        if (const QWidget *cv = pw->canvas()) {
+            if (cv->rect().width() >= 120)
+                return cv->rect().width();
+        }
+    }
+    const QRect frame = MultiLayer::layerFrameRect(const_cast<Graph *>(g));
+    if (frame.width() >= 120)
+        return qRound(0.65 * double(frame.width()));
+    if (g->width() >= 120)
+        return qRound(0.65 * double(g->width()));
+    return 400;
+}
+
+QStringList wrapSummaryLine(const QString &line, const QFontMetricsF &fm, double maxWidthPx,
+                            int maxLines, bool mathBreaks, bool allowPlusMinusBreak)
+{
+    if (maxWidthPx <= 0.0 || fm.horizontalAdvance(line) <= maxWidthPx)
+        return QStringList{ line };
+
+    if (allowPlusMinusBreak) {
+        const QString pmTok = QStringLiteral(" \u00B1 ");
+        const int pmIdx = line.indexOf(pmTok);
+        if (pmIdx > 0) {
+            const QString left = line.left(pmIdx);
+            const QString right = QStringLiteral("  ") + line.mid(pmIdx + 1);
+            if (fm.horizontalAdvance(left) <= maxWidthPx
+                && fm.horizontalAdvance(right) <= maxWidthPx) {
+                return QStringList{ left, right };
+            }
+        }
+    }
+
+    QStringList out;
+    QString rem = line;
+    const int minFirstSplit = line.startsWith(QLatin1String("y = ")) ? 5 : 3;
+    while (!rem.isEmpty()) {
+        const QString indent = out.isEmpty() ? QString() : QStringLiteral("  ");
+        if (fm.horizontalAdvance(indent + rem) <= maxWidthPx) {
+            out << (indent + rem);
+            break;
+        }
+        if (maxLines > 0 && out.size() + 1 >= maxLines) {
+            const QString ell = QStringLiteral(" ...");
+            int take = rem.length();
+            while (take > 1 && fm.horizontalAdvance(indent + rem.left(take) + ell) > maxWidthPx)
+                --take;
+            out << (indent + rem.left(take).trimmed() + ell);
+            break;
+        }
+        int fitLen = 1;
+        while (fitLen < rem.length()
+               && fm.horizontalAdvance(indent + rem.left(fitLen + 1)) <= maxWidthPx) {
+            ++fitLen;
+        }
+        const int floorPos = out.isEmpty() ? std::min(fitLen, minFirstSplit) : 2;
+        int splitPos = -1;
+        for (int i = fitLen; i >= floorPos; --i) {
+            const QChar ch = rem.at(i);
+            const QChar prev = (i > 0) ? rem.at(i - 1) : QChar();
+            if (mathBreaks) {
+                const bool isSign = (ch == QLatin1Char('+') || ch == QLatin1Char('-'));
+                const bool afterExp =
+                        (prev == QLatin1Char('e') || prev == QLatin1Char('E')) && isSign;
+                const bool afterOpen = (prev == QLatin1Char('(')) && isSign;
+                if ((isSign && !afterExp && !afterOpen) || ch == QLatin1Char('*')
+                    || ch == QLatin1Char('/')) {
+                    splitPos = i;
+                    break;
+                }
+                if (prev == QLatin1Char(',') || prev == QLatin1Char(')') || prev.isSpace()) {
+                    splitPos = i;
+                    break;
+                }
+            } else {
+                if (ch.isSpace() || prev == QLatin1Char('/') || prev == QLatin1Char('_')
+                    || prev == QLatin1Char(',') || prev == QLatin1Char('-')
+                    || prev == QLatin1Char(')')) {
+                    splitPos = i;
+                    break;
+                }
+            }
+        }
+        if (splitPos <= 0)
+            splitPos = std::max(1, fitLen);
+
+        QString chunk = rem.left(splitPos);
+        while (!chunk.isEmpty() && chunk.back().isSpace())
+            chunk.chop(1);
+        if (chunk.isEmpty()) {
+            splitPos = std::max(1, fitLen);
+            chunk = rem.left(splitPos);
+        }
+        out << (indent + chunk);
+        rem = rem.mid(splitPos);
+        while (!rem.isEmpty() && rem.front().isSpace())
+            rem.remove(0, 1);
+    }
+    return out.isEmpty() ? QStringList{ line } : out;
+}
+
+void ensureFitSummaryBoxFits(Graph *g, Legend *mrk)
+{
+    if (!g || !mrk || !g->plotWidget() || !g->plotWidget()->canvas())
+        return;
+    Plot *pw = g->plotWidget();
+    const QRect cRect = pw->canvas()->rect();
+    if (cRect.width() < 40 || cRect.height() < 40)
+        return;
+
+    Legend *mainLeg =
+            (g->isLegendVisible() && g->legend() && g->legend() != mrk) ? g->legend() : nullptr;
+    auto needsFrameOrLegendFix = [&]() -> bool {
+        const QRect bRect = mrk->rect();
+        if (!cRect.contains(bRect))
+            return true;
+        if (mainLeg
+            && bRect.adjusted(1, 1, -1, -1).intersects(mainLeg->rect().adjusted(1, 1, -1, -1))) {
+            return true;
+        }
+        return false;
+    };
+    auto hasCurveOverlap = [&]() -> bool {
+        return g->countRectCurveOverlapSamples(mrk->rect(), 2) > 0;
+    };
+
+    if (needsFrameOrLegendFix() || hasCurveOverlap()) {
+        const QFont savedFont = mrk->font();
+        const double savedX = mrk->xValue();
+        const double savedY = mrk->yValue();
+
+        CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true);
+        g->replot();
+
+        QFont fnt = mrk->font();
+        double curPt = (fnt.pointSizeF() > 0.0) ? fnt.pointSizeF() : double(fnt.pointSize());
+        const double minPt = needsFrameOrLegendFix() ? 5.5 : 6.0;
+        while ((needsFrameOrLegendFix() || hasCurveOverlap()) && curPt > minPt + 0.05) {
+            curPt = std::max(minPt, curPt - 0.5);
+            fnt.setPointSizeF(curPt);
+            fnt.setHintingPreference(QFont::PreferNoHinting);
+            mrk->setFont(fnt);
+            CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true);
+            g->replot();
+        }
+
+        // If frame & legend were already clean before shrinking for curve overlap, and shrinking
+        // still couldn't clear curve overlap, restore the more legible original font & placement.
+        if (!needsFrameOrLegendFix() && hasCurveOverlap()) {
+            const int shrunkHits = g->countRectCurveOverlapSamples(mrk->rect(), 2);
+            mrk->setFont(savedFont);
+            mrk->setOriginCoord(savedX, savedY);
+            g->replot();
+            if (needsFrameOrLegendFix()
+                || g->countRectCurveOverlapSamples(mrk->rect(), 2) > shrunkHits) {
+                mrk->setFont(fnt);
+                CurveMathTools::placeCalloutAutoAvoid(g, mrk, 6, true, true);
+                g->replot();
+            }
+        }
+    }
+
+    const QRect finalRect = mrk->rect();
+    if (!cRect.contains(finalRect)) {
+        const int clampedL =
+                qBound(cRect.left() + 2, finalRect.left(),
+                       std::max(cRect.left() + 2, cRect.right() - finalRect.width() - 2));
+        const int clampedT =
+                qBound(cRect.top() + 2, finalRect.top(),
+                       std::max(cRect.top() + 2, cRect.bottom() - finalRect.height() - 2));
+        mrk->setOrigin(QPoint(clampedL, clampedT));
+        g->replot();
+    }
+}
+
+} // namespace
+
 QString Fit::formatFitSummaryBoxText() const
 {
     if (!d_graph)
@@ -4995,21 +5180,49 @@ QString Fit::formatFitSummaryBoxText() const
         }
     }
 
+    double lineMaxW = 0.0;
+    double formulaMaxW = 0.0;
+    int effCanvasW = 400;
+    QFontMetricsF refFm(QFont(QStringLiteral("Arial"), 8));
+    if (Plot *pw = d_graph->plotWidget()) {
+        const double zScale = (pw->displayFontScale() > 0.0) ? pw->displayFontScale() : 1.0;
+        effCanvasW = effectiveSummaryCanvasWidth(d_graph);
+        const int refPt = qBound(7, d_graph->legendFont().pointSize(), 8);
+        QFont refFont(QStringLiteral("Arial"), refPt, QFont::Normal);
+        refFont.setHintingPreference(QFont::PreferNoHinting);
+        refFm = QFontMetricsF(pw->displayFont(refFont));
+        const double outerPadPx = std::round(14.0 * zScale);
+        const double boxOverheadPx = std::round((2.0 * 9.0 + 4.0 + 10.0) * zScale);
+        lineMaxW = std::max(72.0, double(effCanvasW) - 2.0 * outerPadPx - boxOverheadPx);
+        formulaMaxW = std::min(lineMaxW, std::max(110.0, 0.60 * double(effCanvasW)));
+    }
+
     QStringList lines;
-    if (!curveLabel.isEmpty())
-        lines << QStringLiteral("%1 (%2)").arg(objectName(), curveLabel);
-    else
-        lines << objectName();
-    if (!d_formula.trimmed().isEmpty())
-        lines << QStringLiteral("y = %1").arg(d_formula.trimmed());
+    const QString header = !curveLabel.isEmpty()
+            ? QStringLiteral("%1 (%2)").arg(objectName(), curveLabel)
+            : objectName();
+    lines << wrapSummaryLine(header, refFm, lineMaxW, 2, false, false);
+    if (!d_formula.trimmed().isEmpty()) {
+        const QString formulaLine = QStringLiteral("y = %1").arg(d_formula.trimmed());
+        const bool isCompactGraph = (effCanvasW <= 380);
+        const bool isNamedBuiltIn = (dynamic_cast<const NonLinearFit *>(this) == nullptr)
+                || !objectName().isEmpty();
+        const bool omitRedundantLongFormula = isCompactGraph && isNamedBuiltIn
+                && formulaMaxW > 0.0 && refFm.horizontalAdvance(formulaLine) > formulaMaxW
+                && !objectName().startsWith(QLatin1String("user"), Qt::CaseInsensitive)
+                && objectName() != QLatin1String("NonLinear");
+        if (!omitRedundantLongFormula)
+            lines << wrapSummaryLine(formulaLine, refFm, formulaMaxW, 4, true, false);
+    }
     if (!converged())
-        lines << convergenceMessage();
+        lines << wrapSummaryLine(convergenceMessage(), refFm, lineMaxW, 3, false, false);
 
     const double r2Val = rSquare();
-    lines << QStringLiteral("%1 = %2")
-                     .arg(tr("R\u00B2"),
-                          std::isfinite(r2Val) ? QLocale().toString(r2Val, 'f', 4)
-                                               : QString::fromUtf8("—"));
+    const QString r2Line = QStringLiteral("%1 = %2")
+                                   .arg(tr("R\u00B2"),
+                                        std::isfinite(r2Val) ? QLocale().toString(r2Val, 'f', 4)
+                                                             : QString::fromUtf8("—"));
+    lines << wrapSummaryLine(r2Line, refFm, lineMaxW, 2, false, false);
 
     const int valPrec = qBound(3, d_prec, 5);
     const int errPrec = qBound(2, d_prec - 1, 3);
@@ -5028,7 +5241,7 @@ QString Fit::formatFitSummaryBoxText() const
             else
                 pLine += QStringLiteral(" \u00B1 \u2014");
         }
-        lines << pLine;
+        lines << wrapSummaryLine(pLine, refFm, lineMaxW, 2, false, true);
     }
 
     return lines.join(QLatin1Char('\n'));
@@ -5050,6 +5263,7 @@ Legend *Fit::insertFitSummaryBoxOnGraph()
         mrk->setFrameStyle(Legend::Line);
         mrk->setBackgroundColor(QColor(255, 255, 255, 255));
         CurveMathTools::placeCalloutAutoAvoid(d_graph, mrk, 14, true, true);
+        ensureFitSummaryBoxFits(d_graph, mrk);
     }
     d_graph->replot();
     return mrk;

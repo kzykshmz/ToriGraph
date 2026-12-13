@@ -1278,8 +1278,23 @@ bool RecalcManager::executeLink(RecalcLink &link)
     QString oldLegendLabel;
     QVector<long> oldExtraKeys;
     QStringList oldExtraBandBases;
+    bool hasUserSummaryOrigin = false;
+    QPoint userSummaryOrigin;
 
     if (g) {
+        if (link.summaryMarkerId >= 0 && g->textMarkerKeys().contains(link.summaryMarkerId)
+            && g->plotWidget() && g->plotWidget()->canvas()) {
+            if (Legend *sumMrk = dynamic_cast<Legend *>(
+                        g->plotWidget()->marker(link.summaryMarkerId))) {
+                if (sumMrk->autoCalloutMark() == Legend::AutoCalloutMark::User) {
+                    const QRect bRect = sumMrk->rect();
+                    if (g->plotWidget()->canvas()->rect().intersects(bRect)) {
+                        userSummaryOrigin = bRect.topLeft();
+                        hasUserSummaryOrigin = true;
+                    }
+                }
+            }
+        }
         // Refresh all DataCurves on g backed by srcTbl so Fit/Filter sees up-to-date X/Y values
         for (int c = 0; c < srcTbl->numCols(); ++c)
             g->updateCurvesData(srcTbl, srcTbl->colName(c));
@@ -2248,8 +2263,97 @@ bool RecalcManager::executeLink(RecalcLink &link)
 
     if (link.summaryMarkerId >= 0 && !summaryBoxText.isEmpty()
         && g->textMarkerKeys().contains(link.summaryMarkerId) && g->plotWidget()) {
-        if (Legend *sumMrk = dynamic_cast<Legend *>(g->plotWidget()->marker(link.summaryMarkerId)))
+        if (Legend *sumMrk = dynamic_cast<Legend *>(g->plotWidget()->marker(link.summaryMarkerId))) {
             sumMrk->setText(summaryBoxText);
+            if (sumMrk->autoCalloutMark() != Legend::AutoCalloutMark::User) {
+                g->replot();
+                CurveMathTools::placeCalloutAutoAvoid(g, sumMrk, 14, false, true);
+                if (Plot *pw = g->plotWidget()) {
+                    if (pw->canvas()) {
+                        const QRect cRect = pw->canvas()->rect();
+                        Legend *mainLeg =
+                                (g->isLegendVisible() && g->legend() && g->legend() != sumMrk)
+                                ? g->legend()
+                                : nullptr;
+                        auto needsFrameOrLegendFix = [&]() -> bool {
+                            const QRect bRect = sumMrk->rect();
+                            if (!cRect.contains(bRect))
+                                return true;
+                            if (mainLeg
+                                && bRect.adjusted(1, 1, -1, -1)
+                                           .intersects(mainLeg->rect().adjusted(1, 1, -1, -1)))
+                                return true;
+                            return false;
+                        };
+                        auto hasCurveOverlap = [&]() -> bool {
+                            return g->countRectCurveOverlapSamples(sumMrk->rect(), 2) > 0;
+                        };
+                        if (cRect.width() >= 40 && cRect.height() >= 40
+                            && (needsFrameOrLegendFix() || hasCurveOverlap())) {
+                            const QFont savedFont = sumMrk->font();
+                            const double savedX = sumMrk->xValue();
+                            const double savedY = sumMrk->yValue();
+
+                            CurveMathTools::placeCalloutAutoAvoid(g, sumMrk, 6, false, true);
+                            g->replot();
+                            QFont fnt = sumMrk->font();
+                            double curPt = (fnt.pointSizeF() > 0.0) ? fnt.pointSizeF()
+                                                                    : double(fnt.pointSize());
+                            const double minPt = needsFrameOrLegendFix() ? 5.5 : 6.0;
+                            while ((needsFrameOrLegendFix() || hasCurveOverlap())
+                                   && curPt > minPt + 0.05) {
+                                curPt = std::max(minPt, curPt - 0.5);
+                                fnt.setPointSizeF(curPt);
+                                fnt.setHintingPreference(QFont::PreferNoHinting);
+                                sumMrk->setFont(fnt);
+                                CurveMathTools::placeCalloutAutoAvoid(g, sumMrk, 6, false, true);
+                                g->replot();
+                            }
+                            if (!needsFrameOrLegendFix() && hasCurveOverlap()) {
+                                const int shrunkHits =
+                                        g->countRectCurveOverlapSamples(sumMrk->rect(), 2);
+                                sumMrk->setFont(savedFont);
+                                sumMrk->setOriginCoord(savedX, savedY);
+                                g->replot();
+                                if (needsFrameOrLegendFix()
+                                    || g->countRectCurveOverlapSamples(sumMrk->rect(), 2)
+                                            > shrunkHits) {
+                                    sumMrk->setFont(fnt);
+                                    CurveMathTools::placeCalloutAutoAvoid(g, sumMrk, 6, false, true);
+                                    g->replot();
+                                }
+                            }
+                            const QRect finalRect = sumMrk->rect();
+                            if (!cRect.contains(finalRect)) {
+                                const int clampedL = qBound(
+                                        cRect.left() + 2, finalRect.left(),
+                                        std::max(cRect.left() + 2,
+                                                 cRect.right() - finalRect.width() - 2));
+                                const int clampedT = qBound(
+                                        cRect.top() + 2, finalRect.top(),
+                                        std::max(cRect.top() + 2,
+                                                 cRect.bottom() - finalRect.height() - 2));
+                                sumMrk->setOrigin(QPoint(clampedL, clampedT));
+                            }
+                        }
+                    }
+                }
+            } else if (g->plotWidget()->canvas()) {
+                g->replot();
+                const QRect cRect = g->plotWidget()->canvas()->rect();
+                const QRect bRect = sumMrk->rect();
+                if (hasUserSummaryOrigin || !cRect.contains(bRect)) {
+                    const QPoint target = hasUserSummaryOrigin ? userSummaryOrigin : bRect.topLeft();
+                    const int cx = qBound(
+                            cRect.left() + 2, target.x(),
+                            std::max(cRect.left() + 2, cRect.right() - bRect.width() - 2));
+                    const int cy = qBound(
+                            cRect.top() + 2, target.y(),
+                            std::max(cRect.top() + 2, cRect.bottom() - bRect.height() - 2));
+                    sumMrk->setOrigin(QPoint(cx, cy));
+                }
+            }
+        }
     }
 
     if (link.resultTable && !fitVals.empty()) {

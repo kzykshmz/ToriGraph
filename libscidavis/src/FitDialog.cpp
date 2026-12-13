@@ -2807,7 +2807,10 @@ bool FitDialog::performFit(int maxIterationsOverride)
         recordRecentModel(funcBox->currentItem()->text());
         refreshRecentModelsBox();
     }
-    auto removeTrackedResultBox = [this](Graph *g, QPoint *outPrevOrigin) -> bool {
+    auto removeTrackedResultBox = [this](Graph *g, QPoint *outPrevOrigin,
+                                       bool *outWasUserMoved) -> bool {
+        if (outWasUserMoved)
+            *outWasUserMoved = false;
         if (!g || (!d_result_box && d_result_box_key < 0))
             return false;
         if (d_result_box_graph && d_result_box_graph != g) {
@@ -2821,6 +2824,8 @@ bool FitDialog::performFit(int maxIterationsOverride)
             if ((d_result_box && mrk == d_result_box) || (d_result_box_key >= 0 && key == d_result_box_key)) {
                 if (outPrevOrigin && mrk)
                     *outPrevOrigin = mrk->origin();
+                if (outWasUserMoved && mrk)
+                    *outWasUserMoved = (mrk->autoCalloutMark() == Legend::AutoCalloutMark::User);
                 g->setSelectedMarker(key, false);
                 g->removeMarker();
                 d_result_box = nullptr;
@@ -2835,20 +2840,31 @@ bool FitDialog::performFit(int maxIterationsOverride)
     if (summaryOnGraphBox && summaryOnGraphBox->isChecked() && d_graph && !d_fitter->results().empty()
         && d_fitter->chiSquare() >= 0.0) {
         QPoint prevOrigin;
-        const bool hadPrev = removeTrackedResultBox(d_graph.data(), &prevOrigin);
-        d_fitter->insertFitSummaryBoxOnGraph();
+        bool wasUserMoved = false;
+        const bool hadPrev = removeTrackedResultBox(d_graph.data(), &prevOrigin, &wasUserMoved);
+        Legend *insertedBox = d_fitter->insertFitSummaryBoxOnGraph();
         const QVector<int> keysAfter = d_graph->textMarkerKeys();
-        if (!keysAfter.isEmpty()) {
+        if (insertedBox) {
+            d_result_box = insertedBox;
+            d_result_box_graph = d_graph;
+            for (int k : keysAfter) {
+                if (d_graph->textMarker(k) == insertedBox) {
+                    d_result_box_key = k;
+                    break;
+                }
+            }
+            if (hadPrev && wasUserMoved) {
+                d_result_box->setOrigin(prevOrigin);
+                d_result_box->setAutoCalloutMark(Legend::AutoCalloutMark::User);
+                d_graph->replot();
+            }
+        } else if (!keysAfter.isEmpty()) {
             d_result_box_key = keysAfter.last();
             d_result_box = d_graph->textMarker(d_result_box_key);
             d_result_box_graph = d_graph;
-            if (hadPrev && d_result_box) {
-                d_result_box->setOrigin(prevOrigin);
-                d_graph->replot();
-            }
         }
     } else if (d_graph) {
-        if (removeTrackedResultBox(d_graph.data(), nullptr))
+        if (removeTrackedResultBox(d_graph.data(), nullptr, nullptr))
             d_graph->replot();
     }
     if (!isStepIter && !d_fitter->converged() && (!app || !app->isHeadlessMode())
