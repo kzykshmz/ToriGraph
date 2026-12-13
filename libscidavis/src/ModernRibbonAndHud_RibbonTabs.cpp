@@ -602,6 +602,50 @@ void ModernRibbonBar::updateTabStackHeight()
     }
 }
 
+namespace {
+void syncLayoutSegmentButtons(QToolButton *bTab, QToolButton *bSplit, QToolButton *bMdi)
+{
+    QToolButton *segPills[] = { bTab, bSplit, bMdi };
+    for (QToolButton *hb : segPills) {
+        if (!hb)
+            continue;
+        hb->ensurePolished();
+        const QSize wantMin = hb->sizeHint();
+        if (wantMin.isValid() && !wantMin.isEmpty() && hb->minimumSize() != wantMin)
+            hb->setMinimumSize(wantMin);
+        hb->updateGeometry();
+    }
+}
+
+void syncLayoutSegmentAndTopStrip(QWidget *ribbon, QFrame *segFrame, QToolButton *bTab,
+                                  QToolButton *bSplit, QToolButton *bMdi, QTabBar *tabBar)
+{
+    syncLayoutSegmentButtons(bTab, bSplit, bMdi);
+    if (segFrame) {
+        segFrame->ensurePolished();
+        segFrame->updateGeometry();
+        if (segFrame->layout()) {
+            segFrame->layout()->invalidate();
+            segFrame->layout()->activate();
+        }
+    }
+    if (ribbon && ribbon->layout()) {
+        ribbon->layout()->invalidate();
+        ribbon->layout()->activate();
+    }
+    if (QWidget *ts = segFrame ? segFrame->parentWidget()
+                               : (tabBar ? tabBar->parentWidget() : nullptr)) {
+        ts->updateGeometry();
+        if (ts->layout()) {
+            ts->layout()->invalidate();
+            ts->layout()->activate();
+        }
+    }
+    if (segFrame && segFrame->layout())
+        segFrame->layout()->activate();
+}
+} // namespace
+
 void ModernRibbonBar::updateHeaderResponsiveness()
 {
     if (d_shutting_down)
@@ -704,6 +748,7 @@ void ModernRibbonBar::updateHeaderResponsiveness()
             if (hb && hb->toolButtonStyle() != segStyle)
                 hb->setToolButtonStyle(segStyle);
         }
+        syncLayoutSegmentButtons(d_btn_layout_tabbed, d_btn_layout_split, d_btn_layout_mdi);
         if (d_btn_focus_mode) {
             const Qt::ToolButtonStyle focusStyle = (t.modeIconOnly || t.focusIconOnly)
                     ? Qt::ToolButtonIconOnly
@@ -733,6 +778,7 @@ void ModernRibbonBar::updateHeaderResponsiveness()
             d_layout_segment_frame->ensurePolished();
             if (d_layout_segment_frame->layout())
                 d_layout_segment_frame->layout()->invalidate();
+            d_layout_segment_frame->updateGeometry();
             rw += d_layout_segment_frame->sizeHint().width() + 6;
         }
         addW(d_btn_focus_mode, true);
@@ -777,11 +823,9 @@ void ModernRibbonBar::updateHeaderResponsiveness()
         const int wantMinTabW = qMin(tabsNeededW + 10, maxAvailTabW);
         if (d_tab_bar->minimumWidth() != wantMinTabW)
             d_tab_bar->setMinimumWidth(wantMinTabW);
-        if (QWidget *ts = d_tab_bar->parentWidget()) {
-            if (ts->layout())
-                ts->layout()->activate();
-        }
     }
+    syncLayoutSegmentAndTopStrip(this, d_layout_segment_frame, d_btn_layout_tabbed,
+                                 d_btn_layout_split, d_btn_layout_mdi, d_tab_bar);
 }
 
 QWidget *ModernRibbonBar::createRibbonScrollPage(QHBoxLayout **outRowLayout)
@@ -3181,6 +3225,10 @@ void ModernRibbonBar::retranslateUi()
         d_tab_bar->setToolTip(tr("Double-click a tab to minimize or restore the ribbon (Ctrl+F1)"));
 
     updateHeaderResponsiveness();
+    if (width() <= 0) {
+        syncLayoutSegmentAndTopStrip(this, d_layout_segment_frame, d_btn_layout_tabbed,
+                                     d_btn_layout_split, d_btn_layout_mdi, d_tab_bar);
+    }
     updateGroupCollapse();
     updateTabStackHeight();
 }

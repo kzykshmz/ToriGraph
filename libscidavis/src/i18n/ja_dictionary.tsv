@@ -8786,3 +8786,4 @@ Ribbon Tabs	リボンタブ	ModernRibbonBar
 Workspace Window Tabs	ワークスペースウィンドウタブ	ApplicationWindow
 Docked Panel Tabs	ドックパネルタブ	ApplicationWindow
 Workbook Sheet Tabs	ワークブックシートタブ	WorkbookManager
+Matrix Control Tabs	行列コントロールタブ	MatrixView

@@ -673,8 +673,11 @@ ModernRibbonBar::ModernRibbonBar(ApplicationWindow *app, QWidget *parent)
     };
 
     d_btn_layout_tabbed = makeSegmentBtn(QStringLiteral("tab-view"));
+    d_btn_layout_tabbed->setObjectName(QStringLiteral("RibbonLayoutTabbedBtn"));
     d_btn_layout_split = makeSegmentBtn(QStringLiteral("split-view"));
+    d_btn_layout_split->setObjectName(QStringLiteral("RibbonLayoutSplitBtn"));
     d_btn_layout_mdi = makeSegmentBtn(QStringLiteral("mdi-view"));
+    d_btn_layout_mdi->setObjectName(QStringLiteral("RibbonLayoutMdiBtn"));
 
     d_layout_btn_group->addButton(d_btn_layout_tabbed, int(LayoutTabbed));
     d_layout_btn_group->addButton(d_btn_layout_split, int(LayoutSplitTableGraph));

@@ -101,6 +101,10 @@ void MatrixView::init()
     connect(d_hide_button, SIGNAL(pressed()), this, SLOT(toggleControlTabBar()));
     d_control_tabs = new QWidget();
     ui.setupUi(d_control_tabs);
+    if (ui.tab_widget && ui.tab_widget->tabBar()) {
+        ui.tab_widget->tabBar()->setObjectName(QStringLiteral("MatrixControlTabBar"));
+        ui.tab_widget->tabBar()->setAccessibleName(tr("Matrix Control Tabs"));
+    }
     {
         class CompactCoordSpinBox : public QDoubleSpinBox
         {
@@ -303,6 +307,8 @@ void MatrixView::retranslateStrings()
 {
     d_hide_button->setToolTip(tr("Show/hide control tabs"));
     ui.retranslateUi(d_control_tabs);
+    if (ui.tab_widget && ui.tab_widget->tabBar())
+        ui.tab_widget->tabBar()->setAccessibleName(tr("Matrix Control Tabs"));
     const QSignalBlocker blocker(ui.format_box);
     ui.format_box->clear();
     ui.format_box->addItem(tr("Decimal"), QVariant('f'));
