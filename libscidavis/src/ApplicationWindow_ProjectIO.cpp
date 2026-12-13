@@ -216,8 +216,11 @@
 #include <QKeyEvent>
 #include <qwt_symbol.h>
 #include <qwt_plot_canvas.h>
+#include <qwt_plot_layout.h>
 #include <qwt_scale_div.h>
 #include <qwt_scale_engine.h>
+#include <qwt_scale_widget.h>
+#include <qwt_text_label.h>
 #include <gsl/gsl_spline.h>
 #include <gsl/gsl_errno.h>
 #include "OleServer.h"
@@ -276,6 +279,71 @@ struct ScopedLoadingLogBase
             app->setProperty("_tg_loading_formula_log_base", prev);
     }
 };
+
+static void syncLegacyLinkedTopTitleSpacingOnLoad(MultiLayer *ml)
+{
+    if (!ml)
+        return;
+    const QList<Graph *> layers = ml->layersList();
+    const int reqClear = qMax(8, qRound(8.0 * qMax(0.25, ml->pageZoom())));
+    bool adjusted = false;
+
+    for (Graph *pg : layers) {
+        if (!pg || pg->isHidden() || pg->linkedParentLayer() || ml->isInsetLayer(pg))
+            continue;
+        Plot *pPlot = pg->plotWidget();
+        if (!pPlot || !pPlot->plotLayout()
+            || pPlot->property("_toriLinkedTopTitleSpacing").isValid()
+            || pPlot->title().text().trimmed().isEmpty()) {
+            continue;
+        }
+        int childTopAboveCanvas = 0;
+        for (Graph *ch : layers) {
+            if (!ch || ch == pg || ch->isHidden() || ch->linkedParentLayer() != pg)
+                continue;
+            Plot *cPlot = ch->plotWidget();
+            if (!cPlot || !cPlot->plotLayout() || !cPlot->axisEnabled(QwtPlot::xTop))
+                continue;
+            QwtScaleWidget *cSw = cPlot->axisWidget(QwtPlot::xTop);
+            if (!cSw || cSw->isHidden())
+                continue;
+            const bool hasTopLabels = cSw->scaleDraw()
+                    && cSw->scaleDraw()->hasComponent(QwtAbstractScaleDraw::Labels);
+            const bool hasTopTitle = !ch->axisTitle(QwtPlot::xTop).trimmed().isEmpty();
+            if (!hasTopLabels && !hasTopTitle)
+                continue;
+            cPlot->updateLayout();
+            QResizeEvent re(cSw->size(), cSw->size());
+            QCoreApplication::sendEvent(cSw, &re);
+            const QRect cCanvas = cPlot->plotLayout()->canvasRect();
+            if (cCanvas.isValid() && !cSw->geometry().isEmpty()) {
+                childTopAboveCanvas =
+                        qMax(childTopAboveCanvas, cCanvas.top() - cSw->geometry().top());
+            }
+        }
+        if (childTopAboveCanvas <= 0)
+            continue;
+
+        pPlot->updateLayout();
+        const QRect pCanvas = pPlot->plotLayout()->canvasRect();
+        const int curSpacing = pPlot->plotLayout()->spacing();
+        const QwtTextLabel *tl = pPlot->titleLabel();
+        const int pTitleBottom =
+                (tl && !tl->isHidden()) ? (tl->y() + tl->height()) : pCanvas.top();
+        const int pNonSpacingTop = qMax(0, (pCanvas.top() - pTitleBottom) - curSpacing);
+        const int neededSpacing = qMax(5, childTopAboveCanvas - pNonSpacingTop + reqClear + 4);
+        const int actualClear = (pCanvas.top() - childTopAboveCanvas) - pTitleBottom;
+        if (curSpacing < neededSpacing && actualClear < reqClear
+            && pCanvas.height() - (neededSpacing - curSpacing) >= 40) {
+            pPlot->plotLayout()->setSpacing(neededSpacing);
+            pPlot->setProperty("_toriLinkedTopTitleSpacing", true);
+            pPlot->updateLayout();
+            adjusted = true;
+        }
+    }
+    if (adjusted)
+        ml->syncChildOverlayAndInsetGeometries();
+}
 
 static bool headerHasFormulaLogBase10(const QString &headerLine)
 {
@@ -2024,6 +2092,7 @@ bool ApplicationWindow::loadProjectImpl(const QString &fn, ApplicationWindow **o
             if (s != "</multiLayer>")
                 truncatedProject = true;
             plot->finalizePhase5Restore();
+            syncLegacyLinkedTopTitleSpacingOnLoad(plot);
             plot->blockSignals(false);
             if (!hidden(plot)) {
                 bool otherSavedActive = false;
@@ -2315,6 +2384,7 @@ void ApplicationWindow::openTemplate()
                             }
                         }
                         ml->finalizePhase5Restore();
+                        syncLegacyLinkedTopTitleSpacingOnLoad(ml);
                     }
                 } else if (templateType == "<table>" || templateType == "<matrix>") {
                     if (templateType == "<table>")
@@ -5762,6 +5832,7 @@ void ApplicationWindow::appendProject(const QString &fn)
                         }
                     }
                     plot->finalizePhase5Restore();
+                    syncLegacyLinkedTopTitleSpacingOnLoad(plot);
                     plot->blockSignals(false);
                     if (truncatedProject || s != "</multiLayer>") {
                         truncatedProject = true;
@@ -6248,6 +6319,7 @@ MultiLayer *ApplicationWindow::openMultiLayerFromTemplateFile(const QString &fn,
         }
     }
     ml->finalizePhase5Restore();
+    syncLegacyLinkedTopTitleSpacingOnLoad(ml);
     restoreVer();
     if (ml->pageViewMode()) {
         ml->fitLayersToPage();

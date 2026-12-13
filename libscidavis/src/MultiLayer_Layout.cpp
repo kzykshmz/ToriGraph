@@ -194,6 +194,91 @@ int computeOutsidePanelTopExtra(const QList<Graph *> &primaryGraphs, bool panelL
     const QFontMetrics lfm(lblFont);
     return qMax(22, lfm.height() + 12);
 }
+
+int measureLinkedChildTopAboveCanvas(const QList<Graph *> &layers, const Graph *pg)
+{
+    int childTopAboveCanvas = 0;
+    for (Graph *ch : layers) {
+        if (!ch || ch == pg || ch->isHidden() || ch->linkedParentLayer() != pg)
+            continue;
+        Plot *cPlot = ch->plotWidget();
+        if (!cPlot || !cPlot->plotLayout() || !cPlot->axisEnabled(QwtPlot::xTop))
+            continue;
+        QwtScaleWidget *cSw = cPlot->axisWidget(QwtPlot::xTop);
+        if (!cSw || cSw->isHidden())
+            continue;
+        const bool hasTopLabels = cSw->scaleDraw()
+                && cSw->scaleDraw()->hasComponent(QwtAbstractScaleDraw::Labels);
+        const bool hasTopTitle = !ch->axisTitle(QwtPlot::xTop).trimmed().isEmpty();
+        if (!hasTopLabels && !hasTopTitle)
+            continue;
+        cPlot->updateLayout();
+        QResizeEvent re(cSw->size(), cSw->size());
+        QCoreApplication::sendEvent(cSw, &re);
+        const QRect cCanvas = cPlot->plotLayout()->canvasRect();
+        if (cCanvas.isValid() && !cSw->geometry().isEmpty()) {
+            childTopAboveCanvas =
+                    qMax(childTopAboveCanvas, cCanvas.top() - cSw->geometry().top());
+        }
+    }
+    return childTopAboveCanvas;
+}
+
+void syncLinkedTopTitleSpacingForLayer(MultiLayer *ml, Graph *pg, const QList<Graph *> &layers,
+                                       bool preserveFrame, bool onlyIfColliding)
+{
+    if (!ml || !pg || pg->isHidden() || pg->linkedParentLayer() || ml->isInsetLayer(pg))
+        return;
+    Plot *pPlot = pg->plotWidget();
+    if (!pPlot || !pPlot->plotLayout())
+        return;
+    const bool hasProp = pPlot->property("_toriLinkedTopTitleSpacing").isValid();
+    if (!onlyIfColliding && !hasProp)
+        return;
+
+    const bool hasTitle = !pPlot->title().text().trimmed().isEmpty();
+    const int childTopAboveCanvas =
+            hasTitle ? measureLinkedChildTopAboveCanvas(layers, pg) : 0;
+    if (!hasTitle || childTopAboveCanvas <= 0) {
+        if (!onlyIfColliding && hasProp) {
+            const QRect savedFrame = preserveFrame ? MultiLayer::layerFrameRect(pg) : QRect();
+            if (pPlot->plotLayout()->spacing() != 5)
+                pPlot->plotLayout()->setSpacing(5);
+            pPlot->setProperty("_toriLinkedTopTitleSpacing", QVariant());
+            if (preserveFrame && savedFrame.isValid())
+                MultiLayer::setLayerFrameRect(pg, savedFrame);
+            else
+                pPlot->updateLayout();
+        }
+        return;
+    }
+
+    const int reqClear = qMax(8, qRound(8.0 * qMax(0.25, ml->pageZoom())));
+    pPlot->updateLayout();
+    const QRect pCanvas = pPlot->plotLayout()->canvasRect();
+    const int curSpacing = pPlot->plotLayout()->spacing();
+    const QwtTextLabel *tl = pPlot->titleLabel();
+    const int pTitleBottom =
+            (tl && !tl->isHidden()) ? (tl->y() + tl->height()) : pCanvas.top();
+    const int pNonSpacingTop = qMax(0, (pCanvas.top() - pTitleBottom) - curSpacing);
+    const int neededSpacing = qMax(5, childTopAboveCanvas - pNonSpacingTop + reqClear + 4);
+
+    if (onlyIfColliding) {
+        const int actualClear = (pCanvas.top() - childTopAboveCanvas) - pTitleBottom;
+        if (curSpacing >= neededSpacing || actualClear >= reqClear
+            || pCanvas.height() - (neededSpacing - curSpacing) < 40)
+            return;
+    }
+    if (curSpacing != neededSpacing || !hasProp) {
+        const QRect savedFrame = preserveFrame ? MultiLayer::layerFrameRect(pg) : QRect();
+        pPlot->plotLayout()->setSpacing(neededSpacing);
+        pPlot->setProperty("_toriLinkedTopTitleSpacing", true);
+        if (preserveFrame && savedFrame.isValid())
+            MultiLayer::setLayerFrameRect(pg, savedFrame);
+        else
+            pPlot->updateLayout();
+    }
+}
 } // namespace
 
 namespace MultiLayerInternal {
@@ -1787,6 +1872,12 @@ void MultiLayer::setPageZoom(double factor)
         d_zoom_applied_lcanvas = QSize(l_canvas_width, l_canvas_height);
     }
     d_syncing_inset_geometries = prevSync;
+
+    if (!prevSync && !d_is_restoring_snapshot && !d_internal_zoom_change) {
+        const QList<Graph *> allLayers = layersList();
+        for (Graph *pg : allLayers)
+            syncLinkedTopTitleSpacingForLayer(this, pg, allLayers, true, false);
+    }
 
     syncChildOverlayAndInsetGeometries();
     // What this zoom left each layer at (after the overlay / inset sync), to recognise later

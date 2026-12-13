@@ -1086,6 +1086,16 @@ QString Graph::saveToString(bool saveAsTemplate)
                              .arg(a)
                              .arg(sw->spacing());
         }
+        // 連結上軸タイトル用の余白 (QwtPlotLayout::spacing()) とフラグを保存する。
+        if (d_plot && d_plot->plotLayout()) {
+            const int layoutSpacing = d_plot->plotLayout()->spacing();
+            const bool linkedTopTitle = d_plot->property("_toriLinkedTopTitleSpacing").isValid();
+            if (layoutSpacing != 5 || linkedTopTitle) {
+                s += QString("<ToriPlotLayout spacing=\"%1\" linkedTopTitle=\"%2\"/>\n")
+                             .arg(layoutSpacing)
+                             .arg(linkedTopTitle ? 1 : 0);
+            }
+        }
 
         s += QString("<ToriAutoscaleFonts val=\"%1\"/>\n").arg(autoScaleFonts ? 1 : 0);
         s += QString("<ToriDataInFront val=\"%1\"/>\n").arg(dataInFront() ? 1 : 0);
@@ -3033,6 +3043,16 @@ bool Graph::restorePhase5Tag(const QString &line)
             if (QwtScaleWidget *sw = d_plot->axisWidget(a))
                 sw->setSpacing(sp);
         }
+        return true;
+    }
+
+    if (s.startsWith("<ToriPlotLayout")) {
+        bool okSp = false;
+        const int sp = attrs.value("spacing").toInt(&okSp);
+        if (d_plot && d_plot->plotLayout() && okSp && sp >= 0 && sp <= 1000)
+            d_plot->plotLayout()->setSpacing(sp);
+        if (d_plot && attrs.value("linkedTopTitle", "0").toInt() != 0)
+            d_plot->setProperty("_toriLinkedTopTitleSpacing", true);
         return true;
     }
 
