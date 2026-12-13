@@ -96,11 +96,21 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -NoBuild -Suite 12
 
 ### 4.1 `torigraph-dev` MCP（Qt 内部木ベース・第一選択）
 
-MCP サーバーの本体はリポジトリ外の `D:\agy\mcp-servers\torigraph-dev\server.py`（git 管理外）にある。開発ビルドの探索順は `exe_path` 引数 → 環境変数 `TORIGRAPH_EXE` → カレントの `build\scidavis\ToriGraph.exe` → `D:\agy\ToriGraph\build\scidavis\ToriGraph.exe`。
+MCP サーバーの本体はリポジトリ外の `D:\agy\mcp-servers\torigraph-dev\`（`server.py` と `hidden_desktop.py`、git 管理外）にある。開発ビルドの探索順は `exe_path` 引数 → カレントの `build\scidavis\ToriGraph.exe` → `D:\agy\ToriGraph\build\scidavis\ToriGraph.exe` → 環境変数 `TORIGRAPH_EXE`。`TORIGRAPH_EXE` はこの PC ではインストール版を指しているので、開発版より後に回している（2026-12-13 まではこれが先で、GUI チェックがインストール版を調べていた）。
+
+`torigraph_launch` の `display` で、窓の出し方を選ぶ（2026-12-13 から既定は `hidden`）。
+
+| `display` | 画面に出るか | 中身 |
+|---|---|---|
+| `hidden`（既定） | 出ない | Windows の見えない別デスクトップ `WinSta0\ToriGraphQA` で、通常の GUI モードとして起動する。メニュー・ドック・ダイアログは普段どおりに作られ、`gui.screenshot` で撮れる |
+| `headless` | 出ない | `--headless`。ダイアログを出さず、オブジェクトマネージャなど一部の GUI を作らないので、外観の確認には向かない |
+| `visible` | 出る | ユーザーの画面に出す。`windows-uia`、実際のマウス操作、OS のネイティブダイアログの確認にだけ使う |
+
+Qt の `offscreen` 描画（`QT_QPA_PLATFORM=offscreen`）も試したが、Windows 版 Qt5 ではフォントが読み込まれず、文字が一切描かれないので使えない。
 
 C++ 側実装は [PythonAutomationServer_GuiReplay.cpp](../libscidavis/src/PythonAutomationServer_GuiReplay.cpp) と `GuiEventRecorder` にあり、1 操作あたり数十〜百ミリ秒程度で結果が返る。
 
-1. **起動と環境分離**: `torigraph_launch(headless=False, width=1280, height=860, language="ja", isolated_ini=True)` で実ウィンドウを起動する。既定で `TORIGRAPH_NO_OLE_REGISTER=1`、`QT_OPENGL=software`、一時 INI、および（呼び出し側の環境に無ければ）`QT_FONT_DPI=96` が注入される。窓サイズの指定が効かなかったときは戻り値に `warning` が付く。
+1. **起動と環境分離**: `torigraph_launch(width=1280, height=860, language="ja", isolated_ini=True)` で、見えないデスクトップに起動する。既定で `TORIGRAPH_NO_OLE_REGISTER=1`、`QT_OPENGL=software`、一時 INI、および（呼び出し側の環境に無ければ）`QT_FONT_DPI=96` が注入される。窓サイズの指定が効かなかったときは戻り値に `warning` が付く。
 2. **データ投入**: `torigraph_rpc` から `table.create`・`plot.xy`・`app.open_sample` 等を呼び出し、手操作なしで再現状態を即座に作る。
 3. **ウィジェット探索・操作**: `torigraph_gui_tree`（`gui.tree`）で可視ウィジェットの `objectName`・クラス・矩形 `rect`・`target` 記述子を取得し、`torigraph_gui_click`（`gui.click`）や `torigraph_gui_key`（`gui.key`）で操作する。部分座標をクリックする際は `x`, `y` パラメータを個別に渡す。
 4. **レイアウト数値検査と目視確認**: `torigraph_gui_layout_lint`（`gui.layout_lint`）でグラフページの文字重なり・枠外はみ出しを定量検査し、`torigraph_gui_screenshot`（`gui.screenshot`）でメイン窓・アクティブ窓・特定 `objectName` ウィジェットを PNG 保存して目視確認する。
