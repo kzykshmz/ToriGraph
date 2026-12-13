@@ -1124,7 +1124,7 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
                 && (existing.srcCurveTitle == resolvedSrc || existing.srcTable == srcTable)) {
                 if (!outCurveTitle.isEmpty())
                     existing.outCurveTitle = outCurveTitle;
-                if (resultTable)
+                if (resultTable && resultTable != existing.srcTable)
                     existing.resultTable = resultTable;
                 existing.mode = mode;
                 return existing.id;
@@ -1148,6 +1148,12 @@ int RecalcManager::registerLink(ApplicationWindow *app, Graph *g, Table *srcTabl
         }
     }
     if (!effSrcTable)
+        return -1;
+    if (resultTable == effSrcTable)
+        resultTable = nullptr;
+    if (plotTable == effSrcTable)
+        plotTable = nullptr;
+    if (!g && !resultTable)
         return -1;
 
     const QString effOut = outCurveTitle;
@@ -2045,6 +2051,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
             return false;
         }
         if (res.reportTable) {
+            if (link.resultTable == srcTbl)
+                link.resultTable.clear();
             if (!link.resultTable) {
                 link.resultTable = res.reportTable;
             } else if (res.reportTable != link.resultTable.data()) {
@@ -2137,6 +2145,8 @@ bool RecalcManager::executeLink(RecalcLink &link)
             return false;
         }
         if (res.reportTable) {
+            if (link.resultTable == srcTbl)
+                link.resultTable.clear();
             if (!link.resultTable) {
                 link.resultTable = res.reportTable;
             } else if (res.reportTable != link.resultTable.data()) {
@@ -2379,27 +2389,31 @@ bool RecalcManager::executeLink(RecalcLink &link)
         link.lastError.clear();
         // The derivative drawn on a graph of its own reads a hidden table: rewrite it so that
         // the derivative graph follows the source (N1-03).
-        if (link.plotTable && link.op == OpDifferentiate && !diffOutX.empty())
-            syncXYResultTable(link.plotTable.data(), diffOutX, diffOutY);
-        clearStaleMarker(link.resultTable.data());
-        if (link.resultTable && !fitVals.empty()) {
-            updateFitSummaryTable(link.resultTable.data(), fitParamNames, fitVals, fitErrs, fitR2,
+        Table *safePlotTable =
+                (link.plotTable && link.plotTable != srcTbl) ? link.plotTable.data() : nullptr;
+        Table *safeResultTable =
+                (link.resultTable && link.resultTable != srcTbl) ? link.resultTable.data() : nullptr;
+        if (safePlotTable && link.op == OpDifferentiate && !diffOutX.empty())
+            syncXYResultTable(safePlotTable, diffOutX, diffOutY);
+        clearStaleMarker(safeResultTable);
+        if (safeResultTable && !fitVals.empty()) {
+            updateFitSummaryTable(safeResultTable, fitParamNames, fitVals, fitErrs, fitR2,
                                   fitChi2, fitDof, fitRss);
-        } else if (link.resultTable && hasIntegResult && link.resultTable->numCols() >= 2
-                   && link.resultTable->numRows() >= 4) {
-            if (link.resultTable->column(1)
-                && link.resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
-                link.resultTable->column(1)->setValueAt(0, integArea);
-                link.resultTable->column(1)->setValueAt(1, integFrom);
-                link.resultTable->column(1)->setValueAt(2, integTo);
-                link.resultTable->column(1)->setValueAt(3, double(integPts));
+        } else if (safeResultTable && hasIntegResult && safeResultTable->numCols() >= 2
+                   && safeResultTable->numRows() >= 4) {
+            if (safeResultTable->column(1)
+                && safeResultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+                safeResultTable->column(1)->setValueAt(0, integArea);
+                safeResultTable->column(1)->setValueAt(1, integFrom);
+                safeResultTable->column(1)->setValueAt(2, integTo);
+                safeResultTable->column(1)->setValueAt(3, double(integPts));
             }
-        } else if (link.resultTable && link.op == OpDifferentiate && !diffOutX.empty()) {
-            syncXYResultTable(link.resultTable.data(), diffOutX, diffOutY);
-        } else if (link.resultTable && link.op == OpInterpolate && !interpOutX.empty()) {
-            syncXYResultTable(link.resultTable.data(), interpOutX, interpOutY);
-        } else if (link.resultTable && link.op == OpSmooth && !smoothOutX.empty()) {
-            syncXYResultTable(link.resultTable.data(), smoothOutX, smoothOutY);
+        } else if (safeResultTable && link.op == OpDifferentiate && !diffOutX.empty()) {
+            syncXYResultTable(safeResultTable, diffOutX, diffOutY);
+        } else if (safeResultTable && link.op == OpInterpolate && !interpOutX.empty()) {
+            syncXYResultTable(safeResultTable, interpOutX, interpOutY);
+        } else if (safeResultTable && link.op == OpSmooth && !smoothOutX.empty()) {
+            syncXYResultTable(safeResultTable, smoothOutX, smoothOutY);
         }
         if (g)
             g->replot();
@@ -2528,22 +2542,24 @@ bool RecalcManager::executeLink(RecalcLink &link)
     }
     finalizeRecalcGraphLayout(g, sumMrk, hasUserSummaryOrigin, userSummaryOrigin);
 
-    if (link.resultTable && !fitVals.empty()) {
-        clearStaleMarker(link.resultTable.data());
-        updateFitSummaryTable(link.resultTable.data(), fitParamNames, fitVals, fitErrs, fitR2,
+    Table *safeResultTable =
+            (link.resultTable && link.resultTable != srcTbl) ? link.resultTable.data() : nullptr;
+    if (safeResultTable && !fitVals.empty()) {
+        clearStaleMarker(safeResultTable);
+        updateFitSummaryTable(safeResultTable, fitParamNames, fitVals, fitErrs, fitR2,
                               fitChi2, fitDof, fitRss);
-    } else if (link.resultTable && hasIntegResult && link.resultTable->numCols() >= 2
-               && link.resultTable->numRows() >= 4
-               && link.resultTable->column(1)
-               && link.resultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
-        clearStaleMarker(link.resultTable.data());
-        link.resultTable->column(1)->setValueAt(0, integArea);
-        link.resultTable->column(1)->setValueAt(1, integFrom);
-        link.resultTable->column(1)->setValueAt(2, integTo);
-        link.resultTable->column(1)->setValueAt(3, double(integPts));
-    } else if (link.resultTable && newPrimary && newPrimary->dataSize() > 0
+    } else if (safeResultTable && hasIntegResult && safeResultTable->numCols() >= 2
+               && safeResultTable->numRows() >= 4
+               && safeResultTable->column(1)
+               && safeResultTable->column(1)->columnMode() == SciDAVis::ColumnMode::Numeric) {
+        clearStaleMarker(safeResultTable);
+        safeResultTable->column(1)->setValueAt(0, integArea);
+        safeResultTable->column(1)->setValueAt(1, integFrom);
+        safeResultTable->column(1)->setValueAt(2, integTo);
+        safeResultTable->column(1)->setValueAt(3, double(integPts));
+    } else if (safeResultTable && newPrimary && newPrimary->dataSize() > 0
                && (link.op == OpSmooth || link.op == OpDifferentiate || link.op == OpInterpolate)) {
-        clearStaleMarker(link.resultTable.data());
+        clearStaleMarker(safeResultTable);
         const int nPts = newPrimary->dataSize();
         std::vector<double> xv(static_cast<size_t>(nPts), 0.0);
         std::vector<double> yv(static_cast<size_t>(nPts), 0.0);
@@ -2551,9 +2567,9 @@ bool RecalcManager::executeLink(RecalcLink &link)
             xv[size_t(i)] = newPrimary->x(i);
             yv[size_t(i)] = newPrimary->y(i);
         }
-        syncXYResultTable(link.resultTable.data(), xv, yv);
-    } else if (link.resultTable) {
-        clearStaleMarker(link.resultTable.data());
+        syncXYResultTable(safeResultTable, xv, yv);
+    } else if (safeResultTable) {
+        clearStaleMarker(safeResultTable);
     }
 
     g->replot();
@@ -2844,19 +2860,29 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
     if (!effApp || xml.trimmed().isEmpty())
         return;
 
-    // mappedTableName() already gives the final name, so ApplicationWindow::table() must not apply
-    // its own renamedTables lookup on top: with tables T and T1 appended to a project that
-    // has T, the saved T would go T -> T1 -> T11 and bind to the appended T1 (R2C-01). This
-    // is the same "remap once, then look up with the lookup disabled" rule as the curve
-    // restore of ApplicationWindow_ProjectIO.cpp. Without a rename list (graph links, plain
-    // loads) table() keeps its usual lookup.
-    auto findTable = [&renamedTables, effApp](const QString &name) -> Table * {
+    // Recalc link attributes ("srcTable", "resultTable", "plotTable") store exact Table names,
+    // never "Table_Column" specs. ApplicationWindow::table() falls back to longest-prefix matching
+    // when a table is absent (e.g. an OLE embed_scope="graph" stream omits "T_FitLive_FitNL1", so
+    // table("T_FitLive_FitNL1") would return "T_FitLive"). Resolve by exact table name only,
+    // applying the exact rename map once when not already remapped by mappedTableName().
+    auto findExactTable = [&renamedTables, effApp](const QString &name) -> Table * {
         if (name.isEmpty())
             return nullptr;
-        if (renamedTables.isEmpty())
-            return effApp->table(name);
-        ApplicationWindowInternal::ScopedDisableRenamedLookup guard;
-        return effApp->table(name);
+        QString lookupName = name;
+        if (renamedTables.isEmpty()
+            && ApplicationWindowInternal::renamedLookupSuppressionDepth() == 0
+            && !effApp->renamedTables.isEmpty()) {
+            for (int k = 0; k + 1 < effApp->renamedTables.size(); k += 2) {
+                if (effApp->renamedTables.at(k) == name)
+                    lookupName = effApp->renamedTables.at(k + 1);
+            }
+        }
+        Table *cand = nullptr;
+        {
+            ApplicationWindowInternal::ScopedDisableRenamedLookup guard;
+            cand = effApp->table(lookupName);
+        }
+        return (cand && cand->name() == lookupName) ? cand : nullptr;
     };
 
     pruneDeadLinks();
@@ -2915,14 +2941,16 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
         if (!opOk || opInt < int(OpLinearFit) || opInt > int(OpIntegrate))
             continue;
 
-        Table *src = findTable(srcTblName);
+        Table *src = findExactTable(srcTblName);
         if (!src && g) {
             if (auto *dc = dynamic_cast<DataCurve *>(g->curve(link.srcCurveTitle)))
                 src = dc->table();
         }
         if (!src)
             continue; // the source table is gone; nothing to link to
-        Table *res = findTable(resTblName);
+        Table *res = findExactTable(resTblName);
+        if (res == src)
+            res = nullptr; // output sheet must never alias the source data table
         if (!g && !res)
             continue; // graphless link requires its result table
 
@@ -2940,11 +2968,15 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
                 remapPrefix(extra);
         }
 
+        Table *plotTbl = findExactTable(plotTblName);
+        if (plotTbl == src)
+            plotTbl = nullptr;
+
         link.app = effApp;
         link.graph = g;
         link.srcTable = src;
         link.resultTable = res;
-        link.plotTable = findTable(plotTblName);
+        link.plotTable = plotTbl;
 
         int found = -1;
         for (int i = 0; i < d_links.size(); ++i) {
