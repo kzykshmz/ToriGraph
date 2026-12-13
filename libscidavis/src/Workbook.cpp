@@ -1661,6 +1661,7 @@ void WorkbookManager::refreshBar(Table *t, const Book &b)
         h->setSpacing(2);
         tabs = new QTabBar(bar);
         tabs->setObjectName(QString::fromLatin1(kTabBarObjectName));
+        tabs->setAccessibleName(wbTr("Workbook Sheet Tabs"));
         tabs->setShape(QTabBar::RoundedSouth);
         tabs->setMovable(true);
         tabs->setExpanding(false);
@@ -1673,6 +1674,7 @@ void WorkbookManager::refreshBar(Table *t, const Book &b)
         plus->setText(QStringLiteral("+"));
         plus->setAutoRaise(true);
         plus->setToolTip(wbTr("Add a sheet to this workbook"));
+        plus->setAccessibleName(wbTr("Add a sheet to this workbook"));
         h->addWidget(tabs, 0);
         h->addWidget(plus, 0);
         h->addStretch(1);
@@ -1793,10 +1795,13 @@ void WorkbookManager::refreshBar(Table *t, const Book &b)
             cur = i;
     }
     tabs->setCurrentIndex(cur);
+    tabs->setAccessibleName(wbTr("Workbook Sheet Tabs"));
     bar->setToolTip(wbTr("Workbook %1").arg(b.name));
     if (QToolButton *plus = bar->findChild<QToolButton *>(
                 QStringLiteral("torigraph_workbook_add_sheet"), Qt::FindDirectChildrenOnly)) {
-        plus->setToolTip(wbTr("Add a sheet to this workbook"));
+        const QString addTip = wbTr("Add a sheet to this workbook");
+        plus->setToolTip(addTip);
+        plus->setAccessibleName(addTip);
     }
     bar->setUpdatesEnabled(prevBarUpdates);
     bar->show();

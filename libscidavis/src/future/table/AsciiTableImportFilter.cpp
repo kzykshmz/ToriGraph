@@ -3354,7 +3354,7 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
             // "Time,Counts / 0,"12,345" / 1,"5,432" / 3,987"): every one of them must be such an
             // outlier row, and the row above the topmost one the pure-text header.
             auto isOutlierDataRow = [&](int idx) -> bool {
-                if (idx < 0 || !isHeaderCandidateWithFields(idx))
+                if (idx < 0 || !matchesBestWidth(idx))
                     return false;
                 const SplitLineResult srRow = splitLineEx(idx, bestSep);
                 int rowNum = 0, rowTxt = 0;
@@ -3394,15 +3394,37 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                 }
                 return rowNum >= 1 && rowTxt >= 1 && !firstText;
             };
+            // Also walk back across clean same-width numeric rows sitting above an outlier
+            // data row ("X,Y_90,Y_80 / 1,10.5,10.5 / 2,20.5,20.5 / 3,OVER,OVER / 4,40.5,40.5"):
+            // bestStart skipped past the outlier row, so stopping only on pure numeric rows
+            // above it would misclassify header + rows 1..2 as instrument preamble.
+            auto isSameWidthNumericDataRow = [&](int idx) -> bool {
+                if (idx < 0 || !matchesBestWidth(idx))
+                    return false;
+                const SplitLineResult srRow = splitLineEx(idx, bestSep);
+                int rowNum = 0, rowTxt = 0;
+                rowStats(srRow.parts, rowNum, rowTxt);
+                return rowTxt == 0 && isNumericBlockRow(srRow, rowNum, rowTxt);
+            };
             {
                 int top = -1;
+                bool sawOutlier = false;
                 int up = prevNonCommentIdx(bestStart - 1);
-                while (up >= 0 && isOutlierDataRow(up)) {
-                    top = up;
+                while (up >= 0) {
+                    if (isOutlierDataRow(up)) {
+                        sawOutlier = true;
+                        top = up;
+                    } else if (sawOutlier && isSameWidthNumericDataRow(up)) {
+                        top = up;
+                    } else {
+                        break;
+                    }
                     up = prevNonCommentIdx(up - 1);
                 }
-                if (top >= 0 && up >= 0 && isPureTextRowWithFields(up)
-                    && nonEmptyCellCount(up) >= bestFields) {
+                if (sawOutlier && top >= 0
+                    && (up < 0
+                        || ((isPureTextRowWithFields(up) || isHeaderCandidateWithFields(up))
+                            && nonEmptyCellCount(up) >= bestFields))) {
                     bestStart = top;
                     hdrStart = top;
                 }

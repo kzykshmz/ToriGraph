@@ -8782,3 +8782,7 @@ Plot 0.2% offset construction line && yield marker	0.2% オフセット基準線
 Create Considere (θ && σt vs εt) Plot	Considere 解析 (θ と σt vs εt) グラフを作成	QObject
 Strip Kα2 Doublet (Rachinger, per-anode wavelengths)	Kα2 二重線の除去 (Rachinger 法、対陰極別波長)	QObject
 (Select a worksheet)	(ワークシートを選択)
+Ribbon Tabs	リボンタブ	ModernRibbonBar
+Workspace Window Tabs	ワークスペースウィンドウタブ	ApplicationWindow
+Docked Panel Tabs	ドックパネルタブ	ApplicationWindow
+Workbook Sheet Tabs	ワークブックシートタブ	WorkbookManager

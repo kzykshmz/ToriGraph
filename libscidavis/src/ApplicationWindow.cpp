@@ -303,6 +303,56 @@ int &renamedLookupSuppressionDepth()
 
 namespace {
 
+static void assignUniqueTabBarObjectName(QTabBar *tb, const QWidget *scope,
+                                         const QString &baseName, bool oneBasedFirst)
+{
+    if (!tb || !scope || !tb->objectName().isEmpty())
+        return;
+    const QList<QTabBar *> siblings =
+            scope->findChildren<QTabBar *>(QString(), Qt::FindDirectChildrenOnly);
+    QSet<QString> used;
+    for (const QTabBar *other : siblings) {
+        if (other && other != tb && !other->objectName().isEmpty())
+            used.insert(other->objectName());
+    }
+    int idx = oneBasedFirst ? 1 : 0;
+    for (;;) {
+        const QString cand =
+                (idx == 0) ? baseName : QStringLiteral("%1%2").arg(baseName).arg(idx);
+        if (!used.contains(cand)) {
+            tb->setObjectName(cand);
+            return;
+        }
+        idx = (idx == 0) ? 2 : (idx + 1);
+    }
+}
+
+static void syncMainTabBarAccessibility(ApplicationWindow *app)
+{
+    if (!app || ApplicationWindowInternal::applicationWindowsBeingDestroyed().contains(app))
+        return;
+    const QString wsAccName = ApplicationWindow::tr("Workspace Window Tabs");
+    for (QTabBar *tb : app->d_workspace.findChildren<QTabBar *>(QString(),
+                                                               Qt::FindDirectChildrenOnly)) {
+        if (!tb)
+            continue;
+        assignUniqueTabBarObjectName(tb, &app->d_workspace, QStringLiteral("WorkspaceTabBar"),
+                                     false);
+        if (tb->accessibleName() != wsAccName)
+            tb->setAccessibleName(wsAccName);
+    }
+    const QString dockAccName = ApplicationWindow::tr("Docked Panel Tabs");
+    for (QTabBar *tb : app->findChildren<QTabBar *>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (!tb || tb->objectName() == QLatin1String("ModernRibbonTabBar")
+            || tb->parentWidget() == &app->d_workspace) {
+            continue;
+        }
+        assignUniqueTabBarObjectName(tb, app, QStringLiteral("DockTabBar"), true);
+        if (tb->accessibleName() != dockAccName)
+            tb->setAccessibleName(dockAccName);
+    }
+}
+
 static void ensureWorkspaceTabCloseWatched(ApplicationWindow *app)
 {
     if (!app)
@@ -312,6 +362,7 @@ static void ensureWorkspaceTabCloseWatched(ApplicationWindow *app)
         app->d_workspace.removeEventFilter(app);
         app->d_workspace.installEventFilter(app);
     }
+    syncMainTabBarAccessibility(app);
     if (app->d_workspace.viewMode() != QMdiArea::TabbedView)
         return;
     for (QTabBar *tb : app->d_workspace.findChildren<QTabBar *>(QString(),
@@ -885,6 +936,7 @@ ApplicationWindow::ApplicationWindow()
     d_ribbon_toolbar->addWidget(d_modern_ribbon);
 
     readSettings();
+    syncMainTabBarAccessibility(this);
     if (autoSave && autoSaveTime > 0)
         savingTimerId = startTimer(autoSaveTime * 60000);
     d_ribbon_toolbar->setVisible(true);
@@ -3438,6 +3490,15 @@ void ApplicationWindow::syncDirtyWindowTitleMarker()
     d_syncing_window_title = false;
 }
 
+void ApplicationWindow::childEvent(QChildEvent *e)
+{
+    QMainWindow::childEvent(e);
+    if (!e || ApplicationWindowInternal::applicationWindowsBeingDestroyed().contains(this))
+        return;
+    if (e->type() == QEvent::ChildPolished && qobject_cast<QTabBar *>(e->child()) != nullptr)
+        syncMainTabBarAccessibility(this);
+}
+
 void ApplicationWindow::changeEvent(QEvent *e)
 {
     QMainWindow::changeEvent(e);
@@ -3487,6 +3548,7 @@ void ApplicationWindow::changeEvent(QEvent *e)
         }
         if (d_ribbon_toolbar)
             d_ribbon_toolbar->setWindowTitle(tr("Modern Ribbon"));
+        syncMainTabBarAccessibility(this);
         for (QTabBar *tb : findChildren<QTabBar *>()) {
             if (!tb)
                 continue;

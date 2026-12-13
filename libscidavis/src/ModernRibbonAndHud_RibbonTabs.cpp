@@ -3048,6 +3048,7 @@ void ModernRibbonBar::retranslateUi()
     refreshButtonIcons();
 
     if (d_tab_bar) {
+        d_tab_bar->setAccessibleName(tr("Ribbon Tabs"));
         for (int i = 0; i < d_tab_title_fns.size() && i < d_tab_bar->count(); ++i)
             d_tab_bar->setTabText(i, escapeTabMnemonicText(d_tab_title_fns.at(i)()));
     }

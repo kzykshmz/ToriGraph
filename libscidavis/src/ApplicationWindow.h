@@ -1004,6 +1004,7 @@ public slots:
     //! \name Event Handlers
     //@{
     void changeEvent(QEvent *e) override;
+    void childEvent(QChildEvent *e) override;
     void closeEvent(QCloseEvent *);
     void timerEvent(QTimerEvent *e);
     void dragEnterEvent(QDragEnterEvent *e);
