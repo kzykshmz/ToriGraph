@@ -805,6 +805,10 @@ void ApplicationWindow::showFitDialog()
     if (isNonInteractiveContext(this))
         return;
     QWidget *aw = d_workspace.activeSubWindow();
+    if (!aw) {
+        if (MyWidget *cand = activeWindow(); cand && !cand->isHidden())
+            aw = cand;
+    }
     MultiLayer *plot = qobject_cast<MultiLayer *>(aw);
     Graph *g = (plot && !plot->isEmpty()) ? plot->activeGraph() : nullptr;
     Table *srcTbl = qobject_cast<Table *>(aw);
@@ -912,6 +916,10 @@ void ApplicationWindow::showSmoothDialog(int m)
     if (isNonInteractiveContext(this))
         return;
     QWidget *aw = d_workspace.activeSubWindow();
+    if (!aw) {
+        if (MyWidget *cand = activeWindow(); cand && !cand->isHidden())
+            aw = cand;
+    }
     MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
     Graph *g = (ml && !ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
             ? ml->activeGraph()
@@ -958,6 +966,10 @@ void ApplicationWindow::showInterpolationDialog()
     if (isNonInteractiveContext(this))
         return;
     QWidget *aw = d_workspace.activeSubWindow();
+    if (!aw) {
+        if (MyWidget *cand = activeWindow(); cand && !cand->isHidden())
+            aw = cand;
+    }
     MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
     Graph *g = (ml && !ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
             ? ml->activeGraph()
@@ -991,6 +1003,10 @@ void ApplicationWindow::showFitPolynomDialog()
     if (isNonInteractiveContext(this))
         return;
     QWidget *aw = d_workspace.activeSubWindow();
+    if (!aw) {
+        if (MyWidget *cand = activeWindow(); cand && !cand->isHidden())
+            aw = cand;
+    }
     MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
     Graph *g = (ml && !ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
             ? ml->activeGraph()
@@ -1029,6 +1045,10 @@ void ApplicationWindow::showIntegrationDialog()
     if (isNonInteractiveContext(this))
         return;
     QWidget *aw = d_workspace.activeSubWindow();
+    if (!aw) {
+        if (MyWidget *cand = activeWindow(); cand && !cand->isHidden())
+            aw = cand;
+    }
     MultiLayer *ml = qobject_cast<MultiLayer *>(aw);
     Graph *g = (ml && !ml->isEmpty() && ml->activeGraph() && ml->activeGraph()->validCurvesDataSize())
             ? ml->activeGraph()
@@ -4859,6 +4879,10 @@ void ApplicationWindow::showClusteringDialog()
 void ApplicationWindow::quickLinearFitSelection()
 {
     QWidget *aw = d_workspace.activeSubWindow();
+    if (!aw) {
+        if (MyWidget *cand = activeWindow(); cand && !cand->isHidden())
+            aw = cand;
+    }
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw)) {
         Graph *g = ml->activeGraph();
         if (!g || !g->validCurvesDataSize()) {

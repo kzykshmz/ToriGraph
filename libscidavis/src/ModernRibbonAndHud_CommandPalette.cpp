@@ -457,7 +457,7 @@ static QString computeActionDisabledReason(const QAction *act, ApplicationWindow
     if (app->d_workspace.subWindowList().isEmpty())
         return CommandPalettePopup::tr("Requires an open project window");
 
-    QWidget *aw = app->d_workspace.activeSubWindow();
+    MyWidget *aw = ModernRibbonHudInternal::resolveActiveWidget(app);
     Table *activeTable = qobject_cast<Table *>(aw);
     Table *wsTarget = ribbon ? ribbon->resolvedWorksheetTarget() : activeTable;
     MultiLayer *activeMl = qobject_cast<MultiLayer *>(aw);

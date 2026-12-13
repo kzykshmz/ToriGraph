@@ -1298,11 +1298,14 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() {
                     if (!d_app)
                         return;
-                    if (!d_app->d_workspace.activeSubWindow()) {
+                    MyWidget *aw = ModernRibbonHudInternal::resolveActiveWidget(d_app);
+                    if (!aw) {
                         d_app->showUxHint(
                                 tr("Click a worksheet (with 2+ Y columns) or a graph window first."));
                         return;
                     }
+                    if (d_app->d_workspace.activeSubWindow() != aw)
+                        d_app->activateSubWindow(aw);
                     d_app->plotDoubleY();
                 });
 
@@ -1804,8 +1807,11 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() {
                     if (!d_app)
                         return;
-                    if (Table *tbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
+                    if (Table *tbl = qobject_cast<Table *>(
+                                ModernRibbonHudInternal::resolveActiveWidget(d_app))) {
                         if (!tbl->drawableColumnSelection().isEmpty()) {
+                            if (d_app->d_workspace.activeSubWindow() != tbl)
+                                d_app->activateSubWindow(tbl);
                             d_app->showFitDialog();
                             return;
                         }
@@ -1819,8 +1825,11 @@ void ModernRibbonBar::buildAllTabs()
                 [this]() {
                     if (!d_app)
                         return;
-                    if (Table *tbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
+                    if (Table *tbl = qobject_cast<Table *>(
+                                ModernRibbonHudInternal::resolveActiveWidget(d_app))) {
                         if (!tbl->drawableColumnSelection().isEmpty()) {
+                            if (d_app->d_workspace.activeSubWindow() != tbl)
+                                d_app->activateSubWindow(tbl);
                             d_app->showPeakAnalyzerDialog(0);
                             return;
                         }

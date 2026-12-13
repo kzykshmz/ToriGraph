@@ -38,6 +38,7 @@ class Table;
 namespace ModernRibbonHudInternal {
 
 void registerRibbonCollapseTranslations();
+MyWidget *resolveActiveWidget(ApplicationWindow *app);
 MultiLayer *resolveTargetMultiLayer(ApplicationWindow *app, ModernRibbonBar *ribbon);
 Table *sourceTableFromMultiLayer(MultiLayer *ml,
                                  const QSet<QObject *> &ignored = QSet<QObject *>());

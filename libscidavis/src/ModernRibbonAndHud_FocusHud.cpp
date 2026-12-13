@@ -594,7 +594,7 @@ Table *FocusTableDrawer::detectPreferredTable(const QSet<QObject *> &ignoredObje
         return true;
     };
 
-    QMdiSubWindow *activeSub = d_app->d_workspace.activeSubWindow();
+    MyWidget *activeSub = ModernRibbonHudInternal::resolveActiveWidget(d_app);
     if (activeSub && !effectiveIgnored.contains(activeSub)) {
         if (Table *activeTbl = qobject_cast<Table *>(activeSub)) {
             if (isUsableTable(activeTbl))
@@ -1050,7 +1050,7 @@ static void syncFocusHudOleButton(QToolButton *btnOle, ApplicationWindow *app,
             hasGraph = aCopyOle->isEnabled();
             tip = aCopyOle->toolTip();
         } else {
-            QMdiSubWindow *sw = app->d_workspace.activeSubWindow();
+            MyWidget *sw = ModernRibbonHudInternal::resolveActiveWidget(app);
             hasGraph = (qobject_cast<MultiLayer *>(sw) != nullptr
                         || qobject_cast<Graph3D *>(sw) != nullptr);
         }
@@ -1159,10 +1159,12 @@ FocusCanvasHudOverlay::FocusCanvasHudOverlay(ApplicationWindow *app, ModernRibbo
     d_btn_ole = makeDarkBtn(QStringLiteral("copy-ole"), [this]() {
         if (d_shutting_down || !d_app)
             return;
-        QMdiSubWindow *sw = d_app->d_workspace.activeSubWindow();
-        if (qobject_cast<MultiLayer *>(sw) == nullptr && qobject_cast<Graph3D *>(sw) == nullptr
-            && d_ribbon
-            && d_ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph) {
+        MyWidget *sw = ModernRibbonHudInternal::resolveActiveWidget(d_app);
+        if (qobject_cast<MultiLayer *>(sw) != nullptr || qobject_cast<Graph3D *>(sw) != nullptr) {
+            if (d_app->d_workspace.activeSubWindow() != sw)
+                d_app->activateSubWindow(sw);
+        } else if (d_ribbon
+                   && d_ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph) {
             if (MyWidget *splitPlot = d_ribbon->splitPlotTarget())
                 d_app->activateSubWindow(splitPlot);
         }
@@ -1635,8 +1637,7 @@ void FocusCanvasHudOverlay::repositionOverlayWidgets()
                     tabBarH = mdiTb->height();
             }
             topY = tabBarH + 8;
-            if (MultiLayer *ml =
-                        qobject_cast<MultiLayer *>(d_app->d_workspace.activeSubWindow())) {
+            if (MultiLayer *ml = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, d_ribbon)) {
                 // Offset below MultiLayer's top header strip ([1][+][Plot Columns] & dimension badge)
                 topY = qMax(topY, tabBarH + 40);
                 if (QFrame *pill = ml->findChild<QFrame *>(

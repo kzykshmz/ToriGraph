@@ -547,8 +547,10 @@ int main(int argc, char **argv)
                 mw->setUiStyleByName(filteredArgs.at(++ai).trimmed(), false);
             }
         }
-        mw->newTable();
+        Table *initTable = mw->newTable();
         mw->activateSubWindow();
+        if (initTable)
+            mw->activateSubWindow(initTable);
         mw->savedProject();
         mw->parseCommandLineArguments(filteredArgs);
         // open() may hand back another ApplicationWindow (a project, or a file of an unknown

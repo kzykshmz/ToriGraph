@@ -133,11 +133,59 @@
 
 namespace ModernRibbonHudInternal {
 
+MyWidget *resolveActiveWidget(ApplicationWindow *app)
+{
+    if (!app)
+        return nullptr;
+
+    auto isUsableActive = [app](MyWidget *mw, bool allowMinimized) -> bool {
+        if (!mw || mw->status() == MyWidget::Hidden)
+            return false;
+        if (!allowMinimized && mw->isMinimized())
+            return false;
+        if (app->hiddenWindows.contains(mw) || app->outWindows.contains(mw))
+            return false;
+        if (mw->isHidden() && !mw->property("_tg_hidden_for_focus_mdi").toBool()
+            && !mw->property("_tg_hidden_for_focus_drawer").toBool()) {
+            return false;
+        }
+        if (Folder *cur = app->currentFolder()) {
+            if (mw->folder() && mw->folder() != cur)
+                return false;
+        }
+        return app->d_workspace.subWindowList().contains(mw);
+    };
+
+    if (MyWidget *aw = qobject_cast<MyWidget *>(app->d_workspace.activeSubWindow())) {
+        if (isUsableActive(aw, true))
+            return aw;
+    }
+    if (MyWidget *cw = qobject_cast<MyWidget *>(app->d_workspace.currentSubWindow())) {
+        if (isUsableActive(cw, false))
+            return cw;
+    }
+    if (MyWidget *aw = app->activeWindow()) {
+        if (isUsableActive(aw, false))
+            return aw;
+    }
+    if (app->d_workspace.viewMode() == QMdiArea::TabbedView) {
+        const QList<QMdiSubWindow *> ordered =
+                app->d_workspace.subWindowList(QMdiArea::ActivationHistoryOrder);
+        for (int i = ordered.size() - 1; i >= 0; --i) {
+            if (MyWidget *mw = qobject_cast<MyWidget *>(ordered.at(i))) {
+                if (isUsableActive(mw, false))
+                    return mw;
+            }
+        }
+    }
+    return nullptr;
+}
+
 MultiLayer *resolveTargetMultiLayer(ApplicationWindow *app, ModernRibbonBar *ribbon)
 {
     if (!app)
         return nullptr;
-    if (MultiLayer *ml = qobject_cast<MultiLayer *>(app->d_workspace.activeSubWindow()))
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(resolveActiveWidget(app)))
         return ml;
     if (ribbon && ribbon->workspaceLayoutMode() == ModernRibbonBar::LayoutSplitTableGraph) {
         if (MultiLayer *ml = qobject_cast<MultiLayer *>(ribbon->splitPlotTarget()))
@@ -860,8 +908,7 @@ ModernRibbonBar::ModernRibbonBar(ApplicationWindow *app, QWidget *parent)
     }
 
     retranslateUi();
-    updateActiveContext(d_app ? qobject_cast<MyWidget *>(d_app->d_workspace.activeSubWindow())
-                              : nullptr);
+    updateActiveContext(ModernRibbonHudInternal::resolveActiveWidget(d_app));
 }
 
 ModernRibbonBar::~ModernRibbonBar()
@@ -933,11 +980,9 @@ Table *ModernRibbonBar::resolvedWorksheetTarget() const
     if (d_shutting_down || !d_app)
         return nullptr;
 
-    if (Table *activeTbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
-        if (!d_app->hiddenWindows.contains(activeTbl) && !d_app->outWindows.contains(activeTbl)
-            && activeTbl->status() != MyWidget::Hidden) {
-            return activeTbl;
-        }
+    if (Table *activeTbl =
+                qobject_cast<Table *>(ModernRibbonHudInternal::resolveActiveWidget(d_app))) {
+        return activeTbl;
     }
 
     if (d_layout_mode == LayoutSplitTableGraph) {
@@ -974,8 +1019,10 @@ void ModernRibbonBar::pasteFromClipboardSmart()
     if (d_shutting_down || !d_app)
         return;
 
-    QWidget *aw = d_app->d_workspace.activeSubWindow();
+    MyWidget *aw = ModernRibbonHudInternal::resolveActiveWidget(d_app);
     if (qobject_cast<Matrix *>(aw) || qobject_cast<Note *>(aw)) {
+        if (d_app->d_workspace.activeSubWindow() != aw)
+            d_app->activateSubWindow(aw);
         d_app->pasteSelection();
         return;
     }
@@ -1474,13 +1521,11 @@ void ModernRibbonBar::setWorkspaceLayoutMode(WorkspaceLayoutMode mode)
                     tb->setTabVisible(i, !hideTab);
                 }
             }
-            if (QMdiSubWindow *activeSw = d_app->d_workspace.activeSubWindow()) {
-                if (MyWidget *mw = qobject_cast<MyWidget *>(activeSw)) {
-                    if (!mw->isHidden() && mw->status() != MyWidget::Hidden
-                        && !d_app->hiddenWindows.contains(mw)
-                        && !d_app->outWindows.contains(mw) && !mw->isMaximized()) {
-                        mw->showMaximized();
-                    }
+            if (MyWidget *mw = ModernRibbonHudInternal::resolveActiveWidget(d_app)) {
+                if (!mw->isHidden() && mw->status() != MyWidget::Hidden
+                    && !d_app->hiddenWindows.contains(mw)
+                    && !d_app->outWindows.contains(mw) && !mw->isMaximized()) {
+                    mw->showMaximized();
                 }
             }
             break;
@@ -1678,8 +1723,7 @@ void ModernRibbonBar::applySplitWorkspaceGeometry()
         }
     }
 
-    QMdiSubWindow *activeSub = d_app->d_workspace.activeSubWindow();
-    MyWidget *activeMw = qobject_cast<MyWidget *>(activeSub);
+    MyWidget *activeMw = ModernRibbonHudInternal::resolveActiveWidget(d_app);
     if (activeMw && !eligibleWins.contains(activeMw))
         activeMw = nullptr;
 
@@ -2086,7 +2130,7 @@ void ModernRibbonBar::setClassicToolbarsVisible(bool visible)
             }
             if (d_app->edit_tools)
                 d_app->edit_tools->show();
-            MyWidget *aw = qobject_cast<MyWidget *>(d_app->d_workspace.activeSubWindow());
+            MyWidget *aw = ModernRibbonHudInternal::resolveActiveWidget(d_app);
             d_app->customToolBars(aw);
             if (qobject_cast<Table *>(aw)) {
                 if (d_app->table_tools)
@@ -2116,7 +2160,7 @@ void ModernRibbonBar::triggerPlot2D(int curveType)
     if (d_shutting_down || !d_app)
         return;
 
-    MyWidget *active = qobject_cast<MyWidget *>(d_app->d_workspace.activeSubWindow());
+    MyWidget *active = ModernRibbonHudInternal::resolveActiveWidget(d_app);
     Table *tbl = qobject_cast<Table *>(active);
     bool fromGraph = false;
     if (!tbl && d_focus_hud_mode && d_focus_hud_overlay
@@ -2140,6 +2184,8 @@ void ModernRibbonBar::triggerPlot2D(int curveType)
             }
         }
     }
+    if (!tbl && !active && d_layout_mode == LayoutSplitTableGraph)
+        tbl = resolvedWorksheetTarget();
 
     if (!tbl) {
         d_app->showUxHint(activeMl
@@ -2167,6 +2213,8 @@ void ModernRibbonBar::triggerPlot2D(int curveType)
     const bool singleColPlot = (curveType == Graph::Histogram || curveType == Graph::Pie
                                 || curveType == Graph::Box);
     const bool tableIsActive = (tbl == active);
+    if (tableIsActive && d_app->d_workspace.activeSubWindow() != tbl)
+        d_app->d_workspace.setActiveSubWindow(tbl);
     if (singleColPlot && tbl->selectedColumns().isEmpty()) {
         const QStringList yCols = tbl->YColumns();
         const QStringList allCols = tbl->columnsList();
@@ -2193,22 +2241,8 @@ void ModernRibbonBar::triggerPlot2D(int curveType)
     }
 
     // Validation with messages that say where to fix things (B7), then the normal plot path.
-    if (tableIsActive) {
-        QMetaObject::invokeMethod(d_app, "selectPlotType", Qt::DirectConnection,
-                                  Q_ARG(int, curveType));
-        if (Folder *curFolder = d_app->currentFolder()) {
-            for (MyWidget *mw : curFolder->windowsList()) {
-                if (MultiLayer *ml = qobject_cast<MultiLayer *>(mw)) {
-                    if (multiLayerUsesTable(ml, tbl)) {
-                        ToriUx::dismissPlotThisDataBar(tbl);
-                        break;
-                    }
-                }
-            }
-        }
-    } else if (d_app->plotColumnsFromTable(tbl, curveType)) {
+    if (d_app->plotColumnsFromTable(tbl, curveType))
         ToriUx::dismissPlotThisDataBar(tbl);
-    }
     if (d_layout_mode == LayoutSplitTableGraph)
         applySplitWorkspaceGeometry();
 }
@@ -2423,7 +2457,7 @@ void ModernRibbonBar::initStatusBarZoomControls()
         connect(fitAct, &QAction::triggered, this, [this]() {
             if (!d_app)
                 return;
-            if (MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->d_workspace.activeSubWindow())) {
+            if (MultiLayer *ml = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this)) {
                 if (!QMetaObject::invokeMethod(ml, "fitPageZoomToViewport", Qt::DirectConnection))
                     ml->setPageZoom(1.0);
                 updateStatusBarZoomIndicator(ml);
@@ -2437,7 +2471,7 @@ void ModernRibbonBar::initStatusBarZoomControls()
                 if (!d_app)
                     return;
                 if (MultiLayer *ml =
-                            qobject_cast<MultiLayer *>(d_app->d_workspace.activeSubWindow())) {
+                            ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this)) {
                     ml->setPageZoom(double(pct) / 100.0);
                     updateStatusBarZoomIndicator(ml);
                 }
@@ -2457,7 +2491,7 @@ void ModernRibbonBar::initStatusBarZoomControls()
     connect(d_status_fit_btn, &QToolButton::clicked, this, [this]() {
         if (!d_app)
             return;
-        if (MultiLayer *ml = qobject_cast<MultiLayer *>(d_app->d_workspace.activeSubWindow())) {
+        if (MultiLayer *ml = ModernRibbonHudInternal::resolveTargetMultiLayer(d_app, this)) {
             if (!QMetaObject::invokeMethod(ml, "fitPageZoomToViewport", Qt::DirectConnection))
                 ml->setPageZoom(1.0);
             updateStatusBarZoomIndicator(ml);
@@ -2540,14 +2574,17 @@ void ModernRibbonBar::triggerMatrixOrXyzPlot(int kind)
     if (d_shutting_down || !d_app)
         return;
 
-    MyWidget *aw = qobject_cast<MyWidget *>(d_app->d_workspace.activeSubWindow());
+    MyWidget *aw = ModernRibbonHudInternal::resolveActiveWidget(d_app);
     if (Matrix *mat = qobject_cast<Matrix *>(aw)) {
         if (kind == 0)
             d_app->plotColorMap(mat);
         else if (kind == 1)
             d_app->plotContour(mat);
-        else
+        else {
+            if (d_app->d_workspace.activeSubWindow() != mat)
+                d_app->activateSubWindow(mat);
             d_app->plot3DWireSurface();
+        }
         if (d_layout_mode == LayoutSplitTableGraph)
             applySplitWorkspaceGeometry();
         return;
@@ -2806,8 +2843,10 @@ void ModernRibbonBar::triggerTable3DPlot(int graph3dType)
     if (d_shutting_down || !d_app)
         return;
 
-    MyWidget *aw = qobject_cast<MyWidget *>(d_app->d_workspace.activeSubWindow());
-    if (qobject_cast<Matrix *>(aw)) {
+    MyWidget *aw = ModernRibbonHudInternal::resolveActiveWidget(d_app);
+    if (Matrix *mat = qobject_cast<Matrix *>(aw)) {
+        if (d_app->d_workspace.activeSubWindow() != mat)
+            d_app->activateSubWindow(mat);
         if (graph3dType == Graph3D::Bars)
             d_app->plot3DBars();
         else
@@ -2858,6 +2897,8 @@ void ModernRibbonBar::triggerTable3DPlot(int graph3dType)
         return;
     }
 
+    if (d_app->d_workspace.activeSubWindow() != tbl)
+        d_app->activateSubWindow(tbl);
     if (graph3dType == Graph3D::Bars)
         d_app->plot3DBars();
     else
