@@ -68,6 +68,7 @@
 #include "Table.h"
 #include "I18nJapanese.h"
 #include "IconLoader.h"
+#include "MenuDisposal.h"
 #include "ModernUiTheme.h"
 #include <algorithm>
 #include <memory>
@@ -186,6 +187,23 @@ public:
                 if (QAction *ma = fm->menuAction())
                     ma->setText(fillTitle);
             }
+        }
+        QSet<QMenu *> visited;
+        for (const QPointer<QMenu> &wm : watchedMenus) {
+            if (wm)
+                MenuDisposal::refreshMenuGeometry(wm.data(), nullptr, &visited);
+        }
+        for (const QPointer<QMenu> &pm : projectTitleMenus) {
+            if (pm)
+                MenuDisposal::refreshMenuGeometry(pm.data(), nullptr, &visited);
+        }
+        for (const QPointer<QMenu> &sm : setAsSubmenus) {
+            if (sm)
+                MenuDisposal::refreshMenuGeometry(sm.data(), nullptr, &visited);
+        }
+        for (const QPointer<QMenu> &fm : fillSubmenus) {
+            if (fm)
+                MenuDisposal::refreshMenuGeometry(fm.data(), nullptr, &visited);
         }
     }
 

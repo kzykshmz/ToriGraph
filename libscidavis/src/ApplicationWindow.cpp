@@ -106,6 +106,7 @@
 #include "QwtBarCurve.h"
 #include "OpenProjectDialog.h"
 #include "IconLoader.h"
+#include "MenuDisposal.h"
 #include "core/Project.h"
 #include "core/aspectcommands.h"
 #include "core/column/Column.h"
@@ -2350,7 +2351,7 @@ void ApplicationWindow::undo()
     if (!isNonInteractiveContext(this)) {
         if (QWidget *fw = QApplication::focusWidget()) {
             if (QLineEdit *le = qobject_cast<QLineEdit *>(fw)) {
-                if (!le->isReadOnly() && (le->isUndoAvailable() || le->isModified())) {
+                if (!le->isReadOnly() && le->isUndoAvailable()) {
                     le->undo();
                     return;
                 }
@@ -3496,6 +3497,7 @@ void ApplicationWindow::changeEvent(QEvent *e)
             }
         }
         retranslateDockWidgetTitleButtons(this);
+        MenuDisposal::refreshAllMenusInTree(this, &appFont);
     }
 }
 

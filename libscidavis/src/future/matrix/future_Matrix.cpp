@@ -54,6 +54,7 @@
 #include <gsl/gsl_linalg.h>
 #include <gsl/gsl_math.h>
 #include <functional>
+#include "MenuDisposal.h"
 
 namespace future {
 
@@ -793,6 +794,8 @@ void Matrix::addActionsToView()
                 && f->projectMenu->objectName() != QLatin1String("OriginMenu_Matrix")) {
                 f->projectMenu->setTitle(Matrix::tr("&Matrix"));
             }
+            if (f->projectMenu)
+                MenuDisposal::refreshMenuGeometry(f->projectMenu);
         }
     });
     if (d_view) {
@@ -907,6 +910,8 @@ bool Matrix::fillProjectMenu(QMenu *menu)
                 && f->projectMenu->objectName() != QLatin1String("OriginMenu_Matrix")) {
                 f->projectMenu->setTitle(Matrix::tr("&Matrix"));
             }
+            if (f->projectMenu)
+                MenuDisposal::refreshMenuGeometry(f->projectMenu);
         }
     });
     flt->projectMenu = menu;

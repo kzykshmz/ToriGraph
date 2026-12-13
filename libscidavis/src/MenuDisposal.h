@@ -6,8 +6,13 @@
 #define TORIGRAPH_MENU_DISPOSAL_H
 
 #include <QAction>
+#include <QFont>
 #include <QList>
+#include <QMainWindow>
 #include <QMenu>
+#include <QMenuBar>
+#include <QSet>
+#include <QSize>
 #include <QString>
 
 // Menus that are rebuilt when the active subwindow changes (ApplicationWindow::customMenu,
@@ -64,6 +69,65 @@ inline void clearWithSubmenusDeferred(QMenu *menu)
 {
     clearDeferred(menu);
     discardSubmenus(menu);
+}
+
+// Invalidates Qt's cached QMenu item geometry (itemsDirty / size) after live
+// retranslation, action/shortcut updates, or UI font fallback changes so both
+// popup() and offscreen grab() size to the new sizeHint() without clipping.
+inline void refreshMenuGeometry(QMenu *menu, const QFont *syncFont = nullptr,
+                                QSet<QMenu *> *visited = nullptr)
+{
+    if (!menu)
+        return;
+    QSet<QMenu *> localVisited;
+    if (!visited)
+        visited = &localVisited;
+    if (visited->contains(menu))
+        return;
+    visited->insert(menu);
+
+    for (QAction *act : menu->actions()) {
+        if (act && act->menu())
+            refreshMenuGeometry(act->menu(), syncFont, visited);
+    }
+    for (QMenu *sub : menu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly)) {
+        if (sub)
+            refreshMenuGeometry(sub, syncFont, visited);
+    }
+
+    if (syncFont && menu->testAttribute(Qt::WA_SetFont) && menu->font() != *syncFont)
+        menu->setFont(*syncFont);
+    if (menu->minimumWidth() != 0)
+        menu->setMinimumWidth(0);
+    menu->ensurePolished();
+    menu->updateGeometry();
+    const QSize sh = menu->sizeHint();
+    if (sh.isValid() && menu->size() != sh)
+        menu->resize(sh);
+}
+
+inline void refreshAllMenusInTree(QWidget *root, const QFont *syncFont = nullptr)
+{
+    if (!root)
+        return;
+    QSet<QMenu *> visited;
+    if (auto *mw = qobject_cast<QMainWindow *>(root)) {
+        if (QMenuBar *mb = mw->menuBar()) {
+            for (QAction *a : mb->actions()) {
+                if (a && a->menu())
+                    refreshMenuGeometry(a->menu(), syncFont, &visited);
+            }
+            for (QMenu *m : mb->findChildren<QMenu *>()) {
+                if (m)
+                    refreshMenuGeometry(m, syncFont, &visited);
+            }
+            mb->updateGeometry();
+        }
+    }
+    for (QMenu *m : root->findChildren<QMenu *>()) {
+        if (m)
+            refreshMenuGeometry(m, syncFont, &visited);
+    }
 }
 
 } // namespace MenuDisposal

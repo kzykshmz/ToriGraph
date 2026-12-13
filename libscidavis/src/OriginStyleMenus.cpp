@@ -642,6 +642,23 @@ void OriginStyleUiManager::buildOriginMenus()
     populatePreferencesMenu();
     populateHelpMenu();
     d_has_built_menus_once = true;
+    for (QMenu *m : { d_menu_file.data(),      d_menu_edit.data(),       d_menu_view.data(),
+                      d_menu_toolbars.data(),  d_menu_data.data(),       d_menu_plot.data(),
+                      d_menu_column.data(),    d_menu_worksheet.data(),  d_menu_graph.data(),
+                      d_menu_matrix.data(),    d_menu_format.data(),     d_menu_insert.data(),
+                      d_menu_analysis.data(),  d_menu_statistics.data(), d_menu_gadgets.data(),
+                      d_menu_connectivity.data(), d_menu_tools.data(),   d_menu_preferences.data(),
+                      d_menu_window.data(),    d_menu_help.data(),       d_menu_recalc.data() }) {
+        if (!m)
+            continue;
+        QPointer<QMenu> safeMenu(m);
+        QPointer<ApplicationWindow> safeApp(d_app);
+        connect(m, &QMenu::aboutToShow, this, [safeMenu, safeApp]() {
+            if (safeMenu && safeApp)
+                MenuDisposal::refreshMenuGeometry(safeMenu.data(), &safeApp->appFont);
+        });
+    }
+    refreshOriginMenuGeometries();
 }
 
 void OriginStyleUiManager::populateFileMenu()
@@ -1926,6 +1943,7 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
                 d_app->menuBar()->addMenu(m);
         }
     }
+    refreshOriginMenuGeometries();
 }
 
 void OriginStyleUiManager::retranslateOriginMenus()
@@ -2062,6 +2080,31 @@ void OriginStyleUiManager::retranslateOriginMenus()
     if (d_active)
         syncOriginShortcutsForWindow(d_last_menu_kind);
     retranslateOriginToolbars();
+    refreshOriginMenuGeometries();
+}
+
+void OriginStyleUiManager::refreshOriginMenuGeometries()
+{
+    if (!d_app)
+        return;
+    QSet<QMenu *> visited;
+    for (QMenu *m : { d_menu_file.data(),      d_menu_edit.data(),       d_menu_view.data(),
+                      d_menu_toolbars.data(),  d_menu_data.data(),       d_menu_plot.data(),
+                      d_menu_column.data(),    d_menu_worksheet.data(),  d_menu_graph.data(),
+                      d_menu_matrix.data(),    d_menu_format.data(),     d_menu_insert.data(),
+                      d_menu_analysis.data(),  d_menu_statistics.data(), d_menu_gadgets.data(),
+                      d_menu_connectivity.data(), d_menu_tools.data(),   d_menu_preferences.data(),
+                      d_menu_window.data(),    d_menu_help.data(),       d_menu_recalc.data() }) {
+        if (m)
+            MenuDisposal::refreshMenuGeometry(m, &d_app->appFont, &visited);
+    }
+    if (QMenuBar *mb = d_app->menuBar()) {
+        for (QAction *a : mb->actions()) {
+            if (a && a->menu())
+                MenuDisposal::refreshMenuGeometry(a->menu(), &d_app->appFont, &visited);
+        }
+        mb->updateGeometry();
+    }
 }
 
 void OriginStyleUiManager::refreshActionTooltipWithShortcut(QAction *act, const QString &baseTip)

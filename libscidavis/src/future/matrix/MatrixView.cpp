@@ -149,9 +149,12 @@ void MatrixView::init()
                 return;
             QWidget *pw = sb->parentWidget();
             const QString objName = sb->objectName();
+            const QString accName = sb->accessibleName();
             const double initVal = sb->value();
             auto *modernSb = new CompactCoordSpinBox(pw);
             modernSb->setObjectName(objName);
+            if (!accName.isEmpty())
+                modernSb->setAccessibleName(accName);
             modernSb->setValue(initVal);
             pw->layout()->replaceWidget(sb, modernSb);
             delete sb;
@@ -162,6 +165,19 @@ void MatrixView::init()
         upgradeCoordSpin(ui.first_row_spinbox);
         upgradeCoordSpin(ui.last_row_spinbox);
     }
+    auto installControlEditorFilter = [this](QWidget *w) {
+        if (!w)
+            return;
+        w->installEventFilter(this);
+        if (QLineEdit *le = w->findChild<QLineEdit *>())
+            le->installEventFilter(this);
+    };
+    installControlEditorFilter(ui.first_col_spinbox);
+    installControlEditorFilter(ui.last_col_spinbox);
+    installControlEditorFilter(ui.first_row_spinbox);
+    installControlEditorFilter(ui.last_row_spinbox);
+    installControlEditorFilter(ui.digits_box);
+    installControlEditorFilter(ui.formula_box);
     updateLocale();
 #if 0 // this seems not to work
 	ui.first_row_spinbox->setMaximum(std::numeric_limits<double>::max());
@@ -186,6 +202,8 @@ void MatrixView::init()
 
     d_view_widget->setFocusPolicy(Qt::StrongFocus);
     setFocusPolicy(Qt::StrongFocus);
+    setFocusProxy(d_view_widget);
+    d_main_widget->setFocusProxy(d_view_widget);
     setFocus();
 #if QT_VERSION >= 0x040300
     d_view_widget->setCornerButtonEnabled(true);
@@ -451,6 +469,41 @@ bool MatrixView::eventFilter(QObject *watched, QEvent *event)
 {
     QHeaderView *v_header = d_view_widget->verticalHeader();
     QHeaderView *h_header = d_view_widget->horizontalHeader();
+
+    if (event->type() == QEvent::ShortcutOverride) {
+        auto *ke = static_cast<QKeyEvent *>(event);
+        const Qt::KeyboardModifiers mods = ke->modifiers() & ~Qt::KeypadModifier;
+        const bool isUndoKey = ke->matches(QKeySequence::Undo)
+                || (mods == Qt::ControlModifier && ke->key() == Qt::Key_Z);
+        const bool isRedoKey = ke->matches(QKeySequence::Redo)
+                || (mods == (Qt::ControlModifier | Qt::ShiftModifier) && ke->key() == Qt::Key_Z)
+                || (mods == Qt::ControlModifier && ke->key() == Qt::Key_Y);
+        if (isUndoKey || isRedoKey) {
+            auto shouldForwardLineEdit = [isUndoKey](QLineEdit *le) {
+                return le && (le->isReadOnly()
+                              || !(isUndoKey ? le->isUndoAvailable() : le->isRedoAvailable()));
+            };
+            if (auto *le = qobject_cast<QLineEdit *>(watched)) {
+                if (shouldForwardLineEdit(le)) {
+                    event->ignore();
+                    return true;
+                }
+            } else if (auto *sb = qobject_cast<QAbstractSpinBox *>(watched)) {
+                if (shouldForwardLineEdit(sb->findChild<QLineEdit *>())) {
+                    event->ignore();
+                    return true;
+                }
+            } else if (auto *te = qobject_cast<QTextEdit *>(watched)) {
+                const bool localAvail = !te->isReadOnly() && te->document()
+                        && (isUndoKey ? te->document()->isUndoAvailable()
+                                      : te->document()->isRedoAvailable());
+                if (!localAvail) {
+                    event->ignore();
+                    return true;
+                }
+            }
+        }
+    }
 
     if (d_matrix
         && (event->type() == QEvent::ShortcutOverride || event->type() == QEvent::KeyPress)) {

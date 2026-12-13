@@ -100,6 +100,7 @@
 #include "QwtBarCurve.h"
 #include "OpenProjectDialog.h"
 #include "IconLoader.h"
+#include "MenuDisposal.h"
 #include "core/Project.h"
 #include "core/column/Column.h"
 #include "core/datatypes/Double2StringFilter.h"
@@ -3580,6 +3581,7 @@ void ApplicationWindow::switchToLanguage(const QString &locale)
             }
         }
     }
+    MenuDisposal::refreshAllMenusInTree(this, &appFont);
 }
 
 void ApplicationWindow::switchToJapanese()

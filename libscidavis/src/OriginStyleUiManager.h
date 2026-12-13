@@ -79,6 +79,7 @@ private:
     void buildOriginMenus();
     void rebuildMenusForWindow(MyWidget *w);
     void retranslateOriginMenus();
+    void refreshOriginMenuGeometries();
     void populateFileMenu();
     void populateEditMenu();
     void populateViewMenu();

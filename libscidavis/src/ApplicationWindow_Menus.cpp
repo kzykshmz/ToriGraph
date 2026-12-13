@@ -1077,6 +1077,7 @@ void ApplicationWindow::insertTranslatedStrings()
     retranslateDockWidgetTitleButtons(this);
     if (isOriginProUiStyle() && d_origin_ui)
         d_origin_ui->reapplyOriginShortcuts();
+    MenuDisposal::refreshAllMenusInTree(this, &appFont);
 }
 
 void ApplicationWindow::initMainMenu()
@@ -2222,6 +2223,7 @@ void ApplicationWindow::customMenu(MyWidget *w)
                 menuBar()->addMenu(m);
         }
     }
+    MenuDisposal::refreshAllMenusInTree(this, &appFont);
 }
 
 void ApplicationWindow::disableActions()

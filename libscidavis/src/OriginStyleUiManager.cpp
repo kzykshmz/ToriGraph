@@ -761,6 +761,7 @@ void OriginStyleUiManager::reapplyOriginShortcuts()
     MyWidget *aw = d_app->activeWindow();
     syncOriginShortcutsForWindow(classifyWindow(aw));
     updateToolbarsForWindow(aw);
+    refreshOriginMenuGeometries();
 }
 
 bool OriginStyleUiManager::eventFilter(QObject *watched, QEvent *event)
