@@ -88,6 +88,7 @@
 #include <QGuiApplication>
 #include <QScreen>
 #include <QScrollBar>
+#include <QStyleOptionComboBox>
 #include <QStyle>
 #include <QUndoStack>
 #include "PxMmSpinBox.h"
@@ -339,7 +340,11 @@ PlotDialog::PlotDialog(bool showExtended, QWidget *parent, Qt::WindowFlags fl)
     hb1->setSpacing(6);
     hb1->addWidget(new QLabel(tr("Plot type")));
     boxPlotType = new QComboBox();
+    boxPlotType->setObjectName(QStringLiteral("PlotDialogPlotTypeCombo"));
+    boxPlotType->setAccessibleName(tr("Plot type"));
     boxPlotType->setEditable(false);
+    boxPlotType->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+    boxPlotType->setMinimumContentsLength(14);
     boxPlotType->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     hb1->addWidget(boxPlotType, 1);
     leftLayout->addWidget(curvePlotTypeBox);
@@ -3137,6 +3142,27 @@ int PlotDialog::setPlotType(CurveTreeItem *item)
         if (idx >= 0)
             boxPlotType->setCurrentIndex(idx);
     }
+    {
+        boxPlotType->ensurePolished();
+        const QFontMetrics fm = boxPlotType->fontMetrics();
+        int maxTextW = 0;
+        for (int i = 0; i < boxPlotType->count(); ++i)
+            maxTextW = qMax(maxTextW, fm.horizontalAdvance(boxPlotType->itemText(i)));
+        QStyleOptionComboBox opt;
+        opt.initFrom(boxPlotType);
+        opt.rect = QRect(0, 0, 200, qMax(24, boxPlotType->height()));
+        const QRect editRect = boxPlotType->style()
+                ? boxPlotType->style()->subControlRect(QStyle::CC_ComboBox, &opt,
+                                                       QStyle::SC_ComboBoxEditField, boxPlotType)
+                : QRect();
+        const int chromeW = editRect.isValid() ? qMax(32, opt.rect.width() - editRect.width()) : 48;
+        boxPlotType->setMinimumWidth(qMax(140, maxTextW + chromeW + 14));
+        boxPlotType->updateGeometry();
+        if (curvePlotTypeBox)
+            curvePlotTypeBox->updateGeometry();
+        if (d_leftTreePanel)
+            d_leftTreePanel->updateGeometry();
+    }
     return tabType;
 }
 
@@ -5816,6 +5842,14 @@ void PlotDialog::fitInitialSizeToContents()
             marginsW = m.left() + m.right();
         }
         leftW = qMax(leftW, treeW + marginsW);
+    }
+    if (curvePlotTypeBox) {
+        int marginsW = 0;
+        if (d_leftTreePanel && d_leftTreePanel->layout()) {
+            const QMargins m = d_leftTreePanel->layout()->contentsMargins();
+            marginsW = m.left() + m.right();
+        }
+        leftW = qMax(leftW, curvePlotTypeBox->sizeHint().width() + marginsW);
     }
     if (d_leftTreePanel)
         leftW = qMax(leftW, d_leftTreePanel->minimumWidth());

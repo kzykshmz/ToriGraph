@@ -423,6 +423,17 @@ void OriginStyleSideRail::openPanel(PanelIndex idx)
         if (pe.dock->parentWidget() != d_app)
             pe.dock->setParent(d_app);
         pe.dock->setFloating(false);
+        pe.dock->setAttribute(Qt::WA_StyledBackground, true);
+        pe.dock->setAutoFillBackground(true);
+        QPalette overlayPal = pe.dock->palette();
+        overlayPal.setColor(QPalette::Window, QColor(0xF0, 0xF2, 0xF5));
+        pe.dock->setPalette(overlayPal);
+        if (QWidget *inner = pe.dock->widget()) {
+            inner->setAutoFillBackground(true);
+            QPalette innerPal = inner->palette();
+            innerPal.setColor(QPalette::Window, QColor(0xF0, 0xF2, 0xF5));
+            inner->setPalette(innerPal);
+        }
         pe.overlayOpen = true;
         positionOverlayDock(idx);
         pe.dock->show();
@@ -501,6 +512,9 @@ void OriginStyleSideRail::setPanelPinned(PanelIndex idx, bool pinned)
         pe.overlayOpen = false;
         const bool wasVisible = pe.dock->isVisible();
         pe.dock->setFloating(false);
+        pe.dock->setPalette(QPalette());
+        if (QWidget *inner = pe.dock->widget())
+            inner->setPalette(QPalette());
         d_app->addDockWidget(pe.pinnedArea, pe.dock.data());
         if (pe.pinnedArea == Qt::LeftDockWidgetArea || pe.pinnedArea == Qt::RightDockWidgetArea)
             d_app->resizeDocks({ pe.dock.data() }, { pe.overlayWidth }, Qt::Horizontal);
@@ -523,6 +537,17 @@ void OriginStyleSideRail::setPanelPinned(PanelIndex idx, bool pinned)
         if (pe.dock->parentWidget() != d_app)
             pe.dock->setParent(d_app);
         pe.dock->setFloating(false);
+        pe.dock->setAttribute(Qt::WA_StyledBackground, true);
+        pe.dock->setAutoFillBackground(true);
+        QPalette overlayPal = pe.dock->palette();
+        overlayPal.setColor(QPalette::Window, QColor(0xF0, 0xF2, 0xF5));
+        pe.dock->setPalette(overlayPal);
+        if (QWidget *inner = pe.dock->widget()) {
+            inner->setAutoFillBackground(true);
+            QPalette innerPal = inner->palette();
+            innerPal.setColor(QPalette::Window, QColor(0xF0, 0xF2, 0xF5));
+            inner->setPalette(innerPal);
+        }
         if (wasVisible) {
             pe.overlayOpen = true;
             positionOverlayDock(idx);
@@ -720,6 +745,9 @@ void OriginStyleSideRail::setRailActive(bool active)
             const bool wasVisible = pe.dock->isVisible();
             pe.overlayOpen = false;
             pe.pinned = false;
+            pe.dock->setPalette(QPalette());
+            if (QWidget *inner = pe.dock->widget())
+                inner->setPalette(QPalette());
             if (d_app->dockWidgetArea(pe.dock.data()) == Qt::NoDockWidgetArea)
                 d_app->addDockWidget(pe.pinnedArea, pe.dock.data());
             pe.dock->setVisible(wasVisible);

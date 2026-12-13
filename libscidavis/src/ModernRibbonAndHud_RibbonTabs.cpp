@@ -3067,6 +3067,10 @@ void ModernRibbonBar::retranslateUi()
                 }
             }
             bb.button->setToolTip(tip);
+            if (bb.button->property("_tg_auto_acc_name").isValid()) {
+                bb.button->setAccessibleName(tip);
+                bb.button->setProperty("_tg_auto_acc_name", tip);
+            }
         }
     }
 
@@ -3080,32 +3084,46 @@ void ModernRibbonBar::retranslateUi()
     }
 
     if (d_btn_cmd_palette) {
+        const QString tip = tr("Open Fuzzy-Search Command Palette (Ctrl+K)");
         d_btn_cmd_palette->setText(tr("Search commands..."));
-        d_btn_cmd_palette->setToolTip(tr("Open Fuzzy-Search Command Palette (Ctrl+K)"));
+        d_btn_cmd_palette->setToolTip(tip);
+        d_btn_cmd_palette->setAccessibleName(tip);
     }
     if (d_btn_layout_tabbed) {
+        const QString tip = tr("Tabbed Workspace View");
         d_btn_layout_tabbed->setText(tr("Tabbed"));
-        d_btn_layout_tabbed->setToolTip(tr("Tabbed Workspace View"));
+        d_btn_layout_tabbed->setToolTip(tip);
+        d_btn_layout_tabbed->setAccessibleName(tip);
     }
     if (d_btn_layout_split) {
+        const QString tip = tr("Side-by-Side Split View (40% Worksheet / 60% Graph)");
         d_btn_layout_split->setText(tr("Split View"));
-        d_btn_layout_split->setToolTip(tr("Side-by-Side Split View (40% Worksheet / 60% Graph)"));
+        d_btn_layout_split->setToolTip(tip);
+        d_btn_layout_split->setAccessibleName(tip);
     }
     if (d_btn_layout_mdi) {
+        const QString tip = tr("Free Subwindow MDI Arrangement");
         d_btn_layout_mdi->setText(tr("Free MDI"));
-        d_btn_layout_mdi->setToolTip(tr("Free Subwindow MDI Arrangement"));
+        d_btn_layout_mdi->setToolTip(tip);
+        d_btn_layout_mdi->setAccessibleName(tip);
     }
     if (d_btn_focus_mode) {
+        const QString tip = tr("Enter Full-Canvas Focus HUD Mode (F11)");
         d_btn_focus_mode->setText(tr("Focus (F11)"));
-        d_btn_focus_mode->setToolTip(tr("Enter Full-Canvas Focus HUD Mode (F11)"));
+        d_btn_focus_mode->setToolTip(tip);
+        d_btn_focus_mode->setAccessibleName(tip);
     }
     if (d_btn_lang_switch) {
+        const QString tip = tr("Switch Interface Language (Japanese / English)");
         d_btn_lang_switch->setText(tr("Language"));
-        d_btn_lang_switch->setToolTip(tr("Switch Interface Language (Japanese / English)"));
+        d_btn_lang_switch->setToolTip(tip);
+        d_btn_lang_switch->setAccessibleName(tip);
     }
     if (d_btn_help_guide) {
+        const QString tip = tr("Open Quick Guide (F1)");
         d_btn_help_guide->setText(tr("Guide"));
-        d_btn_help_guide->setToolTip(tr("Open Quick Guide (F1)"));
+        d_btn_help_guide->setToolTip(tip);
+        d_btn_help_guide->setAccessibleName(tip);
     }
     if (d_btn_hdr_explorer) {
         const QString tip = tr("Toggle Explorer Panel (Ctrl+E)");
@@ -3132,8 +3150,10 @@ void ModernRibbonBar::retranslateUi()
         d_act_ribbon_send_pptx->setToolTip(ToriGraphPptx::sendToPowerPointToolTip());
     }
     if (d_status_fit_btn) {
+        const QString tip = tr("Fit graph page zoom to the current window");
         d_status_fit_btn->setText(tr("Fit"));
-        d_status_fit_btn->setToolTip(tr("Fit graph page zoom to the current window"));
+        d_status_fit_btn->setToolTip(tip);
+        d_status_fit_btn->setAccessibleName(tip);
     }
 
     updateActiveContext(d_last_active_window.data());
@@ -3591,6 +3611,10 @@ void ModernRibbonBar::setAdvancedDomainFeaturesVisible(bool visible)
                 }
             }
             bb.button->setToolTip(tip);
+            if (bb.button->property("_tg_auto_acc_name").isValid()) {
+                bb.button->setAccessibleName(tip);
+                bb.button->setProperty("_tg_auto_acc_name", tip);
+            }
         }
     }
     syncActionBoundButtons();

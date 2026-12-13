@@ -72,7 +72,8 @@ QWidget *findTabByTitlePrefix(QTabWidget *tw, const QString &enName, const QStri
     if (!tw)
         return nullptr;
     for (int i = 0; i < tw->count(); ++i) {
-        const QString t = tw->tabText(i).trimmed();
+        QString t = tw->tabText(i).trimmed();
+        t.replace(QStringLiteral("&&"), QStringLiteral("&"));
         if (t == enName || t == QObject::tr(enName.toUtf8().constData())
             || (!jaFallback.isEmpty() && t == jaFallback)) {
             return tw->widget(i);
@@ -359,9 +360,12 @@ int runSuite156Wave4GraphDialogs(ApplicationWindow *mw)
                                 Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
             QCoreApplication::sendEvent(swB, &dblLine);
             pump156(30);
-            if (openedTab != QStringLiteral("Line & Ticks") && openedTab != QStringLiteral("線と目盛り"))
+            if (openedTab != QStringLiteral("Line && Ticks")
+                && openedTab != QStringLiteral("Line & Ticks")
+                && openedTab != QStringLiteral("線と目盛り"))
                 std::cerr << "[INFO 156c] openedTab='" << openedTab.toStdString() << "'" << std::endl;
-            CHECK156(openedTab == QObject::tr("Line & Ticks")
+            CHECK156(openedTab == QObject::tr("Line && Ticks")
+                             || openedTab == QStringLiteral("Line && Ticks")
                              || openedTab == QStringLiteral("Line & Ticks")
                              || openedTab == QStringLiteral("線と目盛り"),
                      "c: Double-clicking axis line did not open Line & Ticks tab");

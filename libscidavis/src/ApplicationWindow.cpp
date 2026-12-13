@@ -248,6 +248,9 @@ using namespace std;
 #include <QUuid>
 #include <QLockFile>
 #include <QFileSystemWatcher>
+#include <QPainter>
+#include <QStyleOption>
+#include <QTextDocument>
 #include <QCryptographicHash>
 #include <QScreen>
 #include <QFrame>
@@ -404,9 +407,29 @@ static void scheduleSyncWorkspaceHiddenTabs(ApplicationWindow *app)
 class ExplorerContainerWidget : public QWidget
 {
 public:
-    explicit ExplorerContainerWidget(QWidget *parent = nullptr) : QWidget(parent) { }
+    explicit ExplorerContainerWidget(QWidget *parent = nullptr) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("explorerContainer"));
+        setAttribute(Qt::WA_StyledBackground, true);
+        setAutoFillBackground(true);
+    }
     QSize sizeHint() const override { return QSize(280, 440); }
     QSize minimumSizeHint() const override { return QSize(230, 140); }
+
+protected:
+    void paintEvent(QPaintEvent *event) override
+    {
+        Q_UNUSED(event);
+        QPainter p(this);
+        const QColor bg = (qApp && qApp->property("_tg_origin_pro_ui_style").toBool())
+                ? QColor(0xF0, 0xF2, 0xF5)
+                : palette().color(QPalette::Window);
+        p.fillRect(rect(), bg);
+        QStyleOption opt;
+        opt.initFrom(this);
+        if (style())
+            style()->drawPrimitive(QStyle::PE_Widget, &opt, &p, this);
+    }
 };
 
 
@@ -564,6 +587,8 @@ ApplicationWindow::ApplicationWindow()
     explorerWindow.setWindowTitle(tr("Project Explorer"));
     explorerWindow.setObjectName(
             "explorerWindow"); // this is needed for QMainWindow::restoreState()
+    explorerWindow.setAttribute(Qt::WA_StyledBackground, true);
+    explorerWindow.setAutoFillBackground(true);
     explorerWindow.setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea
                                    | Qt::BottomDockWidgetArea);
     explorerWindow.setMinimumWidth(220);
@@ -1092,7 +1117,12 @@ ApplicationWindow::ApplicationWindow()
     connect(d_project->undoStack(), &QUndoStack::canRedoChanged, this,
             [this](bool) { updateUndoRedoActionsForActiveWindow(); });
     connect(d_project->undoStack(), &QUndoStack::indexChanged, this, [this](int) {
-        undoHistoryChangedElsewhere();
+        const bool pendingAspectDelete = property("_tg_pending_aspect_win_delete").toBool();
+        setProperty("_tg_pending_aspect_win_delete", QVariant());
+        if (d_project && d_project->undoStack()) {
+            syncUndoStackEntries(d_project->undoStack(), d_project_undo_entries, true,
+                                 pendingAspectDelete);
+        }
         updateUndoRedoActionsForActiveWindow();
     });
 
@@ -2332,6 +2362,15 @@ void ApplicationWindow::undo()
     }
 
     MyWidget *aw = activeWindow();
+    if (Note *note = qobject_cast<Note *>(aw)) {
+        if (QTextEdit *te = note->textWidget()) {
+            if (!te->isReadOnly() && te->document() && te->document()->isUndoAvailable()) {
+                te->undo();
+                updateUndoRedoActionsForActiveWindow();
+                return;
+            }
+        }
+    }
     const bool nonInteractive = isNonInteractiveContext(this);
     ScopedUndoReplayGuard replayGuard(this);
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw))
@@ -2342,8 +2381,6 @@ void ApplicationWindow::undo()
         d_in_window_delete_step = true;
         d_project->undoStack()->undo();
         d_in_window_delete_step = false;
-        --d_window_delete_undo_run;
-        ++d_window_delete_redo_run;
         updateUndoRedoActionsForActiveWindow();
         return;
     }
@@ -2358,8 +2395,7 @@ void ApplicationWindow::undo()
             if (!nonInteractive)
                 QApplication::restoreOverrideCursor();
         }
-    } else if (!qobject_cast<Graph3D *>(aw) && !qobject_cast<Note *>(aw)
-               && d_project && d_project->undoStack() && d_project->undoStack()->canUndo()) {
+    } else if (d_project && d_project->undoStack() && d_project->undoStack()->canUndo()) {
         const QString cmdText = d_project->undoStack()->undoText();
         QPointer<MyWidget> prevLastMod(lastModified);
         lastModified = nullptr;
@@ -2421,6 +2457,15 @@ void ApplicationWindow::redo()
     }
 
     MyWidget *aw = activeWindow();
+    if (Note *note = qobject_cast<Note *>(aw)) {
+        if (QTextEdit *te = note->textWidget()) {
+            if (!te->isReadOnly() && te->document() && te->document()->isRedoAvailable()) {
+                te->redo();
+                updateUndoRedoActionsForActiveWindow();
+                return;
+            }
+        }
+    }
     const bool nonInteractive = isNonInteractiveContext(this);
     ScopedUndoReplayGuard replayGuard(this);
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw))
@@ -2429,8 +2474,6 @@ void ApplicationWindow::redo()
         d_in_window_delete_step = true;
         d_project->undoStack()->redo();
         d_in_window_delete_step = false;
-        --d_window_delete_redo_run;
-        ++d_window_delete_undo_run;
         updateUndoRedoActionsForActiveWindow();
         return;
     }
@@ -2444,8 +2487,7 @@ void ApplicationWindow::redo()
             if (!nonInteractive)
                 QApplication::restoreOverrideCursor();
         }
-    } else if (!qobject_cast<Graph3D *>(aw) && !qobject_cast<Note *>(aw)
-               && d_project && d_project->undoStack() && d_project->undoStack()->canRedo()) {
+    } else if (d_project && d_project->undoStack() && d_project->undoStack()->canRedo()) {
         const QString cmdText = d_project->undoStack()->redoText();
         QPointer<MyWidget> prevLastMod(lastModified);
         lastModified = nullptr;
@@ -2815,30 +2857,6 @@ private:
     QPointer<MyWidget> d_window;
     bool d_pushed = false;
 };
-
-bool isWindowDeleteOrRemoveCmd(const QUndoCommand *cmd, int depth = 0)
-{
-    if (!cmd || depth > 4)
-        return false;
-    if (dynamic_cast<const WindowDeleteUndoCommand *>(cmd) != nullptr)
-        return true;
-    if (dynamic_cast<const AspectChildRemoveCmd *>(cmd) != nullptr
-        && dynamic_cast<const AspectChildAddCmd *>(cmd) == nullptr) {
-        return true;
-    }
-    for (int i = 0; i < cmd->childCount(); ++i) {
-        if (isWindowDeleteOrRemoveCmd(cmd->child(i), depth + 1))
-            return true;
-    }
-    return false;
-}
-
-bool windowDeleteCommandAt(QUndoStack *us, int index)
-{
-    if (!us || index < 0 || index >= us->count())
-        return false;
-    return isWindowDeleteOrRemoveCmd(us->command(index));
-}
 } // namespace
 
 bool ApplicationWindow::captureDeletedWindow(MyWidget *window, DeletedWindowRecord &rec)
@@ -2944,38 +2962,128 @@ MyWidget *ApplicationWindow::restoreDeletedWindow(const DeletedWindowRecord &rec
     return w;
 }
 
+void ApplicationWindow::syncUndoStackEntries(const QUndoStack *stack,
+                                             QVector<UndoStackEntryMeta> &entries,
+                                             bool isProjectStack,
+                                             bool consumePendingAspectDelete) const
+{
+    if (!stack) {
+        entries.clear();
+        return;
+    }
+    const int n = stack->count();
+    QVector<UndoStackEntryMeta> next;
+    next.reserve(n);
+    int prevSearch = 0;
+    for (int i = 0; i < n; ++i) {
+        const QUndoCommand *cmd = stack->command(i);
+        int matched = -1;
+        for (int j = prevSearch; j < entries.size(); ++j) {
+            if (entries.at(j).cmd == cmd) {
+                matched = j;
+                break;
+            }
+        }
+        if (matched >= 0) {
+            next.append(entries.at(matched));
+            prevSearch = matched + 1;
+        } else {
+            UndoStackEntryMeta meta;
+            meta.cmd = cmd;
+            meta.seq = ++d_undo_event_seq;
+            if (isProjectStack) {
+                if (dynamic_cast<const WindowDeleteUndoCommand *>(cmd) != nullptr)
+                    meta.isWindowDelete = true;
+                else if (consumePendingAspectDelete && i == n - 1)
+                    meta.isWindowDelete = true;
+            }
+            next.append(meta);
+        }
+    }
+    entries = std::move(next);
+}
+
+void ApplicationWindow::ensureGraphUndoTracked(MultiLayer *ml) const
+{
+    if (!ml)
+        return;
+    QUndoStack *mlUs = ml->undoStack();
+    if (!mlUs)
+        return;
+    if (!mlUs->property("_tg_seq_tracked").toBool()) {
+        mlUs->setProperty("_tg_seq_tracked", true);
+        ApplicationWindow *self = const_cast<ApplicationWindow *>(this);
+        connect(mlUs, &QObject::destroyed, self, [self, mlUs]() {
+            self->d_graph_undo_entries.remove(mlUs);
+        });
+    }
+    syncUndoStackEntries(mlUs, d_graph_undo_entries[mlUs], false, false);
+}
+
 bool ApplicationWindow::windowDeletionUndoIsNext() const
 {
-    if (d_window_delete_undo_run <= 0 || !d_project)
+    if (!d_project || !d_project->undoStack())
         return false;
     QUndoStack *us = d_project->undoStack();
-    return us && us->canUndo() && windowDeleteCommandAt(us, us->index() - 1);
+    if (!us->canUndo())
+        return false;
+    syncUndoStackEntries(us, d_project_undo_entries, true, false);
+    const int idx = us->index() - 1;
+    if (idx < 0 || idx >= d_project_undo_entries.size())
+        return false;
+    const UndoStackEntryMeta &entry = d_project_undo_entries.at(idx);
+    const bool isWinDel = entry.isWindowDelete
+            || dynamic_cast<const WindowDeleteUndoCommand *>(us->command(idx)) != nullptr;
+    if (!isWinDel)
+        return false;
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow())) {
+        if (QUndoStack *mlUs = ml->undoStack(); mlUs && mlUs->canUndo()) {
+            ensureGraphUndoTracked(ml);
+            const QVector<UndoStackEntryMeta> &mlEntries = d_graph_undo_entries.value(mlUs);
+            const int mlIdx = mlUs->index() - 1;
+            if (mlIdx >= 0 && mlIdx < mlEntries.size() && mlEntries.at(mlIdx).seq > entry.seq)
+                return false;
+        }
+    }
+    return true;
 }
 
 bool ApplicationWindow::windowDeletionRedoIsNext() const
 {
-    if (d_window_delete_redo_run <= 0 || !d_project)
+    if (!d_project || !d_project->undoStack())
         return false;
     QUndoStack *us = d_project->undoStack();
-    return us && us->canRedo() && windowDeleteCommandAt(us, us->index());
+    if (!us->canRedo())
+        return false;
+    syncUndoStackEntries(us, d_project_undo_entries, true, false);
+    const int idx = us->index();
+    if (idx < 0 || idx >= d_project_undo_entries.size())
+        return false;
+    const UndoStackEntryMeta &entry = d_project_undo_entries.at(idx);
+    const bool isWinDel = entry.isWindowDelete
+            || dynamic_cast<const WindowDeleteUndoCommand *>(us->command(idx)) != nullptr;
+    if (!isWinDel)
+        return false;
+    if (MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow())) {
+        if (QUndoStack *mlUs = ml->undoStack(); mlUs && mlUs->canRedo()) {
+            ensureGraphUndoTracked(ml);
+            const QVector<UndoStackEntryMeta> &mlEntries = d_graph_undo_entries.value(mlUs);
+            const int mlIdx = mlUs->index();
+            if (mlIdx >= 0 && mlIdx < mlEntries.size() && mlEntries.at(mlIdx).seq < entry.seq)
+                return false;
+        }
+    }
+    return true;
 }
 
 void ApplicationWindow::undoHistoryChangedElsewhere()
 {
     if (d_in_window_delete_step)
         return;
-    const bool pendingAspectDelete = property("_tg_pending_aspect_win_delete").toBool();
-    setProperty("_tg_pending_aspect_win_delete", QVariant());
-    if (pendingAspectDelete && d_project && d_project->undoStack()) {
-        QUndoStack *us = d_project->undoStack();
-        if (us->canUndo() && windowDeleteCommandAt(us, us->index() - 1)) {
-            ++d_window_delete_undo_run;
-            d_window_delete_redo_run = 0;
-            return;
-        }
+    for (MyWidget *mw : windowsList()) {
+        if (MultiLayer *ml = qobject_cast<MultiLayer *>(mw))
+            ensureGraphUndoTracked(ml);
     }
-    d_window_delete_undo_run = 0;
-    d_window_delete_redo_run = 0;
 }
 
 void ApplicationWindow::deleteWindowByUser(MyWidget *window)
@@ -3158,8 +3266,6 @@ void ApplicationWindow::closeWindow(MyWidget *window)
         d_in_window_delete_step = true;
         d_project->undoStack()->push(new WindowDeleteUndoCommand(this, *deletedRec, what));
         d_in_window_delete_step = false;
-        ++d_window_delete_undo_run;
-        d_window_delete_redo_run = 0;
         updateUndoRedoActionsForActiveWindow();
         if (statusBar() && !isNonInteractiveContext(this))
             statusBar()->showMessage(tr("Deleted %1. Press Ctrl+Z to restore it.")
@@ -3358,6 +3464,28 @@ void ApplicationWindow::changeEvent(QEvent *e)
                 rightB->setAccessibleName(txt);
                 if (!rightB->toolTip().isEmpty())
                     rightB->setToolTip(txt);
+            }
+            if (tb->tabsClosable()) {
+                QString closeTxt = QCoreApplication::translate("CloseButton", "Close Tab");
+                if (closeTxt == QLatin1String("Close Tab")) {
+                    const QString tabBarTxt = QCoreApplication::translate("QTabBar", "Close Tab");
+                    if (tabBarTxt != QLatin1String("Close Tab"))
+                        closeTxt = tabBarTxt;
+                }
+                auto updateCloseBtn = [&closeTxt](QWidget *wgt) {
+                    if (auto *btn = qobject_cast<QAbstractButton *>(wgt)) {
+                        btn->setToolTip(closeTxt);
+                        btn->setAccessibleName(closeTxt);
+                    }
+                };
+                for (int i = 0; i < tb->count(); ++i) {
+                    updateCloseBtn(tb->tabButton(i, QTabBar::LeftSide));
+                    updateCloseBtn(tb->tabButton(i, QTabBar::RightSide));
+                }
+                for (QAbstractButton *btn : tb->findChildren<QAbstractButton *>()) {
+                    if (btn && btn->inherits("CloseButton"))
+                        updateCloseBtn(btn);
+                }
             }
         }
     }
@@ -6888,8 +7016,8 @@ void ApplicationWindow::updateUndoRedoActionsForActiveWindow()
     QString redoText = tr("&Redo");
 
     MyWidget *aw = activeWindow();
-    const bool is3DOrNote = (qobject_cast<Graph3D *>(aw) != nullptr || qobject_cast<Note *>(aw) != nullptr);
     if (MultiLayer *ml = qobject_cast<MultiLayer *>(aw)) {
+        ensureGraphUndoTracked(ml);
         if (QUndoStack *us = ml->undoStack()) {
             canU = us->canUndo();
             canR = us->canRedo();
@@ -6898,14 +7026,39 @@ void ApplicationWindow::updateUndoRedoActionsForActiveWindow()
             if (canR && !us->redoText().trimmed().isEmpty())
                 redoText = tr("&Redo %1").arg(us->redoText().trimmed());
         }
-    } else if (!is3DOrNote && d_project && d_project->undoStack()) {
-        QUndoStack *us = d_project->undoStack();
-        canU = us->canUndo();
-        canR = us->canRedo();
-        if (canU && !us->undoText().trimmed().isEmpty())
-            undoText = tr("&Undo %1").arg(us->undoText().trimmed());
-        if (canR && !us->redoText().trimmed().isEmpty())
-            redoText = tr("&Redo %1").arg(us->redoText().trimmed());
+    } else {
+        if (d_project && d_project->undoStack()) {
+            QUndoStack *us = d_project->undoStack();
+            canU = us->canUndo();
+            canR = us->canRedo();
+            if (canU && !us->undoText().trimmed().isEmpty())
+                undoText = tr("&Undo %1").arg(us->undoText().trimmed());
+            if (canR && !us->redoText().trimmed().isEmpty())
+                redoText = tr("&Redo %1").arg(us->redoText().trimmed());
+        }
+        if (Note *note = qobject_cast<Note *>(aw)) {
+            if (QTextEdit *te = note->textWidget()) {
+                if (QTextDocument *doc = te->document()) {
+                    if (!doc->property("_tg_note_undo_hooked").toBool()) {
+                        doc->setProperty("_tg_note_undo_hooked", true);
+                        connect(doc, &QTextDocument::undoAvailable, this,
+                                [this](bool) { updateUndoRedoActionsForActiveWindow(); });
+                        connect(doc, &QTextDocument::redoAvailable, this,
+                                [this](bool) { updateUndoRedoActionsForActiveWindow(); });
+                    }
+                    if (!te->isReadOnly()) {
+                        if (doc->isUndoAvailable()) {
+                            canU = true;
+                            undoText = tr("&Undo");
+                        }
+                        if (doc->isRedoAvailable()) {
+                            canR = true;
+                            redoText = tr("&Redo");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // C11: name the graph window whose history Ctrl+Z walks (graphs keep their own history,
@@ -6928,7 +7081,7 @@ void ApplicationWindow::updateUndoRedoActionsForActiveWindow()
     }
     const QString scopeTip = qobject_cast<MultiLayer *>(aw)
             ? tr("Undo history of this graph window (each graph has its own).")
-            : (qobject_cast<Graph3D *>(aw)
+            : ((qobject_cast<Graph3D *>(aw) && !canU && !canR)
                        ? tr("3D graphs do not record Undo/Redo history.")
                        : tr("Undo history of the worksheets (shared by all tables and matrices)."));
     const QString redoKeyHint = isOriginProUiStyle() ? QStringLiteral(" (Ctrl+Shift+Z)\n")

@@ -1752,10 +1752,19 @@ private:
     bool d_in_aspect_about_to_be_removed = false;
     //! Graph and note windows the user deleted can be brought back with Undo (A-1). Graphs
     //! keep their own Undo history, so while the most recent edits were such deletions,
-    //! Undo / Redo take them first whatever window is active: how many of them are next to
-    //! undo / redo; any other new step sets both back to 0.
-    int d_window_delete_undo_run = 0;
-    int d_window_delete_redo_run = 0;
+    //! Undo / Redo take them first whatever window is active.
+    struct UndoStackEntryMeta
+    {
+        const QUndoCommand *cmd = nullptr;
+        quint64 seq = 0;
+        bool isWindowDelete = false;
+    };
+    mutable quint64 d_undo_event_seq = 0;
+    mutable QVector<UndoStackEntryMeta> d_project_undo_entries;
+    mutable QHash<const QUndoStack *, QVector<UndoStackEntryMeta>> d_graph_undo_entries;
+    void syncUndoStackEntries(const QUndoStack *stack, QVector<UndoStackEntryMeta> &entries,
+                              bool isProjectStack, bool consumePendingAspectDelete) const;
+    void ensureGraphUndoTracked(MultiLayer *ml) const;
     bool d_in_window_delete_step = false;
     QPointer<QDialog> d_active_peak_analyzer_dlg;
     QPointer<PlotDialog> d_active_plot_dialog;

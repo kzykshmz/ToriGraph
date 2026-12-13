@@ -128,6 +128,7 @@ void registerAxesDialogTranslations()
     reg("Major Ticks (Count)", "主目盛り (本数)");
     reg("Tick Labels", "目盛りラベル");
     reg("Line & Ticks", "線と目盛り");
+    reg("Line && Ticks", "線と目盛り");
     reg("Special Ticks", "特殊な目盛りラベル");
     reg("Use Custom Tick Positions and Labels", "カスタム目盛り位置とラベルを使用");
     reg("Add Tick", "目盛りを追加");
@@ -1632,7 +1633,7 @@ void AxesDialog::initFramePage()
     mainLayout->addWidget(lineTicksAxesList);
     mainLayout->addLayout(rightFrameCol, 1);
 
-    generalDialog.addTab(frame, tr("Line & Ticks"));
+    generalDialog.addTab(frame, tr("Line && Ticks"));
 
     connect(lineTicksAxesList, &QListWidget::currentRowChanged, this, [this](int row) {
         if (!d_loadingUi && row >= 0 && axesTitlesList && axesTitlesList->currentRow() != row)
