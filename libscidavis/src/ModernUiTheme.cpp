@@ -1603,6 +1603,11 @@ QString ModernUiTheme::japaneseUiFamily()
     // On Japanese Windows the font database lists the localized name ("BIZ UDPゴシック") and
     // knows the English one only as an alias, so take whichever name is listed.
     static const QString cached = []() {
+        // TORIGRAPH_NO_JA_UI_FONT=1 behaves as if BIZ UDPGothic were not installed, so the
+        // fallback (Arial + the Windows substitute, no graph font substitutes) can be checked on
+        // a PC that has the font (docs/troubleshooting.md).
+        if (qEnvironmentVariableIsSet("TORIGRAPH_NO_JA_UI_FONT"))
+            return QString();
         const QString english = QStringLiteral("BIZ UDPGothic");
         const QString localized = QStringLiteral("BIZ UDPゴシック");
         const QStringList families = QFontDatabase().families();

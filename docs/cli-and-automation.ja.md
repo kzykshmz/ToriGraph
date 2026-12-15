@@ -53,6 +53,7 @@ ToriGraph [options] [file_name]
 | `TORIGRAPH_EXE` | `torigraph.launch()` / `torigraph.connect()` がヘッドレス版を起動するときに使う `ToriGraph.exe` の明示パス（Windows インストーラーが自動設定）。 |
 | `TORIGRAPH_UI_STYLE` | 保存済み設定を変更せずに初期 UI スタイル（`gui_1_0_0` = **`GUI 1.0.0`**、または `torigraph` = リボン UI）を上書き指定します。 |
 | `TORIGRAPH_NO_OLE_REGISTER` | 非ゼロを設定すると起動時の HKCU COM/OLE レジストリ自動書き込み（`SciDAVisOle::ensureRegistrationAtStartup()`）を抑止します。`scripts/dev.ps1` とテストランナーでは自動設定されます。 |
+| `TORIGRAPH_NO_JA_UI_FONT` | 設定すると BIZ UDPGothic が入っていても「無い PC」と同じ動き（UI・グラフとも Arial＋Windows の代替フォント）になります。検証用です（[トラブルシューティング](troubleshooting.ja.md) の第 4 節）。 |
 | `QT_OPENGL` | ハードウェア OpenGL ドライバがない環境・RDP・CI で `software` を指定するとソフトウェア描画へ安全にフォールバックします。 |
 | `QT_FONT_DPI` | Qt の論理 DPI を固定します（`scripts/dev.ps1` と視覚回帰テストでは `96` を指定して表示を一定に保ちます）。 |
 | `TORIGRAPH_NTFY_TOPIC` | `scripts/notify-phone.ps1`（`dev.ps1 ... -Notify`）がビルド・テスト完了通知に使う ntfy トピック名。 |

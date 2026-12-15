@@ -53,6 +53,7 @@ ToriGraph [options] [file_name]
 | `TORIGRAPH_EXE` | Explicit path to `ToriGraph.exe` used by `torigraph.launch()` / `torigraph.connect()` when auto-spawning a headless ToriGraph process (set automatically by the Windows installer). |
 | `TORIGRAPH_UI_STYLE` | Override initial UI style (`gui_1_0_0` for **`GUI 1.0.0`**, or `torigraph` for Ribbon UI) without altering saved user settings. |
 | `TORIGRAPH_NO_OLE_REGISTER` | When set to a non-zero value, suppresses automatic startup HKCU COM/OLE registry writes (`SciDAVisOle::ensureRegistrationAtStartup()`). Always set by `scripts/dev.ps1` and test runners so dev builds do not overwrite an installed release. |
+| `TORIGRAPH_NO_JA_UI_FONT` | When set, ToriGraph behaves as if BIZ UDPGothic were not installed (UI and graphs stay in Arial with the Windows substitute). For testing; see section 4 of [Troubleshooting](troubleshooting.md). |
 | `QT_OPENGL` | Set to `software` in headless, RDP, or CI environments without hardware OpenGL drivers (falls back cleanly for `QwtPlot3D` and Qt widgets). |
 | `QT_FONT_DPI` | Override Qt logical DPI (set to `96` in `scripts/dev.ps1` and visual regression tests for deterministic pixel metrics across displays). |
 | `TORIGRAPH_NTFY_TOPIC` | Topic name used by `scripts/notify-phone.ps1` (`dev.ps1 ... -Notify`) to send push notifications on build/test completion. |

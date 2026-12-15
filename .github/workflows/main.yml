@@ -131,6 +131,9 @@ jobs:
       - name: Set display resolution to 1920x1080 for GUI layout tests
         run: ./scripts/ci-set-display-resolution.ps1
 
+      - name: Install BIZ UDPGothic (default Japanese UI font on Japanese Windows)
+        run: ./scripts/ci-install-biz-udpgothic.ps1
+
       - name: Run C++ Automated Test Suite (scidavis_ole_test)
         run: |
           $env:QT_OPENGL = "software"

@@ -92,6 +92,16 @@
 - **原因:** 旧 CPYUA 形式の `.opju` は UTF-16/UTF-8 ではなく Windows コードページで 8-bit 文字列を保持しています。`ImportOPJU` は UTF-8・Shift-JIS (CP932)・Windows-1252・GBK・EUC-KR・Big5 を自動判定しますが、極端に短い文字列では誤認する場合があります。
 - **対処:** 可能であれば Unicode 版 ZIP `.opju` として保存し直すか、`ImportOPJU::importFile(..., codePage)` でコードページ（日本語は `932`）を指定してください。
 
+### 日本語の字形が BIZ UDPGothic にならない（BIZ UDPGothic が入っていない PC）
+- **既定:** 日本語 UI の文字は、欧文を Arial、かな・漢字を **BIZ UDPGothic** で描きます。グラフ中の日本語（軸題・凡例など）も、Arial や Times New Roman の代替として BIZ UDPGothic を使います。日本語版 Windows 10/11 には BIZ UDPGothic が標準で入っています。
+- **BIZ UDPGothic が無い PC での動き:** 起動時に見つからなければ、UI もグラフも Arial のままにし、かな・漢字は Windows の代替フォント（通常は Yu Gothic UI）で描きます。機能はすべて使えますが、次の 3 点が変わります。
+  - 和文と欧文で字形が混ざり、文字幅が少し変わるため、ボタンや軸題の収まりが BIZ UDPGothic の PC と同じにはなりません。
+  - PDF に書き出した日本語の「日」「力」が康熙部首の文字（U+2F47 / U+2F12）として記録され、PDF 内の文字検索で見つからないことがあります（Yu Gothic UI の対応表によるもの）。
+  - 文字の見た目が違うので、論文用の図は BIZ UDPGothic を入れた PC で書き出すのが確実です。
+- **対処（入れられる場合）:** Windows の「設定 → 時刻と言語 → 言語と地域 → 日本語 → 言語のオプション」で **日本語補助フォント** を追加するか、SIL Open Font License で配布されている BIZ UDPGothic（Google Fonts `ofl/bizudpgothic`）をインストールし、ToriGraph を起動し直してください。
+- **対処（入れられない場合）:** そのまま使えます。字形をそろえたいときは「環境設定」→「オプション」で UI・ワークシートの書体を、グラフは軸題・凡例の書体を、入っている日本語フォント（Yu Gothic UI、Meiryo UI など）に明示して選んでください。利用者が選んだ書体は ToriGraph が書き換えません。
+- **開発・検証用:** 環境変数 `TORIGRAPH_NO_JA_UI_FONT=1` を設定して起動すると、BIZ UDPGothic が入っている PC でも「無い PC」と同じ動きになります。GitHub Actions の Windows ランナーには BIZ UDPGothic が無いため、CI は `scripts/ci-install-biz-udpgothic.ps1` で google/fonts の固定コミットから入れてからテストします（入らなければジョブを失敗させます）。
+
 ---
 
 ## 5. Excel 取込・貼り付け・混在テキスト

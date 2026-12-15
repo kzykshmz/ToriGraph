@@ -92,6 +92,16 @@ Use the quick triage table below to jump straight to the issue you are seeing in
 - **Cause:** Legacy CPYUA-format `.opju` files store 8-bit text using a Windows codepage rather than UTF-16/UTF-8. While `ImportOPJU` auto-detects UTF-8, **Shift-JIS (CP932)**, **Windows-1252**, **GBK (936)**, **EUC-KR (949)**, and **Big5 (950)**, mixed or very short strings can occasionally guess wrong.
 - **Fix:** Re-save as a modern Unicode ZIP `.opju` if possible, or invoke `ImportOPJU::importFile(..., codePage)` with the explicit Windows codepage (e.g. `932` for Japanese Shift-JIS).
 
+### Japanese text is not drawn in BIZ UDPGothic (PCs without BIZ UDPGothic)
+- **Default:** the Japanese UI draws Latin text in Arial and kana / kanji in **BIZ UDPGothic**. Japanese text in graphs (axis titles, legends, ...) also uses BIZ UDPGothic as the substitute of Arial, Times New Roman and the other Latin faces. Japanese Windows 10/11 ship BIZ UDPGothic.
+- **Without BIZ UDPGothic:** when the font is not found at start-up, the UI and graphs stay in Arial and Windows draws kana / kanji with its own substitute (usually Yu Gothic UI). Everything works, but three things differ:
+  - Japanese and Latin glyphs come from different faces and text widths change slightly, so buttons and axis titles do not fit exactly as on a PC with BIZ UDPGothic.
+  - In exported PDFs, 日 and 力 may be recorded as the Kangxi radicals U+2F47 / U+2F12 (from the Yu Gothic UI mapping), so a text search in the PDF can miss them.
+  - The glyphs look different, so export figures for papers on a PC that has BIZ UDPGothic.
+- **Fix (if you can install fonts):** add the **Japanese Supplemental Fonts** under Windows Settings → Time & language → Language & region → Japanese → Language options, or install BIZ UDPGothic (SIL Open Font License, Google Fonts `ofl/bizudpgothic`), then restart ToriGraph.
+- **If you cannot install it:** ToriGraph keeps working. To get consistent glyphs, pick an installed Japanese face (Yu Gothic UI, Meiryo UI, ...) explicitly for the UI / worksheet in Preferences (Settings → Preferences on the ribbon) and for the axis titles and legends of graphs. ToriGraph never replaces a face the user picked.
+- **Development / testing:** start ToriGraph with the environment variable `TORIGRAPH_NO_JA_UI_FONT=1` to get the no-BIZ-UDPGothic behaviour on a PC that has the font. GitHub Actions Windows runners lack BIZ UDPGothic, so CI installs it from a pinned google/fonts commit with `scripts/ci-install-biz-udpgothic.ps1` before the tests (the job fails if the font does not show up).
+
 ---
 
 ## 5. Excel Import, Clipboard Paste & Mixed Text
