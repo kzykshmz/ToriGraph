@@ -418,6 +418,7 @@ Plot::Plot(QWidget *parent, QString) : QwtPlot(parent)
             QwtText title = scale->title();
             title.setFont(defaultAxisTitleFont);
             title.setColor(Qt::black);
+            title.setRenderFlags(title.renderFlags() & ~Qt::TextWordWrap);
             scale->setTitle(title);
 
             //...same for axis color
@@ -4225,8 +4226,18 @@ QFont Plot::axisFont(int axisId) const
     return unzoomFont(d_zoom_axis_font[axisId], shown);
 }
 
-void Plot::setAxisTitle(int axisId, const QwtText &t)
+void Plot::setAxisTitle(int axisId, const QwtText &title)
 {
+    // Axis titles never word-wrap; a long one is broken with explicit line breaks
+    // (auto_layout's wrapTitleTextBalanced) or flagged as clipped by LayoutLint. QwtScaleWidget
+    // turns Qt::TextWordWrap on by default, which only the axes whose titles the constructor
+    // replaces (yLeft, xBottom) used to lose. A wrapping yRight/xTop title feeds back through
+    // QwtPlotLayout::expandLineBreaks(): Japanese text breaks between any two characters, so a
+    // short canvas wraps the vertical title into more columns, which narrows the canvas, which
+    // wraps the horizontal title into more lines, ... until the canvas rect is negative. Which
+    // fonts tip it over depends on the line height (BIZ UDPGothic vs the Windows fallback).
+    QwtText t = title;
+    t.setRenderFlags(t.renderFlags() & ~Qt::TextWordWrap);
     if (axisId < 0 || axisId >= axisCnt
         || !t.testPaintAttribute(QwtText::PaintUsingTextFont)) {
         if (axisId >= 0 && axisId < axisCnt)

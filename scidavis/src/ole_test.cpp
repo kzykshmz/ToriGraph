@@ -207,6 +207,7 @@ static const ModularSuiteEntry kModularSuites[] = {
     { 218, "runSuite218RibbonColdStartPlotTargets",
       &runSuite218RibbonColdStartPlotTargets },
     { 219, "runSuite219FitLegendLangAndUiFixes", &runSuite219FitLegendLangAndUiFixes },
+    { 220, "runSuite220AxisTitlesNoWordWrap", &runSuite220AxisTitlesNoWordWrap },
 };
 
 static const ModularSuiteEntry *findModularSuite(int id)

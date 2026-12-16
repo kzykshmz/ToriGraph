@@ -443,12 +443,20 @@ void run203bLabSlideLegendOutsideRight()
 
     Table *t = createBodeTable203(app.win, QStringLiteral("Bode203b"), true);
     CHECK203(t != nullptr, "b: table");
+    // Long legend entries: the outside_right legend must be wider than what the 83.3 mm page
+    // leaves beside the axes, so it really runs off the page. With the short "Z_mag" /
+    // "Phase_deg" entries it fits once the axis titles no longer word-wrap (Plot::setAxisTitle);
+    // before that the page overflow came from wrapped CJK axis titles collapsing the canvas.
+    if (t) {
+        t->setColName(1, QStringLiteral("Impedance_Magnitude_Ohm_Working_Electrode_A"));
+        t->setColName(2, QStringLiteral("Phase_Angle_Degrees_Lag_Working_Electrode_A"));
+    }
     const QString gName = graphName203(rpc.call(
             QStringLiteral("plot.double_y"),
-            QJsonObject{ { QStringLiteral("table"), t->name() },
+            QJsonObject{ { QStringLiteral("table"), t ? t->name() : QString() },
                          { QStringLiteral("x_col"), QStringLiteral("Freq") },
-                         { QStringLiteral("y1_col"), QStringLiteral("Z_mag") },
-                         { QStringLiteral("y2_col"), QStringLiteral("Phase_deg") } }));
+                         { QStringLiteral("y1_col"), QStringLiteral("Impedance_Magnitude_Ohm_Working_Electrode_A") },
+                         { QStringLiteral("y2_col"), QStringLiteral("Phase_Angle_Degrees_Lag_Working_Electrode_A") } }));
     CHECK203(!gName.isEmpty(), "b: plot.double_y");
     rpc.call(QStringLiteral("graph.set_axis"),
              QJsonObject{ { QStringLiteral("graph"), gName },
