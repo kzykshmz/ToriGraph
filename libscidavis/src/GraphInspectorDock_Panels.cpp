@@ -1161,6 +1161,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
                     Graph::GraphSelection sel;
                     sel.kind = Graph::GraphSelection::Axis;
                     sel.primaryId = d_active_axis;
+                    g->setProperty("_tg_axis_sel_frame_only", false);
                     g->setCurrentSelection(sel, false);
                 }
                 syncAxisControls();
@@ -1201,13 +1202,12 @@ QWidget *GraphInspectorDock::buildAxisInspector()
         syncAxisControls();
     });
 
-    QHBoxLayout *visRow = new QHBoxLayout();
-    visRow->setContentsMargins(0, 0, 0, 0);
-    visRow->setSpacing(8);
-    visRow->addWidget(d_chk_axis_visible);
-    visRow->addWidget(d_chk_tick_labels);
-    visRow->addStretch(1);
-    lay->addLayout(visRow);
+    QVBoxLayout *visCol = new QVBoxLayout();
+    visCol->setContentsMargins(0, 0, 0, 0);
+    visCol->setSpacing(2);
+    visCol->addWidget(d_chk_axis_visible);
+    visCol->addWidget(d_chk_tick_labels);
+    lay->addLayout(visCol);
 
     // 1) Range & Scale directly below axis selector (S-1)
     d_sec_axis_range_lbl = makeSectionHeaderLabel(page);

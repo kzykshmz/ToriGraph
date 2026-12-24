@@ -1048,6 +1048,7 @@ void GraphInspectorDock::onTreeItemClicked(QTreeWidgetItem *item, int)
         Graph::GraphSelection sel;
         sel.kind = kind;
         sel.primaryId = primaryId;
+        g->setProperty("_tg_axis_sel_frame_only", false);
         g->setCurrentSelection(sel, false);
         releaseCurveApplyAllIfMoved(d_target_ml, g, sel);
     }

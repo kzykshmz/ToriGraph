@@ -324,6 +324,10 @@ public slots:
       Arranges all the visible project windows in a cascade pattern.
     */
     void cascade();
+    /*!
+      Arranges visible data windows on the left and graph windows on the right.
+    */
+    void tileWindowsSideBySide();
 
     //! Ask for a file name and save; returns true only when the project was really written
     bool saveProjectAs();
@@ -1673,6 +1677,7 @@ private:
             *actionAspect16_9 = nullptr, *actionAspect3_2 = nullptr,
             *actionAspectCustom = nullptr, *actionKeepAspectRatio = nullptr;
     QAction *actionTabbedWorkspaceView = nullptr;
+    QAction *actionTileSideBySide = nullptr;
     QAction *actionGadgetVerticalCursor = nullptr, *actionGadgetRegionStats = nullptr,
             *actionGadgetQuickFit = nullptr, *actionGadgetQuickPeaks = nullptr,
             *actionGadgetQuickSigmoidal = nullptr, *actionGadgetIntegrate = nullptr,

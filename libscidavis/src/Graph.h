@@ -1216,6 +1216,10 @@ public:
     GraphSelection currentSelection() const { return d_selection; }
     void setCurrentSelection(const GraphSelection &sel, bool notify = true);
     void updateSelectionOverlayGeometry();
+    void setHoverHighlightRect(const QRect &graphRect, bool dashed = true);
+    void clearHoverHighlight();
+    QWidget *selectionOverlayWidget() const { return d_selection_overlay; }
+    QWidget *hoverOverlayWidget() const { return d_hover_overlay; }
     bool isCurveVisible(int index) const;
     bool moveCurve(int fromIndex, int toIndex);
     void syncCurveZOrder();
@@ -1634,6 +1638,7 @@ private:
     mutable QMap<int, QString> d_last_auto_curve_labels;
     GraphSelection d_selection;
     QWidget *d_selection_overlay = nullptr;
+    QWidget *d_hover_overlay = nullptr;
     bool d_in_set_selection = false;
     bool d_legend_visible = true;
     QVector<AxisViewportState> d_zoom_history;

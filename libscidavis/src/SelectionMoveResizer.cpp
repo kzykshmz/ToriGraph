@@ -910,8 +910,10 @@ void SelectionMoveResizer::mouseReleaseEvent(QMouseEvent *me)
             if (Graph *g = owningGraph()) {
                 Legend *leg = d_legend_markers.first();
                 if (leg) {
+                    const int rowIdx =
+                            (g->legend() == leg) ? leg->itemIndexAt(mapToParent(me->pos())) : -1;
                     if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
-                        bar->popupForLegend(g, leg, me->globalPos());
+                        bar->popupForLegend(g, leg, me->globalPos(), rowIdx);
                 }
             }
         }

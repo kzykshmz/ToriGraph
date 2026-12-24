@@ -943,7 +943,7 @@ int Plot::errorBarCurveAt(const QPoint &pos, int tolPx, int *distOut) const
         }
     }
     if (distOut && bestKey >= 0)
-        *distOut = int(std::sqrt(bestD2));
+        *distOut = int(std::min(99999.0, std::sqrt(std::max(0.0, bestD2))));
     return bestKey;
 }
 
@@ -2856,7 +2856,7 @@ int Plot::closestDataPoint(const QPoint &pos, int &distOut, int &vertexOut, bool
         }
     }
 
-    distOut = (bestKey >= 0) ? int(std::sqrt(bestD2)) : 99999;
+    distOut = (bestKey >= 0) ? int(std::min(99999.0, std::sqrt(std::max(0.0, bestD2)))) : 99999;
     return bestKey;
 }
 
@@ -3067,7 +3067,7 @@ int Plot::closestCurveInteractive(const QPoint &pos, int &distOut, int &nearestV
         }
     }
 
-    distOut = (bestKey >= 0) ? int(std::sqrt(bestD2)) : 99999;
+    distOut = (bestKey >= 0) ? int(std::min(99999.0, std::sqrt(std::max(0.0, bestD2)))) : 99999;
     return bestKey;
 }
 

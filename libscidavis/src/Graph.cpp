@@ -215,6 +215,48 @@ private:
     bool d_dashed = false;
 };
 
+class GraphHoverOverlayWidget : public QWidget
+{
+public:
+    explicit GraphHoverOverlayWidget(Graph *parent) : QWidget(parent)
+    {
+        setObjectName(QStringLiteral("GraphHoverOverlay"));
+        setAttribute(Qt::WA_TransparentForMouseEvents, true);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        setFocusPolicy(Qt::NoFocus);
+        hide();
+    }
+
+    void setDashed(bool dashed)
+    {
+        if (d_dashed != dashed) {
+            d_dashed = dashed;
+            update();
+        }
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        const Graph *g = qobject_cast<const Graph *>(parentWidget());
+        if (!g || g->isExporting() || g->property("isExporting").toBool())
+            return;
+        if (width() < 3 || height() < 3)
+            return;
+
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const QRectF r = QRectF(rect()).adjusted(1.0, 1.0, -1.0, -1.0);
+        p.setBrush(QColor(37, 99, 235, 16));
+        p.setPen(QPen(QColor(37, 99, 235, 145), 1.5,
+                      d_dashed ? Qt::DashLine : Qt::SolidLine));
+        p.drawRoundedRect(r, 2.0, 2.0);
+    }
+
+private:
+    bool d_dashed = true;
+};
+
 } // namespace
 
 Graph::Graph(QWidget *parent, QString name, Qt::WindowFlags f) : QWidget(parent, f)
@@ -317,6 +359,7 @@ Graph::Graph(QWidget *parent, QString name, Qt::WindowFlags f) : QWidget(parent,
     setFocusProxy(d_plot);
     setMouseTracking(true);
 
+    d_hover_overlay = new GraphHoverOverlayWidget(this);
     d_selection_overlay = new GraphSelectionOverlayWidget(this);
 
     legendMarkerID = -1; // no legend for an empty graph
@@ -1966,6 +2009,8 @@ void Graph::deselect()
         titlePicker->setSelected(false);
     if (d_plot)
         d_plot->setHighlightedCurveKey(-1);
+    setProperty("_tg_axis_sel_frame_only", false);
+    clearHoverHighlight();
     setCurrentSelection({ GraphSelection::None, -1, -1 });
 
     // A deselected title/axis must not keep keyboard focus: otherwise Delete / arrow keys
@@ -3969,6 +4014,7 @@ void Graph::removeShadedBandByTitle(const QString &title)
 void Graph::setCurrentSelection(const GraphSelection &sel, bool notify)
 {
     QScopedValueRollback<bool> setSelGuard(d_in_set_selection, true);
+    const GraphSelection prevSel = d_selection;
     const bool changed = (d_selection != sel);
     d_selection = sel;
 
@@ -3977,6 +4023,12 @@ void Graph::setCurrentSelection(const GraphSelection &sel, bool notify)
             ml->clearLayerSelector();
     }
 
+    if (sel.kind != GraphSelection::Axis
+        || (prevSel.kind == GraphSelection::Axis && prevSel.primaryId != sel.primaryId)) {
+        setProperty("_tg_axis_sel_frame_only", false);
+    }
+    if (changed)
+        clearHoverHighlight();
     if (sel.kind != GraphSelection::Axis && sel.kind != GraphSelection::AxisTitle) {
         if (scalePicker)
             scalePicker->deselect();
@@ -4050,6 +4102,39 @@ void Graph::setCurrentSelection(const GraphSelection &sel, bool notify)
     }
 }
 
+void Graph::setHoverHighlightRect(const QRect &graphRect, bool dashed)
+{
+    auto *hover = static_cast<GraphHoverOverlayWidget *>(d_hover_overlay);
+    if (!hover)
+        return;
+    if (!d_plot || !isVisible() || isExporting() || property("isExporting").toBool()) {
+        hover->hide();
+        return;
+    }
+    const QRect clamped = graphRect.intersected(rect());
+    if (clamped.width() < 4 || clamped.height() < 4) {
+        hover->hide();
+        return;
+    }
+    if (d_selection_overlay && d_selection_overlay->isVisible()
+        && d_selection_overlay->geometry() == clamped) {
+        hover->hide();
+        return;
+    }
+    hover->setDashed(dashed);
+    hover->setGeometry(clamped);
+    hover->show();
+    hover->raise();
+    if (d_selection_overlay && d_selection_overlay->isVisible())
+        d_selection_overlay->raise();
+}
+
+void Graph::clearHoverHighlight()
+{
+    if (d_hover_overlay)
+        d_hover_overlay->hide();
+}
+
 void Graph::updateSelectionOverlayGeometry()
 {
     auto *overlay = static_cast<GraphSelectionOverlayWidget *>(d_selection_overlay);
@@ -4058,6 +4143,8 @@ void Graph::updateSelectionOverlayGeometry()
 
     if (!d_plot || isExporting() || property("isExporting").toBool()) {
         overlay->hide();
+        if (d_hover_overlay)
+            d_hover_overlay->hide();
         return;
     }
 
@@ -4071,6 +4158,10 @@ void Graph::updateSelectionOverlayGeometry()
         overlay->setGeometry(clamped);
         overlay->show();
         overlay->raise();
+        if (d_hover_overlay && d_hover_overlay->isVisible()
+            && d_hover_overlay->geometry() == clamped) {
+            d_hover_overlay->hide();
+        }
     };
 
     switch (d_selection.kind) {
@@ -4103,10 +4194,45 @@ void Graph::updateSelectionOverlayGeometry()
         if (axis >= 0 && axis < QwtPlot::axisCnt && d_plot->axisEnabled(axis) && scalePicker) {
             QwtScaleWidget *sw = d_plot->axisWidget(axis);
             if (sw && sw->isVisible()) {
+                const bool frameOnly = property("_tg_axis_sel_frame_only").toBool();
+                if (frameOnly) {
+                    if (QwtPlotCanvas *cv = d_plot->canvas()) {
+                        const QRect cr(cv->mapTo(this, QPoint(0, 0)), cv->size());
+                        QRect axisBox;
+                        if (axis == QwtPlot::xTop)
+                            axisBox = QRect(cr.left(), cr.top() - 4, cr.width(), 8);
+                        else if (axis == QwtPlot::xBottom)
+                            axisBox = QRect(cr.left(), cr.bottom() - 4, cr.width(), 8);
+                        else if (axis == QwtPlot::yLeft)
+                            axisBox = QRect(cr.left() - 4, cr.top(), 8, cr.height());
+                        else if (axis == QwtPlot::yRight)
+                            axisBox = QRect(cr.right() - 4, cr.top(), 8, cr.height());
+                        if (axisBox.isValid() && !axisBox.isEmpty()) {
+                            showOverlayRect(axisBox, false);
+                            return;
+                        }
+                    }
+                }
                 const QRect srLocal = scalePicker->scaleRect(sw);
                 if (srLocal.isValid() && !srLocal.isEmpty()) {
                     const QPoint topLeft = sw->mapTo(this, srLocal.topLeft());
-                    showOverlayRect(QRect(topLeft, srLocal.size()).adjusted(-2, -2, 2, 2), false);
+                    QRect axisBox(topLeft, srLocal.size());
+                    // Highlight the 8 px frame edge band when an unlabeled mirror axis
+                    // xTop/yRight is only 1-2 px thick.
+                    if (QwtPlotCanvas *cv = d_plot->canvas()) {
+                        const QRect cr(cv->mapTo(this, QPoint(0, 0)), cv->size());
+                        if (axisBox.height() < 6 || axisBox.width() < 6) {
+                            if (axis == QwtPlot::xTop && axisBox.height() < 6)
+                                axisBox = QRect(cr.left(), cr.top() - 4, cr.width(), 8);
+                            else if (axis == QwtPlot::xBottom && axisBox.height() < 6)
+                                axisBox = QRect(cr.left(), cr.bottom() - 4, cr.width(), 8);
+                            else if (axis == QwtPlot::yLeft && axisBox.width() < 6)
+                                axisBox = QRect(cr.left() - 4, cr.top(), 8, cr.height());
+                            else if (axis == QwtPlot::yRight && axisBox.width() < 6)
+                                axisBox = QRect(cr.right() - 4, cr.top(), 8, cr.height());
+                        }
+                    }
+                    showOverlayRect(axisBox.adjusted(-2, -2, 2, 2), false);
                     return;
                 }
             }

@@ -1782,6 +1782,11 @@ protected:
 
 } // namespace
 
+static MultiLayer *aliveParentMultiLayer(const QObject *mon)
+{
+    return mon ? qobject_cast<MultiLayer *>(mon->parent()) : nullptr;
+}
+
 LayoutLintMonitor::LayoutLintMonitor(MultiLayer *ml) : QObject(ml), d_ml(ml)
 {
     setObjectName(QStringLiteral("LayoutLintMonitor"));
@@ -1828,12 +1833,14 @@ LayoutLintMonitor *LayoutLintMonitor::find(const MultiLayer *ml)
 
 bool LayoutLintMonitor::notificationsAllowed() const
 {
-    return d_ml && !ApplicationWindow::isNonInteractiveContext(d_ml);
+    MultiLayer *ml = aliveParentMultiLayer(this);
+    return ml && !ApplicationWindow::isNonInteractiveContext(ml);
 }
 
 void LayoutLintMonitor::schedule()
 {
-    if (d_running || !d_ml || d_ml->isRestoringSnapshot())
+    MultiLayer *ml = aliveParentMultiLayer(this);
+    if (d_running || !ml || ml->isRestoringSnapshot())
         return;
     // Scripts and automated tests change graphs many times in a row; they get no notice and
     // pay nothing for the check.
@@ -1849,20 +1856,21 @@ bool LayoutLintMonitor::isScheduled() const
 
 void LayoutLintMonitor::runNow()
 {
-    if (d_running || !d_ml)
+    MultiLayer *ml = aliveParentMultiLayer(this);
+    if (d_running || !ml)
         return;
-    if (d_ml->property("isExporting").toBool()) {
+    if (ml->property("isExporting").toBool()) {
         d_timer->start();
         return;
     }
-    for (Graph *g : d_ml->layersList()) {
+    for (Graph *g : ml->layersList()) {
         if (g && g->isExporting()) {
             d_timer->start();
             return;
         }
     }
     d_running = true;
-    d_report = LayoutLint::check(d_ml);
+    d_report = LayoutLint::check(ml);
     ++d_checks;
     d_running = false;
     updateNotice();
@@ -1876,9 +1884,10 @@ bool LayoutLintMonitor::isNoticeShown() const
 
 void LayoutLintMonitor::ensureNotice()
 {
-    if (d_notice || !d_ml || !d_ml->widget())
+    MultiLayer *ml = aliveParentMultiLayer(this);
+    if (d_notice || !ml || !ml->widget())
         return;
-    d_notice = new QToolButton(d_ml->widget());
+    d_notice = new QToolButton(ml->widget());
     d_notice->setObjectName(QStringLiteral("MultiLayerLayoutLintPill"));
     d_notice->setFocusPolicy(Qt::NoFocus);
     d_notice->setCursor(Qt::PointingHandCursor);
@@ -1973,9 +1982,10 @@ void LayoutLintMonitor::updateNotice()
 
 void LayoutLintMonitor::positionNotice()
 {
-    if (!d_notice || d_notice->isHidden() || !d_ml || !d_ml->widget())
+    MultiLayer *ml = aliveParentMultiLayer(this);
+    if (!d_notice || d_notice->isHidden() || !ml || !ml->widget())
         return;
-    QWidget *host = d_ml->widget();
+    QWidget *host = ml->widget();
     int sbRight = 0;
     if (QScrollArea *cs =
                 host->findChild<QScrollArea *>(QStringLiteral("MultiLayerCanvasScroll"))) {
@@ -1989,7 +1999,7 @@ void LayoutLintMonitor::positionNotice()
     d_notice->resize(sz);
     int x = host->width() - sz.width() - 10 - sbRight;
     int y = LayerButton::btnSize() + 10;
-    if (QToolButton *pill = d_ml->canvasStatusPill()) {
+    if (QToolButton *pill = ml->canvasStatusPill()) {
         if (!pill->isHidden() && pill->parentWidget() == host) {
             x = pill->x() + pill->width() - sz.width();
             y = pill->y() + pill->height() + 4;
@@ -2001,9 +2011,10 @@ void LayoutLintMonitor::positionNotice()
 
 void LayoutLintMonitor::updateOverlay()
 {
-    if (!d_ml || !d_ml->canvasWidget())
+    MultiLayer *ml = aliveParentMultiLayer(this);
+    if (!ml || !ml->canvasWidget())
         return;
-    QWidget *cv = d_ml->canvasWidget();
+    QWidget *cv = ml->canvasWidget();
     if (!LayoutLint::overlayEnabled()) {
         if (d_overlay)
             d_overlay->hide();
@@ -2025,14 +2036,15 @@ void LayoutLintMonitor::updateOverlay()
 
 bool LayoutLintMonitor::autoAdjustNow()
 {
-    if (!d_ml)
+    MultiLayer *ml = aliveParentMultiLayer(this);
+    if (!ml)
         return false;
     QString msg;
-    const bool changed = LayoutLint::autoAdjustMargins(d_ml, &msg);
+    const bool changed = LayoutLint::autoAdjustMargins(ml, &msg);
     d_timer->stop();
     runNow();
     if (!msg.isEmpty() && notificationsAllowed()) {
-        if (ApplicationWindow *app = LayoutLint::appOf(d_ml)) {
+        if (ApplicationWindow *app = LayoutLint::appOf(ml)) {
             if (app->statusBar())
                 app->statusBar()->showMessage(msg, 8000);
         }
@@ -2042,15 +2054,15 @@ bool LayoutLintMonitor::autoAdjustNow()
 
 bool LayoutLintMonitor::eventFilter(QObject *watched, QEvent *event)
 {
-    if (d_ml) {
+    if (MultiLayer *ml = aliveParentMultiLayer(this)) {
         const QEvent::Type t = event->type();
-        if (watched == d_ml->canvasWidget()) {
+        if (watched == ml->canvasWidget()) {
             if (t == QEvent::Resize) {
                 schedule();
                 if (d_overlay && !d_overlay->isHidden())
-                    d_overlay->setGeometry(d_ml->canvasWidget()->geometry());
+                    d_overlay->setGeometry(ml->canvasWidget()->geometry());
             } else if (t == QEvent::Move && d_overlay && !d_overlay->isHidden()) {
-                d_overlay->setGeometry(d_ml->canvasWidget()->geometry());
+                d_overlay->setGeometry(ml->canvasWidget()->geometry());
             }
         } else if (t == QEvent::Resize || t == QEvent::Move || t == QEvent::Show
                    || t == QEvent::Hide) {

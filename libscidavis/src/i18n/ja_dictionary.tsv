@@ -5433,7 +5433,7 @@ Precision:	桁数:
 Divide by:	除算係数:
 Units / Symbols	記号・単位
 Insert Symbol, Unit, or Journal Axis Template	ギリシャ文字・単位・論文用軸タイトル定型を挿入
-Apply Font Size to All 4 Axes	全4軸にフォントサイズを一括適用
+Apply Font Size to All 4 Axes	全4軸のフォントサイズを連動変更
 Drop Lines	垂線 (ドロップライン)
 Link Symbol Color to Line	シンボル色を線色に連動
 Edge Color:	枠線色:
@@ -7663,8 +7663,8 @@ Tick numbers 1 pt smaller (%1)	目盛り数字を 1 pt 小さく (%1)
 Ticks %1	目盛り %1
 Title %1	題 %1
 Zoom the axis with Alt+wheel (or Shift+wheel). A plain wheel scrolls the page.	軸の拡大縮小は Alt+ホイール (または Shift+ホイール)。ホイールだけならページをスクロールします。
-all 4 axes (Inspector: All 4 axes)	全4軸 (オブジェクトマネージャの「全4軸にフォントサイズを一括適用」がオン)
-this axis only (Inspector: All 4 axes is off)	この軸だけ (オブジェクトマネージャの「全4軸にフォントサイズを一括適用」がオフ)
+all 4 axes (Inspector: All 4 axes)	全4軸 (オブジェクトマネージャの「全4軸のフォントサイズを連動変更」がオン)
+this axis only (Inspector: All 4 axes is off)	この軸だけ (オブジェクトマネージャの「全4軸のフォントサイズを連動変更」がオフ)
 # --- 2026-12-07 グラフ操作改善 (B) ---
 No curve is selected. Pick one in the object list or on the graph (Ctrl / Shift picks several), or tick "Edit all curves together".	曲線が選ばれていません。オブジェクト一覧かグラフ上で選んでください (Ctrl / Shift で複数選択)。「全曲線をまとめて編集」に印を付けると全曲線を変えます。	GraphInspectorDock
 Editing %1 curves: %2	%1 本の曲線を編集中: %2	GraphInspectorDock

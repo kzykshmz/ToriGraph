@@ -3016,6 +3016,10 @@ void ApplicationWindow::windowsMenuAboutToShow()
     QAction *tileAct =
             windowsMenu->addAction(tr("&Tile"), &d_workspace, SLOT(tileSubWindows()));
     tileAct->setEnabled(hasAnyWin);
+    if (actionTileSideBySide) {
+        actionTileSideBySide->setEnabled(hasAnyWin);
+        windowsMenu->addAction(actionTileSideBySide);
+    }
     windowsMenu->addSeparator();
     if (actionNextWindow) {
         actionNextWindow->setEnabled(visibleIndices.size() > 1);
@@ -5310,6 +5314,41 @@ void ApplicationWindow::createActions()
     workspaceLayoutGroup->addAction(actionWorkspaceLayoutMdi);
     connect(actionWorkspaceLayoutMdi, SIGNAL(triggered()), this, SLOT(setWorkspaceLayoutMdi()));
 
+    ToriGraphFullJapaneseTranslator::registerContextTranslation(
+            QStringLiteral("ApplicationWindow"), QStringLiteral("Arrange Side by Side"),
+            QString::fromUtf8("左右に並べて表示"));
+    ToriGraphFullJapaneseTranslator::registerContextTranslation(
+            QStringLiteral("ApplicationWindow"),
+            QStringLiteral("Arrange Data and Graph Windows Side by Side"),
+            QString::fromUtf8("データ表とグラフを左右に並べて表示"));
+    actionTileSideBySide = new QAction(tr("Arrange Side by Side"), this);
+    actionTileSideBySide->setObjectName(QStringLiteral("ActionTileSideBySide"));
+    actionTileSideBySide->setToolTip(tr("Arrange Data and Graph Windows Side by Side"));
+    {
+        QIcon sideBySideIcon;
+        for (int dpr : { 1, 2 }) {
+            QPixmap pm(16 * dpr, 16 * dpr);
+            pm.setDevicePixelRatio(dpr);
+            pm.fill(Qt::transparent);
+            QPainter p(&pm);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            p.setPen(QPen(QColor(0x33, 0x41, 0x55), 1.1));
+            p.setBrush(QColor(0xF8, 0xFA, 0xFC));
+            p.drawRoundedRect(QRectF(1.0, 2.5, 5.5, 11.0), 1.2, 1.2);
+            p.drawRoundedRect(QRectF(8.0, 2.5, 7.0, 11.0), 1.2, 1.2);
+            p.setPen(Qt::NoPen);
+            p.setBrush(QColor(0x64, 0x74, 0x8B));
+            p.drawRect(QRectF(1.5, 3.0, 4.5, 2.0));
+            p.setBrush(QColor(0x02, 0x84, 0xC7));
+            p.drawRect(QRectF(8.5, 3.0, 6.0, 2.0));
+            p.end();
+            sideBySideIcon.addPixmap(pm);
+        }
+        actionTileSideBySide->setIcon(sideBySideIcon);
+    }
+    connect(actionTileSideBySide, &QAction::triggered, this,
+            &ApplicationWindow::tileWindowsSideBySide);
+
     uiStyleGroup = new QActionGroup(this);
     uiStyleGroup->setExclusive(true);
 
@@ -6128,6 +6167,10 @@ void ApplicationWindow::translateActionsStrings()
         actionTabbedWorkspaceView->setText(tr("Tabbed Workspace &View"));
         actionTabbedWorkspaceView->setToolTip(
                 tr("Switch workspace between Tabbed View and SubWindows"));
+    }
+    if (actionTileSideBySide) {
+        actionTileSideBySide->setText(tr("Arrange Side by Side"));
+        actionTileSideBySide->setToolTip(tr("Arrange Data and Graph Windows Side by Side"));
     }
     if (actionLangJapanese) {
         actionLangJapanese->setText(tr("日本語 (&Japanese)"));

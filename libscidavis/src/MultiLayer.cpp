@@ -2264,7 +2264,8 @@ bool MultiLayer::eventFilter(QObject *object, QEvent *e)
                                 == ModernRibbonBar::LayoutSplitTableGraph;
                 QMdiArea *mdi = mdiArea();
                 const bool tabbedMode = (mdi && mdi->viewMode() == QMdiArea::TabbedView);
-                return splitMode || tabbedMode || isMaximized();
+                return splitMode || tabbedMode || isMaximized()
+                        || property("_tg_side_by_side_pane").toBool();
             };
             if (isConstrainedPane()) {
                 QWidget *vp = qobject_cast<QWidget *>(object);

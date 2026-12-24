@@ -162,6 +162,7 @@ private:
     };
     QList<MirroredButtonBinding> d_mirrored_buttons;
     QToolButton *d_std_switch_ui_btn = nullptr;
+    QToolButton *d_btn_std_side_by_side = nullptr;
     QToolButton *d_std_import_btn = nullptr;
     QMenu *d_std_import_menu = nullptr;
     QToolButton *d_tools_reader_btn = nullptr;

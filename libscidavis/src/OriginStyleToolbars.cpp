@@ -157,7 +157,56 @@ void registerOriginToolbarTranslations()
         reg("Mask Region (ROI)", "領域マスク (ROI)");
         reg("Unmask Region (ROI)", "領域マスク解除 (ROI)");
         reg("Object Manager", "オブジェクトマネージャ");
+        reg("Arrange Side by Side", "左右に並べて表示");
+        reg("Arrange Data and Graph Windows Side by Side",
+            "データ表とグラフを左右に並べて表示");
     });
+}
+
+QIcon makeSideBySideToolbarIcon(int logicalSize = 26)
+{
+    QIcon icon;
+    for (int dpr : { 1, 2 }) {
+        QPixmap pm(logicalSize * dpr, logicalSize * dpr);
+        pm.setDevicePixelRatio(dpr);
+        pm.fill(Qt::transparent);
+        QPainter p(&pm);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        const qreal s = logicalSize;
+        const QRectF leftWin(2.5, 4.5, s * 0.40 - 1.5, s - 9.0);
+        const QRectF rightWin(s * 0.40 + 3.0, 4.5, s * 0.60 - 5.5, s - 9.0);
+        p.setPen(QPen(QColor(0x33, 0x41, 0x55), 1.3));
+        p.setBrush(QColor(0xF8, 0xFA, 0xFC));
+        p.drawRoundedRect(leftWin, 2.0, 2.0);
+        p.drawRoundedRect(rightWin, 2.0, 2.0);
+        p.setPen(Qt::NoPen);
+        p.setBrush(QColor(0x64, 0x74, 0x8B));
+        p.drawRect(QRectF(leftWin.left() + 0.7, leftWin.top() + 0.7,
+                          leftWin.width() - 1.4, 3.2));
+        p.setBrush(QColor(0x02, 0x84, 0xC7));
+        p.drawRect(QRectF(rightWin.left() + 0.7, rightWin.top() + 0.7,
+                          rightWin.width() - 1.4, 3.2));
+        p.setPen(QPen(QColor(0x94, 0xA3, 0xB8), 0.9));
+        p.drawLine(QPointF(leftWin.left() + 2.0, leftWin.top() + 8.0),
+                   QPointF(leftWin.right() - 2.0, leftWin.top() + 8.0));
+        p.drawLine(QPointF(leftWin.left() + 2.0, leftWin.top() + 12.0),
+                   QPointF(leftWin.right() - 2.0, leftWin.top() + 12.0));
+        p.setPen(QPen(QColor(0x02, 0x84, 0xC7), 1.25));
+        const qreal rx = rightWin.left() + 2.2;
+        const qreal rw = rightWin.width() - 4.4;
+        const qreal ry = rightWin.bottom() - 2.6;
+        const qreal rh = rightWin.height() - 8.2;
+        const QPointF p0(rx, ry - rh * 0.15);
+        const QPointF p1(rx + rw * 0.35, ry - rh * 0.65);
+        const QPointF p2(rx + rw * 0.65, ry - rh * 0.35);
+        const QPointF p3(rx + rw, ry - rh * 0.90);
+        p.drawLine(p0, p1);
+        p.drawLine(p1, p2);
+        p.drawLine(p2, p3);
+        p.end();
+        icon.addPixmap(pm);
+    }
+    return icon;
 }
 
 QIcon makeColorSwatchIcon(const QColor &c, int size = 18)
@@ -632,6 +681,19 @@ void OriginStyleUiManager::buildOriginToolbars()
     addMirroredBtn(d_tb_standard, d_app->actionWorkspaceLayoutMdi,
                    QStringLiteral("OriginTbStd_MdiViewBtn"), QString(),
                    tr("Subwindow Workspace (MDI)"));
+    d_btn_std_side_by_side = new QToolButton(d_tb_standard);
+    d_btn_std_side_by_side->setObjectName(QStringLiteral("OriginTbStd_TileSideBySideBtn"));
+    d_btn_std_side_by_side->setAccessibleName(tr("Arrange Side by Side"));
+    d_btn_std_side_by_side->setToolTip(tr("Arrange Data and Graph Windows Side by Side"));
+    d_btn_std_side_by_side->setAutoRaise(true);
+    d_btn_std_side_by_side->setFocusPolicy(Qt::NoFocus);
+    d_btn_std_side_by_side->setIconSize(QSize(26, 26));
+    d_btn_std_side_by_side->setIcon(makeSideBySideToolbarIcon(26));
+    connect(d_btn_std_side_by_side, &QToolButton::clicked, this, [this]() {
+        if (d_app)
+            d_app->tileWindowsSideBySide();
+    });
+    d_tb_standard->addWidget(d_btn_std_side_by_side);
 
     // -------------------------------------------------------------------------
     // 2. Column Toolbar (Top Row 1, right of Standard)
@@ -1804,6 +1866,10 @@ void OriginStyleUiManager::retranslateOriginToolbars()
         d_std_switch_ui_btn->setText(tr("Ribbon"));
         d_std_switch_ui_btn->setAccessibleName(tr("Switch to ToriGraph UI (Ribbon)"));
         d_std_switch_ui_btn->setToolTip(tr("Switch to ToriGraph UI (Ribbon)"));
+    }
+    if (d_btn_std_side_by_side) {
+        d_btn_std_side_by_side->setAccessibleName(tr("Arrange Side by Side"));
+        d_btn_std_side_by_side->setToolTip(tr("Arrange Data and Graph Windows Side by Side"));
     }
     if (d_std_import_btn) {
         const QString importTip = tr("Import...");

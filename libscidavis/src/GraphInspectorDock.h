@@ -102,6 +102,7 @@ public:
     Table *targetTable() const { return d_target_table.data(); }
     void setOriginProObjectManagerMode(bool enabled);
     bool isOriginProObjectManagerMode() const { return d_origin_object_mgr_mode; }
+    bool isOriginInspectorExpanded() const { return d_origin_inspector_expanded; }
     //! Re-selects the default curve palette in the series scheme combo unless the user has
     //! picked one there (called after the default palette changes).
     void syncSeriesSchemeToDefaultPalette();
@@ -310,7 +311,9 @@ private:
     bool d_object_tree_stale = false;
 
     bool d_origin_object_mgr_mode = false;
-    bool d_origin_inspector_expanded = false;
+    bool d_origin_inspector_expanded = true;
+    bool d_origin_inspector_user_toggled = false;
+    bool d_updating_origin_inspector_vis = false;
     bool d_collapsed_rail = false;
     //! The 320 px default width has been given once (at the first show docked); a width the
     //! user drags to afterwards is kept.

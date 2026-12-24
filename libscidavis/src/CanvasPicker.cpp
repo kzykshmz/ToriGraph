@@ -524,7 +524,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                     }
                 } else if (leg && GraphMiniToolbar::isMiniToolbarEnabled()) {
                     if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
-                        bar->popupForLegend(g, leg, me->globalPos());
+                        bar->popupForLegend(g, leg, me->globalPos(), leg->itemIndexAt(canvasPos));
                 }
                 return true;
             }
@@ -672,6 +672,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
         d_hover_pending_point = -1;
         hidePassiveHoverTooltip();
         plotWidget->clearHoverPoint();
+        g->clearHoverHighlight();
         if (e->type() == QEvent::Leave && !d_z_marquee_active && !d_ref_line_dragging
             && !g->zoomOn() && !g->activeTool() && !g->drawLineActive() && !g->drawTextActive()) {
             plotWidget->canvas()->setCursor(Qt::ArrowCursor);
@@ -688,6 +689,9 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
         d_hover_pending_point = -1;
         hidePassiveHoverTooltip();
         plotWidget->clearHoverPoint();
+        g->clearHoverHighlight();
+        d_frame_click_pending = false;
+        d_frame_click_axis = -1;
         plotWidget->flushPendingWheelUndo();
         if (g->scalePicker)
             g->scalePicker->flushPendingWheelUndo();
@@ -891,6 +895,47 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                 }
             }
         }
+        const int frameTolPx = qMax(5, qRound(6.0 * dpr));
+        int frameDistPx = 999;
+        const int hitFrameAxis = (!g->isPiePlot() && !g->isTernaryPlot()
+                                  && (me->button() == Qt::LeftButton || me->button() == Qt::RightButton))
+                ? hitCanvasFrameBorderAxis(me->pos(), frameTolPx, &frameDistPx)
+                : -1;
+        const int vertexGuardPx = qMax(6, qRound(6.0 * dpr));
+        const bool onDataVertex = (vKeyCheck >= 0 && vDistCheck < vertexGuardPx);
+        const bool frameWinsOverCurve = hitFrameAxis >= 0 && !onDataVertex
+                && (curveKey < 0 || dist >= curveTolPx
+                    || (dist >= vertexGuardPx && frameDistPx <= dist));
+
+        if (frameWinsOverCurve) {
+            d_left_click_pending = false;
+            d_last_curve_click_valid = false;
+            if (g->markerSelected())
+                g->deselectMarker();
+            if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
+                bar->cancelScheduledAndHide();
+            if (QwtScaleWidget *sw = plotWidget->axisWidget(hitFrameAxis); sw && g->scalePicker) {
+                g->deselect();
+                g->setProperty("_tg_axis_sel_frame_only", true);
+                g->scalePicker->selectLabels(sw, true);
+                g->updateSelectionOverlayGeometry();
+                if (me->button() == Qt::RightButton) {
+                    emit g->scalePicker->axisRightClicked(sw->alignment());
+                    return true;
+                }
+            } else {
+                g->setCurrentSelection({ Graph::GraphSelection::Axis, hitFrameAxis, -1 });
+                g->setProperty("_tg_axis_sel_frame_only", true);
+                g->updateSelectionOverlayGeometry();
+            }
+            if (me->button() == Qt::LeftButton && !(me->modifiers() & Qt::ShiftModifier)) {
+                d_press_pos = me->pos();
+                d_frame_click_pending = true;
+                d_frame_click_axis = hitFrameAxis;
+            }
+            return true;
+        }
+
         if (curveKey >= 0 && dist < curveTolPx) {
             d_last_curve_click_pos = me->pos();
             d_last_curve_click_valid = true;
@@ -1221,6 +1266,8 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
         const QPoint pos = me->pos();
         if (d_left_click_pending && (pos - d_press_pos).manhattanLength() > 5)
             d_left_click_pending = false;
+        if (d_frame_click_pending && (pos - d_press_pos).manhattanLength() > 5)
+            d_frame_click_pending = false;
 
         if (g->drawLineActive()) {
             const QPoint endPt = (me->modifiers() & Qt::ShiftModifier)
@@ -1452,6 +1499,21 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                     return true;
                 }
             }
+        }
+
+        if (me->button() == Qt::LeftButton && d_frame_click_pending) {
+            const int frameAxis = d_frame_click_axis;
+            d_frame_click_pending = false;
+            d_frame_click_axis = -1;
+            if (frameAxis >= 0 && (me->pos() - d_press_pos).manhattanLength() <= 5
+                && !g->zoomOn() && !g->activeTool() && !g->rangeSelectorsEnabled()
+                && !(me->modifiers() & (Qt::ShiftModifier | Qt::ControlModifier))
+                && !g->markerSelected() && !d_editing_marker
+                && GraphMiniToolbar::isMiniToolbarEnabled()) {
+                if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
+                    bar->popupForAxis(g, frameAxis, me->globalPos(), false);
+            }
+            return true;
         }
 
         if (me->button() == Qt::LeftButton && d_left_click_pending) {
@@ -1715,6 +1777,8 @@ void CanvasPicker::updateHoverCursor(const QPoint &canvasPos)
     for (auto it = hoverTextKeys.crbegin(); it != hoverTextKeys.crend(); ++it) {
         Legend *m = g->textMarker(*it);
         if (m && m->isVisible() && m->rect().contains(canvasPos)) {
+            const QRect mr = m->rect().adjusted(-2, -2, 2, 2);
+            g->setHoverHighlightRect(QRect(cv->mapTo(g, mr.topLeft()), mr.size()));
             cv->setCursor(Qt::SizeAllCursor);
             return;
         }
@@ -1722,6 +1786,7 @@ void CanvasPicker::updateHoverCursor(const QPoint &canvasPos)
     for (int id : g->imageMarkerKeys()) {
         ImageMarker *im = g->imageMarker(id);
         if (im && im->isVisible() && im->rect().contains(canvasPos)) {
+            g->clearHoverHighlight();
             cv->setCursor(Qt::SizeAllCursor);
             return;
         }
@@ -1737,12 +1802,21 @@ void CanvasPicker::updateHoverCursor(const QPoint &canvasPos)
                         + int(std::floor(am->headLength() * std::tan(kPi * am->headAngle() / 180.0)
                                          + 0.5)));
         if (am->dist(canvasPos.x(), canvasPos.y()) <= tol) {
+            g->clearHoverHighlight();
             cv->setCursor(Qt::SizeAllCursor);
             return;
         }
     }
 
-    if (hitShiftedAxisTitleAxisOnCanvas(plotWidget, g, canvasPos) >= 0) {
+    const int shiftedAxisEarly = hitShiftedAxisTitleAxisOnCanvas(plotWidget, g, canvasPos);
+    if (shiftedAxisEarly >= 0) {
+        if (g->scalePicker) {
+            if (QwtScaleWidget *sw = plotWidget->axisWidget(shiftedAxisEarly)) {
+                const QRect trLocal = g->scalePicker->titleRect(sw).adjusted(-3, -2, 3, 2);
+                if (trLocal.isValid() && !trLocal.isEmpty())
+                    g->setHoverHighlightRect(QRect(sw->mapTo(g, trLocal.topLeft()), trLocal.size()));
+            }
+        }
         cv->setCursor(Qt::ArrowCursor);
         return;
     }
@@ -1765,15 +1839,24 @@ void CanvasPicker::updateHoverCursor(const QPoint &canvasPos)
     const int curveTolPx = qMax(10, qRound(10.0 * dpr));
     if (!(vKey >= 0 && vDist < qMax(5, qRound(5.0 * dpr)))) {
         const int refIdx = g->referenceLineAtCanvasPos(canvasPos, refTolPx);
-        if (refIdx >= 0 && refIdx < g->referenceLines().size()) {
-            const int orient = g->referenceLines()[refIdx].orientation;
+        const auto refs = g->referenceLines();
+        if (refIdx >= 0 && refIdx < refs.size()) {
+            const auto &spec = refs[refIdx];
+            const int orient = spec.orientation;
             cv->setCursor(orient == 0 ? Qt::SplitVCursor : Qt::SplitHCursor);
+            const QRect cr = cv->rect();
+            const int px = plotWidget->canvasMap(orient == 0 ? QwtPlot::yLeft : QwtPlot::xBottom)
+                                   .transform(spec.value);
+            const QRect refLocal = (orient == 0) ? QRect(cr.left(), px - 4, cr.width(), 8)
+                                                 : QRect(px - 4, cr.top(), 8, cr.height());
+            g->setHoverHighlightRect(QRect(cv->mapTo(g, refLocal.topLeft()), refLocal.size()));
             return;
         }
     }
 
     if (!g->isPiePlot()) {
         if (vKey >= 0 && vDist < curveTolPx) {
+            g->clearHoverHighlight();
             cv->setCursor(Qt::PointingHandCursor);
             return;
         }
@@ -1781,12 +1864,75 @@ void CanvasPicker::updateHoverCursor(const QPoint &canvasPos)
         int cPt = -1;
         const int cKey = plotWidget->closestCurveInteractive(canvasPos, cDist, cPt);
         if (cKey >= 0 && cDist < curveTolPx) {
+            g->clearHoverHighlight();
             cv->setCursor(Qt::PointingHandCursor);
             return;
         }
     }
 
+    if (!g->isPiePlot() && !g->isTernaryPlot()) {
+        const int frameAxis = hitCanvasFrameBorderAxis(canvasPos, qMax(5, qRound(6.0 * dpr)));
+        if (frameAxis >= 0) {
+            g->setHoverHighlightRect(canvasFrameBorderOverlayRect(frameAxis));
+            cv->setCursor(Qt::ArrowCursor);
+            return;
+        }
+    }
+
+    g->clearHoverHighlight();
     cv->setCursor(Qt::ArrowCursor);
+}
+
+int CanvasPicker::hitCanvasFrameBorderAxis(const QPoint &canvasPos, int tolPx, int *outDistPx) const
+{
+    if (outDistPx)
+        *outDistPx = 999;
+    Graph *g = const_cast<CanvasPicker *>(this)->plot();
+    if (!g || !plotWidget || !plotWidget->canvas())
+        return -1;
+    const QRect cr = plotWidget->canvas()->rect();
+    if (!cr.contains(canvasPos))
+        return -1;
+    struct Edge { int axis; int dist; };
+    const Edge edges[4] = {
+        { QwtPlot::xBottom, cr.bottom() - canvasPos.y() },
+        { QwtPlot::yLeft, canvasPos.x() - cr.left() },
+        { QwtPlot::xTop, canvasPos.y() - cr.top() },
+        { QwtPlot::yRight, cr.right() - canvasPos.x() },
+    };
+    int bestAxis = -1;
+    int bestDist = tolPx + 1;
+    for (const Edge &ed : edges) {
+        if (ed.dist >= 0 && ed.dist <= tolPx && ed.dist < bestDist
+            && plotWidget->axisEnabled(ed.axis) && g->isAxisBackboneVisible(ed.axis)) {
+            bestAxis = ed.axis;
+            bestDist = ed.dist;
+        }
+    }
+    if (bestAxis >= 0 && outDistPx)
+        *outDistPx = bestDist;
+    return bestAxis;
+}
+
+QRect CanvasPicker::canvasFrameBorderOverlayRect(int axisId) const
+{
+    Graph *g = const_cast<CanvasPicker *>(this)->plot();
+    if (!g || !plotWidget || !plotWidget->canvas())
+        return QRect();
+    QwtPlotCanvas *cv = plotWidget->canvas();
+    const QRect cr(cv->mapTo(g, QPoint(0, 0)), cv->size());
+    switch (axisId) {
+    case QwtPlot::xBottom:
+        return QRect(cr.left(), cr.bottom() - 4, cr.width(), 8);
+    case QwtPlot::xTop:
+        return QRect(cr.left(), cr.top() - 4, cr.width(), 8);
+    case QwtPlot::yLeft:
+        return QRect(cr.left() - 4, cr.top(), 8, cr.height());
+    case QwtPlot::yRight:
+        return QRect(cr.right() - 4, cr.top(), 8, cr.height());
+    default:
+        return QRect();
+    }
 }
 
 void CanvasPicker::showPendingHoverTooltip()

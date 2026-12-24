@@ -3824,7 +3824,7 @@ void PlotDialog::onUndoIndexChanged()
     // undo it, so Cancel from now on goes back only to here. (The steps are snapshots of the
     // whole graph, so this dialog's steps made before it cannot be undone without it; they
     // stay, like an Apply.)
-    if (d_selfEditDepth > 0 || d_reverting || d_baselineIndex < 0 || !d_ml)
+    if (d_selfEditDepth > 0 || d_reverting || d_baselineIndex < 0)
         return;
     QUndoStack *st = d_watchedUndoStack.data();
     if (!st)
@@ -3837,6 +3837,8 @@ void PlotDialog::onUndoIndexChanged()
         d_baselineSnapshot.clear();
         return;
     }
+    if (!d_ml)
+        return;
     takeBaseline();
 }
 

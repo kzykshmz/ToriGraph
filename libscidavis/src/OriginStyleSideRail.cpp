@@ -181,8 +181,8 @@ OriginStyleSideRail::OriginStyleSideRail(ApplicationWindow *app, QWidget *parent
 OriginStyleSideRail::~OriginStyleSideRail()
 {
     d_active = false;
-    if (d_app)
-        d_app->removeEventFilter(this);
+    if (QObject *p = parent())
+        p->removeEventFilter(this);
     if (qApp) {
         qApp->removeEventFilter(this);
         disconnect(qApp, &QApplication::focusChanged, this,

@@ -588,6 +588,7 @@ ApplicationWindow::ApplicationWindow()
     if (actionPrevWindow)
         actionPrevWindow->setText(tr("&Previous", "previous window"));
 
+    saved = true;
     setWindowTitle(tr("ToriGraph - untitled"));
 
     {
@@ -1810,7 +1811,8 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
                 QPointer<MyWidget> safeWin(qobject_cast<MyWidget *>(effW));
                 QTimer::singleShot(0, this, [this, safeWin]() {
                     if (safeWin && isOriginProUiStyle() && !safeWin->isMaximized()
-                        && safeWin->status() != MyWidget::Maximized) {
+                        && safeWin->status() != MyWidget::Maximized
+                        && !safeWin->property("_tg_side_by_side_pane").toBool()) {
                         arrangeOriginProSubWindow(safeWin.data(), false);
                     }
                 });
@@ -6279,6 +6281,7 @@ void ApplicationWindow::cascade()
         if (current_folder && mw->folder() != current_folder)
             continue;
         mw->activateWindow();
+        mw->setProperty("_tg_side_by_side_pane", false);
         mw->showNormal();
         mw->setStatus(MyWidget::Normal);
         updateWindowStatus(mw);
@@ -6289,6 +6292,164 @@ void ApplicationWindow::cascade()
         y += yoffset;
     }
     modifiedProject();
+}
+
+void ApplicationWindow::tileWindowsSideBySide()
+{
+    if (d_workspace.viewMode() == QMdiArea::TabbedView)
+        setTabbedWorkspaceView(false);
+
+    QList<QMdiSubWindow *> dataWins;
+    QList<QMdiSubWindow *> graphWins;
+    for (QMdiSubWindow *sw : d_workspace.subWindowList()) {
+        if (!sw || sw->isHidden() || sw->isMinimized())
+            continue;
+        if (MyWidget *mw = qobject_cast<MyWidget *>(sw)) {
+            if (mw->status() == MyWidget::Hidden || hiddenWindows.contains(mw)
+                || outWindows.contains(mw)) {
+                continue;
+            }
+            if (current_folder && mw->folder() && mw->folder() != current_folder)
+                continue;
+        }
+        if (qobject_cast<MultiLayer *>(sw) || qobject_cast<Graph3D *>(sw))
+            graphWins.append(sw);
+        else if (qobject_cast<Table *>(sw) || qobject_cast<Matrix *>(sw)
+                 || qobject_cast<Note *>(sw))
+            dataWins.append(sw);
+    }
+
+    const QSize vp = d_workspace.viewport() ? d_workspace.viewport()->size() : QSize();
+    auto placeWin = [this](QMdiSubWindow *sw, int x, int y, int w, int h) {
+        if (!sw)
+            return;
+        if (sw->isMaximized()) {
+            sw->setWindowState(sw->windowState() & ~Qt::WindowMaximized);
+            sw->showNormal();
+            if (MyWidget *mw = qobject_cast<MyWidget *>(sw)) {
+                mw->setStatus(MyWidget::Normal);
+                updateWindowStatus(mw);
+            }
+        }
+        const int cw = qMax(120, w);
+        const int ch = qMax(100, h);
+        sw->resize(cw, ch);
+        sw->move(x, y);
+        sw->setProperty("_tg_normal_geo", QRect(x, y, cw, ch));
+        sw->setProperty("_tg_origin_framed", true);
+        sw->setProperty("_tg_side_by_side_pane", true);
+        sw->show();
+    };
+
+    if (!dataWins.isEmpty() && !graphWins.isEmpty() && vp.width() >= 280 && vp.height() >= 240) {
+        const int gap = 6;
+        const int nData = dataWins.size();
+        const int nGraph = graphWins.size();
+        int minDataW = 260;
+        int sumMinDataH = 0;
+        for (QMdiSubWindow *dw : dataWins) {
+            if (!dw)
+                continue;
+            minDataW = qMax(minDataW, dw->minimumWidth());
+            sumMinDataH += qMax(100, dw->minimumHeight());
+        }
+        const int minGraphW = 260;
+        const int minStackH = sumMinDataH + gap * qMax(0, nData + 1);
+        const bool canSideBySide = (vp.width() >= minDataW + minGraphW + 3 * gap)
+                && (vp.height() >= minStackH);
+        const int availH = qMax(200, vp.height() - 2 * gap);
+
+        if (canSideBySide) {
+            const int maxLeftW = vp.width() - minGraphW - 3 * gap;
+            const int leftW = qBound(minDataW, qRound((vp.width() - 18) * 0.42), maxLeftW);
+
+            int extraH = qMax(0, availH - sumMinDataH - gap * (nData - 1));
+            int y = gap;
+            int actualLeftRight = gap + leftW - 1;
+            for (int i = 0; i < nData; ++i) {
+                QMdiSubWindow *dw = dataWins.at(i);
+                const int minH = dw ? qMax(100, dw->minimumHeight()) : 100;
+                const int share = (i == nData - 1) ? extraH : (extraH / (nData - i));
+                extraH -= share;
+                const int h = minH + share;
+                placeWin(dw, gap, y, leftW, h);
+                if (dw)
+                    actualLeftRight = qMax(actualLeftRight, dw->geometry().right());
+                y += h + gap;
+            }
+
+            const int rightX = actualLeftRight + 1 + gap;
+            const int rightW = qMax(minGraphW, vp.width() - rightX - gap);
+
+            if (nGraph == 1) {
+                placeWin(graphWins.at(0), rightX, gap, rightW, availH);
+            } else if (nGraph == 2) {
+                const int h0 = qMax(100, (availH - gap) / 2);
+                const int y1 = gap + h0 + gap;
+                placeWin(graphWins.at(0), rightX, gap, rightW, h0);
+                placeWin(graphWins.at(1), rightX, y1, rightW, qMax(100, gap + availH - y1));
+            } else {
+                const int cols = 2;
+                const int rows = (nGraph + cols - 1) / cols;
+                const int cellW = qMax(120, (rightW - gap) / cols);
+                const int cellH = qMax(100, (availH - gap * (rows - 1)) / rows);
+                for (int i = 0; i < nGraph; ++i) {
+                    const int r = i / cols;
+                    const int c = i % cols;
+                    const int x = rightX + c * (cellW + gap);
+                    const int cy = gap + r * (cellH + gap);
+                    const int w = (c == cols - 1) ? qMax(120, rightX + rightW - x) : cellW;
+                    const int h = (r == rows - 1) ? qMax(100, gap + availH - cy) : cellH;
+                    placeWin(graphWins.at(i), x, cy, w, h);
+                }
+            }
+            for (QMdiSubWindow *sw : graphWins) {
+                if (MultiLayer *ml = qobject_cast<MultiLayer *>(sw)) {
+                    ml->setProperty("_tg_side_by_side_pane", true);
+                    if (ml->widget() && ml->widget()->layout())
+                        ml->widget()->layout()->activate();
+                    ml->autoFitPageZoomToViewport();
+                }
+            }
+        } else if (nData == 1 && nGraph == 1 && vp.width() >= minDataW + 2 * gap
+                   && vp.height() >= sumMinDataH + 160 + 3 * gap) {
+            // Narrow viewport (e.g. 960x720 with expanded inspector): stack vertically so Table
+            // minimum width (400 px) never overlaps Graph horizontally.
+            const int fullW = vp.width() - 2 * gap;
+            const int topH = qMax(qMax(100, dataWins.at(0)->minimumHeight()),
+                                  qRound((availH - gap) * 0.48));
+            placeWin(dataWins.at(0), gap, gap, fullW, topH);
+            const int bottomY = dataWins.at(0)->geometry().bottom() + 1 + gap;
+            const int bottomH = qMax(100, gap + availH - bottomY);
+            placeWin(graphWins.at(0), gap, bottomY, fullW, bottomH);
+            if (MultiLayer *ml = qobject_cast<MultiLayer *>(graphWins.at(0))) {
+                ml->setProperty("_tg_side_by_side_pane", true);
+                if (ml->widget() && ml->widget()->layout())
+                    ml->widget()->layout()->activate();
+                ml->autoFitPageZoomToViewport();
+            }
+        } else {
+            d_workspace.tileSubWindows();
+            for (QMdiSubWindow *sw : graphWins) {
+                if (MultiLayer *ml = qobject_cast<MultiLayer *>(sw)) {
+                    ml->setProperty("_tg_side_by_side_pane", true);
+                    if (ml->widget() && ml->widget()->layout())
+                        ml->widget()->layout()->activate();
+                    ml->autoFitPageZoomToViewport();
+                }
+            }
+        }
+    } else {
+        d_workspace.tileSubWindows();
+        for (QMdiSubWindow *sw : graphWins) {
+            if (MultiLayer *ml = qobject_cast<MultiLayer *>(sw)) {
+                ml->setProperty("_tg_side_by_side_pane", true);
+                if (ml->widget() && ml->widget()->layout())
+                    ml->widget()->layout()->activate();
+                ml->autoFitPageZoomToViewport();
+            }
+        }
+    }
 }
 
 ApplicationWindow *ApplicationWindow::loadScript(const QString &fn, const QStringList &args,
@@ -7316,6 +7477,82 @@ void ApplicationWindow::arrangeOriginProSubWindow(QMdiSubWindow *sub, bool prefe
         d_pending_origin_subwindow_arrange = true;
         vp = QSize(qMax(640, width() - 290), qMax(480, height() - 180));
     }
+
+    if (preferGraphSize && !d_headless_mode && qobject_cast<MultiLayer *>(sub)) {
+        MultiLayer *ml = qobject_cast<MultiLayer *>(sub);
+        const int futureDockDelta =
+                (d_graph_inspector_dock && d_graph_inspector_dock->isOriginProObjectManagerMode()
+                 && d_graph_inspector_dock->isOriginInspectorExpanded()
+                 && d_graph_inspector_dock->isVisible() && !d_graph_inspector_dock->isFloating()
+                 && !d_graph_inspector_dock->isCollapsedRail()
+                 && d_graph_inspector_dock->width() < 300
+                 && vp.width() > width() - 350)
+                ? (320 - d_graph_inspector_dock->width())
+                : 0;
+        const int effVpW = qMax(0, vp.width() - futureDockDelta);
+        if (effVpW >= 720 && vp.height() >= 380) {
+            QList<QMdiSubWindow *> dataWins;
+            QList<QMdiSubWindow *> graphWins;
+            for (QMdiSubWindow *other : d_workspace.subWindowList()) {
+                if (!other || other == sub || other->isMinimized())
+                    continue;
+                MyWidget *omw = qobject_cast<MyWidget *>(other);
+                if (omw) {
+                    if (omw->status() == MyWidget::Hidden || hiddenWindows.contains(omw)
+                        || outWindows.contains(omw)) {
+                        continue;
+                    }
+                    if (current_folder && omw->folder() && omw->folder() != current_folder)
+                        continue;
+                } else if (other->isHidden()) {
+                    continue;
+                }
+                if (qobject_cast<MultiLayer *>(other) || qobject_cast<Graph3D *>(other))
+                    graphWins.append(other);
+                else if (qobject_cast<Table *>(other) || qobject_cast<Matrix *>(other))
+                    dataWins.append(other);
+            }
+            if (graphWins.isEmpty() && dataWins.size() == 1) {
+                QMdiSubWindow *dataWin = dataWins.first();
+                const int leftW = qBound(320, qRound((effVpW - 24) * 0.42), effVpW - 380);
+                if (dataWin->isMaximized()) {
+                    dataWin->setWindowState(dataWin->windowState() & ~Qt::WindowMaximized);
+                    dataWin->showNormal();
+                    if (MyWidget *dmw = qobject_cast<MyWidget *>(dataWin)) {
+                        dmw->setStatus(MyWidget::Normal);
+                        updateWindowStatus(dmw);
+                    }
+                }
+                const int availH = qMax(240, vp.height() - 16);
+                dataWin->resize(leftW, availH);
+                dataWin->move(8, 8);
+                dataWin->setProperty("_tg_normal_geo", QRect(8, 8, leftW, availH));
+                dataWin->setProperty("_tg_origin_framed", true);
+                dataWin->setProperty("_tg_side_by_side_pane", true);
+                if (dataWin->isHidden())
+                    dataWin->show();
+                const int rightX = dataWin->geometry().right() + 9;
+                const int maxRightW = qMax(300, effVpW - rightX - 8);
+                sub->setProperty("_tg_side_by_side_pane", true);
+                sub->resize(maxRightW, availH);
+                sub->move(rightX, 8);
+                sub->setProperty("_tg_origin_framed", true);
+                sub->show();
+                if (ml->widget() && ml->widget()->layout())
+                    ml->widget()->layout()->activate();
+                ml->autoFitPageZoomToViewport();
+                const QSize snugAtZoom = ml->preferredSubWindowSizeForPage();
+                const int graphW = qBound(qMin(300, maxRightW), snugAtZoom.width(), maxRightW);
+                const int graphH = qBound(qMin(260, availH), snugAtZoom.height(), availH);
+                sub->resize(graphW, graphH);
+                sub->move(rightX, 8);
+                if (graphW >= 120 && graphH >= 120)
+                    sub->setProperty("_tg_normal_geo", QRect(rightX, 8, graphW, graphH));
+                return;
+            }
+        }
+    }
+    sub->setProperty("_tg_side_by_side_pane", false);
 
     const int minW = qMin(preferGraphSize ? 300 : 420, qMax(240, vp.width() - 28));
     const int minH = qMin(preferGraphSize ? 260 : 300, qMax(200, vp.height() - 24));

@@ -1872,6 +1872,8 @@ void OriginStyleUiManager::rebuildMenusForWindow(MyWidget *w)
             } else {
                 d_menu_window->addAction(tr("&Cascade"), d_app.data(), SLOT(cascade()));
                 d_menu_window->addAction(tr("&Tile"), &d_app->d_workspace, SLOT(tileSubWindows()));
+                if (d_app->actionTileSideBySide)
+                    d_menu_window->addAction(d_app->actionTileSideBySide);
                 d_menu_window->addSeparator();
                 if (d_app->actionNextWindow)
                     d_menu_window->addAction(d_app->actionNextWindow);

@@ -1949,7 +1949,8 @@ double MultiLayer::fitPageZoomFactor() const
             && app->modernRibbonBar()->workspaceLayoutMode()
                     == ModernRibbonBar::LayoutSplitTableGraph;
     const bool tabbedMode = (mdi && mdi->viewMode() == QMdiArea::TabbedView);
-    const bool constrainedPane = isMaximized() || tabbedMode || splitMode || !mdi;
+    const bool sideBySidePane = property("_tg_side_by_side_pane").toBool();
+    const bool constrainedPane = isMaximized() || tabbedMode || splitMode || sideBySidePane || !mdi;
 
     int availW = 0;
     int availH = 0;
@@ -2058,7 +2059,8 @@ void MultiLayer::autoFitPageZoomToViewport()
             && app->modernRibbonBar()->workspaceLayoutMode()
                     == ModernRibbonBar::LayoutSplitTableGraph;
     const bool tabbedMode = (mdiArea() && mdiArea()->viewMode() == QMdiArea::TabbedView);
-    const bool keepFreeMdiGeo = property("_tg_has_saved_window_geo").toBool()
+    const bool sideBySidePane = property("_tg_side_by_side_pane").toBool();
+    const bool keepFreeMdiGeo = (property("_tg_has_saved_window_geo").toBool() || sideBySidePane)
             && !isMaximized() && !tabbedMode && !splitMode;
     const QRect savedGeo = geometry();
     const bool prevInternal = d_internal_zoom_change;

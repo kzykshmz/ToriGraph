@@ -15,6 +15,8 @@
 class QAction;
 class QCoreApplication;
 class QHBoxLayout;
+class QLabel;
+class QLineEdit;
 class QMenu;
 class QVBoxLayout;
 class QTimer;
@@ -54,9 +56,11 @@ public:
     int currentCurveIndex() const { return d_curve_index; }
 
     void popupForCanvas(Graph *g, const QPoint &globalPos);
-    void popupForAxis(Graph *g, int qwtAxisId, const QPoint &globalPos);
+    void popupForAxis(Graph *g, int qwtAxisId, const QPoint &globalPos,
+                      bool emphasizeTickText = false);
     void popupForCurve(Graph *g, int curveIndex, const QPoint &globalPos, int pointIndex = -1);
-    void popupForLegend(Graph *g, Legend *legend, const QPoint &globalPos);
+    void popupForLegend(Graph *g, Legend *legend, const QPoint &globalPos,
+                        int legendLineIndex = -1);
     //! Text toolbar for an axis title (size, colour, sub/superscript, edit).
     void popupForAxisTitle(Graph *g, int qwtAxisId, const QPoint &globalPos);
     //! Text toolbar for the graph title.
@@ -64,6 +68,8 @@ public:
     void popupForArrow(Graph *g, long arrowKey, const QPoint &globalPos);
     void popupForReferenceLine(Graph *g, int refLineIndex, const QPoint &globalPos);
     int currentAxisId() const { return d_axis_id; }
+    bool isEmphasizingTickText() const { return d_emphasize_tick_text; }
+    int currentLegendLineIndex() const { return d_legend_line_index; }
     //! Whether the axis text size controls change all four axes: follows the Inspector's
     //! "All 4 axes" check box (on by default, also when the Inspector is not built yet).
     bool axisFontAppliesToAllAxes() const;
@@ -88,6 +94,7 @@ protected:
     bool eventFilter(QObject *watched, QEvent *event) override;
     void hideEvent(QHideEvent *event) override;
     void changeEvent(QEvent *event) override;
+    void paintEvent(QPaintEvent *event) override;
 
 private slots:
     void onPopupTimerTimeout();
@@ -132,6 +139,10 @@ private slots:
     void onAxisTitleFontInc();
     void onAxisPickTitleFontSize();
     void onAxisPickTextColor();
+    void onAxisPickFontFamily();
+    void onAxisToggleTickBold();
+    void onAxisToggleTickItalic();
+    void onAxisInlineScaleCommit();
 
     // Curve stepping (overlapping curves): same as the [ and ] keys
     void onCurvePrev();
@@ -142,6 +153,11 @@ private slots:
     void onTitleFontDec();
     void onTitleFontInc();
     void onTitlePickFontSize();
+    void onTitlePickFontFamily();
+    void onTitleToggleBold();
+    void onTitleToggleItalic();
+    void onTitleInsertGreek();
+    void onTitleInlineTextCommit();
     void onTitleSubscript();
     void onTitleSuperscript();
     void onTitleEditInline();
@@ -164,6 +180,12 @@ private slots:
     // Legend / Text annotation actions
     void onLegendAutoPlace();
     void onLegendPickTextColor();
+    void onLegendPickFontFamily();
+    void onLegendToggleBold();
+    void onLegendToggleItalic();
+    void onLegendInsertGreek();
+    void onLegendPickEditRow();
+    void onLegendInlineTextCommit();
     void onLegendToggleFrame();
     void onLegendToggleTransparent();
     void onLegendToggleSubscript();
@@ -210,17 +232,37 @@ private:
 
     void applyThemeStyle();
     void clearButtons();
+    void clearPrimaryRow();
+    void updateHeaderBadge();
+    void updateRowEmphasis();
+    void enableInlineLineEditFocus(QLineEdit *ed);
+    void activateFocusForWidget(QWidget *target);
+    bool flushDirtyInlineEdits();
+    bool tryCommitAxisInlineScale();
+    int resolveScaleTargetAxis(const Graph *g, int axisId) const;
+    QString pickFontFamilyMenu(QWidget *anchorWidget, const QString &currentFamily);
+    QString pickGreekSymbolMenu(QWidget *anchorWidget);
+    void applyAxisFontStyle(bool toggleBold, bool toggleItalic, const QString &family);
+    void applyTitleFontStyle(bool toggleBold, bool toggleItalic, const QString &family);
+    void applyLegendFontStyle(bool toggleBold, bool toggleItalic, const QString &family);
+    int resolvedLegendEditLineIndex() const;
     //! A bar wider than the graph window (a graph tiled beside a worksheet) is laid out in rows,
     //! split at its separators, so that it does not spread over the neighbouring window.
     void wrapRowsToFit();
     //! One pass of wrapRowsToFit(): rows no wider than \a limit; returns the number of rows.
     int wrapRowsWithin(int limit);
+    int wrapBandLayoutWithin(QHBoxLayout *mainRow, QList<QHBoxLayout *> &extraRows,
+                             int insertIndexInRowsLayout, int limit);
     int wrapWidthLimit() const;
     void rebuildCurrentButtons();
     QToolButton *addActionBtn(const QString &text, const QString &tooltip, const char *slotName,
                               bool checkable = false, bool checked = false,
                               const QString &semanticIconId = QString());
+    QToolButton *addRowBtn(QHBoxLayout *row, const QString &text, const QString &tooltip,
+                           const char *slotName, bool checkable = false, bool checked = false,
+                           const QString &semanticIconId = QString());
     void addSeparatorLine();
+    void addSeparatorLineTo(QHBoxLayout *row);
     void foldSecondaryActions(int first, int last);
     void ensureEventFilterInstalled();
     void schedulePopup(const QPoint &globalPos);
@@ -257,19 +299,33 @@ private:
     static QPointer<QCoreApplication> s_bound_app;
     static bool s_shutting_down;
 
+    QLabel *d_header_badge_lbl = nullptr;
+    QHBoxLayout *d_primary_row_layout = nullptr;
+    QList<QHBoxLayout *> d_primary_extra_rows;
     QHBoxLayout *d_layout;
-    //! The rows: d_layout first, then the rows wrapRowsToFit() fills.
+    //! The rows: header badge, d_primary_row_layout (+ primary extras), then d_layout (+ extras).
     QVBoxLayout *d_rows_layout = nullptr;
     QList<QHBoxLayout *> d_extra_rows;
+    int d_emphasized_band = 0; //!< 0 = none, 1 = primary band, 2 = secondary band
     QTimer *d_popup_timer;
     TargetType d_target;
     QPointer<Graph> d_graph;
     int d_axis_id;
+    bool d_emphasize_tick_text = false;
     int d_curve_index;
     int d_curve_point_index = -1;
     Legend *d_legend;
+    int d_legend_line_index = -1;
+    QString d_legend_inline_prefix;
+    bool d_legend_inline_multiline = false;
     long d_arrow_key = -1;
     int d_ref_line_index = -1;
+    QPointer<QLineEdit> d_axis_min_edit;
+    QPointer<QLineEdit> d_axis_max_edit;
+    QPointer<QLineEdit> d_axis_step_edit;
+    QPointer<QLineEdit> d_title_inline_edit;
+    QPointer<QLineEdit> d_legend_inline_edit;
+    bool d_committing_inline = false;
     QPoint d_scheduled_global_pos;
     QPoint d_last_anchor_global;
     QPoint d_press_origin_global;

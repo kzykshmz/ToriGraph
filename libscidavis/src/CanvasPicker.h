@@ -86,6 +86,8 @@ private:
     void updatePassiveHoverReadout(const QPoint &canvasPos);
     void updateHoverCursor(const QPoint &canvasPos);
     void showPendingHoverTooltip();
+    int hitCanvasFrameBorderAxis(const QPoint &canvasPos, int tolPx, int *outDistPx = nullptr) const;
+    QRect canvasFrameBorderOverlayRect(int axisId) const;
 
     //! Selects and highlights the marker at the given position.
     /**
@@ -130,6 +132,8 @@ private:
     QPointer<SelectionMoveResizer> d_forwarded_resizer;
     QPoint d_press_pos;
     bool d_left_click_pending;
+    bool d_frame_click_pending = false;
+    int d_frame_click_axis = -1;
     //! Where the last click that selected a curve was: a click at the same place again
     //! steps to the next curve drawn there (overlapping curves).
     QPoint d_last_curve_click_pos;

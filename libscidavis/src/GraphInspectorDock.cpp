@@ -1274,10 +1274,12 @@ QSize GraphInspectorDock::sizeHint() const
 {
     QSize s = QDockWidget::sizeHint();
     if (!d_collapsed_rail) {
-        if (d_origin_object_mgr_mode)
-            s.setWidth(d_origin_inspector_expanded ? qBound(280, s.width(), 340) : 225);
-        else
+        if (d_origin_object_mgr_mode) {
+            const bool showGraphProps = d_origin_inspector_expanded && !d_target_ml.isNull();
+            s.setWidth(showGraphProps ? qBound(280, s.width(), 340) : 225);
+        } else {
             s.setWidth(qBound(352, s.width(), 460));
+        }
     }
     return s;
 }
@@ -1287,7 +1289,8 @@ void GraphInspectorDock::updateDockWidthForMode(bool forceResize)
     if (d_collapsed_rail || isFloating() || !d_app)
         return;
     if (d_origin_object_mgr_mode) {
-        const int targetW = d_origin_inspector_expanded ? 320 : 225;
+        const bool showGraphProps = d_origin_inspector_expanded && !d_target_ml.isNull();
+        const int targetW = showGraphProps ? 320 : 225;
         setMinimumWidth(195);
         setMaximumWidth(440);
         if (forceResize || width() != targetW) {
@@ -1436,7 +1439,8 @@ void GraphInspectorDock::setOriginProObjectManagerMode(bool enabled)
     }
     d_origin_object_mgr_mode = enabled;
     if (enabled) {
-        d_origin_inspector_expanded = false;
+        if (!d_origin_inspector_user_toggled)
+            d_origin_inspector_expanded = true;
         if (!d_target_ml && !d_target_table && d_app) {
             if (Table *activeTbl = qobject_cast<Table *>(d_app->d_workspace.activeSubWindow())) {
                 d_target_table = activeTbl;
@@ -1460,6 +1464,14 @@ void GraphInspectorDock::setOriginProObjectManagerMode(bool enabled)
 
 void GraphInspectorDock::updateOriginProInspectorVisibility()
 {
+    if (d_updating_origin_inspector_vis)
+        return;
+    struct ReentrancyGuard {
+        bool &flag;
+        explicit ReentrancyGuard(bool &f) : flag(f) { flag = true; }
+        ~ReentrancyGuard() { flag = false; }
+    } guard(d_updating_origin_inspector_vis);
+
     const bool hasGraph = !d_target_ml.isNull();
     if (d_origin_inspector_toggle_btn) {
         const bool showToggle = d_origin_object_mgr_mode && hasGraph;
@@ -1478,6 +1490,8 @@ void GraphInspectorDock::updateOriginProInspectorVisibility()
             adjustDefaultSplitterSizes();
         }
     }
+    if (d_app && d_origin_object_mgr_mode)
+        updateDockWidthForMode(false);
 }
 
 void GraphInspectorDock::setTargetTable(Table *table)
@@ -1531,8 +1545,9 @@ void GraphInspectorDock::connectTableSignals(Table *table)
         if (d_origin_object_mgr_mode && d_target_table && !d_target_ml && !d_syncing_tree)
             refreshAll(false);
     });
-    connect(table, &QObject::destroyed, this, [this](QObject *dead) {
-        if (d_target_table.data() == dead) {
+    const QObject *rawTable = table;
+    connect(table, &QObject::destroyed, this, [this, rawTable](QObject *dead) {
+        if (dead == rawTable) {
             d_target_table = nullptr;
             d_bound_table_future = nullptr;
             refreshAll(false);
@@ -1930,7 +1945,7 @@ void GraphInspectorDock::buildUi()
     d_origin_inspector_toggle_btn->setObjectName(
             QStringLiteral("OriginObjectMgrInspectorToggleBtn"));
     d_origin_inspector_toggle_btn->setCheckable(true);
-    d_origin_inspector_toggle_btn->setChecked(false);
+    d_origin_inspector_toggle_btn->setChecked(d_origin_inspector_expanded);
     d_origin_inspector_toggle_btn->setFixedHeight(26);
     d_origin_inspector_toggle_btn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
     d_origin_inspector_toggle_btn->setIcon(
@@ -1941,6 +1956,7 @@ void GraphInspectorDock::buildUi()
     d_origin_inspector_toggle_btn->setCursor(Qt::PointingHandCursor);
     connect(d_origin_inspector_toggle_btn, &QPushButton::toggled, this, [this](bool checked) {
         d_origin_inspector_expanded = checked;
+        d_origin_inspector_user_toggled = true;
         updateOriginProInspectorVisibility();
         if (d_origin_object_mgr_mode)
             updateDockWidthForMode(true);
@@ -1983,6 +1999,7 @@ void GraphInspectorDock::buildUi()
 
     // --- Bottom Pane: Context Tabs + Scrollable Property Stack ---
     QWidget *bottomPane = new QWidget(d_splitter);
+    bottomPane->setObjectName(QStringLiteral("InspectorBottomPane"));
     d_bottom_inspector_pane = bottomPane;
     bottomPane->setMinimumHeight(140);
     QVBoxLayout *botLayout = new QVBoxLayout(bottomPane);

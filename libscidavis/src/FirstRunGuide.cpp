@@ -5,8 +5,11 @@
 #include "FirstRunGuide.h"
 
 #include "ApplicationWindow.h"
+#include "I18nJapanese.h"
 #include "MultiLayer.h"
 #include "UserAssist.h"
+
+#include <mutex>
 
 #include <QApplication>
 #include <QCheckBox>
@@ -197,12 +200,27 @@ FirstRunGuideCard::FirstRunGuideCard(MultiLayer *graph) : QFrame(graph), d_graph
 
 void FirstRunGuideCard::retranslateUi()
 {
+    static std::once_flag s_jaOnce;
+    std::call_once(s_jaOnce, []() {
+        auto reg = [](const char *src, const char *ja) {
+            ToriGraphFullJapaneseTranslator::registerContextTranslation(
+                    QStringLiteral("FirstRunGuideCard"), QString::fromUtf8(src),
+                    QString::fromUtf8(ja));
+        };
+        reg("<b>Click</b> any frame, tick number, label, legend or curve to edit it directly "
+            "(double-click or F2 for text editor).",
+            "枠線・目盛数字・ラベル・凡例・曲線を<b>クリック</b>すると、"
+            "その場で直接編集できます（ダブルクリック / F2 で文字入力）。");
+        reg("<b>Right-click</b> any graph element for full context actions and Details.",
+            "グラフ要素を<b>右クリック</b>するとメニューと詳細設定を開けます。");
+    });
     d_title->setText(tr("Tips for this graph"));
     const QStringList lines = {
-        tr("<b>Double-click</b> a title, axis or text to edit it in place (F2)."),
+        tr("<b>Click</b> any frame, tick number, label, legend or curve to edit it directly "
+           "(double-click or F2 for text editor)."),
         tr("<b>Drag</b> to move; drag the frame handles to resize (Ctrl+drag scales all text)."),
         tr("<b>Ctrl+Wheel</b> zooms the page; Ctrl+0 returns to 100%."),
-        tr("<b>Right-click</b> a curve to change its color, line width or style."),
+        tr("<b>Right-click</b> any graph element for full context actions and Details."),
         tr("<b>[</b> and <b>]</b> select the previous / next curve."),
     };
     QString html = QStringLiteral("<ul style=\"margin-left:-20px;\">");
@@ -301,8 +319,8 @@ bool FirstRunGuideCard::eventFilter(QObject *watched, QEvent *event)
             });
         }
     }
-    if (watched == d_graph && event
-        && (event->type() == QEvent::Resize || event->type() == QEvent::Show)) {
+    if (event && (event->type() == QEvent::Resize || event->type() == QEvent::Show)
+        && watched == qobject_cast<MultiLayer *>(parent())) {
         reposition();
         raise();
     }

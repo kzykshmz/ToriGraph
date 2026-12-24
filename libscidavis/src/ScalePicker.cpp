@@ -112,7 +112,11 @@ void ScalePicker::commitAxisPanUndo()
 
 bool ScalePicker::eventFilter(QObject *object, QEvent *e)
 {
-    if (d_inline_scale_edit && object == d_inline_scale_edit.data()) {
+    if (!object)
+        return false;
+    if (e && (e->type() == QEvent::KeyPress || e->type() == QEvent::FocusOut)
+        && object->inherits("QLineEdit") && d_inline_scale_edit
+        && object == d_inline_scale_edit.data()) {
         if (e->type() == QEvent::KeyPress) {
             QKeyEvent *ke = static_cast<QKeyEvent *>(e);
             if (ke->key() == Qt::Key_Escape) {
@@ -135,7 +139,9 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
         return QObject::eventFilter(object, e);
     }
 
-    if (d_title_placeholder && object == d_title_placeholder.data()) {
+    if (e && (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::Leave)
+        && object->inherits("QLabel") && d_title_placeholder
+        && object == d_title_placeholder.data()) {
         if (e->type() == QEvent::MouseButtonPress) {
             const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
             if (me->button() == Qt::LeftButton) {
@@ -178,6 +184,8 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
     if (e->type() == QEvent::Leave) {
         if (!d_axis_panning)
             scale->unsetCursor();
+        if (Graph *g = graph())
+            g->clearHoverHighlight();
         // The cursor may have moved onto the placeholder itself: decide once it got there.
         QTimer::singleShot(0, this, [this]() { updateEmptyTitlePlaceholder(nullptr); });
         return QObject::eventFilter(object, e);
@@ -378,18 +386,29 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
             d_pan_last_pos = pos;
             d_axis_panning = false;
             d_press_on_title = onTitle;
+            d_press_axis_part = classifyScaleHit(scale, pos);
             d_pan_undo_snapshot.clear();
             d_left_click_pending = !onTitle && !(me->modifiers() & Qt::ShiftModifier);
             d_title_click_pending = onTitle && !(me->modifiers() & Qt::ShiftModifier);
+            if (Graph *g = graph())
+                g->clearHoverHighlight();
             scale->setFocus();
             emit clicked();
 
             if (onTitle) {
+                if (Graph *g = graph())
+                    g->setProperty("_tg_axis_sel_frame_only", false);
                 if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
                     bar->hide();
                 selectTitle(scale, true);
             } else {
+                if (Graph *g = graph()) {
+                    g->setProperty("_tg_axis_sel_frame_only",
+                                   d_press_axis_part == AxisHitPart::FrameOrTicks);
+                }
                 selectLabels(scale, true);
+                if (Graph *g = graph())
+                    g->updateSelectionOverlayGeometry();
             }
             updateEmptyTitlePlaceholder(scale);
 
@@ -531,8 +550,10 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
                 int twinAxisId = -1;
                 resolveAxisIds(scale, axisId, twinAxisId);
                 if (axisId >= 0) {
-                    if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
-                        bar->popupForAxis(graph(), axisId, me->globalPos());
+                    if (GraphMiniToolbar *bar = GraphMiniToolbar::instance()) {
+                        bar->popupForAxis(graph(), axisId, me->globalPos(),
+                                          d_press_axis_part == AxisHitPart::TickNumbers);
+                    }
                 }
             }
         }
@@ -540,11 +561,27 @@ bool ScalePicker::eventFilter(QObject *object, QEvent *e)
     return QObject::eventFilter(object, e);
 }
 
+ScalePicker::AxisHitPart ScalePicker::classifyScaleHit(const QwtScaleWidget *scale,
+                                                       const QPoint &pos) const
+{
+    if (!scale)
+        return AxisHitPart::FrameOrTicks;
+    if (titleRect(scale).contains(pos))
+        return AxisHitPart::AxisTitle;
+    const QwtScaleDraw *sd = scale->scaleDraw();
+    if (!sd || !sd->hasComponent(QwtAbstractScaleDraw::Labels))
+        return AxisHitPart::FrameOrTicks;
+    if (scaleTicksRect(scale).adjusted(-3, -3, 3, 3).contains(pos))
+        return AxisHitPart::FrameOrTicks;
+    return AxisHitPart::TickNumbers;
+}
+
 void ScalePicker::updateScaleHoverCursor(QwtScaleWidget *scale, const QPoint &pos) const
 {
     if (!scale)
         return;
-    if (titleRect(scale).contains(pos)) {
+    const AxisHitPart part = classifyScaleHit(scale, pos);
+    if (part == AxisHitPart::AxisTitle) {
         scale->setCursor(Qt::ArrowCursor);
     } else if (hitTestNumericEndZone(scale, pos) != ScaleEndZone::None
                && scale->scaleDraw()
@@ -552,7 +589,30 @@ void ScalePicker::updateScaleHoverCursor(QwtScaleWidget *scale, const QPoint &po
                && !scaleTicksRect(scale).contains(pos)) {
         scale->setCursor(Qt::IBeamCursor);
     } else {
-        scale->setCursor(Qt::OpenHandCursor);
+        scale->setCursor(Qt::ArrowCursor);
+    }
+
+    if (Graph *g = const_cast<ScalePicker *>(this)->graph()) {
+        if (g->zoomOn() || g->activeTool() || g->drawLineActive() || g->drawTextActive()) {
+            g->clearHoverHighlight();
+            return;
+        }
+        QRect localBox;
+        if (part == AxisHitPart::AxisTitle) {
+            localBox = titleRect(scale).adjusted(-3, -2, 3, 2);
+        } else if (part == AxisHitPart::FrameOrTicks) {
+            localBox = scaleTicksRect(scale).adjusted(-3, -3, 3, 3);
+            if (localBox.width() < 6)
+                localBox.adjust(-3, 0, 3, 0);
+            if (localBox.height() < 6)
+                localBox.adjust(0, -3, 0, 3);
+        } else {
+            localBox = scaleRect(scale).adjusted(-2, -2, 2, 2);
+        }
+        if (localBox.isValid() && !localBox.isEmpty())
+            g->setHoverHighlightRect(QRect(scale->mapTo(g, localBox.topLeft()), localBox.size()));
+        else
+            g->clearHoverHighlight();
     }
 }
 
@@ -1323,6 +1383,7 @@ void ScalePicker::selectLabels(QwtScaleWidget *scale, bool select)
         if (select && axisId >= 0) {
             g->setCurrentSelection({ Graph::GraphSelection::Axis, axisId, -1 });
         } else if (!select && g->currentSelection().kind == Graph::GraphSelection::Axis) {
+            g->setProperty("_tg_axis_sel_frame_only", false);
             g->setCurrentSelection({ Graph::GraphSelection::None, -1, -1 });
         }
     }
@@ -1333,6 +1394,10 @@ void ScalePicker::deselect()
     if (d_inline_scale_edit)
         finishInlineScaleEditorOnDefocus();
 
+    if (Graph *g = graph()) {
+        g->setProperty("_tg_axis_sel_frame_only", false);
+        g->clearHoverHighlight();
+    }
     QwtScaleWidget *prev = d_selected_axis;
     d_title_selected = false;
     d_labels_selected = false;

@@ -59,11 +59,28 @@ bool TitlePicker::eventFilter(QObject *object, QEvent *e)
     if (object != (QObject *)title)
         return false;
 
+    if (object->inherits("QwtTextLabel") && e->type() == QEvent::Enter) {
+        if (g && title && !title->text().text().trimmed().isEmpty()
+            && !g->zoomOn() && !g->activeTool()) {
+            const QPoint topLeft = title->mapTo(g, QPoint(0, 0));
+            g->setHoverHighlightRect(QRect(topLeft, title->size()).adjusted(-2, -1, 2, 1));
+        }
+        return false;
+    }
+
+    if (object->inherits("QwtTextLabel") && e->type() == QEvent::Leave) {
+        if (g)
+            g->clearHoverHighlight();
+        return false;
+    }
+
     if (object->inherits("QwtTextLabel") && e->type() == QEvent::MouseButtonDblClick) {
         const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
         if (me->button() != Qt::LeftButton)
             return false;
         d_click_pending = false;
+        if (g)
+            g->clearHoverHighlight();
         if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
             bar->cancelScheduledAndHide();
         setSelected(true);
@@ -83,6 +100,8 @@ bool TitlePicker::eventFilter(QObject *object, QEvent *e)
         const QMouseEvent *me = static_cast<const QMouseEvent *>(e);
         if (me->button() != Qt::LeftButton && me->button() != Qt::RightButton)
             return false;
+        if (g)
+            g->clearHoverHighlight();
         if (GraphMiniToolbar *bar = GraphMiniToolbar::instance())
             bar->hide();
         if (title)

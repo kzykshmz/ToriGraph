@@ -141,6 +141,10 @@ signals:
      */
     void topAxisTitleDblClicked();
 
+public:
+    enum class AxisHitPart { FrameOrTicks = 0, TickNumbers = 1, AxisTitle = 2 };
+    AxisHitPart classifyScaleHit(const QwtScaleWidget *scale, const QPoint &pos) const;
+
 private:
     enum class ScaleEndZone { None, LowPixelEnd, HighPixelEnd };
 
@@ -168,6 +172,7 @@ private:
     bool d_axis_panning;
     bool d_press_on_title = false;
     bool d_title_click_pending = false;
+    AxisHitPart d_press_axis_part = AxisHitPart::FrameOrTicks;
     QPointer<QLabel> d_title_placeholder;
     int d_placeholder_axis = -1;
     void openEmptyAxisTitleEditor();
