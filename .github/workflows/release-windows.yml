@@ -30,22 +30,19 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Set up Python (version check)
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
       - name: Resolve release version and check it against the tag
         run: |
+          $pyCmd = Get-Command python -All -ErrorAction SilentlyContinue | Where-Object { $_.Source -notlike "*WindowsApps*" } | Select-Object -First 1
+          $py = if ($pyCmd) { $pyCmd.Source } else { "py" }
           if ($env:GITHUB_REF_TYPE -eq "tag") {
-            $ver = (python scripts/check_version.py --print --tag "$env:GITHUB_REF_NAME")
+            $ver = (& $py scripts/check_version.py --print --tag "$env:GITHUB_REF_NAME")
           } else {
-            $ver = (python scripts/check_version.py --print)
+            $ver = (& $py scripts/check_version.py --print)
           }
           if ($LASTEXITCODE -ne 0 -or -not $ver) {
             throw "Version check failed: the tag and CMakeLists.txt project() VERSION / python/torigraph/__init__.py must agree."
           }
-          $ver = $ver.Trim()
+          $ver = "$ver".Trim()
           Write-Host "Release version: $ver"
           "RELEASE_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -57,7 +54,6 @@ jobs:
       - name: Set up conda-forge C++ & Python dependencies (micromamba, lightweight netlib BLAS)
         uses: mamba-org/setup-micromamba@v2
         with:
-          init-shell: powershell
           environment-name: torigraph-release
           cache-downloads: true
           create-args: >-
@@ -79,6 +75,8 @@ jobs:
             python-pptx
             pytest
             pytest-xdist
+            hypothesis
+            pillow
 
       - name: Restore sccache compiler cache
         uses: actions/cache@v4
@@ -130,20 +128,32 @@ jobs:
         run: |
           $env:QT_OPENGL = "software"
           $env:QT_QPA_PLATFORM_PLUGIN_PATH = Join-Path $env:TORIGRAPH_CONDA_PREFIX "Library\plugins\platforms"
-          $env:PATH = (Join-Path $env:TORIGRAPH_CONDA_PREFIX "Library\bin") + ";" + $env:PATH
-          cmd /c ".\build\scidavis\scidavis_ole_test.exe 2>&1"
+          $env:TORIGRAPH_PYTHON_EXECUTABLE = Join-Path $env:TORIGRAPH_CONDA_PREFIX "python.exe"
+          $env:PATH = "$env:TORIGRAPH_CONDA_PREFIX;" + (Join-Path $env:TORIGRAPH_CONDA_PREFIX "Scripts") + ";" + (Join-Path $env:TORIGRAPH_CONDA_PREFIX "Library\bin") + ";" + $env:PATH
+          $logFile = Join-Path $env:RUNNER_TEMP "scidavis_ole_test.log"
+          cmd /c ".\build\scidavis\scidavis_ole_test.exe 2>&1" | Tee-Object -FilePath $logFile
           $ec = $LASTEXITCODE
           Write-Host ("scidavis_ole_test exit code = {0} (0x{1:X8})" -f $ec, ($ec -band 0xFFFFFFFF))
-          if ($ec -ne 0) { exit $ec }
+          if ($ec -ne 0) {
+            if (Test-Path $logFile) {
+              $failLines = Select-String -Path $logFile -Pattern "FAIL|ERROR|Assertion|Exception" | Select-Object -Last 10
+              foreach ($m in $failLines) {
+                $clean = ($m.Line -replace "`r", "" -replace "`n", "").Trim()
+                Write-Host "::error title=scidavis_ole_test::$clean"
+              }
+            }
+            exit $ec
+          }
 
       - name: Run Python SDK smoke & regression tests before packaging
         run: |
           $env:QT_OPENGL = "software"
           $env:QT_QPA_PLATFORM_PLUGIN_PATH = Join-Path $env:TORIGRAPH_CONDA_PREFIX "Library\plugins\platforms"
-          $env:PATH = (Join-Path $env:TORIGRAPH_CONDA_PREFIX "Library\bin") + ";" + $env:PATH
+          $env:TORIGRAPH_PYTHON_EXECUTABLE = Join-Path $env:TORIGRAPH_CONDA_PREFIX "python.exe"
+          $env:PATH = "$env:TORIGRAPH_CONDA_PREFIX;" + (Join-Path $env:TORIGRAPH_CONDA_PREFIX "Scripts") + ";" + (Join-Path $env:TORIGRAPH_CONDA_PREFIX "Library\bin") + ";" + $env:PATH
           $env:TORIGRAPH_EXE = (Resolve-Path .\build\scidavis\ToriGraph.exe).Path
           micromamba run -n torigraph-release python -m pip install --no-build-isolation --no-deps -e ./python
-          micromamba run -n torigraph-release python -m pytest python/tests -m "not slow" --durations=10
+          micromamba run -n torigraph-release python -m pytest python/tests -m "not slow" -n auto --dist loadfile --durations=10
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build All-in-One Windows Installer (.exe) & Portable Archive (.zip)
