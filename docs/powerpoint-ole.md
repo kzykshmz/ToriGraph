@@ -4,7 +4,7 @@
 
 [← Documentation Hub](README.md) · [Getting Started](getting-started.md) · [Troubleshooting](troubleshooting.md)
 
-ToriGraph 1.0.0 (`GUI 1.0.0`) embeds live, editable vector graphs into Microsoft PowerPoint (`.pptx`) slides using Windows OLE (`ToriGraph.Graph.1`). Unlike static PNG/EMF exports, an embedded graph keeps its source data and project state inside the slide so you can double-click it later in PowerPoint to re-open and edit it directly in ToriGraph.
+ToriGraph 1.1.0 (`GUI 1.0.0`) embeds live, editable vector graphs into Microsoft PowerPoint (`.pptx`) slides using Windows OLE (`ToriGraph.Graph.1`). Unlike static PNG/EMF exports, an embedded graph keeps its source data and project state inside the slide so you can double-click it later in PowerPoint to re-open and edit it directly in ToriGraph.
 
 ---
 
@@ -12,7 +12,7 @@ ToriGraph 1.0.0 (`GUI 1.0.0`) embeds live, editable vector graphs into Microsoft
 
 ```mermaid
 flowchart LR
-    subgraph ToriGraph["ToriGraph 1.0.0 (GUI 1.0.0 or Headless)"]
+    subgraph ToriGraph["ToriGraph 1.1.0 (GUI 1.0.0 or Headless)"]
         G["Graph Window + Data Tables"]
     end
 

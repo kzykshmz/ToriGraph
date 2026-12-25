@@ -1,10 +1,10 @@
-# ToriGraph CLI, JSON-RPC 2.0 & Python Automation Reference (v1.0.0)
+# ToriGraph CLI, JSON-RPC 2.0 & Python Automation Reference (v1.1.0)
 
 **English** | [日本語](cli-and-automation.ja.md)
 
 [Documentation Hub](README.md) · [Features & Analysis](features-and-analysis.md) · [Architecture](architecture.md) · [Python SDK (JA)](../python/README.md) · [Python SDK (EN)](../python/README.en.md)
 
-This document covers the command-line interface (`scidavis/src/main.cpp`), environment variables, JSON-RPC 2.0 transport and authentication model (`libscidavis/src/PythonAutomationServer.cpp`), and the 13-domain Python SDK API catalog (`python/torigraph/client.py`) for **ToriGraph 1.0.0 (`GUI 1.0.0`)**.
+This document covers the command-line interface (`scidavis/src/main.cpp`), environment variables, JSON-RPC 2.0 transport and authentication model (`libscidavis/src/PythonAutomationServer.cpp`), and the 13-domain Python SDK API catalog (`python/torigraph/client.py`) for **ToriGraph 1.1.0 (`GUI 1.0.0`)**.
 
 ---
 
@@ -18,7 +18,7 @@ ToriGraph [options] [file_name]
 
 | Flag | Arguments | Behavior |
 | :--- | :--- | :--- |
-| `-v`, `--version` | — | Print ToriGraph version (`ToriGraph 1.0.0`), release date (`2026-12-10`), and copyright to stdout and exit `0` (ignored after `--run-python`). |
+| `-v`, `--version` | — | Print ToriGraph version (`ToriGraph 1.1.0`), release date (`2026-12-25`), and copyright to stdout and exit `0` (ignored after `--run-python`). |
 | `-h`, `--help` | — | Show CLI usage options and exit `0`. Prints to stdout with `--headless` (or on Unix); shows a dialog on Windows GUI launches. |
 | `-a`, `--about` | — | Show the About dialog and exit `0` (when passed as the sole argument without `--headless`). |
 | `-l=XX`, `--lang=XX` | `XX` (`en`, `ja`, ...) | Start ToriGraph in the specified UI language (`en` or `ja`). |

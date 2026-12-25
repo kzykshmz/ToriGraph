@@ -1,10 +1,18 @@
-# ToriGraph Features & Analysis Reference (v1.0.0)
+# ToriGraph Features & Analysis Reference (v1.1.0)
 
 **English** | [日本語](features-and-analysis.ja.md)
 
 [Documentation Hub](README.md) · [CLI & Automation](cli-and-automation.md) · [Architecture](architecture.md) · [English README](../README.md) · [日本語 README](../README.ja.md)
 
-This reference catalogs the plotting, `1.0.0` journal styling defaults, export formats, curve fitting, peak deconvolution, materials science workbench, signal processing, statistics, worksheet formulas, and per-link dynamic recalculation capabilities of **ToriGraph 1.0.0 (`GUI 1.0.0`)** (2026-12-10).
+This reference catalogs the plotting, `1.0.0+` journal styling defaults, `1.1.0` UX enhancements, export formats, curve fitting, peak deconvolution, materials science workbench, signal processing, statistics, worksheet formulas, and per-link dynamic recalculation capabilities of **ToriGraph 1.1.0 (`GUI 1.0.0`)** (2026-12-25).
+
+---
+
+## v1.1.0 UX Enhancements
+- **1-Click Direct Graph Editing**: Hovering graph elements highlights them in `#2563EB` with a pointing-hand cursor. One click opens compact popovers for all **4 borders** (scale range, tick step, line width, inward ticks, Log10), **tick numbers** (font, size with 4-axis sync, B/I, color), **axis and plot titles**, **legend rows** (including line + symbol style), and **text annotations** (`x₂`, `x²`, Greek `αβγ`, and typography).
+- **Auto-Expanding Object Manager + Live Property Inspector (`290 px`)**: Automatically expands on the right during graph editing for immediate object selection and live property updates.
+- **Non-Overlapping `Table | Graph` Side-by-Side Tiling**: Automatically arranges the worksheet and new graph side by side without overlap when plotting from a worksheet, and can also be triggered from the **Window** menu or the **Standard** toolbar split-view button.
+- **Non-Wrapping Long Japanese Axis Titles**: Preserves long Japanese axis titles cleanly on a single line without unintended line wrapping.
 
 ---
 
@@ -16,7 +24,7 @@ This reference catalogs the plotting, `1.0.0` journal styling defaults, export f
 - **Category, Labels & Error Bars**: Automatic discrete category tick labeling when the X column is `Text`, dedicated curve data labels (selecting designated label columns, font, bold, position, and X/Y offsets that stay bound across curve deletion), and X/Y error bars (`plot.add_error_bars` or `y_err_cols`). **Plot Setup** pre-checks `Y` columns only (excluding `yErr`/`xErr`/`None`), and the error bar dialog auto-selects designated error columns cleanly.
 - **2D Vector & Pie Charts**: Vector fields in endpoint (`xyxy`) or angle/magnitude (`xyam`) mode (`plot.vectors`), and 2D Pie charts (`plot.pie`).
 - **Analytical Function Curves**: Normal $y = f(x)$, parametric $[x(t), y(t)]$, and polar $r(\theta)$ curves (`plot.function`).
-- **Stacked Bars (`StackPercent100` & Standard)**: Vertical or horizontal stacked bar charts, including 0–100% normalized stacks (`plot.stacked_bars`). In `1.0.0`, `<ToriStackedBars mode="..."/>` persists across `.sciprj` save/reload and graph duplication, and error bars/data labels anchor accurately to stacked bar tops.
+- **Stacked Bars (`StackPercent100` & Standard)**: Vertical or horizontal stacked bar charts, including 0–100% normalized stacks (`plot.stacked_bars`). Since `1.0.0+`, `<ToriStackedBars mode="..."/>` persists across `.sciprj` save/reload and graph duplication, and error bars/data labels anchor accurately to stacked bar tops.
 - **Zoom Insets (`<ToriInset>`)**: Add magnified zoom inset layers (`addInsetLayer` / `graph.add_inset`). On double-Y plots, inset ROI mapping binds to the matching axis (`yLeft` or `yRight`), persists across save/reload, and automatically places insets avoiding the source legend and data.
 - **Image Annotations (`ImageMarker`)**: Paste `QImage` bitmaps directly onto a graph via `Ctrl+V` with Base64 XML persistence inside `.sciprj`.
 
@@ -44,9 +52,9 @@ This reference catalogs the plotting, `1.0.0` journal styling defaults, export f
 
 ---
 
-## 2. Journal `1.0.0` Defaults, Style Presets, Palettes & Colormaps
+## 2. Journal `1.0.0+` Defaults, Style Presets, Palettes & Colormaps
 
-### `1.0.0` Journal Defaults
+### `1.0.0+` Journal Defaults
 - **1 px Square / Box Frame**: New 2D graphs use a 4-sided 1 px box frame (`axesLineWidth = 1`, `drawBackbones = true`, `allAxesOn = true`).
 - **4 px / 2 px Inward Ticks**: Major ticks default to **4 px** inward (`ScaleDraw::In`) and minor ticks to **2 px** inward.
 - **Transparent Layer & Canvas Backgrounds**: New 2D plot layers and canvases default to transparent white (`QColor(255, 255, 255, 0)`) so the page background shows through and exported EMF/PNG figures composite cleanly over colored slide templates. Zoomed **inset** layers retain an opaque white canvas so underlying curves do not bleed through.
@@ -224,12 +232,12 @@ Exact model names from `libscidavis/src/NonLinearFit.cpp`:
 
 ## 7. Worksheets, Formulas, Per-Link Recalculation & Gadgets
 
-### Worksheet Enhancements in `1.0.0`
+### Worksheet Enhancements (`v1.0.0+`)
 - **Default `A, B, C` Columns & Unified Lookup**: New tables default to `A, B, C` short names; CSV/XLSX headers populate **Long Name** and **Units**; `Table::column` resolves names in deterministic order (exact short name → positional index/letter → case-insensitive match).
 - **Cross-Table Formulas (`F(x)=`)**: Reference columns across tables using `col("SrcTbl/B")`, `col("SrcTbl/2")`, `tablecol("SrcTbl", "B")`, `tablecol("SrcTbl", 2)`, or `cell("SrcTbl/B", i)`. Inserting, removing, or moving columns in the referenced table automatically rewrites dependent cross-table formulas (restored on Undo, or marked `__deleted_col_...` if removed).
 - **Numeric-Column Mixed Text**: Individual non-numeric cells (such as `"BelowDL"`, `"ND"`, or `"<0.01"`) can be typed or pasted into a `Numeric` column without converting the entire column to `Text`. Mixed text cells are stored via `_tg_mixed_texts` and travel cleanly across row insert/delete, `sortColumns`, Undo/Redo, `Table::copy`, and `.sciprj` save/reload.
 - **Numeric Formatting Modes**: Distinct **Default**, **Decimal Places**, **Significant Digits**, **Engineering**, and **Thousands separator** formats (`Double2StringFilter`).
-- **One-Time `log()` Migration (`FormulaLogBase=10`)**: On first launch in `1.0.0`, legacy `UserFunctions` entries in `QSettings` migrate bare natural-log `log(` calls to `ln(` while setting `FormulaLogBase=10`, preserving modern base-10 `log(x)` expressions going forward.
+- **One-Time `log()` Migration (`FormulaLogBase=10`)**: On first launch in `v1.0.0+`, legacy `UserFunctions` entries in `QSettings` migrate bare natural-log `log(` calls to `ln(` while setting `FormulaLogBase=10`, preserving modern base-10 `log(x)` expressions going forward.
 
 ### Per-Link Dynamic Recalculation (`RecalcManager`)
 `RecalcManager` tracks input-to-output dependencies on a **per-link** basis (`Auto`, `Manual`, or `Disabled` independently per analysis link)—so adding a `Manual` link never overrides an existing `Auto` link. Supports both **graph-linked** and **worksheet-only** analysis links (persisted inside `.sciprj`), status-bar indicator & lock badges, and deduplicated `[Stale - <op>]` window labels for static outputs when source data changes.

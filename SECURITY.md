@@ -4,8 +4,9 @@
 
 | Version | Supported | Notes |
 | --- | --- | --- |
-| `1.0.x` (and `main`) | Yes | Active bug-fix and security support (`v1.0.0`+) |
-| `< 1.0.0` (including pre-1.0 `2.x`/`3.0.x` builds) | No | Upgrade to the latest `1.0.x` release |
+| `1.1.x` (and `main`) | Yes | Active bug-fix and security support (`v1.1.0`+) |
+| `1.0.x` | No | Upgrade to the latest `1.1.x` release |
+| `< 1.0.0` (including pre-1.0 `2.x`/`3.0.x` builds) | No | Upgrade to the latest `1.1.x` release |
 
 ## Reporting a Vulnerability
 

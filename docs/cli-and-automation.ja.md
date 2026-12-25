@@ -1,10 +1,10 @@
-# ToriGraph CLI・JSON-RPC 2.0・Python 自動化リファレンス (v1.0.0)
+# ToriGraph CLI・JSON-RPC 2.0・Python 自動化リファレンス (v1.1.0)
 
 [English](cli-and-automation.md) | **日本語**
 
 [ドキュメント一覧](README.md) · [機能・解析](features-and-analysis.ja.md) · [アーキテクチャ](architecture.md) · [Python SDK (JA)](../python/README.md) · [Python SDK (EN)](../python/README.en.md)
 
-本リファレンスは **ToriGraph 1.0.0（`GUI 1.0.0`）** のコマンドラインオプション（`scidavis/src/main.cpp`）、環境変数、JSON-RPC 2.0 通信と認証モデル（`libscidavis/src/PythonAutomationServer.cpp`）、および 13 ドメインの Python SDK API カタログ（`python/torigraph/client.py`）をまとめています。
+本リファレンスは **ToriGraph 1.1.0（`GUI 1.0.0`）** のコマンドラインオプション（`scidavis/src/main.cpp`）、環境変数、JSON-RPC 2.0 通信と認証モデル（`libscidavis/src/PythonAutomationServer.cpp`）、および 13 ドメインの Python SDK API カタログ（`python/torigraph/client.py`）をまとめています。
 
 ---
 
@@ -18,7 +18,7 @@ ToriGraph [options] [file_name]
 
 | フラグ | 引数 | 動作 |
 | :--- | :--- | :--- |
-| `-v`, `--version` | — | ToriGraph のバージョン（`ToriGraph 1.0.0`）・リリース日（`2026-12-10`）・著作権表示を stdout に出力して終了コード `0` で終了（`--run-python` 以降はスクリプトへ渡されます）。 |
+| `-v`, `--version` | — | ToriGraph のバージョン（`ToriGraph 1.1.0`）・リリース日（`2026-12-25`）・著作権表示を stdout に出力して終了コード `0` で終了（`--run-python` 以降はスクリプトへ渡されます）。 |
 | `-h`, `--help` | — | CLI オプション一覧を表示して終了コード `0` で終了（`--headless` または Unix では stdout、Windows GUI 起動時はダイアログ表示）。 |
 | `-a`, `--about` | — | バージョン情報ダイアログを表示して終了コード `0` で終了（`--headless` なしの単独指定時）。 |
 | `-l=XX`, `--lang=XX` | `XX` (`en`, `ja`, ...) | 指定した UI 言語（`en` または `ja`）で起動します。 |

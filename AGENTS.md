@@ -17,11 +17,11 @@
 # 1. CMake 構成＋インクリメンタルビルド（Release + PCH + sccache + 分離 PDB）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
 
-# 2. C++ 個別スイート高速実行（Suites 36..139・141..166 は任意の番号をカンマ区切りで指定可、54・140 は欠番）
+# 2. C++ 個別スイート高速実行（Suites 36..139・141..221 は任意の番号をカンマ区切りで指定可、54・140 は欠番）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 40,77,78
 
-# 3. C++ 全スイート一括回帰実行（Suites 1..166、54・140 欠番・計 164 スイート）
+# 3. C++ 全スイート一括回帰実行（Suites 1..221、54・140 欠番・計 219 スイート）
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Parallel
 
@@ -61,7 +61,7 @@ python scripts/search_code.py "パターン" libscidavis python
 3. **PowerPoint / クリップボード安全条件**:
    - 自動テストや SDK から既存の `POWERPNT.EXE` や Origin インスタンスを強制終了しない。OLE `.pptx` 出力は Zero-COM（`torigraph.pptx` / `PptxExport.cpp`）を使う。
 4. **テスト追加場所**:
-   - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と 93 の翻訳単位（`ole_test.cpp`、グループ化ファイル `ole_test_suites_36_46.cpp` 〜 `ole_test_suites_73_78.cpp`、および個別ファイル `ole_test_suites_79.cpp` 〜 `ole_test_suites_166.cpp`）に分割されており、Suites `1..35`（インライン）＋ Suites `36..139`・`141..166`（`54` と `140` は欠番、129 モジュラースイート、計 164 スイート）で構成されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイル（例: `ole_test_suites_167.cpp`。番号は `scidavis_ole_test.exe --list-suites` で空きを確かめる）に追加して `ole_test_common.h`、`kModularSuites[]`、および `scidavis/CMakeLists.txt`（`OLE_TEST_SRCS` と CTest の `_ole_suite_ids` の一覧）に登録する。
+   - `scidavis/src/ole_test.cpp` は `ole_test_common.h` と 148 の翻訳単位（`ole_test.cpp`、グループ化ファイル `ole_test_suites_36_46.cpp` 〜 `ole_test_suites_73_78.cpp`、および個別ファイル `ole_test_suites_79.cpp` 〜 `ole_test_suites_221.cpp`）に分割されており、Suites `1..35`（インライン）＋ Suites `36..139`・`141..221`（`54` と `140` は欠番、184 モジュラースイート、計 219 スイート）で構成されている。新規 C++ 回帰スイートを追加する際は 1 ファイルを肥大化させず、新しいスイートファイル（例: `ole_test_suites_222.cpp`。番号は `scidavis_ole_test.exe --list-suites` で空きを確かめる）に追加して `ole_test_common.h`、`kModularSuites[]`、および `scidavis/CMakeLists.txt`（`OLE_TEST_SRCS` と CTest の `_ole_suite_ids` の一覧）に登録する。
 5. **実ウィンドウ GUI QA・クラッシュ解析ワークフロー（`torigraph-gui-qa` / `torigraph-crash-triage`）**:
    - 実アプリ画面の目視・レイアウト・UI クリップ検証には `torigraph-dev` MCP（`torigraph_launch` → `torigraph_gui_tree` / `torigraph_gui_click` / `torigraph_gui_key` / `torigraph_gui_screenshot` / `torigraph_gui_layout_lint` / `torigraph_gui_ui_lint` / `torigraph_gui_visual_diff` → `torigraph_close`）と `torigraph-gui-qa` スキルを第一選択とし、OS レベル操作やネイティブダイアログには `pid` / `hwnd` 指定必須で `windows-uia` MCP を補完利用する。
    - GUI チェックは、できるだけユーザーの画面に窓を出さずに行う。`torigraph_launch` の既定 `display="hidden"` は見えない別デスクトップで通常の GUI として起動するので、まずこれを使う。`display="visible"` で画面に出すのは、`windows-uia`・実際のマウス操作・OS のネイティブダイアログの確認が要るときだけにする。

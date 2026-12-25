@@ -1,8 +1,8 @@
-# ToriGraph Architecture & Quality Engineering (v1.0.0)
+# ToriGraph Architecture & Quality Engineering (v1.1.0)
 
 [Documentation Hub](README.md) · [Features & Analysis](features-and-analysis.md) · [CLI & Automation](cli-and-automation.md) · [Contributing](../CONTRIBUTING.md) · [Install & Build](../INSTALL.md)
 
-This document describes **ToriGraph 1.0.0 (`GUI 1.0.0`)**'s repository layout, build and dependency graph, Windows COM/OLE and Zero-COM `.pptx` dataflow, GitHub Releases AutoUpdater with `SHA256SUMS.txt` verification, C++/Python testing and static-hygiene gates, version single-source-of-truth (SSOT), CI/CD release pipeline, and localization architecture.
+This document describes **ToriGraph 1.1.0 (`GUI 1.0.0`)**'s repository layout, build and dependency graph, Windows COM/OLE and Zero-COM `.pptx` dataflow, GitHub Releases AutoUpdater with `SHA256SUMS.txt` verification, C++/Python testing and static-hygiene gates, version single-source-of-truth (SSOT), CI/CD release pipeline, and localization architecture.
 
 ---
 
@@ -10,10 +10,10 @@ This document describes **ToriGraph 1.0.0 (`GUI 1.0.0`)**'s repository layout, b
 
 ```text
 ToriGraph/
-├── CMakeLists.txt              # Top-level CMake project & Version SSOT (1.0.0, 2026-12-10)
+├── CMakeLists.txt              # Top-level CMake project & Version SSOT (1.1.0, 2026-12-25)
 ├── CMakePresets.json           # Release & ASan presets
 ├── libscidavis/                # Core static library (GUI 1.0.0, Ribbon, plots, fitting, MatSci, RPC, OLE, PPTX, AutoUpdater, i18n)
-│   └── src/i18n/               # ja_dictionary.tsv (8,714 entries) & Qt resource
+│   └── src/i18n/               # ja_dictionary.tsv (8,780 entries) & Qt resource
 ├── scidavis/                   # Executable (ToriGraph.exe), scidavis_ole_test.exe, ja .ts, icons
 ├── fitPlugins/                 # 5 GSL nonlinear fit shared plugins
 ├── 3rdparty/                   # Bundled qwt5-qt5, qwtplot3d, liborigin, minigzip
@@ -43,7 +43,7 @@ ToriGraph/
 
 ## 3. UI Architecture (`GUI 1.0.0` Default + Optional Ribbon)
 
-- **`GUI 1.0.0` (`OriginStyleUiManager`, `OriginStyleMenus`, `OriginStyleToolbars`, `OriginStyleSideRail`)**: ToriGraph 1.0.0's default interface featuring classic dynamic menus, 4-edge toolbars (`Standard`, `Column`, `Format`, `Tools`, `2D Graphs`, `Graph`), left vertical dock side rail, live status bar (target indicator, selection stats, coordinates, clickable Auto Recalculate badge), and `GraphInspectorDock` (`Object Manager` + 4 live property tabs).
+- **`GUI 1.0.0` (`OriginStyleUiManager`, `OriginStyleMenus`, `OriginStyleToolbars`, `OriginStyleSideRail`)**: ToriGraph 1.1.0's default interface featuring classic dynamic menus, 4-edge toolbars (`Standard`, `Column`, `Format`, `Tools`, `2D Graphs`, `Graph`), left vertical dock side rail, live status bar (target indicator, selection stats, coordinates, clickable Auto Recalculate badge), `GraphMiniToolbar` direct-click popovers, `GraphInspectorDock` (synced `Object Manager` + live `GraphInspectorWidget` with 4 property tabs), and side-by-side `Table | Graph` tiling via `tileWindowsSideBySide()`.
 - **Live Switching (`setUiStyleByName`)**: Users and scripts can switch live between `gui_1_0_0` (**`GUI 1.0.0`**) and `torigraph` (7-tab Ribbon + `F11` Focus HUD + `Ctrl+K` Command Palette) via **View → UI Style**, `ConfigDialog`, `--ui-style`, `TORIGRAPH_UI_STYLE`, or `app.set_ui_style(..., persist=False)`.
 
 ---
@@ -76,12 +76,12 @@ flowchart TD
 ## 5. Testing & Quality Gate Architecture
 
 ### C++ Automated Regression Suite (`scidavis_ole_test.exe`)
-- **164 Total Suites across `Suites 1..166` (with Suites `54` and `140` unallocated)**:
+- **219 Total Suites across `Suites 1..221` (with Suites `54` and `140` unallocated)**:
   - **35 inline suites** (`1..35`) in `scidavis/src/ole_test.cpp`
-  - **129 modular suites** (`36..166`, skipping `54` and `140`) across **93 translation units** in `scidavis/src/`:
+  - **184 modular suites** (`36..139` and `141..221`, skipping `54` and `140`) across **148 translation units** in `scidavis/src/`:
     - `ole_test.cpp` (entry point + inline suites `1..35`)
     - 5 grouped modular files: `ole_test_suites_36_46.cpp`, `ole_test_suites_47_52.cpp`, `ole_test_suites_53_63.cpp`, `ole_test_suites_64_72.cpp`, `ole_test_suites_73_78.cpp`
-    - 87 per-suite files: `ole_test_suites_79.cpp` through `ole_test_suites_166.cpp` (excluding `140`)
+    - 142 per-suite files: `ole_test_suites_79.cpp` through `ole_test_suites_221.cpp` (excluding `140`)
   - All modular suites register in `scidavis/src/ole_test_common.h`, `kModularSuites[]` in `ole_test.cpp`, and `OLE_TEST_SRCS` + `_ole_suite_ids` in `scidavis/CMakeLists.txt`.
   - A `ModalWatchdog` (`kModalWatchdogMs = 20000`) fails runs if an unexpected modal dialog hangs.
 - **Parallel Execution (`dev.ps1 test -Parallel`)**: Enumerates `--list-suites`, isolates clipboard-touching suites into serial Bucket 0, and distributes remaining suites across parallel worker buckets.
@@ -95,7 +95,7 @@ flowchart TD
 ### Unified Developer Driver (`scripts/dev.ps1`) & Static Hygiene Gates
 - **Subcommands**: `configure`, `build`, `test`, `asan`, `py-test`, `smoke`, `lint`, `format` (`clang-format`), `cppcheck`, `tidy` (`clang-tidy`), `cache-stats`, `gate`, and `gate-parallel`.
 - **`dev.ps1 lint` executes 4 checks**:
-  1. `scripts/check_version.py` — Version SSOT consistency (`1.0.0`).
+  1. `scripts/check_version.py` — Version SSOT consistency (`1.1.0`).
   2. `scripts/check_ja_glossary.py` — Japanese dictionary formatting and terminology rules.
   3. `scripts/check_static_hygiene.py` — **8 static C++/Qt hygiene rules**:
      - `bare-qsettings`: Forbids bare `QSettings` outside central helpers (`ApplicationWindow::getSettings()` honours `TORIGRAPH_SETTINGS_INI`).
@@ -113,14 +113,14 @@ flowchart TD
 ## 6. Version SSOT & CI/CD Release Pipeline
 
 ### Version Single Source of Truth
-Root `CMakeLists.txt` (`project(scidavis VERSION 1.0.0)` and `TORIGRAPH_RELEASE_DATE "2026-12-10"`) is the sole canonical version source:
+Root `CMakeLists.txt` (`project(scidavis VERSION 1.1.0)` and `TORIGRAPH_RELEASE_DATE "2026-12-25"`) is the sole canonical version source:
 
 ```mermaid
 flowchart LR
-    CM["CMakeLists.txt (project VERSION 1.0.0 + TORIGRAPH_RELEASE_DATE)"] --> VCPP["libscidavis/src/version.cpp (generated from version.cpp.in)"]
+    CM["CMakeLists.txt (project VERSION 1.1.0 + TORIGRAPH_RELEASE_DATE)"] --> VCPP["libscidavis/src/version.cpp (generated from version.cpp.in)"]
     CM --> APP["scidavis.appdata.xml (generated)"]
     CM --> CHK["scripts/check_version.py (CI + CMake verify)"]
-    PY["python/torigraph/__init__.py (__version__ = 1.0.0)"] --> CHK
+    PY["python/torigraph/__init__.py (__version__ = 1.1.0)"] --> CHK
     PY --> TOML["python/pyproject.toml (dynamic version)"]
     ISS["installer/ToriGraph.iss (/DMyAppVersion)"] --> CHK
     BWI["scripts/build-windows-installer.ps1"] --> ISS
@@ -134,7 +134,7 @@ flowchart LR
   - **Pinned to `windows-2022`**: Avoids `windows-latest` (Server 2025 / newer MSVC STL) which breaks Qt 5.15 headers (`stdext` errors).
   - Verifies git tag matches CMake `VERSION` via `check_version.py --tag`.
   - Builds `scidavis`, `scidavis_ole_test`, and all 5 `fitPlugins`, then runs full `scidavis_ole_test.exe` and `pytest -m "not slow"` before packaging.
-  - Builds `dist/ToriGraph-1.0.0-win64-setup.exe` (Inno Setup 6), `dist/ToriGraph-1.0.0-win64-portable.zip`, and `dist/SHA256SUMS.txt` via `scripts/build-windows-installer.ps1`.
+  - Builds `dist/ToriGraph-1.1.0-win64-setup.exe` (Inno Setup 6), `dist/ToriGraph-1.1.0-win64-portable.zip`, and `dist/SHA256SUMS.txt` via `scripts/build-windows-installer.ps1`.
   - **Post-Install Verification Gate**: Runs `/VERYSILENT` install into temp directory, verifies `ToriGraph.exe` + `LICENSE` + `LICENSE-GPL-3.0.txt` + `THIRD_PARTY_LICENSES.md`, **rejects any `mkl_*.dll`**, verifies `HKCU\...\CLSID\{8E6B9541-3C74-4D28-A915-7D84E5A12001}\LocalServer32\ServerExecutable`, and installs the bundled Python wheel to verify `_discover_torigraph_executable()` and `tg.__version__`.
   - Uploads installer, portable ZIP, `SHA256SUMS.txt`, and detached `.pdb` symbols; publishes GitHub Release on real `v*` tag pushes.
 
@@ -145,5 +145,5 @@ flowchart LR
 ToriGraph ships exclusively in **English (`en`)** and **Japanese (`ja`)**, switchable live at runtime (`app.set_language('en'|'ja')`):
 
 1. **Qt Linguist Catalog**: `scidavis/translations/scidavis_ja.ts` compiled to `.qm` at build time.
-2. **`ToriGraphFullJapaneseTranslator` (`libscidavis/src/I18nJapanese.cpp`)**: Embedded translator backed by `libscidavis/src/i18n/ja_dictionary.tsv` (**8,714 entries**, UTF-8 `en<TAB>ja[<TAB>context]`) compiled into the `ja_dictionary` Qt resource.
+2. **`ToriGraphFullJapaneseTranslator` (`libscidavis/src/I18nJapanese.cpp`)**: Embedded translator backed by `libscidavis/src/i18n/ja_dictionary.tsv` (**8,780 entries**, UTF-8 `en<TAB>ja[<TAB>context]`) compiled into the `ja_dictionary` Qt resource.
 3. **Two-Stage Lookup & Runtime Glossary Normalization**: Context-qualified rows (`context + \x1f + source`) override context-free defaults; code-registered extra translations pass through `normalizeJapaneseGlossary()` using the same runtime-safe rules enforced on `ja_dictionary.tsv` by `scripts/check_ja_glossary.py`.

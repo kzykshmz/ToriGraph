@@ -1,10 +1,10 @@
-# トラブルシューティング & FAQ (v1.0.0)
+# トラブルシューティング & FAQ (v1.1.0)
 
 [English](troubleshooting.md) | **日本語**
 
 [← ドキュメント一覧](README.md) · [はじめてガイド](getting-started.ja.md) · [PowerPoint OLE](powerpoint-ole.ja.md) · [プロジェクト移行](origin-migration.ja.md)
 
-**ToriGraph 1.0.0（`GUI 1.0.0`）** で遭遇しやすい症状から該当セクションへすぐ移動できます。
+**ToriGraph 1.1.0（`GUI 1.0.0`）** で遭遇しやすい症状から該当セクションへすぐ移動できます。
 
 | 症状 | 主な原因 | 参照先 |
 |---|---|---|
@@ -25,7 +25,7 @@
 
 ### 「Windows によって PC が保護されました」（SmartScreen）が表示される
 - **原因:** 現在配布中の ToriGraph バイナリは有料 Authenticode 証明書で署名されていないため、初回ダウンロード・実行時に SmartScreen の確認画面が表示されます。
-- **対処:** 公式 [GitHub Releases](https://github.com/kzykshmz/ToriGraph/releases/latest) から入手したファイルであることを確認し、同ページの `SHA256SUMS.txt` と SHA-256 ハッシュ（PowerShell 例：`Get-FileHash ToriGraph-1.0.0-win64-setup.exe -Algorithm SHA256`）を照合した上で、**「詳細情報」→「実行」** をクリックしてください。出所不明のファイルでは絶対に回避しないでください。
+- **対処:** 公式 [GitHub Releases](https://github.com/kzykshmz/ToriGraph/releases/latest) から入手したファイルであることを確認し、同ページの `SHA256SUMS.txt` と SHA-256 ハッシュ（PowerShell 例：`Get-FileHash ToriGraph-1.1.0-win64-setup.exe -Algorithm SHA256`）を照合した上で、**「詳細情報」→「実行」** をクリックしてください。出所不明のファイルでは絶対に回避しないでください。
 
 ### 自動アップデータが GitHub ページを開く / 手動更新にフォールバックする
 - **仕組み:** **「ヘルプ」→「アップデートを確認…」**（および **「環境設定」→「オプション」→「全般」→「アップデート」**）は許可リストで検証された GitHub Releases API へ HTTPS（Windows WinINET / PAC プロキシ対応）で問い合わせます。起動時の自動チェックは 24 時間に 1 回へ自動的にスロットリングされます。
@@ -77,7 +77,7 @@
 - **対処:** 環境変数 `TORIGRAPH_EXE` に `ToriGraph.exe` のフルパスを設定するか、`exe_path=...` を渡してください。
 
 ### 接続時に `ToriGraphVersionWarning` が出る
-- **原因:** インストール済みの Python `torigraph` パッケージと起動中の `ToriGraph.exe` のバージョンが一致していません。
+- **原因:** インストール済みの Python `torigraph` パッケージと起動中の `ToriGraph.exe` のバージョンが一致していません（例：`1.1.0` と古い wheel）。
 - **対処:** 本体と同バージョンの wheel を再インストールする（`scripts/install-python-sdk.ps1` または `pip install -e ./python`）か、意図的に許容する場合は `check_version=False` を指定してください。
 
 ---
@@ -171,7 +171,7 @@
 2. **`1.0.0` 論文既定の描画スタイル:**
    - 新規 2D グラフは **1 px 四辺枠**、**4 px 主 / 2 px 副の内向き目盛り**、**透明背景**、**非太字 Arial**、**データの最前面描画**、**ページ密着ウィンドウ** が既定です。既存プロジェクトを開いた場合は元の外観が維持されます。
 3. **初回 `UserFunctions` `log()` 自動移行（`FormulaLogBase=10`）:**
-   - `1.0.0` では `log(x)` は常用対数（底 10）、`ln(x)` が自然対数です。初回起動時のみ過去の `QSettings` 内 `UserFunctions` の `log(` を `ln(` へ 1 度だけ変換し `FormulaLogBase=10` を記録するため、以降に新規登録した常用対数 `log(` 式はそのまま保持されます。
+   - `1.0.0+` では `log(x)` は常用対数（底 10）、`ln(x)` が自然対数です。初回起動時のみ過去の `QSettings` 内 `UserFunctions` の `log(` を `ln(` へ 1 度だけ変換し `FormulaLogBase=10` を記録するため、以降に新規登録した常用対数 `log(` 式はそのまま保持されます。
 4. **日時 ↔ 数値変換（JST 環境での `0.375` 日 / 9 時間差）:**
    - タイムゾーンずれのない現地時刻 `1970-01-01 00:00` を `0` 日として変換します（例：`2024-03-01 00:00` → `19783`）。旧バージョン（JST では `19782.625`）で数値化した列を再変換する場合は先に `0.375` を加算してください。
 5. **ヒストグラム曲線 X 座標（ビン中央値）:**

@@ -4,7 +4,7 @@
 
 [← ドキュメント一覧](README.md) · [はじめてガイド](getting-started.ja.md) · [トラブルシューティング](troubleshooting.ja.md)
 
-ToriGraph 1.0.0（`GUI 1.0.0`）は、Windows OLE（`ToriGraph.Graph.1`）を使って Microsoft PowerPoint（`.pptx`）スライドへ **編集可能なベクターグラフ** を埋め込みます。静止画（PNG / EMF）の貼り付けとは異なり、埋め込まれたグラフには元データやプロジェクト状態が保持されるため、後から PowerPoint 上でダブルクリックするだけで ToriGraph が開き、曲線・軸・数値をそのまま再編集できます。
+ToriGraph 1.1.0（`GUI 1.0.0`）は、Windows OLE（`ToriGraph.Graph.1`）を使って Microsoft PowerPoint（`.pptx`）スライドへ **編集可能なベクターグラフ** を埋め込みます。静止画（PNG / EMF）の貼り付けとは異なり、埋め込まれたグラフには元データやプロジェクト状態が保持されるため、後から PowerPoint 上でダブルクリックするだけで ToriGraph が開き、曲線・軸・数値をそのまま再編集できます。
 
 ---
 
@@ -12,7 +12,7 @@ ToriGraph 1.0.0（`GUI 1.0.0`）は、Windows OLE（`ToriGraph.Graph.1`）を使
 
 ```mermaid
 flowchart LR
-    subgraph ToriGraph["ToriGraph 1.0.0 (GUI 1.0.0 / ヘッドレス)"]
+    subgraph ToriGraph["ToriGraph 1.1.0 (GUI 1.0.0 / ヘッドレス)"]
         G["グラフウィンドウ + データテーブル"]
     end
 

@@ -2,9 +2,9 @@
 
 [Repository Overview (English)](../README.md) | [リポジトリ概要 (日本語)](../README.ja.md)
 
-Welcome to the **ToriGraph 1.0.0 (`GUI 1.0.0`)** documentation hub. Guides are organized below by role so you can jump straight to the workflow you need—whether you are plotting your first dataset in **`GUI 1.0.0`**, creating editable PowerPoint slides, migrating `.opju`/`.opj` projects, automating figures from Python, or contributing C++/Python code.
+Welcome to the **ToriGraph 1.1.0 (`GUI 1.0.0`)** documentation hub. Guides are organized below by role so you can jump straight to the workflow you need—whether you are plotting your first dataset with direct-click editing and side-by-side tiling in **`GUI 1.0.0`**, creating editable PowerPoint slides, migrating `.opju`/`.opj` projects, automating figures from Python, or contributing C++/Python code.
 
-**ToriGraph 1.0.0（`GUI 1.0.0`）** の総合ドキュメント案内です。**`GUI 1.0.0`** での初めての作図・PowerPoint 編集可能 OLE スライド作成・`.opju`/`.opj` プロジェクト移行・Python 自動化・開発コントリビュートの目的別に、日本語・英語の両方から必要な資料へすぐアクセスできます。
+**ToriGraph 1.1.0（`GUI 1.0.0`）** の総合ドキュメント案内です。**`GUI 1.0.0`** での直接クリック編集・左右並置レイアウトを使った初めての作図・PowerPoint 編集可能 OLE スライド作成・`.opju`/`.opj` プロジェクト移行・Python 自動化・開発コントリビュートの目的別に、日本語・英語の両方から必要な資料へすぐアクセスできます。
 
 ---
 
@@ -56,12 +56,12 @@ Welcome to the **ToriGraph 1.0.0 (`GUI 1.0.0`)** documentation hub. Guides are o
 
 | Document | Lang | What You Will Learn / 内容 |
 | --- | --- | --- |
-| [Architecture Overview](architecture.md) | EN | Codebase layout (`v1.0.0`, `GUI 1.0.0`), Qt5/GSL/muParser/netlib BLAS dependencies, OLE & Zero-COM `.pptx` dataflow, **AutoUpdater `SHA256SUMS.txt`**, **164 C++ regression suites (`Suites 1..166`)**, ASan, and CI/CD pipelines |
+| [Architecture Overview](architecture.md) | EN | Codebase layout (`v1.1.0`, `GUI 1.0.0`), Qt5/GSL/muParser/netlib BLAS dependencies, OLE & Zero-COM `.pptx` dataflow, **AutoUpdater `SHA256SUMS.txt`**, **219 C++ regression suites (`Suites 1..221`)**, ASan, and CI/CD pipelines |
 | [Building & Packaging Guide](../INSTALL.md) | EN | Windows (`micromamba` `.deps` + `scripts/dev.ps1`, `vcpkg`), Linux/macOS builds, CMake options, Version SSOT, and Inno Setup installer packaging |
 | [Contributing Guide](../CONTRIBUTING.md) | EN | Development workflow, C++ (`ole_test`) and Python (`pytest-xdist`) test authoring, ASan, static hygiene gates, and Japanese dictionary (`ja_dictionary.tsv`) updates |
 | [Agent Conventions (`AGENTS.md`)](../AGENTS.md) | JA | AI エージェント・サブエージェント向け開発規約と安全条件（`TORIGRAPH_NO_OLE_REGISTER=1` 等） |
-| [Changelog](../ChangeLog.md) | EN / JA | Release notes for `v1.0.0` (`GUI 1.0.0`), prior `v3.x`/`v2.x` history, and compatibility notices |
-| [Security Policy](../SECURITY.md) | EN | Supported versions (`1.0.x`), security model, and private vulnerability reporting |
+| [Changelog](../ChangeLog.md) | EN / JA | Release notes for `v1.1.0`, `v1.0.0` (`GUI 1.0.0`), prior `v3.x`/`v2.x` history, and compatibility notices |
+| [Security Policy](../SECURITY.md) | EN | Supported versions (`1.1.x`), security model, and private vulnerability reporting |
 | [Code of Conduct](../CODE_OF_CONDUCT.md) | EN | Community standards (Contributor Covenant v2.1) |
 
 ---

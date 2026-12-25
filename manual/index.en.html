@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ToriGraph 1.0.0 Quick Guide</title>
+<title>ToriGraph 1.1.0 Quick Guide</title>
 <style>
   :root {
     --bg: #ffffff;
@@ -112,7 +112,7 @@
 </head>
 <body>
 
-<h1>ToriGraph 1.0.0 Quick Guide (GUI 1.0.0)</h1>
+<h1>ToriGraph 1.1.0 Quick Guide (GUI 1.0.0)</h1>
 <p class="lead">Fast scientific plotting, materials &amp; curve analysis, 600 DPI journal formatting, editable PowerPoint OLE slides, and GitHub Releases updates. Press <kbd>F1</kbd> anytime to open this guide.</p>
 
 <div class="note">
@@ -120,7 +120,8 @@
 </div>
 
 <h2>1. GUI 1.0.0 Workspace &amp; Interface Switching</h2>
-<p>ToriGraph 1.0.0 opens by default in <b>GUI 1.0.0</b>: a context-sensitive classic menu bar paired with 4-edge dockable/floatable toolbars (Standard, Column, Format, ToriGraph, Tools, 2D Graphs, Graph, Object Edit), a left side rail (Project Explorer <kbd>Alt</kbd>+<kbd>1</kbd>, Results Log <kbd>Alt</kbd>+<kbd>2</kbd>, Command Window <kbd>Alt</kbd>+<kbd>3</kbd>), and the right-hand Object Manager / Graph Inspector dock (<kbd>Alt</kbd>+<kbd>8</kbd>).</p>
+<p>ToriGraph 1.1.0 opens by default in <b>GUI 1.0.0</b>: a context-sensitive classic menu bar paired with 4-edge dockable/floatable toolbars (Standard, Column, Format, ToriGraph, Tools, 2D Graphs, Graph, Object Edit), a left side rail (Project Explorer <kbd>Alt</kbd>+<kbd>1</kbd>, Results Log <kbd>Alt</kbd>+<kbd>2</kbd>, Command Window <kbd>Alt</kbd>+<kbd>3</kbd>), and the right-hand Object Manager + Live Property Inspector dock (<code>290 px</code>, <kbd>Alt</kbd>+<kbd>8</kbd>).</p>
+<p><b>New in v1.1.0</b>: The Object Manager + Live Property Inspector (<code>290 px</code>) auto-expands when editing graphs. Plotting from a worksheet automatically applies non-overlapping <b>Table | Graph side-by-side tiling</b> (also available from the <b>Window</b> menu and the Standard toolbar split-view button).</p>
 <div class="tabs-bar">
   <span class="tab-pill">File</span>
   <span class="tab-pill">Edit</span>
@@ -152,10 +153,12 @@
   <li>Select X/Y columns (right-click a header &rarr; <b>Set Column(s) As</b> &rarr; <b>X</b> / <b>Y</b>, or leave default selection to plot all Y columns against X).</li>
   <li>Click a plot button on the <b>2D Graphs</b> toolbar (bottom/left edge) or choose a plot type from the <b>Insert</b> / <b>Plot</b> menu (Line + Symbol, Scatter, Stacked / 100% Stacked Bars, Polar, Contour/Heatmap, 3D Surface, etc.).</li>
 </ol>
-<p class="note">New 2D graphs in v1.0.0 use journal defaults automatically: 1 px square plot frame, 4 px major / 2 px minor inward ticks on all four sides, transparent canvas/layer backgrounds, Arial typography, data points drawn in front of axes, and snug graph windows.</p>
+<p class="note">New 2D graphs since v1.0.0 (including 1.1.0) use journal defaults automatically: 1 px square plot frame, 4 px major / 2 px minor inward ticks on all four sides, transparent canvas/layer backgrounds, Arial typography, data points drawn in front of axes, and snug graph windows.</p>
 
-<h2>4. Journal &amp; Slide Presets, Inspector &amp; Fitting</h2>
+<h2>4. Journal &amp; Slide Presets, Direct Editing, Inspector &amp; Fitting</h2>
 <ul>
+  <li><b>1-Click Direct Editing (v1.1.0)</b>: Hovering graph elements shows a <code>#2563EB</code> highlight and pointing-hand cursor. Single-click to edit <b>4 borders</b> (scale, step, line width, inward ticks, Log10), <b>tick numbers</b> (font, size with 4-axis sync, B/I, color), <b>axis/plot titles</b>, <b>legend rows</b> (including line+symbol style), and <b>text annotations</b> (<code>x₂</code>, <code>x²</code>, Greek <code>αβγ</code>, and typography).</li>
+  <li><b>Auto-Expanding Inspector (<code>290 px</code>)</b>: The right-hand <b>Object Manager + Live Property Inspector</b> dock auto-expands during graph editing for live updates.</li>
   <li><b>Journal (ISIJ 85 mm)</b>: Apply <b>ISIJ 85mm</b> from the top of the right-hand <b>Object Manager / Graph Inspector</b> dock (or the optional <b>ToriGraph</b> toolbar / <b>Format</b> menu) to set 85 &times; 85 mm sizing, Arial typography, inward box ticks, and 600 DPI defaults at once.</li>
   <li><b>Lab Slide (18pt)</b>: Choose <b>Slide (18pt)</b> in the Inspector (<code>lab_slide_83mm</code>) to prepare an <b>83.3 mm</b> square graph with 12.9 pt Arial. Placing it via <b>Send to PowerPoint (.pptx)...</b> (default <b>140%</b> paste scale) renders cleanly at <b>18 pt</b> on a 16:9 slide.</li>
   <li><b>Fine Control &amp; Analysis</b>: Adjust axis ranges, fractional curve widths (e.g., <code>0.5 px</code>), reference lines, colormap palettes, zoom insets (including double-Y right-axis mapping), and drop lines from the Inspector or by double-clicking curves/axes. Open <b>Nonlinear Curve Fit</b> with <kbd>Ctrl</kbd>+<kbd>Y</kbd> or browse 20 built-in materials science sample datasets in <b>Learning Center</b> (<kbd>F11</kbd>).</li>
@@ -188,7 +191,7 @@
 
 <h2>7. Importing .opju / .opj Project Files</h2>
 <table>
-  <tr><th>File / Workflow</th><th>Where to Find It in ToriGraph 1.0.0</th></tr>
+  <tr><th>File / Workflow</th><th>Where to Find It in ToriGraph 1.1.0</th></tr>
   <tr><td>Import <code>.opju</code> / <code>.opj</code> Projects</td><td>Drag &amp; drop onto ToriGraph, or use <b>File</b> &rarr; <b>Import</b> &rarr; <b>Import Origin Project (.opj/.opju)...</b> (<code>.opju</code> is built in; legacy <code>.opj</code>/<code>.ogw</code>/<code>.ogm</code>/<code>.ogg</code>/<code>.org</code> require <code>-DORIGIN_IMPORT=ON</code>). Imports worksheets, Long Name/Units/Comments, matrices, notes, folders, and 2D multi-layer graphs. Inspect imported styling afterward as exact visual parity varies.</td></tr>
   <tr><td>Set Column Values / Plot Details</td><td><kbd>Ctrl</kbd>+<kbd>Q</kbd> or double-click <code>F(x)=</code> for column formulas; double-click curves or axes (or use the right-hand Object Manager) for Plot Details and Axis settings.</td></tr>
 </table>
@@ -199,7 +202,7 @@
 <p><b>Double-clicking a PowerPoint graph does not open ToriGraph</b>: Click <b>Help</b> &rarr; <b>Repair PowerPoint Link (OLE Registration)...</b>, restart PowerPoint, and try again (for portable ZIP builds, run <code>powershell -ExecutionPolicy Bypass -File scripts\register-ole.ps1 -Mode Install</code>).</p>
 <p><b>Settings Backup &amp; Reset</b>: Use <b>Edit</b> &rarr; <b>Export Settings... / Import Settings... / Reset Settings...</b> to back up or migrate settings via an INI file.</p>
 <div class="note">
-  <b>Python Automation SDK (<code>torigraph 1.0.0</code>)</b>: Automates headless plotting, curve fitting, layout diagnostics, and Zero-COM <code>.pptx</code> deck generation across 248 JSON-RPC 2.0 methods (<code>python/README.en.md</code>).
+  <b>Python Automation SDK (<code>torigraph 1.1.0</code>)</b>: Automates headless plotting, curve fitting, layout diagnostics, and Zero-COM <code>.pptx</code> deck generation across 248 JSON-RPC 2.0 methods (<code>python/README.en.md</code>).
 </div>
 
 </body>

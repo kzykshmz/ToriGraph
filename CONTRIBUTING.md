@@ -35,11 +35,11 @@ Thank you for contributing to ToriGraph! This guide covers the codebase layout, 
 # Configure + incremental Release build (PCH + sccache + detached .pdb)
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
 
-# Run specific C++ regression suite(s) (36..139, 141..166, comma-separated; 54 and 140 unallocated)
+# Run specific C++ regression suite(s) (36..139, 141..221, comma-separated; 54 and 140 unallocated)
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 40,77,78
 
-# Run all 164 C++ regression suites in parallel buckets (clipboard suites serialized)
+# Run all 219 C++ regression suites in parallel buckets (clipboard suites serialized)
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Parallel
 
 # Run MSVC AddressSanitizer in isolated build-asan/
@@ -87,19 +87,19 @@ All PRs should pass `scripts/dev.ps1 lint` and conform to:
 
 ## 5. Adding C++ Regression Tests (`scidavis_ole_test`)
 
-`scidavis_ole_test` runs **164 regression suites** (`1..166`, skipping `54` and `140` which were never allocated) split across **93 translation units** (`ole_test*.cpp`) in `scidavis/src/`:
+`scidavis_ole_test` runs **219 regression suites** (`1..221`, skipping `54` and `140` which were never allocated) split across **148 translation units** (`ole_test*.cpp`) in `scidavis/src/`:
 
 - **Legacy inline suites (`1..35`)**: inside [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp) (run via `--legacy-only`).
-- **Modular suites (`36..139` and `141..166`; 129 suites)**:
+- **Modular suites (`36..139` and `141..221`; 184 suites)**:
   - Grouped modules: `ole_test_suites_36_46.cpp`, `47_52.cpp`, `53_63.cpp`, `64_72.cpp`, `73_78.cpp`
-  - Per-suite modules: `ole_test_suites_79.cpp` through `ole_test_suites_166.cpp` (excluding `140`)
+  - Per-suite modules: `ole_test_suites_79.cpp` through `ole_test_suites_221.cpp` (excluding `140`)
 
-To add a new suite (e.g. Suite `167`):
+To add a new suite (e.g. Suite `222`):
 
-1. Create a new file `scidavis/src/ole_test_suites_167.cpp` (do not bloat `ole_test.cpp`) implementing `int runSuite167... (ApplicationWindow *)`.
+1. Create a new file `scidavis/src/ole_test_suites_222.cpp` (do not bloat `ole_test.cpp`) implementing `int runSuite222... (ApplicationWindow *)`.
 2. Declare the entry point in [`scidavis/src/ole_test_common.h`](scidavis/src/ole_test_common.h).
-3. Register `{ 167, "runSuite167...", &runSuite167... }` in `kModularSuites[]` in [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp).
-4. Add `"src/ole_test_suites_167.cpp"` to `OLE_TEST_SRCS` and append `167` to `_ole_suite_ids` in [`scidavis/CMakeLists.txt`](scidavis/CMakeLists.txt).
+3. Register `{ 222, "runSuite222...", &runSuite222... }` in `kModularSuites[]` in [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp).
+4. Add `"src/ole_test_suites_222.cpp"` to `OLE_TEST_SRCS` and append `222` to `_ole_suite_ids` in [`scidavis/CMakeLists.txt`](scidavis/CMakeLists.txt).
 5. If the new suite touches the Windows system clipboard, add its suite ID to `$serialClipboardSet` in [`scripts/dev.ps1`](scripts/dev.ps1) so `test -Parallel` keeps clipboard access serialized.
 
 ---
@@ -120,7 +120,7 @@ Tests live in `python/tests/` and are executed with `scripts/dev.ps1 py-test` (o
 
 ToriGraph supports English (`en`) and Japanese (`ja`) with live UI switching:
 
-1. **Primary dictionary**: [`libscidavis/src/i18n/ja_dictionary.tsv`](libscidavis/src/i18n/ja_dictionary.tsv) (8,714 verified entries; UTF-8 TSV format: `english<TAB>japanese[<TAB>QtContext]`).
+1. **Primary dictionary**: [`libscidavis/src/i18n/ja_dictionary.tsv`](libscidavis/src/i18n/ja_dictionary.tsv) (8,780 verified entries; UTF-8 TSV format: `english<TAB>japanese[<TAB>QtContext]`).
 2. **Runtime translator**: `ToriGraphFullJapaneseTranslator` in [`libscidavis/src/I18nJapanese.cpp`](libscidavis/src/I18nJapanese.cpp) loads the TSV, applies context overrides (`registerContextTranslation`) and programmatic entries (`registerExtraTranslation`), and normalizes terminology via `normalizeGlossary`.
 3. **Glossary gate**: Whenever you edit Japanese translations, run:
    ```powershell

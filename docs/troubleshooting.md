@@ -1,10 +1,10 @@
-# Troubleshooting & FAQ (v1.0.0)
+# Troubleshooting & FAQ (v1.1.0)
 
 **English** | [日本語](troubleshooting.ja.md)
 
 [← Documentation Hub](README.md) · [Getting Started](getting-started.md) · [PowerPoint OLE](powerpoint-ole.md) · [Project Migration](origin-migration.md)
 
-Use the quick triage table below to jump straight to the issue you are seeing in **ToriGraph 1.0.0 (`GUI 1.0.0`)**.
+Use the quick triage table below to jump straight to the issue you are seeing in **ToriGraph 1.1.0 (`GUI 1.0.0`)**.
 
 | Symptom | Likely Cause | Jump To |
 |---|---|---|
@@ -25,7 +25,7 @@ Use the quick triage table below to jump straight to the issue you are seeing in
 
 ### Windows shows *"Windows protected your PC"* (SmartScreen)
 - **Cause:** Released ToriGraph binaries are currently unsigned with a paid Authenticode certificate, so Microsoft SmartScreen warns on first download/execution.
-- **Fix:** Confirm the installer or portable ZIP came from the official [GitHub Releases](https://github.com/kzykshmz/ToriGraph/releases/latest) page, verify its SHA-256 against the release's `SHA256SUMS.txt` (e.g., via PowerShell `Get-FileHash ToriGraph-1.0.0-win64-setup.exe -Algorithm SHA256`), then click **More info** → **Run anyway**. Never bypass SmartScreen for files from unknown sources.
+- **Fix:** Confirm the installer or portable ZIP came from the official [GitHub Releases](https://github.com/kzykshmz/ToriGraph/releases/latest) page, verify its SHA-256 against the release's `SHA256SUMS.txt` (e.g., via PowerShell `Get-FileHash ToriGraph-1.1.0-win64-setup.exe -Algorithm SHA256`), then click **More info** → **Run anyway**. Never bypass SmartScreen for files from unknown sources.
 
 ### Auto-updater opens GitHub Releases or reports a verification fallback
 - **How it works:** **Help → Check for Updates…** (and **Preferences → Options → General → Updates**) queries the GitHub Releases API over HTTPS using a strict URL allow-list and Windows WinINET / PAC proxy settings. Startup checks are automatically throttled to once per 24 hours.
@@ -77,7 +77,7 @@ Use the quick triage table below to jump straight to the issue you are seeing in
 - **Fix:** Set `TORIGRAPH_EXE` to the full path of `ToriGraph.exe`, or pass `tg.launch(exe_path=r"C:\path\to\ToriGraph.exe")`.
 
 ### `ToriGraphVersionWarning` appears on connect/launch
-- **Cause:** The installed `torigraph` Python package version does not match the running `ToriGraph.exe` version (for example, `1.0.0` vs an older wheel).
+- **Cause:** The installed `torigraph` Python package version does not match the running `ToriGraph.exe` version (for example, `1.1.0` vs an older wheel).
 - **Fix:** Reinstall the SDK bundled with your ToriGraph version (e.g., `scripts/install-python-sdk.ps1` or `pip install -e ./python`), or pass `check_version=False` if you intentionally want to silence the warning across compatible versions.
 
 ---
@@ -167,14 +167,14 @@ Use the quick triage table below to jump straight to the issue you are seeing in
 
 ## 8. `1.0.0` Migration & Numerical Behavior Notes
 
-These intentional updates affect compatibility and numerical comparisons when upgrading to **ToriGraph 1.0.0 (`GUI 1.0.0`)**:
+These intentional updates affect compatibility and numerical comparisons when upgrading to **ToriGraph 1.0.0+ (`GUI 1.0.0`)**:
 
 1. **Default UI Style (`GUI 1.0.0`):**
    - Clean installs launch in **`GUI 1.0.0`** (classic menus + 4-edge toolbars + left dock side rail). Switch anytime via **View → UI Style** (`--ui-style torigraph` / `gui_1_0_0`, or `app.set_ui_style(..., persist=False)` for non-persistent previewing).
 2. **`1.0.0` Journal Graph Defaults:**
    - New 2D graphs default to a **1 px box frame**, **4 px major / 2 px minor inward ticks**, **transparent layer/canvas backgrounds**, **non-bold Arial**, **data points drawn in front of axes**, and **snug graph windows**. Legacy projects keep their saved appearance.
 3. **One-Time `UserFunctions` `log()` Migration (`FormulaLogBase=10`):**
-   - In ToriGraph `1.0.0`, `log(x)` is base-10 and `ln(x)` is natural logarithm. On first launch, ToriGraph migrates legacy saved `UserFunctions` formulas from `log(` to `ln(` once and records `FormulaLogBase=10` so any new base-10 `log(` formulas you define afterward are never rewritten.
+   - In ToriGraph `1.0.0+`, `log(x)` is base-10 and `ln(x)` is natural logarithm. On first launch, ToriGraph migrates legacy saved `UserFunctions` formulas from `log(` to `ln(` once and records `FormulaLogBase=10` so any new base-10 `log(` formulas you define afterward are never rewritten.
 4. **Date/Time ↔ Number Conversion (`0.375` day / 9-hour difference in JST):**
    - Conversion between Datetime and Numeric columns (and reading datetime columns numerically in `F(x)=`) uses wall-clock **`1970-01-01 00:00`** without timezone offsets (e.g., `2024-03-01 00:00` → `19783`). Older versions used local timezone epoch (`19782.625` in JST). If reconverting legacy numeric serials from JST, add `0.375` first.
 5. **Histogram Curve X Coordinates (Bin Center):**

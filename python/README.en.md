@@ -1,10 +1,10 @@
-# ToriGraph Python Automation SDK (`torigraph 1.0.0`)
+# ToriGraph Python Automation SDK (`torigraph 1.1.0`)
 
 **English** | [日本語](README.md)
 
 Related documentation: [ToriGraph Main README (English)](../README.md) · [CLI & Automation Reference](../docs/cli-and-automation.md) · [PowerPoint OLE & `.pptx` Guide](../docs/powerpoint-ole.md)
 
-`torigraph` (v1.0.0) is the official client SDK for automating **every operation** in **ToriGraph 1.0.0** deterministically, headlessly, and non-interactively from Python scripts and AI agents (`248` cataloged JSON-RPC 2.0 methods across `13` domains).
+`torigraph` (v1.1.0) is the official client SDK for automating **every operation** in **ToriGraph 1.1.0** deterministically, headlessly, and non-interactively from Python scripts and AI agents (`248` cataloged JSON-RPC 2.0 methods across `13` domains).
 
 - **Zero Core Dependencies (except `to_pptx`)**: `import torigraph as tg` and all plotting/analysis RPCs load immediately using only the Python 3.8+ standard library (`python-pptx` is only required when calling the PowerPoint `.pptx` generator `to_pptx()`).
 - **Zero-Friction NumPy / Pandas / Polars / `pathlib.Path` Support**: Duck-typed support for `np.ndarray`, `pd.DataFrame` (automatic preservation and round-tripping of `df.attrs["units"]` / `"long_names"`), and `pl.DataFrame`.
@@ -298,7 +298,7 @@ The second positional argument normally specifies the X column name; only when b
 
 Both `tg.launch()` and `tg.connect_or_launch()` default to `language=None`, preserving the user's configured ToriGraph UI language (Japanese on a fresh install). Scripts that depend on localized labels in generated plots should pass `language="ja"` or `language="en"` explicitly. `tg.connect()` never changes the language of an existing session.
 
-ToriGraph 1.0.0 starts in **`GUI 1.0.0`** (classic menus + 4-edge toolbars) by default. You can inspect or switch the live interface style between `GUI 1.0.0` (`"gui_1_0_0"` / `"origin"`) and the optional **ToriGraph Ribbon UI** (`"torigraph"`) with `app.get_ui_style()` / `app.set_ui_style("gui_1_0_0", persist=False)`, or pass `extra_args=["--ui-style=gui_1_0_0"]` / `["--ui-style=torigraph"]` to `tg.launch()`. Non-persisting switches (`persist=False`) leave the user's saved `UiStyle` setting untouched.
+ToriGraph 1.1.0 starts in **`GUI 1.0.0`** (classic menus + 4-edge toolbars) by default. You can inspect or switch the live interface style between `GUI 1.0.0` (`"gui_1_0_0"` / `"origin"`) and the optional **ToriGraph Ribbon UI** (`"torigraph"`) with `app.get_ui_style()` / `app.set_ui_style("gui_1_0_0", persist=False)`, or pass `extra_args=["--ui-style=gui_1_0_0"]` / `["--ui-style=torigraph"]` to `tg.launch()`. Non-persisting switches (`persist=False`) leave the user's saved `UiStyle` setting untouched.
 
 ### Style Presets (`isij_style` / `lab_slide_style` / `slide_style`)
 

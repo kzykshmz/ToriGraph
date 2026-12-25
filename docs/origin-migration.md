@@ -4,7 +4,7 @@
 
 [← Documentation Hub](README.md) · [Getting Started](getting-started.md) · [PowerPoint OLE](powerpoint-ole.md) · [Troubleshooting](troubleshooting.md)
 
-This guide helps researchers transitioning from `.opju` / `.opj` workflows to **ToriGraph 1.0.0 (`GUI 1.0.0`)**—covering `.opju` and `.opj` project import, English/Japanese terminology mapping, and key `1.0.0` workflow notes.
+This guide helps researchers transitioning from `.opju` / `.opj` workflows to **ToriGraph 1.1.0 (`GUI 1.0.0`)**—covering `.opju` and `.opj` project import, English/Japanese terminology mapping, key `1.0.0` defaults, and `v1.1.0` editing ergonomics (1-click direct graph editing, auto-expanding Object Manager + Live Property Inspector, and side-by-side `Table | Graph` tiling).
 
 ---
 
@@ -67,3 +67,5 @@ Every ToriGraph build includes a native `.opju` importer (`ImportOPJU`) supporti
    ToriGraph converts dates to numeric days using wall-clock `1970-01-01 00:00` without timezone shifts (unlike Julian day offsets). See [Troubleshooting](troubleshooting.md#8-compatibility--numerical-behavior-notes) if exchanging numeric date serials.
 6. **Project File Format:**
    ToriGraph saves projects as **`.sciprj`** (or compressed **`.sciprj.gz`**). `.opju` and `.opj` files are imported into a ToriGraph project rather than edited in place.
+7. **`v1.1.0` Direct Editing & Workspace Ergonomics:**
+   ToriGraph `1.1.0` adds 1-click direct graph editing popovers, an auto-expanding **Object Manager** synced with the live **Property Inspector**, and side-by-side **`Table | Graph`** tiling so imported projects and source worksheets can be refined together without modal dialog trips.

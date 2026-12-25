@@ -1,10 +1,10 @@
-# ToriGraph Python 自動化 SDK (`torigraph 1.0.0`)
+# ToriGraph Python 自動化 SDK (`torigraph 1.1.0`)
 
 [English](README.en.md) | **日本語**
 
 関連ドキュメント: [ToriGraph 本体 README (日本語)](../README.ja.md) · [CLI & 自動化リファレンス (日本語)](../docs/cli-and-automation.ja.md) · [PowerPoint OLE & `.pptx` ガイド (日本語)](../docs/powerpoint-ole.ja.md)
 
-`torigraph`（v1.0.0）は、科学グラフ作成・データ解析ソフトウェア **ToriGraph 1.0.0** の**すべての操作**を Python スクリプトおよび AI エージェントからヘッドレス・非対話・再現性高く自動実行するための公式クライアント SDK です（13 ドメイン・248 カタログ済み JSON-RPC 2.0 メソッド対応）。
+`torigraph`（v1.1.0）は、科学グラフ作成・データ解析ソフトウェア **ToriGraph 1.1.0** の**すべての操作**を Python スクリプトおよび AI エージェントからヘッドレス・非対話・再現性高く自動実行するための公式クライアント SDK です（13 ドメイン・248 カタログ済み JSON-RPC 2.0 メソッド対応）。
 
 - **コア依存ゼロ（`to_pptx` 除く）**: `import torigraph as tg` およびすべてのグラフ作成・解析 RPC は Python 3.8+ 標準ライブラリのみで即時ロードされます（PowerPoint `.pptx` 生成機能 `to_pptx()` を呼び出す場合のみ追加で `python-pptx` パッケージが必要です）。
 - **NumPy / Pandas / Polars / `pathlib.Path` 変換不要の直接入出力**: `np.ndarray`, `pd.DataFrame`（`df.attrs["units"]` / `"long_names"` 自動保持・往復変換）, `pl.DataFrame` をダックタイピングで直接入出力できます。
@@ -297,7 +297,7 @@ g = app.plot_xy(strain, stress)                        # 位置引数でも可(�
 
 `tg.launch()` と `tg.connect_or_launch()` の `language` の既定は `None` で、起動した ToriGraph の言語を変えません（利用者の設定のまま。新規インストール直後では日本語）。グラフの文字列を言語に合わせたいスクリプトは `language="ja"` か `"en"` を明示してください。`tg.connect()` で既存のセッションにつないだときは、言語は変えません。
 
-ToriGraph 1.0.0 の標準 UI は **`GUI 1.0.0`**（クラシックメニュー＋4 辺ツールバー）です。実行中の UI スタイルは `app.get_ui_style()` / `app.set_ui_style("gui_1_0_0", persist=False)` で `GUI 1.0.0`（`"gui_1_0_0"` / `"origin"`）と任意の **ToriGraph リボン UI**（`"torigraph"`）の間で動的に切り替えられ、`tg.launch(extra_args=["--ui-style=gui_1_0_0"])` のような起動引数も指定できます（`persist=False` では保存済みのユーザー設定を変更しません）。
+ToriGraph 1.1.0 の標準 UI は **`GUI 1.0.0`**（クラシックメニュー＋4 辺ツールバー）です。実行中の UI スタイルは `app.get_ui_style()` / `app.set_ui_style("gui_1_0_0", persist=False)` で `GUI 1.0.0`（`"gui_1_0_0"` / `"origin"`）と任意の **ToriGraph リボン UI**（`"torigraph"`）の間で動的に切り替えられ、`tg.launch(extra_args=["--ui-style=gui_1_0_0"])` のような起動引数も指定できます（`persist=False` では保存済みのユーザー設定を変更しません）。
 
 ### スタイルプリセット (`isij_style` / `lab_slide_style` / `slide_style`)
 
