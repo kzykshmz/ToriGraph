@@ -875,26 +875,43 @@ void GraphMiniToolbar::ensureEventFilterInstalled()
     }
 }
 
+namespace {
+QElapsedTimer &keyboardExitGraceClock()
+{
+    static QElapsedTimer clock;
+    return clock;
+}
+
+bool isInKeyboardExitGrace()
+{
+    return keyboardExitGraceClock().isValid() && keyboardExitGraceClock().elapsed() < 350;
+}
+} // namespace
+
 void GraphMiniToolbar::schedulePopup(const QPoint &globalPos)
 {
     if (d_keyboard_mode) {
         // Do NOT flush here: popupFor*() already updated d_target/d_graph/d_axis_id/d_legend.
         // Hide before changing window flags and restore activation to the graph window so X11
-        // does not deliver a delayed WindowDeactivate after d_popup_pending is armed.
+        // and Win32 do not cancel d_popup_pending via a delayed deactivate event.
         const QPointer<QWidget> back = d_return_focus;
+        QWidget *hostWin = (back && back->window()) ? back->window()
+                         : (d_graph && d_graph->window()) ? d_graph->window()
+                                                          : nullptr;
         d_return_focus.clear();
         if (QWidget *fw = QApplication::focusWidget(); fw && (fw == this || isAncestorOf(fw)))
             fw->clearFocus();
         d_keyboard_mode = false;
         d_activating = false;
+        keyboardExitGraceClock().start();
+        if (hostWin)
+            hostWin->activateWindow();
         if (isVisible())
             hide();
         if (!(windowFlags() & Qt::WindowDoesNotAcceptFocus))
             setAcceptsFocus(false);
-        if (back) {
-            if (QWidget *win = back->window())
-                win->activateWindow();
-        }
+        if (hostWin)
+            hostWin->activateWindow();
     }
     d_scheduled_global_pos = globalPos;
     d_press_origin_global = globalPos;
@@ -3229,16 +3246,24 @@ bool GraphMiniToolbar::enterKeyboardFocus()
 void GraphMiniToolbar::leaveKeyboardFocus(bool returnFocus)
 {
     const QPointer<QWidget> back = d_return_focus;
+    QWidget *hostWin = (back && back->window()) ? back->window()
+                     : (d_graph && d_graph->window()) ? d_graph->window()
+                                                      : nullptr;
+    const bool wasKeyboard = d_keyboard_mode;
     d_return_focus.clear();
     d_keyboard_mode = false;
     d_activating = false;
+    if (wasKeyboard) {
+        keyboardExitGraceClock().start();
+        if (hostWin)
+            hostWin->activateWindow();
+    }
     cancelScheduledAndHide();
     setAcceptsFocus(false);
-    if (returnFocus && back) {
-        if (QWidget *win = back->window())
-            win->activateWindow();
+    if (hostWin && (returnFocus || wasKeyboard))
+        hostWin->activateWindow();
+    if (returnFocus && back)
         back->setFocus(Qt::OtherFocusReason);
-    }
 }
 
 void GraphMiniToolbar::retranslateUi()
@@ -3374,8 +3399,8 @@ bool GraphMiniToolbar::eventFilter(QObject *watched, QEvent *event)
         break;
     }
     case QEvent::WindowDeactivate:
-        if (d_keyboard_mode || d_changing_flags)
-            break; // the bar itself took the activation
+        if (d_keyboard_mode || d_changing_flags || isInKeyboardExitGrace())
+            break; // the bar itself took or just returned the activation
         if (w && (w == d_graph || qobject_cast<QMdiSubWindow *>(w)
                   || (d_graph && w == d_graph->multiLayerParent()))) {
             cancelScheduledAndHide();
@@ -3387,13 +3412,17 @@ bool GraphMiniToolbar::eventFilter(QObject *watched, QEvent *event)
             cancelScheduledAndHide();
         break;
     case QEvent::ApplicationDeactivate:
-        if (d_keyboard_mode || d_changing_flags) {
-            // Moving the activation from the main window to the bar can report a short
+        if (d_keyboard_mode || d_changing_flags || isInKeyboardExitGrace()) {
+            // Moving the activation from the main window to the bar (or back) can report a short
             // deactivation; only leave when the application really stays in the background.
             QTimer::singleShot(400, this, [this]() {
-                if (d_keyboard_mode
-                    && QGuiApplication::applicationState() != Qt::ApplicationActive)
-                    leaveKeyboardFocus(false);
+                if ((d_keyboard_mode || isVisible())
+                    && QGuiApplication::applicationState() != Qt::ApplicationActive) {
+                    if (d_keyboard_mode)
+                        leaveKeyboardFocus(false);
+                    else
+                        cancelScheduledAndHide();
+                }
             });
             break;
         }
@@ -3416,6 +3445,7 @@ void GraphMiniToolbar::hideEvent(QHideEvent *event)
         // dismissed by a click elsewhere while it had the keyboard: back to "never take focus"
         d_keyboard_mode = false;
         d_return_focus.clear();
+        keyboardExitGraceClock().start();
         QTimer::singleShot(0, this, [this]() {
             if (!isVisible() && !d_keyboard_mode)
                 setAcceptsFocus(false);

@@ -1763,7 +1763,9 @@ void ApplicationWindow::windowActivated(QMdiSubWindow *w)
     }
 
     if (GraphMiniToolbar *mt = GraphMiniToolbar::instance()) {
-        if (!transientFocusLoss)
+        Graph *mtGraph = mt->currentGraph();
+        const bool sameSubWindow = (effW && mtGraph && mtGraph->multiLayerParent() == effW);
+        if (!transientFocusLoss && !sameSubWindow)
             mt->cancelScheduledAndHide();
     }
 

@@ -216,12 +216,12 @@ jobs:
         run: |
           $sums = Get-Content -Path dist/SHA256SUMS.txt -Raw
           @"
-          ## Windows All-in-One Installer (Recommended)
+          ## Windows All-in-One Installer / 統合インストーラー (Recommended)
 
-          Download **``ToriGraph-$($env:RELEASE_VERSION)-win64-setup.exe``** to install:
-          - **ToriGraph** desktop application (Qt5 / GSL / muParser / Fit Plugins / Bilingual JA & EN UI)
-          - **Windows OLE Server (`ToriGraph.Graph.1`)** for PowerPoint / Word double-click in-place graph re-editing (per-user `HKCU`, no admin required)
-          - **Python Automation SDK (`torigraph`)** installed offline from bundled wheel + `TORIGRAPH_EXE` environment variable
+          Download **``ToriGraph-$($env:RELEASE_VERSION)-win64-setup.exe``** / 1本で以下をまとめて導入できます：
+          - **ToriGraph $($env:RELEASE_VERSION)** desktop application (Qt5 / GSL / muParser / Fit Plugins / Bilingual JA & EN UI)
+          - **Windows OLE Server (``ToriGraph.Graph.1``)** for PowerPoint / Word double-click in-place graph re-editing (per-user ``HKCU``, no admin required)
+          - **Python Automation SDK (``torigraph`` $($env:RELEASE_VERSION))** installed offline from bundled wheel + ``TORIGRAPH_EXE`` environment variable
           - **Built-in Auto-Updater** with SHA-256 integrity verification
 
           A standalone portable archive (**``ToriGraph-$($env:RELEASE_VERSION)-win64-portable.zip``**) is also provided.
@@ -236,6 +236,7 @@ jobs:
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          name: ToriGraph ${{ env.RELEASE_VERSION }}
           generate_release_notes: true
           body_path: dist/RELEASE_NOTES.md
           files: |

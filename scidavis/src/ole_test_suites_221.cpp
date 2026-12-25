@@ -1352,6 +1352,28 @@ int runSuite221DirectClickGuiAndWorkspace(ApplicationWindow * /*mw*/)
                                                  == QStringLiteral("FlushedAlphaP"),
                                  "c: onLegendPickFontSize did not flush dirty legend edit");
                     }
+                    // Simulate Win32 async ApplicationDeactivate / WindowDeactivate / windowActivated(ml)
+                    // arriving right after retargeting out of inline keyboard mode.
+                    bar->popupForLegend(g, g->legend(),
+                                        p->canvas()->mapToGlobal(g->legend()->rect().center()), 0);
+                    if (showBar221(bar)) {
+                        if (auto *reEd = visibleChild221<QLineEdit>(
+                                    bar, QStringLiteral("MiniLegendInlineEdit"))) {
+                            focusInlineEdit221(reEd);
+                        }
+                        bar->popupForLegend(g, g->legend(),
+                                            p->canvas()->mapToGlobal(g->legend()->rect().center()),
+                                            0);
+                        const bool reopened = showBar221(bar);
+                        QEvent appDeact(QEvent::ApplicationDeactivate);
+                        QApplication::sendEvent(qApp, &appDeact);
+                        QEvent winDeact(QEvent::WindowDeactivate);
+                        QApplication::sendEvent(ml, &winDeact);
+                        win->windowActivated(ml);
+                        pump221(20);
+                        CHECK221(reopened && !bar->isHidden(),
+                                 "c: Win32 reactivation events dismissed GraphMiniToolbar");
+                    }
 
                     // Round 4: pure %(1) placeholder resolves curveCustomLabel(0).
                     g->setCurveCustomLabel(0, QStringLiteral("CustomPlace1"));
@@ -1719,6 +1741,13 @@ int runSuite221DirectClickGuiAndWorkspace(ApplicationWindow * /*mw*/)
                             CHECK221(!containsForbiddenOrigin221(tileAct->text())
                                              && !containsForbiddenOrigin221(tileAct->toolTip()),
                                      "e(" << lang << "): forbidden branding on tile action");
+                            CHECK221(tileAct->icon().name() == QStringLiteral("split-view")
+                                             && IconLoader::isRegisteredIconId(
+                                                        tileAct->icon().name()),
+                                     "e(" << lang
+                                          << "): tile action must use registered 'split-view' "
+                                             "duotone icon (got '"
+                                          << tileAct->icon().name().toStdString() << "')");
                         }
                         bar->popupForAxis(g2, QwtPlot::xBottom, anchor, false);
                         if (showBar221(bar))
