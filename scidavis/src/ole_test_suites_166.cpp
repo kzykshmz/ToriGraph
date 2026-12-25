@@ -207,13 +207,13 @@ int runSuite166Gui100AndUpdater(ApplicationWindow * /*mw*/)
     // =========================================================================
     // 166a: Version 1.0.0, GUI 1.0.0 rebranding (EN/JA), B-45 persist=false
     // =========================================================================
-    CHECK166(SciDAVis::versionString() == QLatin1String("ToriGraph 1.0.1"),
-             "a: versionString() must be 'ToriGraph 1.0.1' (got "
+    CHECK166(SciDAVis::versionString() == QLatin1String("ToriGraph 1.1.0"),
+             "a: versionString() must be 'ToriGraph 1.1.0' (got "
                      << SciDAVis::versionString().toStdString() << ")");
-    CHECK166(SciDAVis::releaseDateString() == QLatin1String("2026-12-14"),
-             "a: releaseDateString() must be 2026-12-14");
-    CHECK166(AutoUpdater::currentAppVersion() == QLatin1String("1.0.1"),
-             "a: AutoUpdater::currentAppVersion() must be 1.0.1");
+    CHECK166(SciDAVis::releaseDateString() == QLatin1String("2026-12-25"),
+             "a: releaseDateString() must be 2026-12-25");
+    CHECK166(AutoUpdater::currentAppVersion() == QLatin1String("1.1.0"),
+             "a: AutoUpdater::currentAppVersion() must be 1.1.0");
 
     {
         QSettings &stInit = ApplicationWindow::getSettings();
