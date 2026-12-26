@@ -7350,6 +7350,7 @@ Active graph (%1)	作業中のグラフ (%1)	ToriGraphPptx
 Add Slides at End	末尾にスライドを追加	ToriGraphPptx
 Added %1 graph(s) on %2 new slide(s) at the end.	%1 個のグラフを、末尾の %2 枚の新しいスライドに追加しました。	ToriGraphPptx
 All graphs (%1)	すべてのグラフ (%1 個)	ToriGraphPptx
+Application window was closed during PowerPoint export.	PowerPoint への書き出しの途中で ToriGraph のウィンドウが閉じられました。	ToriGraphPptx
 Apply the lab slide preset to the graphs first (can be undone)	書き出す前に、研究室スライドの体裁をグラフに当てる (元に戻せます)	ToriGraphPptx
 Browse...	参照...	ToriGraphPptx
 Choose a file name.	保存先のファイル名を指定してください。	ToriGraphPptx
@@ -7395,10 +7396,14 @@ Standard 4:3 (25.4 x 19.1 cm)	標準 4:3 (25.4 × 19.1 cm)	ToriGraphPptx
 The 3D graph could not be captured. Restore its window (not minimized) and try again.	3D グラフを取り込めませんでした。ウィンドウを最小化から戻して、もう一度試してください。	ToriGraphPptx
 The PowerPoint link of ToriGraph is not registered, so double-clicking will not open ToriGraph. Use Help > Repair PowerPoint Link.	ToriGraph の PowerPoint 連携が登録されていないため、ダブルクリックしても ToriGraph は開きません。ヘルプの「PowerPoint 連携を修復」を使ってください。	ToriGraphPptx
 The editable object could not be created; a picture was placed instead.	編集できるオブジェクトを作れなかったため、画像として貼りました。	ToriGraphPptx
+The existing PowerPoint file contains too many archive entries.	既存の PowerPoint ファイルに含まれる項目が多すぎます。	ToriGraphPptx
+The existing PowerPoint file exceeds the maximum allowed decompressed size (256 MB).	既存の PowerPoint ファイルは、展開後の大きさが上限 (256 MB) を超えています。	ToriGraphPptx
 The existing file could not be opened as a PowerPoint file (it may be damaged or protected with a password).\n\nDetails: %1	既存のファイルを PowerPoint のファイルとして開けませんでした (壊れているか、パスワードで保護されている可能性があります)。\n\n詳細: %1	ToriGraphPptx
 The existing presentation has no slide layout to add slides to.	既存のファイルに、スライドを追加するためのレイアウトがありません。	ToriGraphPptx
 The file is not a PowerPoint presentation (.pptx).	このファイルは PowerPoint のプレゼンテーション (.pptx) ではありません。	ToriGraphPptx
 The graph could not be drawn as a vector picture (EMF).	グラフをベクター画像 (EMF) として描けませんでした。	ToriGraphPptx
+The graph window was closed during export.	書き出しの途中でグラフのウィンドウが閉じられました。	ToriGraphPptx
+The graph window was closed or deleted.	グラフのウィンドウが閉じられたか、削除されました。	ToriGraphPptx
 The presentation part of the existing file could not be read.	既存のファイルのスライド一覧を読み取れませんでした。	ToriGraphPptx
 Whole-project data (%1 MB) exceeded the 128 MB PowerPoint limit, so only this graph and its source data (%2 MB) were embedded.	プロジェクト全体のデータ (%1 MB) が PowerPoint 連携の上限 128 MB を超えたため、このグラフと元データのみ (%2 MB) を埋め込みました。	ToriGraphPptx
 Widescreen 16:9 (33.9 x 19.1 cm)	ワイド画面 16:9 (33.9 × 19.1 cm)	ToriGraphPptx

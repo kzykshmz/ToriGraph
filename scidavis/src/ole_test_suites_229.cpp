@@ -9,6 +9,8 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "I18nJapanese.h"
+#include "PptxExport.h"
 #include "PythonAutomationServer.h"
 #include "Table.h"
 
@@ -29,6 +31,7 @@
 //   229a A rolled-back atomic app.batch, and a failed app.open_project, keep the open project
 //        as it was: modified state, project file lock and read-only state (opened while another
 //        process holds the lock).
+//   229b Every message of the PowerPoint export has a Japanese translation.
 // =============================================================================
 
 namespace {
@@ -226,6 +229,20 @@ void rollbackKeepsProjectState229()
 #endif
 }
 
+void pptxMessagesTranslated229()
+{
+    ToriGraphPptx::registerTranslations();
+    for (const char *en :
+         { "The existing PowerPoint file contains too many archive entries.",
+           "The existing PowerPoint file exceeds the maximum allowed decompressed size (256 MB).",
+           "The graph window was closed during export.", "The graph window was closed or deleted.",
+           "Application window was closed during PowerPoint export." }) {
+        const QString ja = ToriGraphFullJapaneseTranslator::lookupJapaneseInContext(
+                QStringLiteral("ToriGraphPptx"), QString::fromUtf8(en));
+        check229(!ja.isEmpty() && ja != QString::fromUtf8(en), en);
+    }
+}
+
 } // namespace
 
 int runSuite229ReviewOleRpc(ApplicationWindow *mw)
@@ -235,6 +252,7 @@ int runSuite229ReviewOleRpc(ApplicationWindow *mw)
         return 1;
 
     rollbackKeepsProjectState229();
+    pptxMessagesTranslated229();
 
     if (g229Failures == 0)
         std::cout << "[PASS] Suite 229 passed.\n";
