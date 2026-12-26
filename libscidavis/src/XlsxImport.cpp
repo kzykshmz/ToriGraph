@@ -725,9 +725,10 @@ QString cellDisplayText(const Cell &c, bool date1904)
             if (dt.isValid()) {
                 if (c.hasDatePart && !c.hasTimePart)
                     return dt.date().toString(Qt::ISODate);
+                const QString ms = dt.time().msec() != 0 ? QStringLiteral(".zzz") : QString();
                 if (!c.hasDatePart)
-                    return dt.time().toString(QStringLiteral("HH:mm:ss"));
-                return dt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+                    return dt.time().toString(QStringLiteral("HH:mm:ss") + ms);
+                return dt.toString(QStringLiteral("yyyy-MM-dd HH:mm:ss") + ms);
             }
         }
         return std::isfinite(c.number) ? QString::number(c.number, 'g', 15) : QString();
@@ -1682,6 +1683,7 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         } else if (mode == SciDAVis::ColumnMode::DateTime) {
             std::unique_ptr<QList<QDateTime>> values(new QList<QDateTime>());
             values->reserve(nRows);
+            bool anyMs = false;
             // empty rows as ascending runs, made into the attribute in one step (see above)
             QList<Interval<int>> invalidRuns;
             auto markInvalid = [&invalidRuns](int row) {
@@ -1697,6 +1699,8 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
                     values->append(dt);
                     if (!dt.isValid())
                         markInvalid(i);
+                    else if (dt.time().msec() != 0)
+                        anyMs = true;
                 } else {
                     values->append(QDateTime());
                     markInvalid(i);
@@ -1710,6 +1714,9 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
                 fmt = QStringLiteral("hh:mm:ss");
             else
                 fmt = QStringLiteral("yyyy-MM-dd");
+            // the exports and table.get_column write the text shown: keep distinct times distinct
+            if (timePart && anyMs)
+                fmt += QStringLiteral(".zzz");
             if (auto *dt2s = qobject_cast<DateTime2StringFilter *>(col->outputFilter()))
                 dt2s->setFormat(fmt);
             ++layout.dateColumns;

@@ -3011,6 +3011,16 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                     ? QStringLiteral("yyyy-MM-dd")
                     : ((src.dataType == OpjuDataType::Time) ? QStringLiteral("hh:mm:ss")
                                                             : QStringLiteral("yyyy-MM-dd hh:mm:ss"));
+            // the milliseconds are shown when there are any (the exports write the shown text)
+            auto setDateFormat = [&src, &dateFmt](Column *c) {
+                bool anyMs = false;
+                for (int r = 0; !anyMs && r < c->rowCount(); ++r)
+                    anyMs = !c->isInvalid(r) && c->timeAt(r).msec() != 0;
+                if (auto *dt2s = qobject_cast<DateTime2StringFilter *>(c->outputFilter()))
+                    dt2s->setFormat(anyMs && src.dataType != OpjuDataType::Date
+                                            ? dateFmt + QStringLiteral(".zzz")
+                                            : dateFmt);
+            };
             bool populatedDate = false;
             if (src.dataType == OpjuDataType::Date)
                 originDateCols.insert(col, ImportOPJU::OriginAxisValueKind::Date);
@@ -3031,8 +3041,7 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                         col->setValueAt(r, v - dayOffset);
                 }
                 col->setColumnMode(SciDAVis::ColumnMode::DateTime);
-                if (auto *dt2s = qobject_cast<DateTime2StringFilter *>(col->outputFilter()))
-                    dt2s->setFormat(dateFmt);
+                setDateFormat(col);
                 populatedDate = true;
             } else if (isDateLike && src.hasText && !src.textValues.isEmpty()) {
                 const int nRows = std::min(src.textValues.size(), maxRows);
@@ -3069,12 +3078,11 @@ bool materializeProject(ApplicationWindow *mw, const OpjuProject &proj,
                 }
                 if (anyValidDate) {
                     col->setColumnMode(SciDAVis::ColumnMode::DateTime);
-                    if (auto *dt2s = qobject_cast<DateTime2StringFilter *>(col->outputFilter()))
-                        dt2s->setFormat(dateFmt);
                     for (int r = 0; r < nRows; ++r) {
                         if (parsedDates[r].isValid())
                             col->setDateTimeAt(r, parsedDates[r]);
                     }
+                    setDateFormat(col);
                     populatedDate = true;
                 }
             }
