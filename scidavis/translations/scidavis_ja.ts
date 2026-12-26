@@ -7018,7 +7018,7 @@ p, li { white-space: pre-wrap; }
     </message>
     <message>
         <location filename="../../libscidavis/src/FilterDialog.cpp" line="77" />
-        <source>Substract DC Offset</source>
+        <source>Subtract DC Offset</source>
         <translation type="unfinished" />
     </message>
     <message>

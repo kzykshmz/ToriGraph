@@ -134,7 +134,10 @@ void registerAxesDialogTranslations()
     reg("Use Custom Tick Positions and Labels", "カスタム目盛り位置とラベルを使用");
     reg("Add Tick", "目盛りを追加");
     reg("Remove Selected", "選択行を削除");
-    reg("Clear All", "すべて削除");
+    // Only here: other dialogs use "Clear All" for clearing check marks (選択解除).
+    ToriGraphFullJapaneseTranslator::registerContextTranslation(QStringLiteral("AxesDialog"),
+                                                                QStringLiteral("Clear All"),
+                                                                QString::fromUtf8("すべて削除"));
     reg("Position", "位置");
     reg("Label", "ラベル");
     reg("Tick Label Rotation:", "目盛りラベルの回転:");
