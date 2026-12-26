@@ -634,6 +634,38 @@ void inspectorUndo228(ApplicationWindow *w)
     qApp->setProperty("torigraph_noninteractive", nonInteractive);
 }
 
+// 228j: undoing a preset also takes back the view zoom the preset chose; a zoom the user chose
+// stays.
+void presetUndoZoom228(ApplicationWindow *w)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Zoom228"));
+    for (const char *id : { "isij_85mm", "slide_28pt" }) {
+        const double z0 = ml->pageZoom();
+        const QSize page0 = ml->canvasWidget()->size();
+        check228(ml->applyStylePresetById(QLatin1String(id)), "228j: preset");
+        pump228();
+        const double z1 = ml->pageZoom();
+        check228(qAbs(z1 - z0) > 0.05, "228j: setup (the preset zooms)");
+        ml->undoStack()->undo();
+        pump228();
+        check228(qAbs(ml->pageZoom() - z0) < 1e-6 && ml->canvasWidget()->size() == page0,
+                 qPrintable(QStringLiteral("228j: Undo of %1 left the zoom at %2")
+                                    .arg(QLatin1String(id))
+                                    .arg(ml->pageZoom())));
+        ml->undoStack()->redo();
+        pump228();
+        check228(qAbs(ml->pageZoom() - z1) < 1e-6, "228j: Redo lost the preset's zoom");
+        ml->undoStack()->undo();
+        pump228();
+    }
+    ml->applyStylePresetById(QStringLiteral("isij_85mm"));
+    ml->setPageZoom(1.2); // by the user
+    ml->undoStack()->undo();
+    pump228();
+    check228(qAbs(ml->pageZoom() - 1.2) < 1e-6, "228j: Undo changed the zoom the user chose");
+    ml->askOnCloseEvent(false);
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -663,6 +695,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         guideCheckBox228(w);
         pageSize228(w);
         inspectorUndo228(w);
+        presetUndoZoom228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en"))
             colorAlpha228(w);
