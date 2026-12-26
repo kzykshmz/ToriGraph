@@ -1,209 +1,198 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ToriGraph 1.1.0 Quick Guide</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ToriGraph Quick Guide</title>
 <style>
-  :root {
-    --bg: #ffffff;
-    --fg: #1f2328;
-    --muted: #59636e;
-    --border: #d0d7de;
-    --accent: #0969da;
-    --surface: #f6f8fa;
-    --kbd-bg: #f3f4f6;
-  }
-  body {
-    font-family: "Segoe UI", Arial, -apple-system, BlinkMacSystemFont, sans-serif;
-    line-height: 1.65;
-    color: var(--fg);
-    background: var(--bg);
-    max-width: 900px;
-    margin: 0 auto;
-    padding: 28px 24px 48px;
-  }
-  h1 {
-    font-size: 1.85rem;
-    border-bottom: 2px solid var(--accent);
-    padding-bottom: 8px;
-    margin-top: 0;
-  }
-  h2 {
-    font-size: 1.25rem;
-    margin-top: 2rem;
-    padding-left: 10px;
-    border-left: 4px solid var(--accent);
-  }
-  h3 {
-    font-size: 1.05rem;
-    margin-top: 1.2rem;
-  }
-  p, li {
-    font-size: 0.98rem;
-  }
-  ul, ol {
-    padding-left: 1.4rem;
-  }
-  .lead {
-    color: var(--muted);
-    margin-bottom: 1.2rem;
-  }
-  .tabs-bar {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin: 12px 0 20px;
-    padding: 12px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-  }
-  .tab-pill {
-    display: inline-block;
-    padding: 3px 10px;
-    border-radius: 6px;
-    background: #ffffff;
-    border: 1px solid var(--border);
-    font-weight: 600;
-    font-size: 0.9rem;
-  }
-  table {
-    width: 100%;
-    border-collapse: collapse;
-    margin: 12px 0 20px;
-    font-size: 0.95rem;
-  }
-  th, td {
-    border: 1px solid var(--border);
-    padding: 8px 10px;
-    text-align: left;
-    vertical-align: top;
-  }
-  th {
-    background: var(--surface);
-    font-weight: 600;
-  }
-  kbd {
-    display: inline-block;
-    padding: 1px 6px;
-    font-family: Consolas, "Courier New", monospace;
-    font-size: 0.85em;
-    background: var(--kbd-bg);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    box-shadow: inset 0 -1px 0 var(--border);
-  }
-  code {
-    font-family: Consolas, "Courier New", monospace;
-    font-size: 0.9em;
-    background: var(--surface);
-    padding: 1px 5px;
-    border-radius: 4px;
-  }
-  .note {
-    background: var(--surface);
-    border-left: 4px solid var(--accent);
-    padding: 10px 14px;
-    margin: 12px 0;
-    border-radius: 0 6px 6px 0;
-  }
+  :root { --fg: #1f2937; --muted: #4b5563; --line: #d1d5db; --accent: #1d4ed8; --bg: #ffffff; --soft: #f3f4f6; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font-family: "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; font-size: 15px; line-height: 1.75; }
+  main { max-width: 880px; margin: 0 auto; padding: 24px 20px 64px; }
+  h1 { font-size: 1.65em; margin: 0.2em 0 0.4em; }
+  h2 { font-size: 1.25em; margin: 1.8em 0 0.5em; padding-bottom: 4px; border-bottom: 2px solid var(--line); }
+  h3 { font-size: 1.05em; margin: 1.3em 0 0.3em; }
+  p, li { margin: 0.35em 0; }
+  kbd { display: inline-block; padding: 0 6px; border: 1px solid #9ca3af; border-bottom-width: 2px;
+        border-radius: 4px; background: var(--soft); font-family: Consolas, monospace; font-size: 0.9em; }
+  code { font-family: Consolas, monospace; font-size: 0.9em; background: var(--soft); padding: 1px 5px; border-radius: 4px; }
+  .lead { color: var(--muted); }
+  .step { border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin: 12px 0; }
+  .step h3 { margin-top: 0.2em; color: var(--accent); }
+  .note { background: #eff6ff; border-left: 4px solid var(--accent); padding: 8px 12px; margin: 10px 0; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0; }
+  th, td { border: 1px solid var(--line); padding: 6px 8px; text-align: left; vertical-align: top; }
+  th { background: var(--soft); }
+  nav ol { columns: 2; }
+  .links { font-size: 1.02em; }
+  @media (max-width: 640px) { nav ol { columns: 1; } }
 </style>
 </head>
 <body>
-
-<h1>ToriGraph 1.1.0 Quick Guide (GUI 1.0.0)</h1>
-<p class="lead">Fast scientific plotting, materials &amp; curve analysis, 600 DPI journal formatting, editable PowerPoint OLE slides, and GitHub Releases updates. Press <kbd>F1</kbd> anytime to open this guide.</p>
-
-<div class="note">
-  <b>~3-Minute Tutorial Video</b>: Watch <a href="https://github.com/kzykshmz/ToriGraph/releases/tag/v1.0.0"><code>ToriGraph-1.0.0-Tutorial.mp4</code></a> on GitHub Releases <code>v1.0.0</code> for a guided walkthrough of plotting, fitting, and live PowerPoint OLE editing in <code>GUI 1.0.0</code>.
-</div>
-
-<h2>1. GUI 1.0.0 Workspace &amp; Interface Switching</h2>
-<p>ToriGraph 1.1.0 opens by default in <b>GUI 1.0.0</b>: a context-sensitive classic menu bar paired with 4-edge dockable/floatable toolbars (Standard, Column, Format, ToriGraph, Tools, 2D Graphs, Graph, Object Edit), a left side rail (Project Explorer <kbd>Alt</kbd>+<kbd>1</kbd>, Results Log <kbd>Alt</kbd>+<kbd>2</kbd>, Command Window <kbd>Alt</kbd>+<kbd>3</kbd>), and the right-hand Object Manager + Live Property Inspector dock (<code>290 px</code>, <kbd>Alt</kbd>+<kbd>8</kbd>).</p>
-<p><b>New in v1.1.0</b>: The Object Manager + Live Property Inspector (<code>290 px</code>) auto-expands when editing graphs. Plotting from a worksheet automatically applies non-overlapping <b>Table | Graph side-by-side tiling</b> (also available from the <b>Window</b> menu and the Standard toolbar split-view button).</p>
-<div class="tabs-bar">
-  <span class="tab-pill">File</span>
-  <span class="tab-pill">Edit</span>
-  <span class="tab-pill">View</span>
-  <span class="tab-pill">Insert</span>
-  <span class="tab-pill">Graph</span>
-  <span class="tab-pill">Format</span>
-  <span class="tab-pill">Data</span>
-  <span class="tab-pill">Analysis</span>
-  <span class="tab-pill">Statistics</span>
-  <span class="tab-pill">Gadgets</span>
-  <span class="tab-pill">Tools</span>
-  <span class="tab-pill">Preferences</span>
-  <span class="tab-pill">Window</span>
-  <span class="tab-pill">Help</span>
-</div>
-<p>Prefer the tabbed ribbon layout? Switch live anytime via <b>View</b> &rarr; <b>UI Style</b> &rarr; <b>ToriGraph UI (Ribbon)</b> or <b>Preferences</b> &rarr; <b>Preferences...</b> (or pass <code>--ui-style=torigraph</code> at launch), and return to <b>GUI 1.0.0</b> the same way.</p>
-
-<h2>2. Import Data or Paste from Excel</h2>
+<main>
+<h1>ToriGraph Quick Guide</h1>
+<p class="lead">From loading data to plotting, formatting and pasting into PowerPoint, on one page. Press <kbd>F1</kbd> to open it at any time.</p>
+<p class="note">For every setting with its meaning and an example, see the online <a href="https://github.com/kzykshmz/ToriGraph/blob/main/docs/cheatsheet.md">settings cheat sheet</a>. A <a href="https://github.com/kzykshmz/ToriGraph/releases/tag/v1.0.0">three-minute video</a> shows the steps.</p>
+<nav>
 <ol>
-  <li><b>Drag &amp; drop</b> any <b>Excel (.xlsx / .xlsm), CSV, or TSV</b> file onto ToriGraph to open it directly, or use <b>File</b> &rarr; <b>Import</b> (single ASCII via <kbd>Ctrl</kbd>+<kbd>K</kbd>, Import Wizard via <kbd>Ctrl</kbd>+<kbd>3</kbd>). Reload modified disk files into the same worksheet with <b>File</b> &rarr; <b>Re-import Data</b> (<kbd>Ctrl</kbd>+<kbd>4</kbd>).</li>
-  <li>Multi-sheet Excel workbooks open as tabbed <b>Workbooks</b> (<code>[Sheet1] [Sheet2] [+]</code>; switch with <kbd>Ctrl</kbd>+<kbd>PageUp</kbd> / <kbd>Ctrl</kbd>+<kbd>PageDown</kbd>). Create a new workbook via <b>File</b> &rarr; <b>New</b> &rarr; <b>New Workbook</b>.</li>
-  <li>Copy cells in Excel and paste with <kbd>Ctrl</kbd>+<kbd>V</kbd> (or <kbd>Ctrl</kbd>+<kbd>T</kbd> for transposed paste). New tables use <code>A, B, C, ...</code> short names and store descriptive headers in <b>Long Name</b> and <b>Units</b>. Numeric columns retain mixed text notes safely across edits, sorting, copy/paste, and project saves.</li>
-  <li>Set formulas in the <code>F(x)=</code> row or press <kbd>Ctrl</kbd>+<kbd>Q</kbd> (<b>Column</b> &rarr; <b>Set Column Values...</b>). Cross-table formula references such as <code>col("SrcTbl/B")</code> automatically rewrite when columns are inserted, moved, or removed.</li>
+  <li><a href="#start">Your first graph</a></li>
+  <li><a href="#settings">Settings at a glance</a></li>
+  <li><a href="#ui">The window</a></li>
+  <li><a href="#paste">Load or paste data</a></li>
+  <li><a href="#plot">Plot</a></li>
+  <li><a href="#edit">Change the look</a></li>
+  <li><a href="#ppt">PowerPoint</a></li>
+  <li><a href="#keys">Shortcuts</a></li>
+  <li><a href="#origin">Open Origin files</a></li>
+  <li><a href="#faq">Problems</a></li>
+</ol>
+</nav>
+
+<h2 id="start">1. Your first graph</h2>
+<ol>
+  <li>Drop an Excel or CSV file onto the window.</li>
+  <li>Click the header of the column you want as Y. The leftmost column is X.</li>
+  <li>Choose a type (for example <b>Line + Symbol Plot</b>) on the <b>2D Graphs</b> toolbar at the bottom.</li>
+  <li>Select the graph, press <kbd>Ctrl</kbd>+<kbd>J</kbd>, and press <kbd>Ctrl</kbd>+<kbd>V</kbd> on a PowerPoint slide.</li>
 </ol>
 
-<h2>3. Plot in Two Clicks</h2>
-<ol>
-  <li>Select X/Y columns (right-click a header &rarr; <b>Set Column(s) As</b> &rarr; <b>X</b> / <b>Y</b>, or leave default selection to plot all Y columns against X).</li>
-  <li>Click a plot button on the <b>2D Graphs</b> toolbar (bottom/left edge) or choose a plot type from the <b>Insert</b> / <b>Plot</b> menu (Line + Symbol, Scatter, Stacked / 100% Stacked Bars, Polar, Contour/Heatmap, 3D Surface, etc.).</li>
-</ol>
-<p class="note">New 2D graphs since v1.0.0 (including 1.1.0) use journal defaults automatically: 1 px square plot frame, 4 px major / 2 px minor inward ticks on all four sides, transparent canvas/layer backgrounds, Arial typography, data points drawn in front of axes, and snug graph windows.</p>
+<h2 id="settings">2. Settings at a glance</h2>
+<p>Most settings are in the lower half of the <b>Object Manager</b> (<kbd>Alt</kbd>+<kbd>8</kbd>) on the right. It has four tabs: Overall, Axis, Curve and Legend.</p>
+<h3>Set everything at once (style presets)</h3>
+<table>
+<tr><th>Name</th><th>ID</th><th>Size (mm)</th><th>Font pt (axis title / ticks / legend)</th><th>Use it for</th></tr>
+<tr><td>ISIJ 1-Column</td><td><code>isij_85mm</code></td><td>85 × 85</td><td>11 / 10 / 9</td><td>one-column figures; new graphs get it automatically</td></tr>
+<tr><td>Journal 2-Column</td><td><code>journal_2col_175mm</code></td><td>175 × 85</td><td>11 / 10 / 9</td><td>two-column figures</td></tr>
+<tr><td>Lab Slide</td><td><code>lab_slide_83mm</code></td><td>83.3 × 83.3</td><td>12.9 / 12.9 / 11.5</td><td>slides; pasted at 140 % it is 11.7 cm wide with 18 pt text</td></tr>
+<tr><td>Large Slide</td><td><code>slide_28pt</code></td><td>185 × 185</td><td>28 / 28 / 24</td><td>one large graph on a slide</td></tr>
+</table>
+<p>Choose one in the list on the <b>Overall</b> tab and click <b>Apply</b>. To change the preset for new graphs, use <b>Format → Style Presets → Manage Style Presets...</b>.</p>
+<h3>Set one thing</h3>
+<table>
+<tr><th>To change</th><th>Where</th><th>Meaning and example</th></tr>
+<tr><td>Axis range</td><td><b>Axis</b>, "Min" and "Max"</td><td>for example 0 and 500</td></tr>
+<tr><td>Distance between ticks</td><td><b>Axis</b>, "Step"</td><td>between major ticks; 0 = automatic</td></tr>
+<tr><td>Minor ticks</td><td><b>Axis</b>, "Minor Ticks"</td><td>number between two major ticks, for example 1</td></tr>
+<tr><td>Logarithmic axis</td><td><b>Axis</b>, "Scale"</td><td>linear or logarithmic</td></tr>
+<tr><td>Axis title and unit</td><td><b>Axis</b>, "Axis Title" and "Unit Format"</td><td>write <code>Stress (MPa)</code>; shown as <code>(MPa)</code>, <code>/ MPa</code> or <code>[MPa]</code></td></tr>
+<tr><td>Exponents</td><td><b>Axis</b>, "Format"</td><td>decimal, exponent or 10ⁿ</td></tr>
+<tr><td>Line width, style, colour</td><td><b>Curve</b>, "Line Width", "Line Style", "Color"</td><td>for example width 1.5</td></tr>
+<tr><td>Symbols</td><td><b>Curve</b>, "Shape", "Symbol Size", "Hollow Symbol"</td><td>for example circle, 7</td></tr>
+<tr><td>Too many points</td><td><b>Curve</b>, "Symbol Skip"</td><td>10 draws every tenth symbol</td></tr>
+<tr><td>Colours of all curves</td><td><b>Curve</b>, "Group Series Style Scheme"</td><td>colour-blind safe, black and white and others</td></tr>
+<tr><td>Legend position</td><td><b>Legend</b>, "1-Click Legend Placement"</td><td>corners, centre, outside; "Place in Empty Space" avoids the data</td></tr>
+<tr><td>(a), (b) labels</td><td><b>Overall</b>, "Panel Labels"</td><td>outside or inside the frame</td></tr>
+<tr><td>Page size</td><td><b>Format → Page Setup...</b></td><td>for example 85 × 60 mm</td></tr>
+<tr><td>Margins and overlaps</td><td><b>Graph → Automatic Layout</b></td><td>corrected for you</td></tr>
+</table>
+<h3>Export and PowerPoint</h3>
+<table>
+<tr><th>Item</th><th>Default</th><th>Examples</th></tr>
+<tr><td>Format</td><td>—</td><td>PNG for slides, TIFF or PDF for submission, SVG for further editing</td></tr>
+<tr><td>Export DPI</td><td>600</td><td>85 mm at 600 dpi is about 2008 px wide</td></tr>
+<tr><td>Graphs per slide (Send to PowerPoint)</td><td>1</td><td>2, 3, 4, 6</td></tr>
+<tr><td>Paste at (Send to PowerPoint)</td><td>fit the cell</td><td>140 % for <code>lab_slide_83mm</code></td></tr>
+</table>
 
-<h2>4. Journal &amp; Slide Presets, Direct Editing, Inspector &amp; Fitting</h2>
+<h2 id="ui">3. The window</h2>
+<table>
+<tr><th>Where</th><th>What it is for</th><th>Show or hide</th></tr>
+<tr><td>Tabs on the left edge</td><td>Project Explorer / Results Log / Command Window</td><td><kbd>Alt</kbd>+<kbd>1</kbd> / <kbd>Alt</kbd>+<kbd>2</kbd> / <kbd>Alt</kbd>+<kbd>3</kbd></td></tr>
+<tr><td>Right</td><td>Object Manager: pick a part above, change it below</td><td><kbd>Alt</kbd>+<kbd>8</kbd></td></tr>
+<tr><td>Bottom</td><td><b>2D Graphs</b> toolbar</td><td></td></tr>
+<tr><td>Very bottom</td><td>sum and mean of the selected cells, current tool</td><td></td></tr>
+</table>
 <ul>
-  <li><b>1-Click Direct Editing (v1.1.0)</b>: Hovering graph elements shows a <code>#2563EB</code> highlight and pointing-hand cursor. Single-click to edit <b>4 borders</b> (scale, step, line width, inward ticks, Log10), <b>tick numbers</b> (font, size with 4-axis sync, B/I, color), <b>axis/plot titles</b>, <b>legend rows</b> (including line+symbol style), and <b>text annotations</b> (<code>x₂</code>, <code>x²</code>, Greek <code>αβγ</code>, and typography).</li>
-  <li><b>Auto-Expanding Inspector (<code>290 px</code>)</b>: The right-hand <b>Object Manager + Live Property Inspector</b> dock auto-expands during graph editing for live updates.</li>
-  <li><b>Journal (ISIJ 85 mm)</b>: Apply <b>ISIJ 85mm</b> from the top of the right-hand <b>Object Manager / Graph Inspector</b> dock (or the optional <b>ToriGraph</b> toolbar / <b>Format</b> menu) to set 85 &times; 85 mm sizing, Arial typography, inward box ticks, and 600 DPI defaults at once.</li>
-  <li><b>Lab Slide (18pt)</b>: Choose <b>Slide (18pt)</b> in the Inspector (<code>lab_slide_83mm</code>) to prepare an <b>83.3 mm</b> square graph with 12.9 pt Arial. Placing it via <b>Send to PowerPoint (.pptx)...</b> (default <b>140%</b> paste scale) renders cleanly at <b>18 pt</b> on a 16:9 slide.</li>
-  <li><b>Fine Control &amp; Analysis</b>: Adjust axis ranges, fractional curve widths (e.g., <code>0.5 px</code>), reference lines, colormap palettes, zoom insets (including double-Y right-axis mapping), and drop lines from the Inspector or by double-clicking curves/axes. Open <b>Nonlinear Curve Fit</b> with <kbd>Ctrl</kbd>+<kbd>Y</kbd> or browse 20 built-in materials science sample datasets in <b>Learning Center</b> (<kbd>F11</kbd>).</li>
+  <li>Change the language with <b>Preferences → Language</b>.</li>
+  <li>For a ribbon, choose <b>ToriGraph UI (Ribbon)</b> under <b>Preferences → UI Style</b>. This guide describes the standard interface (GUI 1.0.0).</li>
 </ul>
 
-<h2>5. Paste or Send Editable Graphs to PowerPoint (OLE)</h2>
+<h2 id="paste">4. Load or paste data</h2>
+<ul>
+  <li><b>Files</b>: drop Excel (<code>.xlsx</code>, <code>.xlsm</code>), CSV, TSV and similar files, or use <b>File → Import</b>. The separator and the encoding are detected.</li>
+  <li><b>From Excel</b>: copy a range, select the top-left cell and press <kbd>Ctrl</kbd>+<kbd>V</kbd>. <kbd>Ctrl</kbd>+<kbd>T</kbd> swaps rows and columns.</li>
+  <li><b>Names and units</b>: a first row with names (Long Name) and a second row with units are used for the axis titles and the legend.</li>
+  <li><b>Read again</b>: press <kbd>Ctrl</kbd>+<kbd>4</kbd> when the source file has changed.</li>
+  <li><b>Sheets</b>: use the tabs below the table, or <kbd>Ctrl</kbd>+<kbd>PageUp</kbd> / <kbd>Ctrl</kbd>+<kbd>PageDown</kbd>.</li>
+  <li><b>Calculate</b>: press <kbd>Ctrl</kbd>+<kbd>Q</kbd> or double-click the <code>F(x)=</code> row, and type for example <code>col("A") * 1000</code>.</li>
+</ul>
+
+<h2 id="plot">5. Plot</h2>
 <ol>
-  <li>Select a graph window and click <b>Copy Graph for PowerPoint (OLE)</b> on the right-hand <b>Graph</b> toolbar (or <b>Edit</b> &rarr; <b>Copy Graph for PowerPoint (OLE)</b>; shortcut <kbd>Ctrl</kbd>+<kbd>J</kbd> in <code>GUI 1.0.0</code>, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>O</kbd> in Ribbon UI), then paste into PowerPoint with <kbd>Ctrl</kbd>+<kbd>V</kbd>.</li>
-  <li>To create or update a <code>.pptx</code> deck without opening PowerPoint, click <b>File</b> &rarr; <b>Send to PowerPoint (.pptx)...</b> (or the <b>Send to PowerPoint</b> button on the <b>Graph</b> toolbar). Double-click any embedded <code>ToriGraph.Graph.1</code> slide object in PowerPoint later to re-open and edit it live in ToriGraph.</li>
+  <li>To use another column as X, right-click its header and choose <b>X</b> under <b>Set Column(s) As</b>.</li>
+  <li>Select the Y columns. Hold <kbd>Ctrl</kbd> to select several.</li>
+  <li>Choose a type on the <b>2D Graphs</b> toolbar. The table and the graph are placed side by side.</li>
 </ol>
-<p>For raster/vector image or script export, use <b>File</b> &rarr; <b>Export Graph</b> (<kbd>Ctrl</kbd>+<kbd>G</kbd> on a graph) or the <b>Graph</b> toolbar for PNG, TIFF, SVG, EMF, PDF, or Python script export.</p>
 
-<h2>6. Useful GUI 1.0.0 Keyboard Shortcuts</h2>
+<h2 id="edit">6. Change the look</h2>
+<ul>
+  <li><b>Click</b> the tick numbers, an axis title, the legend or the frame to open a small editor.</li>
+  <li><b>Double-click</b> a curve or an axis to open all its settings. Texts can be edited in place.</li>
+  <li><b>Match another graph</b>: copy the format with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> and press <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd> on the other graph.</li>
+</ul>
+
+<h2 id="ppt">7. PowerPoint</h2>
 <table>
-  <tr><th>Shortcut</th><th>Action (GUI 1.0.0 Default)</th></tr>
-  <tr><td><kbd>F1</kbd></td><td>Open this Quick Guide</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>Undo / Redo (tables and graphs keep separate undo histories; Ribbon UI also binds <kbd>Ctrl</kbd>+<kbd>Y</kbd>)</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>J</kbd></td><td>Copy Graph for PowerPoint (OLE) (executes script when a Note or ScriptEdit has focus)</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td>Open Set Column Values (<code>F(x)=</code>) on a Worksheet or Matrix</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>Open Nonlinear Curve Fit</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd></td><td>Import Single ASCII / Command Search Palette (in Ribbon UI, <kbd>Ctrl</kbd>+<kbd>K</kbd> opens Command Search)</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>G</kbd></td><td>Go to Cell on a Worksheet / Export Graph on a 2D or 3D Graph</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>F</kbd> / <kbd>Ctrl</kbd>+<kbd>D</kbd> / <kbd>Ctrl</kbd>+<kbd>T</kbd></td><td>Find &amp; Replace / Add Column (on Worksheet) / Customize Toolbars (or Paste Transposed inside table cells)</td></tr>
-  <tr><td><kbd>F4</kbd> / <kbd>F5</kbd> / <kbd>F7</kbd> / <kbd>F11</kbd> / <kbd>F12</kbd></td><td>Worksheet Properties / Replot / Theme Organizer / Learning Center / Layer Contents</td></tr>
-  <tr><td><kbd>Alt</kbd>+<kbd>1</kbd> / <kbd>2</kbd> / <kbd>3</kbd> / <kbd>8</kbd></td><td>Toggle Project Explorer / Results Log / Command Window / Object Manager</td></tr>
-  <tr><td><kbd>2</kbd> / <kbd>3</kbd> / <kbd>4</kbd> / <kbd>6</kbd></td><td>On a 2D Graph: Screen Reader / Data Reader / Select / Add Text</td></tr>
-  <tr><td><kbd>Ctrl</kbd>+<kbd>I</kbd> / <kbd>Ctrl</kbd>+<kbd>M</kbd> / <kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>Page Zoom In / Page Zoom Out / Fit Whole Page (or use <kbd>Ctrl</kbd>+Wheel)</td></tr>
-  <tr><td><kbd>Esc</kbd></td><td>Return from Zoom, Data Reader, or Draw tool to normal Pointer mode</td></tr>
+<tr><th>Way</th><th>Steps</th></tr>
+<tr><td>Paste into an open slide</td><td>select the graph, <kbd>Ctrl</kbd>+<kbd>J</kbd>, then <kbd>Ctrl</kbd>+<kbd>V</kbd> on the slide</td></tr>
+<tr><td>Create a <code>.pptx</code> file</td><td><b>File → Send to PowerPoint...</b> (PowerPoint is not started)</td></tr>
+<tr><td>Edit it later</td><td>double-click the graph on the slide; when you close the window, the slide is updated</td></tr>
+</table>
+<p>To save an image or a PDF, select the graph and press <kbd>Ctrl</kbd>+<kbd>G</kbd>.</p>
+
+<h2 id="keys">8. Shortcuts</h2>
+<p>For the standard interface (GUI 1.0.0). You can change them under <b>Preferences → Keyboard Shortcuts...</b>.</p>
+<table>
+<tr><th>Keys</th><th>What they do</th></tr>
+<tr><td><kbd>F1</kbd> / <kbd>F11</kbd></td><td>this guide / Learning Center (sample data)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd></td><td>undo / redo</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>J</kbd></td><td>copy the graph for PowerPoint</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>G</kbd></td><td>export the graph (in a table: go to a cell)</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>K</kbd> / <kbd>Ctrl</kbd>+<kbd>4</kbd></td><td>import text / read the source file again</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td><td>calculate a column with a formula</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Y</kbd></td><td>nonlinear curve fit</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>R</kbd></td><td>show all data</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>V</kbd></td><td>copy / paste the format</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>K</kbd></td><td>find a command by name</td></tr>
+<tr><td><kbd>Alt</kbd>+<kbd>8</kbd></td><td>Object Manager</td></tr>
+<tr><td><kbd>2</kbd> / <kbd>3</kbd> / <kbd>4</kbd> / <kbd>6</kbd></td><td>read screen coordinates / read data points / select a data range / add text</td></tr>
+<tr><td><kbd>Ctrl</kbd>+<kbd>I</kbd> / <kbd>Ctrl</kbd>+<kbd>M</kbd> / <kbd>Ctrl</kbd>+<kbd>W</kbd></td><td>page: zoom in / zoom out / show all</td></tr>
+<tr><td><kbd>Ctrl</kbd>+wheel</td><td>inside the frame: zoom the axes; outside: zoom the page</td></tr>
+<tr><td><kbd>Esc</kbd></td><td>back to the normal pointer</td></tr>
 </table>
 
-<h2>7. Importing .opju / .opj Project Files</h2>
+<h2 id="origin">9. Open Origin files</h2>
+<p>Drop an <code>.opju</code> or <code>.opj</code> file onto the window. Origin is not needed. Tables, matrices, notes, folders and 2D graphs are read. The look may differ in places, so check it afterwards.</p>
 <table>
-  <tr><th>File / Workflow</th><th>Where to Find It in ToriGraph 1.1.0</th></tr>
-  <tr><td>Import <code>.opju</code> / <code>.opj</code> Projects</td><td>Drag &amp; drop onto ToriGraph, or use <b>File</b> &rarr; <b>Import</b> &rarr; <b>Import Origin Project (.opj/.opju)...</b> (<code>.opju</code> is built in; legacy <code>.opj</code>/<code>.ogw</code>/<code>.ogm</code>/<code>.ogg</code>/<code>.org</code> require <code>-DORIGIN_IMPORT=ON</code>). Imports worksheets, Long Name/Units/Comments, matrices, notes, folders, and 2D multi-layer graphs. Inspect imported styling afterward as exact visual parity varies.</td></tr>
-  <tr><td>Set Column Values / Plot Details</td><td><kbd>Ctrl</kbd>+<kbd>Q</kbd> or double-click <code>F(x)=</code> for column formulas; double-click curves or axes (or use the right-hand Object Manager) for Plot Details and Axis settings.</td></tr>
+<tr><th>Name in Origin</th><th>In ToriGraph</th></tr>
+<tr><td>Long Name / Units / Comments</td><td>the same</td></tr>
+<tr><td>Set Column Values</td><td><kbd>Ctrl</kbd>+<kbd>Q</kbd></td></tr>
+<tr><td>Plot Details, Axis</td><td>double-click a curve or an axis, or use the Object Manager</td></tr>
+<tr><td>Copy Page</td><td><kbd>Ctrl</kbd>+<kbd>J</kbd></td></tr>
 </table>
 
-<h2>8. Updates, Troubleshooting &amp; Python SDK</h2>
-<p><b>GitHub Releases Auto-Updater</b>: Click <b>Help</b> &rarr; <b>Check for Updates...</b> to check GitHub Releases, verify SHA-256 digests (including companion <code>SHA256SUMS.txt</code> manifests) and Authenticode signatures, and apply updates safely. Configure startup update checks (throttled to once every 24 hours) and beta notifications under <b>Preferences</b> &rarr; <b>Preferences...</b> &rarr; <b>Application</b> &rarr; <b>Software Updates</b>.</p>
-<p><b>SmartScreen warning on Windows</b>: ToriGraph binaries are unsigned, so Windows SmartScreen may warn on first launch. Verify the installer came from the official GitHub Releases page or your lab, then click <b>More info</b> &rarr; <b>Run anyway</b>.</p>
-<p><b>Double-clicking a PowerPoint graph does not open ToriGraph</b>: Click <b>Help</b> &rarr; <b>Repair PowerPoint Link (OLE Registration)...</b>, restart PowerPoint, and try again (for portable ZIP builds, run <code>powershell -ExecutionPolicy Bypass -File scripts\register-ole.ps1 -Mode Install</code>).</p>
-<p><b>Settings Backup &amp; Reset</b>: Use <b>Edit</b> &rarr; <b>Export Settings... / Import Settings... / Reset Settings...</b> to back up or migrate settings via an INI file.</p>
-<div class="note">
-  <b>Python Automation SDK (<code>torigraph 1.1.0</code>)</b>: Automates headless plotting, curve fitting, layout diagnostics, and Zero-COM <code>.pptx</code> deck generation across 248 JSON-RPC 2.0 methods (<code>python/README.en.md</code>).
-</div>
-
+<h2 id="faq">10. Problems</h2>
+<h3>"Windows protected your PC" appears</h3>
+<p>The files are not signed, so Microsoft SmartScreen shows this. Check that the file came from GitHub Releases, then click <b>More info → Run anyway</b>.</p>
+<h3>Double-clicking a graph in PowerPoint does not open it</h3>
+<ol>
+  <li>Run <b>Help → Repair PowerPoint Link (OLE Registration)...</b>.</li>
+  <li>Open PowerPoint again and double-click the graph.</li>
+</ol>
+<p>If the menu does not help, run <code>powershell -ExecutionPolicy Bypass -File scripts\register-ole.ps1 -Mode Install</code>.</p>
+<h3>I cannot leave zoom or data reading</h3>
+<p>Press <kbd>Esc</kbd>.</p>
+<h3>I want to move my settings to another PC, or reset them</h3>
+<p>Use the export, import and reset commands under <b>Preferences → Settings File</b>.</p>
+<h3>I want the latest version</h3>
+<p>Click <b>Help → Check for Updates...</b>.</p>
+<h3>I am looking for something else</h3>
+<ul>
+  <li><a href="https://github.com/kzykshmz/ToriGraph/blob/main/docs/cheatsheet.md">Settings cheat sheet</a></li>
+  <li><a href="https://github.com/kzykshmz/ToriGraph/blob/main/docs/troubleshooting.md">Troubleshooting</a></li>
+  <li><a href="https://github.com/kzykshmz/ToriGraph/blob/main/python/README.en.md">Python SDK</a></li>
+  <li><a href="https://github.com/kzykshmz/ToriGraph/blob/main/docs/README.md">All documentation</a></li>
+</ul>
+</main>
 </body>
 </html>
