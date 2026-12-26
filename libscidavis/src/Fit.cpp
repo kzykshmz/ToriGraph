@@ -52,6 +52,7 @@
 #include <gsl/gsl_blas.h>
 #include <gsl/gsl_cdf.h>
 #include <gsl/gsl_deriv.h>
+#include <gsl/gsl_linalg.h>
 #include <gsl/gsl_version.h>
 
 #include <QApplication>
@@ -1351,6 +1352,274 @@ int Fit::kktSignForBound(int side, double dPdU)
     return (dPdU > 0.0 ? 1 : -1) * (side < 0 ? 1 : -1);
 }
 
+namespace {
+// u with tanh(u) = 2 t - 1, limited to the range in which the bounded fits evaluate tanh.
+double boxToSolver(double t)
+{
+    return std::max(-16.0, std::min(16.0, 0.5 * std::log(t / (1.0 - t))));
+}
+} // namespace
+
+double Fit::boxedStartValue(double p, double lo, double hi)
+{
+    const double t = (p - lo) / (hi - lo);
+    if (p > lo && p < hi)
+        return boxToSolver(t);
+    return boxToSolver(std::max(1e-4, std::min(1.0 - 1e-4, t)));
+}
+
+std::vector<int> Fit::settleAtBounds(gsl_multifit_fdfsolver *s, gsl_multifit_function_fdf *fdf,
+                                     const std::vector<BoxedVariable> &box, int maxIterations,
+                                     int *iterations)
+{
+    const size_t n = fdf->n;
+    const size_t p = fdf->p;
+    std::vector<int> sides(p, 0);
+    std::vector<double> par(p);
+    bool nearBound = false;
+    for (size_t k = 0; k < p; ++k) {
+        par[k] = box[k].toParameter(gsl_vector_get(s->x, k));
+        sides[k] = boundSide(par[k], box[k].lo, box[k].hi, box[k].refScale);
+        nearBound = nearBound || sides[k] != 0;
+    }
+    if (!nearBound)
+        return sides;
+
+    std::vector<double> uCur(p), uTry(p), fCur(n), fTry(n), jac(n * p), colNorm, colDot;
+    gsl_vector_view uCurV = gsl_vector_view_array(uCur.data(), p);
+    gsl_vector_view uTryV = gsl_vector_view_array(uTry.data(), p);
+    gsl_vector_view fCurV = gsl_vector_view_array(fCur.data(), n);
+    gsl_vector_view fTryV = gsl_vector_view_array(fTry.data(), n);
+    gsl_matrix_view jacV = gsl_matrix_view_array(jac.data(), n, p);
+    gsl_vector_memcpy(&uCurV.vector, s->x);
+    gsl_vector_memcpy(&fCurV.vector, s->f);
+    double ss = 0.0;
+    gsl_blas_ddot(&fCurV.vector, &fCurV.vector, &ss);
+
+    auto boundValue = [&](size_t k, int side) { return side < 0 ? box[k].lo : box[k].hi; };
+    auto toSolver = [&](size_t k, double val) {
+        const bool hasLo = std::isfinite(box[k].lo);
+        const bool hasHi = std::isfinite(box[k].hi);
+        if (hasLo && hasHi)
+            return boxToSolver((val - box[k].lo) / (box[k].hi - box[k].lo));
+        if (hasLo)
+            return std::sqrt(std::max(0.0, val - box[k].lo));
+        if (hasHi)
+            return std::sqrt(std::max(0.0, box[k].hi - val));
+        return val;
+    };
+    auto trialSumOfSquares = [&]() {
+        double v = 0.0;
+        if (fdf->f(&uTryV.vector, fdf->params, &fTryV.vector) != GSL_SUCCESS)
+            return std::numeric_limits<double>::infinity();
+        gsl_blas_ddot(&fTryV.vector, &fTryV.vector, &v);
+        return std::isfinite(v) ? v : std::numeric_limits<double>::infinity();
+    };
+    // Jacobian with respect to the parameters (not the solver variables) at uCur.
+    double modelSq = 0.0;
+    auto updateJacobian = [&]() {
+        if (fdf->df(&uCurV.vector, fdf->params, &jacV.matrix) != GSL_SUCCESS)
+            return false;
+        for (size_t k = 0; k < p; ++k) {
+            const double d = box[k].dPdU(uCur[k]);
+            for (size_t i = 0; i < n; ++i)
+                jac[i * p + k] /= d;
+        }
+        lmJacobianColumnStats(&jacV.matrix, &fCurV.vector, colNorm, &colDot);
+        modelSq = 0.0;
+        for (size_t k = 0; k < p; ++k) {
+            if (!std::isfinite(colNorm[k]) || !std::isfinite(colDot[k]))
+                return false;
+            modelSq += colNorm[k] * colNorm[k] * par[k] * par[k];
+        }
+        return true;
+    };
+    // The parameters near a bound go to the bound unless that makes the fit worse.
+    bool changed = false;
+    auto snapNearBounds = [&]() {
+        bool allHeld = true;
+        for (size_t k = 0; k < p; ++k) {
+            const int side = boundSide(par[k], box[k].lo, box[k].hi, box[k].refScale);
+            if (side == 0 || par[k] == boundValue(k, side))
+                continue;
+            uTry = uCur;
+            uTry[k] = toSolver(k, boundValue(k, side));
+            const double v = trialSumOfSquares();
+            if (v <= ss * (1.0 + 1e-9) + 1e-26 * modelSq) {
+                par[k] = boundValue(k, side);
+                uCur = uTry;
+                fCur = fTry;
+                ss = v;
+                changed = true;
+            } else {
+                allHeld = false;
+            }
+        }
+        return allHeld;
+    };
+
+    if (!updateJacobian())
+        return sides;
+    const bool allHeld = snapNearBounds();
+    bool refine = false;
+    bool moved = false;
+    bool settled = false;
+    double lambda = 0.0;
+    double lastStep = std::numeric_limits<double>::infinity();
+    for (int iter = 0;; ++iter) {
+        if (!updateJacobian())
+            break;
+        // Variables that may move: all but those at a bound with the descent pointing outwards.
+        std::vector<size_t> freeVars;
+        double cosMax = 0.0;
+        for (size_t k = 0; k < p; ++k) {
+            if (!(colNorm[k] > 0.0) || (par[k] == box[k].lo && colDot[k] >= 0.0)
+                || (par[k] == box[k].hi && colDot[k] <= 0.0))
+                continue;
+            freeVars.push_back(k);
+            if (ss > 0.0)
+                cosMax = std::max(cosMax, std::abs(colDot[k]) / (colNorm[k] * std::sqrt(ss)));
+        }
+        if (freeVars.empty() || cosMax <= 1e-12 || sumOfSquaresNegligible(ss, modelSq)) {
+            settled = true;
+            break;
+        }
+        if (iter == 0) {
+            refine = !allHeld || cosMax > 1e-4;
+            if (!refine)
+                break;
+        }
+        if (iter >= maxIterations) {
+            if (cosMax > 1e-4 && d_convergence == Converged)
+                d_convergence = MaxIterationsReached;
+            refine = false;
+            break;
+        }
+        if (iterations)
+            ++*iterations;
+
+        // Normal equations in the variables q = |J_k| dp_k (unit diagonal).
+        const size_t m = freeVars.size();
+        std::vector<double> gram(m * m, 0.0);
+        for (size_t i = 0; i < n; ++i) {
+            const double *row = jac.data() + i * p;
+            for (size_t a = 0; a < m; ++a) {
+                const double va = row[freeVars[a]] / colNorm[freeVars[a]];
+                for (size_t b = a; b < m; ++b)
+                    gram[a * m + b] += va * (row[freeVars[b]] / colNorm[freeVars[b]]);
+            }
+        }
+        for (size_t a = 0; a < m; ++a) {
+            for (size_t b = 0; b < a; ++b)
+                gram[a * m + b] = gram[b * m + a];
+        }
+
+        bool accepted = false;
+        std::vector<double> parTry;
+        for (;; lambda = (lambda > 0.0) ? 10.0 * lambda : 1e-8) {
+            if (lambda > 1e12)
+                break;
+            // Damped step; a variable that would leave the box stops at the bound and the
+            // others are solved for again.
+            std::vector<double> q(m, 0.0);
+            std::vector<int> stop(m, 0);
+            bool solved = true;
+            for (bool again = true; again && solved;) {
+                again = false;
+                std::vector<size_t> act;
+                for (size_t a = 0; a < m; ++a) {
+                    if (stop[a] == 0)
+                        act.push_back(a);
+                }
+                if (act.empty())
+                    break;
+                const size_t r = act.size();
+                std::vector<double> mat(r * r), rhs(r), sol(r);
+                for (size_t a = 0; a < r; ++a) {
+                    const size_t ka = freeVars[act[a]];
+                    rhs[a] = -colDot[ka] / colNorm[ka];
+                    for (size_t b = 0; b < m; ++b) {
+                        if (stop[b] != 0)
+                            rhs[a] -= gram[act[a] * m + b] * q[b];
+                    }
+                    for (size_t b = 0; b < r; ++b)
+                        mat[a * r + b] = gram[act[a] * m + act[b]] + (a == b ? lambda : 0.0);
+                }
+                gsl_matrix_view matV = gsl_matrix_view_array(mat.data(), r, r);
+                gsl_vector_view rhsV = gsl_vector_view_array(rhs.data(), r);
+                gsl_vector_view solV = gsl_vector_view_array(sol.data(), r);
+                std::vector<size_t> permData(r);
+                gsl_permutation perm = { r, permData.data() };
+                int signum = 0;
+                solved = gsl_linalg_LU_decomp(&matV.matrix, &perm, &signum) == GSL_SUCCESS;
+                for (size_t a = 0; a < r && solved; ++a)
+                    solved = std::abs(mat[a * r + a]) > 0.0; // singular: more damping
+                solved = solved
+                        && gsl_linalg_LU_solve(&matV.matrix, &perm, &rhsV.vector, &solV.vector)
+                                == GSL_SUCCESS;
+                for (size_t a = 0; a < r && solved; ++a) {
+                    const size_t k = freeVars[act[a]];
+                    const double next = par[k] + sol[a] / colNorm[k];
+                    solved = std::isfinite(next);
+                    q[act[a]] = sol[a];
+                    if (solved && (next < box[k].lo || next > box[k].hi)) {
+                        stop[act[a]] = (next < box[k].lo) ? -1 : 1;
+                        q[act[a]] = (boundValue(k, stop[act[a]]) - par[k]) * colNorm[k];
+                        again = true;
+                    }
+                }
+            }
+            if (!solved)
+                continue;
+            parTry = par;
+            uTry = uCur;
+            for (size_t a = 0; a < m; ++a) {
+                const size_t k = freeVars[a];
+                parTry[k] = (stop[a] != 0) ? boundValue(k, stop[a])
+                                           : (par[k] + q[a] / colNorm[k]);
+                uTry[k] = toSolver(k, parTry[k]);
+            }
+            const double v = trialSumOfSquares();
+            if (v < ss) {
+                ss = v;
+                accepted = true;
+                break;
+            }
+        }
+        if (!accepted) {
+            settled = cosMax <= 1e-4 || lastStep <= 1e-4;
+            break;
+        }
+        double step2 = 0.0;
+        double size2 = 0.0;
+        for (size_t k = 0; k < p; ++k) {
+            const double d = colNorm[k] * (parTry[k] - par[k]);
+            step2 += d * d;
+            size2 += colNorm[k] * colNorm[k] * parTry[k] * parTry[k];
+        }
+        lastStep = (size2 > 0.0) ? std::sqrt(step2 / size2) : 0.0;
+        par = parTry;
+        uCur = uTry;
+        fCur = fTry;
+        moved = true;
+        changed = true;
+        lambda = (lambda > 1e-8) ? 0.1 * lambda : 0.0;
+        if (lastStep <= 1e-8) {
+            settled = true;
+            break;
+        }
+    }
+    if (refine && moved)
+        d_convergence = settled ? Converged : NoProgress;
+    snapNearBounds();
+
+    if (changed)
+        gsl_multifit_fdfsolver_set(s, fdf, &uCurV.vector);
+    for (size_t k = 0; k < p; ++k)
+        sides[k] = (par[k] == box[k].lo) ? -1 : ((par[k] == box[k].hi) ? 1 : 0);
+    return sides;
+}
+
 void Fit::addBoundNote(const QString &name, double value)
 {
     const QString note = tr("%1 = %2 is at a bound of its allowed range.")
@@ -1613,9 +1882,7 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
                 ctx.lo.push_back(lo);
                 ctx.hi.push_back(hi);
                 ctx.ref_scale.push_back(std::abs(hi - lo));
-                double t = (p0 - lo) / (hi - lo);
-                t = std::max(1e-4, std::min(1.0 - 1e-4, t));
-                u0_vals.push_back(std::atanh(2.0 * t - 1.0));
+                u0_vals.push_back(boxedStartValue(p0, lo, hi));
             } else if (std::isfinite(lo)) {
                 ctx.modes.push_back(BoundLower);
                 ctx.lo.push_back(lo);
@@ -1810,11 +2077,23 @@ vector<double> Fit::fitGslMultifit(int &iterations, int &status)
             return result;
         }
 
+        std::vector<BoxedVariable> box;
+        for (size_t k = 0; k < p_free; ++k) {
+            box.push_back({ ctx.lo[k], ctx.hi[k], ctx.ref_scale[k],
+                            [&ctx, k](double u) { return ctx.mapUtoP(k, u); },
+                            [&ctx, k](double u) { return ctx.dPdU(k, u); } });
+        }
+        const std::vector<int> sides =
+                settleAtBounds(s, &f, box, d_max_iterations - iterations, &iterations);
+        d_last_iterations = iterations;
+
         result = ctx.base_p;
         for (size_t k = 0; k < p_free; ++k) {
-            double p_val = ctx.snapP(k, ctx.mapUtoP(k, gsl_vector_get(s->x, k)));
+            const double p_val = (sides[k] < 0) ? ctx.lo[k]
+                    : (sides[k] > 0)            ? ctx.hi[k]
+                                                : ctx.mapUtoP(k, gsl_vector_get(s->x, k));
             result[ctx.free_to_full[k]] = p_val;
-            if (ctx.boundSide(k, gsl_vector_get(s->x, k)) != 0) {
+            if (sides[k] != 0) {
                 const int j = ctx.free_to_full[k];
                 addBoundNote(d_param_names[j], fromInternalParameter(j, p_val));
             }
@@ -2212,9 +2491,7 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
                 ctx.lo.push_back(lo);
                 ctx.hi.push_back(hi);
                 ctx.ref_scale.push_back(std::abs(hi - lo));
-                double t = (p0 - lo) / (hi - lo);
-                t = std::max(1e-4, std::min(1.0 - 1e-4, t));
-                u0_vals.push_back(std::atanh(2.0 * t - 1.0));
+                u0_vals.push_back(boxedStartValue(p0, lo, hi));
             } else if (std::isfinite(lo)) {
                 ctx.modes.push_back(BoundLower);
                 ctx.lo.push_back(lo);
@@ -2355,8 +2632,32 @@ vector<double> Fit::fitGslMultimin(int &iterations, int &status)
 
         result = ctx.base_p;
         for (size_t k = 0; k < p_free; ++k)
-            result[ctx.free_to_full[k]] = ctx.snapP(k, ctx.mapUtoP(k, gsl_vector_get(s_min->x, k)));
+            result[ctx.free_to_full[k]] = ctx.mapUtoP(k, gsl_vector_get(s_min->x, k));
         ctx.applyDependentParams(result);
+        // A parameter near a bound is reported as the bound unless that makes the fit worse
+        // (near on the scale of a wide box can be far from the bound for the model).
+        auto costAt = [&](const std::vector<double> &par) {
+            for (unsigned j = 0; j < d_p; ++j)
+                gsl_vector_set(ctx.x_full_buf, j, par[j]);
+            return d_fsimplex(ctx.x_full_buf, &data);
+        };
+        double dataSq = 0.0;
+        for (size_t i = 0; i < d_x.size(); ++i) {
+            const double v = d_y[i] / d_y_errors[i];
+            if (std::isfinite(v))
+                dataSq += v * v;
+        }
+        for (size_t k = 0; k < p_free; ++k) {
+            const double raw = result[ctx.free_to_full[k]];
+            const double snapped = ctx.snapP(k, raw);
+            if (snapped == raw)
+                continue;
+            std::vector<double> trial = result;
+            trial[ctx.free_to_full[k]] = snapped;
+            ctx.applyDependentParams(trial);
+            if (costAt(trial) <= costAt(result) * (1.0 + 1e-9) + 1e-26 * dataSq)
+                result = trial;
+        }
         for (unsigned j = 0; j < d_p; ++j)
             gsl_vector_set(ctx.x_full_buf, j, result[j]);
 

@@ -38,6 +38,102 @@ def test_piecewise_three_segments_refines_noisy_close_knots(tg_app):
     assert res["breakpoints_x"] == pytest.approx([4.9, 5.2], abs=0.03)
 
 
+def _line(noise=0.1):
+    rng = random.Random(5)
+    x = [0.5 * i for i in range(21)]
+    return x, [2 + 3 * v + noise * rng.gauss(0, 1) for v in x]
+
+
+def _fit_line(app, t, bounds, b0, **kw):
+    return app.fit_nonlinear(
+        formula="a+b*x",
+        param_names=["a", "b"],
+        bounds={"b": bounds},
+        init_params={"a": 0, "b": b0},
+        table=t,
+        x_col="X",
+        y_col="Y",
+        plot_curve=False,
+        **kw,
+    )
+
+
+@pytest.mark.parametrize("b0", [1, 0, 1.01, 5])
+@pytest.mark.parametrize("algorithm", ["", "lm_unscaled", "simplex"])
+def test_two_sided_bound_does_not_trap_the_fit(tg_app, b0, algorithm):
+    x, y = _line()
+    t = _table(tg_app, X=x, Y=y)
+    free = tg_app.fit_linear(table=t, x_col="X", y_col="Y", plot_curve=False)
+    res = _fit_line(tg_app, t, [1, 5], b0, algorithm=algorithm)
+    assert res["converged"], res
+    assert res["params"]["b"] == pytest.approx(free["slope"], abs=1e-4)
+    assert res["params"]["a"] == pytest.approx(free["intercept"], abs=1e-3)
+    assert not res.get("notes")
+
+
+def test_active_bound_is_still_reported(tg_app):
+    x, y = _line()
+    t = _table(tg_app, X=x, Y=y)
+    for bounds, want in (([1, 2.5], 2.5), ([3.5, 5], 3.5)):
+        res = _fit_line(tg_app, t, bounds, 4 if want > 3 else 1)
+        assert res["converged"], res
+        assert res["params"]["b"] == want
+        assert len(res["notes"]) == 1
+
+
+@pytest.mark.parametrize("algorithm", ["", "simplex"])
+def test_wide_box_does_not_snap_an_interior_value_to_the_bound(tg_app, algorithm):
+    x, y = _line()
+    t = _table(tg_app, X=x, Y=y)
+    free = tg_app.fit_linear(table=t, x_col="X", y_col="Y", plot_curve=False)
+    res = _fit_line(tg_app, t, [0, 1e7], 1, algorithm=algorithm, max_iter=2000)
+    assert res["params"]["b"] == pytest.approx(free["slope"], abs=1e-3)
+
+
+@pytest.mark.parametrize("bounds", [[1, 2.2], [1, 2.57], [1.5, 2.5], [1.54, 2.57]])
+def test_bounded_decay_time_is_found_inside_the_box(tg_app, bounds):
+    rng = random.Random(7)
+    x = [0.2 * i for i in range(41)]
+    y = [1 + 5 * math.exp(-v / 2) + 0.05 * rng.gauss(0, 1) for v in x]
+    t = _table(tg_app, X=x, Y=y)
+    kw = dict(table=t, x_col="X", y_col="Y", plot_curve=False)
+    free = tg_app.fit_nonlinear("ExpDec1", **kw)
+    res = tg_app.fit_nonlinear("ExpDec1", bounds={"t": bounds}, **kw)
+    assert res["converged"], res
+    assert res["rss"] == pytest.approx(free["rss"], rel=1e-6)
+    assert res["params"]["t"] == pytest.approx(free["params"]["t"], abs=1e-3)
+
+
+def test_wide_box_keeps_the_start_value(tg_app):
+    # [0, 1e6] is a common way to say "positive"; the fit must not start at 1e-4 * 1e6.
+    x = [0.1 * i for i in range(101)]
+    y = [1 + 20 * math.exp(-((v - 5) ** 2) / 2 / 0.8**2) for v in x]
+    t = _table(tg_app, X=x, Y=y)
+    kw = dict(table=t, x_col="X", y_col="Y", plot_curve=False)
+    res = tg_app.fit_nonlinear("GaussAmp", bounds={"xc": [0, 1e6], "w": [0, 1e6]}, **kw)
+    assert res["converged"], res
+    assert res["params"]["xc"] == pytest.approx(5, abs=1e-5)
+    assert abs(res["params"]["w"]) == pytest.approx(0.8, abs=1e-5)
+
+
+def test_bounded_offset_of_a_gauss_peak(tg_app):
+    x = [0.1 * i for i in range(101)]
+    y = [1 + 20 * math.exp(-((v - 5) ** 2) / 2 / 0.8**2) for v in x]
+    t = _table(tg_app, X=x, Y=y)
+    res = tg_app.fit_nonlinear(
+        "GaussAmp",
+        bounds={"y0": [0, 2]},
+        init_params={"y0": 0, "A": 15, "xc": 4.6, "w": 1.2},
+        table=t,
+        x_col="X",
+        y_col="Y",
+        plot_curve=False,
+    )
+    assert res["converged"], res
+    assert res["params"]["y0"] == pytest.approx(1, abs=1e-5)
+    assert res["params"]["A"] == pytest.approx(20, abs=1e-4)
+
+
 @pytest.mark.parametrize("tau", [0.005, 0.01, 0.5, 0.995])
 def test_quantile_fit_uses_the_requested_tau(tg_app, tau):
     rng = random.Random(4)

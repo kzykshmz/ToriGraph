@@ -39,6 +39,7 @@
 #include <gsl/gsl_multifit_nlin.h>
 #include <gsl/gsl_multimin.h>
 
+#include <functional>
 #include <vector>
 
 class Table;
@@ -248,6 +249,21 @@ public:
     //! Entry of lmGradientIsStationary's kktSigns for a solver variable u that maps to the
     //! parameter by p(u): side from boundSide, dPdU = dp/du at the solver value.
     static int kktSignForBound(int side, double dPdU);
+    //! Solver variable u at which a parameter in the finite box [lo, hi] starts. A value inside
+    //! the box is kept, however close to a bound on the scale of a wide box (0..1e6 meant as
+    //! "positive"); a value on or outside a bound starts 1e-4 of the width inside, because the
+    //! transform is flat at the bound itself.
+    static double boxedStartValue(double p, double lo, double hi);
+    //! One solver variable u of a bounded LM fit: the range [lo, hi] of its parameter (either
+    //! side may be infinite), the scale used by boundSide, and p(u) with its derivative.
+    struct BoxedVariable
+    {
+        double lo;
+        double hi;
+        double refScale;
+        std::function<double(double)> toParameter;
+        std::function<double(double)> dPdU;
+    };
     //! Registers the Japanese strings of the fit core (convergence / statistics messages)
     static void registerJapaneseStrings();
 
@@ -284,6 +300,18 @@ protected slots:
 protected:
     //! Adds the fit note "<name> = <value> is at a bound of its allowed range." (once).
     void addBoundNote(const QString &name, double value);
+
+    //! Settles the parameters near a bound after the LM iterations of a bounded fit. Returns -1 /
+    //! +1 for every variable held at its lower / upper bound, 0 for the others.
+    //! The transforms p(u) are flat at a bound, so an LM step that overshoots to a bound cannot
+    //! come back, although the gradient points into the box. From such a point the fit goes on in
+    //! the parameters themselves (projected Levenberg-Marquardt, at most maxIterations steps,
+    //! added to *iterations) and d_convergence follows the outcome. A parameter that is only
+    //! close to a bound on the scale of a wide box is not taken for the bound when that would
+    //! make the fit worse. The solver s is left at the final point.
+    std::vector<int> settleAtBounds(gsl_multifit_fdfsolver *s, gsl_multifit_function_fdf *fdf,
+                                    const std::vector<BoxedVariable> &box, int maxIterations,
+                                    int *iterations);
 
     //! Execute the fit using GSL multidimensional minimization (Nelder-Mead Simplex).
     std::vector<double> fitGslMultimin(int &iterations, int &status);
