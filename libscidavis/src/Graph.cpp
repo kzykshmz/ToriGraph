@@ -925,30 +925,23 @@ void Graph::drawCanvasFrame(const QStringList &frame)
         d_plot->setFrameStyle(QFrame::Box);
 
     if (frame.size() >= 3) {
-        QPalette pal = d_plot->palette();
-        pal.setColor(QPalette::WindowText, QColor(COLORVALUE(frame[2])));
-        d_plot->setPalette(pal);
+        Plot::setInkColor(d_plot, QPalette::WindowText, QColor(COLORVALUE(frame[2])));
     }
 }
 
 void Graph::drawCanvasFrame(bool frameOn, int width, const QColor &color)
 {
-    QPalette pal = d_plot->palette();
-
-    if (frameOn && d_plot->lineWidth() == width
-        && pal.color(QPalette::Active, QPalette::WindowText) == color)
+    if (frameOn && d_plot->lineWidth() == width && d_plot->frameColor() == color)
         return;
 
     if (frameOn) {
         d_plot->setLineWidth(width);
         if (width > 0)
             d_plot->setFrameStyle(QFrame::Box);
-        pal.setColor(QPalette::WindowText, color);
-        d_plot->setPalette(pal);
+        Plot::setInkColor(d_plot, QPalette::WindowText, color);
     } else {
         d_plot->setLineWidth(0);
-        pal.setColor(QPalette::WindowText, QColor(Qt::black));
-        d_plot->setPalette(pal);
+        Plot::setInkColor(d_plot, QPalette::WindowText, QColor(Qt::black));
     }
     emit modifiedGraph();
 }
@@ -1215,9 +1208,7 @@ void Graph::setFrame(int width, const QColor &color)
     if (d_plot->frameColor() == color && width == d_plot->lineWidth())
         return;
 
-    QPalette pal = d_plot->palette();
-    pal.setColor(QPalette::WindowText, color);
-    d_plot->setPalette(pal);
+    Plot::setInkColor(d_plot, QPalette::WindowText, color);
 
     d_plot->setLineWidth(width);
 }
@@ -1483,7 +1474,7 @@ void Graph::showAxisContextMenu(int axis)
             connect(colorMatchAct, &QAction::triggered, this, [this, qwtAxis, matchCurveIdx]() {
                 MultiLayer *ml = multiLayerParent();
                 const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
-                syncAxisColorToCurve(qwtAxis, matchCurveIdx);
+                syncAxisColorToCurve(qwtAxis, matchCurveIdx, true);
                 if (ml && !beforeSnap.isEmpty())
                     ml->pushUndoSnapshot(tr("Color Axis to Match Curve"), beforeSnap);
             });

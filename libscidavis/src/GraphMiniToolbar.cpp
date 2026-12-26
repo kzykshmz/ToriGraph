@@ -4471,7 +4471,7 @@ void GraphMiniToolbar::onCurveMatchRightYColor()
         col = QColor(Qt::black);
 
     const QString beforeSnap = beginGraphUndo();
-    d_graph->syncAxisColorToCurve(QwtPlot::yRight, d_curve_index);
+    d_graph->syncAxisColorToCurve(QwtPlot::yRight, d_curve_index, true);
     commitGraphUndo(tr("Match Right-Y Axis Color"), beforeSnap);
     rebuildCurrentButtons();
     adjustSize();
@@ -5429,9 +5429,10 @@ void GraphMiniToolbar::onTitlePickTextColor()
         || chosen == current)
         return;
     const QString before = beginGraphUndo();
-    if (target == TargetAxisTitle)
+    if (target == TargetAxisTitle) {
+        graph->setAxisColorManual(axis, true);
         graph->setAxisTitleColor(axis, chosen);
-    else
+    } else
         graph->setTitleColor(chosen);
     graph->replot();
     graph->notifyChanges();
@@ -5764,6 +5765,7 @@ void GraphMiniToolbar::onAxisPickTextColor()
         return;
     const QString before = beginGraphUndo();
     colors[axis] = chosen.name();
+    graph->setAxisColorManual(axis, true);
     graph->setAxesNumColors(colors);
     graph->setAxisTitleColor(axis, chosen);
     graph->replot();

@@ -5560,6 +5560,13 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             || params.contains(QStringLiteral("axis_color"))
             || params.contains(QStringLiteral("title_color"))
             || params.contains(QStringLiteral("numbers_color"))) {
+            // An axis that follows the colour of its curve (the right axis of a double-Y graph)
+            // would take the curve colour back at the next replot.
+            for (const char *key : { "color", "axis_color", "title_color", "numbers_color" }) {
+                const QJsonValue v = params.value(QLatin1String(key));
+                if (!v.isUndefined() && !v.isNull())
+                    g->setAxisColorManual(ax, true);
+            }
             const QJsonValue baseColV = params.contains(QStringLiteral("color"))
                     ? params.value(QStringLiteral("color"))
                     : params.value(QStringLiteral("axis_color"));

@@ -2817,6 +2817,7 @@ void GraphInspectorDock::matchRightYAxisColorToCurve()
         emit targetG->modifiedGraph();
     };
 
+    g->syncAxisColorToCurve(QwtPlot::yRight, ci, true);
     colorizeRightY(g);
     for (Graph *cand : d_target_ml->layersList()) {
         if (cand && cand->linkedParentLayer() == g && cand->plotWidget()

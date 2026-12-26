@@ -750,7 +750,9 @@ public slots:
     QFont axisFont(int axis);
     QFont axisNumbersFont(int axis) const;
     QFont legendFont() const;
-    void syncAxisColorToCurve(int qwtAxis, int curveIndex);
+    //! \param userChoice the user picked the curve: keep its colour also when the axis follows
+    //! the colour of its first curve and this is another one.
+    void syncAxisColorToCurve(int qwtAxis, int curveIndex, bool userChoice = false);
     void initFonts(const QFont &scaleTitleFnt, const QFont &numbersFnt);
 
     QColor axisTitleColor(int axis);
@@ -1283,10 +1285,14 @@ public:
     {
         return (axis >= 0 && axis < 4) ? d_axis_color_manual[axis] : false;
     }
+    //! The user chose a colour for this axis: it no longer follows the colour of its curve.
     void setAxisColorManual(int axis, bool on)
     {
-        if (axis >= 0 && axis < 4)
+        if (axis >= 0 && axis < 4) {
             d_axis_color_manual[axis] = on;
+            if (on)
+                d_axis_color_auto[axis] = false;
+        }
     }
     //! Let the right axis follow the colour of its curve (for commands that move a curve there),
     //! unless the user chose a colour for the axis or it shows a colour bar.

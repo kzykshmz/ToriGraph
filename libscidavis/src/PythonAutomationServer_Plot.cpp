@@ -5687,6 +5687,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                            : QStringLiteral("right"));
         if (optionalJsonBool(params, QStringLiteral("reset"), false)) {
             ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Reset Axis Color"));
+            g->setAxisColorManual(ax, true); // stop following the curve colour
             const QColor blk(Qt::black);
             if (ax == QwtPlot::yRight)
                 g->setRightAxisTitleColor(blk);
@@ -5741,7 +5742,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             throwInvalidParams(QStringLiteral("Valid curve index required for graph.sync_axis_color."));
 
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Sync Axis Color to Curve"));
-        g->syncAxisColorToCurve(ax, cIdx);
+        g->syncAxisColorToCurve(ax, cIdx, true);
         for (Graph *cand : ml->layersList()) {
             if (cand && cand->linkedParentLayer() == g && cand->plotWidget()
                 && cand->plotWidget()->axisEnabled(ax)) {

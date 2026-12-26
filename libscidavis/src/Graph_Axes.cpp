@@ -1333,12 +1333,8 @@ void Graph::showAxis(int axis, AxisType type, const QString &formatInfo, Table *
         return;
 
     applyAxisBaselineDist(scale, baselineDist);
-    QPalette pal = scale->palette();
-    if (pal.color(QPalette::Active, QPalette::WindowText) != c)
-        pal.setColor(QPalette::WindowText, c);
-    if (pal.color(QPalette::Active, QPalette::Text) != labelsColor)
-        pal.setColor(QPalette::Text, labelsColor);
-    scale->setPalette(pal);
+    Plot::setInkColor(scale, QPalette::WindowText, c);
+    Plot::setInkColor(scale, QPalette::Text, labelsColor);
 
     if (!labelsOn)
         sclDraw->enableComponent(QwtAbstractScaleDraw::Labels, false);
@@ -1758,11 +1754,8 @@ void Graph::setAxesNumColors(const QStringList &colors)
 {
     for (int i = 0; i < 4 && i < colors.size(); i++) {
         QwtScaleWidget *scale = (QwtScaleWidget *)d_plot->axisWidget(i);
-        if (scale) {
-            QPalette pal = scale->palette();
-            pal.setColor(QPalette::Text, QColor(COLORVALUE(colors[i])));
-            scale->setPalette(pal);
-        }
+        if (scale)
+            Plot::setInkColor(scale, QPalette::Text, QColor(COLORVALUE(colors[i])));
     }
 }
 
@@ -1770,11 +1763,8 @@ void Graph::setAxesColors(const QStringList &colors)
 {
     for (int i = 0; i < 4 && i < colors.size(); i++) {
         QwtScaleWidget *scale = (QwtScaleWidget *)d_plot->axisWidget(i);
-        if (scale) {
-            QPalette pal = scale->palette();
-            pal.setColor(QPalette::WindowText, QColor(COLORVALUE(colors[i])));
-            scale->setPalette(pal);
-        }
+        if (scale)
+            Plot::setInkColor(scale, QPalette::WindowText, QColor(COLORVALUE(colors[i])));
     }
 }
 
@@ -4316,7 +4306,7 @@ QFont Graph::legendFont() const
     return f;
 }
 
-void Graph::syncAxisColorToCurve(int qwtAxis, int curveIndex)
+void Graph::syncAxisColorToCurve(int qwtAxis, int curveIndex, bool userChoice)
 {
     if (!d_plot || qwtAxis < 0 || qwtAxis >= QwtPlot::axisCnt || curveIndex < 0
         || curveIndex >= n_curves) {
@@ -4331,11 +4321,17 @@ void Graph::syncAxisColorToCurve(int qwtAxis, int curveIndex)
     if (!col.isValid() || col.alpha() == 0)
         col = Qt::black;
 
+    // An axis that follows the colour of its first curve would drop the colour of another curve
+    // at the next replot.
+    if (userChoice && d_axis_color_auto[qwtAxis]) {
+        syncAutoAxisColors();
+        if (axisTitleColor(qwtAxis) != col)
+            setAxisColorManual(qwtAxis, true);
+    }
+
     if (QwtScaleWidget *sw = d_plot->axisWidget(qwtAxis)) {
-        QPalette pal = sw->palette();
-        pal.setColor(QPalette::WindowText, col);
-        pal.setColor(QPalette::Text, col);
-        sw->setPalette(pal);
+        Plot::setInkColor(sw, QPalette::WindowText, col);
+        Plot::setInkColor(sw, QPalette::Text, col);
 
         QwtText t = d_plot->axisTitle(qwtAxis);
         t.setColor(col);
@@ -4406,16 +4402,15 @@ void Graph::syncAutoAxisColors()
         if (!col.isValid() || col.alpha() == 0)
             col = Qt::black;
         if (QwtScaleWidget *sw = d_plot->axisWidget(a)) {
-            QPalette pal = sw->palette();
+            const QPalette pal = sw->palette();
             const bool palDiff = (pal.color(QPalette::Active, QPalette::WindowText) != col)
                     || (pal.color(QPalette::Active, QPalette::Text) != col);
             QwtText t = d_plot->axisTitle(a);
             const bool titleDiff = (t.color() != col);
             if (palDiff || titleDiff) {
                 if (palDiff) {
-                    pal.setColor(QPalette::WindowText, col);
-                    pal.setColor(QPalette::Text, col);
-                    sw->setPalette(pal);
+                    Plot::setInkColor(sw, QPalette::WindowText, col);
+                    Plot::setInkColor(sw, QPalette::Text, col);
                 }
                 if (titleDiff) {
                     t.setColor(col);
