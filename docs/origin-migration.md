@@ -17,6 +17,7 @@ Drop the `.opju` or `.opj` file onto the window, or choose **File → Import →
 | 2D graphs, also with several layers | curve type, colour, line and symbol, axis titles and ranges, logarithmic axes, grid, legend, annotations |
 
 - Custom templates, LabTalk scripts and special graph types are not reproduced as they are. Check the result after importing.
+- Missing cells of a matrix stay empty.
 - The original file is not changed. Your work is saved as a ToriGraph `.sciprj` file.
 - If an old `.opj` does not open well, save it as `.opju` in Origin first.
 - If you build ToriGraph yourself, reading `.opj` needs `-DORIGIN_IMPORT=ON` (the released version has it).
@@ -26,6 +27,8 @@ The text encoding is detected. If the text is garbled, give the encoding from Py
 ```python
 app.import_opj("old.opj", codec="Shift-JIS")
 ```
+
+The encoding you give is used only for texts that are not valid UTF-8. A misspelt name is an error.
 
 ## 2. Matching commands
 

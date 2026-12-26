@@ -39,10 +39,10 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.describe_api(method, *, domain)`<br><sub>app.describe_api</sub> | Look up arguments, types, defaults and examples of a method or a domain. |
 | `app.new_project(*, force)`<br><sub>app.new_project</sub> | Reset the workspace in-place to a clean empty project. |
 | `app.batch(commands, *, stop_on_error=True, atomic=True, defer_replot=True, raise_on_error=True)`<br><sub>app.batch</sub> | Run several operations as one step and roll back on error (`with app.batch():`). |
-| `app.open_project(path, append=False, *, force)`<br><sub>app.open_project</sub> | Open a .sciprj/.sciprj.gz project (or append it as a subfolder when append=True). |
-| `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | Save the current project to .sciprj or gzip-compressed .sciprj.gz. |
-| `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | Read CSV, text, `.xy` or `.ras`. Encoding, separator and unit row are detected. `encoding`: `auto`, `utf-8`, `shift_jis`, `utf-16`. |
-| `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | Read an `.opj` or `.opju` project. |
+| `app.open_project(path, append=False, *, force)`<br><sub>app.open_project</sub> | Open a .sciprj/.sciprj.gz project (or append it as a subfolder when `append=True`; an untitled project then stays untitled). |
+| `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | Save the current project to .sciprj or gzip-compressed .sciprj.gz. A read-only file is not overwritten (error). |
+| `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | Read CSV, text, `.xy`, `.ras` or `.uxd`. Encoding, separator, unit row and comment row are detected. `encoding`: `auto`, `utf-8`, `shift_jis`, `utf-16`. |
+| `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | Read an `.opj` or `.opju` project. `codec` (such as `"Shift-JIS"`) applies to texts that are not valid UTF-8. |
 | `app.import_xlsx(path, sheet, *, workbook=True)`<br><sub>app.import_xlsx</sub> | Read an Excel workbook (Excel is not needed). |
 | `app.list_sample_datasets(category)`<br><sub>app.list_sample_datasets</sub> | List the sample data sets. |
 | `app.load_sample_dataset(dataset_id, *, id, name, auto_plot=True, plot, preset)`<br><sub>app.load_sample_dataset</sub> | Load a sample data set and plot it if wanted. |
@@ -89,7 +89,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `tbl.set_meta(col, *, name, long_name, units, comment, plot_designation, mode, numeric_format, precision)`<br><sub>table.set_column_meta</sub> | Change name, Long Name, units, comment and role of a column. |
 | `tbl.set_meta(col, *, name, long_name, units, comment, plot_designation, mode, numeric_format, precision)`<br><sub>table.set_col_metadata</sub> | Alias of `table.set_column_meta`. |
 | `tbl.get_meta(col)`<br><sub>table.get_column_meta</sub> | Return column metadata (name, mode, plot_designation, long_name, units, comment, formula). |
-| `tbl.set_formula(col, formula, recalculate=True)`<br><sub>table.set_formula</sub> | Set a column formula and calculate it. |
+| `tbl.set_formula(col, formula, recalculate=True)`<br><sub>table.set_formula</sub> | Set a column formula and calculate it. A formula may use earlier rows of its own column, as in `cell("Sum", i-1)`; any other reference to itself leaves the values as they were and is reported in `formula_error`. |
 | `tbl.recalculate(col)`<br><sub>table.recalculate</sub> | Recalculate one or all formula columns in the worksheet. |
 | `tbl.mask_rows(rows, col, *, start_row, end_row)`<br><sub>table.mask_rows</sub> | Mask outlier rows so fits and statistics exclude them without deleting data. |
 | `tbl.unmask_rows(rows, col)`<br><sub>table.unmask_rows</sub> | Unmask specified rows (or all rows if omitted). |
@@ -98,7 +98,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `tbl.sort(by_col, ascending=True, separately=False, *, by, only_column)`<br><sub>table.sort</sub> | Sort the entire worksheet (or a single column) by a leading column. |
 | `tbl.stats(col, ignore_masked=True)`<br><sub>table.column_stats</sub> | Compute descriptive statistics (n, mean, sd, se, min, q1, median, q3, iqr, max, sum) per column. |
 | `tbl.row_stats(rows, *, start_row, end_row)`<br><sub>table.row_stats</sub> | Compute descriptive statistics across numeric columns for each row. |
-| `tbl.export_csv(path, separator=",", with_labels=True, with_comments=False, *, header)`<br><sub>table.export_csv</sub> | Export worksheet contents to an RFC 4180 UTF-8 CSV or TSV file. |
+| `tbl.export_csv(path, separator=",", with_labels=True, with_comments=False, *, header)`<br><sub>table.export_csv</sub> | Export worksheet contents to an RFC 4180 UTF-8 CSV or TSV file. With `separator=" "` empty cells are written as `nan` or `""`. |
 | `tbl.to_matrix(name)`<br><sub>table.to_matrix</sub> | Convert to a matrix (invalid cells become NaN). |
 
 ## Workbooks and sheets
@@ -142,7 +142,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 |---|---|
 | `app.plot_xy(table, x_col, y_cols, y_err_col, x_err_col, style="line_symbol", graph_name, *, x, y, y_err, y_err_cols, title, xlabel, ylabel, xlim, ylim, color, lw, ls, marker, ms, bar_gap, symbol_skip)`<br><sub>plot.xy</sub> | XY graph; choose the type with `style`. `style`: `line`, `scatter`, `line_symbol`, `spline`, `vertical_bars`, `horizontal_bars`, `area`, `vertical_steps`, `horizontal_steps`, `drop_lines`. |
 | `app.plot_stacked_bars(table, x_col, y_cols, horizontal=False, bar_gap=25, graph_name, *, percent_100=False)`<br><sub>plot.stacked_bars</sub> | Stacked bars; `percent_100=True` normalises to 100 %. |
-| `g.add_curve(table, y_col, x_col, style="line_symbol", right_axis=False, layer, *, color, lw, ls, marker, ms, symbol_skip)`<br><sub>plot.add_curve</sub> | Add a curve; `right_axis=True` uses the right Y axis. |
+| `g.add_curve(table, y_col, x_col, style="line_symbol", right_axis=False, layer, *, color, lw, ls, marker, ms, symbol_skip)`<br><sub>plot.add_curve</sub> | Add a curve; `right_axis=True` uses the right Y axis (not possible when a colour bar is there). |
 | `g.remove_curve(curve, layer)`<br><sub>plot.remove_curve</sub> | Remove a curve from a graph layer by title or 0-based index. |
 | `g.add_error_bars(table_or_err_col, curve, err_col, direction="y", *, table, layer)`<br><sub>plot.add_error_bars</sub> | Add error bars from a column. `direction`: `x`, `y`. |
 | `app.plot_double_y(table, x_col, y1_col, y2_col, graph_name, *, y_left_col, y_right_col)`<br><sub>plot.double_y</sub> | Create a dual-Y-axis plot with left and right Y curves. |
@@ -177,7 +177,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.add_linked_layer(link_x=True, right_y=False, *, link_y, parent_layer, x_formula="x", y_formula="y")`<br><sub>graph.add_linked_layer</sub> | Add an overlay layer with linked axes, for example a °C axis on top. |
 | `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer, rel_x, rel_y, rel_w, rel_h)`<br><sub>graph.add_inset_layer</sub> | Add an inset that shows a zoomed range. |
 | `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer)`<br><sub>graph.add_inset</sub> | Alias of `graph.add_inset_layer`. |
-| `g.arrange_layers(rows, cols, *, row_spacing, col_spacing, left_margin, right_margin, top_margin, bottom_margin, share_x, share_y, fit)`<br><sub>graph.arrange_layers</sub> | Arrange primary layers into a rows x cols multi-panel grid. |
+| `g.arrange_layers(rows, cols, *, row_spacing, col_spacing, left_margin, right_margin, top_margin, bottom_margin, share_x, share_y, fit)`<br><sub>graph.arrange_layers</sub> | Arrange the panels in rows × columns. `share_x=True` gives the panels of a column one common X range, `share_y=True` those of a row one common Y range. |
 | `app.merge_graphs(graphs, rows=0, cols=0, *, name, panel_labels=True, close_sources)`<br><sub>graph.merge_graphs</sub> | Combine several graphs into one figure. |
 | `g.set_page_size(width, height, unit="mm", dpi=300, *, page_view, zoom)`<br><sub>graph.set_page_size</sub> | Set physical journal figure dimensions (mm, cm, inch, or px) and export DPI. `unit`: `mm`, `cm`, `inch`, `px`. |
 | `g.fit_page_to_layers(margin_px)`<br><sub>graph.fit_page_to_layers</sub> | Resize the page to tightly wrap all layers. |
@@ -216,14 +216,14 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `g.remove_marker(marker_id, *, kind, index, clear_all=False, layer, all)`<br><sub>graph.remove_marker</sub> | Remove text or arrows. `kind`: `text`, `arrow`, `line`, `all`. |
 | `g.mask_region(x_min, x_max, y_min, y_max, curve, unmask=False, *, mask, layer)`<br><sub>graph.mask_region</sub> | Mask or unmask the points in a range. |
 | `g.clear_masks(curve, layer)`<br><sub>graph.clear_masks</sub> | Clear all masked points on one curve or all curves on a layer. |
-| `g.export(path, dpi, transparent=False, *, format, quality)`<br><sub>graph.export</sub> | Save as PNG, TIFF, JPEG, BMP, PDF, SVG or EMF. |
+| `g.export(path, dpi, transparent=False, *, format, quality)`<br><sub>graph.export</sub> | Save as PNG, TIFF, JPEG, BMP, PDF, SVG or EMF. The extension decides the format; another or a missing one is an error. |
 | `g.copy_image(dpi=300)`<br><sub>graph.copy_image</sub> | Copy rendered graph raster image to the system clipboard. |
 | `g.copy_ole(*, preset, active_layer_only=False)`<br><sub>graph.copy_ole</sub> | Copy as an editable object for PowerPoint and Word. |
 | `g.export_ole(emf_path, *, dpi=300, include_base64, skip_project_stream, ole_path, preset, active_layer_only, embed_scope="graph")`<br><sub>graph.export_ole</sub> | Write the editable object and its EMF preview to files. `embed_scope`: `graph`, `project`. |
 | `g.auto_layout(*, pad_fraction=0.05, allow_outside_legend=True, allow_page_resize=True, allow_tick_rotation=True, max_passes=3, dry_run)`<br><sub>graph.auto_layout</sub> | Fix margins, tick labels and overlaps. |
 | `g.auto_layout(*, pad_fraction=0.05, allow_outside_legend=True, allow_page_resize=True, allow_tick_rotation=True, max_passes=3, dry_run)`<br><sub>graph.fix_layout</sub> | Alias of `graph.auto_layout`. |
 | `g.to_python_script(output_path, *, standalone=True, embed_data="inline", path)`<br><sub>graph.to_python</sub> | Write Python code that redraws the graph. `embed_data`: `inline`, `csv`, `reference`. |
-| `g.set_3d_options(*, title, title_color, title_font_size, colormap, palette, reverse_colormap, from_color, to_color, x_rotation, y_rotation, z_rotation, zoom, orthogonal, style, coord_style, axes_labels, x_scale, y_scale, z_scale, scale, x_range, y_range, z_range, resolution, legend, transparency, mesh_line_width, smooth_mesh)`<br><sub>graph.set_3d_options</sub> | Camera angles, zoom and title of a 3D graph. |
+| `g.set_3d_options(*, title, title_color, title_font_size, colormap, palette, reverse_colormap, from_color, to_color, x_rotation, y_rotation, z_rotation, zoom, orthogonal, style, coord_style, axes_labels, x_scale, y_scale, z_scale, scale, x_range, y_range, z_range, resolution, legend, transparency, mesh_line_width, smooth_mesh)`<br><sub>graph.set_3d_options</sub> | Camera angles, zoom and title of a 3D graph. `zoom=1` shows the whole box, `zoom=2` twice that. |
 | `g.add_error_band(curve, err, *, err_minus, table, alpha, layer)`<br><sub>graph.add_error_band</sub> | Shade an error band, also asymmetric. |
 | `g.rebuild_density2d(*, layer)`<br><sub>graph.rebuild_density2d</sub> | Count a 2D histogram again from its source. |
 
@@ -234,20 +234,20 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.list_fit_models(category)`<br><sub>analysis.list_fit_models</sub> | List the built-in fit functions. |
 | `app.fit_linear(*, graph, curve, table, x_col, y_col, x_min, x_max, plot_curve, fit_label, weighting, scale_errors, apparent, weight_col)`<br><sub>analysis.fit_linear</sub> | Linear fit, with weights if wanted. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. |
 | `app.fit_york(table, x_col, y_col, x_err_col, y_err_col, *, graph)`<br><sub>analysis.fit_york</sub> | Linear fit with errors in both X and Y (York). |
-| `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label)`<br><sub>analysis.fit_polynomial</sub> | Polynomial fit. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. |
+| `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label, show_legend=False)`<br><sub>analysis.fit_polynomial</sub> | Polynomial fit. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. `show_legend=True` writes the equation on the graph. |
 | `app.fit_nonlinear(model, *, formula, param_names, graph, curve, table, x_col, y_col, init_params, bounds, fixed, x_min, x_max, max_iter, tolerance, points, weighting, weight_col, scale_errors, algorithm, conf_band, plot_curve, fit_label)`<br><sub>analysis.fit_nonlinear</sub> | Nonlinear fit with either `model` or `formula`. `weighting`: `none`, `instrumental`, `direct`, `statistical`, `proportional`, `variance`, `dataset`. |
-| `app.fit_global(*, graph, curves, model, formula, param_names, shared_params, max_iter=200, tolerance=0.0001)`<br><sub>analysis.fit_global</sub> | Fit several curves with shared parameters. |
+| `app.fit_global(*, graph, curves, model, formula, param_names, shared_params, max_iter=200, tolerance=0.0001)`<br><sub>analysis.fit_global</sub> | Fit several curves with shared parameters. A name in `shared_params` that the model does not have is an error. |
 | `app.fit_piecewise(segments=2, *, graph, curve, table)`<br><sub>analysis.fit_piecewise</sub> | Piecewise linear fit; the break points are found for you. |
 | `app.fit_robust(method="bisquare", *, graph, curve)`<br><sub>analysis.fit_robust</sub> | Linear fit that resists outliers (`huber`, `bisquare`, `theil_sen`). |
 | `app.fit_quantile(tau=0.5, *, graph, curve)`<br><sub>analysis.fit_quantile</sub> | Quantile regression. |
 | `app.fit_logistic(table, x_col, y_col, *, x_cols)`<br><sub>analysis.fit_logistic</sub> | Binary logistic regression. |
 | `app.fit_mlr(table, x_cols, y_col)`<br><sub>analysis.fit_mlr</sub> | Multiple linear regression with VIF. |
-| `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph)`<br><sub>analysis.fit_implicit_odr</sub> | Geometric fit of a circle, an ellipse or F(x, y) = 0. `model`: `circle`, `ellipse`, `superellipse`, `custom`. |
-| `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=24)`<br><sub>analysis.fit_surface_3d</sub> | Fit a surface z = f(x, y). `model`: `plane`, `paraboloid`, `gaussian2d`, `lorentzian2d`, `custom`. |
+| `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph)`<br><sub>analysis.fit_implicit_odr</sub> | Geometric fit of a circle, an ellipse or F(x, y) = 0. `model`: `circle`, `ellipse`, `superellipse`, `custom`. Check `r["converged"]`. |
+| `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=40)`<br><sub>analysis.fit_surface_3d</sub> | Fit a surface z = f(x, y). `model`: `plane`, `paraboloid`, `gaussian2d`, `lorentzian2d`, `custom`. |
 | `app.compare_models(*, models, graph, curve)`<br><sub>analysis.compare_models</sub> | Compare models by AICc, BIC and F-test. |
 | `app.compare_datasets(*, graph, model="ExpDec1", curves)`<br><sub>analysis.compare_datasets</sub> | Test whether curves share the same parameters. |
-| `app.analyze_peaks(*, graph, curve, table, profile="PseudoVoigt", peak_count, baseline="als", plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | Subtract a baseline and separate peaks. `profile`: `Gauss`, `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic`; `baseline`: `none`, `constant`, `linear`, `als`, `anchors`. |
-| `app.batch_peaks(table, x_col, y_cols, *, graph, profile="PseudoVoigt", baseline="als")`<br><sub>analysis.batch_peaks</sub> | Separate peaks in many Y columns. |
+| `app.analyze_peaks(*, graph, curve, table, profile="Gauss", peak_count, baseline="linear", tail_tau, plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | Subtract a baseline and separate peaks. `profile`: `Gauss`, `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic`; `baseline`: `none`, `constant`, `linear`, `als`, `anchors`. `tail_tau` is the starting value of the tail for `EMG`. |
+| `app.batch_peaks(table, x_col, y_cols, *, graph, profile="Gauss", baseline="linear")`<br><sub>analysis.batch_peaks</sub> | Separate peaks in many Y columns. |
 
 ## Signal processing
 
@@ -257,15 +257,15 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.savgol_derivative(*, order=1, window=9, poly_order=3, graph, curve)`<br><sub>signal.savgol_derivative</sub> | Savitzky-Golay derivative (1st to 3rd). |
 | `app.fft(*, graph, curve, table, real_col, imag_col, sampling, inverse, normalize, shift)`<br><sub>signal.fft</sub> | 1D FFT or inverse FFT. |
 | `app.fft_filter(*, filter_type="lowpass", cutoff=1, high_cutoff, graph)`<br><sub>signal.fft_filter</sub> | FFT filter (`lowpass`, `highpass`, `bandpass`, `bandblock`). |
-| `app.iir_filter(*, design="butterworth", mode="lowpass", order=4, cutoff=10, cutoff_high, high_cutoff, zero_phase=True, ripple_db=1, graph)`<br><sub>signal.iir_filter</sub> | Zero-phase IIR filter (Butterworth, Bessel, Chebyshev). `design`: `butterworth`, `chebyshev1`, `bessel`; `mode`: `lowpass`, `highpass`, `bandpass`, `bandstop`. |
-| `app.stft(*, window_size=64, overlap=32, hop_size, graph)`<br><sub>signal.stft</sub> | Compute Short-Time Fourier Transform spectrogram matrix. |
+| `app.iir_filter(*, design="butterworth", mode="lowpass", order=4, cutoff=10, cutoff_high, high_cutoff, zero_phase=True, ripple_db=1, graph)`<br><sub>signal.iir_filter</sub> | Zero-phase IIR filter (Butterworth, Bessel, Chebyshev). `design`: `butterworth`, `chebyshev1`, `bessel`; `mode`: `lowpass`, `highpass`, `bandpass`, `bandstop`. The cutoff is in Hz and must lie between one millionth of the sampling rate and just below half of it. |
+| `app.stft(*, window_size=64, overlap, hop_size, graph)`<br><sub>signal.stft</sub> | Short-time Fourier transform. Neighbouring windows overlap by 75 % unless you say otherwise. |
 | `app.envelope(*, graph, curve)`<br><sub>signal.envelope</sub> | Upper and lower envelope. |
 | `app.wavelet_cwt(*, scales=32, wavelet="morlet", graph)`<br><sub>signal.wavelet_cwt</sub> | Compute Morlet Continuous Wavelet Transform scalogram. `wavelet`: `morlet`, `ricker`. |
 | `app.wavelet_denoise(*, levels=4, graph)`<br><sub>signal.wavelet_denoise</sub> | Perform Haar/Daubechies wavelet soft-threshold denoising. |
 | `app.welch_psd(*, segment_len=128, graph)`<br><sub>signal.welch_psd</sub> | Estimate power spectral density via Welch overlapped periodograms. |
 | `app.coherence(table, x_col, y1_col, y2_col, *, graph, curve_a, curve_b, segment_len=128)`<br><sub>signal.coherence</sub> | Cross-correlation and coherence of two signals. |
 | `app.decimate(*, factor=4, graph)`<br><sub>signal.decimate</sub> | Anti-aliased signal downsampling/decimation by an integer factor. |
-| `app.fsd(*, gamma=5, smoothing=0.2, graph)`<br><sub>signal.fsd</sub> | Fourier self-deconvolution for overlapping bands. |
+| `app.fsd(*, gamma=5, k=1.8, smoothing, graph)`<br><sub>signal.fsd</sub> | Fourier self-deconvolution for overlapping bands. `gamma` is the line width to remove, in X units (above 0); `k` is the narrowing factor (1 to 4). The older `smoothing` sets `k` to 1/`smoothing`, at most 4. |
 
 ## Curve maths and materials analysis
 
@@ -276,7 +276,7 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 | `app.normalize_curve(*, mode="minmax", ref_x, graph, curve)`<br><sub>curvemath.normalize</sub> | Normalize curve intensities ('max', 'minmax', 'area', 'zscore', 'ref_x'). `mode`: `max`, `minmax`, `area`, `zscore`, `ref_x`. |
 | `app.integrate_curve(graph, curve, *, plot_curve=False, x_min, x_max, method="linear")`<br><sub>curvemath.integrate</sub> | Integrate a curve over a range. `method`: `linear`, `cubic`, `akima`. |
 | `app.differentiate_curve(*, graph, curve, x_min, x_max)`<br><sub>curvemath.differentiate</sub> | Derivative dY/dX. |
-| `app.interpolate_curve(*, method="spline", points=200, x_min, x_max, graph, curve)`<br><sub>curvemath.interpolate</sub> | Interpolate on an even grid (`linear`, `spline`, `akima`). |
+| `app.interpolate_curve(*, method="linear", points=200, x_min, x_max, graph, curve)`<br><sub>curvemath.interpolate</sub> | Interpolate on an even grid (`linear`, `spline`, `akima`). |
 | `app.subtract_line(*, x1, y1, x2, y2, graph, curve, in_place)`<br><sub>curvemath.subtract_line</sub> | Subtract a line through two points. |
 | `app.intersections(graph, curve_a, curve_b, *, mark=True)`<br><sub>curvemath.intersections</sub> | Intersections of two curves. |
 | `app.lookup_xy(*, x, y, graph, curve)`<br><sub>curvemath.lookup_xy</sub> | Read Y at a given X, or X at a given Y. |
@@ -300,8 +300,8 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 |---|---|
 | `app.normality(table, col, *, graph)`<br><sub>stats.normality</sub> | Normality tests (Shapiro-Wilk, Anderson-Darling, Kolmogorov-Smirnov). |
 | `app.outlier(table, col, *, method="grubbs", alpha=0.05, max_outliers=5, mask_outliers)`<br><sub>stats.outlier</sub> | Outlier tests (Grubbs, GESD, Dixon Q). `method`: `grubbs`, `gesd`, `dixon`. |
-| `app.anova_oneway(table, cols, *, posthoc="tukey", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | One-way ANOVA with multiple comparisons. `posthoc`: `holm`, `tukey`, `games_howell`, `dunnett`. |
-| `app.anova_twoway(table, factor_a, factor_b, response, *, factor_a_col, factor_b_col, response_col, plot=True)`<br><sub>stats.anova_twoway</sub> | Two-way ANOVA with interaction. |
+| `app.anova_oneway(table, cols, *, posthoc="holm", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | One-way ANOVA with multiple comparisons. `posthoc`: `holm`, `tukey`, `games_howell`, `dunnett`. |
+| `app.anova_twoway(table, factor_a, factor_b, response, *, factor_a_col, factor_b_col, response_col, plot=True)`<br><sub>stats.anova_twoway</sub> | Two-way ANOVA with interaction. When a combination of factors has no data, the main effects use Type II sums of squares, and `p_interaction` is `None` if the interaction cannot be tested. |
 | `app.nonparametric(table, cols, *, test, graph, add_brackets)`<br><sub>stats.nonparametric</sub> | Mann-Whitney, Wilcoxon, Kruskal-Wallis or Friedman test. `test`: `mann_whitney`, `wilcoxon`, `kruskal_wallis`, `friedman`. |
 | `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | Paired comparison plot with the confidence interval of the difference. |
 | `app.bland_altman(table, col_a, col_b)`<br><sub>stats.bland_altman</sub> | Bland-Altman plot. |
@@ -367,11 +367,24 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 - Plotting methods return a graph `g`. `plot_vasp_dos`, `plot_vasp_bands` and `plot_vasp_band_dos` return a dictionary of results.
 - Fitting and analysis methods return a dictionary. Use `print(r)` to see what is in it.
 
+### Which curve is used
+
+- `graph` left out means the active graph, and `curve` left out its first curve. A curve is given by its number (from 0) or its name.
+- Methods that use several curves at once (`fit_global`, `compare_datasets`, `batch_peaks`, `average_curves`) leave out fit curves and plotted functions unless you name them in `curves`.
+- Methods that use two curves (`curve_eval`, `coherence`, `intersections`, `fill_between`) take the first two. If you give only one of the two, the other is its partner.
+- When two curves share a Y column but have different X columns, analysis methods stop with an error rather than guess. Plot the one you need in a graph of its own.
+
+### What tables accept
+
+- Numbers, text, dates and `None`. `True` and `False` become 1 and 0. For other types you get a `TypeError`; convert a duration first, for example with `values / np.timedelta64(1, "s")`.
+- If a DataFrame has two columns named `A`, the second one becomes `A 1`.
+
 ### Errors
 
 | Exception | When |
 |---|---|
 | `tg.RpcError` | a wrong argument or name, or data that cannot be used. For a wrong column name and the like, `err.available` holds the valid ones |
+| `TypeError`, `ValueError` | a value of a type a table cannot hold, a `to_pptx` path that does not end in `.pptx` |
 | `tg.ToriGraphTimeoutError` | no answer in time (120 s by default) |
 | `tg.ToriGraphDisconnectedError` | ToriGraph has ended or the connection was lost |
 | `tg.BatchReadError` | you tried to read a value inside `with app.batch():` |

@@ -54,6 +54,9 @@ Give the encoding from Python, for example `app.import_opj("old.opj", codec="Shi
 **Pasted data lands in one column**
 Pasting expects tabs between the columns. If your data uses commas or spaces, save it to a file and load it with `Ctrl+K`.
 
+**Numbers such as `1,25` are read as text**
+The comma may be a decimal comma or a thousands separator, so ToriGraph does not guess. Write the numbers with a decimal point.
+
 **You want to write `ND` in a numeric column**
 Just type it. The column stays numeric, and plots and fits skip that cell.
 
@@ -74,6 +77,9 @@ Press `Esc`.
 
 **`Ctrl+Shift+O` does not copy for PowerPoint**
 In the standard interface the key is `Ctrl+J` (`Ctrl+Shift+O` opens the palette editor). In the ribbon interface it is `Ctrl+Shift+O`. The [cheat sheet](cheatsheet.md#12-shortcuts) lists the differences.
+
+**"Circular reference" appears for a column formula**
+The formula uses its own result. Only rows above may be used, as in `cell("Sum", i-1)`. The old values are kept.
 
 **The plot buttons do nothing**
 The columns have no X and Y role, or the table is empty. Right-click a column header and choose a role under **Set Column(s) As**.
@@ -103,6 +109,9 @@ EPS and PS are not supported. Use PDF, SVG or EMF.
 **Saving to a OneDrive or Dropbox folder fails**
 The file may be locked while it is being synchronised. Wait a moment and save again, or save to a folder that is not synchronised.
 
+**Saving is refused**
+A read-only file is not overwritten. Save under another name, or clear "Read-only" in the properties of the file. A file name cannot contain `:`.
+
 **You want the original settings back**
 Choose **Preferences → Settings File → Reset Settings...** and restart ToriGraph. Your projects and data are not deleted.
 
@@ -114,9 +123,14 @@ Set the environment variable `TORIGRAPH_EXE` to the path of the program, or writ
 **`ToriGraphVersionWarning` appears**
 The SDK and the program have different versions. Install the SDK of the same version. If you want to use them anyway, pass `check_version=False`.
 
+**An analysis refuses to choose between two curves**
+The graph has two curves with the same Y column but different X columns. Plot the one you need in a separate graph.
+
 ## Changes from older versions
 
-This only matters if you used a version before 1.0.0.
+Some results of 1.1.0 and earlier were wrong and have been corrected. The [ChangeLog](../ChangeLog.md) says which analyses and which data are affected. Check it if you have published such results.
+
+The table below only matters if you used a version before 1.0.0.
 
 | Item | Now | What you need to do |
 |---|---|---|

@@ -39,10 +39,10 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.describe_api(method, *, domain)`<br><sub>app.describe_api</sub> | メソッドの引数・型・既定値・例を調べる |
 | `app.new_project(*, force)`<br><sub>app.new_project</sub> | 空のプロジェクトにする |
 | `app.batch(commands, *, stop_on_error=True, atomic=True, defer_replot=True, raise_on_error=True)`<br><sub>app.batch</sub> | 複数の操作をまとめて実行し、失敗したら元に戻す（`with app.batch():`） |
-| `app.open_project(path, append=False, *, force)`<br><sub>app.open_project</sub> | `.sciprj` / `.sciprj.gz` を開く。`append=True` で今のプロジェクトに追加 |
-| `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | プロジェクトを保存する |
-| `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | CSV・テキスト・`.xy`・`.ras` を読む。文字コード、区切り、単位行は自動で判定。`encoding`：`auto`、`utf-8`、`shift_jis`、`utf-16` |
-| `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | `.opj` / `.opju` を読む |
+| `app.open_project(path, append=False, *, force)`<br><sub>app.open_project</sub> | `.sciprj` / `.sciprj.gz` を開く。`append=True` で今のプロジェクトに追加（まだ保存していないプロジェクトは、追加しても無題のまま） |
+| `app.save_project(path, compress=False, *, snapshot=False)`<br><sub>app.save_project</sub> | プロジェクトを保存する。読み取り専用のファイルには上書きせず、エラーになる |
+| `app.import_csv(path, separator, skip_lines=0, header, with_comments=False, name, *, encoding="auto", units_row, numeric=True, strip_spaces=True, simplify_spaces)`<br><sub>app.import_csv</sub> | CSV・テキスト・`.xy`・`.ras`・`.uxd` を読む。文字コード、区切り、単位の行、コメントの行は自動で判定。`encoding`：`auto`、`utf-8`、`shift_jis`、`utf-16` |
+| `app.import_opj(path, codec)`<br><sub>app.import_opj</sub> | `.opj` / `.opju` を読む。`codec`（`"Shift-JIS"` など）は、UTF-8 として読めない文字列に使われる |
 | `app.import_xlsx(path, sheet, *, workbook=True)`<br><sub>app.import_xlsx</sub> | Excel ブックを読む（Excel は不要） |
 | `app.list_sample_datasets(category)`<br><sub>app.list_sample_datasets</sub> | サンプルデータの一覧 |
 | `app.load_sample_dataset(dataset_id, *, id, name, auto_plot=True, plot, preset)`<br><sub>app.load_sample_dataset</sub> | サンプルデータを読み、必要なら作図する |
@@ -89,7 +89,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `tbl.set_meta(col, *, name, long_name, units, comment, plot_designation, mode, numeric_format, precision)`<br><sub>table.set_column_meta</sub> | 列の名前、ロングネーム、単位、コメント、役割を変える |
 | `tbl.set_meta(col, *, name, long_name, units, comment, plot_designation, mode, numeric_format, precision)`<br><sub>table.set_col_metadata</sub> | `table.set_column_meta` の別名 |
 | `tbl.get_meta(col)`<br><sub>table.get_column_meta</sub> | 列の名前、単位、役割、式などを読む |
-| `tbl.set_formula(col, formula, recalculate=True)`<br><sub>table.set_formula</sub> | 列に式を入れて計算する |
+| `tbl.set_formula(col, formula, recalculate=True)`<br><sub>table.set_formula</sub> | 列に式を入れて計算する。`cell("Sum", i-1)` のように、自分の列の上の行は使える。それ以外の形で自分の列を参照すると、値は変わらず、戻り値の `formula_error` に理由が入る |
 | `tbl.recalculate(col)`<br><sub>table.recalculate</sub> | 式の列を計算し直す |
 | `tbl.mask_rows(rows, col, *, start_row, end_row)`<br><sub>table.mask_rows</sub> | 行をマスクし、フィットと統計から外す |
 | `tbl.unmask_rows(rows, col)`<br><sub>table.unmask_rows</sub> | 行のマスクを外す |
@@ -98,7 +98,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `tbl.sort(by_col, ascending=True, separately=False, *, by, only_column)`<br><sub>table.sort</sub> | 並べ替える |
 | `tbl.stats(col, ignore_masked=True)`<br><sub>table.column_stats</sub> | 列の統計量（個数、平均、SD、SE、四分位など） |
 | `tbl.row_stats(rows, *, start_row, end_row)`<br><sub>table.row_stats</sub> | 行ごとの統計量 |
-| `tbl.export_csv(path, separator=",", with_labels=True, with_comments=False, *, header)`<br><sub>table.export_csv</sub> | CSV / TSV に書き出す（UTF-8） |
+| `tbl.export_csv(path, separator=",", with_labels=True, with_comments=False, *, header)`<br><sub>table.export_csv</sub> | CSV / TSV に書き出す（UTF-8）。`separator=" "` では、空のセルを `nan` か `""` と書く |
 | `tbl.to_matrix(name)`<br><sub>table.to_matrix</sub> | 行列に変換する |
 
 ## ブックとシート
@@ -142,7 +142,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 |---|---|
 | `app.plot_xy(table, x_col, y_cols, y_err_col, x_err_col, style="line_symbol", graph_name, *, x, y, y_err, y_err_cols, title, xlabel, ylabel, xlim, ylim, color, lw, ls, marker, ms, bar_gap, symbol_skip)`<br><sub>plot.xy</sub> | XY グラフ。種類は `style` で選ぶ。`style`：`line`、`scatter`、`line_symbol`、`spline`、`vertical_bars`、`horizontal_bars`、`area`、`vertical_steps`、`horizontal_steps`、`drop_lines` |
 | `app.plot_stacked_bars(table, x_col, y_cols, horizontal=False, bar_gap=25, graph_name, *, percent_100=False)`<br><sub>plot.stacked_bars</sub> | 積み上げ棒。`percent_100=True` で 100 % 積み上げ |
-| `g.add_curve(table, y_col, x_col, style="line_symbol", right_axis=False, layer, *, color, lw, ls, marker, ms, symbol_skip)`<br><sub>plot.add_curve</sub> | 既存のグラフに曲線を足す。`right_axis=True` で右 Y 軸 |
+| `g.add_curve(table, y_col, x_col, style="line_symbol", right_axis=False, layer, *, color, lw, ls, marker, ms, symbol_skip)`<br><sub>plot.add_curve</sub> | 既存のグラフに曲線を足す。`right_axis=True` で右 Y 軸（カラーバーが右にあるグラフでは使えない） |
 | `g.remove_curve(curve, layer)`<br><sub>plot.remove_curve</sub> | 曲線を消す |
 | `g.add_error_bars(table_or_err_col, curve, err_col, direction="y", *, table, layer)`<br><sub>plot.add_error_bars</sub> | エラーバーを付ける。`direction`：`x`、`y` |
 | `app.plot_double_y(table, x_col, y1_col, y2_col, graph_name, *, y_left_col, y_right_col)`<br><sub>plot.double_y</sub> | 左右 2 軸のグラフ |
@@ -177,7 +177,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `g.add_linked_layer(link_x=True, right_y=False, *, link_y, parent_layer, x_formula="x", y_formula="y")`<br><sub>graph.add_linked_layer</sub> | 軸の連動したレイヤーを重ねる（上軸の °C 表示など） |
 | `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer, rel_x, rel_y, rel_w, rel_h)`<br><sub>graph.add_inset_layer</sub> | 範囲を拡大した挿入図を足す |
 | `g.add_inset(x_min, x_max, y_min, y_max, *, show_connectors=True, source_layer)`<br><sub>graph.add_inset</sub> | `graph.add_inset_layer` の別名 |
-| `g.arrange_layers(rows, cols, *, row_spacing, col_spacing, left_margin, right_margin, top_margin, bottom_margin, share_x, share_y, fit)`<br><sub>graph.arrange_layers</sub> | レイヤーを行×列に並べる |
+| `g.arrange_layers(rows, cols, *, row_spacing, col_spacing, left_margin, right_margin, top_margin, bottom_margin, share_x, share_y, fit)`<br><sub>graph.arrange_layers</sub> | パネルを行×列に並べる。`share_x=True` で同じ列の X 軸、`share_y=True` で同じ行の Y 軸の範囲がそろう |
 | `app.merge_graphs(graphs, rows=0, cols=0, *, name, panel_labels=True, close_sources)`<br><sub>graph.merge_graphs</sub> | 複数のグラフを 1 枚にまとめる |
 | `g.set_page_size(width, height, unit="mm", dpi=300, *, page_view, zoom)`<br><sub>graph.set_page_size</sub> | ページの大きさと dpi を決める。`unit`：`mm`、`cm`、`inch`、`px` |
 | `g.fit_page_to_layers(margin_px)`<br><sub>graph.fit_page_to_layers</sub> | ページをレイヤーに合わせる |
@@ -216,14 +216,14 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `g.remove_marker(marker_id, *, kind, index, clear_all=False, layer, all)`<br><sub>graph.remove_marker</sub> | 文字・矢印を消す。`kind`：`text`、`arrow`、`line`、`all` |
 | `g.mask_region(x_min, x_max, y_min, y_max, curve, unmask=False, *, mask, layer)`<br><sub>graph.mask_region</sub> | 範囲内のデータ点をマスクする |
 | `g.clear_masks(curve, layer)`<br><sub>graph.clear_masks</sub> | マスクを外す |
-| `g.export(path, dpi, transparent=False, *, format, quality)`<br><sub>graph.export</sub> | 画像・PDF・SVG・EMF に保存する |
+| `g.export(path, dpi, transparent=False, *, format, quality)`<br><sub>graph.export</sub> | 画像・PDF・SVG・EMF に保存する。形式は拡張子で決まり、対応していない拡張子や拡張子のない名前はエラーになる |
 | `g.copy_image(dpi=300)`<br><sub>graph.copy_image</sub> | 画像としてコピーする |
 | `g.copy_ole(*, preset, active_layer_only=False)`<br><sub>graph.copy_ole</sub> | PowerPoint・Word 用に編集できる形でコピーする |
 | `g.export_ole(emf_path, *, dpi=300, include_base64, skip_project_stream, ole_path, preset, active_layer_only, embed_scope="graph")`<br><sub>graph.export_ole</sub> | 編集できる埋め込みデータと EMF をファイルに書く。`embed_scope`：`graph`、`project` |
 | `g.auto_layout(*, pad_fraction=0.05, allow_outside_legend=True, allow_page_resize=True, allow_tick_rotation=True, max_passes=3, dry_run)`<br><sub>graph.auto_layout</sub> | 余白、目盛り、凡例の重なりを自動で直す |
 | `g.auto_layout(*, pad_fraction=0.05, allow_outside_legend=True, allow_page_resize=True, allow_tick_rotation=True, max_passes=3, dry_run)`<br><sub>graph.fix_layout</sub> | `graph.auto_layout` の別名 |
 | `g.to_python_script(output_path, *, standalone=True, embed_data="inline", path)`<br><sub>graph.to_python</sub> | グラフを描き直す Python コードを作る。`embed_data`：`inline`、`csv`、`reference` |
-| `g.set_3d_options(*, title, title_color, title_font_size, colormap, palette, reverse_colormap, from_color, to_color, x_rotation, y_rotation, z_rotation, zoom, orthogonal, style, coord_style, axes_labels, x_scale, y_scale, z_scale, scale, x_range, y_range, z_range, resolution, legend, transparency, mesh_line_width, smooth_mesh)`<br><sub>graph.set_3d_options</sub> | 3D グラフの向き、拡大、題 |
+| `g.set_3d_options(*, title, title_color, title_font_size, colormap, palette, reverse_colormap, from_color, to_color, x_rotation, y_rotation, z_rotation, zoom, orthogonal, style, coord_style, axes_labels, x_scale, y_scale, z_scale, scale, x_range, y_range, z_range, resolution, legend, transparency, mesh_line_width, smooth_mesh)`<br><sub>graph.set_3d_options</sub> | 3D グラフの向き、拡大、題。`zoom=1` で全体が入り、`zoom=2` でその 2 倍になる |
 | `g.add_error_band(curve, err, *, err_minus, table, alpha, layer)`<br><sub>graph.add_error_band</sub> | 誤差の帯を付ける（上下で違う値も可） |
 | `g.rebuild_density2d(*, layer)`<br><sub>graph.rebuild_density2d</sub> | 2 次元ヒストグラムを数え直す |
 
@@ -234,20 +234,20 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.list_fit_models(category)`<br><sub>analysis.list_fit_models</sub> | 内蔵フィット関数の一覧 |
 | `app.fit_linear(*, graph, curve, table, x_col, y_col, x_min, x_max, plot_curve, fit_label, weighting, scale_errors, apparent, weight_col)`<br><sub>analysis.fit_linear</sub> | 直線フィット（重み付き可）`weighting`：`none`、`instrumental`、`direct`、`statistical`、`proportional`、`variance`、`dataset` |
 | `app.fit_york(table, x_col, y_col, x_err_col, y_err_col, *, graph)`<br><sub>analysis.fit_york</sub> | X と Y の両方に誤差がある直線フィット（York） |
-| `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label)`<br><sub>analysis.fit_polynomial</sub> | 多項式フィット。`weighting`：`none`、`instrumental`、`direct`、`statistical`、`proportional`、`variance`、`dataset` |
+| `app.fit_polynomial(order=2, *, weighting, weight_col, scale_errors, graph, curve, table, x_col, y_col, plot_curve=True, fit_label, show_legend=False)`<br><sub>analysis.fit_polynomial</sub> | 多項式フィット。`weighting`：`none`、`instrumental`、`direct`、`statistical`、`proportional`、`variance`、`dataset`。`show_legend=True` でグラフに式を書く |
 | `app.fit_nonlinear(model, *, formula, param_names, graph, curve, table, x_col, y_col, init_params, bounds, fixed, x_min, x_max, max_iter, tolerance, points, weighting, weight_col, scale_errors, algorithm, conf_band, plot_curve, fit_label)`<br><sub>analysis.fit_nonlinear</sub> | 非線形フィット。`model` か `formula` のどちらかを指定。`weighting`：`none`、`instrumental`、`direct`、`statistical`、`proportional`、`variance`、`dataset` |
-| `app.fit_global(*, graph, curves, model, formula, param_names, shared_params, max_iter=200, tolerance=0.0001)`<br><sub>analysis.fit_global</sub> | 複数の曲線を、共通のパラメータで同時にフィット |
+| `app.fit_global(*, graph, curves, model, formula, param_names, shared_params, max_iter=200, tolerance=0.0001)`<br><sub>analysis.fit_global</sub> | 複数の曲線を、共通のパラメータで同時にフィット。`shared_params` にモデルにない名前を書くとエラーになる |
 | `app.fit_piecewise(segments=2, *, graph, curve, table)`<br><sub>analysis.fit_piecewise</sub> | 折れ線フィット（折れ点は自動） |
 | `app.fit_robust(method="bisquare", *, graph, curve)`<br><sub>analysis.fit_robust</sub> | 外れ値に強い直線フィット（`huber`、`bisquare`、`theil_sen`） |
 | `app.fit_quantile(tau=0.5, *, graph, curve)`<br><sub>analysis.fit_quantile</sub> | 分位点回帰 |
 | `app.fit_logistic(table, x_col, y_col, *, x_cols)`<br><sub>analysis.fit_logistic</sub> | 二値ロジスティック回帰 |
 | `app.fit_mlr(table, x_cols, y_col)`<br><sub>analysis.fit_mlr</sub> | 重回帰（VIF 付き） |
-| `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph)`<br><sub>analysis.fit_implicit_odr</sub> | 円・楕円などの幾何フィット。`model`：`circle`、`ellipse`、`superellipse`、`custom` |
-| `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=24)`<br><sub>analysis.fit_surface_3d</sub> | 曲面フィット。`model`：`plane`、`paraboloid`、`gaussian2d`、`lorentzian2d`、`custom` |
+| `app.fit_implicit_odr(shape, x_col, y_col, *, table, model, graph)`<br><sub>analysis.fit_implicit_odr</sub> | 円・楕円などの幾何フィット。`model`：`circle`、`ellipse`、`superellipse`、`custom`。収束したかは `r["converged"]` で確かめる |
+| `app.fit_surface_3d(*, matrix, table, x_col, y_col, z_col, model="gaussian2d", formula, grid_side=40)`<br><sub>analysis.fit_surface_3d</sub> | 曲面フィット。`model`：`plane`、`paraboloid`、`gaussian2d`、`lorentzian2d`、`custom` |
 | `app.compare_models(*, models, graph, curve)`<br><sub>analysis.compare_models</sub> | 複数のモデルを AICc・BIC・F 検定で比べる |
 | `app.compare_datasets(*, graph, model="ExpDec1", curves)`<br><sub>analysis.compare_datasets</sub> | 曲線の間でパラメータが同じかを検定する |
-| `app.analyze_peaks(*, graph, curve, table, profile="PseudoVoigt", peak_count, baseline="als", plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | ベースラインを引き、ピークを分離する。`profile`：`Gauss`、`GaussAmp`、`Lorentz`、`PseudoVoigt`、`Voigt`、`PearsonVII`、`BiGaussian`、`EMG`、`LogNormal`、`DoniachSunjic`。`baseline`：`none`、`constant`、`linear`、`als`、`anchors` |
-| `app.batch_peaks(table, x_col, y_cols, *, graph, profile="PseudoVoigt", baseline="als")`<br><sub>analysis.batch_peaks</sub> | 複数の Y 列をまとめてピーク分離する |
+| `app.analyze_peaks(*, graph, curve, table, profile="Gauss", peak_count, baseline="linear", tail_tau, plot_components=True)`<br><sub>analysis.analyze_peaks</sub> | ベースラインを引き、ピークを分離する。`profile`：`Gauss`、`GaussAmp`、`Lorentz`、`PseudoVoigt`、`Voigt`、`PearsonVII`、`BiGaussian`、`EMG`、`LogNormal`、`DoniachSunjic`。`baseline`：`none`、`constant`、`linear`、`als`、`anchors`。`tail_tau` は `EMG` の尾の長さの初期値 |
+| `app.batch_peaks(table, x_col, y_cols, *, graph, profile="Gauss", baseline="linear")`<br><sub>analysis.batch_peaks</sub> | 複数の Y 列をまとめてピーク分離する |
 
 ## 信号処理
 
@@ -257,15 +257,15 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.savgol_derivative(*, order=1, window=9, poly_order=3, graph, curve)`<br><sub>signal.savgol_derivative</sub> | Savitzky-Golay 微分（1〜3 次） |
 | `app.fft(*, graph, curve, table, real_col, imag_col, sampling, inverse, normalize, shift)`<br><sub>signal.fft</sub> | 1 次元 FFT・逆 FFT |
 | `app.fft_filter(*, filter_type="lowpass", cutoff=1, high_cutoff, graph)`<br><sub>signal.fft_filter</sub> | FFT フィルタ（`lowpass`、`highpass`、`bandpass`、`bandblock`） |
-| `app.iir_filter(*, design="butterworth", mode="lowpass", order=4, cutoff=10, cutoff_high, high_cutoff, zero_phase=True, ripple_db=1, graph)`<br><sub>signal.iir_filter</sub> | 位相のずれない IIR フィルタ。`design`：`butterworth`、`chebyshev1`、`bessel`。`mode`：`lowpass`、`highpass`、`bandpass`、`bandstop` |
-| `app.stft(*, window_size=64, overlap=32, hop_size, graph)`<br><sub>signal.stft</sub> | 短時間フーリエ変換 |
+| `app.iir_filter(*, design="butterworth", mode="lowpass", order=4, cutoff=10, cutoff_high, high_cutoff, zero_phase=True, ripple_db=1, graph)`<br><sub>signal.iir_filter</sub> | 位相のずれない IIR フィルタ。`design`：`butterworth`、`chebyshev1`、`bessel`。`mode`：`lowpass`、`highpass`、`bandpass`、`bandstop`。遮断周波数は Hz で、サンプリング周波数の 100 万分の 1 以上、半分未満 |
+| `app.stft(*, window_size=64, overlap, hop_size, graph)`<br><sub>signal.stft</sub> | 短時間フーリエ変換。指定しなければ、隣り合う窓を 75 % 重ねる |
 | `app.envelope(*, graph, curve)`<br><sub>signal.envelope</sub> | 包絡線（上・下） |
 | `app.wavelet_cwt(*, scales=32, wavelet="morlet", graph)`<br><sub>signal.wavelet_cwt</sub> | 連続ウェーブレット変換。`wavelet`：`morlet`、`ricker` |
 | `app.wavelet_denoise(*, levels=4, graph)`<br><sub>signal.wavelet_denoise</sub> | ウェーブレットによるノイズ除去 |
 | `app.welch_psd(*, segment_len=128, graph)`<br><sub>signal.welch_psd</sub> | パワースペクトル密度（Welch 法） |
 | `app.coherence(table, x_col, y1_col, y2_col, *, graph, curve_a, curve_b, segment_len=128)`<br><sub>signal.coherence</sub> | 2 つの信号の相互相関とコヒーレンス |
 | `app.decimate(*, factor=4, graph)`<br><sub>signal.decimate</sub> | 折り返しを防いだ間引き |
-| `app.fsd(*, gamma=5, smoothing=0.2, graph)`<br><sub>signal.fsd</sub> | フーリエ自己デコンボリューション |
+| `app.fsd(*, gamma=5, k=1.8, smoothing, graph)`<br><sub>signal.fsd</sub> | フーリエ自己デコンボリューション。`gamma` は取り除く線幅（X の単位、0 より大きい値）、`k` は幅を狭める倍率（1〜4）。以前からの `smoothing` を使うと、`k` は 1/`smoothing`（最大 4）になる |
 
 ## 曲線の計算と材料解析
 
@@ -276,7 +276,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.normalize_curve(*, mode="minmax", ref_x, graph, curve)`<br><sub>curvemath.normalize</sub> | 規格化（`max`、`minmax`、`area`、`zscore`、`ref_x`） |
 | `app.integrate_curve(graph, curve, *, plot_curve=False, x_min, x_max, method="linear")`<br><sub>curvemath.integrate</sub> | 面積を求める。`method`：`linear`、`cubic`、`akima` |
 | `app.differentiate_curve(*, graph, curve, x_min, x_max)`<br><sub>curvemath.differentiate</sub> | 微分する |
-| `app.interpolate_curve(*, method="spline", points=200, x_min, x_max, graph, curve)`<br><sub>curvemath.interpolate</sub> | 等間隔に補間する（`linear`、`spline`、`akima`） |
+| `app.interpolate_curve(*, method="linear", points=200, x_min, x_max, graph, curve)`<br><sub>curvemath.interpolate</sub> | 等間隔に補間する（`linear`、`spline`、`akima`） |
 | `app.subtract_line(*, x1, y1, x2, y2, graph, curve, in_place)`<br><sub>curvemath.subtract_line</sub> | 2 点を通る直線を引く（ベースライン補正） |
 | `app.intersections(graph, curve_a, curve_b, *, mark=True)`<br><sub>curvemath.intersections</sub> | 2 本の曲線の交点 |
 | `app.lookup_xy(*, x, y, graph, curve)`<br><sub>curvemath.lookup_xy</sub> | X から Y、または Y から X を読む |
@@ -300,8 +300,8 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 |---|---|
 | `app.normality(table, col, *, graph)`<br><sub>stats.normality</sub> | 正規性の検定 |
 | `app.outlier(table, col, *, method="grubbs", alpha=0.05, max_outliers=5, mask_outliers)`<br><sub>stats.outlier</sub> | 外れ値の検定（Grubbs、GESD、Dixon Q）`method`：`grubbs`、`gesd`、`dixon` |
-| `app.anova_oneway(table, cols, *, posthoc="tukey", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | 一元配置分散分析と多重比較。`posthoc`：`holm`、`tukey`、`games_howell`、`dunnett` |
-| `app.anova_twoway(table, factor_a, factor_b, response, *, factor_a_col, factor_b_col, response_col, plot=True)`<br><sub>stats.anova_twoway</sub> | 二元配置分散分析 |
+| `app.anova_oneway(table, cols, *, posthoc="holm", control, graph, add_brackets)`<br><sub>stats.anova_oneway</sub> | 一元配置分散分析と多重比較。`posthoc`：`holm`、`tukey`、`games_howell`、`dunnett` |
+| `app.anova_twoway(table, factor_a, factor_b, response, *, factor_a_col, factor_b_col, response_col, plot=True)`<br><sub>stats.anova_twoway</sub> | 二元配置分散分析。データのない組み合わせがあると、主効果は Type II の平方和で計算する。交互作用を検定できないときは `p_interaction` が `None` になる |
 | `app.nonparametric(table, cols, *, test, graph, add_brackets)`<br><sub>stats.nonparametric</sub> | ノンパラメトリック検定。`test`：`mann_whitney`、`wilcoxon`、`kruskal_wallis`、`friedman` |
 | `app.paired_plot(table, col_a, col_b, *, before_col, after_col, wilcoxon)`<br><sub>stats.paired_plot</sub> | 対応のある 2 群の比較図 |
 | `app.bland_altman(table, col_a, col_b)`<br><sub>stats.bland_altman</sub> | Bland-Altman 図 |
@@ -367,11 +367,24 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 - 作図のメソッドはグラフ `g` を返します。`plot_vasp_dos`、`plot_vasp_bands`、`plot_vasp_band_dos` は結果の辞書を返します。
 - フィットと解析のメソッドは結果の辞書を返します。中身は `print(r)` で確かめられます。
 
+### どの曲線が使われるか
+
+- `graph` を省くと作業中のグラフ、`curve` を省くとその最初の曲線が使われます。曲線は番号（0 から）か名前で指定します。
+- 複数の曲線をまとめて扱うメソッド（`fit_global`、`compare_datasets`、`batch_peaks`、`average_curves`）は、フィット曲線と数式の曲線を除きます。含めたいときは `curves` で指定してください。
+- 2 本の曲線を使うメソッド（`curve_eval`、`coherence`、`intersections`、`fill_between`）は、省くと最初の 2 本を使います。片方だけ指定したときは、その 2 本のうちもう一方が相手になります。
+- Y の列が同じで X の列が違う曲線が 2 本あると、どちらか決められないため、解析のメソッドはエラーになります。調べたい曲線だけを別のグラフに描いてください。
+
+### 表に入れられる値
+
+- 数値、文字、日時、`None` です。`True` と `False` は 1 と 0 になります。ほかの型は `TypeError` になります。時間の長さは `values / np.timedelta64(1, "s")` のように数値に直してください。
+- DataFrame に `A` という列が 2 つあると、2 つ目は `A 1` になります。
+
 ### エラー
 
 | 例外 | 起きるとき |
 |---|---|
 | `tg.RpcError` | 引数や名前の間違い、計算できないデータ。列名などを間違えたときは `err.available` に候補が入ります |
+| `TypeError`、`ValueError` | 表に入れられない型の値、`.pptx` で終わらない `to_pptx` の保存先 |
 | `tg.ToriGraphTimeoutError` | 応答が時間内に返らない（既定は 120 秒） |
 | `tg.ToriGraphDisconnectedError` | ToriGraph が終了した、接続が切れた |
 | `tg.BatchReadError` | `with app.batch():` の中で値を読もうとした |

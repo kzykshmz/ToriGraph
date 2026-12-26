@@ -52,7 +52,9 @@ Double-click the `F(x)=` row of a column header, or press `Ctrl+Q`, and type a f
 | `log(x)`, `ln(x)` | base 10 and natural logarithm |
 
 - If you move or rename a column that a formula uses, the formula is corrected.
+- A formula can use the rows above in its own column. `if(i==1, col("A"), cell("Sum", i-1) + col("A"))` in the column `Sum` gives a running sum. Any other reference to itself shows "Circular reference" and leaves the values unchanged.
 - You can put text such as `ND` in a numeric column. The column stays numeric and calculations skip that cell.
+- **Convert to Matrix** turns empty cells and text into missing values, not into 0. A 3D surface has a hole there. Contour and heat maps fill a small gap with the mean of the neighbouring cells, and leave only the inside of a larger gap (3 × 3 cells or more) blank.
 - Results of an analysis can be calculated again when the data changes. Choose automatic, manual or off under **Analysis → Recalculation**.
 
 ## 3. Fitting
@@ -73,6 +75,9 @@ Use **Analysis → Fitting**, or `Ctrl+Y` for the nonlinear curve fit. Weights a
 | Compare models (AICc, BIC, F-test) | `compare_models` |
 | Test whether curves share parameters | `compare_datasets` |
 
+- Dialogs that take several curves at once leave out fit curves and plotted functions.
+- If two curves share a Y column but have different X columns, dialogs list the second one with its X column, as in `Data_Y [X2]`, so that you can tell them apart.
+
 ### Built-in fit functions
 
 | Group | Names |
@@ -92,8 +97,8 @@ Use **Analysis → Peaks and Baseline**. In Python use `analyze_peaks`, or `batc
 
 | Item | Choices |
 |---|---|
-| Peak shape | `Gauss`, `GaussAmp`, `Lorentz`, `PseudoVoigt` (default in Python), `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic` |
-| Baseline | `none`, `constant`, `linear`, `als` (default in Python; a smooth curve is found for you), `anchors` (points set by hand) |
+| Peak shape | `Gauss` (default in Python), `GaussAmp`, `Lorentz`, `PseudoVoigt`, `Voigt`, `PearsonVII`, `BiGaussian`, `EMG`, `LogNormal`, `DoniachSunjic` |
+| Baseline | `none`, `constant`, `linear` (default in Python), `als` (a smooth curve is found for you), `anchors` (points set by hand) |
 | Also | automatic peak finding, spin-orbit doublets for XPS, 2D peaks in a matrix (`m.analyze_2d_peaks()`) |
 
 ## 5. Materials analysis
@@ -113,7 +118,9 @@ Use **Analysis → Materials Analysis**.
 | VASP results | density of states, band structure, band gap | `plot_vasp_dos`, `plot_vasp_bands`, `plot_vasp_band_dos` |
 | Weibull analysis, probability plot | Weibull modulus, estimate of the maximum defect size and so on | `weibull`, `probability_plot` |
 
-The Weibull analysis supports the correction of JIS R 1625 / ISO 20501.
+- The Weibull analysis supports the correction of JIS R 1625 / ISO 20501.
+- If a tensile curve contains unloading and reloading, those loops are left out of the tensile and work-hardening analysis. A warning tells you how many points were left out.
+- Give the stress column a unit. It is needed to report Young's modulus in GPa; an unknown unit is treated as MPa, with a warning.
 
 ## 6. Signal processing and curve maths
 
@@ -133,6 +140,8 @@ Use **Analysis → Signal Processing** and **Analysis → Mathematics**.
 | Integrate, differentiate, interpolate | `integrate_curve`, `differentiate_curve`, `interpolate_curve` |
 | Intersections, reading values, area of a loop | `intersections`, `lookup_xy`, `polygon_area` |
 
+The cutoff of the IIR filter must lie between one millionth of the sampling rate and just below half of it. Values outside this range are refused.
+
 ## 7. Statistics
 
 Use the **Statistics** menu.
@@ -146,6 +155,8 @@ Use the **Statistics** menu.
 | Compare two methods | `bland_altman`, `passing_bablok`, `paired_plot` |
 | Correlation, principal components, clustering | `correlation`, `pca`, `clustering` |
 | Confidence ellipse, ROC curve, survival curve | `confidence_ellipse`, `roc`, `kaplan_meier` |
+
+In a two-way ANOVA, a combination of factors without data changes how the main effects are calculated (Type II sums of squares). The heading of the result table then says "empty cells: Type II SS".
 
 ## 8. Gadgets and digitizer
 

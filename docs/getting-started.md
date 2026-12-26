@@ -59,10 +59,10 @@ Use any of these:
 |---|---|
 | Excel (`.xlsx` / `.xlsm`) | all sheets; Excel itself is not needed. `.xls` and password-protected files cannot be read |
 | Text (`.csv` `.tsv` `.txt` `.dat` and others) | the separator and the encoding (UTF-8, UTF-16, Shift-JIS) are detected |
-| Instrument data (`.ras` `.xy` `.xye` `.uxd` `.chi` `.mpt` `.dta`) | |
+| Instrument data (`.ras` `.xy` `.xye` `.uxd` `.chi` `.mpt` `.dta`) | a `.uxd` file with counts only must state the start angle and the step |
 | `.opju` / `.opj` | see [Project migration](origin-migration.md) |
 
-If the first row holds names (Long Name) and the second row units, they are used for the axis titles and the legend. If the source file changes, press `Ctrl+4` to read it again.
+If the first row holds names (Long Name) and the second row units, they are used for the axis titles and the legend. A third row of text becomes the comments. If the source file changes, press `Ctrl+4` to read it again.
 
 ### Step 2: choose X and Y
 

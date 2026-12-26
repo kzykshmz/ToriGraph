@@ -39,7 +39,7 @@
 | `slide_28pt` | 大判スライド | 185 × 185 | 300 | 28 / 28 / 24 | 3 / 12 | スライド 1 枚に大きく 1 図 |
 
 - 論文用の 2 つは、軸題の `Stress (MPa)` を `Stress / MPa` の形に直します。
-- **GUI で新しく作ったグラフには `isij_85mm` が自動で付きます。Python で作ったグラフには付きません**（640 × 640 px のまま）。Python では `g.apply_style_preset(...)` を呼んでください。
+- **GUI で新しく作ったグラフには `isij_85mm` が自動で付きます。Python で作ったグラフには付きません。** 大きさは、設定が初期状態なら 640 × 640 px、そうでなければ GUI で最後に使った寸法になります。Python では `g.apply_style_preset(...)` を呼んで、いつも同じ寸法にしてください。
 
 | したいこと | GUI | Python |
 |---|---|---|
@@ -78,7 +78,7 @@ GUI はインスペクタの **軸** タブ、または **書式 → 軸と目�
 | 途中を省略する | インスペクタ **軸** の「軸の途中省略」 | `g.set_axis_break("x", start=1.5, end=2.5, position_pct=50)` |
 | グリッド線 | **書式 → グリッド...** | `g.set_grid(x_major=True, y_major=True)`（すべて `False`） |
 | 枠の形 | **書式 → 軸フレームプリセット** | `g.apply_frame_preset("box_inward")` ほかに `box_plain`, `open_l`, `zero_crossed` など |
-| 右 Y 軸に曲線を描く | インスペクタ **曲線** の「右Y軸にプロット」 | `g.add_curve(t, "Rate", right_axis=True)` |
+| 右 Y 軸に曲線を描く | インスペクタ **曲線** の「右Y軸にプロット」 | `g.add_curve(t, "Rate", right_axis=True)`。右にカラーバーがあるグラフでは使えない |
 
 ## 3. 線・シンボル・色
 
@@ -108,7 +108,7 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 
 | したいこと | GUI | Python | 既定・選択肢 |
 |---|---|---|---|
-| 凡例の位置 | インスペクタ **凡例** の「ワンクリック配置」 | `g.set_legend(position="top_left")` | `auto`, `avoid_data`, `top_right`, `top_left`, `bottom_right`, `bottom_left`, `top_center`, `bottom_center`, `outside_right` |
+| 凡例の位置 | インスペクタ **凡例** の「ワンクリック配置」 | `g.set_legend(position="top_left")` | `auto`, `avoid_data`, `top_right`, `top_left`, `bottom_right`, `bottom_left`, `top_center`, `bottom_center`, `outside_right`（紙面が横に広がることがある） |
 | データを避けて置く | 同「空白領域へ配置」 | `g.auto_place_legend()` | |
 | 凡例の列数・大きさ・枠 | インスペクタ **凡例** | `g.set_legend(columns=2, font_size=9, frame=False)` | |
 | 凡例を隠す | 同「凡例を表示」を外す | `g.set_legend(visible=False)` | |
@@ -128,7 +128,7 @@ GUI はインスペクタの **曲線** タブ、Python は `g.set_curve_style(0
 | 縦横比を固定する | **書式 → グラフ縦横比** | `g.set_aspect_ratio(1.0)` | 1.0 = 正方形 |
 | 余白と重なりを自動で直す | **グラフ → 自動レイアウト** | `g.auto_layout()` | `dry_run=True` なら調べるだけ |
 | パネルを足す | **グラフ → 新しいレイヤ (軸)** | `g.add_layer()` | |
-| パネルを並べる | **グラフ → レイヤ管理...** | `g.arrange_layers(1, 2)`（1 行 2 列） | `share_x=False`, `share_y=False` |
+| パネルを並べる | **グラフ → レイヤ管理...** | `g.arrange_layers(1, 2)`（1 行 2 列） | `share_x=True` で列ごとに X の範囲、`share_y=True` で行ごとに Y の範囲がそろう |
 | 別々のグラフを 1 枚にまとめる | **グラフ → グラフウィンドウを結合...** | `app.merge_graphs(["Graph1", "Graph2"], cols=2)` | |
 | 拡大図を入れる | **グラフ → 新しいレイヤ (軸)** | `g.add_inset(x_min=1, x_max=2, y_min=200, y_max=420)` | `rel_x=0.55`, `rel_y=0.10`, `rel_w=0.38`, `rel_h=0.38`（ページに対する割合） |
 
@@ -149,7 +149,7 @@ EPS と PS は書けません。Python で `.eps` を指定すると `fig1.eps.p
 
 | 項目（GUI） | 意味 | Python 引数 | 既定・範囲 |
 |---|---|---|---|
-| 出力解像度 (DPI) | 画像の細かさ | `dpi` | GUI は 600。Python はグラフのページの DPI（通常 300、`isij_85mm` など 600 dpi のプリセットを当てると 600）。Python は 36〜2400 |
+| 出力解像度 (DPI) | 画像の細かさ | `dpi` | GUI は 600。Python はグラフのページの DPI（設定が初期状態なら 300、`isij_85mm` など 600 dpi のプリセットを当てると 600）。Python は 36〜2400 |
 | 背景を透明にする | 白い背景を抜く | `transparent` | オフ |
 
 **画素数の目安**は「幅 mm ÷ 25.4 × dpi」です。85 mm・600 dpi なら約 2008 px、175 mm・600 dpi なら約 4134 px になります。
@@ -161,7 +161,7 @@ EPS と PS は書けません。Python で `.eps` を指定すると `fig1.eps.p
 | 方法 | GUI | Python |
 |---|---|---|
 | 開いているスライドに貼る | グラフを選んで `Ctrl+J`、PowerPoint で `Ctrl+V` | `g.copy_ole()` |
-| `.pptx` を作る・追記する | **ファイル → PowerPoint へ送る...** | `app.to_pptx("report.pptx", [g])` |
+| `.pptx` を作る・追記する | **ファイル → PowerPoint へ送る...** | `app.to_pptx("report.pptx", [g])`（名前は `.pptx` で終える） |
 
 `to_pptx` の設定です（Python では `pip install python-pptx` が必要です）。
 
@@ -192,6 +192,7 @@ GUI は **解析 → 非線形曲線フィット...**（`Ctrl+Y`）と **解析 
 | 範囲 | パラメータの下限と上限 | `bounds` | なし | `bounds={"xc": [1, 4]}` |
 | 固定 | 動かさないパラメータ | `fixed` | なし | `fixed=["y0"]` |
 | 次数 | 多項式の次数 | `order` | `2` | `app.fit_polynomial(3, graph=g)` |
+| 式の表示 | グラフに式を書く（多項式） | `show_legend` | `False` | `show_legend=True` |
 | X の範囲 | 使う点の範囲（線形フィット） | `x_min`, `x_max` | 全体 | `x_min=0.1, x_max=0.5` |
 | 重み | 点ごとの重み（下の表） | `weighting` | エラーバーがあれば `"instrumental"`、なければ `"none"` | `weighting="none"` |
 | 重みの列 | 重みや誤差の入った列 | `weight_col` | なし | `weight_col="SD"` |
@@ -241,7 +242,7 @@ GUI は **解析 → 非線形曲線フィット...**（`Ctrl+Y`）と **解析 
 
 ## 11. 設定ファイルと研究室の既定値
 
-自分の設定は Windows のレジストリ（`HKEY_CURRENT_USER\Software\ToriGraph\ToriGraph`）に保存されます。別の PC に移すときは **環境設定 → 設定ファイル → 設定を書き出す...** と **設定を読み込む...** を使います。
+自分の設定は Windows のレジストリ（`HKEY_CURRENT_USER\Software\ToriGraph\ToriGraph`）に保存されます。別の PC に移すときは **環境設定 → 設定ファイル → 設定を書き出す...** と **設定を読み込む...** を使います。自分で作ったスタイルプリセットと軸フレームプリセットも一緒に移ります。
 
 研究室で設定をそろえるには、`ToriGraph.exe` と同じフォルダに `torigraph-lab-defaults.ini` を置きます。
 
@@ -263,6 +264,7 @@ Resolution=600
 ```
 
 - 優先順位は「本人の設定 → 研究室のファイル → 組み込みの既定値」です。本人が変えた項目は上書きされません。
+- グラフを開いたまま ToriGraph を終了すると、そのグラフの見た目が記憶され、以後は本人の設定として扱われます。
 - `[%General]` の `%` は必要です。付けないと読み込まれません。
 - **`[2DPlots]` の項目を書くときは、`ToriGraphStyleVersion=10` も一緒に書いてください。** ないと、初めて起動した人の `Curves\...` や `Ticks\...` は組み込みの値になります。
 - 確実なのは、1 台で好みの設定にして書き出した INI から、必要な行だけ残す方法です。
