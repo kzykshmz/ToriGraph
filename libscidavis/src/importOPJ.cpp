@@ -34,6 +34,7 @@
 
 #include "future/core/datatypes/Double2StringFilter.h"
 #include "future/core/datatypes/DateTime2StringFilter.h"
+#include "future/table/AsciiTableImportFilter.h"
 
 #include <QRegExp>
 #include <QApplication>
@@ -441,20 +442,32 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
         case Origin::TextNumeric:
             /*
               A TextNumeric column in Origin is a column whose filled cells contain either a double
-              or a string. In SciDAVis there is no equivalent column type. Set the SciDAVis column
-              type as 'Numeric' or 'Text' depending on the type of first element in column.
-              TODO: Add a "per column" flag, settable at import dialog, to choose between both
-              types.
+              or a string. As in the CSV and Excel import, cells such as "--" are missing values,
+              and a few other texts leave the column Numeric when at least 5 cells and 90 % of the
+              cells that are not missing are numbers. The texts are kept as the texts of empty
+              cells. Otherwise the column becomes Text.
             */
             {
                 const int nRows = std::min((int)column.data.size(), maxrows);
-                bool setAsText = false;
+                int numberCells = 0, textCells = 0, missingTexts = 0;
                 for (int i = 0; i < nRows; ++i) {
-                    if (column.data[i].type() != Origin::variant::V_DOUBLE) {
-                        setAsText = true;
-                        break;
+                    const Origin::variant &value = column.data[i];
+                    if (value.type() == Origin::variant::V_DOUBLE) {
+                        const double v = value.as_double();
+                        if (v != _ONAN && std::isfinite(v))
+                            ++numberCells;
+                    } else if (AsciiTableImportFilter::isMissingDataToken(
+                                       decodeMbcs(value.as_string()))) {
+                        ++missingTexts;
+                    } else {
+                        ++textCells;
                     }
                 }
+                const bool setAsText = textCells > 0
+                        ? (numberCells < 5
+                           || qint64(numberCells) * 10 < qint64(numberCells + textCells) * 9)
+                        : (missingTexts > 0 && numberCells == 0);
+                QVariantMap mixedTexts;
                 table->column(j)->setColumnMode(setAsText ? SciDAVis::ColumnMode::Text
                                                           : SciDAVis::ColumnMode::Numeric);
                 for (int i = 0; i < nRows; ++i) {
@@ -469,9 +482,16 @@ bool ImportOPJ::importSpreadsheet(const OriginFile &opj, const Origin::SpreadShe
                             scidavis_column->setTextAt(i, locale.toString(datavalue, 'g', 16));
                         }
                     } else if (value.type() == Origin::variant::V_STRING) {
-                        scidavis_column->setTextAt(i, decodeMbcs(value.as_string()));
+                        const QString text = decodeMbcs(value.as_string());
+                        if (setAsText)
+                            scidavis_column->setTextAt(i, text);
+                        else if (!text.trimmed().isEmpty())
+                            mixedTexts.insert(QString::number(i), text);
                     }
                 }
+                if (!mixedTexts.isEmpty() && table->d_future_table)
+                    table->d_future_table->setMixedCellTextsMapWithUndo(scidavis_column,
+                                                                        mixedTexts);
                 if (!setAsText && column.numericDisplayType != 0) {
                     char f = 'g';
                     switch (column.valueTypeSpecification) {
