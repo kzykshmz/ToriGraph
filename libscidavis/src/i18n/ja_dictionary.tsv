@@ -8896,3 +8896,4 @@ Large Slide (185 mm)	大判スライド (185 mm)
 Journal 2-Col (175 mm)	論文 2段組 (175 mm)
 t-Test	t検定
 One-Way ANOVA	一元配置分散分析
+The percentage cannot be negative.	割合に負の値は指定できません。

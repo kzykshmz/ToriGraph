@@ -78,4 +78,11 @@ public:
     static double hazard(double x) { return gsl_sf_hazard(x); }
 };
 
+//! "1,5" -> "1.5" where the locale writes decimals with a comma (argument lists stay as they are).
+QString normalizeExprDecimalCommas(const QString &expr);
+
+//! Value of one number or expression typed by the user (locale or C notation). False with a
+//! message for empty text, a syntax error, a comma-separated list or a non-finite value.
+bool evalAxisScalarExpr(const QString &raw, double *out, QString *errMsg = nullptr);
+
 #endif

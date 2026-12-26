@@ -418,6 +418,8 @@ void SmoothCurveDialog::smooth()
 
 void SmoothCurveDialog::setGraph(Graph *g)
 {
+    if (g)
+        connect(g, &QObject::destroyed, this, &QWidget::close);
     graph = g;
     d_src_table = nullptr;
     d_frame->setPlotResultToGraph(g != nullptr);

@@ -30,6 +30,7 @@
 #define FFTDIALOG_H
 
 #include <QDialog>
+#include <QPointer>
 
 class QPushButton;
 class QRadioButton;
@@ -67,8 +68,8 @@ public slots:
     void accept();
 
 private:
-    Graph *graph;
-    Table *d_table;
+    QPointer<Graph> graph;
+    QPointer<Table> d_table;
     int d_type;
 };
 

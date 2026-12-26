@@ -30,6 +30,7 @@
 #define INTDIALOG_H
 
 #include <QDialog>
+#include <QPointer>
 
 class QPushButton;
 class QCheckBox;
@@ -67,7 +68,7 @@ signals:
     void integrate(int, int, int, double, double, double);
 
 private:
-    Graph *graph;
+    QPointer<Graph> graph;
 };
 
 #endif

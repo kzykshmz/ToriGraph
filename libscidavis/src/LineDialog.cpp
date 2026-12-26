@@ -55,6 +55,8 @@ LineDialog::LineDialog(ArrowMarker *line, QWidget *parent, Qt::WindowFlags fl) :
     setWindowTitle(tr("Line options"));
 
     lm = line;
+    if (lm->plot()) // the marker goes with its graph
+        connect(lm->plot(), &QObject::destroyed, this, &QWidget::close);
 
     QGroupBox *gb1 = new QGroupBox();
     QGridLayout *gl1 = new QGridLayout();

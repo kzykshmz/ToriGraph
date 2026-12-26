@@ -141,12 +141,12 @@ void SurfaceDialog::setFunction(const QString &s)
 
 void SurfaceDialog::setLimits(double xs, double xe, double ys, double ye, double zs, double ze)
 {
-    boxXFrom->setText(QString::number(xs));
-    boxXTo->setText(QString::number(xe));
-    boxYFrom->setText(QString::number(ys));
-    boxYTo->setText(QString::number(ye));
-    boxZFrom->setText(QString::number(zs));
-    boxZTo->setText(QString::number(ze));
+    boxXFrom->setText(QString::number(xs, 'g', 15));
+    boxXTo->setText(QString::number(xe, 'g', 15));
+    boxYFrom->setText(QString::number(ys, 'g', 15));
+    boxYTo->setText(QString::number(ye, 'g', 15));
+    boxZFrom->setText(QString::number(zs, 'g', 15));
+    boxZTo->setText(QString::number(ze, 'g', 15));
 }
 
 void SurfaceDialog::accept()
@@ -160,63 +160,40 @@ void SurfaceDialog::accept()
     QString Zto = boxZTo->text().toLower();
 
     double fromX, toX, fromY, toY, fromZ, toZ;
-    try {
-        MyParser parser;
-        parser.SetExpr(Xfrom);
-        fromX = parser.Eval();
-    } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("X Start limit error"), formatMuParserError(e));
+    QString errorText;
+    if (!evalAxisScalarExpr(Xfrom, &fromX, &errorText)) {
+        SafeModal::critical(this, tr("X Start limit error"), errorText);
         if (self)
             boxXFrom->setFocus();
         return;
     }
-    try {
-        MyParser parser;
-        parser.SetExpr(Xto);
-        toX = parser.Eval();
-    } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("X End limit error"), formatMuParserError(e));
+    if (!evalAxisScalarExpr(Xto, &toX, &errorText)) {
+        SafeModal::critical(this, tr("X End limit error"), errorText);
         if (self)
             boxXTo->setFocus();
         return;
     }
 
-    try {
-        MyParser parser;
-        parser.SetExpr(Yfrom);
-        fromY = parser.Eval();
-    } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Y Start limit error"), formatMuParserError(e));
+    if (!evalAxisScalarExpr(Yfrom, &fromY, &errorText)) {
+        SafeModal::critical(this, tr("Y Start limit error"), errorText);
         if (self)
             boxYFrom->setFocus();
         return;
     }
-    try {
-        MyParser parser;
-        parser.SetExpr(Yto);
-        toY = parser.Eval();
-    } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Y End limit error"), formatMuParserError(e));
+    if (!evalAxisScalarExpr(Yto, &toY, &errorText)) {
+        SafeModal::critical(this, tr("Y End limit error"), errorText);
         if (self)
             boxYTo->setFocus();
         return;
     }
-    try {
-        MyParser parser;
-        parser.SetExpr(Zfrom);
-        fromZ = parser.Eval();
-    } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Z Start limit error"), formatMuParserError(e));
+    if (!evalAxisScalarExpr(Zfrom, &fromZ, &errorText)) {
+        SafeModal::critical(this, tr("Z Start limit error"), errorText);
         if (self)
             boxZFrom->setFocus();
         return;
     }
-    try {
-        MyParser parser;
-        parser.SetExpr(Zto);
-        toZ = parser.Eval();
-    } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Z End limit error"), formatMuParserError(e));
+    if (!evalAxisScalarExpr(Zto, &toZ, &errorText)) {
+        SafeModal::critical(this, tr("Z End limit error"), errorText);
         if (self)
             boxZTo->setFocus();
         return;

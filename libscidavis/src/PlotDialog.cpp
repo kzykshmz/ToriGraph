@@ -217,68 +217,6 @@ bool parseLocaleOrCScalar(const QString &trimmed, double *outVal)
     return false;
 }
 
-QString normalizeExprDecimalCommas(const QString &expr)
-{
-    if (QLocale().decimalPoint() != QLatin1Char(','))
-        return expr;
-    static const QSet<QString> kMultiArgFns = {
-        QStringLiteral("avg"),  QStringLiteral("min"),       QStringLiteral("max"),
-        QStringLiteral("sum"),  QStringLiteral("beta"),      QStringLiteral("bessel_jn"),
-        QStringLiteral("bessel_yn")
-    };
-    QVector<QPair<int, int>> skipRanges;
-    const int n = expr.size();
-    for (int i = 0; i < n; ++i) {
-        if (!expr[i].isLetter() && expr[i] != QLatin1Char('_'))
-            continue;
-        const int idStart = i;
-        while (i < n && (expr[i].isLetterOrNumber() || expr[i] == QLatin1Char('_')))
-            ++i;
-        const QString fnName = expr.mid(idStart, i - idStart).toLower();
-        int j = i;
-        while (j < n && expr[j].isSpace())
-            ++j;
-        if (j < n && expr[j] == QLatin1Char('(') && kMultiArgFns.contains(fnName)) {
-            int depth = 1;
-            int k = j + 1;
-            bool hasCommaSpace = false;
-            bool hasTightComma = false;
-            while (k < n && depth > 0) {
-                if (expr[k] == QLatin1Char('('))
-                    ++depth;
-                else if (expr[k] == QLatin1Char(')'))
-                    --depth;
-                else if (depth == 1 && expr[k] == QLatin1Char(',')) {
-                    if ((k + 1 < n && expr[k + 1].isSpace())
-                        || (k > 0 && expr[k - 1].isSpace()))
-                        hasCommaSpace = true;
-                    else
-                        hasTightComma = true;
-                }
-                ++k;
-            }
-            if (depth == 0 && hasTightComma && !hasCommaSpace)
-                skipRanges.append(qMakePair(j, k));
-        }
-        --i;
-    }
-
-    QString out = expr;
-    for (int i = 1; i + 1 < n; ++i) {
-        if (out[i] != QLatin1Char(',') || !out[i - 1].isDigit() || !out[i + 1].isDigit())
-            continue;
-        bool inSkip = false;
-        for (const auto &rng : skipRanges) {
-            if (i > rng.first && i < rng.second) {
-                inSkip = true;
-                break;
-            }
-        }
-        if (!inSkip)
-            out[i] = QLatin1Char('.');
-    }
-    return out;
-}
 class PlotCancelObsoletePurgeCmd final : public QUndoCommand
 {
 public:

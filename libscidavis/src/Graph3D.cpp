@@ -1728,8 +1728,8 @@ QStringList Graph3D::scaleLimits()
     majors = sp->coordinates()->axes[X1].majors();
     minors = sp->coordinates()->axes[X1].minors();
 
-    limits << QString::number(start);
-    limits << QString::number(stop);
+    limits << QString::number(start, 'g', 15);
+    limits << QString::number(stop, 'g', 15);
     limits << QString::number(majors);
     limits << QString::number(minors);
     limits << QString::number(scaleType[0]);
@@ -1738,8 +1738,8 @@ QStringList Graph3D::scaleLimits()
     majors = sp->coordinates()->axes[Y1].majors();
     minors = sp->coordinates()->axes[Y1].minors();
 
-    limits << QString::number(start);
-    limits << QString::number(stop);
+    limits << QString::number(start, 'g', 15);
+    limits << QString::number(stop, 'g', 15);
     limits << QString::number(majors);
     limits << QString::number(minors);
     limits << QString::number(scaleType[1]);
@@ -1748,8 +1748,8 @@ QStringList Graph3D::scaleLimits()
     majors = sp->coordinates()->axes[Z1].majors();
     minors = sp->coordinates()->axes[Z1].minors();
 
-    limits << QString::number(start);
-    limits << QString::number(stop);
+    limits << QString::number(start, 'g', 15);
+    limits << QString::number(stop, 'g', 15);
     limits << QString::number(majors);
     limits << QString::number(minors);
     limits << QString::number(scaleType[2]);
