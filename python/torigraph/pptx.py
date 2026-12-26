@@ -810,7 +810,9 @@ def _find_shape_element_on_slide(
     shape_name: Optional[str] = None,
     graph_name: Optional[str] = None,
 ) -> Optional[Any]:
-    """Locate a direct child shape of ``sp_tree`` matching ``shape_name`` or ToriGraph alt_text.
+    """Locate a shape of ``sp_tree`` matching ``shape_name`` or ToriGraph alt_text.
+
+    Shapes directly on the slide come first, then those inside groups (``<p:grpSp>``).
 
     An OLE frame that PowerPoint re-saved inside ``<mc:AlternateContent>`` is found too; the
     ``AlternateContent`` element is returned so that replacing it removes both branches.
@@ -836,7 +838,47 @@ def _find_shape_element_on_slide(
         elif graph_name is not None:
             if descr == target_alt or nm == target_ole_name or nm == target_alt:
                 return child
+    for group in sp_tree.findall(f"{{{P_NS}}}grpSp"):
+        found = _find_shape_element_on_slide(group, shape_name=shape_name, graph_name=graph_name)
+        if found is not None:
+            return found
     return None
+
+
+def _group_axis_transforms(el: Any) -> List[Tuple[float, float, float, float]]:
+    """``(scale_x, shift_x, scale_y, shift_y)`` of every group around ``el``, innermost first.
+
+    A group shows its children scaled: ``slide = scale * child + shift``.
+    """
+    out: List[Tuple[float, float, float, float]] = []
+    for group in el.iterancestors(f"{{{P_NS}}}grpSp"):
+        xfrm = group.find(f"{{{P_NS}}}grpSpPr/{{{A_NS}}}xfrm")
+        if xfrm is None:
+            continue
+        nodes = [xfrm.find(f"{{{A_NS}}}{tag}") for tag in ("off", "ext", "chOff", "chExt")]
+        if any(n is None for n in nodes):
+            continue
+        off, ext, ch_off, ch_ext = nodes
+        axes: List[float] = []
+        for pos, size in (("x", "cx"), ("y", "cy")):
+            child_size = float(ch_ext.get(size, 0))
+            scale = float(ext.get(size, 0)) / child_size if child_size > 0 else 1.0
+            if scale <= 0:
+                scale = 1.0
+            axes += [scale, float(off.get(pos, 0)) - scale * float(ch_off.get(pos, 0))]
+        out.append((axes[0], axes[1], axes[2], axes[3]))
+    return out
+
+
+def _shape_slide_rect_emu(el: Any) -> Optional[Tuple[int, int, int, int]]:
+    """Like :func:`_extract_shape_xfrm_emu`, in slide coordinates for a shape inside a group."""
+    rect = _extract_shape_xfrm_emu(el)
+    if rect is None:
+        return None
+    x, y, w, h = map(float, rect)
+    for sx, tx, sy, ty in _group_axis_transforms(el):
+        x, y, w, h = sx * x + tx, sy * y + ty, sx * w, sy * h
+    return round(x), round(y), round(w), round(h)
 
 
 def _embed_shape_impl(
@@ -858,11 +900,23 @@ def _embed_shape_impl(
     _, Part, PackURI, parse_xml = _import_pptx()
     sp_tree = slide.shapes._spTree
 
+    x_i = int(round(left_emu))
+    y_i = int(round(top_emu))
+    w_i = max(1, int(round(width_emu)))
+    h_i = max(1, int(round(height_emu)))
+    # Position written to the file: the slide's, or that of the group the old shape is in.
+    file_x, file_y, file_w, file_h = x_i, y_i, w_i, h_i
+
+    parent = sp_tree
     insert_idx: Optional[int] = None
     old_rids: set[str] = set()
     old_shape_id: Optional[int] = None
-    if replace_element is not None and replace_element in sp_tree:
-        insert_idx = list(sp_tree).index(replace_element)
+    if replace_element is not None and sp_tree in replace_element.iterancestors():
+        parent = replace_element.getparent()
+        insert_idx = parent.index(replace_element)
+        for sx, tx, sy, ty in reversed(_group_axis_transforms(replace_element)):
+            file_x, file_y = round((file_x - tx) / sx), round((file_y - ty) / sy)
+            file_w, file_h = max(1, round(file_w / sx)), max(1, round(file_h / sy))
         old_rids = _collect_referenced_rids(replace_element)
         # The replacement keeps the shape id: animations (<p:spTgt spid=...>) and other
         # references to the old shape would otherwise point at nothing, and PowerPoint
@@ -873,7 +927,7 @@ def _embed_shape_impl(
                 old_shape_id = int(top_cnv.get("id", ""))
             except ValueError:
                 old_shape_id = None
-        sp_tree.remove(replace_element)
+        parent.remove(replace_element)
         _drop_unreferenced_rels(slide.part, sp_tree, old_rids)
 
     pkg = prs.part.package
@@ -916,11 +970,6 @@ def _embed_shape_impl(
     esc_alt = _xml_escape_attr(alt_text)
     esc_prog = _xml_escape_attr(prog_id)
 
-    x_i = int(round(left_emu))
-    y_i = int(round(top_emu))
-    w_i = max(1, int(round(width_emu)))
-    h_i = max(1, int(round(height_emu)))
-
     if r_id_ole is not None:
         shape_xml = (
             f'<p:graphicFrame xmlns:p="{P_NS}" xmlns:a="{A_NS}" xmlns:r="{R_NS}">'
@@ -930,8 +979,8 @@ def _embed_shape_impl(
             f"<p:nvPr/>"
             f"</p:nvGraphicFramePr>"
             f"<p:xfrm>"
-            f'<a:off x="{x_i}" y="{y_i}"/>'
-            f'<a:ext cx="{w_i}" cy="{h_i}"/>'
+            f'<a:off x="{file_x}" y="{file_y}"/>'
+            f'<a:ext cx="{file_w}" cy="{file_h}"/>'
             f"</p:xfrm>"
             f"<a:graphic>"
             f'<a:graphicData uri="http://schemas.openxmlformats.org/presentationml/2006/ole">'
@@ -949,8 +998,8 @@ def _embed_shape_impl(
             f"</p:blipFill>"
             f"<p:spPr>"
             f"<a:xfrm>"
-            f'<a:off x="{x_i}" y="{y_i}"/>'
-            f'<a:ext cx="{w_i}" cy="{h_i}"/>'
+            f'<a:off x="{file_x}" y="{file_y}"/>'
+            f'<a:ext cx="{file_w}" cy="{file_h}"/>'
             f"</a:xfrm>"
             f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
             f"</p:spPr>"
@@ -974,8 +1023,8 @@ def _embed_shape_impl(
             f"</p:blipFill>"
             f"<p:spPr>"
             f"<a:xfrm>"
-            f'<a:off x="{x_i}" y="{y_i}"/>'
-            f'<a:ext cx="{w_i}" cy="{h_i}"/>'
+            f'<a:off x="{file_x}" y="{file_y}"/>'
+            f'<a:ext cx="{file_w}" cy="{file_h}"/>'
             f"</a:xfrm>"
             f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>'
             f"</p:spPr>"
@@ -984,7 +1033,7 @@ def _embed_shape_impl(
 
     shape_el = parse_xml(shape_xml)
     if insert_idx is not None:
-        sp_tree.insert(insert_idx, shape_el)
+        parent.insert(insert_idx, shape_el)
     else:
         sp_tree.append(shape_el)
 
@@ -2384,7 +2433,7 @@ def export_graphs_to_pptx(
                             l_e, t_e, w_e, h_e, slide_w, slide_h, center=False
                         )
                 elif explicit_scale_f is not None:
-                    anchor = _extract_shape_xfrm_emu(matched_el) or _compute_grid_cell_emu(
+                    anchor = _shape_slide_rect_emu(matched_el) or _compute_grid_cell_emu(
                         slide_w, slide_h, 1, 1, 0
                     )
                     l_e, t_e, w_e, h_e = _scaled_rect_emu(
@@ -2394,7 +2443,7 @@ def export_graphs_to_pptx(
                         l_e, t_e, w_e, h_e, slide_w, slide_h, anchor_rect=anchor, center=False
                     )
                 else:
-                    orig_xfrm = _extract_shape_xfrm_emu(matched_el)
+                    orig_xfrm = _shape_slide_rect_emu(matched_el)
                     if orig_xfrm is not None:
                         l_e, t_e, w_e, h_e = _fit_aspect_inside_box(
                             orig_xfrm[0],
@@ -2466,7 +2515,7 @@ def export_graphs_to_pptx(
                                     l_e, t_e, w_e, h_e, slide_w, slide_h, center=False
                                 )
                         elif explicit_scale_f is not None:
-                            anchor = _extract_shape_xfrm_emu(existing_el) or _compute_grid_cell_emu(
+                            anchor = _shape_slide_rect_emu(existing_el) or _compute_grid_cell_emu(
                                 slide_w, slide_h, 1, 1, 0
                             )
                             l_e, t_e, w_e, h_e = _scaled_rect_emu(
@@ -2476,7 +2525,7 @@ def export_graphs_to_pptx(
                                 l_e, t_e, w_e, h_e, slide_w, slide_h, anchor_rect=anchor, center=False
                             )
                         else:
-                            orig_xfrm = _extract_shape_xfrm_emu(existing_el)
+                            orig_xfrm = _shape_slide_rect_emu(existing_el)
                             if orig_xfrm is not None:
                                 ox, oy, ow, oh = orig_xfrm
                                 old_ar = float(ow) / float(max(1, oh))
@@ -2518,6 +2567,14 @@ def export_graphs_to_pptx(
                         replaced_count += 1
                         embedded_count += 1
                         continue
+
+                    where = f"slide {s_num}" if slide is not None else "a new slide"
+                    msg = (
+                        f"replace=True: no '{item['graph_name']}' placed earlier was found in the "
+                        f"presentation; it was added to {where}."
+                    )
+                    warn_list.append(msg)
+                    warnings.warn(msg, UserWarning, stacklevel=2)
 
                 pending_indices.append(idx)
 

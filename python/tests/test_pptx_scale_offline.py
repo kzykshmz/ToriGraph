@@ -672,6 +672,7 @@ def test_pptx_preset_scale_does_not_enlarge_graph3d(emf_bytes, tmp_path):
 
 
 _P_NS = "http://schemas.openxmlformats.org/presentationml/2006/main"
+_A_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
 _MC_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006"
 _P14_NS = "http://schemas.microsoft.com/office/powerpoint/2010/main"
 
@@ -735,6 +736,70 @@ def test_pptx_replace_finds_frames_resaved_by_powerpoint(emf_bytes, tmp_path):
         replace=[(1, "ToriGraphOLE:Graph1")],
     )
     assert res2["replaced_count"] == 1 and res2["slide_count"] == 1
+
+
+def test_pptx_replace_finds_graph_inside_a_group(emf_bytes, tmp_path):
+    """A graph the user grouped with other shapes is updated in the group, not added again."""
+    import pptx
+    from pptx.util import Cm
+
+    base = tmp_path / "base.pptx"
+    export_graphs_to_pptx(FakeSession(emf_bytes), base, ["Graph1", "Graph2"], per_slide=2)
+    prs = pptx.Presentation(str(base))
+    slide = prs.slides[0]
+    old = [s for s in slide.shapes if s.name == "ToriGraphOLE:Graph1"][0]
+    box = (old.left, old.top, old.width, old.height)
+    outer = slide.shapes.add_group_shape()
+    outer.name = "outer"
+    group = outer.shapes.add_group_shape()
+    group.shapes.add_textbox(0, 0, Cm(3), Cm(1)).text_frame.text = "note"
+    group._element.append(old._element)
+    # the group was moved and halved after grouping: slide = child / 2 + 1 cm
+    for g in (group, outer):
+        g.left, g.top, g.width, g.height = 0, 0, Cm(20), Cm(20)
+    xfrm = outer._element.grpSpPr.find(f"{{{_A_NS}}}xfrm")
+    xfrm.find(f"{{{_A_NS}}}off").set("x", str(int(Cm(1))))
+    xfrm.find(f"{{{_A_NS}}}off").set("y", str(int(Cm(1))))
+    xfrm.find(f"{{{_A_NS}}}ext").set("cx", str(int(Cm(10))))
+    xfrm.find(f"{{{_A_NS}}}ext").set("cy", str(int(Cm(10))))
+    for g in (group, outer):
+        child = g._element.grpSpPr.find(f"{{{_A_NS}}}xfrm")
+        for tag, x, y in (("chOff", "x", "y"), ("chExt", "cx", "cy")):
+            node = child.find(f"{{{_A_NS}}}{tag}")
+            node.set(x, "0" if tag == "chOff" else str(int(Cm(20))))
+            node.set(y, "0" if tag == "chOff" else str(int(Cm(20))))
+    grouped = tmp_path / "grouped.pptx"
+    prs.save(str(grouped))
+
+    for name, replace in (("auto", True), ("named", [(1, "ToriGraphOLE:Graph1")])):
+        out = tmp_path / f"{name}.pptx"
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            res = export_graphs_to_pptx(
+                FakeSession(emf_bytes), out, ["Graph1"], deck=grouped, replace=replace
+            )
+        assert (res["replaced_count"], res["slide_count"]) == (1, 1), name
+        shapes = pptx.Presentation(str(out)).slides[0].shapes
+        assert [s.name for s in shapes] == ["ToriGraphOLE:Graph2", "outer"], name
+        inner = [s for s in shapes if s.name == "outer"][0].shapes[0].shapes
+        assert [s.name for s in inner][1:] == ["ToriGraphOLE:Graph1"], name
+        new = inner[1]
+        # same place in the group, so the same place on the slide
+        assert (new.left, new.top, new.width, new.height) == pytest.approx(box, abs=20), name
+        place = res["placements"][0]
+        assert place["left_cm"] == pytest.approx(box[0] / Cm(1) / 2 + 1, abs=0.01), name
+        assert place["width_cm"] == pytest.approx(box[2] / Cm(1) / 2, abs=0.01), name
+
+
+def test_pptx_replace_warns_when_nothing_was_replaced(emf_bytes, tmp_path):
+    deck = tmp_path / "deck.pptx"
+    export_graphs_to_pptx(FakeSession(emf_bytes), deck, ["Graph1"])
+    with pytest.warns(UserWarning, match="replace=True: no 'Graph2'"):
+        res = export_graphs_to_pptx(
+            FakeSession(emf_bytes), tmp_path / "out.pptx", ["Graph2"], deck=deck, replace=True
+        )
+    assert res["replaced_count"] == 0 and res["slide_count"] == 2
+    assert any("Graph2" in w for w in res["warnings"])
 
 
 def test_pptx_replace_keeps_shape_id_for_animations(emf_bytes, tmp_path):
