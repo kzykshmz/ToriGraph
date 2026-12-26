@@ -2783,6 +2783,8 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         if (!g->isAxisUserLocked(targetAxis))
             g->setAutoScaleAxis(targetAxis);
         g->refreshAutoAxisTitlesFromColumns();
+        if (rightY)
+            g->trackRightAxisCurveColor();
         g->replot();
         emit g->modifiedGraph();
         d_target_ml->pushUndoSnapshot(tr("Assign Curve to Right-Y"), before);

@@ -2310,6 +2310,8 @@ void GraphInspectorDock::openAddCurvePopover()
                 safeG->setAutoScaleAxis(QwtPlot::yLeft);
             safeG->reconstructLegend();
             safeG->refreshAutoAxisTitlesFromColumns();
+            if (toRightY)
+                safeG->trackRightAxisCurveColor();
             safeG->updatePlot();
             safeMl->pushUndoSnapshot(tr("Add Curve(s)"), before);
         }

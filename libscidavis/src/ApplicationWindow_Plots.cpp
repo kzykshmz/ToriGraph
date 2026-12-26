@@ -5146,6 +5146,7 @@ void ApplicationWindow::extractToLayers()
         if (cloneCurveBetweenGraphs(this, srcG, srcIdx, dstG)) {
             dstG->setAutoScale();
             dstG->refreshAutoAxisTitlesFromColumns();
+            dstG->trackRightAxisCurveColor();
             dstG->replot();
             createdLayers.append(dstG);
             clonedCurves.append(srcCv);
@@ -5693,6 +5694,7 @@ static void syncSingleRightAxisColor(Graph *g)
 {
     if (!g)
         return;
+    g->trackRightAxisCurveColor();
     int rightCurveCount = 0;
     int rightCurveIdx = -1;
     for (int ci = 0; ci < g->curves(); ++ci) {
