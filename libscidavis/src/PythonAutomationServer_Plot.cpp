@@ -2681,12 +2681,15 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             QList<Column *> stCols;
             auto *colX = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
             colX->setPlotDesignation(SciDAVis::X);
+            // The row number is the X value only without an X column and for text. As in a plain bar
+            // plot, a row of a numeric X column without a value, or without any Y, has no bar.
+            QVector<bool> hasBar(nRows, false);
             for (int r = 0; r < nRows; ++r) {
                 double xv = double(r + 1);
-                if (xColObj && !isTextX && !xColObj->isInvalid(r)) {
-                    const double cand = xColObj->valueAt(r);
-                    if (std::isfinite(cand))
-                        xv = cand;
+                bool hasX = true;
+                if (xColObj && !isTextX) {
+                    xv = xColObj->valueAt(r);
+                    hasX = !xColObj->isInvalid(r) && !xColObj->isMasked(r) && std::isfinite(xv);
                 } else if (isTextX) {
                     const QString txt = xColObj->isInvalid(r)
                             ? QString()
@@ -2694,9 +2697,18 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                        ? xColObj->asStringColumn()->textAt(r)
                                        : xColObj->textAt(r))
                                       .trimmed();
-                    catLabels.append(txt.isEmpty() ? QString::number(r + 1) : txt);
+                    catLabels.append(txt);
                 }
-                colX->setValueAt(r, xv);
+                for (int yi : yIdxs) {
+                    const Column *yc = t->column(yi);
+                    if (hasX && yc && !yc->isInvalid(r) && !yc->isMasked(r)
+                        && std::isfinite(t->cell(r, yi)))
+                        hasBar[r] = true;
+                }
+                if (hasX)
+                    colX->setValueAt(r, xv);
+                else
+                    colX->setInvalid(r);
             }
             stCols << colX;
 
@@ -2714,6 +2726,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             double maxPosCum = 0.0;
             double minNegCum = 0.0;
             for (int r = 0; r < nRows; ++r) {
+                if (!hasBar[r]) {
+                    for (int k = 0; k < K; ++k)
+                        cumCols[k]->setInvalid(r);
+                    continue;
+                }
                 QVector<double> rowVals(K, 0.0);
                 double rowAbsSum = 0.0;
                 for (int k = 0; k < K; ++k) {

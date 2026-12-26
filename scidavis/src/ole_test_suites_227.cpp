@@ -481,6 +481,49 @@ void testTextBackground227(ApplicationWindow *mw)
              "227i: no background of an older project comes back as " + background());
     close227(ml);
 }
+// 227k: a stacked area leaves out rows without X, and names no category after a row number
+void testStackedAreaWithoutX227(ApplicationWindow *mw)
+{
+    for (bool text : { false, true }) {
+        Table *t = mw->newTable(QStringLiteral("S227Area"), 6, 3);
+        t->column(1)->setPlotDesignation(SciDAVis::Y);
+        t->column(2)->setPlotDesignation(SciDAVis::Y);
+        if (text)
+            t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int r = 0; r < 4; ++r) {
+            if (r != 2) {
+                if (text)
+                    t->setText(r, 0, QStringLiteral("c%1").arg(r));
+                else
+                    t->setCell(r, 0, 300.0 + 100.0 * r);
+            }
+            t->setCell(r, 1, 10.0 * (r + 1));
+            t->setCell(r, 2, 5.0);
+        }
+        t->selectAll();
+        mw->activateSubWindow(t);
+        mw->plotStackedArea();
+        MultiLayer *ml = qobject_cast<MultiLayer *>(mw->activeWindow());
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g && g->curves() == 2, "227k: stacked area created");
+        if (g && g->curves() == 2) {
+            QStringList points;
+            for (int i = 0; i < g->curve(0)->dataSize(); ++i)
+                points << QString::number(g->curve(0)->x(i));
+            check227(points.join(' ') == QLatin1String(text ? "1 2 3 4" : "300 400 600"),
+                     "227k: the area has points at x = " + points.join(' '));
+            if (text) {
+                const QString third = g->plotWidget()->axisScaleDraw(QwtPlot::xBottom)->label(3.0).text();
+                const QString last = g->plotWidget()->axisScaleDraw(QwtPlot::xBottom)->label(6.0).text();
+                check227(third.trimmed().isEmpty() && last.trimmed().isEmpty(),
+                         "227k: rows without a name are called '" + third + "' and '" + last + "'");
+            }
+        }
+        close227(ml);
+        close227(t);
+    }
+}
+
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -500,6 +543,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLabelRotationFields227(mw);
     testPlainCurve227(mw);
     testTextBackground227(mw);
+    testStackedAreaWithoutX227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

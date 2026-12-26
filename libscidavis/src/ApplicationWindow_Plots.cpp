@@ -7228,22 +7228,28 @@ void ApplicationWindow::plotStackedArea()
                                              : SciDAVis::ColumnMode::Numeric);
     colX->setPlotDesignation(SciDAVis::X);
     QStringList catLabels;
+    // The row number is the X value only without an X column and for text. As in a plain area plot,
+    // a row without X, or without any Y, is left out.
+    QVector<bool> hasPoint(nRows, true);
     if (isTypedNonNumX) {
         colX->copy(srcX, startRow, 0, nRows);
     } else {
         for (int r = 0; r < nRows; ++r) {
             const int srcRow = startRow + r;
             double xv = double(r + 1);
-            if (srcX && !isTextX && !srcX->isInvalid(srcRow)) {
-                const double cand = t->cell(srcRow, xIdx);
-                if (std::isfinite(cand))
-                    xv = cand;
+            if (srcX && !isTextX) {
+                xv = t->cell(srcRow, xIdx);
+                hasPoint[r] = !srcX->isInvalid(srcRow) && !srcX->isMasked(srcRow)
+                        && std::isfinite(xv);
             } else if (isTextX) {
                 const QString txt = srcX->isInvalid(srcRow) ? QString()
                                                             : srcX->textAt(srcRow).trimmed();
-                catLabels.append(txt.isEmpty() ? QString::number(r + 1) : txt);
+                catLabels.append(txt);
             }
-            colX->setValueAt(r, xv);
+            if (hasPoint[r])
+                colX->setValueAt(r, xv);
+            else
+                colX->setInvalid(r);
         }
     }
     stCols << colX;
@@ -7264,17 +7270,24 @@ void ApplicationWindow::plotStackedArea()
     for (int r = 0; r < nRows; ++r) {
         const int srcRow = startRow + r;
         double running = 0.0;
+        bool anyY = false;
         for (int k = 0; k < K; ++k) {
             const int yi = t->colIndex(yCols[k]);
             double val = 0.0;
             if (yi >= 0 && t->column(yi) && !t->column(yi)->isInvalid(srcRow)
                 && !t->column(yi)->isMasked(srcRow)) {
                 const double cand = t->cell(srcRow, yi);
-                if (std::isfinite(cand))
+                if (std::isfinite(cand)) {
                     val = cand;
+                    anyY = true;
+                }
             }
             running += val;
             cumCols[k]->setValueAt(r, running);
+        }
+        if (!anyY || !hasPoint[r]) {
+            for (int k = 0; k < K; ++k)
+                cumCols[k]->setInvalid(r);
         }
     }
 

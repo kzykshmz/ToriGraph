@@ -560,3 +560,41 @@ def test_black_text_background_is_drawn_and_saved(rt: RoundTrip, tmp_path: Path)
     assert pixels["tb"] == [n + 1 for n in pixels["tn"]], pixels
     script = rt.app.call("graph.to_python", graph="tb")
     assert "background_color='#000000'" in str(script), script
+
+
+# --- One table-driven test for every plot type: data x 10^k gives the same picture ---------------
+# Thresholds such as "span <= 1e-12" or "max(1.0, span)" assume data of order 1. New plot types
+# belong in this table: builder(app, sx, sy) plus the unit ("x", "y" or "1") of the x and y axes.
+
+
+
+@pytest.mark.parametrize("horizontal", [False, True])
+def test_stacked_bars_leave_out_rows_without_x(rt: RoundTrip, horizontal: bool) -> None:
+    """R3-layout3d-2 / R3-sdk-4: a row without X became a bar at x = row number."""
+    none = [None] * 7
+
+    def shown(method: str, data: Dict[str, Any]) -> Tuple[Any, List[str]]:
+        t = rt.app.create_table("Stk", data=data)
+        g = getattr(rt.app, method)(t, 0, [1, 2], horizontal=horizontal)
+        layer = g.inspect()["layers"][0]
+        ax = layer["axes"]["y" if horizontal else "x"]
+        points = {c["points"] for c in layer["curves"]}
+        rt.app.close_window(g)
+        rt.app.close_window(t)
+        return points, [s for s in ax["tick_labels"] if s] + [ax["min"]]
+
+    for x in ([300, 400, None, 600], [100, 200, 300, None] + none):
+        full = [10, 20, 30, 40] + [None] * (len(x) - 4)
+        data = {"T": x, "A": full, "B": full[::-1] if len(x) == 4 else full}
+        stacked = shown("plot_stacked_bars", data)
+        assert stacked == shown("plot_bars", data)
+        assert stacked[0] == {3}
+    names = {"T": ["p", "q", "r"] + [""] * 7, "A": [1, 2, 3] + none, "B": [2, 2, 2] + none}
+    stacked = shown("plot_stacked_bars", names)
+    assert stacked == shown("plot_bars", names)
+    assert stacked[1][:3] == ["p", "q", "r"] and len(stacked[1]) == 4
+    # without any X column the row number stays
+    g = rt.app.plot_stacked_bars(
+        rt.app.create_table("Num", data={"n": [1, 2, 3], "A": [1, 2, 3], "B": [4, 5, 6]}), 0, [1, 2]
+    )
+    assert g.inspect()["layers"][0]["curves"][0]["points"] == 3
