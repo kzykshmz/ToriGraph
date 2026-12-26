@@ -4707,7 +4707,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             noteFontStyle(leg->font());
             const QColor legBg = leg->backgroundColor();
             if (leg->textColor() != QColor(Qt::black)
-                || (legBg.alpha() > 0 && legBg != QColor(Qt::white) && legBg != QColor(Qt::black)))
+                || (legBg.alpha() > 0 && legBg != QColor(Qt::white)))
                 noteUnreproduced(pyTr("text color or background color of the legend"));
             if (leg->numColumns() > 1)
                 legExtra += QStringLiteral(", columns=%1").arg(leg->numColumns());
@@ -4774,8 +4774,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 txtExtra += QStringLiteral(", bold=True");
             if (txtFont.italic() || txtFont.underline() || txtFont.strikeOut())
                 noteUnreproduced(pyTr("bold, italic or underlined text"));
-            // A text without a background reports black, which Legend does not draw either.
-            if (tm->backgroundColor().alpha() > 0 && tm->backgroundColor() != QColor(Qt::black))
+            if (tm->backgroundColor().alpha() > 0)
                 txtExtra += QStringLiteral(", background_color=%1")
                                     .arg(pyColor(tm->backgroundColor()));
             lines << QStringLiteral(

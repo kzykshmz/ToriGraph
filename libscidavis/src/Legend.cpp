@@ -486,9 +486,16 @@ void Legend::setFrameStyle(int style)
     d_frame = style;
 }
 
+QColor Legend::backgroundColor() const
+{
+    // An empty brush reports opaque black, which is a colour the user can choose.
+    const QBrush brush = d_text->backgroundBrush();
+    return brush.style() == Qt::NoBrush ? QColor(255, 255, 255, 0) : brush.color();
+}
+
 void Legend::setBackgroundColor(const QColor &c)
 {
-    if (d_text->backgroundBrush().color() == c)
+    if (backgroundColor() == c)
         return;
 
     d_text->setBackgroundBrush(QBrush(c));

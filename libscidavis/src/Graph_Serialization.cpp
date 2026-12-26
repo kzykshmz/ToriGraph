@@ -776,7 +776,10 @@ QString Graph::saveMarkers()
         s += COLORNAME(mrk->textColor()) + "\t";
         s += QString::number(mrk->frameStyle()) + "\t";
         s += QString::number(mrk->angle()) + "\t";
-        s += COLORNAME(mrk->backgroundColor()) + "\t";
+        // "#ff000000" stands for no background in older projects (see insertTextMarker())
+        s += (mrk->backgroundColor() == QColor(Qt::black) ? QStringLiteral("black")
+                                                          : COLORNAME(mrk->backgroundColor()))
+                + "\t";
         s += QString::number(mrk->backgroundColor().alpha()) + "\t";
         QString normMrk = mrk->text();
         normMrk.replace(QLatin1String("\r\n"), QLatin1String("\n"));

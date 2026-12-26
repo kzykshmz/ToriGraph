@@ -837,6 +837,10 @@ long Graph::insertTextMarker(const QStringList &list, int fileVersion)
 
     QString text = QString();
     bool exactText = false;
+    // Older projects hold "#000000" for a text without a background; a chosen black is "black".
+    const QString background = fList.value(12);
+    const bool noBackground = background != QLatin1String("black")
+            && QColor(COLORVALUE(background)) == QColor(Qt::black);
     if (fileVersion < 71) {
         int bkg = fList[10].toInt();
         if (bkg <= 2)
@@ -845,8 +849,7 @@ long Graph::insertTextMarker(const QStringList &list, int fileVersion)
             mrk->setFrameStyle(0);
             mrk->setBackgroundColor(QColor(255, 255, 255));
         } else if (bkg == 4) {
-            mrk->setFrameStyle(0);
-            mrk->setBackgroundColor(QColor(Qt::black));
+            mrk->setFrameStyle(0); // black background, never drawn (the text is black too)
         }
 
         int n = (int)fList.count();
@@ -855,7 +858,8 @@ long Graph::insertTextMarker(const QStringList &list, int fileVersion)
     } else if (fileVersion < 90) {
         mrk->setTextColor(QColor(COLORVALUE(fList[9])));
         mrk->setFrameStyle(fList[10].toInt());
-        mrk->setBackgroundColor(QColor(COLORVALUE(fList[12])));
+        if (!noBackground)
+            mrk->setBackgroundColor(QColor(COLORVALUE(fList[12])));
 
         int n = (int)fList.count();
         for (int i = 0; i < n - 13; i++)
@@ -865,7 +869,8 @@ long Graph::insertTextMarker(const QStringList &list, int fileVersion)
         mrk->setFrameStyle(fList[10].toInt());
         QColor c = QColor(COLORVALUE(fList[12]));
         c.setAlpha(fList[13].toInt());
-        mrk->setBackgroundColor(c);
+        if (!noBackground || c.alpha() < 255)
+            mrk->setBackgroundColor(c);
 
         // The writer joins the lines of the text with tabs, so joining them back gives the text
         // as it was. Trimming it dropped a line break at the end (a legend made by

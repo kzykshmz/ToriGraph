@@ -534,3 +534,29 @@ def test_inset_of_a_polar_plot_keeps_its_curve(rt: RoundTrip) -> None:
     before = curves("pi")
     assert len(before) == 2 and before[0][2] == "#aa0055"
     _assert_all(rt.after_each_way("pi", curves), before)
+
+
+def test_black_text_background_is_drawn_and_saved(rt: RoundTrip, tmp_path: Path) -> None:
+    """R3a lead-4: a text without a background reports black, so asking for black did nothing."""
+    pixels = {}
+    for name, kwargs in (("tn", {}), ("tb", {"background_color": "#000000"})):
+        g = rt.app.plot_xy(rt.table, "x", "y", graph_name=name)
+        g.add_text("Note", 3, 6, color="#ffffff", font_size=20, **kwargs)
+
+        def svg(graph: str) -> str:
+            f = tmp_path / f"{graph}.svg"
+            rt.app.call("graph.set_title", graph=graph, title="same")
+            rt.app.call("graph.export", graph=graph, path=str(f))
+            return f.read_text(encoding="utf-8")
+
+        shots = [svg(name)]
+        rt.app.call("graph.set_title", graph=name, title="later edit")
+        rt.app.undo(graph=name)
+        shots.append(svg(name))
+        rt.app.save_project(str(rt.path))
+        rt.app.open_project(str(rt.path), force=True)
+        shots.append(svg(name))
+        pixels[name] = [s.count('fill="#000000"') for s in shots]
+    assert pixels["tb"] == [n + 1 for n in pixels["tn"]], pixels
+    script = rt.app.call("graph.to_python", graph="tb")
+    assert "background_color='#000000'" in str(script), script

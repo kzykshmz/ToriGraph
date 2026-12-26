@@ -83,7 +83,8 @@ public:
     QColor textColor() { return d_text->color(); };
     void setTextColor(const QColor &c);
 
-    QColor backgroundColor() { return d_text->backgroundBrush().color(); };
+    //! Transparent white when there is no background.
+    QColor backgroundColor() const;
     void setBackgroundColor(const QColor &c);
 
     int frameStyle() { return d_frame; };

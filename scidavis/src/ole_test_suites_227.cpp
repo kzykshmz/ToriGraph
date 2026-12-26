@@ -447,6 +447,40 @@ void testPlainCurve227(ApplicationWindow *mw)
     }
     close227(ml);
 }
+
+// 227i: "#ff000000" is no background in projects written before black could be chosen
+void testTextBackground227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Text"), { 1, 2, 3 }, { 1, 4, 9 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227i: line plot created");
+    if (!g)
+        return;
+    Legend text(g->plotWidget());
+    text.setText(QStringLiteral("S227 note"));
+    check227(text.backgroundColor().alpha() == 0, "227i: a new text has no background");
+    text.setBackgroundColor(QColor(Qt::black));
+    text.setOriginCoord(1.5, 5.0);
+    g->insertTextMarker(&text);
+    const auto background = [&]() {
+        for (int key : ml->activeGraph()->textMarkerKeys()) {
+            Legend *leg = ml->activeGraph()->textMarker(key);
+            if (leg && leg->text() == QLatin1String("S227 note"))
+                return leg->backgroundColor().name(QColor::HexArgb);
+        }
+        return QStringLiteral("no text");
+    };
+    const QString saved = ml->captureUndoSnapshot();
+    check227(saved.count(QStringLiteral("\tblack\t255\t")) == 1, "227i: black is saved by name");
+    check227(ml->restoreSnapshotInPlace(mw, saved) && background() == QLatin1String("#ff000000"),
+             "227i: chosen black comes back as " + background());
+    QString old = saved;
+    old.replace(QStringLiteral("\tblack\t255\t"), QStringLiteral("\t#ff000000\t255\t"));
+    check227(ml->restoreSnapshotInPlace(mw, old) && background() == QLatin1String("#00ffffff"),
+             "227i: no background of an older project comes back as " + background());
+    close227(ml);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -465,6 +499,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testAxisColorsAfterRepolish227(mw);
     testLabelRotationFields227(mw);
     testPlainCurve227(mw);
+    testTextBackground227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
