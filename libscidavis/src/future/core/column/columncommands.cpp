@@ -322,6 +322,23 @@ void ColumnSetPlotDesignationCmd::undo()
 // end of class ColumnSetPlotDesignationCmd
 ///////////////////////////////////////////////////////////////////////////
 
+ColumnSetLabelRoleCmd::ColumnSetLabelRoleCmd(Column::Private *col, const QVariant &old_role,
+                                             const QVariant &new_role, QUndoCommand *parent)
+    : QUndoCommand(parent), d_col(col), d_old_role(old_role), d_new_role(new_role)
+{
+    setText(QObject::tr("%1: set plot designation").arg(col->name()));
+}
+
+void ColumnSetLabelRoleCmd::redo()
+{
+    d_col->setLabelRole(d_new_role);
+}
+
+void ColumnSetLabelRoleCmd::undo()
+{
+    d_col->setLabelRole(d_old_role);
+}
+
 ColumnSetLongNameCmd::ColumnSetLongNameCmd(Column::Private *col, const QString &s,
                                            QUndoCommand *parent)
     : QUndoCommand(parent), d_col(col), d_new_value(s)

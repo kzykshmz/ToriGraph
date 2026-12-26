@@ -2426,12 +2426,12 @@ void ModernRibbonBar::applyWorksheetColumnRole(int roleCode)
         if (!c)
             continue;
         if (roleCode == -100) {
-            c->setProperty("_tg_label_role", true);
+            c->setLabelRole(true);
             if (c->columnMode() != SciDAVis::ColumnMode::Text)
                 future::Table::convertColumnToTextKeepingMixed(c);
             c->setPlotDesignation(SciDAVis::noDesignation);
         } else {
-            c->setProperty("_tg_label_role", false);
+            c->setLabelRole(false);
             c->setPlotDesignation(static_cast<SciDAVis::PlotDesignation>(roleCode));
         }
     }

@@ -258,6 +258,13 @@ void Column::setPlotDesignation(SciDAVis::PlotDesignation pd)
         exec(new ColumnSetPlotDesignationCmd(d_column_private, pd));
 }
 
+void Column::setLabelRole(const QVariant &role)
+{
+    const QVariant old = property("_tg_label_role");
+    if (role.isValid() != old.isValid() || role != old)
+        exec(new ColumnSetLabelRoleCmd(d_column_private, old, role));
+}
+
 QString Column::longName() const
 {
     return d_column_private->longName();

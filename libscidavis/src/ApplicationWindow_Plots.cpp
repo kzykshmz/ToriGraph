@@ -1078,18 +1078,10 @@ void ApplicationWindow::plotTernary()
 
     QVector<QPointF> ternaryPts;
     for (int r = startRow; r <= endRow; ++r) {
-        bool okA = false, okB = false, okC = false;
-        double a = QLocale().toDouble(srcTable->text(r, colA), &okA);
-        if (!okA)
-            a = srcTable->text(r, colA).toDouble(&okA);
-        double b = QLocale().toDouble(srcTable->text(r, colB), &okB);
-        if (!okB)
-            b = srcTable->text(r, colB).toDouble(&okB);
-        double c = QLocale().toDouble(srcTable->text(r, colC), &okC);
-        if (!okC)
-            c = srcTable->text(r, colC).toDouble(&okC);
-        if (okA && okB && okC && std::isfinite(a) && std::isfinite(b) && std::isfinite(c)
-            && (a + b + c) != 0.0) {
+        const double a = srcTable->exactCellValue(r, colA);
+        const double b = srcTable->exactCellValue(r, colB);
+        const double c = srcTable->exactCellValue(r, colC);
+        if (std::isfinite(a) && std::isfinite(b) && std::isfinite(c) && (a + b + c) != 0.0) {
             ternaryPts.append(Graph::ternaryToCartesian(a, b, c));
         }
     }

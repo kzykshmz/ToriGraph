@@ -1013,8 +1013,10 @@ Table *ApplicationWindow::convertMatrixToTable()
 
     Table *w = new Table(scriptEnv, rows, cols, "", &d_workspace, 0);
     for (int i = 0; i < rows; i++) {
-        for (int j = 0; j < cols; j++)
-            w->setCell(i, j, m->cell(i, j));
+        for (int j = 0; j < cols; j++) {
+            if (std::isfinite(m->cell(i, j))) // a missing value stays an empty cell
+                w->setCell(i, j, m->cell(i, j));
+        }
     }
 
     w->setName(generateUniqueName(defaultTableBaseName()));
@@ -1094,9 +1096,12 @@ Matrix *ApplicationWindow::convertTableToMatrix()
     int cols = m->numCols();
 
     Matrix *w = new Matrix(scriptEnv, rows, cols, "", 0, 0);
-    for (int i = 0; i < rows; i++) {
-        for (int j = 0; j < cols; j++)
-            w->setText(i, j, m->text(i, j));
+    for (int j = 0; j < cols; j++) {
+        QVector<qreal> values(rows);
+        for (int i = 0; i < rows; i++)
+            values[i] = m->exactCellValue(i, j);
+        if (rows > 0)
+            w->d_future_matrix->setColumnCells(j, 0, rows - 1, values);
     }
 
     QString caption = isOriginProUiStyle() ? generateUniqueName(defaultMatrixBaseName())

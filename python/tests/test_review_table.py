@@ -315,3 +315,67 @@ def test_pie_legend_fits_into_the_canvas(tg_app):
     x0, _, w, _ = layer["canvas_rect_px"]
     lx, _, lw, _ = layer["legend"]["bbox_px"]
     assert lx >= x0 and lx + lw - 20 <= x0 + w  # the box ends in 20 px of blank space
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        ["Time", "Stress ", "Temp"],
+        [" Strain", "Stress "],
+        ["A", "A ", " A"],
+        ["ひずみ\n(%)", "応力\n(MPa)", "温度\t(K)"],
+        ["X", " ", "Y"],
+        ["", "B", "C"],
+    ],
+)
+def test_column_names_with_spaces_and_line_breaks(tg_app, names):
+    # the data went to an extra last column, and the names given were not found again
+    data = {n: [10.0 * i + 1, 10.0 * i + 2, 10.0 * i + 5] for i, n in enumerate(names)}
+    t = tg_app.create_table(data)
+    clean = [n.replace("\n", "").replace("\t", "") or "A" for n in names]
+    assert _names(t) == clean
+    assert t.get_data_dict() == dict(zip(clean, data.values()))
+    for i, n in enumerate(names):
+        assert t.get_column(i) == data[n]
+        if n:
+            assert t.get_column(n) == data[n]
+    if all(names):  # written again: the same columns
+        t.set_data_dict({n: v[::-1] for n, v in data.items()})
+        assert _names(t) == clean
+        t.set_data_dict(data)
+        g = tg_app.plot_xy(t, names[0], names[1])
+        curve = g.info()["layers"][0]["curves"][0]
+        assert (curve["points"], curve["y_min"], curve["y_max"]) == (3, 11, 15)
+
+
+def test_names_equal_without_the_line_break_keep_their_columns(tg_app):
+    data = {"応力\n(MPa)": [1, 2], "ひずみ": [3, 4], "応力(MPa)": [5, 6], "T": [7, 8]}
+    t = tg_app.create_table(data)
+    assert _names(t) == ["応力(MPa)", "ひずみ", "応力(MPa) 1", "T"]
+    assert list(t.get_data_dict().values()) == list(data.values())
+
+
+def test_column_with_a_space_at_the_end_is_found_without_it(tg_app):
+    t = tg_app.create_table({"x": [1, 2], "Stress ": [3, 4], "2 ": [5, 6]})
+    assert t.get_column("Stress") == [3, 4]
+    assert t.get_column("stress") == [3, 4]
+    assert t.get_column("2") == [5, 6]  # the label, not the position
+    t.set_data_dict({"x": [1, 2], "": [7, 8]})
+    assert t.get_column("Stress") == [3, 4]  # data are not overwritten by a nameless key
+
+
+def test_curve_of_a_column_with_a_space_at_the_end_survives_saving(tg_app, tmp_path):
+    t = tg_app.create_table({"Strain ": [0, 1, 2], "Stress ": [5, 6, 8]})
+    g = tg_app.plot_xy(t, "Strain ", "Stress ")
+    path = tmp_path / "space.sciprj"
+    tg_app.save_project(str(path))
+    tg_app.open_project(str(path))
+    assert _names(tg_app.table(t.name)) == ["Strain ", "Stress "]
+    curve = tg_app.graph(g.name).info()["layers"][0]["curves"][0]
+    assert (curve["points"], curve["y_max"]) == (3, 8)
+
+
+def test_rename_to_the_name_without_the_line_break(tg_app):
+    t = tg_app.create_table({"x": [1, 2], "応力(MPa)": [3, 4]})
+    t.set_meta(1, name="応力\n(MPa)", units="MPa")
+    assert _names(t) == ["x", "応力(MPa)"]

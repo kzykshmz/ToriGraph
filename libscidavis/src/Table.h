@@ -250,6 +250,9 @@ public slots:
      * Python API.
      */
     double cell(int row, int col);
+    //! The number of a cell with its full precision, not as it is displayed: NaN for an empty
+    //! cell, a text that is no number, and date/time, month and day columns.
+    double exactCellValue(int row, int col);
     void setCell(int row, int col, double val);
 
     QString text(int row, int col);

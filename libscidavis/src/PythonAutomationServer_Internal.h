@@ -177,6 +177,9 @@ inline int parseStrictJsonInt(const QJsonValue &val, const QString &paramName)
 }
 
 QString sanitizeUtf16Surrogates(const QString &in);
+//! The name a column gets for a requested name: line breaks and tabs are removed, as
+//! AbstractAspect::setName() does. Spaces at the ends stay.
+QString cleanColumnName(const QString &requested);
 
 inline QString optionalJsonString(const QJsonObject &params, const QString &key,
                            const QString &defaultVal = QString())

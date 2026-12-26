@@ -13,12 +13,18 @@
 #include "XlsxImport.h"
 #include "DataSetDialog.h"
 #include "IntDialog.h"
+#include "TableStatistics.h"
+#include "matrix/MatrixView.h"
+#include "Spectrogram.h"
+#include "Matrix.h"
 
 #include <QComboBox>
 #include <QDialog>
 #include <QLineEdit>
 #include <QMenu>
+#include <QTextEdit>
 #include <QTimer>
+#include <QToolButton>
 
 #include <memory>
 
@@ -801,6 +807,751 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         if (g)
             g->replot();
         check225(g && ticks() == saved, "225k: the same ticks after reopening");
+        app.saved = true;
+    }
+
+    // 225l: plots, error bars, formula columns, live statistics and fits follow every command that
+    // changes the data of a worksheet, its Undo and its Redo; a selection with gaps is respected
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        using Cmd = std::function<void(Table *, int)>; // table, column B
+        auto selectRows = [](Table *t, int col, const QVector<int> &rows) {
+            t->deselectAll();
+            for (int r : rows)
+                t->setCellSelected(r, col, true);
+        };
+        const QVector<int> gaps{ 0, 1, 3 };
+        struct Case
+        {
+            const char *name;
+            Cmd run;
+            bool keepsUnselected; // only the cells of `gaps` may change
+        };
+        const QVector<Case> cases{
+            { "Clear Columns",
+              [](Table *t, int b) {
+                  t->deselectAll();
+                  t->setCellsSelected(0, b, 5, b);
+                  t->d_future_table->clearSelectedColumns();
+              },
+              false },
+            { "Clear Table", [](Table *t, int) { t->d_future_table->clear(); }, false },
+            { "column clear",
+              [](Table *t, int b) {
+                  t->d_future_table->beginMacro(QStringLiteral("clear"));
+                  t->column(b)->clear();
+                  t->d_future_table->endMacro();
+              },
+              false },
+            { "Clear cells",
+              [&](Table *t, int b) {
+                  selectRows(t, b, gaps);
+                  t->d_future_table->clearSelectedCells();
+              },
+              true },
+            { "Clear all cells",
+              [](Table *t, int b) {
+                  t->deselectAll();
+                  t->setCellsSelected(0, b, 5, b);
+                  t->d_future_table->clearSelectedCells();
+              },
+              false },
+            { "Delete key",
+              [&](Table *t, int b) {
+                  selectRows(t, b, gaps);
+                  t->clearSelection();
+              },
+              true },
+            { "Fill Down",
+              [&](Table *t, int b) {
+                  selectRows(t, b, gaps);
+                  t->fillSelectionDown();
+              },
+              true },
+            { "Row numbers",
+              [&](Table *t, int b) {
+                  selectRows(t, b, gaps);
+                  t->d_future_table->fillSelectedCellsWithRowNumbers();
+              },
+              true },
+            { "Random",
+              [&](Table *t, int b) {
+                  selectRows(t, b, gaps);
+                  t->d_future_table->fillSelectedCellsWithRandomNumbers();
+              },
+              true },
+            { "Normalize selection",
+              [&](Table *t, int b) {
+                  selectRows(t, b, gaps);
+                  t->d_future_table->normalizeSelection();
+              },
+              true },
+            { "Normalize column",
+              [&](Table *t, int b) {
+                  selectRows(t, b, gaps);
+                  t->d_future_table->normalizeSelectedColumns();
+              },
+              false },
+            { "Mask",
+              [&](Table *t, int b) {
+                  selectRows(t, b, gaps);
+                  t->d_future_table->maskSelection();
+              },
+              true },
+            { "Sort",
+              [](Table *t, int) {
+                  t->d_future_table->sortColumns(
+                          t->column(0),
+                          QList<Column *>() << t->column(0) << t->column(1) << t->column(2)
+                                            << t->column(3),
+                          false);
+              },
+              false },
+            { "Insert rows", [](Table *t, int) { t->d_future_table->insertRows(2, 2); }, false },
+            { "Remove rows", [](Table *t, int) { t->d_future_table->removeRows(1, 2); }, false },
+            { "Remove the last rows", [](Table *t, int) { t->d_future_table->removeRows(4, 2); },
+              false },
+            { "Fewer rows", [](Table *t, int) { t->d_future_table->setRowCount(3); }, false },
+            { "More rows", [](Table *t, int) { t->d_future_table->setRowCount(9); }, false },
+            { "Insert a column", [](Table *t, int) { t->insertCols(0, 1); }, false },
+            { "Move a column", [](Table *t, int b) { t->d_future_table->moveColumn(b, 4); }, false },
+            { "Paste",
+              [](Table *t, int b) {
+                  t->deselectAll();
+                  t->goToCell(1, b);
+                  t->setCellSelected(1, b, true);
+                  t->pasteText(QStringLiteral("5\n\n-7.5\n"));
+              },
+              false },
+            { "Replace All",
+              [](Table *t, int) {
+                  t->replaceAllCells(QStringLiteral("8"), QStringLiteral("81"), false, true, false);
+              },
+              false },
+            { "Clear a cell", [](Table *t, int b) { t->clearCell(5, b); }, false },
+            { "Type a value", [](Table *t, int b) { t->setText(3, b, QStringLiteral("-3")); },
+              false },
+        };
+
+        int k = 0;
+        for (const Case &c : cases) {
+            ++k;
+            const QByteArray name = "Sw" + QByteArray::number(k);
+            Table *t = table225(app, name.constData(), { "A", "B", "C", "E", "N" },
+                                { 1, 2, 3, 4, 5, 6 });
+            const double start[] = { 2, 5, 6, 8, 11, 12 };
+            for (int r = 0; r < 6; ++r) {
+                t->setCell(r, 1, start[r]);
+                t->setCell(r, 3, 0.1 * (r + 1));
+            }
+            setFormula225(t, 2, QStringLiteral("B*10"));
+            Table *u = table225(app, ("Sx" + QByteArray::number(k)).constData(), { "R" },
+                                { 0, 0, 0, 0, 0, 0 });
+            setFormula225(u, 0, QStringLiteral("tablecol(\"%1\",\"B\")+1").arg(t->name()));
+            const QPointer<Column> cA = t->column(0), cB = t->column(1), cC = t->column(2),
+                                   cE = t->column(3);
+            MultiLayer *ml = app.multilayerPlot(
+                    t, QStringList() << t->colName(1) << t->colName(2), Graph::Scatter, 0, -1,
+                    t->colName(0));
+            Graph *g = ml->activeGraph();
+            app.activateSubWindow(ml);
+            app.defineErrorBars(t->colName(1), t->colName(3), QwtErrorPlotCurve::Vertical);
+            {
+                DataSetDialog dlg(QStringLiteral("Curve"), &app);
+                dlg.setGraph(g);
+                dlg.setOperationType(QStringLiteral("fitLinear"));
+                for (QComboBox *box : dlg.findChildren<QComboBox *>()) {
+                    if (box->findText(t->colName(2)) >= 0) // (B has error bars: weights)
+                        box->setCurrentText(t->colName(2));
+                }
+                dlg.accept();
+            }
+            TableStatistics *st = app.newTableStatistics(t, TableStatistics::StatColumn,
+                                                         QList<int>() << 1 << 2);
+            check225(g->curves() == 4 && st && st->numRows() == 2, "225l: setup");
+            app.activateSubWindow(t);
+
+            auto has = [](Column *col, int r) {
+                return r < col->rowCount() && !col->isInvalid(r) && std::isfinite(col->valueAt(r));
+            };
+            auto near9 = [](double a, double b) {
+                return std::abs(a - b) <= 1e-9 * std::max(1.0, std::abs(b));
+            };
+            auto followErrors = [&](bool withFit) {
+                QStringList bad;
+                QVector<double> xs, ys, es;
+                for (Column *y : { cB.data(), cC.data() }) {
+                    xs.clear();
+                    ys.clear();
+                    QVector<double> err;
+                    for (int r = 0; r < t->numRows(); ++r) {
+                        if (has(cA, r) && has(y, r)) {
+                            xs << cA->valueAt(r);
+                            ys << y->valueAt(r);
+                            err << (has(cE, r) ? cE->valueAt(r) : 0.0);
+                        }
+                    }
+                    if (y == cB)
+                        es = err;
+                    bool found = false;
+                    for (int i = 0; i < g->curves(); ++i) {
+                        auto *dc = dynamic_cast<DataCurve *>(g->curve(i));
+                        if (!dc || dc->table() != t || dc->yColumnName() != t->name() + "_" + y->name()
+                            || dynamic_cast<QwtErrorPlotCurve *>(dc))
+                            continue;
+                        found = true;
+                        bool same = int(dc->dataSize()) == xs.size();
+                        for (int p = 0; same && p < xs.size(); ++p)
+                            same = near9(dc->x(p), xs[p]) && near9(dc->y(p), ys[p]);
+                        if (!same)
+                            bad << QStringLiteral("curve ") + y->name();
+                    }
+                    if (!found)
+                        bad << QStringLiteral("lost curve ") + y->name();
+                    double sum = 0;
+                    int n = 0;
+                    for (int r = 0; r < y->rowCount(); ++r) {
+                        if (has(y, r) && !y->isMasked(r)) {
+                            sum += y->valueAt(r);
+                            ++n;
+                        }
+                    }
+                    const int row = (y == cB) ? 0 : 1;
+                    if (st->text(row, 0) != y->name() || !near9(st->cell(row, 10), n)
+                        || (n > 0) == st->column(2)->isInvalid(row)
+                        || (n > 0 && !near9(st->cell(row, 2), sum / n)))
+                        bad << QStringLiteral("statistics ") + y->name();
+                    if (y == cC && withFit && xs.size() >= 3) {
+                        double mx = 0, my = 0, sxy = 0, sxx = 0;
+                        for (int p = 0; p < xs.size(); ++p) {
+                            mx += xs[p] / xs.size();
+                            my += ys[p] / xs.size();
+                        }
+                        for (int p = 0; p < xs.size(); ++p) {
+                            sxy += (xs[p] - mx) * (ys[p] - my);
+                            sxx += (xs[p] - mx) * (xs[p] - mx);
+                        }
+                        const QwtPlotCurve *fit = g->curve(g->curves() - 1);
+                        const int n = int(fit->dataSize());
+                        const double slope = n < 2 ? 0.0
+                                                   : (fit->y(n - 1) - fit->y(0))
+                                        / (fit->x(n - 1) - fit->x(0));
+                        if (std::abs(slope - sxy / sxx) > 1e-6)
+                            bad << QStringLiteral("fit %1 instead of %2").arg(slope).arg(sxy / sxx);
+                    }
+                }
+                for (int i = 0; i < g->curves(); ++i) {
+                    if (auto *ec = dynamic_cast<QwtErrorPlotCurve *>(g->curve(i))) {
+                        bool same = int(ec->errors().size()) == es.size();
+                        for (int p = 0; same && p < es.size(); ++p)
+                            same = near9(ec->errors()[p], es[p]);
+                        if (!same)
+                            bad << QStringLiteral("error bars");
+                    }
+                }
+                if (!cC->formulaIntervals().isEmpty()) {
+                    for (int r = 0; r < t->numRows(); ++r) {
+                        if (has(cC, r) != has(cB, r)
+                            || (has(cB, r) && !near9(cC->valueAt(r), cB->valueAt(r) * 10))) {
+                            bad << QStringLiteral("formula C row %1").arg(r + 1);
+                            break;
+                        }
+                    }
+                }
+                for (int r = 0; r < qMin(t->numRows(), u->numRows()); ++r) {
+                    if (has(u->column(0), r) != has(cB, r)
+                        || (has(cB, r) && !near9(u->cell(r, 0), cB->valueAt(r) + 1))) {
+                        bad << QStringLiteral("formula of the other table, row %1").arg(r + 1);
+                        break;
+                    }
+                }
+                return bad.join(QStringLiteral(", "));
+            };
+            auto state = [&]() {
+                QStringList s;
+                for (int i = 0; i < t->numCols(); ++i) {
+                    s << t->colLabel(i);
+                    for (int r = 0; r < t->numRows(); ++r)
+                        s << (has(t->column(i), r) ? QString::number(t->cell(r, i), 'g', 17)
+                                                   : QStringLiteral("-"))
+                                        + (t->column(i)->isMasked(r) ? "*" : "")
+                                        + t->column(i)->formula(r);
+                }
+                return s.join(QLatin1Char('|'));
+            };
+            auto report = [&](const QString &bad, const char *when) {
+                if (!bad.isEmpty())
+                    std::cerr << "  [225l] " << c.name << ", " << when << ": " << bad.toStdString()
+                              << std::endl;
+                check225(bad.isEmpty(), "225l: graphs, formulas and statistics follow the data");
+            };
+            report(followErrors(true), "before");
+            QUndoStack *us = t->d_future_table->undoStack();
+            us->clear();
+            const QString before = state();
+            c.run(t, 1);
+            QCoreApplication::processEvents();
+            const QString after = state();
+            check225(after != before, c.name);
+            report(followErrors(true), "after the command");
+            if (c.keepsUnselected) {
+                bool kept = true;
+                for (int r = 0; r < 6; ++r)
+                    kept = kept && (gaps.contains(r) || t->cell(r, 1) == start[r]);
+                if (!kept)
+                    std::cerr << "  [225l] " << c.name << ": " << after.toStdString() << std::endl;
+                check225(kept, "225l: cells that are not selected must keep their values");
+            }
+            const int steps = us->index();
+            if (steps != 1)
+                std::cerr << "  [225l] " << c.name << ": " << steps << " steps" << std::endl;
+            check225(steps == 1, "225l: one Undo step");
+            app.activateSubWindow(t);
+            for (int i = 0; i < steps; ++i)
+                app.undo();
+            QCoreApplication::processEvents();
+            check225(state() == before, "225l: Undo restores the worksheet");
+            report(followErrors(false), "after Undo");
+            app.activateSubWindow(t);
+            for (int i = 0; i < steps; ++i)
+                app.redo();
+            QCoreApplication::processEvents();
+            check225(state() == after, "225l: Redo restores the worksheet");
+            report(followErrors(false), "after Redo");
+        }
+
+        // the first data of an empty column, undone
+        Table *t = table225(app, "SwFirst", { "A", "B", "C" }, { 1, 2, 3 });
+        setFormula225(t, 2, QStringLiteral("B*10"));
+        t->deselectAll();
+        t->goToCell(0, 1);
+        t->setCellSelected(0, 1, true);
+        t->pasteText(QStringLiteral("2\n4\n6\n"));
+        MultiLayer *ml = app.multilayerPlot(t, QStringList() << t->colName(1) << t->colName(2),
+                                            Graph::Scatter, 0, -1, t->colName(0));
+        Graph *g = ml->activeGraph();
+        auto points = [&]() {
+            return QVector<int>{ int(g->curve(0)->dataSize()), int(g->curve(1)->dataSize()) };
+        };
+        check225(points() == QVector<int>({ 3, 3 }), "225l: curves of the pasted data");
+        app.activateSubWindow(t);
+        app.undo();
+        check225(points() == QVector<int>({ 0, 0 }) && t->column(2)->isInvalid(0),
+                 "225l: the curves are empty after the Undo of the first data");
+        app.redo();
+        check225(points() == QVector<int>({ 3, 3 }), "225l: the curves are back after Redo");
+        app.saved = true;
+    }
+
+    // 225m: Fill Down writes the selected cells only
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        auto make = [&]() {
+            Table *t = table225(app, "Fill", { "A", "B", "C" }, { 10, 11, 12, 13 });
+            for (int r = 0; r < 4; ++r) {
+                t->setCell(r, 1, 20 + r);
+                t->setCell(r, 2, 30 + r);
+            }
+            t->deselectAll();
+            return t;
+        };
+        auto select = [](Table *t, int col, const QVector<int> &rows) {
+            for (int r : rows)
+                t->setCellSelected(r, col, true);
+        };
+        Table *t = make();
+        select(t, 0, { 0, 1, 2, 3 });
+        select(t, 2, { 0, 1, 2, 3 });
+        t->fillSelectionDown();
+        check225(equals225(t, 0, { 10, 10, 10, 10 }, "fill A") && equals225(t, 1, { 20, 21, 22, 23 }, "fill B")
+                         && equals225(t, 2, { 30, 30, 30, 30 }, "fill C"),
+                 "225m: a column between the selected ones keeps its values");
+        t = make();
+        select(t, 0, { 0, 1, 3 });
+        select(t, 1, { 1, 2 });
+        t->fillSelectionDown();
+        check225(equals225(t, 0, { 10, 10, 12, 10 }, "gap A") && equals225(t, 1, { 20, 21, 21, 23 }, "gap B"),
+                 "225m: rows that are not selected keep their values");
+        t = make();
+        setFormula225(t, 2, QStringLiteral("A*2"));
+        t->column(1)->setFormula(Interval<int>(0, 0), QStringLiteral("A+1"));
+        t->column(1)->setInvalid(1, true);
+        future::Table::setMixedCellText(t->column(1), 1, QStringLiteral("x"));
+        t->deselectAll();
+        select(t, 1, { 0, 2, 3 });
+        t->fillSelectionDown();
+        check225(t->column(1)->formula(1).isEmpty() && t->text(1, 1) == QLatin1String("x")
+                         && t->column(1)->formula(2) == QLatin1String("A+1") && t->cell(2, 1) == 13
+                         && t->cell(3, 1) == 14,
+                 "225m: a formula goes to the selected rows only");
+        // one row: the row above, one selected cell, no selection
+        t = make();
+        select(t, 0, { 2 });
+        select(t, 2, { 2 });
+        t->fillSelectionDown();
+        check225(equals225(t, 0, { 10, 11, 11, 13 }, "row A") && equals225(t, 1, { 20, 21, 22, 23 }, "row B")
+                         && equals225(t, 2, { 30, 31, 31, 33 }, "row C"),
+                 "225m: a single row takes the row above");
+        t = make();
+        t->goToCell(3, 1);
+        t->deselectAll();
+        t->fillSelectionDown();
+        check225(equals225(t, 1, { 20, 21, 22, 22 }, "current cell"),
+                 "225m: without a selection the current cell is filled");
+        // the formula box: Apply on columns A and C
+        for (const QString &formula : { QStringLiteral("i*2"), QString() }) {
+            t = make();
+            setFormula225(t, 1, QStringLiteral("i+100"));
+            t->deselectAll();
+            select(t, 0, { 0, 1, 2, 3 });
+            select(t, 2, { 0, 1, 2, 3 });
+            auto *box = t->findChild<QTextEdit *>(QStringLiteral("formula_box"));
+            check225(box != nullptr, "225m: formula box");
+            if (!box)
+                continue;
+            box->setPlainText(formula);
+            QMetaObject::invokeMethod(t, "applyFormula");
+            check225(t->column(0)->formula(1) == formula && t->column(2)->formula(1) == formula
+                             && t->column(1)->formula(1) == QLatin1String("i+100")
+                             && equals225(t, 1, { 101, 102, 103, 104 }, "formula B"),
+                     "225m: Apply leaves the column between the selected ones alone");
+        }
+        app.saved = true;
+    }
+
+    // 225n: worksheet <-> matrix and the ternary plot use the values, not the displayed text
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        app.show(); // (QMdiArea activates windows only once the main window was shown)
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double v[3][3] = { { 0.123456789, 1234567.891, 3 },
+                                 { 4, nan, 6.02214076e23 },
+                                 { 7, 8, 1.23456789e-9 } };
+        Table *t = app.newTable(QStringLiteral("Mat225"), 3, 5);
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                if (!std::isnan(v[r][c]))
+                    t->setCell(r, c, v[r][c]);
+            }
+        }
+        t->setColumnType(3, SciDAVis::ColumnMode::Text);
+        t->column(3)->setTextAt(0, QLocale().toString(0.5));
+        t->column(3)->setTextAt(1, QStringLiteral("abc"));
+        t->setColumnType(4, SciDAVis::ColumnMode::DateTime);
+        t->column(4)->setDateTimeAt(0, QDateTime(QDate(2026, 1, 2), QTime(0, 0)));
+        app.activateSubWindow(t);
+        QCoreApplication::processEvents();
+        Matrix *m = app.convertTableToMatrix();
+        bool same = m && m->numRows() == 3 && m->numCols() == 5;
+        for (int r = 0; same && r < 3; ++r) {
+            for (int c = 0; c < 3; ++c)
+                same = same && (std::isnan(v[r][c]) ? std::isnan(m->cell(r, c)) : m->cell(r, c) == v[r][c]);
+        }
+        for (int r = 0; m && !same && r < m->numRows(); ++r) {
+            for (int c = 0; c < m->numCols(); ++c)
+                std::cerr << "  [225n] " << r << ',' << c << ' ' << m->cell(r, c) << std::endl;
+        }
+        check225(same, "225n: the matrix has the values of the worksheet");
+        check225(m && m->cell(0, 3) == 0.5 && std::isnan(m->cell(1, 3)) && std::isnan(m->cell(2, 3))
+                         && std::isnan(m->cell(0, 4)),
+                 "225n: text and dates are no numbers");
+        app.activateSubWindow(m);
+        Table *back = app.convertMatrixToTable();
+        check225(back && back->column(1)->isInvalid(1) && !back->column(1)->isInvalid(0)
+                         && back->text(1, 1).isEmpty() && back->cell(0, 0) == v[0][0],
+                 "225n: a missing matrix cell is an empty worksheet cell");
+
+        Table *tern = table225(app, "Tern225", { "A", "B", "C" }, { 0.123456789, 0.2 });
+        tern->setCell(0, 1, 0.987654321);
+        tern->setCell(1, 1, 0.3);
+        tern->setCell(0, 2, 0.555555555);
+        tern->setCell(1, 2, 0.5);
+        app.activateSubWindow(tern);
+        app.plotTernary();
+        const QPointF want = Graph::ternaryToCartesian(0.123456789, 0.987654321, 0.555555555);
+        bool found = false;
+        for (MyWidget *w : app.windowsList()) {
+            auto *res = qobject_cast<Table *>(w);
+            if (res && res->colLabel(0) == QLatin1String("Ternary_X"))
+                found = std::abs(res->cell(0, 0) - want.x()) < 1e-14
+                        && std::abs(res->cell(0, 1) - want.y()) < 1e-14;
+        }
+        check225(found, "225n: the ternary plot uses the full precision");
+        app.saved = true;
+    }
+
+    // 225o: live column statistics stay with their columns
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Stat225", { "A", "B", "C" }, { 0, 1, 2, 3 });
+        for (int r = 0; r < 4; ++r) {
+            t->setCell(r, 1, 10 * r);
+            t->setCell(r, 2, 100 * r);
+        }
+        TableStatistics *st =
+                app.newTableStatistics(t, TableStatistics::StatColumn, QList<int>() << 1 << 2);
+        const QPointer<Column> b = t->column(1), c = t->column(2);
+        auto set = [&](Column *col, double v) { t->setCell(0, t->d_future_table->columnIndex(col), v); };
+        auto check = [&](double meanB, double meanC, const char *what) {
+            const bool ok = st->numRows() == 2 && st->text(0, 0) == b->name()
+                    && st->text(1, 0) == c->name() && std::abs(st->cell(0, 2) - meanB) < 1e-9
+                    && std::abs(st->cell(1, 2) - meanC) < 1e-9;
+            if (!ok) {
+                std::cerr << "  [225o]";
+                for (int r = 0; r < st->numRows(); ++r)
+                    std::cerr << ' ' << st->text(r, 0).toStdString() << '=' << st->cell(r, 2);
+                std::cerr << std::endl;
+            }
+            check225(ok, what);
+        };
+        auto targets = [&]() {
+            return st->saveToString(QString()).section(QStringLiteral("Targets"), 1, 1)
+                    .section(QLatin1Char('\n'), 0, 0);
+        };
+        check(15, 150, "225o: before");
+        t->insertCols(0, 1);
+        set(b, 40);
+        check(25, 150, "225o: after a column is inserted");
+        check225(targets() == QLatin1String("\t2\t3"), "225o: the saved columns after the insertion");
+        t->d_future_table->moveColumn(3, 0);
+        set(c, 400);
+        check(25, 250, "225o: after a column is moved");
+        check225(targets() == QLatin1String("\t3\t0"), "225o: the saved columns after the move");
+        t->d_future_table->insertRows(1, 1);
+        check(25, 250, "225o: after a row is inserted");
+        t->setColName(3, QStringLiteral("Load"));
+        set(b, 0);
+        check(15, 250, "225o: after a column is renamed");
+        app.activateSubWindow(t);
+        for (int i = 0; i < 2; ++i)
+            app.undo(); // the value and the name
+        check(25, 250, "225o: after Undo");
+        t->d_future_table->removeColumns(t->d_future_table->columnIndex(b), 1);
+        set(c, 0);
+        check225(st->numRows() == 1 && st->text(0, 0) == c->name()
+                         && std::abs(st->cell(0, 2) - 150) < 1e-9
+                         && targets() == QLatin1String("\t0"),
+                 "225o: a removed column leaves the statistics of the others");
+        app.saved = true;
+    }
+
+    // 225p: Undo and Redo restore the Label role
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        enum { Quick, Ribbon, OriginBar };
+        for (int where : { Quick, Ribbon, OriginBar }) {
+            app.setUiStyle(where == OriginBar ? ApplicationWindow::UiStyle::OriginPro
+                                              : ApplicationWindow::UiStyle::ToriGraph,
+                           false);
+            QCoreApplication::processEvents();
+            Table *t = table225(app, ("Role" + QByteArray::number(where)).constData(),
+                                { "A", "Y1", "H" }, { 1, 2, 3 });
+            for (int r = 0; r < 3; ++r) {
+                t->setCell(r, 1, r + 1);
+                t->setCell(r, 2, r + 5);
+            }
+            t->setColPlotDesignation(2, SciDAVis::Z);
+            t->d_future_table->undoStack()->clear();
+            app.activateSubWindow(t);
+            QCoreApplication::processEvents();
+            QToolButton *btn = nullptr;
+            if (where == Quick)
+                btn = t->findChild<QToolButton *>(QStringLiteral("WorksheetRoleLabelBtn"));
+            else
+                btn = app.findChild<QToolButton *>(where == Ribbon
+                                                           ? QStringLiteral("RibbonWorksheetSetLabelBtn")
+                                                           : QStringLiteral("OriginTbCol_SetLabelBtn"));
+            check225(btn != nullptr, "225p: the Label button");
+            if (!btn)
+                continue;
+            auto role = [&](int col) {
+                const Column *c = t->column(col);
+                return QStringLiteral("%1/%2/%3")
+                        .arg(int(c->plotDesignation()))
+                        .arg(int(c->columnMode()))
+                        .arg(c->property("_tg_label_role").toBool());
+            };
+            auto roles = [&]() { return role(1) + QLatin1Char(' ') + role(2); };
+            QStringList history{ roles() };
+            for (int col : { 2, 1 }) {
+                t->deselectAll();
+                t->setCellsSelected(0, col, 2, col);
+                t->d_future_table->setCurrentColumn(col);
+                QCoreApplication::processEvents();
+                btn->click();
+                QCoreApplication::processEvents();
+                check225(t->column(col)->property("_tg_label_role").toBool()
+                                 && t->colPlotDesignation(col) == SciDAVis::noDesignation,
+                         "225p: the column is a label column");
+                history << roles();
+                t->d_future_table->setSelectedColumnsAsY();
+                check225(!t->column(col)->property("_tg_label_role").toBool(),
+                         "225p: Set as Y ends the label role");
+                history << roles();
+            }
+            app.activateSubWindow(t);
+            bool ok = t->d_future_table->undoStack()->index() == history.size() - 1;
+            for (int i = history.size() - 2; ok && i >= 0; --i) {
+                app.undo();
+                ok = roles() == history.at(i);
+                if (!ok)
+                    std::cerr << "  [225p] " << where << " undo " << i << ": " << roles().toStdString()
+                              << " want " << history.at(i).toStdString() << std::endl;
+            }
+            check225(ok, "225p: Undo restores the role");
+            for (int i = 1; ok && i < history.size(); ++i) {
+                app.redo();
+                ok = roles() == history.at(i);
+            }
+            check225(ok, "225p: Redo restores the role");
+            // "Disregard" of the menu on a label column
+            t->deselectAll();
+            t->setCellsSelected(0, 2, 2, 2);
+            btn->click();
+            t->d_future_table->setSelectedColumnsAsNone();
+            check225(!t->column(2)->property("_tg_label_role").toBool(),
+                     "225p: Disregard ends the label role");
+        }
+        app.saved = true;
+    }
+
+    // 225q: the heat map of a matrix follows every command, its Undo and its Redo
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        struct Case
+        {
+            const char *name;
+            std::function<void(Matrix *)> run;
+            bool gaps; // only the cells (0,0), (0,2) and (3,1) may change
+        };
+        auto selectGaps = [](Matrix *m) {
+            auto *view = static_cast<MatrixView *>(m->d_future_matrix->view());
+            view->setCellSelected(0, 0);
+            view->setCellSelected(0, 2);
+            view->setCellSelected(3, 1);
+        };
+        const QVector<Case> cases{
+            { "clear", [](Matrix *m) { m->d_future_matrix->clear(); }, false },
+            { "clear cells",
+              [&](Matrix *m) {
+                  selectGaps(m);
+                  m->d_future_matrix->clearSelectedCells();
+              },
+              true },
+            { "clear columns",
+              [&](Matrix *m) {
+                  selectGaps(m);
+                  m->d_future_matrix->clearSelectedColumns();
+              },
+              false },
+            { "clear rows",
+              [&](Matrix *m) {
+                  selectGaps(m);
+                  m->d_future_matrix->clearSelectedRows();
+              },
+              false },
+            { "transpose", [](Matrix *m) { m->transpose(); }, false },
+            { "mirror vertically", [](Matrix *m) { m->d_future_matrix->mirrorVertically(); }, false },
+            { "mirror horizontally", [](Matrix *m) { m->d_future_matrix->mirrorHorizontally(); },
+              false },
+            { "invert", [](Matrix *m) { m->invert(); }, false },
+            { "set a cell", [](Matrix *m) { m->setCell(1, 1, -40); }, false },
+            { "fewer rows", [](Matrix *m) { m->setNumRows(2); }, false },
+            { "more columns", [](Matrix *m) { m->setNumCols(6); }, false },
+            { "insert rows", [](Matrix *m) { m->d_future_matrix->insertRows(1, 1); }, false },
+            { "remove columns", [](Matrix *m) { m->d_future_matrix->removeColumns(0, 1); }, false },
+            { "coordinates", [](Matrix *m) { m->d_future_matrix->setXEnd(55); }, false },
+            { "formula",
+              [](Matrix *m) {
+                  m->setFormula(QStringLiteral("i*100+j"));
+                  m->d_future_matrix->selectAll();
+                  m->recalculate();
+              },
+              false },
+        };
+        for (const Case &c : cases) {
+            Matrix *m = app.newMatrix(QStringLiteral("Mq"), 4, 4);
+            const double v[4][4] = {
+                { 5, 1, 2, 0.5 }, { 1, 7, 0.25, 3 }, { 2, 1, 9, 1 }, { 0.5, 2, 1, 11 }
+            };
+            for (int r = 0; r < 4; ++r) {
+                for (int col = 0; col < 4; ++col)
+                    m->setCell(r, col, v[r][col]);
+            }
+            MultiLayer *ml = app.plotGrayScale(m);
+            auto *sp = ml ? dynamic_cast<Spectrogram *>(ml->activeGraph()->plotItem(0)) : nullptr;
+            check225(sp != nullptr, "225q: heat map");
+            if (!sp)
+                continue;
+            auto state = [&]() {
+                QStringList s{ QString::number(m->d_future_matrix->xEnd()) };
+                for (int r = 0; r < m->numRows(); ++r) {
+                    for (int col = 0; col < m->numCols(); ++col)
+                        s << QString::number(m->cell(r, col), 'g', 17);
+                    s << QStringLiteral("|");
+                }
+                return s.join(QLatin1Char(' '));
+            };
+            auto follows = [&](const char *when) {
+                const MatrixData now(m);
+                const QwtRasterData &drawn = sp->data();
+                const QwtDoubleRect box = now.boundingRect();
+                bool same = drawn.boundingRect() == box;
+                for (int a = 0; same && a < 30; ++a) {
+                    for (int b = 0; same && b < 30; ++b) {
+                        const double x = box.left() + box.width() * (a + 0.5) / 30;
+                        const double y = box.top() + box.height() * (b + 0.5) / 30;
+                        const double p = drawn.value(x, y), q = now.value(x, y);
+                        same = p == q || (std::isnan(p) && std::isnan(q));
+                    }
+                }
+                if (!same)
+                    std::cerr << "  [225q] " << c.name << ' ' << when << std::endl;
+                check225(same, "225q: the heat map follows the matrix");
+            };
+            QUndoStack *us = m->d_future_matrix->undoStack();
+            us->clear();
+            const QString before = state();
+            c.run(m);
+            QCoreApplication::processEvents();
+            const QString after = state();
+            if (after == before || us->index() < 1)
+                std::cerr << "  [225q] " << c.name << " steps " << us->index() << std::endl;
+            check225(after != before && us->index() >= 1, "225q: the command changes the matrix");
+            follows("after the command");
+            for (int r = 0; c.gaps && r < 4; ++r) {
+                for (int col = 0; col < 4; ++col) {
+                    const bool selected = (r == 0 && (col == 0 || col == 2)) || (r == 3 && col == 1);
+                    check225((m->cell(r, col) == v[r][col]) != selected,
+                             "225q: the selected cells only");
+                }
+            }
+            const int steps = us->index();
+            for (int i = 0; i < steps; ++i)
+                us->undo();
+            QCoreApplication::processEvents();
+            if (state() != before)
+                std::cerr << "  [225q] " << c.name << " undo: " << state().toStdString() << std::endl;
+            check225(state() == before, "225q: Undo restores the matrix");
+            follows("after Undo");
+            for (int i = 0; i < steps; ++i)
+                us->redo();
+            QCoreApplication::processEvents();
+            check225(state() == after, "225q: Redo restores the matrix");
+            follows("after Redo");
+        }
         app.saved = true;
     }
 
