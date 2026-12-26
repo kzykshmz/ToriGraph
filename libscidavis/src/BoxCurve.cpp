@@ -64,6 +64,15 @@ bool safeMapTransform(const QwtScaleMap &map, double val, int &outPx)
     return true;
 }
 
+//! Lower box / whisker bound to draw: on a log axis a bound <= 0 (e.g. mean - SD) lies below any
+//! visible value, so the box or whisker runs down to the end of the axis, as error bands do.
+double lowerBoundOnAxis(const QwtScaleMap &map, double lo, double hi)
+{
+    if (std::isfinite(lo) && lo <= 0.0 && hi > 0.0 && !canTransformScale(map, lo))
+        return qMin(map.s1(), map.s2());
+    return lo;
+}
+
 double clampedQuantileFraction(double pct)
 {
     if (!std::isfinite(pct))
@@ -366,7 +375,7 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
         bHiVal = gsl_stats_quantile_from_sorted_data(dat, 1, size,
                                                      clampedQuantileFraction(b_coeff));
     }
-    const bool hasBox = safeMapTransform(yMap, bLoVal, b_lowerq)
+    const bool hasBox = safeMapTransform(yMap, lowerBoundOnAxis(yMap, bLoVal, bHiVal), b_lowerq)
             && safeMapTransform(yMap, bHiVal, b_upperq);
 
     // 3. Draw whiskers, inner box, and median ON TOP of violin KDE & jittered points
@@ -390,8 +399,10 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
                                                          clampedQuantileFraction(w_coeff));
         }
         int w_upperq = 0, w_lowerq = 0;
-        if (safeMapTransform(yMap, wLoVal, w_lowerq) && safeMapTransform(yMap, wHiVal, w_upperq)) {
-            painter->drawLine(px - l, w_lowerq, px + l, w_lowerq);
+        if (safeMapTransform(yMap, lowerBoundOnAxis(yMap, wLoVal, wHiVal), w_lowerq)
+            && safeMapTransform(yMap, wHiVal, w_upperq)) {
+            if (canTransformScale(yMap, wLoVal)) // no cap on a whisker that leaves a log axis
+                painter->drawLine(px - l, w_lowerq, px + l, w_lowerq);
             painter->drawLine(px - l, w_upperq, px + l, w_upperq);
 
             if (b_style && hasBox) {
@@ -456,27 +467,28 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
         const double halfNotch = (size > 0) ? (1.57 * iqr / sqrt((double)size)) : 0.0;
         const int yTop = qMin(b_upperq, b_lowerq);
         const int yBot = qMax(b_upperq, b_lowerq);
-        int rawLoCI = 0, rawHiCI = 0;
-        if (safeMapTransform(yMap, q50 - halfNotch, rawLoCI)
-            && safeMapTransform(yMap, q50 + halfNotch, rawHiCI)) {
-            const int lowerCI = qBound(yTop, rawLoCI, yBot);
-            const int upperCI = qBound(yTop, rawHiCI, yBot);
+        // The notch never leaves the box: a bound that has no place on the axis (<= 0 on a log
+        // axis) is the box edge, like any other bound beyond it.
+        int rawLoCI = b_lowerq, rawHiCI = b_upperq;
+        safeMapTransform(yMap, q50 - halfNotch, rawLoCI);
+        safeMapTransform(yMap, q50 + halfNotch, rawHiCI);
+        const int lowerCI = qBound(yTop, rawLoCI, yBot);
+        const int upperCI = qBound(yTop, rawHiCI, yBot);
 
-            QPolygon pa(10);
-            pa[0] = QPoint(px + hbw, b_upperq);
-            pa[1] = QPoint(px + hbw, upperCI);
-            pa[2] = QPoint(int(px + 0.25 * hbw), median);
-            pa[3] = QPoint(px + hbw, lowerCI);
-            pa[4] = QPoint(px + hbw, b_lowerq);
-            pa[5] = QPoint(px - hbw, b_lowerq);
-            pa[6] = QPoint(px - hbw, lowerCI);
-            pa[7] = QPoint(int(px - 0.25 * hbw), median);
-            pa[8] = QPoint(px - hbw, upperCI);
-            pa[9] = QPoint(px - hbw, b_upperq);
+        QPolygon pa(10);
+        pa[0] = QPoint(px + hbw, b_upperq);
+        pa[1] = QPoint(px + hbw, upperCI);
+        pa[2] = QPoint(int(px + 0.25 * hbw), median);
+        pa[3] = QPoint(px + hbw, lowerCI);
+        pa[4] = QPoint(px + hbw, b_lowerq);
+        pa[5] = QPoint(px - hbw, b_lowerq);
+        pa[6] = QPoint(px - hbw, lowerCI);
+        pa[7] = QPoint(int(px - 0.25 * hbw), median);
+        pa[8] = QPoint(px - hbw, upperCI);
+        pa[9] = QPoint(px - hbw, b_upperq);
 
-            painter->setBrush(boxBrush);
-            painter->drawPolygon(pa);
-        }
+        painter->setBrush(boxBrush);
+        painter->drawPolygon(pa);
     }
 
     // Draw crisp median line above box fill
