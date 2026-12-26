@@ -1387,6 +1387,37 @@ void buildInitialSurfaceParameters(SurfaceEvalContext &ctx, std::vector<double> 
     }
 }
 
+// (J^T J)^-1 with the columns of J scaled to unit length for the rank test: gsl_multifit_covar
+// drops every column below epsrel times the largest one, which for unscaled columns depends on
+// the units of x and y and not only on whether the parameters are determined.
+void surfaceCovariance(const gsl_matrix *J, gsl_matrix *covar)
+{
+    const size_t n = J->size1;
+    const size_t p = J->size2;
+    gsl_matrix *scaled = gsl_matrix_alloc(n, p);
+    if (!scaled) {
+        gsl_matrix_set_zero(covar);
+        return;
+    }
+    gsl_matrix_memcpy(scaled, J);
+    std::vector<double> norms(p, 1.0);
+    for (size_t c = 0; c < p; ++c) {
+        gsl_vector_view col = gsl_matrix_column(scaled, c);
+        const double nrm = gsl_blas_dnrm2(&col.vector);
+        if (!(nrm > 0.0) || !std::isfinite(nrm))
+            continue;
+        norms[c] = nrm;
+        for (size_t r = 0; r < n; ++r)
+            gsl_vector_set(&col.vector, r, gsl_vector_get(&col.vector, r) / nrm);
+    }
+    gsl_multifit_covar(scaled, 1e-8, covar);
+    for (size_t a = 0; a < p; ++a) {
+        for (size_t b = 0; b < p; ++b)
+            gsl_matrix_set(covar, a, b, gsl_matrix_get(covar, a, b) / norms[a] / norms[b]);
+    }
+    gsl_matrix_free(scaled);
+}
+
 GraphStatsAndSurfaceFit::SurfaceFitResult
 runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString &baseName,
                   int outRows, int outCols)
@@ -1484,7 +1515,7 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
                     jacMaxAbs = std::max(jacMaxAbs, jv);
             }
         }
-        gsl_multifit_covar(solver->J, 1e-8, covar);
+        surfaceCovariance(solver->J, covar);
 #else
         gsl_matrix *J = gsl_matrix_alloc(n, p);
         if (!J) {
@@ -1498,7 +1529,7 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
                         jacMaxAbs = std::max(jacMaxAbs, jv);
                 }
             }
-            gsl_multifit_covar(J, 1e-8, covar);
+            surfaceCovariance(J, covar);
             gsl_matrix_free(J);
         }
 #endif

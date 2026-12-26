@@ -168,3 +168,20 @@ def test_implicit_odr_reports_an_exhausted_iteration_budget(tg_app):
     assert res["converged"] is True
     assert res["convergence_message"] == ""
     assert res["params"]["a"] == pytest.approx(4, abs=1e-6)
+
+
+def test_surface_fit_errors_do_not_depend_on_the_units(tg_app):
+    rng = random.Random(5)
+    pts = [(-3 + 6 * i / 14, -3 + 6 * j / 14) for i in range(15) for j in range(15)]
+    z = [1 + 2 * a - 3 * b + 0.5 * a * a + 0.2 * a * b - 0.7 * b * b + 0.05 * rng.gauss(0, 1) for a, b in pts]
+    power = {"z0": 0, "a": 1, "b": 1, "c": 2, "d": 2, "e": 2}
+    ref = None
+    for scale in (1.0, 1e-3, 1e-5, 1e-6, 1e6):
+        t = _table(tg_app, X=[a * scale for a, _ in pts], Y=[b * scale for _, b in pts], Z=z)
+        res = tg_app.fit_surface_3d(table=t, x_col="X", y_col="Y", z_col="Z", model="poly2d")
+        assert res["converged"], res
+        assert all(v is not None for v in res["errors"].values()), (scale, res["errors"])
+        se = {k: v * scale ** power[k] for k, v in res["errors"].items()}
+        if ref is None:
+            ref = se
+        assert se == pytest.approx(ref, rel=1e-4), scale
