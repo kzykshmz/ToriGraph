@@ -179,6 +179,49 @@ def test_set_colorbar_visible_shows_bar_hidden_by_axis(tg_app: tg.Session) -> No
     assert _axes(g)["right"]["enabled"] is True
 
 
+# --- R2-render-1 / -9: style presets --------------------------------------------------------
+
+
+@pytest.mark.parametrize("preset", STYLE_PRESETS)
+def test_style_preset_keeps_broken_axis_range(tg_app: tg.Session, preset: str) -> None:
+    tg_app.new_project(force=True)
+    v = list(range(101))
+    for axis in ("x", "y"):
+        g = tg_app.plot_xy({"x": v, "y": v}, "x", ["y"])
+        g.set_axis_break(axis, start=20, end=80)
+        before = _range(g, axis)
+        g.apply_style_preset(preset)
+        assert _range(g, axis) == before
+        brk = _axes(g)[axis]["axis_break"]
+        assert (brk["enabled"], brk["start"], brk["end"]) == (True, 20, 80)
+
+
+@pytest.mark.parametrize("preset", STYLE_PRESETS)
+def test_style_preset_keeps_shared_axis_labels_hidden(
+    tg_app: tg.Session, tmp_path: Path, preset: str
+) -> None:
+    app = tg_app
+    app.new_project(force=True)
+
+    def labels(g: tg.GraphProxy, col: int) -> List[List[str]]:
+        p = tmp_path / "s.sciprj"
+        app.save_project(p, snapshot=True)
+        text = p.read_text(encoding="utf-8")
+        text = text[text.index("\n" + g.name + "\t") :]
+        return [m.split("\t")[col] for m in re.findall(r"EnabledTickLabels\t([^\n]*)", text)[:2]]
+
+    for kw, col in (({"share_x": True, "rows": 2, "cols": 1}, 2),
+                    ({"share_y": True, "rows": 1, "cols": 2}, 0)):
+        a = app.plot_xy({"x": [1, 2, 3], "y": [1, 2, 3]}, "x", ["y"])
+        b = app.plot_xy({"x": [1, 2, 3], "y": [2, 4, 6]}, "x", ["y"])
+        g = app.merge_graphs([a, b], cols=kw["cols"])
+        g.arrange_layers(**kw)
+        before = labels(g, col)
+        assert sorted(before) == ["0", "1"]
+        g.apply_style_preset(preset)
+        assert labels(g, col) == before
+
+
 # --- R2-render-2: tick labels of a narrow range ---------------------------------------------
 
 

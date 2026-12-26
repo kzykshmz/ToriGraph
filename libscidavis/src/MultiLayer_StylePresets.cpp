@@ -428,7 +428,16 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 gr->drawAxesBackbones(false);
             } else if (!gr->isTernaryPlot() && !gr->isPolarPlot() && !gr->isPiePlot()) {
                 gr->drawCanvasFrame(false, 0);
+                // The frame preset switches the left and bottom tick labels and a colour bar on.
+                // Keep what was hidden on purpose, e.g. the inner labels of shared axes.
+                const QStringList labelsBefore = gr->enabledTickLabels();
+                const QVector<bool> axesBefore = gr->enabledAxes();
                 gr->applyFramePreset(framePreset);
+                for (int a : { int(QwtPlot::yLeft), int(QwtPlot::xBottom) }) {
+                    if (labelsBefore.value(a) == QLatin1String("0"))
+                        gr->setTickLabelsOnAxis(a, false);
+                }
+                gr->hideColorBarAxes(axesBefore);
                 for (int k = 0; k < graphsList.count(); ++k) {
                     Graph *ch = qobject_cast<Graph *>(graphsList.at(k));
                     if (!ch || ch->linkedParentLayer() != gr)
@@ -930,11 +939,15 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                         || gr->axisBreak(a).enabled)
                         continue;
                 } else {
+                    const QwtScaleDiv divBefore = *sd;
                     if (isInset)
                         plot->setAxisMaxMajor(a, insetMaj);
                     plot->setAxisMaxMinor(a, targetMinTicks);
 
                     if (gr->axisBreak(a).enabled) {
+                        // A new tick count invalidates the scale division (0..0), and Qwt then
+                        // falls back to its default 0..1000; setAxisBreak() needs the range.
+                        plot->setAxisScaleDiv(a, divBefore);
                         gr->setAxisBreak(a, gr->axisBreak(a));
                         continue;
                     }
