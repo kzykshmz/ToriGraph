@@ -975,7 +975,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                 struct TickBox
                 {
                     double posPx;
-                    double halfSpanPx;
+                    QSizeF size;
                     QString text;
                 };
                 QVector<TickBox> tickBoxes;
@@ -990,9 +990,6 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             ? sw->font()
                             : (plt ? plt->displayFont(g->axisFont(qwtAxis)) : g->axisFont(qwtAxis));
                     const int rotDeg = g->labelsRotation(qwtAxis);
-                    const double rotRad = std::abs(double(rotDeg)) * 3.14159265358979323846 / 180.0;
-                    const bool horizAxis =
-                            (qwtAxis == QwtPlot::xBottom || qwtAxis == QwtPlot::xTop);
                     for (int ti = 0; ti < majTicks.size(); ++ti) {
                         const double tv = majTicks[ti];
                         if (!std::isfinite(tv) || tv < lo - spanEps || tv > hi + spanEps)
@@ -1017,10 +1014,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             const double th = (isRichLbl && std::abs(rotDeg) == 0)
                                     ? std::max(1.0, lsz.height() - 8.0)
                                     : lsz.height();
-                            const double spanAlongAxis = horizAxis
-                                    ? (tw * std::cos(rotRad) + th * std::sin(rotRad))
-                                    : (th * std::cos(rotRad) + tw * std::sin(rotRad));
-                            tickBoxes.append({ px, 0.5 * spanAlongAxis, lblText });
+                            tickBoxes.append({ px, QSizeF(tw, th), lblText });
                         }
                     }
                 }
@@ -1036,8 +1030,9 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                             ? (3.0 * std::max(0.25, ml->pageZoom()))
                             : -1.5;
                     for (int ti = 0; ti + 1 < tickBoxes.size(); ++ti) {
-                        const double gap = (tickBoxes[ti + 1].posPx - tickBoxes[ti + 1].halfSpanPx)
-                                - (tickBoxes[ti].posPx + tickBoxes[ti].halfSpanPx);
+                        const double gap = tickLabelGapPx(
+                                tickBoxes[ti + 1].posPx - tickBoxes[ti].posPx, tickBoxes[ti].size,
+                                tickBoxes[ti + 1].size, g->labelsRotation(qwtAxis), isHorizAx);
                         if (gap < minGap) {
                             QJsonObject det;
                             det[QStringLiteral("axis")] = axisKey;
@@ -1494,6 +1489,18 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
             if (tm->font().family().compare(QStringLiteral("Arial"), Qt::CaseInsensitive) != 0)
                 allFontsArial = false;
 
+            // The box of a text without frame and background ends in blank space (as the legend
+            // above); only the text itself can be clipped or cover data.
+            QRect tmText = tmLocal;
+            const QColor tmBack = tm->backgroundColor(); // black: no background was set
+            if (tm->frameStyle() == Legend::None && tm->numColumns() <= 1
+                && (tmBack.alpha() == 0 || tmBack == QColor(Qt::black)) && tm->angle() == 0
+                && !tm->isCellLabel() && plt) {
+                const double z = qMax(0.25, plt->displayFontScale());
+                tmText.adjust(qMin(qRound(7.0 * z), tmLocal.width() / 4), 0,
+                              -qMin(qRound(15.0 * z), tmLocal.width() / 2), 0);
+            }
+
             if (diagnose && tm->isVisible() && tmLocal.isValid() && !tm->text().trimmed().isEmpty()) {
                 static const QRegularExpression kOutsidePanelBadgeRx(
                         QStringLiteral("^\\s*\\([A-Za-z0-9]{1,2}\\)\\s*$"));
@@ -1509,7 +1516,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                         kOutsidePanelBadgeRx.match(tm->text().trimmed()).hasMatch()
                         && (tmLocal.left() < 0 || tmLocal.top() < 0);
                 if (!isNonCartesian && canvasW >= 20 && canvasH >= 20 && !isOutsidePanelBadge
-                    && !safeCanvasLocal.contains(tmLocal)) {
+                    && !safeCanvasLocal.contains(tmText)) {
                     QJsonObject det;
                     det[QStringLiteral("marker_id")] = tid;
                     det[QStringLiteral("marker_index")] = tIdx;
@@ -1580,7 +1587,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                                                 : QList<DataCurve *>();
                         const bool hasErr2 = !errList2.isEmpty();
                         const bool hasLineSegs2 = (c2->style() != QwtPlotCurve::NoCurve);
-                        const QRect padTm = tmLocal.adjusted(-3, -3, 3, 3);
+                        const QRect padTm = tmText.adjusted(-3, -3, 3, 3);
                         const int n2 = static_cast<int>(c2->dataSize());
                         bool hasPrev2 = false;
                         QPoint prev2;
@@ -1658,10 +1665,10 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                 }
                             }
                             if (hasPrev2 && hasLineSegs2
-                                && std::max(prev2.x(), cur2.x()) >= tmLocal.left()
-                                && std::min(prev2.x(), cur2.x()) <= tmLocal.right()
-                                && std::max(prev2.y(), cur2.y()) >= tmLocal.top()
-                                && std::min(prev2.y(), cur2.y()) <= tmLocal.bottom()) {
+                                && std::max(prev2.x(), cur2.x()) >= tmText.left()
+                                && std::min(prev2.x(), cur2.x()) <= tmText.right()
+                                && std::max(prev2.y(), cur2.y()) >= tmText.top()
+                                && std::min(prev2.y(), cur2.y()) <= tmText.bottom()) {
                                 for (int s = 1; s <= 7; ++s) {
                                     const double t = double(s) / 8.0;
                                     const QPoint mid2(
@@ -1669,7 +1676,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                                    + t * double(cur2.x())),
                                             qRound((1.0 - t) * double(prev2.y())
                                                    + t * double(cur2.y())));
-                                    if (tmLocal.contains(mid2)) {
+                                    if (tmText.contains(mid2)) {
                                         ++calloutHits;
                                         break;
                                     }

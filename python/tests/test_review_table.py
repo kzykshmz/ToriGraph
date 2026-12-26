@@ -268,3 +268,50 @@ def test_first_record_with_a_word_for_its_number_is_data(tg_app, tmp_path: Path,
     cols = t.info()["columns"]
     assert cols[1]["units"] == ("MPa" if units else "")
     assert [c["comment"] for c in cols] == ["", ""]
+
+
+def _codes(graph):
+    return [w["code"] for w in graph.diagnose_layout()]
+
+
+def test_slanted_tick_labels_collide_only_when_they_touch(tg_app):
+    names = ["Porosity", "Inclusion", "Hot crack", "Lack of fusion", "Undercut"]
+    t = tg_app.create_table({"Defect": names, "Count": [68, 42, 31, 19, 7]})
+    g = tg_app.plot_pareto(t, category_col="Defect", value_col="Count")
+    g.isij_style()
+    g.set_page_size(120, 95, "mm")
+    # -35 degrees: the boxes around the labels overlap, the labels do not
+    assert "TICK_LABEL_COLLISION" not in _codes(g)
+    g.set_axis("x", tick_font_size=40)
+    assert "TICK_LABEL_COLLISION" in _codes(g)
+
+
+def test_callout_blank_padding_does_not_cover_data(tg_app):
+    t = tg_app.create_table({"x": [0, 60, 60, 60, 100], "y": [0, 0, 90, 0, 0]})
+    g = tg_app.plot_xy(t, "x", "y", style="line")
+    g.isij_style()
+    g.set_axis("x", min=0, max=100)
+    g.set_axis("y", min=0, max=100)
+    g.add_text("(220)", x=20, y=50, frame=False, font_size=8)
+    layer = g.inspect(include_ticks=True, diagnose=True)["layers"][0]
+    x0, _, w, _ = layer["canvas_rect_px"]
+    (box,) = [m["bbox_px"] for m in layer["text_markers"] if m["text"] == "(220)"]
+    g.remove_marker(kind="text", clear_all=True)
+    width = 100.0 * box[2] / w
+    # the line at x = 60 runs through the last tenth of the box, right of the text
+    g.add_text("(220)", x=60 - 0.92 * width, y=50, frame=False, font_size=8)
+    assert "CALLOUT_OVERLAPS_DATA" not in _codes(g)
+    g.remove_marker(kind="text", clear_all=True)
+    g.add_text("(220)", x=60 - 0.5 * width, y=50, frame=False, font_size=8)
+    assert "CALLOUT_OVERLAPS_DATA" in _codes(g)
+
+
+def test_pie_legend_fits_into_the_canvas(tg_app):
+    t = tg_app.create_table(
+        {"Defect": ["Porosity", "Inclusion", "Lack of fusion", "Hot crack"], "Share": [44, 29, 17, 10]}
+    )
+    g = tg_app.plot_pie(t, "Share", label_col="Defect")
+    layer = g.inspect(include_ticks=False, diagnose=True)["layers"][0]
+    x0, _, w, _ = layer["canvas_rect_px"]
+    lx, _, lw, _ = layer["legend"]["bbox_px"]
+    assert lx >= x0 and lx + lw - 20 <= x0 + w  # the box ends in 20 px of blank space

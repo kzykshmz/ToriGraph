@@ -991,6 +991,8 @@ def run_persona_2_intermediate(app: tg.Session, reg: AtlasRegistry, tmp_dir: Pat
         graph_name="Atlas_Fig19_Hist2x1_PDF",
     )
     g19.isij_style()
+    if g19.diagnose_layout():  # the long axis titles are not wrapped
+        g19.auto_layout(allow_page_resize=True)
     assert g19.info()["layer_count"] == 2
     reg.verify_figure(app, g19, "Fig19_Stacked_Histogram_2x1_LognormalPDF", persona="Intermediate", description="2x1 Stacked Histogram + Lognormal PDF")
 
@@ -1009,6 +1011,8 @@ def run_persona_2_intermediate(app: tg.Session, reg: AtlasRegistry, tmp_dir: Pat
     g20.set_axis("y", min=0.0, max=0.5)
     g20.set_axis_break("y", enabled=True, start=1e-7, end=1e-6, position_pct=18.0, log_after=True)
     g20.auto_place_legend()
+    if g20.diagnose_layout():  # the long axis title is not wrapped
+        g20.auto_layout(allow_page_resize=True)
     reg.verify_figure(app, g20, "Fig20_Creep_YLogZero_BrokenAxis", persona="Intermediate", description="Norton Creep Minimum Rate (ylog_zero Broken Axis + EMF+)")
 
     t_pie = app.create_table(
@@ -1449,6 +1453,8 @@ def run_persona_4_ai_agent_autonomy(
         graph_name="Src_Fig30_Hist2x1",
     )
     g_src_hist.isij_style()
+    if g_src_hist.diagnose_layout():  # the long axis titles are not wrapped
+        g_src_hist.auto_layout(allow_page_resize=True)
     code_hist = g_src_hist.to_python_script(standalone=False, embed_data="inline")
 
     # Source 5: Polar
