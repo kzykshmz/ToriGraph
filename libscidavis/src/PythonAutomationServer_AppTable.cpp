@@ -1589,13 +1589,6 @@ void restoreProjectSnapshotOnError(ApplicationWindow *app, const QByteArray &sna
         resetProjectInPlaceHeadless(app);
         restoredOk = true;
     } else if (stagedOk) {
-        if (reacquireProjectTracking && !savedProjName.isEmpty()
-            && savedProjName != QLatin1String("untitled") && QFileInfo::exists(savedProjName)
-            && (savedProjName.endsWith(QLatin1String(".sciprj"), Qt::CaseInsensitive)
-                || savedProjName.endsWith(QLatin1String(".sciprj.gz"), Qt::CaseInsensitive))
-            && QFileInfo(savedProjName).size() <= 32LL * 1024LL * 1024LL) {
-            (void)app->loadProject(savedProjName);
-        }
         resetProjectInPlaceHeadless(app);
         restoredOk = app->loadProject(tmpPath);
         QFile::remove(tmpPath);
@@ -1625,6 +1618,8 @@ void restoreProjectSnapshotOnError(ApplicationWindow *app, const QByteArray &sna
         qWarning("ToriGraph RPC: rollback snapshot restore failed for '%s'; leaving project "
                  "untitled and modified to prevent overwriting the file on disk.",
                  qPrintable(savedProjName));
+        app->releaseProjectFileLock();
+        app->untrackOpenedProjectFile();
         app->projectname = QStringLiteral("untitled");
         app->setWindowTitle(ApplicationWindow::tr("ToriGraph - untitled"));
         if (Folder *rf = app->projectFolder()) {
@@ -1641,8 +1636,18 @@ void restoreProjectSnapshotOnError(ApplicationWindow *app, const QByteArray &sna
 
     app->projectname = savedProjName.isEmpty() ? QStringLiteral("untitled") : savedProjName;
     if (app->projectname == QLatin1String("untitled")) {
+        app->releaseProjectFileLock();
+        app->untrackOpenedProjectFile();
         app->setWindowTitle(ApplicationWindow::tr("ToriGraph - untitled"));
     } else {
+        if (reacquireProjectTracking && QFileInfo::exists(app->projectname)
+            && (app->projectname.endsWith(QLatin1String(".sciprj"), Qt::CaseInsensitive)
+                || app->projectname.endsWith(QLatin1String(".sciprj.gz"), Qt::CaseInsensitive)
+                || app->projectname.endsWith(QLatin1String(".qti"), Qt::CaseInsensitive)
+                || app->projectname.endsWith(QLatin1String(".qti.gz"), Qt::CaseInsensitive))) {
+            (void)app->acquireProjectFileLock(app->projectname, false);
+            app->trackOpenedProjectFile(app->projectname);
+        }
         app->setWindowTitle(ApplicationWindow::tr("ToriGraph") + QStringLiteral(" - ")
                             + app->projectname);
     }
@@ -3226,6 +3231,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
     if (method == QStringLiteral("app.new_project")) {
         confirmUnsavedProjectBeforeReset(server, d_app, params);
         resetProjectInPlaceHeadless(d_app);
+        d_app->releaseProjectFileLock();
+        d_app->untrackOpenedProjectFile();
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("window_count")] = d_app->windowsList().size();
         return true;
@@ -3975,6 +3982,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                                         : opjuErr);
             }
             if (!append) {
+                d_app->releaseProjectFileLock();
+                d_app->untrackOpenedProjectFile();
                 d_app->projectname = absPath;
                 d_app->savedProject();
             } else if (d_app->projectname.isEmpty()
@@ -4133,6 +4142,8 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         }
         if (!snapshot) {
             d_app->projectname = finalPath;
+            (void)d_app->acquireProjectFileLock(finalPath, false);
+            d_app->trackOpenedProjectFile(finalPath);
             // Keep the GUI undo history (only its clean state moves), as File > Save does.
             d_app->markProjectSaved();
         }

@@ -296,6 +296,12 @@ public slots:
     ///* load project file \a into this
     ///* @return true if project load successful
     bool loadProject(const QString &fn);
+    QString projectLockFilePath(const QString &fn) const;
+    bool isProjectFileLockedByOther(const QString &fn, qint64 *holderPidOut = nullptr) const;
+    bool acquireProjectFileLock(const QString &fn, bool interactive);
+    void releaseProjectFileLock();
+    void trackOpenedProjectFile(const QString &fn);
+    void untrackOpenedProjectFile();
     ApplicationWindow *importOPJ(const QString &filename);
     void showHistory();
 
@@ -2051,12 +2057,6 @@ private:
     QHash<Folder *, QPointer<MyWidget>> d_folder_active_windows;
 
     bool loadProjectImpl(const QString &fn, ApplicationWindow **outReplacement = nullptr);
-    QString projectLockFilePath(const QString &fn) const;
-    bool isProjectFileLockedByOther(const QString &fn, qint64 *holderPidOut = nullptr) const;
-    bool acquireProjectFileLock(const QString &fn, bool interactive);
-    void releaseProjectFileLock();
-    void trackOpenedProjectFile(const QString &fn);
-    void untrackOpenedProjectFile();
     bool checkExternalModificationBeforeSave(bool *outSavedAsNew = nullptr);
     bool offerBackupIfPresent(const QString &corruptFn, bool *outAccepted = nullptr);
     bool guardProjectActionOutsideOleEmbedded(const QString &actionDesc,

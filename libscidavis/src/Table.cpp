@@ -7012,23 +7012,28 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
         if (style == RefArgStyle::Legacy) {
             // col("A") names a column of the formula's table; col("T/A") is read as column A of
             // table T (the dependency analysis), unless the whole text is the column's name.
-            if (formulaTable == targetTable
-                && (legacyDecode(raw) == oldCol || decodeLegacyOrPathToken(raw) == oldCol)) {
-                QString lit;
-                if (newCol.contains(QLatin1Char('/')) || newCol.contains(QLatin1Char('\\'))) {
-                    lit = pathEscape(newCol);
-                } else if (!legacyEncode(newCol, lit)) {
+            QString lit;
+            if (!legacyEncode(newCol, lit))
+                continue;
+            int slash = -1;
+            for (int si = 0; si < raw.size(); ++si) {
+                if (raw.at(si) != QLatin1Char('/'))
                     continue;
+                int bs = 0;
+                for (int bi = si - 1; bi >= 0 && raw.at(bi) == QLatin1Char('\\'); --bi)
+                    ++bs;
+                if ((bs % 2) == 0) {
+                    slash = si;
+                    break;
                 }
+            }
+            if (formulaTable == targetTable && legacyDecode(raw) == oldCol) {
                 edits.push_back({ rawStart, int(raw.size()), lit });
-            } else {
-                const QVector<PathComponent> parts = splitPathArgument(raw);
-                if (parts.size() >= 2 && parts.at(parts.size() - 2).text == targetTable
-                    && parts.last().text == oldCol) {
-                    const PathComponent &colPart = parts.last();
-                    edits.push_back({ rawStart + colPart.start, colPart.end - colPart.start,
-                                      pathEscape(newCol) });
-                }
+            } else if (slash > 0
+                       && (legacyDecode(raw.left(slash)) == targetTable
+                           || decodeLegacyOrPathToken(raw.left(slash)) == targetTable)
+                       && legacyDecode(raw.mid(slash + 1)) == oldCol) {
+                edits.push_back({ rawStart + slash + 1, int(raw.size()) - slash - 1, lit });
             }
             continue;
         }
@@ -7074,16 +7079,26 @@ QString Table::rewriteColumnRefsInFormula(const QString &formula, const QString 
     QRegularExpressionMatchIterator itTbl = renameTableColRefRx().globalMatch(formula);
     while (itTbl.hasNext()) {
         const QRegularExpressionMatch m = itTbl.next();
-        if (decodeLegacyOrPathToken(m.captured(2)) != targetTable)
+        const bool isPathFn = (m.captured(1) == QLatin1String("column__"));
+        if (decodeLegacyOrPathToken(m.captured(2)) != targetTable
+            && legacyDecode(m.captured(2)) != targetTable)
             continue;
         if (m.capturedStart(4) >= 0) {
-            QString lit;
-            if (decodeLegacyOrPathToken(m.captured(4)) != oldCol || !encodeTableColArg(newCol, lit))
-                continue;
-            edits.push_back({ m.capturedStart(4), int(m.captured(4).size()), lit });
+            if (isPathFn) {
+                if (decodeLegacyOrPathToken(m.captured(4)) != oldCol)
+                    continue;
+                edits.push_back({ m.capturedStart(4), int(m.captured(4).size()),
+                                  pathEscape(newCol) });
+            } else {
+                QString lit;
+                if (legacyDecode(m.captured(4)) != oldCol || !legacyEncode(newCol, lit))
+                    continue;
+                edits.push_back({ m.capturedStart(4), int(m.captured(4).size()), lit });
+            }
         } else {
             FormulaEdit e;
-            if (bareArgumentEdit(m, 3, oldCol, newCol, RefArgStyle::Legacy, e))
+            const RefArgStyle fnStyle = isPathFn ? RefArgStyle::Path : RefArgStyle::Legacy;
+            if (bareArgumentEdit(m, 3, oldCol, newCol, fnStyle, e))
                 edits.push_back(e);
         }
     }

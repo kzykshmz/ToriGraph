@@ -3314,6 +3314,11 @@ int runSuite179PasteBlankSplitOnlyForNumbers(ApplicationWindow *mw)
                              "h: " << e.how << " of '" << k.text << "' gave '"
                                    << have.toStdString() << "', want '" << e.want << "'");
                 }
+                for (Table *tmp : { g, r, f, gv, fv }) {
+                    tmp->askOnCloseEvent(false);
+                    w->closeWindow(tmp);
+                }
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
             }
         }
 

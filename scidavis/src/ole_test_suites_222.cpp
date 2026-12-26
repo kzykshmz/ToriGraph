@@ -44,6 +44,7 @@
 #include <QJsonObject>
 #include <QLibrary>
 #include <QLocale>
+#include <QLockFile>
 #include <QPainter>
 #include <QSettings>
 #include <QTemporaryDir>
@@ -859,11 +860,15 @@ int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw)
 
     // 222ae: Table::rewrite*RefsInFormula '/' escaping & backslash table cycle detection
     {
-        const QString rw1 = Table::rewriteColumnRefsInFormula(
+        const QString rw1Path = Table::rewriteColumnRefsInFormula(
+                QStringLiteral("column(\"T/A\")"), QStringLiteral("U"), QStringLiteral("T"),
+                QStringLiteral("A"), QStringLiteral("X/Y"));
+        const QString rw1Legacy = Table::rewriteColumnRefsInFormula(
                 QStringLiteral("col(\"T/A\")"), QStringLiteral("U"), QStringLiteral("T"),
                 QStringLiteral("A"), QStringLiteral("X/Y"));
-        CHECK222(rw1 == QStringLiteral("col(\"T/X\\/Y\")"),
-                 "222ae: rewriteColumnRefsInFormula must escape '/' as '\\/' in Legacy col()");
+        CHECK222(rw1Path == QStringLiteral("column(\"T/X\\/Y\")")
+                         && rw1Legacy == QStringLiteral("col(\"T/X/Y\")"),
+                 "222ae: rewriteColumnRefsInFormula must escape '/' in Path column() and keep literal '/' in Legacy col()");
 
         const QString rw2 = Table::rewriteColumnRefsInFormula(
                 QStringLiteral("col(\"A\\/B/Y\")"), QStringLiteral("U"), QStringLiteral("A/B"),
@@ -1386,6 +1391,95 @@ int runSuite222SwarmDeepAuditRegressions(ApplicationWindow *mw)
         CHECK222(res.valid && !std::isfinite(res.fVariance) && res.fVariance > 0.0
                          && res.pVariance == 0.0,
                  "222ar: runTTest with sd1>0, sd2==0 must report +inf F and p=0.0");
+    }
+
+    // 222as: project file lock/watcher re-acquired on rollback and released on app.new_project
+    {
+        QTemporaryDir tmpDir;
+        CHECK222(tmpDir.isValid(), "222as: temp dir valid");
+
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = app.newTable(QStringLiteral("T222as"), 2, 2);
+        t->setCell(0, 0, 42.0);
+
+        PythonAutomationServer srv(&app);
+        const QString origPath = tmpDir.filePath(QStringLiteral("orig222as.sciprj"));
+        QJsonObject saveReq;
+        saveReq[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+        saveReq[QStringLiteral("id")] = 1;
+        saveReq[QStringLiteral("method")] = QStringLiteral("app.save_project");
+        QJsonObject saveParams;
+        saveParams[QStringLiteral("path")] = origPath;
+        saveReq[QStringLiteral("params")] = saveParams;
+        const QJsonObject saveResp = QJsonDocument::fromJson(
+                                             srv.handleRpcLine(QJsonDocument(saveReq).toJson(
+                                                     QJsonDocument::Compact)))
+                                             .object();
+        CHECK222(!saveResp.contains(QStringLiteral("error")) && QFileInfo::exists(origPath),
+                 "222as: app.save_project must succeed");
+
+        auto isLockHeld = [&](const QString &projPath) -> bool {
+            QLockFile probe(app.projectLockFilePath(projPath));
+            probe.setStaleLockTime(0);
+            if (probe.tryLock(20)) {
+                probe.unlock();
+                return false;
+            }
+            return true;
+        };
+        CHECK222(isLockHeld(origPath), "222as: save_project must hold lock on origPath");
+
+        t->setCell(0, 0, 999.0);
+        app.modifiedProject();
+
+        const QString corruptPath = tmpDir.filePath(QStringLiteral("corrupt222as.sciprj"));
+        QFile cf(corruptPath);
+        CHECK222(cf.open(QIODevice::WriteOnly | QIODevice::Truncate),
+                 "222as: corrupt project file created");
+        cf.write("ToriGraph 020000 PROJECT FILE\n<scripting-lang>\tmuParser\n"
+                 "<windows>\t3\n<table>\n");
+        cf.close();
+
+        QJsonObject openReq;
+        openReq[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+        openReq[QStringLiteral("id")] = 2;
+        openReq[QStringLiteral("method")] = QStringLiteral("app.open_project");
+        QJsonObject openParams;
+        openParams[QStringLiteral("path")] = corruptPath;
+        openParams[QStringLiteral("force")] = true;
+        openReq[QStringLiteral("params")] = openParams;
+        const QJsonObject openResp = QJsonDocument::fromJson(
+                                             srv.handleRpcLine(QJsonDocument(openReq).toJson(
+                                                     QJsonDocument::Compact)))
+                                             .object();
+        Table *tRestored = app.table(QStringLiteral("T222as"));
+        CHECK222(openResp.contains(QStringLiteral("error")) && app.projectname == origPath
+                         && !app.saved && tRestored
+                         && std::abs(tRestored->cell(0, 0) - 999.0) < 1e-9,
+                 "222as: failed open_project must restore origPath, dirty flag, and cell value");
+        CHECK222(isLockHeld(origPath),
+                 "222as: rollback must re-acquire lock on origPath");
+        CHECK222(!isLockHeld(corruptPath),
+                 "222as: failed open_project must not leak lock on corruptPath");
+
+        QJsonObject newReq;
+        newReq[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+        newReq[QStringLiteral("id")] = 3;
+        newReq[QStringLiteral("method")] = QStringLiteral("app.new_project");
+        QJsonObject newParams;
+        newParams[QStringLiteral("force")] = true;
+        newReq[QStringLiteral("params")] = newParams;
+        const QJsonObject newResp = QJsonDocument::fromJson(
+                                            srv.handleRpcLine(QJsonDocument(newReq).toJson(
+                                                    QJsonDocument::Compact)))
+                                            .object();
+        CHECK222(!newResp.contains(QStringLiteral("error"))
+                         && app.projectname == QStringLiteral("untitled"),
+                 "222as: app.new_project must reset projectname to untitled");
+        CHECK222(!isLockHeld(origPath),
+                 "222as: app.new_project must release lock on origPath");
     }
 
     return 0;

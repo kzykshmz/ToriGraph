@@ -717,7 +717,9 @@ void PolynomialFit::init()
     d_fdf = poly_model_fdf;
     d_fsimplex = poly_model_d;
     d_explanation = tr("Polynomial");
-    if (d_order < 0 || d_order > 99) {
+    if (d_order < 0)
+        d_order = 0;
+    if (d_order > 99) {
         d_order = 0;
         d_p = 0;
         d_min_points = 0;

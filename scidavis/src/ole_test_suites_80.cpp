@@ -2516,7 +2516,7 @@ int runSuite80Round4P0P1RegressionGate(ApplicationWindow *mw)
                 for (QAction *topAct : w80->menuBar()->actions()) {
                     if (topAct && topAct->menu()
                         && (topAct->text().contains(QLatin1String("Edit"), Qt::CaseInsensitive)
-                            || topAct->text().contains(QStringLiteral("\xE7\xB7\xA8\xE9\x9B\x86")))) {
+                            || topAct->text().contains(QString::fromUtf8("\xE7\xB7\xA8\xE9\x9B\x86")))) {
                         editMenu = topAct->menu();
                         break;
                     }
