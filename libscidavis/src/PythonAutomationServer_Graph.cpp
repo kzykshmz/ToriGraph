@@ -6729,7 +6729,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         double overlapScore = 0.0;
         if (hasPosition) {
             const int marginPx = parseBoundedInt(params, QStringLiteral("margin_px"), 12, 0, 256);
-            chosenAnchor = g->placeLegendAnchor(anchor, &overlapScore, marginPx);
+            chosenAnchor = g->placeLegendAnchorWidenPage(anchor, &overlapScore, marginPx);
         }
 
         if (hasVisible && !vis)
@@ -6776,7 +6776,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             }
         }
         double score = 0.0;
-        const QString chosenAnchor = g->placeLegendAnchor(anchor, &score, marginPx);
+        const QString chosenAnchor = g->placeLegendAnchorWidenPage(anchor, &score, marginPx);
         g->replot();
         undoGuard.commit();
         outResult[QStringLiteral("ok")] = true;

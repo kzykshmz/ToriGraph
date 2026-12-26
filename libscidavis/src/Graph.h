@@ -1371,6 +1371,11 @@ public:
 
     QString placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore = nullptr,
                               int marginPx = 12);
+    //! placeLegendAnchor() for a command of the user. A legend outside the frame can leave next to
+    //! nothing of the plot on a narrow page: when the plot would lose more than half of its width,
+    //! the page of a single graph is widened by the space of the legend instead.
+    QString placeLegendAnchorWidenPage(LegendAnchor anchor, double *outOverlapScore = nullptr,
+                                       int marginPx = 12);
     int countRectCurveOverlapSamples(const QRect &rectLocal, int padPx = 0);
     //! Re-anchors an OutsideRight legend relative to the right canvas edge (D1-2).
     bool repositionAnchoredOutsideRightLegend();

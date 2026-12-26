@@ -3570,7 +3570,7 @@ QWidget *GraphInspectorDock::buildLegendInspector()
             if (!g->hasLegend())
                 g->newLegend();
             g->setLegendVisible(true);
-            g->placeLegendAnchor(anchor);
+            g->placeLegendAnchorWidenPage(anchor);
             d_target_ml->pushUndoSnapshot(tr("Place Legend"), before);
             refreshObjectTree();
             syncLegendControls();
