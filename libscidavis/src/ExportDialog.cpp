@@ -66,6 +66,7 @@ void registerExportDialogTranslations()
 
 ExportDialog::ExportDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
+    registerExportDialogTranslations();
     setWindowTitle(tr("Export ASCII"));
     setSizeGripEnabled(true);
 
@@ -104,7 +105,6 @@ ExportDialog::ExportDialog(QWidget *parent, Qt::WindowFlags fl) : QDialog(parent
     boxSeparator->setToolTip(help);
     sepText->setToolTip(help);
 
-    registerExportDialogTranslations();
     auto &settings = ApplicationWindow::getSettings();
     boxNames = new QCheckBox(tr("Include Column &Names"));
     boxNames->setChecked(settings.value("/General/ExportASCII/IncludeNames", true).toBool());

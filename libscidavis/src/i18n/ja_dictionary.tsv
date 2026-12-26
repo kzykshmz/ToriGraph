@@ -2970,7 +2970,7 @@ Mesh & Filled Polygons	メッシュと塗りつぶしポリゴン
 Mesh & filled Polygons	メッシュと塗りつぶしポリゴン
 Mesh &Line	メッシュ線(&L)
 Mesh Line	メッシュ線
-Method	平滑化手法
+Method	手法
 Method 1 (A)	測定法 1 (A)
 Method 2 (B)	測定法 2 (B)
 Method A	測定法 A 列
@@ -4447,7 +4447,6 @@ Subfolders	サブフォルダ含む
 Subfolders Only	サブフォルダのみ
 Subscript	下付き文字
 Subscript (<sub>...</sub>)	下付き文字 (<sub>...</sub>)
-Substract DC Offset	DC オフセットを除去
 Subtract (A - B)	減算 (A - B)
 Subtract Baseline - Subtract Baseline from Curve	ベースライン差し引き - 曲線からベースラインを減算
 Subtract Baseline Now	今すぐベースラインを差し引く
@@ -8774,6 +8773,7 @@ Number of Points	点数	InterpolationDialog
 Curve Color	曲線の色	InterpolationDialog
 &Interpolate	補間(&I)	InterpolationDialog
 Smooth Method	平滑化手法	SmoothCurveDialog
+Method	平滑化手法	SmoothCurveDialog
 LOWESS	LOWESS 平滑化	SmoothCurveDialog
 Whittaker	Whittaker 平滑化	SmoothCurveDialog
 Curve Color	曲線の色	SmoothCurveDialog

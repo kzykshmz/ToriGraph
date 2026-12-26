@@ -3518,9 +3518,12 @@ void ApplicationWindow::showCurveContextMenu(int curveKey)
         return;
     MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
     Graph *g = ml ? ml->activeGraph() : nullptr;
+    QPointer<ApplicationWindow> self(this);
     m->exec(ToriUx::menuPosOutsideGraph(m.data(), QCursor::pos(), g, ml));
     if (m)
         m->deleteLater();
+    if (self)
+        clearCurveActionTargets();
 }
 
 void ApplicationWindow::showMarkerPopupMenu()
