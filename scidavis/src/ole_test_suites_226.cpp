@@ -666,6 +666,110 @@ void readOnlyProject226(ApplicationWindow *mw)
     close226(t);
 }
 
+struct SettingsIni226
+{
+    QByteArray prevIni = qgetenv("TORIGRAPH_SETTINGS_INI");
+    ~SettingsIni226() { qputenv("TORIGRAPH_SETTINGS_INI", prevIni); }
+    static QSettings &use(const QString &path)
+    {
+        qputenv("TORIGRAPH_SETTINGS_INI", path.toLocal8Bit());
+        return ApplicationWindow::getSettings();
+    }
+};
+
+QStringList framePresets226()
+{
+    QStringList names;
+    for (const Graph::UserFramePreset &p : Graph::listUserFramePresets())
+        names << p.name;
+    return names;
+}
+
+//! The user's axis frame presets travel with exported settings and lab defaults.
+void framePresetsTransfer226()
+{
+    QTemporaryDir dir;
+    SettingsIni226 ini;
+    const QString exported = dir.filePath("export.ini");
+    QSettings &pc1 = ini.use(dir.filePath("pc1.ini"));
+    pc1.setValue("General/AutoSaveTime", 7);
+    Graph::UserFramePreset frame;
+    frame.name = QStringLiteral("My frame 226");
+    frame.axesLineWidth = 3;
+    check226(Graph::saveUserFramePreset(frame), "226l: save the preset");
+    QString err;
+    check226(SettingsTransfer::exportToIni(pc1, exported, &err) == 2, "226l: export");
+
+    QSettings &pc2 = ini.use(dir.filePath("pc2.ini"));
+    frame.name = QStringLiteral("Other 226");
+    check226(framePresets226().isEmpty() && Graph::saveUserFramePreset(frame),
+             "226l: second profile");
+    check226(SettingsTransfer::importFromIni(pc2, exported, &err) == 2, "226l: import");
+    check226(framePresets226() == QStringList("My frame 226"),
+             "226l: the frame preset was not imported");
+    check226(!pc2.contains("AxisFramePresets/JsonBase64"), "226l: raw key in the settings");
+    SettingsTransfer::resetAll(pc2);
+    check226(framePresets226().isEmpty(), "226l: reset keeps the frame presets");
+
+    QSettings &pc3 = ini.use(dir.filePath("pc3.ini"));
+    SettingsTransfer::applyLabDefaults(pc3, exported);
+    check226(framePresets226() == QStringList("My frame 226"),
+             "226l: lab defaults without the frame preset");
+    // The user's own presets are never replaced by the lab file.
+    check226(Graph::deleteUserFramePreset("My frame 226") && Graph::saveUserFramePreset(frame),
+             "226l: own preset");
+    SettingsTransfer::applyLabDefaults(pc3, exported);
+    check226(framePresets226() == QStringList("Other 226"), "226l: own preset replaced");
+}
+
+//! The lab file also reaches users who started ToriGraph before it was there (saveSettings()
+//! stores every built-in default at exit).
+void labDefaultsAfterFirstRun226()
+{
+    InteractiveHost226 host;
+    if (ApplicationWindow::isNonInteractiveContext(host.w)) {
+        std::cout << "[INFO] Suite 226m: window is non-interactive, check skipped\n";
+        return;
+    }
+    host.w->saveSettings();
+    QSettings &user = ApplicationWindow::getSettings();
+    user.sync();
+    check226(user.contains("General/AutoSaveTime"), "226m: settings not saved");
+    user.setValue("Fitting/Points", 321); // changed by the user
+    const QString labIni = host.dir.filePath("lab.ini");
+    QStringList keys;
+    {
+        QSettings lab(labIni, QSettings::IniFormat);
+        for (const QString &key : user.allKeys()) {
+            // Marks of finished migrations are not settings.
+            if (SettingsTransfer::isPersonalKey(key) || key.contains("Migrated")
+                || key.endsWith("FormulaLogBase") || key.endsWith("ToriGraphStyleVersion")
+                || key.contains("DockWindows"))
+                continue;
+            keys << key;
+            lab.setValue(key, QStringLiteral("lab226"));
+        }
+    }
+    check226(keys.size() > 100, "226m: number of settings");
+    SettingsTransfer::applyLabDefaults(user, labIni);
+    for (const QString &key : keys) {
+        const bool taken = user.value(key).toString() == QLatin1String("lab226");
+        if (taken == (key == QLatin1String("Fitting/Points"))) {
+            std::cerr << "226m: " << key.toStdString() << " = '"
+                      << user.value(key).toStringList().join("|").toStdString() << "'\n";
+            check226(false, taken ? "226m: a setting of the user was overwritten"
+                                  : "226m: an unchanged setting does not follow the lab file");
+        }
+    }
+    // Going back to the built-in value later is a choice of the user, too.
+    user.setValue("Fitting/Points", 100);
+    user.setValue("General/AutoSaveTime", 15);
+    SettingsTransfer::applyLabDefaults(user, labIni);
+    check226(user.value("Fitting/Points").toInt() == 100
+                     && user.value("General/AutoSaveTime").toInt() == 15,
+             "226m: a built-in value chosen by the user was overwritten");
+}
+
 //! A table made from a .qtt shows its numbers and dates like the original.
 void tableTemplate226()
 {
@@ -736,6 +840,8 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     doubleYTemplate226();
     tableTemplate226();
     readOnlyProject226(mw);
+    framePresetsTransfer226();
+    labDefaultsAfterFirstRun226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
