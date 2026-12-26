@@ -230,3 +230,15 @@ def test_gadgets_on_femtosecond_data(tg_app: tg.Session) -> None:
     assert got["secondary_metric"] * 1e-15 == pytest.approx(ref["secondary_metric"], rel=1e-3)
     ref, got = value(1.0, "integrate"), value(1e-15, "integrate")
     assert got["primary_metric"] / 1e-15 == pytest.approx(ref["primary_metric"], rel=1e-3)
+
+
+def test_fft2d_axis_of_a_femtosecond_matrix(tg_app: tg.Session) -> None:
+    n = 8
+    data = [[math.sin(2 * math.pi * j / 4) for j in range(n)] for _ in range(n)]
+    ends = []
+    for step in (1.0, 1e-16):
+        name = tg_app.call("matrix.create", rows=n, cols=n, data=data)["name"]
+        end = (n - 1) * step
+        tg_app.call("matrix.set_coordinates", matrix=name, x_min=0, x_max=end, y_min=0, y_max=end)
+        ends.append(tg_app.call("matrix.fft2d", matrix=name, shift_center=True)["x_max"] * step)
+    assert ends == pytest.approx([0.375, 0.375])
