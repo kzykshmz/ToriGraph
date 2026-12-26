@@ -147,3 +147,24 @@ def test_quantile_fit_uses_the_requested_tau(tg_app, tau):
     assert 800 * tau - below <= 2 + 1e-9
     report = tg_app.table(res["table"]).get_data_dict()
     assert any(isinstance(v, float) and v == pytest.approx(tau) for col in report.values() for v in col)
+
+
+def _ellipse(app):
+    ct, st = math.cos(0.6), math.sin(0.6)
+    th = [6.2 * i / 39 for i in range(40)]
+    x = [3 + 4 * math.cos(v) * ct - 1.5 * math.sin(v) * st for v in th]
+    y = [5 + 4 * math.cos(v) * st + 1.5 * math.sin(v) * ct for v in th]
+    return _table(app, X=x, Y=y)
+
+
+def test_implicit_odr_reports_an_exhausted_iteration_budget(tg_app):
+    t = _ellipse(tg_app)
+    kw = dict(table=t, x_col="X", y_col="Y", model="ellipse")
+    for max_iter in (1, 3):
+        res = tg_app.fit_implicit_odr(max_iter=max_iter, **kw)
+        assert res["converged"] is False
+        assert res["convergence_message"]
+    res = tg_app.fit_implicit_odr(**kw)
+    assert res["converged"] is True
+    assert res["convergence_message"] == ""
+    assert res["params"]["a"] == pytest.approx(4, abs=1e-6)

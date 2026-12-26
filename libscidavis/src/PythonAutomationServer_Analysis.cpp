@@ -2448,8 +2448,12 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             errDict[pNames[i]] =
                     safeJsonDouble((size_t(i) < errVec.size()) ? errVec[size_t(i)] : 0.0);
         }
+        // converged follows the solver state, as in analysis.fit_global.
         outResult[QStringLiteral("ok")] = ok;
-        outResult[QStringLiteral("converged")] = ok;
+        outResult[QStringLiteral("converged")] = ok && nlf.converged();
+        outResult[QStringLiteral("convergence_message")] = nlf.convergenceMessage();
+        if (!nlf.fitNotes().isEmpty())
+            outResult[QStringLiteral("notes")] = QJsonArray::fromStringList(nlf.fitNotes());
         outResult[QStringLiteral("model")] = resolvedModel;
         outResult[QStringLiteral("shape")] = resolvedModel;
         outResult[QStringLiteral("param_names")] = toJsonArray(pNames);
