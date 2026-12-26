@@ -314,6 +314,82 @@ void testLessThanInTitles227(ApplicationWindow *mw)
     close227(mlMap);
     close227(m);
 }
+
+//! Line and number colour of an axis, as "#rrggbb #rrggbb".
+QString axisInk227(Graph *g, int axis)
+{
+    const QPalette pal = g->plotWidget()->axisWidget(axis)->palette();
+    return pal.color(QPalette::Active, QPalette::WindowText).name() + QLatin1Char(' ')
+            + pal.color(QPalette::Active, QPalette::Text).name();
+}
+
+// 227f: a style sheet set on a parent widget must not turn the coloured axes and frame black
+void testAxisColorsAfterRepolish227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Ink"), { 1, 2, 3, 4 }, { 3, 5, 4, 6 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227f: graph created");
+    if (!g)
+        return;
+    const QColor line(0x11, 0x22, 0x33), numbers(0xaa, 0x00, 0x55), frame(0x00, 0xaa, 0x55);
+    g->setAxesColors(QStringList() << line.name() << line.name() << line.name() << line.name());
+    g->setAxesNumColors(QStringList() << numbers.name() << numbers.name() << numbers.name()
+                                      << numbers.name());
+    g->drawCanvasFrame(true, 2, frame);
+    const auto verify = [&](const QString &when) {
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            check227(axisInk227(g, a) == line.name() + QLatin1Char(' ') + numbers.name(),
+                     QStringLiteral("227f: axis %1 is '%2' %3").arg(a).arg(axisInk227(g, a), when));
+        check227(g->canvasFrameColor() == frame,
+                 "227f: the frame is " + g->canvasFrameColor().name() + " " + when);
+    };
+    verify(QStringLiteral("at first"));
+    const QString sheet = ml->styleSheet();
+    ml->setStyleSheet(QStringLiteral("QWidget { background: #f0f0f0; }"));
+    QApplication::processEvents();
+    verify(QStringLiteral("after a style sheet change"));
+    ml->setStyleSheet(sheet);
+    const double zoom = ml->pageZoom();
+    ml->setPageZoom(zoom * 1.5);
+    ml->setPageZoom(zoom);
+    QApplication::processEvents();
+    verify(QStringLiteral("after zooming the page"));
+    close227(ml);
+    close227(t);
+}
+
+// 227g: the rotation of the Y tick labels is stored after the two fields of older projects
+void testLabelRotationFields227(ApplicationWindow *mw)
+{
+    MultiLayer *ml = mw->newGraph(QStringLiteral("S227Rot"));
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g != nullptr, "227g: graph created");
+    if (!g)
+        return;
+    const int want[QwtPlot::axisCnt] = { 45, -45, 30, 60 }; // yLeft, yRight, xBottom, xTop
+    for (int a = 0; a < QwtPlot::axisCnt; ++a)
+        g->setAxisLabelRotation(a, want[a]);
+    const QString saved = ml->captureUndoSnapshot();
+    const QString line = QStringLiteral("LabelsRotation\t30\t60\t45\t-45\n");
+    check227(saved.contains(line), "227g: all four rotations are saved");
+
+    const auto rotations = [&]() {
+        QStringList r;
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            r << QString::number(ml->activeGraph()->labelsRotation(a));
+        return r.join(QLatin1Char(','));
+    };
+    for (int a = 0; a < QwtPlot::axisCnt; ++a)
+        g->setAxisLabelRotation(a, 0);
+    check227(ml->restoreSnapshotInPlace(mw, saved) && rotations() == QLatin1String("45,-45,30,60"),
+             "227g: restored rotations are " + rotations());
+    QString old = saved;
+    old.replace(line, QStringLiteral("LabelsRotation\t30\t60\n"));
+    check227(ml->restoreSnapshotInPlace(mw, old) && rotations() == QLatin1String("0,0,30,60"),
+             "227g: rotations from an older project are " + rotations());
+    close227(ml);
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -329,6 +405,8 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testAnalysisRange227(mw);
     testWholeCurveSelection227(mw);
     testLessThanInTitles227(mw);
+    testAxisColorsAfterRepolish227(mw);
+    testLabelRotationFields227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

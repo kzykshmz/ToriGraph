@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Tuple
+
+import pytest
+
 import torigraph as tg
 
 
@@ -43,3 +48,362 @@ def test_auto_layout_separates_tick_labels_of_linked_layers(tg_app: tg.Session) 
     finally:
         tg_app.close_window(g)
         tg_app.close_window(tg_app.table(sample["table"]))
+
+
+@pytest.fixture()
+def rt(tg_app: tg.Session, tmp_path: Path) -> Iterator["RoundTrip"]:
+    """An empty project with one table, and helpers that compare a graph before and after."""
+    tg_app.new_project(force=True)
+    yield RoundTrip(tg_app, tmp_path)
+    tg_app.new_project(force=True)
+
+
+class RoundTrip:
+    def __init__(self, app: tg.Session, tmp_path: Path) -> None:
+        self.app = app
+        self.path = tmp_path / "rt.sciprj"
+        self.table = app.create_table(
+            name="RT",
+            data={
+                "s": list("abcdefgh"),
+                "x": [0, 2, 4, 6, 8, 10, 11, 12],
+                "y": [1, 5, 3, 7, 2, 8, 4, 6],
+                "y2": [2, 3, 2, 3, 4, 5, 6, 1],
+                "y3": [10, 20, 50, 40, 60, 30, 70, 35],
+            },
+        )
+
+    def layer(self, graph: str) -> Dict[str, Any]:
+        return self.app.call("graph.get_info", graph=graph)["layers"][0]
+
+    def axis(self, graph: str, axis: str) -> Dict[str, Any]:
+        return self.app.call("graph.inspect", graph=graph)["layers"][0]["axes"][axis]
+
+    def after_each_way(self, graph: str, read: Callable[[str], Any]) -> List[Tuple[str, Any]]:
+        """``read(graph)`` in the session, in a clone, after an undo and after save and open."""
+        seen = [("session", read(graph))]
+        self.app.clone_window(graph, f"{graph}_clone")
+        seen.append(("clone", read(f"{graph}_clone")))
+        self.app.call("app.close_window", name=f"{graph}_clone")
+        self.app.call("graph.set_title", graph=graph, title="later edit")
+        self.app.undo(graph=graph)
+        seen.append(("undo", read(graph)))
+        self.app.save_project(str(self.path))
+        self.app.open_project(str(self.path), force=True)
+        seen.append(("reopen", read(graph)))
+        return seen
+
+
+def _assert_all(seen: List[Tuple[str, Any]], expected: Any) -> None:
+    assert seen == [(way, expected) for way, _ in seen]
+
+
+def test_export_keeps_the_axis_colours(rt: RoundTrip, tmp_path: Path) -> None:
+    """R2-roundtrip-1: an export at page zoom != 1 turned coloured axes black for good."""
+    g = rt.app.plot_xy(rt.table, "x", "y", graph_name="gc")
+    assert g.info()["page_zoom"] != 1.0
+    g.set_axis("y", color="#00aa55")
+    g.set_axis("x", numbers_color="#aa0055", axis_color="#112233")
+
+    def colours(name: str) -> List[str]:
+        axes = rt.layer(name)["axes"]
+        return [axes[a][k] for a in ("y", "x") for k in ("axis_color", "numbers_color")]
+
+    chosen = ["#00aa55", "#00aa55", "#112233", "#aa0055"]
+    assert colours("gc") == chosen
+    for ext in ("png", "svg", "pdf"):
+        rt.app.call("graph.export", graph="gc", path=str(tmp_path / f"c.{ext}"))
+        assert colours("gc") == chosen, ext
+    assert "#00aa55" in (tmp_path / "c.svg").read_text(encoding="utf-8").lower()
+    _assert_all(rt.after_each_way("gc", colours), chosen)
+
+
+def test_right_axis_takes_the_requested_colour(rt: RoundTrip) -> None:
+    """R2-roundtrip-6: set_axis(color) on an axis that follows its curve reported ok, unchanged."""
+    g = rt.app.plot_xy(rt.table, "x", "y", graph_name="gr")
+    rt.app.call(
+        "plot.add_curve", graph="gr", table="RT", x_col="x", y_col="y3", right_axis=True
+    )
+    curve = rt.axis("gr", "right")["axis_color"]
+    assert curve != "#00aa55"
+
+    def colours(name: str) -> List[str]:
+        a = rt.axis(name, "right")
+        return [a["axis_color"], a["numbers_color"], a["title_color"]]
+
+    # as before, the axis follows its curve until a colour is chosen
+    rt.app.call("graph.set_curve_style", graph="gr", curve=1, color="#3344aa")
+    assert colours("gr") == ["#3344aa"] * 3
+    g.set_axis("right", color="#00aa55")
+    _assert_all(rt.after_each_way("gr", colours), ["#00aa55"] * 3)
+    rt.app.call("graph.sync_axis_color", graph="gr", axis="right", curve=0)
+    first = rt.layer("gr")["curves"][0]["color"][:7]
+    assert colours("gr") == [first] * 3
+
+
+def test_curve_on_the_right_axis_keeps_the_left_title(rt: RoundTrip) -> None:
+    """R2 lead-1: add_curve(right_axis) cleared the left title until the next undo or reopen."""
+    rt.app.plot_xy(rt.table, "x", "y", graph_name="gt")
+    rt.app.call(
+        "plot.add_curve", graph="gt", table="RT", x_col="x", y_col="y3", right_axis=True
+    )
+
+    def titles(name: str) -> List[str]:
+        return [rt.axis(name, a)["title"] for a in ("x", "y", "right")]
+
+    _assert_all(rt.after_each_way("gt", titles), ["x", "y", "y3"])
+
+
+def test_label_rotation_of_every_axis_is_saved(rt: RoundTrip) -> None:
+    """R2-roundtrip-7: only the rotation of the X axes was saved, restored and cloned."""
+    g = rt.app.plot_double_y(rt.table, "x", "y", "y3", graph_name="gl")
+    want = {"x": 30, "y": 45, "right": -45}
+    for axis, deg in want.items():
+        g.set_axis(axis, label_rotation=deg)
+    _assert_all(
+        rt.after_each_way("gl", lambda n: {a: rt.axis(n, a)["label_rotation"] for a in want}), want
+    )
+
+
+def test_number_format_of_hidden_labels_is_saved(rt: RoundTrip) -> None:
+    """R2 lead-1: hiding the tick labels lost their number format on save and undo."""
+    g = rt.app.plot_xy(rt.table, "x", "y", graph_name="gf")
+    g.set_axis("y", tick_format="f", precision=3, show_labels=False)
+
+    def state(name: str) -> List[Any]:
+        a = rt.axis(name, "y")
+        return [a["tick_format"], a["precision"], a["show_labels"]]
+
+    session = state("gf")
+    assert session[1:] == [3, False]
+    _assert_all(rt.after_each_way("gf", state), session)
+
+
+def test_chosen_range_of_a_category_axis_is_kept(rt: RoundTrip) -> None:
+    """R2-roundtrip-5: the axis showed all the categories again after undo, clone or reopen."""
+    g = rt.app.plot_xy(rt.table, "s", "y", style="vertical_bars", graph_name="gb")
+    g.set_axis("x", min=2.5, max=6.5)
+
+    def limits(name: str) -> List[float]:
+        a = rt.axis(name, "x")
+        return [a["min"], a["max"]]
+
+    _assert_all(rt.after_each_way("gb", limits), [2.5, 6.5])
+
+    rt.app.call("plot.box", table="RT", cols=["y", "y2", "y3"], graph_name="gx")
+    rt.app.call("graph.set_axis", graph="gx", axis="x", min=1.5, max=3.5)
+    _assert_all(rt.after_each_way("gx", limits), [1.5, 3.5])
+
+    # labels set on an axis with a chosen numeric range still show all the categories
+    n = rt.app.plot_xy(rt.table, "x", "y", graph_name="gn")
+    n.set_axis("x", min=0, max=50)
+    rt.app.call("graph.set_category_labels", graph="gn", axis="x", labels=["a", "b", "c"])
+    _assert_all(rt.after_each_way("gn", limits), [0.5, 3.5])
+
+
+def test_curve_added_to_a_category_axis_is_not_cut_off(rt: RoundTrip) -> None:
+    """R2-roundtrip-5: numeric points outside the categories were hidden after undo or open."""
+    rt.app.call("plot.box", table="RT", cols=["y", "y2"], graph_name="kx")
+    rt.app.plot_xy(rt.table, "s", "y", style="vertical_bars", graph_name="kb")
+
+    def limits(name: str) -> List[float]:
+        a = rt.axis(name, "x")
+        return [a["min"], a["max"]]
+
+    assert limits("kx") == [0.5, 2.5] and limits("kb") == [0.5, 8.5]
+    for name in ("kx", "kb"):
+        rt.app.call(
+            "plot.add_curve", graph=name, table="RT", x_col="x", y_col="y3", right_axis=True
+        )
+        _assert_all(rt.after_each_way(name, limits), [-0.5, 12.5])
+
+
+def test_bars_keep_their_side_after_reopen(rt: RoundTrip) -> None:
+    """R2-roundtrip-11: opening laid the bars of a group out again in curve order."""
+
+    def bars(name: str) -> List[Tuple[str, int, int]]:
+        return [(c["title"], c["bar_gap"], c["bar_offset"]) for c in rt.layer(name)["curves"]]
+
+    for name, style in (("gv", "vertical_bars"), ("gh", "horizontal_bars")):
+        rt.app.plot_xy(rt.table, "s", ["y", "y2", "y3"], style=style, graph_name=name)
+        rt.app.call("graph.move_curve", graph=name, curve=0, direction="top")
+        moved = bars(name)
+        assert len({b[2] for b in moved}) == 3
+        _assert_all(rt.after_each_way(name, bars), moved)
+
+        rt.app.call("graph.set_curve_style", graph=name, curve=1, bar_gap=60, bar_offset=7)
+        chosen = bars(name)
+        assert chosen[1][1:] == (60, 7)
+        _assert_all(rt.after_each_way(name, bars), chosen)
+
+
+def test_category_labels_give_the_same_axis_title_at_once_and_after_reopen(rt: RoundTrip) -> None:
+    """R2-roundtrip-12: the automatic title vanished only when the project was opened again."""
+
+    def title(name: str) -> str:
+        return rt.axis(name, "x")["title"]
+
+    for name, typed in (("g1", None), ("g2", "Alloy")):
+        g = rt.app.plot_xy(rt.table, "x", "y", style="vertical_bars", graph_name=name)
+        if typed:
+            g.set_axis("x", title=typed)
+        rt.app.call("graph.set_category_labels", graph=name, axis="x", labels=["a", "b"])
+        _assert_all(rt.after_each_way(name, title), typed or "")
+
+
+def test_placeholder_titles_without_table_curves_are_kept(rt: RoundTrip) -> None:
+    """R2 lead-1: "X Axis Title" of an empty layer or a function graph vanished on opening."""
+    rt.app.plot_xy(rt.table, "x", "y", graph_name="ge")
+    rt.app.call("graph.add_layer", graph="ge")
+
+    def titles(name: str) -> List[str]:
+        axes = rt.app.call("graph.get_info", graph=name)["layers"][1]["axes"]
+        return [axes["x"]["title"], axes["y"]["title"]]
+
+    session = titles("ge")
+    assert all(session)
+    _assert_all(rt.after_each_way("ge", titles), session)
+
+
+def test_polar_curves_keep_their_order(rt: RoundTrip) -> None:
+    """R2-roundtrip-10: the added curve moved before the polar one, but the legend did not."""
+    rt.app.call("plot.polar", table="RT", theta_col="x", r_col="y", graph_name="gp")
+    rt.app.call("plot.add_curve", graph="gp", table="RT", x_col="x", y_col="y3")
+    rt.app.call("graph.set_curve_style", graph="gp", curve=1, symbol_skip=3)
+    rt.app.call("graph.set_curve_style", graph="gp", curve=0, color="#aa0055")
+
+    def order(name: str) -> List[Any]:
+        layer = rt.layer(name)
+        return [(c["title"], c["color"]) for c in layer["curves"]] + [layer["legend_text"]]
+
+    session = order("gp")
+    assert [t for t, _ in session[:2]] == ["y", "RT_y3"]
+    _assert_all(rt.after_each_way("gp", order), session)
+
+    # reading the polar series put the legend back to the top right and showed it
+    def legend(name: str) -> Tuple[Any, Any]:
+        leg = rt.app.call("graph.inspect", graph=name)["layers"][0]["legend"]
+        return leg["visible"], leg["bbox_px"][:2] if leg["visible"] else None
+
+    rt.app.call("graph.set_legend", graph="gp", position="top_left")
+    place = legend("gp")
+    for way, seen in rt.after_each_way("gp", legend):
+        assert seen[0] is True, way
+        assert seen[1] == pytest.approx(place[1], abs=4), way
+    rt.app.call("graph.set_legend", graph="gp", visible=False)
+    assert [seen[0] for _, seen in rt.after_each_way("gp", legend)] == [False] * 4
+
+
+def test_hidden_category_labels_stay_hidden(rt: RoundTrip) -> None:
+    """R2 lead-1: hidden tick labels of a category axis were shown again."""
+    rt.app.plot_xy(rt.table, "s", "y", style="vertical_bars", graph_name="hc")
+    rt.app.call("plot.box", table="RT", cols=["y", "y2"], graph_name="hb")
+    for name in ("hc", "hb"):
+        rt.app.call("graph.set_axis", graph=name, axis="x", show_labels=False)
+        _assert_all(rt.after_each_way(name, lambda n: rt.axis(n, "x")["show_labels"]), False)
+
+
+def test_colour_bar_title_set_on_the_axis_is_kept(rt: RoundTrip) -> None:
+    """R2 lead-1: the bar of a colour-mapped scatter plot went back to the column name."""
+    g = rt.app.plot_color_scatter(rt.table, "x", "y", "y2", graph_name="cs")
+    g.set_axis("right", title="Depth")
+    _assert_all(rt.after_each_way("cs", lambda n: rt.axis(n, "right")["title"]), "Depth")
+
+
+def test_axis_of_a_colour_bar_keeps_its_settings(rt: RoundTrip) -> None:
+    """R2 lead-1: hiding the axis or its numbers, or another font, was lost on undo and open."""
+    rt.app.create_matrix(name="RC", data=[[i * j for j in range(5)] for i in range(6)])
+    rt.app.call("plot.matrix", matrix="RC", style="colormap", graph_name="b1")
+    rt.app.plot_color_scatter(rt.table, "x", "y", "y2", graph_name="b2")
+
+    def state(name: str) -> List[Any]:
+        a = rt.axis(name, "right")
+        fonts = rt.app.call("graph.get_info", graph=name)["layers"][0]["axes"]["right"]
+        return [a["enabled"], a["show_labels"], fonts["numbers_font_family"]]
+
+    font = "Times New Roman"
+    for name in ("b1", "b2"):
+        assert state(name) == [True, True, "Arial"]
+        rt.app.call("graph.set_axis", graph=name, axis="right", font_family=font)
+        _assert_all(rt.after_each_way(name, state), [True, True, font])
+        rt.app.call("graph.set_axis", graph=name, axis="right", show_labels=False)
+        _assert_all(rt.after_each_way(name, state), [True, False, font])
+        rt.app.call("graph.set_axis", graph=name, axis="right", enabled=False)
+        _assert_all(rt.after_each_way(name, lambda n: state(n)[0]), False)
+
+
+def test_contour_plot_looks_the_same_after_reopen(rt: RoundTrip, tmp_path: Path) -> None:
+    """R2 lead-1: the colours of a new contour plot and the number of hidden levels changed."""
+    m = rt.app.create_matrix(
+        name="RM", data=[[(i - 5) * (j - 4) / 4 for j in range(9)] for i in range(10)]
+    )
+    assert m is not None
+    rt.app.call("plot.matrix", matrix="RM", style="contour", levels=9, graph_name="ct")
+    rt.app.call("plot.matrix", matrix="RM", style="colormap", levels=9, graph_name="cm")
+    # both states are read after opening a project once, so that only the content can differ
+    shots = []
+    for i in range(2):
+        for name in ("ct", "cm"):
+            rt.app.call("graph.set_colorbar", graph=name, show_contour_lines=False)
+            rt.app.call("graph.set_colorbar", graph=name, show_contour_lines=True)
+            f = tmp_path / f"{name}{i}.svg"
+            rt.app.call("graph.export", graph=name, path=str(f))
+            shots.append(f.read_text(encoding="utf-8"))
+            rt.app.call("graph.set_colorbar", graph=name, show_contour_lines=False)
+        rt.app.save_project(str(rt.path))
+        rt.app.open_project(str(rt.path), force=True)
+    assert shots[0].count("<p") == shots[2].count("<p")
+    assert shots[0] == shots[2]
+    assert shots[1] == shots[3]
+
+
+def test_remove_curve_rescales_at_once(rt: RoundTrip) -> None:
+    """R2 lead-2: the axes kept the range of the removed curve until the next undo or reopen."""
+    rt.app.plot_xy(rt.table, "x", ["y", "y3"], graph_name="gd")
+    rt.app.call("plot.remove_curve", graph="gd", curve=1)
+
+    def limits(name: str) -> List[float]:
+        a = rt.axis(name, "y")
+        return [a["min"], a["max"]]
+
+    assert limits("gd")[1] < 20
+    _assert_all(rt.after_each_way("gd", limits), limits("gd"))
+
+
+def test_legend_outside_a_narrow_page_leaves_the_plot_its_width(rt: RoundTrip) -> None:
+    """R2-roundtrip-9: the plot shrank to a few pixels and the X range changed."""
+
+    def state(name: str) -> Tuple[Any, Any]:
+        layer = rt.layer(name)
+        limits = {a: (layer["axes"][a]["min"], layer["axes"][a]["max"]) for a in ("x", "top")}
+        canvas = rt.app.call("graph.inspect", graph=name)["layers"][0]["canvas_rect_px"]
+        return limits, canvas[2]
+
+    for name, size in (("w1", None), ("w2", (60, 50))):
+        g = rt.app.plot_xy(rt.table, "x", "y", graph_name=name)
+        rt.app.call(
+            "plot.add_curve", graph=name, table="RT", x_col="x", y_col="y3", right_axis=True
+        )
+        if size:
+            rt.app.call(
+                "graph.set_page_size", graph=name, width=size[0], height=size[1], unit="mm"
+            )
+        limits, width = state(name)
+        page = g.info()["page_width"]
+        g.set_legend(position="outside_right")
+        new_limits, new_width = state(name)
+        assert new_limits == limits
+        assert g.info()["page_width"] > page
+        assert new_width >= 0.75 * width, (name, width, new_width)
+        rt.app.undo(graph=name)
+        assert g.info()["page_width"] == pytest.approx(page)
+        undone_limits, undone_width = state(name)
+        assert undone_limits == limits
+        if not size:  # on a tiny page any later edit lays the Y numbers out again
+            assert undone_width == pytest.approx(width, abs=3)
+
+    # a page with enough room keeps its size
+    wide = rt.app.plot_xy(rt.table, "x", "y", graph_name="w3")
+    rt.app.call("graph.set_page_size", graph="w3", width=170, height=85, unit="mm")
+    wide.set_legend(position="outside_right")
+    assert wide.info()["page_width"] == pytest.approx(170)
