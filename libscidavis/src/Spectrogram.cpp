@@ -1118,13 +1118,14 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
     const QwtDoubleInterval rawRange = data().range();
     const bool degenerateRange =
             rawRange.isValid() && std::abs(rawRange.maxValue() - rawRange.minValue()) <= 1e-12;
-    if ((!drawsMissingCellsTransparent() && !degenerateRange)
-        || colorMap().format() != QwtColorMap::RGB)
+    if (colorMap().format() != QwtColorMap::RGB)
         return QwtPlotSpectrogram::renderImage(xMap, yMap, area);
     if (area.isEmpty())
         return QImage();
 
-    // Same raster set-up as QwtPlotSpectrogram::renderImage, but NaN pixels stay transparent.
+    // Same raster set-up as QwtPlotSpectrogram::renderImage, but NaN pixels stay transparent and
+    // each raster pixel takes the value at its centre. Qwt takes the value at the pixel's left /
+    // top edge, which shifted the image by half a raster pixel (1/8 cell) against the axes.
     QRect rect = transform(xMap, yMap, area);
     QwtScaleMap xxMap = xMap;
     QwtScaleMap yyMap = yMap;
@@ -1169,10 +1170,10 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
     rd.initRaster(area, rect.size());
     const QwtColorMap &cm = colorMap();
     for (int y = rect.top(); y <= rect.bottom(); y++) {
-        const double ty = yyMap.invTransform(y);
+        const double ty = yyMap.invTransform(y + 0.5);
         QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y - rect.top()));
         for (int x = rect.left(); x <= rect.right(); x++) {
-            const double tx = xxMap.invTransform(x);
+            const double tx = xxMap.invTransform(x + 0.5);
             const double v = rd.value(tx, ty);
             *line++ = std::isfinite(v) ? (cm.rgb(intensityRange, v) | 0xFF000000u) : 0u;
         }

@@ -67,3 +67,32 @@ def test_tick_labels_of_narrow_range_are_correct(
     gap = min(b - a for a, b in zip(ticks, ticks[1:]))
     for t in ticks:
         assert min((abs(s - t) for s in shown), default=9e9) < 0.01 * gap, (t, texts)
+
+
+# --- R2-render-10: heatmap position ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("n", [8, 60])
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_heatmap_color_matches_axis_position(
+    tg_app: tg.Session, tmp_path: Path, n: int, axis: str
+) -> None:
+    tg_app.new_project(force=True)
+    z = np.tile(np.arange(n) / (n - 1), (n, 1))
+    m = tg_app.create_matrix((z if axis == "x" else z.T).tolist())
+    m.set_coordinates(0, n - 1, 0, n - 1)
+    g = tg_app.plot_matrix(m, style="grayscale")
+    g.apply_style_preset("isij_85mm")
+    g.export(tmp_path / "r.png", dpi=600)
+    im = np.asarray(Image.open(tmp_path / "r.png").convert("L")).astype(float)
+    rows = np.where((im < 40).mean(axis=1) > 0.45)[0]
+    cols = np.where((im < 40).mean(axis=0) > 0.45)[0]
+    r0, r1, c0 = rows[0], rows[-1], cols[0]
+    c1 = c0 + (r1 - r0)
+    if axis == "x":
+        p, t = im[(r0 + r1) // 2, c0 : c1 + 1] / 255, np.linspace(0, 1, c1 - c0 + 1)
+    else:
+        p, t = im[r0 : r1 + 1, (c0 + c1) // 2] / 255, np.linspace(1, 0, r1 - r0 + 1)
+    k = slice(len(p) // 5, 4 * len(p) // 5)
+    slope, offset = np.polyfit(t[k], p[k], 1)
+    assert abs(slope * 0.5 + offset - 0.5) * (n - 1) < 0.05  # in cells
