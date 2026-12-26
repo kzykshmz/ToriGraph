@@ -277,6 +277,8 @@ public:
     QToolButton *canvasStatusPill() const { return d_canvas_status_pill; }
     void updateCanvasStatusPill();
     void setOriginProStyle(bool enabled);
+    //! Where the canvas of a px page that follows its window lies in the page host.
+    QRect freeCanvasRect(const QRect &hostRect) const;
     bool isOriginProStyle() const { return d_origin_pro_style; }
 
     enum PanelLabelPlacement { PanelOutsideTopLeft = 0, PanelInsideTopLeft = 1 };
@@ -621,6 +623,7 @@ private:
     void openLayerButtonContextMenu(LayerButton *btn, const QPoint &globalPos);
     void applyLayerButtonStyle(LayerButton *btn);
     void applyOriginProPageBackdrop();
+    void takePageSizeFromWindow();
     void repositionCanvasStatusPill();
     void openCanvasStatusQuickMenu();
     void openQuickLayerColumnsPopup();

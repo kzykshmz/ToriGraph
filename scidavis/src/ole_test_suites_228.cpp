@@ -905,6 +905,49 @@ void miniToolbarStaleChecks228(ApplicationWindow *w)
     qApp->setProperty("torigraph_noninteractive", nonInteractive);
     ml->askOnCloseEvent(false);
 }
+
+// 228r: a px page that follows its window is zoomed from the size it has, and neither a zoom
+// there and back nor a page background changes that size.
+void pageZoomFollowsWindow228(ApplicationWindow *w)
+{
+    auto text = [](const char *what, const QSize &got, const QSize &want) {
+        return QStringLiteral("228r: %1: %2x%3 instead of %4x%5")
+                .arg(QLatin1String(what)).arg(got.width()).arg(got.height())
+                .arg(want.width()).arg(want.height()).toLocal8Bit();
+    };
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Zoom228"));
+    QWidget *canvas = ml->canvasWidget();
+    ml->resize(ml->width() - 60, ml->height() - 90);
+    pump228();
+    const QSize page = canvas->size();
+    const QRect layer = ml->activeGraph()->geometry();
+    check228(page != QSize(640, 640), "228r: setup (the page follows the window)");
+
+    ml->setPageBackgroundColor(QColor(255, 250, 230));
+    check228(canvas->size() == page, text("background", canvas->size(), page).constData());
+    pump228();
+    check228(canvas->size() == page && ml->activeGraph()->geometry() == layer,
+             text("background, later", canvas->size(), page).constData());
+
+    const QSize half(qRound(page.width() * 0.5), qRound(page.height() * 0.5));
+    ml->setPageZoom(0.5);
+    pump228();
+    check228(canvas->size() == half, text("zoom 50 %", canvas->size(), half).constData());
+    check228(ml->currentPageSize() == QSizeF(page), "228r: the zoom changed the page size");
+    for (double zoom : { 1.0, 1.25, 1.0, 0.75, 1.0 }) {
+        ml->setPageZoom(zoom);
+        pump228();
+    }
+    check228(canvas->size() == page, text("back to 100 %", canvas->size(), page).constData());
+
+    // "Fit page" takes its factor from the same size.
+    ml->fitPageZoomToViewport();
+    pump228();
+    const QSize fitted(qRound(page.width() * ml->pageZoom()), qRound(page.height() * ml->pageZoom()));
+    check228(qAbs(ml->pageZoom() - 1.0) > 0.01 && canvas->size() == fitted,
+             text("fit page", canvas->size(), fitted).constData());
+    ml->askOnCloseEvent(false);
+}
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -936,6 +979,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         usageTabs228(w, lang);
         recalcBadge228(w, lang);
         pageSize228(w);
+        pageZoomFollowsWindow228(w);
         miniToolbarStaleChecks228(w);
         inspectorUndo228(w);
         presetUndoZoom228(w);
