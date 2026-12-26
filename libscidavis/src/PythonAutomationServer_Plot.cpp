@@ -3916,7 +3916,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                 for (double sv : sampleVals)
                                     varS += (sv - mu) * (sv - mu);
                                 const double sig = std::sqrt(varS / (nSamp - 1.0));
-                                if (sig > 1e-15) {
+                                double maxAbs = 0.0;
+                                for (double sv : sampleVals)
+                                    maxAbs = std::max(maxAbs, std::fabs(sv));
+                                // constant data only: sd within rounding of the values
+                                if (sig > 1e-14 * maxAbs) {
                                     pyCol->setComment(QStringLiteral("Normal PDF"));
                                     const double invDen =
                                             1.0 / (sig * std::sqrt(2.0 * 3.14159265358979323846));

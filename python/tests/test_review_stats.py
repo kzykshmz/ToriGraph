@@ -1,8 +1,14 @@
-"""Regression tests for reviewed defects in the statistics methods."""
+"""Regression tests for reviewed defects in the statistics methods, and one table-driven scale test.
+
+``test_scaled_data_gives_scaled_results`` runs every statistics method and plot on the same data in
+other units (x 1e-30 ... x 1e12, X and Y apart).  Add new methods to ``CASES``.
+"""
 
 from __future__ import annotations
 
+import math
 import random
+import re
 
 import pytest
 
@@ -11,6 +17,264 @@ pytestmark = pytest.mark.app
 
 def _table(app, name=None, **cols):
     return app.create_table(name=name, data=cols).name
+
+
+# --------------------------------------------------------------------------------------------------
+# Scale test: numbers, report tables and axis ranges follow the unit of the data exactly
+# --------------------------------------------------------------------------------------------------
+
+
+def _samples():
+    rng = random.Random(11)
+    n = 24
+    a = [round(rng.gauss(50, 6), 2) for _ in range(n)]
+    b = [round(1.06 * v + rng.gauss(1.5, 2), 2) for v in a]
+    c = [round(rng.gauss(58, 9), 2) for _ in range(n)]
+    return {
+        "A": a,
+        "B": b,
+        "C": c,
+        "D": a[:-1] + [120.0],
+        "T": [round(rng.expovariate(0.1), 1) + 0.1 for _ in range(n)],
+        "E": [float(rng.random() < 0.7) for _ in range(n)],
+        "G": [float(1 + i % 3) for i in range(n)],
+        "H": [float(1 + i // 12) for i in range(n)],
+    }
+
+
+DATA = _samples()
+SURFACE = [
+    [
+        5 + 40 * math.exp(-0.5 * (((c - 9) / 3.0) ** 2 + ((r - 6) / 2.0) ** 2)) + 0.01 * math.sin(7 * r + 3 * c)
+        for c in range(20)
+    ]
+    for r in range(16)
+]
+
+
+def _scaled(app, kx, ky, x_cols, y_cols):
+    """Table T with the columns of DATA; x_cols times kx, y_cols times ky, the others as they are."""
+    k = {**dict.fromkeys(x_cols, kx), **dict.fromkeys(y_cols, ky)}
+    return _table(app, "T", **{c: [v * k.get(c, 1.0) for v in vals] for c, vals in DATA.items()})
+
+
+def _on_y(cols, call):
+    return lambda app, kx, ky: call(app, _scaled(app, kx, ky, (), cols))
+
+
+def _brackets(call):
+    """Significance brackets on a graph whose groups stand at X = 1, 2, 3 times kx."""
+
+    def run(app, kx, ky):
+        t = _scaled(app, kx, ky, (), "ABC")
+        cols = {}
+        for i, c in enumerate("ABC"):
+            cols[f"X{c}"] = [(i + 1) * kx] * len(DATA[c])
+            cols[c] = [v * ky for v in DATA[c]]
+        app.create_table(name="P", data=cols)
+        g = app.plot_xy("P", "XA", ["A"], style="scatter")
+        for c in "BC":
+            g.add_curve("P", c, f"X{c}", style="scatter")
+        g.set_axis("x", min=0.4 * kx, max=3.6 * kx)
+        g.set_axis("y", min=0.0, max=100 * ky)
+        res = dict(call(app, t, g.name))
+        res["graph"] = g.name
+        return res
+
+    return run
+
+
+def _matrix(app, kx, ky, kz=1.0):
+    return app.create_matrix(
+        [[v * kz for v in row] for row in SURFACE], name="M", x_min=0, x_max=19 * kx, y_min=0, y_max=15 * ky
+    )
+
+
+def _histogram(**kw):
+    def run(app, t):
+        return {"graph": app.plot_histogram(t, "A", **kw).name}
+
+    return run
+
+
+def _first_rows(app, t, n):
+    """The first n rows of column H, where all values are equal."""
+    return _table(app, "P", H=app.table(t).get_data_dict()["H"][:n])
+
+
+def _ellipse(app, kx, ky):
+    g = app.plot_xy(_scaled(app, kx, ky, "A", "B"), "A", ["B"], style="scatter")
+    g.set_axis("x", min=0.0, max=100 * kx)
+    g.set_axis("y", min=0.0, max=100 * ky)
+    return {**app.confidence_ellipse(g.name), "graph": g.name}
+
+
+def _qq(app, t):
+    return {"graph": app.plot_qq(t, "A").name}
+
+
+CASES = {
+    "normality": _on_y("A", lambda app, t: app.normality(t, "A")),
+    "grubbs": _on_y("D", lambda app, t: app.outlier(t, "D", method="grubbs")),
+    "gesd": _on_y("D", lambda app, t: app.outlier(t, "D", method="gesd")),
+    "dixon": _on_y("D", lambda app, t: app.outlier(t, "D", method="dixon")),
+    **{
+        f"anova_{p}": _on_y("ABC", lambda app, t, p=p: app.anova_oneway(t, ["A", "B", "C"], posthoc=p))
+        for p in ("holm", "tukey", "games_howell", "dunnett")
+    },
+    "anova_twoway": _on_y("A", lambda app, t: app.anova_twoway(t, "G", "H", "A")),
+    **{
+        f"nonparametric_{m}": _on_y("ABC", lambda app, t, m=m, c=c: app.nonparametric(t, c, method=m))
+        for m, c in (
+            ("auto", ["A", "B"]),
+            ("mann_whitney", ["A", "C"]),
+            ("wilcoxon", ["A", "B"]),
+            ("kruskal", ["A", "B", "C"]),
+            ("friedman", ["A", "B", "C"]),
+        )
+    },
+    "brackets_anova": _brackets(lambda app, t, g: app.anova_oneway(t, ["A", "B", "C"], graph=g)),
+    "brackets_kruskal": _brackets(lambda app, t, g: app.nonparametric(t, ["A", "B", "C"], method="kruskal", graph=g)),
+    "paired_t": _on_y("AB", lambda app, t: app.paired_plot(t, "A", "B")),
+    "paired_wilcoxon": _on_y("AB", lambda app, t: app.paired_plot(t, "A", "B", wilcoxon=True)),
+    "bland_altman": _on_y("AB", lambda app, t: app.bland_altman(t, "A", "B")),
+    "passing_bablok": _on_y("AB", lambda app, t: app.passing_bablok(t, "A", "B")),
+    "weibull": _on_y("A", lambda app, t: app.weibull(t, "A")),
+    "weibull_censored_mle": _on_y("A", lambda app, t: app.weibull(t, "A", censor_col="E", mle=True)),
+    "weibull_three_param": _on_y("A", lambda app, t: app.weibull(t, "A", three_param=True)),
+    "probability_gumbel": _on_y("A", lambda app, t: app.probability_plot(t, "A", distribution="gumbel")),
+    "probability_lognormal": _on_y("A", lambda app, t: app.probability_plot(t, "A")),
+    "kaplan_meier": _on_y("T", lambda app, t: app.kaplan_meier(t, "T", "E")),
+    "kaplan_meier_groups": _on_y("T", lambda app, t: app.kaplan_meier(t, "T", "E", group_col="G")),
+    "roc": _on_y("A", lambda app, t: app.roc(t, "E", ["A"])),
+    "pca": lambda app, kx, ky: app.pca(_scaled(app, kx, ky, "A", "BC"), ["A", "B", "C"]),
+    "pca_covariance": _on_y("ABC", lambda app, t: app.pca(t, ["A", "B", "C"], standardize=False)),
+    "correlation": lambda app, kx, ky: app.correlation(_scaled(app, kx, ky, "A", "BC"), ["A", "B", "C"]),
+    **{
+        f"clustering_{m}": lambda app, kx, ky, m=m: app.clustering(
+            _scaled(app, kx, ky, "A", "C"), ["A", "C"], method=m, k=3
+        )
+        for m in ("kmeans", "hierarchical")
+    },
+    "confidence_ellipse": _ellipse,
+    "histogram_pdf": _on_y("A", _histogram(overlay_pdf="normal")),
+    "histogram_lognormal": _on_y("A", _histogram(overlay_pdf="lognormal")),
+    "histogram_constant": _on_y("H", lambda app, t: {"graph": app.plot_histogram(_first_rows(app, t, 12), "H").name}),
+    "histogram_cumulative": _on_y("A", lambda app, t: {"graph": app.plot_histogram_cumulative(t, "A").name}),
+    "qq": _on_y("A", _qq),
+    **{
+        f"surface_{m}": lambda app, kx, ky, m=m: app.fit_surface_3d(matrix=_matrix(app, kx, 1.0, ky).name, model=m)
+        for m in ("plane", "paraboloid", "gaussian2d", "lorentzian2d")
+    },
+    "surface_custom": lambda app, kx, ky: app.fit_surface_3d(
+        matrix=_matrix(app, kx, 1.0, ky).name,
+        model="custom",
+        formula="z0+A*exp(-0.5*(((x-xc)/sx)^2+((y-yc)/sy)^2))",
+    ),
+    "surface_peaks": lambda app, kx, ky: _matrix(app, kx, 1.0, ky).analyze_2d_peaks(max_peaks=2),
+}
+
+
+def _numbers(app, res):
+    """Every number of a reply, of its report tables and of the axis ranges of its graph."""
+    out = {}
+
+    def walk(key, v):
+        if isinstance(v, bool) or v is None:
+            out[key] = v
+        elif isinstance(v, (int, float)):
+            out[key] = float(v)
+        elif isinstance(v, dict):
+            for k, w in v.items():
+                walk(f"{key}.{k}", w)
+        elif isinstance(v, (list, tuple)):
+            for i, w in enumerate(v):
+                walk(f"{key}[{i}]", w)
+
+    walk("", {k: v for k, v in res.items() if k != "report"})
+    for w in app.list_windows():
+        if w["type"] == "Table" and w["name"] not in ("T", "P"):
+            walk("table", list(app.table(w["name"]).get_data_dict().values()))
+        elif w["type"] == "MultiLayer":
+            for i, layer in enumerate(app.graph(w["name"]).info()["layers"]):
+                walk(f"axes{i}", {a: [d["min"], d["max"]] for a, d in layer["axes"].items()})
+                keys = ("type", "x_min", "x_max", "y_min", "y_max")
+                walk(f"curves{i}", [{k: c.get(k) for k in keys} for c in layer["curves"]])
+    return out
+
+
+# Not a function of the unit alone: the cutoff of the (0, 0) point of a ROC curve is "above the
+# largest value" (max + 1), the number of ticks and the room for the brackets depend on the width of
+# the tick labels, the angle of an ellipse and the points along it depend on the ratio X:Y.
+SKIP = {
+    "brackets_anova": r"axes0\.(y|right)\[1\]",
+    "brackets_kruskal": r"axes0\.(y|right)\[1\]",
+    "histogram_constant": r"axes0\.(y|right)\[1\]",
+    "roc": r"table\[3\]\[0\]",
+    "confidence_ellipse": r"table|semi|angle",
+    "surface_gaussian2d": r"theta|table\[\d\]\[6\]",
+    "surface_lorentzian2d": r"theta|table\[\d\]\[6\]",
+}
+# The rotated models are not the same family after scaling X alone, and an ellipse is drawn with 120
+# points: small differences are right there. The iterative fits stop within their own tolerance.
+TOLERANCE = {
+    "confidence_ellipse": 2e-3,
+    "surface_gaussian2d": 5e-3,
+    "surface_lorentzian2d": 2e-2,
+    "surface_custom": 1e-4,
+    "surface_peaks": 1e-3,
+}
+# Smallest scale where the general graph code (not the statistics) still gives a right axis range.
+SMALLEST = {"passing_bablok": 1e-16, "probability_gumbel": 1e-9}
+
+
+def _run_case(app, name, kx, ky):
+    app.new_project(force=True)
+    skip = re.compile(SKIP.get(name, "$^"))
+    return {k: v for k, v in _numbers(app, CASES[name](app, kx, ky)).items() if not skip.search(k)}
+
+
+def _rules(base, up, tol):
+    """How each number follows the unit k: value * k^p, or value + c * log10(k) for logarithms."""
+    rules = {}
+    for key, v in base.items():
+        w = up.get(key)
+        rules[key] = (0, 0.0)
+        if isinstance(v, float) and isinstance(w, float) and abs(v) > 1e-9:
+            p = math.log10(w / v) if w / v > 0 else 0.5
+            rules[key] = (round(p), 0.0) if abs(p - round(p)) < tol else (0, w - v)
+    return rules
+
+
+SCALES = (1e-30, 1e-16, 1e-9, 1e-6, 1e6, 1e12)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_scaled_data_gives_scaled_results(tg_app, name):
+    tol = TOLERANCE.get(name, 2e-6)
+    base = _run_case(tg_app, name, 1.0, 1.0)
+    rules = {
+        "x": _rules(base, _run_case(tg_app, name, 10.0, 1.0), tol),
+        "y": _rules(base, _run_case(tg_app, name, 1.0, 10.0), tol),
+    }
+    assert len(base) > 1
+    bad = []
+    for axis, k in [(axis, k) for axis in "xy" for k in SCALES]:
+        if axis == "x" and not any(any(r) for r in rules["x"].values()):
+            continue  # the case has no X data
+        if k < SMALLEST.get(name, 0.0):
+            continue
+        got = _run_case(tg_app, name, *((k, 1.0) if axis == "x" else (1.0, k)))
+        assert got.keys() == base.keys(), (axis, k)
+        for key, v in base.items():
+            p, c = rules[axis][key]
+            want = v * k**p + c * math.log10(k) if isinstance(v, float) else v
+            ok = got[key] == want
+            if not ok and isinstance(want, float) and isinstance(got[key], float):
+                ok = got[key] == pytest.approx(want, rel=tol, abs=1e-9 * k**p)
+            if not ok:
+                bad.append((axis, k, key, got[key], want))
+    assert not bad, bad[:12]
 
 
 # --------------------------------------------------------------------------------------------------

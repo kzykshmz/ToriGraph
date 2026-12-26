@@ -4650,7 +4650,12 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                     ss += dev * dev;
                 }
                 const double sd = std::sqrt(ss / double(N - 1));
-                sdF[size_t(d)] = (sd > 1e-15) ? sd : 1.0;
+                double maxAbs = 0.0;
+                for (int i = 0; i < N; ++i)
+                    maxAbs = std::max(maxAbs, std::fabs(rawX[size_t(i)][size_t(d)]));
+                // constant only if sd is rounding relative to the values, as in the dendrogram
+                sdF[size_t(d)] =
+                        (sd > 64.0 * std::numeric_limits<double>::epsilon() * maxAbs) ? sd : 1.0;
             }
             const int totalNodes = 2 * N - 1;
             struct HNode

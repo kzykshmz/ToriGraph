@@ -1169,6 +1169,14 @@ bool solveLinearLeastSquares(const std::vector<std::vector<double>> &basisRows,
     return status == GSL_SUCCESS;
 }
 
+// Size of a change of theta that matters in the rotated peak models: with X in m and Y in deg an
+// ellipse in the data is tilted by ~1e-9 rad, and derivative steps of 1e-8 rad were far too long
+// (the peak fits stopped at wrong heights and widths).
+double angleScale(double spanX, double spanY)
+{
+    return std::min(spanX, spanY) / std::max(spanX, spanY);
+}
+
 void buildInitialSurfaceParameters(SurfaceEvalContext &ctx, std::vector<double> &initOut)
 {
     const size_t n = ctx.z.size();
@@ -1247,7 +1255,10 @@ void buildInitialSurfaceParameters(SurfaceEvalContext &ctx, std::vector<double> 
                                           QStringLiteral("sigma_x"), QStringLiteral("sigma_y"),
                                           QStringLiteral("mu") };
         }
-        ctx.paramScales = { spanZ, spanZ, spanX, spanY, spanX, spanY, 1.0 };
+        ctx.paramScales = { spanZ, spanZ, spanX, spanY, spanX, spanY,
+                            ctx.model == GraphStatsAndSurfaceFit::PseudoVoigt2D
+                                    ? 1.0
+                                    : angleScale(spanX, spanY) };
 
         const bool positivePeak = (zMax - zMed) >= (zMed - zMin);
         const double z0 = positivePeak ? zP10 : zP90;
@@ -1384,10 +1395,12 @@ void buildInitialSurfaceParameters(SurfaceEvalContext &ctx, std::vector<double> 
             } else if (nm.compare(QStringLiteral("sx"), Qt::CaseInsensitive) == 0
                        || nm.compare(QStringLiteral("wx"), Qt::CaseInsensitive) == 0
                        || nm.compare(QStringLiteral("sigma_x"), Qt::CaseInsensitive) == 0) {
+                initOut[static_cast<size_t>(j)] = 0.18 * spanX;
                 ctx.paramScales[static_cast<size_t>(j)] = spanX;
             } else if (nm.compare(QStringLiteral("sy"), Qt::CaseInsensitive) == 0
                        || nm.compare(QStringLiteral("wy"), Qt::CaseInsensitive) == 0
                        || nm.compare(QStringLiteral("sigma_y"), Qt::CaseInsensitive) == 0) {
+                initOut[static_cast<size_t>(j)] = 0.18 * spanY;
                 ctx.paramScales[static_cast<size_t>(j)] = spanY;
             }
         }
@@ -1580,7 +1593,7 @@ runSurfaceFitCore(ApplicationWindow *app, SurfaceEvalContext &ctx, const QString
     // of size 1e-22 a perfect fit)
     const bool tssZero = Fit::sumOfSquaresNegligible(tss, sumSqZ);
     const bool rssZero = Fit::sumOfSquaresNegligible(rss, sumSqZ);
-    const bool nonTrivialJacobian = (jacMaxAbs > 1e-30) || rssZero;
+    const bool nonTrivialJacobian = (jacMaxAbs > 0.0) || rssZero;
     bool noProgress = false;
     if ((status == GSL_ETOLF || status == GSL_ETOLX || status == GSL_ETOLG) && nonTrivialJacobian) {
         status = GSL_SUCCESS;
@@ -1913,7 +1926,7 @@ void computeLillieforsKS(const std::vector<double> &sortedX, double mean, double
                          double &dOut, double &pOut)
 {
     const int n = static_cast<int>(sortedX.size());
-    if (n < 3 || sd <= 1e-30) {
+    if (n < 3 || !(sd > 0.0)) {
         dOut = 1.0;
         pOut = 0.0;
         return;
@@ -1973,7 +1986,7 @@ void computeAndersonDarlingStephens(const std::vector<double> &sortedX, double m
                                     double &a2StarOut, double &pOut)
 {
     const int n = static_cast<int>(sortedX.size());
-    if (n < 3 || sd <= 1e-30) {
+    if (n < 3 || !(sd > 0.0)) {
         a2StarOut = 1e6;
         pOut = 0.0;
         return;
@@ -2408,7 +2421,8 @@ Table *GraphStatsAndSurfaceFit::analyze2DPeaks(ApplicationWindow *app, Matrix *s
                                         QStringLiteral("sigma_x"), QStringLiteral("sigma_y"),
                                         QStringLiteral("theta") };
         patch.paramScales = { ampScale,    ampScale,    patch.spanX, patch.spanY,
-                              patch.spanX, patch.spanY, 1.0 };
+                              patch.spanX, patch.spanY,
+                              angleScale(patch.spanX, patch.spanY) };
 
         if (patch.z.size() >= 9) {
             gsl_multifit_function_fdf fdf;
@@ -2595,8 +2609,19 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
     const double diff = sxx - syy;
     const double disc = std::sqrt(std::max(0.0, 0.25 * diff * diff + sxy * sxy));
     const double lambda1 = std::max(0.0, 0.5 * trace + disc);
-    const double lambda2 = std::max(0.0, 0.5 * trace - disc);
-    const double phi = 0.5 * std::atan2(2.0 * sxy, diff);
+    // Smaller eigenvalue and angle without cancellation: with X in m and Y in MPa, trace / 2 - disc
+    // is 0 and the ellipse was drawn as a line.
+    const double lambda2 = (lambda1 > 0.0)
+            ? std::max(0.0, (sxx / lambda1) * syy - (sxy / lambda1) * sxy)
+            : 0.0;
+    const double hyp = std::hypot(diff, 2.0 * sxy);
+    double cosPhi = 1.0, sinPhi = 0.0; // of phi = atan2(2 sxy, diff) / 2
+    if (hyp > 0.0) {
+        const double big = std::sqrt(0.5 * (1.0 + std::fabs(diff) / hyp));
+        const double small = (sxy / hyp) / big;
+        cosPhi = (diff >= 0.0) ? big : std::fabs(small);
+        sinPhi = (diff >= 0.0) ? small : ((sxy < 0.0) ? -big : big);
+    }
 
     // Exact Hotelling T^2 / F_{2, n-2} scaling
     const double dn = static_cast<double>(n);
@@ -2607,8 +2632,6 @@ QwtPlotCurve *GraphStatsAndSurfaceFit::addConfidenceEllipse(ApplicationWindow *a
 
     const double semiA = scale * std::sqrt(lambda1);
     const double semiB = scale * std::sqrt(lambda2);
-    const double cosPhi = std::cos(phi);
-    const double sinPhi = std::sin(phi);
 
     constexpr int kPts = 121;
     std::vector<double> ex(kPts), ey(kPts);
@@ -5235,7 +5258,7 @@ GraphStatsAndSurfaceFit::runNormalityTest(ApplicationWindow *app, Table *srcTabl
                                       .arg(res.andersonDarlingA2, 0, 'f', 4);
 
         const double boxX = xDomainMin + 0.56 * (xDomainMax - xDomainMin);
-        const double boxY = std::max(0.1, 0.88 * peakY);
+        const double boxY = 0.88 * peakY;
         Legend *normBox =
                 addFramedBoxOnGraph(histogramGraphToOverlay, boxX, boxY, annot, QColor(20, 30, 50), 9);
         if (normBox)
@@ -5347,13 +5370,14 @@ MultiLayer *GraphStatsAndSurfaceFit::plotBlandAltman(ApplicationWindow *app, Tab
             g->setCurveSymbol(cIdx, sym);
         }
 
-        const double xSpan = std::max(1e-6, mMax - mMin);
+        const double mag = std::max({ std::fabs(mMin), std::fabs(mMax), std::fabs(dMin), std::fabs(dMax) });
+        const double xSpan = axisSpan(mMin, mMax, mag);
         const double xLo = mMin - 0.08 * xSpan;
         const double xHi = mMax + 0.24 * xSpan;
 
         const double yRawMin = std::min(dMin, loaLower);
         const double yRawMax = std::max(dMax, loaUpper);
-        const double ySpan = std::max(1e-6, yRawMax - yRawMin);
+        const double ySpan = axisSpan(yRawMin, yRawMax, mag);
         const double yLo = yRawMin - 0.18 * ySpan;
         const double yHi = yRawMax + 0.20 * ySpan;
 
@@ -5744,7 +5768,7 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
                     }
 
                     g->setLabelsTextFormat(Graph::Bottom, intTbl->column(1), 0, I - 1);
-                    const double ySpan = (yMaxPlot > yMinPlot) ? (yMaxPlot - yMinPlot) : 1.0;
+                    const double ySpan = axisSpan(yMinPlot, yMaxPlot, maxAbsOf(yVec));
                     g->setScale(QwtPlot::xBottom, 0.6, static_cast<double>(I) + 0.4, 1.0);
                     g->setScale(QwtPlot::yLeft, yMinPlot - 0.15 * ySpan, yMaxPlot + 0.22 * ySpan);
                     g->setXAxisTitle(colA->name());
@@ -6194,7 +6218,8 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
     // Preserve existing graph fonts/styles (no applyArialGraphFonts overwrite, B2-2)
     annotateGraph->replot();
 
-    const double ySpan = std::max(1e-6, yMaxAll - yMinAll);
+    const double ySpan =
+            axisSpan(yMinAll, yMaxAll, std::max(std::fabs(yMinAll), std::fabs(yMaxAll)));
     std::vector<double> groupX(static_cast<size_t>(K));
     for (int k = 0; k < K; ++k)
         groupX[static_cast<size_t>(k)] = static_cast<double>(k + 1);
@@ -6207,6 +6232,11 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
         bool fromSrcTable = false;
     };
     std::vector<CurveCandidate> dataCurves;
+    // Two groups at the same place: X equal up to the rounding of the mean X (an absolute 1e-6 put
+    // the brackets of groups at X = 1e-7, 2e-7, ... at 1, 2, ...).
+    auto sameX = [](double a, double b) {
+        return std::fabs(a - b) <= 1e-9 * std::max(std::fabs(a), std::fabs(b));
+    };
     const int nCurves = annotateGraph->curves();
     dataCurves.reserve(static_cast<size_t>(std::max(0, nCurves)));
     for (int ci = 0; ci < nCurves; ++ci) {
@@ -6283,9 +6313,7 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
             bool distinct = true;
             for (int a = 0; a < K && distinct; ++a) {
                 for (int b = a + 1; b < K; ++b) {
-                    if (std::fabs(matchedX[static_cast<size_t>(a)]
-                                  - matchedX[static_cast<size_t>(b)])
-                        < 1e-6) {
+                    if (sameX(matchedX[static_cast<size_t>(a)], matchedX[static_cast<size_t>(b)])) {
                         distinct = false;
                         break;
                     }
@@ -6322,9 +6350,8 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
                     bool distinct = true;
                     for (int a = 0; a < K && distinct; ++a) {
                         for (int b = a + 1; b < K; ++b) {
-                            if (std::fabs(axisMatchedX[static_cast<size_t>(a)]
-                                          - axisMatchedX[static_cast<size_t>(b)])
-                                < 1e-6) {
+                            if (sameX(axisMatchedX[static_cast<size_t>(a)],
+                                      axisMatchedX[static_cast<size_t>(b)])) {
                                 distinct = false;
                                 break;
                             }
@@ -6346,7 +6373,7 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
         for (int k = 0; k < K; ++k) {
             const double mx = dataCurves[static_cast<size_t>(k)].meanX;
             for (double prev : curveMeans) {
-                if (std::fabs(mx - prev) < 1e-6)
+                if (sameX(mx, prev))
                     distinctMeans = false;
             }
             curveMeans.push_back(mx);
@@ -6369,6 +6396,8 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
     }
     if (orderedPairs.empty())
         return;
+    const double xMinG = *std::min_element(groupX.begin(), groupX.end());
+    const double xMaxG = *std::max_element(groupX.begin(), groupX.end());
     std::stable_sort(orderedPairs.begin(), orderedPairs.end(),
                      [&](const std::tuple<int, int, double> &lhs,
                          const std::tuple<int, int, double> &rhs) {
@@ -6376,16 +6405,14 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
                                                         - groupX[size_t(std::get<0>(lhs))]);
                          const double spanR = std::fabs(groupX[size_t(std::get<1>(rhs))]
                                                         - groupX[size_t(std::get<0>(rhs))]);
-                         if (std::fabs(spanL - spanR) > 1e-6)
+                         if (std::fabs(spanL - spanR) > 1e-6 * (xMaxG - xMinG))
                              return spanL < spanR;
                          return groupX[size_t(std::get<0>(lhs))]
                                  < groupX[size_t(std::get<0>(rhs))];
                      });
 
     // Pack horizontally non-overlapping brackets into the same vertical tier (B2-2)
-    const double xMinG = *std::min_element(groupX.begin(), groupX.end());
-    const double xMaxG = *std::max_element(groupX.begin(), groupX.end());
-    const double minGroupGap = (K > 1) ? std::max(1e-6, (xMaxG - xMinG) / double(K - 1)) : 1.0;
+    const double minGroupGap = (xMaxG > xMinG) ? (xMaxG - xMinG) / double(K - 1) : 1.0;
     const double horizPad = 0.08 * minGroupGap;
 
     std::vector<std::vector<std::pair<double, double>>> laneIntervals;
@@ -6456,10 +6483,10 @@ void annotateBracketsOnGraph(Graph *annotateGraph, int K, double yMinAll, double
     const double curXHi = xDiv ? std::max(xDiv->lowerBound(), xDiv->upperBound())
                                : (static_cast<double>(K) + 0.5);
     const double xLo = xIsTextCat ? std::min(curXLo, std::min(0.5, xMinG - 0.5))
-                                  : std::min(curXLo, xMinG - 0.55);
+                                  : std::min(curXLo, xMinG - 0.55 * std::min(1.0, minGroupGap));
     const double xHi = xIsTextCat
             ? std::max(curXHi, std::max(static_cast<double>(K) + 0.5, xMaxG + 0.5))
-            : std::max(curXHi, xMaxG + 0.55);
+            : std::max(curXHi, xMaxG + 0.55 * std::min(1.0, minGroupGap));
 
     const double curYLo = yDiv ? std::min(yDiv->lowerBound(), yDiv->upperBound())
                                : (yMinAll - 0.05 * ySpan);
@@ -7013,11 +7040,11 @@ GraphStatsAndSurfaceFit::WeibullPlotResult GraphStatsAndSurfaceFit::plotWeibullP
             double w = x, v = x;
             double fx = objectiveRss(x), fw = fx, fv = fx;
             double dStep = 0.0, eStep = 0.0;
-            const double tol = std::max(1e-12, 1e-11 * gammaMax);
 
             for (int iter = 0; iter < 64; ++iter) {
                 const double xm = 0.5 * (aBrk + bBrk);
-                const double tol1 = tol * std::fabs(x) + 1e-15;
+                // Relative to the data: absolute terms made gamma, and so m, depend on the unit.
+                const double tol1 = 1e-10 * std::fabs(x) + 1e-12 * gammaMax;
                 const double tol2 = 2.0 * tol1;
                 if (std::fabs(x - xm) <= (tol2 - 0.5 * (bBrk - aBrk)))
                     break;
@@ -7726,7 +7753,7 @@ GraphStatsAndSurfaceFit::OutlierTestResult GraphStatsAndSurfaceFit::runOutlierTe
         std::sort(sorted.begin(), sorted.end(),
                   [](const Obs &a, const Obs &b) { return a.val < b.val; });
         const double span = sorted.back().val - sorted.front().val;
-        if (span <= 1e-30)
+        if (!(span > 0.0))
             return res;
 
         const double qLow = (sorted[1].val - sorted[0].val) / span;
@@ -8401,11 +8428,11 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
             ssD += (d - meanD) * (d - meanD);
         const double sdD = std::sqrt(ssD / static_cast<double>(m - 1));
         const double seD = sdD / std::sqrt(static_cast<double>(m));
-        if (seD > 1e-30) {
+        if (seD > 0.0) {
             testStat = meanD / seD;
             pVal = std::clamp(2.0 * gsl_cdf_tdist_Q(std::fabs(testStat), static_cast<double>(m - 1)),
                               0.0, 1.0);
-        } else if (std::fabs(meanD) > 1e-30) {
+        } else if (std::fabs(meanD) > 0.0) {
             testStat = (meanD > 0.0) ? 1e6 : -1e6;
             pVal = 0.0;
         }
@@ -8505,7 +8532,7 @@ MultiLayer *GraphStatsAndSurfaceFit::plotPairedComparison(
                             QColor(20, 25, 35), true, true, true);
         }
 
-        const double ySpan = std::max(1e-6, yMax - yMin);
+        const double ySpan = axisSpan(yMin, yMax, std::max(std::fabs(yMin), std::fabs(yMax)));
         const double yBar = yMax + 0.12 * ySpan;
         const double tickH = 0.035 * ySpan;
         addLineSegmentOnGraph(g, 1.0, yBar - tickH, 1.0, yBar, QColor(25, 25, 25), 2);
@@ -9677,8 +9704,8 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
             const double xi = pts[static_cast<size_t>(i)].first;
             const double yi = pts[static_cast<size_t>(i)].second;
             const double ri = yi - (pbIntercept + pbSlope * xi);
-            const double di = (pbSlope >= 0.0)
-                    ? ((yi + xi / std::max(1e-12, pbSlope) - pbIntercept) / 2.0)
+            const double di = (pbSlope > 0.0)
+                    ? ((yi + xi / pbSlope - pbIntercept) / 2.0)
                     : (xi + pbSlope * (yi - pbIntercept));
             cusumItems[static_cast<size_t>(i)] = { di, ri };
             if (ri > resTol)
@@ -9906,7 +9933,7 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
             yMin = std::min(yMin, pr.second);
             yMax = std::max(yMax, pr.second);
         }
-        const double xSpan = std::max(1e-6, xMax - xMin);
+        const double xSpan = axisSpan(xMin, xMax, pbMaxAbsX);
         const double xLineMin = xMin - 0.04 * xSpan;
         const double xLineMax = xMax + 0.04 * xSpan;
         const bool pbHasPlottableLine = pbHasFiniteLine
@@ -10058,7 +10085,7 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
                     allMaxY = std::max({ allMaxY, pbIntercept + pbSlope * xLineMin,
                                          pbIntercept + pbSlope * xLineMax });
                 }
-                const double ySpan = std::max(1e-6, allMaxY - allMinY);
+                const double ySpan = axisSpan(allMinY, allMaxY, std::max(pbMaxAbsX, pbMaxAbsY));
                 auto fmtPb = [](double v, int prec = 4) -> QString {
                     return std::isfinite(v) ? QString::number(v, 'g', prec)
                                             : QStringLiteral("N/A");

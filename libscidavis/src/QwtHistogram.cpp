@@ -94,7 +94,8 @@ void computeNiceHistogramBins(double minVal, double maxVal, int sampleCount, dou
             outBinSize = 0.2;
             return;
         }
-        const double pad = qMax(1e-6, 0.05 * std::fabs(minVal));
+        // Relative to the value (1e-6 made bins of 1e-6 for equal values of 1e-9); 1e-6 only for 0.
+        const double pad = (minVal != 0.0) ? 0.05 * std::fabs(minVal) : 1e-6;
         const double candBegin = minVal - pad;
         const double candEnd = maxVal + pad;
         if (std::isfinite(candBegin) && std::isfinite(candEnd)
