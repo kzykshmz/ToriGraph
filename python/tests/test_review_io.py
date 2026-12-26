@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import ast
+import os
+import stat
 import time
 import zipfile
 from pathlib import Path
@@ -291,3 +293,23 @@ def test_excel_times_keep_their_milliseconds(fresh_app: tg.Session, tmp_path: Pa
     book = _write_xlsx(tmp_path / "s.xlsx", rows([day, day + 1 / 86400]), "yyyy/mm/dd hh:mm:ss")
     values = fresh_app.import_xlsx(book)[0].get_column("t")
     assert values == ["2024-01-05 12:00:00", "2024-01-05 12:00:01"]
+
+
+@pytest.mark.parametrize("name", ["ro.sciprj", "ro.sciprj.gz"])
+def test_read_only_project_is_not_replaced(fresh_app: tg.Session, tmp_path: Path, name: str) -> None:
+    app = fresh_app
+    t = app.create_table({"x": [1.0, 2, 3]}, name="T")
+    prj = tmp_path / name
+    app.save_project(prj)
+    content = prj.read_bytes()
+    prj.chmod(stat.S_IREAD)
+    t.set_column("x", [7.0, 8, 9])
+    with pytest.raises(tg.ToriGraphError, match="read-only"):
+        app.save_project(prj)
+    assert prj.read_bytes() == content
+    assert not os.access(prj, os.W_OK)
+    assert [p.name for p in tmp_path.iterdir()] == [name]
+    prj.chmod(stat.S_IREAD | stat.S_IWRITE)
+    app.save_project(prj)
+    app.open_project(prj, force=True)
+    assert app.table("T").get_column("x") == [7.0, 8.0, 9.0]

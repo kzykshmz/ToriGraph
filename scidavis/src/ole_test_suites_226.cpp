@@ -632,6 +632,40 @@ void doubleYTemplate226()
              "226j: the logarithmic scale of the left axis went to the right one");
 }
 
+//! A project file marked read-only is left alone and the save fails.
+void readOnlyProject226(ApplicationWindow *mw)
+{
+    QTemporaryDir dir;
+    Table *t = mw->newTable(QStringLiteral("R226"), 2, 2);
+    for (const char *name : { "ro226.sciprj", "ro226.sciprj.gz" }) {
+        const QString prj = dir.filePath(name);
+        check226(mw->writeProjectFile(mw->projectFolder(), prj), "226k: first save");
+        const QByteArray content = readAll226(prj);
+        const QStringList files = QDir(dir.path()).entryList(QDir::Files);
+        QFile f(prj);
+        check226(f.setPermissions(QFile::ReadOwner | QFile::ReadUser), "226k: mark read-only");
+        QElapsedTimer time;
+        time.start();
+        bool saved = true;
+        QStringList messages;
+        drive226("226k: save", [&]() { saved = mw->writeProjectFile(mw->projectFolder(), prj); },
+                 [](QDialog *dlg) { dlg->reject(); }, &messages);
+        check226(!saved, "226k: saving to a read-only file reported success");
+        check226(time.elapsed() < 1500, "226k: the refusal took seconds");
+        check226(messages.size() <= 1
+                         && (messages.isEmpty() ? ApplicationWindow::isNonInteractiveContext(mw)
+                                                : messages[0].contains(name)),
+                 "226k: message to the user");
+        check226(readAll226(prj) == content && !QFileInfo(prj).isWritable(),
+                 "226k: the read-only file was replaced");
+        check226(QDir(dir.path()).entryList(QDir::Files) == files, "226k: files left behind");
+        f.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadUser
+                         | QFile::WriteUser);
+        check226(mw->writeProjectFile(mw->projectFolder(), prj), "226k: save again");
+    }
+    close226(t);
+}
+
 //! A table made from a .qtt shows its numbers and dates like the original.
 void tableTemplate226()
 {
@@ -701,6 +735,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     matrixTemplate226();
     doubleYTemplate226();
     tableTemplate226();
+    readOnlyProject226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

@@ -4210,6 +4210,10 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         if (QFileInfo(finalPath).exists() && QFileInfo(finalPath).isDir())
             throwInvalidParams(
                     QStringLiteral("Output project 'path' is an existing directory: %1").arg(finalPath));
+        if (QFileInfo::exists(finalPath) && !QFileInfo(finalPath).isWritable())
+            throwRpcRuntime(QStringLiteral("Project file '%1' is marked read-only; it has not "
+                                           "been changed.")
+                                    .arg(finalPath));
 
         if (!snapshot)
             sanitizeAllProjectFunctionCurves(d_app);

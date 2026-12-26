@@ -6752,6 +6752,19 @@ bool ApplicationWindow::saveFolder(Folder *folder, const QString &fn)
  */
 bool ApplicationWindow::writeProjectFile(Folder *folder, const QString &projectPath)
 {
+    // Replacing by rename also works on a file marked read-only and would drop the mark.
+    const QFileInfo target(projectPath);
+    if (target.exists() && !target.isWritable()) {
+        if (!isNonInteractiveContext(this)) {
+            SafeModal::critical(
+                    this, tr("Project not saved"),
+                    tr("<html>The file <em>%1</em> is marked read-only and has not been "
+                       "changed.<br><br>Please use \"Save Project As\" with a different "
+                       "name.</html>")
+                            .arg(QDir::toNativeSeparators(projectPath).toHtmlEscaped()));
+        }
+        return false;
+    }
     if (!projectPath.endsWith(QLatin1String(".gz"), Qt::CaseInsensitive))
         return saveFolder(folder, projectPath);
 
