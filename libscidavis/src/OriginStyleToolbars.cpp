@@ -546,6 +546,8 @@ void OriginStyleUiManager::buildOriginToolbars()
 
         if (!iconId.isEmpty()) {
             btn->setIcon(IconLoader::duotoneIcon(iconId, iconSz.width(), false));
+            // Keeps upgradeAllWindowIcons() from guessing another icon from the tooltip.
+            btn->setProperty("_tg_duotone_id", iconId);
         } else if (act && !act->icon().isNull()) {
             btn->setIcon(act->icon());
         }
@@ -590,8 +592,10 @@ void OriginStyleUiManager::buildOriginToolbars()
         btn->setFocusPolicy(Qt::NoFocus);
         btn->setIconSize(iconSz);
         btn->setCheckable(checkable);
-        if (!iconId.isEmpty())
+        if (!iconId.isEmpty()) {
             btn->setIcon(IconLoader::duotoneIcon(iconId, iconSz.width(), false));
+            btn->setProperty("_tg_duotone_id", iconId);
+        }
         if (onClick)
             QObject::connect(btn, &QToolButton::clicked, btn, [onClick]() { onClick(); });
         tb->addWidget(btn);
@@ -1269,7 +1273,8 @@ void OriginStyleUiManager::buildOriginToolbars()
                    QStringLiteral("OriginTb2D_Panel4Btn"), QStringLiteral("plot-panel-4"),
                    tr("4-Panel Plot"));
     addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotStackedLayers,
-                   QStringLiteral("OriginTb2D_StackPanelBtn"), QString(), tr("Multi-Panel Stack"));
+                   QStringLiteral("OriginTb2D_StackPanelBtn"), QStringLiteral("layer-arrange"),
+                   tr("Multi-Panel Stack"));
     d_tb_2dgraphs->addSeparator();
 
     addMirroredBtn(d_tb_2dgraphs, d_app->actionPlotPie, QStringLiteral("OriginTb2D_PieBtn"),
@@ -1292,7 +1297,7 @@ void OriginStyleUiManager::buildOriginToolbars()
     addMirroredBtn(d_tb_graph, d_app->actionAddLayer, QStringLiteral("OriginTbGraph_AddLayerBtn"),
                    QString(), tr("Add Layer"));
     addMirroredBtn(d_tb_graph, d_app->actionAddLinkedLayer,
-                   QStringLiteral("OriginTbGraph_LinkedLayerBtn"), QString(),
+                   QStringLiteral("OriginTbGraph_LinkedLayerBtn"), QStringLiteral("layer-linked"),
                    tr("Add Linked Top-Right Layer"));
     addMirroredBtn(d_tb_graph, d_app->actionAddInsetLayer,
                    QStringLiteral("OriginTbGraph_InsetLayerBtn"), QString(), tr("Add Inset Layer"));
