@@ -4681,6 +4681,14 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         ScopedNewMultiLayerGuard mlGuard(d_app, ml);
         Graph *g = ml->activeGraph() ? ml->activeGraph() : ml->addLayer();
         g->setProperty("_toriIsPolarPlot", true);
+        const int polarStyle = parsePlotStyle(
+                optionalJsonString(params, QStringLiteral("style")), Graph::Line);
+        if (polarStyle != Graph::Line && polarStyle != Graph::Scatter
+            && polarStyle != Graph::LineSymbols) {
+            throwInvalidParams(QStringLiteral(
+                    "plot.polar style must be 'line', 'scatter' or 'line_symbol'."));
+        }
+
 
         auto plotPolarSeries = [&](auto *graphPtr) {
             using GType = std::remove_pointer_t<decltype(graphPtr)>;
@@ -4718,9 +4726,19 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
 
                 if constexpr (HasGraphSetupPolarPlot<GType>::value) {
                     graphPtr->setupPolarPlot(thVec, rVec, sLabel, thetaInRad);
-                    if (graphPtr->curves() > 0)
-                        applyInlineCurveStyleParams(graphPtr, graphPtr->curves() - 1, params,
-                                                    rIdxs.size() == 1);
+                    if (graphPtr->curves() > 0) {
+                        const int ci = graphPtr->curves() - 1;
+                        QwtPlotCurve *pc = graphPtr->curve(ci);
+                        if (pc && polarStyle != Graph::Line) {
+                            const QColor col = pc->pen().color();
+                            const int size = qMax(3, d_app->defaultSymbolSize);
+                            pc->setSymbol(QwtSymbol(QwtSymbol::Ellipse, QBrush(col), QPen(col),
+                                                    QSize(size, size)));
+                            if (polarStyle == Graph::Scatter)
+                                pc->setStyle(QwtPlotCurve::NoCurve);
+                        }
+                        applyInlineCurveStyleParams(graphPtr, ci, params, rIdxs.size() == 1);
+                    }
                     ++validSeries;
                 } else {
                     auto *cx = new Column(QStringLiteral("Polar_X"), SciDAVis::ColumnMode::Numeric);
@@ -4743,9 +4761,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         delete cy;
                         continue;
                     }
-                    const int cStyle = parsePlotStyle(
-                            optionalJsonString(params, QStringLiteral("style")), Graph::Line);
-                    graphPtr->insertCurve(pTbl, pTbl->colName(0), pTbl->colName(1), cStyle, 0,
+                    graphPtr->insertCurve(pTbl, pTbl->colName(0), pTbl->colName(1), polarStyle, 0,
                                           thVec.size() - 1);
                     const int ci = graphPtr->curves() - 1;
                     if (ci >= 0) {
