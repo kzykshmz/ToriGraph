@@ -3235,7 +3235,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         QwtPlotCurve *addedCurve = (g->curves() > 0) ? g->curve(g->curves() - 1) : nullptr;
         if (addedRightY && addedCurve) {
             addedCurve->setYAxis(QwtPlot::yRight);
-            g->enableAxis(QwtPlot::yRight, true);
+            if (!g->isPolarPlot() && !g->isTernaryPlot()) // these draw their own axes
+                g->enableAxis(QwtPlot::yRight, true);
             if (auto *sd = g->plotWidget() ? g->plotWidget()->axisScaleDraw(QwtPlot::yRight)
                                            : nullptr) {
                 sd->enableComponent(QwtAbstractScaleDraw::Labels, true);

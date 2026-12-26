@@ -1452,8 +1452,10 @@ void Graph::setCurveAxes(int curveIndex, int xAxis, int yAxis)
     }
 
     auto ensureOppositeAxisVisible = [&](int secAxis, int primAxis) {
-        enableAxis(secAxis, true);
-        setAxisBackboneVisible(secAxis, true);
+        if (!d_is_polar && !d_is_ternary) { // these draw their own axes
+            enableAxis(secAxis, true);
+            setAxisBackboneVisible(secAxis, true);
+        }
         if (QwtScaleDraw *sd = d_plot->axisScaleDraw(secAxis))
             sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
         if (ScaleDraw *s = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(secAxis))) {
@@ -1700,9 +1702,6 @@ void Graph::updatePlot()
     if (d_is_ternary) {
         d_plot->setAxisScale(QwtPlot::xBottom, -0.24, 1.24, 0.2);
         d_plot->setAxisScale(QwtPlot::yLeft, -0.25, 1.23, 0.2);
-        for (int i = 0; i < QwtPlot::axisCnt; i++)
-            d_plot->enableAxis(i, false);
-        drawAxesBackbones(false);
     } else if (d_is_polar) {
         double xLo = 0.0, xHi = 0.0, yLo = 0.0, yHi = 0.0;
         if (d_polar_view_set) {
@@ -1715,9 +1714,6 @@ void Graph::updatePlot()
         }
         d_plot->setAxisScale(QwtPlot::xBottom, xLo, xHi);
         d_plot->setAxisScale(QwtPlot::yLeft, yLo, yHi);
-        for (int i = 0; i < QwtPlot::axisCnt; i++)
-            d_plot->enableAxis(i, false);
-        drawAxesBackbones(false);
     } else if (isPoleFigurePlot()) {
         d_plot->enableAxis(QwtPlot::xBottom, false);
         d_plot->enableAxis(QwtPlot::yLeft, false);

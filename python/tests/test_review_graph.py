@@ -598,3 +598,37 @@ def test_stacked_bars_leave_out_rows_without_x(rt: RoundTrip, horizontal: bool) 
         rt.app.create_table("Num", data={"n": [1, 2, 3], "A": [1, 2, 3], "B": [4, 5, 6]}), 0, [1, 2]
     )
     assert g.inspect()["layers"][0]["curves"][0]["points"] == 3
+
+
+@pytest.mark.parametrize("kind", ["polar", "ternary"])
+def test_axes_shown_on_a_polar_or_ternary_plot_survive_a_curve_change(
+    rt: RoundTrip, kind: str
+) -> None:
+    """R3 lead-4: adding or removing a curve switched the axes off again."""
+    name = f"ax_{kind}"
+    if kind == "polar":
+        rt.app.plot_polar(rt.table, "x", "y", graph_name=name)
+    else:
+        rt.app.plot_ternary(rt.table, "x", "y", "y2", graph_name=name)
+    g = rt.app.graph(name)
+
+    def shown() -> List[Any]:
+        axes = (rt.axis(name, a) for a in ("x", "y", "right", "top"))
+        return [[a["enabled"], a["show_ticks"]] for a in axes]
+
+    def add_and_remove() -> List[Any]:
+        seen = []
+        for right in (False, True):
+            g.add_curve(rt.table, "y3", "x", right_axis=right)
+            seen.append(shown())
+        rt.app.call("plot.remove_curve", graph=name, curve=0)
+        return seen + [shown()]
+
+    off = [[False, False]] * 4
+    assert shown() == off
+    assert add_and_remove() == [off] * 3
+    for axis in ("x", "y"):
+        rt.app.call("graph.set_axis", graph=name, axis=axis, enabled=True)
+    chosen = shown()
+    assert chosen[:2] == [[True, True]] * 2
+    assert add_and_remove() == [chosen] * 3
