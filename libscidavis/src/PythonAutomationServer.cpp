@@ -4506,8 +4506,12 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
             // Categories and colour scales (that of a hidden map too) have no minor ticks here.
             Spectrogram *axisMap = firstSpectrogramOn(lg);
-            const bool colorAxis = lg->hasColorScaleOnAxis(ax)
+            bool colorAxis = lg->hasColorScaleOnAxis(ax)
                     || (axisMap && axisMap->colorScaleAxis() == ax);
+            for (int ci = 0; ax == QwtPlot::yRight && !colorAxis && ci < lg->curves(); ++ci) {
+                const auto *dc = dynamic_cast<DataCurve *>(lg->curve(ci));
+                colorAxis = dc && dc->hasPointColorMap();
+            }
             if (enabled && cats.isEmpty() && !colorAxis
                 && (majStyle == int(ScaleDraw::Both)
                     || minTickStyles.value(ax, majStyle) != majStyle))

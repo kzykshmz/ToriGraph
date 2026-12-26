@@ -142,8 +142,9 @@ def test_import_xlsx_keeps_header_above_missing_rows(tg_app, tmp_path: Path, tok
 
 
 def test_paste_tsv_keeps_missing_first_row(tg_app):
-    t = tg_app.paste_tsv("a\tb\nNaN\tNaN\n1\t2\n")
-    assert (t.get_column("a")[:3], t.get_column("b")[:3]) == ([None, 1, None], [None, 2, None])
+    # Without a name the text goes into the active worksheet, whichever test left one behind.
+    t = tg_app.paste_tsv("a\tb\nNaN\tNaN\n1\t2\n", name="Pasted")
+    assert (t.get_column("a")[:2], t.get_column("b")[:2]) == ([None, 1], [None, 2])
 
 
 def test_pareto_table_keeps_the_column_name(tg_app):

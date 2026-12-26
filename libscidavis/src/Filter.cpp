@@ -428,7 +428,11 @@ void Filter::attachToSourceAxes(QwtPlotItem *item, const QwtPlotCurve *source) c
     // d_curve は別の層の曲線や消えた曲線のこともあるので、この層にあるときだけ合わせる。
     if (d_graph->curveIndex(const_cast<QwtPlotCurve *>(source)) < 0)
         return;
+    if (item->xAxis() == source->xAxis() && item->yAxis() == source->yAxis())
+        return;
     item->setAxis(source->xAxis(), source->yAxis());
+    // 挿入した直後は左軸の曲線だったので、左軸の自動の題が消えている。
+    d_graph->refreshAutoAxisTitlesFromColumns();
 }
 
 QwtPlotCurve *Filter::addResultCurve(const std::vector<double> &x, const std::vector<double> &y)

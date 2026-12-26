@@ -370,7 +370,11 @@ void CurveMathTools::attachToSourceAxes(Graph *g, QwtPlotCurve *result, const Qw
     // 元の曲線がこの層にあるときだけ合わせる（別の層の曲線や消えた曲線の軸は使わない）。
     if (g->curveIndex(const_cast<QwtPlotCurve *>(source)) < 0)
         return;
+    if (result->xAxis() == source->xAxis() && result->yAxis() == source->yAxis())
+        return;
     result->setAxis(source->xAxis(), source->yAxis());
+    // 挿入した直後は左軸の曲線だったので、左軸の自動の題が消えている。
+    g->refreshAutoAxisTitlesFromColumns();
 }
 
 QwtPlotCurve *CurveMathTools::simpleCurveMath(ApplicationWindow *app, Graph *g,

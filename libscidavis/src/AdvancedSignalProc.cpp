@@ -4132,6 +4132,8 @@ QwtPlotCurve *AdvancedSignalProc::fourierSelfDeconvolve(
         resCurve->setPen(QPen(QColor(195, 30, 65), 2.0, Qt::SolidLine));
         if (srcCurve)
             resCurve->setAxis(srcCurve->xAxis(), srcCurve->yAxis());
+        // The curve was on the left axis while it was inserted, which cleared the title there.
+        g->refreshAutoAxisTitlesFromColumns();
     }
     g->updatePlot();
     return resCurve;
