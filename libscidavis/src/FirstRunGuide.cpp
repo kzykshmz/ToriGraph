@@ -141,7 +141,6 @@ FirstRunGuideCard::FirstRunGuideCard(MultiLayer *graph) : QFrame(graph), d_graph
             "QFrame#FirstRunGuideCard { background: #EFF6FF; border: 1px solid #93C5FD;"
             " border-radius: 8px; }"
             "QFrame#FirstRunGuideCard QLabel { background: transparent; border: none; }"
-            "QFrame#FirstRunGuideCard QCheckBox { background: transparent; }"
             "QFrame#FirstRunGuideCard QPushButton { padding: 2px 10px; }"));
     auto *layout = new QVBoxLayout(this);
     layout->setContentsMargins(12, 10, 12, 10);
