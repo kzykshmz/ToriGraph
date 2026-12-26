@@ -20,7 +20,7 @@ This document summarizes the licenses of upstream code and third-party libraries
 | Component | License | Source / Notes |
 | --- | --- | --- |
 | **SciDAVis** | GPL-2.0-or-later | https://github.com/SciDAVis/scidavis — Base codebase for ToriGraph. All original copyright notices and credits are preserved. |
-| **QtiPlot** (0.9-rc2 ancestor) | GPL-2.0-or-later | Historical ancestor of SciDAVis; original contributors are credited in [README.md](README.md). |
+| **QtiPlot** (0.9-rc2 ancestor) | GPL-2.0-or-later | Historical ancestor of SciDAVis; original contributors are credited in [docs/credits.md](docs/credits.md). |
 
 ---
 
