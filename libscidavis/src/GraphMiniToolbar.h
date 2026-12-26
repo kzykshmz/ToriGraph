@@ -308,6 +308,8 @@ private:
     QList<QHBoxLayout *> d_extra_rows;
     int d_emphasized_band = 0; //!< 0 = none, 1 = primary band, 2 = secondary band
     QTimer *d_popup_timer;
+    QTimer *d_activation_timer = nullptr; //!< ends d_activating
+    QTimer *d_background_timer = nullptr; //!< hides the bar when the application stays inactive
     TargetType d_target;
     QPointer<Graph> d_graph;
     int d_axis_id;

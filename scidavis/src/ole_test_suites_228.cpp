@@ -14,6 +14,7 @@
 #include "FilterDialog.h"
 #include "FirstRunGuide.h"
 #include "GraphInspectorDock.h"
+#include "GraphMiniToolbar.h"
 #include "InterpolationDialog.h"
 #include "LayerDialog.h"
 #include "Legend.h"
@@ -832,6 +833,78 @@ void japaneseMessages228(ApplicationWindow *w)
              qPrintable(QStringLiteral("228n: message for a limit that is no number: ") + reason));
     qApp->setProperty("torigraph_noninteractive", nonInteractive);
 }
+
+// 228q: the graph toolbar is not dismissed by what an earlier focus change left behind.
+void miniToolbarStaleChecks228(ApplicationWindow *w)
+{
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    const bool enabled = GraphMiniToolbar::isMiniToolbarEnabled();
+    qApp->setProperty("torigraph_noninteractive", false);
+    GraphMiniToolbar::setMiniToolbarEnabled(true);
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("MiniBar228"));
+    GraphMiniToolbar *bar = GraphMiniToolbar::instance();
+    auto show = [&]() {
+        Graph *g = ml->activeGraph();
+        bar->popupForAxis(g, QwtPlot::xBottom, g->mapToGlobal(QPoint(40, 40)), false);
+        QMetaObject::invokeMethod(bar, "onPopupTimerTimeout", Qt::DirectConnection);
+        return bar->isVisible();
+    };
+    auto pumpUntil = [](const QElapsedTimer &since, int ms) {
+        while (since.elapsed() < ms)
+            QApplication::processEvents(QEventLoop::AllEvents, 5);
+    };
+
+    // The end of the first Alt+F10 (400 ms) must not count for the second one. A run in which
+    // the machine was too slow to look between the two ends says nothing and is repeated.
+    bool looked = false, kept = false;
+    for (int attempt = 0; attempt < 10 && !looked; ++attempt) {
+        QElapsedTimer first, second;
+        first.start();
+        const bool entered = show() && bar->enterKeyboardFocus();
+        bar->leaveKeyboardFocus(true);
+        pumpUntil(first, 300);
+        second.start();
+        const bool again = show() && bar->enterKeyboardFocus();
+        pumpUntil(first, 450);
+        looked = entered && again && second.elapsed() < 350;
+        // What the main window does while the activation moves to the bar.
+        bar->cancelScheduledAndHide();
+        kept = bar->isVisible();
+        bar->leaveKeyboardFocus(true);
+        pump228();
+    }
+    check228(looked, "228q: setup (keyboard focus twice)");
+    check228(kept, "228q: the first Alt+F10 ended the protection of the second one");
+
+#ifdef Q_OS_WIN
+    // A deactivation reported while the bar had the keyboard must not hide a later popup.
+    looked = kept = false;
+    for (int attempt = 0; attempt < 10 && !looked; ++attempt) {
+        const bool entered = show() && bar->enterKeyboardFocus();
+        QElapsedTimer reported;
+        reported.start();
+        QEvent deactivate(QEvent::ApplicationDeactivate);
+        QApplication::sendEvent(qApp, &deactivate);
+        bar->leaveKeyboardFocus(true);
+        pumpUntil(reported, 150);
+        ::SetFocus(nullptr); // no active window for a moment, as while the activation moves
+        pumpUntil(reported, 250);
+        const bool shown = show() && reported.elapsed() < 390;
+        pumpUntil(reported, 480);
+        looked = entered && shown && QGuiApplication::applicationState() != Qt::ApplicationActive;
+        kept = bar->isVisible();
+        bar->cancelScheduledAndHide();
+        QApplication::setActiveWindow(w);
+        w->activateWindow();
+        pump228();
+    }
+    check228(looked, "228q: setup (popup without an active window)");
+    check228(kept, "228q: an old deactivation hid a new toolbar");
+#endif
+    GraphMiniToolbar::setMiniToolbarEnabled(enabled);
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+    ml->askOnCloseEvent(false);
+}
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -863,6 +936,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         usageTabs228(w, lang);
         recalcBadge228(w, lang);
         pageSize228(w);
+        miniToolbarStaleChecks228(w);
         inspectorUndo228(w);
         presetUndoZoom228(w);
         textIsNotTex228(w);
