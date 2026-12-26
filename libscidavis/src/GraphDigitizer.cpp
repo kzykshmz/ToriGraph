@@ -628,6 +628,26 @@ private:
     QPointF d_panLast;
 };
 
+//! Word-wrapped label that keeps the height its text needs; inside the splitter the layouts do
+//! not pass heightForWidth() on, and the wrapped text was cut off.
+class WrappedLabel : public QLabel
+{
+public:
+    using QLabel::QLabel;
+    void fitHeight()
+    {
+        setMinimumHeight(0); // heightForWidth() never goes below the minimum
+        setMinimumHeight(qMax(0, heightForWidth(width())));
+    }
+
+protected:
+    void resizeEvent(QResizeEvent *e) override
+    {
+        QLabel::resizeEvent(e);
+        fitHeight();
+    }
+};
+
 class DigitizerDialog : public QDialog
 {
 public:
@@ -664,7 +684,6 @@ public:
 
         // Right control panel
         QWidget *sidePanel = new QWidget(split);
-        sidePanel->setMinimumWidth(340);
         QVBoxLayout *sideLay = new QVBoxLayout(sidePanel);
         sideLay->setContentsMargins(6, 0, 0, 0);
 
@@ -733,7 +752,7 @@ public:
         d_cbScaleY->addItem(tr("Log10"), true);
         calForm->addRow(tr("Y Axis Scale:"), d_cbScaleY);
 
-        d_lblCalWarning = new QLabel(grpCal);
+        d_lblCalWarning = new WrappedLabel(grpCal);
         d_lblCalWarning->setWordWrap(true);
         d_lblCalWarning->setStyleSheet(QStringLiteral("color: #B91C1C; font-weight: bold;"));
         calForm->addRow(d_lblCalWarning);
@@ -821,6 +840,12 @@ public:
         expBtns->addWidget(btnExportBoth);
         expBtns->addWidget(btnClose);
         sideLay->addLayout(expBtns);
+
+        // Wide enough for the longest row in the current language and font.
+        const QList<QWidget *> sideWidgets = sidePanel->findChildren<QWidget *>();
+        for (QWidget *sw : sideWidgets)
+            sw->ensurePolished();
+        sidePanel->setMinimumWidth(qMax(340, sidePanel->minimumSizeHint().width()));
 
         split->addWidget(sidePanel);
         split->setStretchFactor(0, 3);
@@ -970,6 +995,12 @@ public:
         if (!self)
             return;
         refreshCalibrationAndPreview();
+
+        // Lay the panel out once, so that the window opens high enough for the whole warning.
+        sidePanel->resize(sidePanel->minimumWidth(), sidePanel->sizeHint().height());
+        sideLay->activate();
+        calForm->activate();
+        d_lblCalWarning->fitHeight();
     }
 
 private:
@@ -1302,6 +1333,8 @@ private:
             const QString warn = calibrationWarningMessage(cal);
             d_lblCalWarning->setText(warn);
             d_lblCalWarning->setVisible(!warn.isEmpty());
+            if (d_lblCalWarning->isVisible())
+                d_lblCalWarning->fitHeight();
         }
 
         const QVector<OrderedPoint> ordered = currentOrderedDataPoints();
@@ -1375,7 +1408,7 @@ private:
     QLabel *d_lblModeStatus = nullptr;
     QLabel *d_lblZoom = nullptr;
     QLabel *d_lblCursorReadout = nullptr;
-    QLabel *d_lblCalWarning = nullptr;
+    WrappedLabel *d_lblCalWarning = nullptr;
     QLabel *d_lblColorSwatch = nullptr;
     QLabel *d_lblRoiStatus = nullptr;
     QCheckBox *d_chkTraceAppend = nullptr;
