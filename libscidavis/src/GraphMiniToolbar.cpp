@@ -29,6 +29,7 @@
 #include "ScalePicker.h"
 #include "Table.h"
 #include "UxNavigation.h"
+#include "MyParser.h"
 #include "SafeModalDialog.h"
 #include "future/core/column/Column.h"
 
@@ -7103,9 +7104,16 @@ void GraphMiniToolbar::onRefLineEditValue()
     const int idx = d_ref_line_index;
     bool ok = false;
     d_in_modal_dialog = true;
-    const double nextVal = QInputDialog::getDouble(
+    double nextVal = cur.value;
+    const QString shown = QString::number(cur.value, 'g', 15);
+    const QString typed = QInputDialog::getText(
             nullptr, tr("Edit Reference Line"),
-            cur.orientation == 0 ? tr("Y value:") : tr("X value:"), cur.value, -1e12, 1e12, 6, &ok);
+            cur.orientation == 0 ? tr("Y value:") : tr("X value:"), QLineEdit::Normal, shown, &ok);
+    QString error;
+    if (ok && typed != shown && !evalAxisScalarExpr(typed, &nextVal, &error)) {
+        ok = false;
+        SafeModal::warning(nullptr, tr("Edit Reference Line"), error);
+    }
     if (!self)
         return;
     d_in_modal_dialog = false;

@@ -38,6 +38,7 @@
 #include "Grid.h"
 #include "Plot.h"
 #include "MyParser.h"
+#include "DataValueSpinBox.h"
 #include "ColorButton.h"
 #include "TextFormatButtons.h"
 #include "PlotCurve.h"
@@ -1677,9 +1678,7 @@ void AxesDialog::initReferenceLinesPage()
     gl->addWidget(refStatBox, 1, 1);
 
     gl->addWidget(new QLabel(tr("Value")), 2, 0);
-    refValueBox = new QDoubleSpinBox();
-    refValueBox->setRange(-1e12, 1e12);
-    refValueBox->setDecimals(4);
+    refValueBox = new DataValueSpinBox();
     refValueBox->setValue(0.0);
     gl->addWidget(refValueBox, 2, 1);
 

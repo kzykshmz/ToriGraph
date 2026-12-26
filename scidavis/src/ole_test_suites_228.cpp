@@ -1145,6 +1145,186 @@ Graph *plot228(ApplicationWindow *w, Table *t)
     return ml->activeGraph();
 }
 
+// 228u: number boxes for a value in the units of the data (1e-9, 1e9 ...) keep every digit.
+void dataValueBoxes228(ApplicationWindow *w)
+{
+    QVector<double> x, y;
+    for (int i = 0; i <= 20; ++i) {
+        x << i * 1e-7;
+        y << 2e-9 + 3e-3 * x.last() + (i == 10 ? 5e-9 : 0.0);
+    }
+    Table *t = table228(w, QStringLiteral("Tiny228"), { x, y });
+    Graph *g = plot228(w, t);
+
+    struct Case
+    {
+        const char *name;
+        int boxes;
+        std::function<void()> open;
+    };
+    const QVector<Case> cases = {
+        { "subtract line", 4, [&]() { CurveMathTools::showSubtractLineDialog(w, g); } },
+        { "normalize", 1, [&]() { CurveMathTools::showNormalizeDialog(w, g); } },
+        { "X/Y lookup", 1, [&]() { CurveMathTools::showIntersectionLookupDialog(w, g); } },
+        { "t-test", 1, [&]() { GraphStatsAndSurfaceFit::showTTestDialog(w); } },
+        { "self-deconvolution", 1,
+          [&]() { AdvancedSignalProc::showFourierSelfDeconvolveDialog(w, g); } },
+        { "histogram", 2, [&]() { ExtraPlotTypes::showHistogramCumulativeDialog(w); } },
+        { "2D density", 2, [&]() { ExtraPlotTypes::showDensity2DDialog(w); } },
+        { "digitizer", 4, [&]() { GraphDigitizer::showDigitizerDialog(w); } },
+        { "axes: reference line", 1,
+          [&]() {
+              AxesDialog d;
+              d.setGraph(g);
+              d.exec();
+          } },
+        { "plot details: Z range", 2,
+          [&]() {
+              PlotDialog d(true, w);
+              d.setMultiLayer(g->multiLayerParent());
+              d.exec();
+          } },
+    };
+    for (const Case &c : cases) {
+        int boxes = 0;
+        QStringList lost;
+        runDialog228(c.open, [&](QDialog *dlg) {
+            for (QDoubleSpinBox *sb : dlg->findChildren<QDoubleSpinBox *>()) {
+                if (sb->maximum() < 1e12 || sb->decimals() < 3)
+                    continue;
+                ++boxes;
+                sb->setEnabled(true);
+                for (double v : { 2.5e-7, 123456789.125, 3.25e10 }) {
+                    sb->setValue(v);
+                    if (sb->value() != v)
+                        lost << QStringLiteral("%1 became %2").arg(v).arg(sb->value());
+                }
+                sb->findChild<QLineEdit *>()->setText(QStringLiteral("3.5e-7"));
+                sb->interpretText();
+                if (sb->value() != 3.5e-7)
+                    lost << QStringLiteral("typed 3.5e-7 became %1").arg(sb->value());
+                // leaving the box without an edit does not round the value to the digits shown
+                sb->setValue(1.0 / 3e7);
+                sb->interpretText();
+                if (sb->value() != 1.0 / 3e7)
+                    lost << QStringLiteral("rounded to the digits shown");
+            }
+            dlg->reject();
+        });
+        check228(boxes == c.boxes && lost.isEmpty(),
+                 qPrintable(QStringLiteral("228u: %1: %2 boxes, %3")
+                                    .arg(QLatin1String(c.name)).arg(boxes).arg(joined228(lost))));
+    }
+
+    auto accept = [](QDialog *dlg) { dlg->accept(); };
+    // The default end points are the first and the last point: the result is zero there.
+    int before = g->curves();
+    runDialog228([&]() { CurveMathTools::showSubtractLineDialog(w, g); }, accept);
+    QwtPlotCurve *res = g->curves() == before + 1 ? g->curve(before) : nullptr;
+    check228(res && res->dataSize() == 21 && std::fabs(res->y(0)) < 1e-15
+                     && std::fabs(res->y(20)) < 1e-15 && std::fabs(res->y(10) - 5e-9) < 1e-15,
+             "228u: subtracting the line through the end points left them off zero");
+
+    before = g->curves();
+    runDialog228([&]() { CurveMathTools::showNormalizeDialog(w, g); }, [](QDialog *dlg) {
+        const QList<QComboBox *> combos = dlg->findChildren<QComboBox *>();
+        combos[0]->setCurrentIndex(1);
+        combos[1]->setCurrentIndex(combos[1]->count() - 1);
+        dlg->findChild<QDoubleSpinBox *>()->setValue(5e-7);
+        dlg->accept();
+    });
+    res = g->curves() == before + 1 ? g->curve(before) : nullptr;
+    check228(res && res->dataSize() == 21 && std::fabs(res->y(5) - 1.0) < 1e-9
+                     && std::fabs(res->y(0) - y[0] / y[5]) < 1e-9,
+             "228u: normalizing at the reference X 5e-7 used another X");
+
+    // Editing the label of a reference line keeps its value.
+    Graph::ReferenceLineSpec line;
+    line.value = 3.5e-9;
+    line.label = QStringLiteral("limit228");
+    g->addReferenceLine(line);
+    {
+        AxesDialog d;
+        d.setGraph(g);
+        for (QLineEdit *e : d.findChildren<QLineEdit *>())
+            if (e->text() == line.label)
+                e->setText(QStringLiteral("Limit 2"));
+        d.updatePlot();
+    }
+    const QVector<Graph::ReferenceLineSpec> lines = g->referenceLines();
+    check228(lines.size() == 1 && lines[0].label == QLatin1String("Limit 2")
+                     && lines[0].value == 3.5e-9,
+             "228u: editing the label of a reference line changed its value");
+
+    // The dialog of the line itself: OK without a new value keeps the value, a text that is no
+    // number is reported.
+    g->removeReferenceLine(0);
+    line.value = 1234.56789012345;
+    g->addReferenceLine(line);
+    const Graph::ReferenceLineSpec before228 = g->referenceLines().last();
+    int said = runDialog228([&]() { g->editReferenceLineDialog(0); },
+                            [](QDialog *d) { d->accept(); }).size();
+    check228(said == 0 && g->referenceLines()[0].value == before228.value,
+             "228u: OK in the reference line dialog changed the line");
+    said = runDialog228([&]() { g->editReferenceLineDialog(0); }, [](QDialog *d) {
+               d->findChild<QLineEdit *>()->setText(QStringLiteral("12a"));
+               d->accept();
+           }).size();
+    check228(said == 1 && g->referenceLines()[0].value == before228.value,
+             "228u: a wrong value in the reference line dialog gave no message");
+
+    // Peak Analyzer: the centres in its table are the start values of the fit. With seconds
+    // since 1970 on X, 6 digits put every peak outside the data.
+    QVector<double> px, py;
+    for (int i = 0; i <= 400; ++i) {
+        px << 1.7e9 + i;
+        py << 10.0 * std::exp(-0.5 * std::pow((i - 123) / 8.0, 2));
+    }
+    Graph *pg = plot228(w, table228(w, QStringLiteral("Peak228"), { px, py }));
+    w->activateSubWindow(pg->multiLayerParent());
+    pump228(20);
+    double centre = 0.0, split = 0.0;
+    runDialog228([&]() {
+        w->showPeakAnalyzerDialog(0);
+        pump228(100);
+        for (QDialog *d : w->findChildren<QDialog *>())
+            for (QTableWidget *peaks : d->findChildren<QTableWidget *>())
+                if (peaks->rowCount() > 0 && peaks->columnCount() == 6 && peaks->item(0, 1)) {
+                    centre = peaks->item(0, 1)->text().toDouble();
+                    for (QDoubleSpinBox *box : d->findChildren<QDoubleSpinBox *>())
+                        if (box->value() == 3.67) { // split of a doublet
+                            box->setValue(5e-7);
+                            split = box->value();
+                        }
+                    d->close();
+                    break;
+                }
+        pump228(20);
+    });
+    check228(std::fabs(centre - (1.7e9 + 123)) < 8.0,
+             qPrintable(QStringLiteral("228u: peak table: centre %1").arg(centre, 0, 'g', 15)));
+    check228(split == 5e-7, "228u: a doublet split of 5e-7 became another value");
+
+    // "Edit value" of the mini toolbar of a reference line.
+    line.value = 3.5e-9;
+    g->updateReferenceLine(0, line);
+    GraphMiniToolbar bar;
+    QString shown;
+    runDialog228([&]() {
+        bar.popupForReferenceLine(g, 0, QPoint(50, 50));
+        QMetaObject::invokeMethod(&bar, "onRefLineEditValue");
+    }, [&](QDialog *d) {
+        if (auto *box = d->findChild<QLineEdit *>()) {
+            shown = box->text();
+            box->setText(QStringLiteral("4.5e-9"));
+        }
+        d->accept();
+    });
+    check228(shown == QLatin1String("3.5e-09") && g->referenceLines()[0].value == 4.5e-9,
+             qPrintable(QStringLiteral("228u: mini toolbar: reference line %1 became %2")
+                                .arg(shown).arg(g->referenceLines()[0].value)));
+}
+
 // 228v: error bars dialog. A percentage that is no number is reported, not taken as 0 %; the
 // standard error leaves masked rows out, as the standard deviation does.
 void errorBars228(ApplicationWindow *w)
@@ -1432,6 +1612,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         textIsNotTex228(w);
         peakFitUndo228(w);
         menuOutlivesCommand228(w);
+        dataValueBoxes228(w);
         errorBars228(w);
         commaLists228(w);
         resultSheetBehind228(w);

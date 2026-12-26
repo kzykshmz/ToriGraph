@@ -13,6 +13,7 @@
 
 #include "ApplicationWindow.h"
 #include "CurveMathTools.h"
+#include "DataValueSpinBox.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
 #include "Legend.h"
@@ -4293,9 +4294,8 @@ void AdvancedSignalProc::showFourierSelfDeconvolveDialog(ApplicationWindow *app,
         return std::max(4.0 * dx, 0.04 * span);
     };
 
-    QDoubleSpinBox *sbGamma = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbGamma->setRange(1e-9, 1e12);
-    sbGamma->setDecimals(6);
+    QDoubleSpinBox *sbGamma = new DataValueSpinBox(dlgGuard.ptr.data());
+    sbGamma->setMinimum(1e-300);
     sbGamma->setValue(estimateDefaultGamma(curves.first()));
 
     QDoubleSpinBox *sbK = new QDoubleSpinBox(dlgGuard.ptr.data());
