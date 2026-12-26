@@ -4188,6 +4188,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             path = d_app->projectname;
         if (path.isEmpty() || path == QStringLiteral("untitled"))
             throwInvalidParams(QStringLiteral("A valid output 'path' (.sciprj) is required."));
+        requireOutputFileName(path);
         if (QFileInfo(path).exists() && QFileInfo(path).isDir())
             throwInvalidParams(
                     QStringLiteral("Output project 'path' is an existing directory: %1").arg(path));
@@ -5496,6 +5497,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
 
     if (method == QStringLiteral("app.grab_gui_diagnostic")) {
         const QString path = optionalJsonString(params, QStringLiteral("path")).trimmed();
+        requireOutputFileName(path);
         const int reqW = parseBoundedInt(params, QStringLiteral("width"), 0, 0, 16384);
         const int reqH = parseBoundedInt(params, QStringLiteral("height"), 0, 0, 16384);
         if ((reqW > 0 && reqW < 64) || (reqH > 0 && reqH < 64)) {
@@ -7585,6 +7587,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         const QString path = params.value(QStringLiteral("path")).toString().trimmed();
         if (path.isEmpty())
             throwInvalidParams(QStringLiteral("Output 'path' is required."));
+        requireOutputFileName(path);
         const QFileInfo fi(path);
         const QString absPath = fi.absoluteFilePath();
         if (fi.exists() && fi.isDir()) {

@@ -295,6 +295,35 @@ def test_excel_times_keep_their_milliseconds(fresh_app: tg.Session, tmp_path: Pa
     assert values == ["2024-01-05 12:00:00", "2024-01-05 12:00:01"]
 
 
+@pytest.mark.skipif(os.name != "nt", reason="':' is an ordinary character elsewhere")
+def test_colon_in_an_output_name_is_refused(fresh_app: tg.Session, tmp_path: Path) -> None:
+    # Windows writes "12:30.csv" to a hidden stream of the empty file "12".
+    app = fresh_app
+    t = app.create_table({"x": [1.0, 2, 3], "y": [1.0, 4, 9]}, name="T")
+    g = app.plot_xy(t, "x", "y", graph_name="G")
+    calls = {
+        "csv": lambda p: t.export_csv(p),
+        "png": lambda p: g.export(p, dpi=100),
+        "pdf": lambda p: g.export(p),
+        "sciprj": lambda p: app.save_project(p),
+        "sciprj.gz": lambda p: app.save_project(p),
+        "py": lambda p: g.to_python(p),
+        "emf": lambda p: app.call("graph.export_ole", graph="G", emf_path=str(p)),
+        "ole": lambda p: app.call("graph.export_ole", graph="G", ole_path=str(p)),
+        "diag.png": lambda p: app.call("app.grab_gui_diagnostic", path=str(p)),
+        "shot.png": lambda p: app.call("gui.screenshot", path=str(p)),
+    }
+    for ext, call in calls.items():
+        for name in (f"Ti 12:30.{ext}", f"Ti 12:30/Ti.{ext}"):
+            with pytest.raises((tg.ToriGraphError, OSError)):
+                call(f"{tmp_path}/{name}")
+            assert list(tmp_path.iterdir()) == [], (ext, name)
+    # The drive letter, also behind the prefix for long paths, is no problem.
+    t.export_csv(tmp_path / "Ti 12.30.csv")
+    app.call("table.export_csv", table="T", path="\\\\?\\" + str(tmp_path / "long.csv"))
+    assert (tmp_path / "Ti 12.30.csv").read_bytes() == (tmp_path / "long.csv").read_bytes() != b""
+
+
 @pytest.mark.parametrize("name", ["ro.sciprj", "ro.sciprj.gz"])
 def test_read_only_project_is_not_replaced(fresh_app: tg.Session, tmp_path: Path, name: str) -> None:
     app = fresh_app

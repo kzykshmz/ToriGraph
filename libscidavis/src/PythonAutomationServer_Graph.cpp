@@ -7361,6 +7361,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         const QString path = params.value(QStringLiteral("path")).toString().trimmed();
         if (path.isEmpty())
             throwInvalidParams(QStringLiteral("Export 'path' is required."));
+        requireOutputFileName(path);
         QFileInfo fi(path);
         if (!fi.dir().exists())
             QDir().mkpath(fi.dir().absolutePath());
@@ -7838,6 +7839,7 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         const QString outPathRaw = !optionalJsonString(params, QStringLiteral("path")).trimmed().isEmpty()
                 ? optionalJsonString(params, QStringLiteral("path")).trimmed()
                 : optionalJsonString(params, QStringLiteral("output_path")).trimmed();
+        requireOutputFileName(outPathRaw);
         QString absOutPath;
         QString sidecarDir;
         if (!outPathRaw.isEmpty()) {
@@ -7893,6 +7895,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         const QString olePathRaw = !optionalJsonString(params, QStringLiteral("ole_path")).trimmed().isEmpty()
                 ? optionalJsonString(params, QStringLiteral("ole_path")).trimmed()
                 : optionalJsonString(params, QStringLiteral("path")).trimmed();
+        requireOutputFileName(olePathRaw);
+        requireOutputFileName(optionalJsonString(params, QStringLiteral("emf_path")).trimmed());
         const bool needProjectBytes = !skipProjectStream || !olePathRaw.isEmpty();
         const bool needOleCompound = needProjectBytes && (includeBase64 || !olePathRaw.isEmpty());
         // "graph" (default): embed the graph and the tables/matrices it plots only;
