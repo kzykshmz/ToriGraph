@@ -740,6 +740,30 @@ void resultSheetBehind228(ApplicationWindow *w)
     ml->askOnCloseEvent(false);
 }
 
+// 228p: a peak fit is one Undo step of its graph, as the other fits are.
+void peakFitUndo228(ApplicationWindow *w)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Peak228"));
+    Table *t = w->table(QStringLiteral("Peak228"));
+    for (int r = 0; r < 11; ++r)
+        t->setCell(r, 1, 2.0 + 50.0 * std::exp(-0.3 * (r - 5.0) * (r - 5.0)));
+    pump228();
+    const int before = ml->activeGraph()->curves();
+    const int steps = ml->undoStack()->count();
+    {
+        MultiPeakFit fit(w, ml->activeGraph(), MultiPeakFit::Gauss, 1);
+        fit.setDataFromCurve(t->colName(1));
+        fit.fit();
+    }
+    pump228();
+    check228(ml->activeGraph()->curves() == before + 1, "228p: setup (fit curve)");
+    check228(ml->undoStack()->count() == steps + 1, "228p: the peak fit is not an Undo step");
+    ml->undoStack()->undo();
+    pump228();
+    check228(ml->activeGraph()->curves() == before, "228p: Undo left the fit curve");
+    ml->askOnCloseEvent(false);
+}
+
 // 228l: "text" in a tooltip does not give an entry the icon of the TeX / PDF export.
 void textIsNotTex228(ApplicationWindow *w)
 {
@@ -842,6 +866,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         inspectorUndo228(w);
         presetUndoZoom228(w);
         textIsNotTex228(w);
+        peakFitUndo228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en"))
