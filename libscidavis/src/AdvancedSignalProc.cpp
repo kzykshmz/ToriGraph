@@ -2266,8 +2266,8 @@ Matrix *AdvancedSignalProc::fft2D(ApplicationWindow *app, Matrix *srcMatrix,
     const double dy = (rows > 1) ? std::fabs(srcMatrix->yEnd() - srcMatrix->yStart())
                     / static_cast<double>(rows - 1)
                                  : 1.0;
-    const double effDx = (dx > 1e-15) ? dx : 1.0;
-    const double effDy = (dy > 1e-15) ? dy : 1.0;
+    const double effDx = (dx > 0.0) ? dx : 1.0;
+    const double effDy = (dy > 0.0) ? dy : 1.0;
     double outXStart = srcMatrix->xStart();
     double outXEnd = srcMatrix->xEnd();
     double outYStart = srcMatrix->yStart();
@@ -3935,8 +3935,8 @@ Matrix *AdvancedSignalProc::filterMatrix2D(ApplicationWindow *app, Matrix *srcMa
         suffix = QStringLiteral("SobelGrad2D");
         const double spanX = std::fabs(srcMatrix->xEnd() - srcMatrix->xStart());
         const double spanY = std::fabs(srcMatrix->yEnd() - srcMatrix->yStart());
-        const double dx = (cols > 1 && spanX > 1e-15) ? (spanX / static_cast<double>(cols - 1)) : 1.0;
-        const double dy = (rows > 1 && spanY > 1e-15) ? (spanY / static_cast<double>(rows - 1)) : 1.0;
+        const double dx = (cols > 1 && spanX > 0.0) ? (spanX / static_cast<double>(cols - 1)) : 1.0;
+        const double dy = (rows > 1 && spanY > 0.0) ? (spanY / static_cast<double>(rows - 1)) : 1.0;
         for (int r = 0; r < rows; ++r) {
             for (int c = 0; c < cols; ++c) {
                 auto safeVal = [&](int rr, int cc, double fallback) {

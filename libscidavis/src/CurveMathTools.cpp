@@ -515,7 +515,8 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
         return nullptr;
 
     const double dx = p2.x() - p1.x();
-    const bool hasSlope = std::fabs(dx) > 1e-15;
+    // Relative to the X values: a line through two points 1 fs or 1 fm apart is valid.
+    const bool hasSlope = std::fabs(dx) > 1e-14 * std::max(std::fabs(p1.x()), std::fabs(p2.x()));
     const double slope = hasSlope ? ((p2.y() - p1.y()) / dx) : 0.0;
     const double yConst = 0.5 * (p1.y() + p2.y());
 
