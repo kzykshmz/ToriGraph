@@ -129,7 +129,7 @@ static bool sequenceHasXReversals(const Vec &pts, GetX getX)
         minX = std::min(minX, x);
         maxX = std::max(maxX, x);
     }
-    const double tol = 1e-12 * std::max(1.0, maxX - minX);
+    const double tol = 1e-12 * (maxX - minX);
     bool hasPos = false;
     bool hasNeg = false;
     for (size_t i = 1; i < pts.size(); ++i) {
@@ -921,7 +921,7 @@ static void evalSavitzkyGolayAtPoint(const std::vector<double> &ux, const std::v
 
     if (m == 2) {
         const double dx = ux[1] - ux[0];
-        dydxOut = (std::fabs(dx) > 1e-15) ? ((uy[1] - uy[0]) / dx) : 0.0;
+        dydxOut = (dx > 0.0) ? ((uy[1] - uy[0]) / dx) : 0.0;
         d2ydx2Out = 0.0;
         return;
     }
@@ -951,7 +951,7 @@ static void evalSavitzkyGolayAtPoint(const std::vector<double> &ux, const std::v
     double h = 0.0;
     for (int k = 0; k < W; ++k)
         h = std::max(h, std::fabs(ux[size_t(start + k)] - xQuery));
-    if (h <= 1e-15)
+    if (!(h > 0.0))
         return;
 
     gsl_matrix *X = gsl_matrix_alloc(size_t(W), size_t(nCoeffs));
@@ -2096,7 +2096,7 @@ void RoiGadgetTool::recalculate()
                 std::sort(vec.begin(), vec.end());
                 std::vector<double> clean;
                 clean.reserve(vec.size());
-                const double tol = 1e-12 * std::max(1.0, span);
+                const double tol = 1e-12 * span;
                 for (double v : vec) {
                     if (clean.empty() || std::fabs(v - clean.back()) > tol)
                         clean.push_back(v);
@@ -2887,7 +2887,7 @@ void RoiGadgetTool::recalculate()
                 if (hi > lo) {
                     ixv.clear();
                     iyv.clear();
-                    const double tolX = 1e-12 * std::max(1.0, hi - lo);
+                    const double tolX = 1e-12 * (hi - lo);
                     ixv.push_back(lo);
                     iyv.push_back(interpFull(lo));
                     for (const auto &p : full) {
@@ -3034,7 +3034,9 @@ void RoiGadgetTool::recalculate()
                 const double x0 = xv[i], x1 = xv[i + 1];
                 if ((x0 <= xMid && xMid <= x1) || (x1 <= xMid && xMid <= x0)) {
                     const double dx = x1 - x0;
-                    slope = (std::fabs(dx) > 1e-15) ? ((yv[i + 1] - yv[i]) / dx) : 0.0;
+                    slope = (std::fabs(dx) > 1e-15 * std::min(1.0, *mm.second - *mm.first))
+                            ? ((yv[i + 1] - yv[i]) / dx)
+                            : 0.0;
                     midY = yv[i] + slope * (xMid - x0);
                     foundCross = true;
                     break;
@@ -3063,8 +3065,9 @@ void RoiGadgetTool::recalculate()
             uy.reserve(n);
             std::vector<int> dupCount;
             dupCount.reserve(n);
+            const double sameX = 1e-14 * std::min(1.0, xv.back() - xv.front());
             for (size_t i = 0; i < n; ++i) {
-                if (!ux.empty() && std::fabs(xv[i] - ux.back()) <= 1e-14) {
+                if (!ux.empty() && std::fabs(xv[i] - ux.back()) <= sameX) {
                     const int cNew = dupCount.back() + 1;
                     uy.back() = (uy.back() * double(dupCount.back()) + yv[i]) / double(cNew);
                     dupCount.back() = cNew;
@@ -3111,7 +3114,7 @@ void RoiGadgetTool::recalculate()
                 if (idx + 1 >= ux.size())
                     idx = ux.size() - 2;
                 const double dx = ux[idx + 1] - ux[idx];
-                slope = (std::fabs(dx) > 1e-15) ? ((uy[idx + 1] - uy[idx]) / dx) : 0.0;
+                slope = (dx > 0.0) ? ((uy[idx + 1] - uy[idx]) / dx) : 0.0;
                 midY = uy[idx] + slope * (xMid - ux[idx]);
                 for (size_t i = 0; i < ux.size(); ++i) {
                     if (std::isfinite(ux[i]) && std::isfinite(uy[i]))
@@ -3155,7 +3158,7 @@ void RoiGadgetTool::recalculate()
                 while (seg + 2 < n && xv[seg + 1] < tx)
                     ++seg;
                 const double dx = xv[seg + 1] - xv[seg];
-                const double frac = (std::fabs(dx) > 1e-15)
+                const double frac = (dx > 0.0)
                         ? std::clamp((tx - xv[seg]) / dx, 0.0, 1.0)
                         : 0.0;
                 uniY[k] = yv[seg] + frac * (yv[seg + 1] - yv[seg]);
@@ -3334,9 +3337,10 @@ void RoiGadgetTool::recalculate()
         ux.reserve(fullPts.size());
         uy.reserve(fullPts.size());
         std::vector<int> dupCount;
+        const double sameX = 1e-14 * std::min(1.0, std::fabs(xv.back() - xv.front()));
         if (!fullHasReversals) {
             for (const auto &fp : fullPts) {
-                if (!ux.empty() && std::fabs(fp.first - ux.back()) <= 1e-14) {
+                if (!ux.empty() && std::fabs(fp.first - ux.back()) <= sameX) {
                     const int cNew = dupCount.back() + 1;
                     uy.back() = (uy.back() * double(dupCount.back()) + fp.second) / double(cNew);
                     dupCount.back() = cNew;
@@ -3354,7 +3358,7 @@ void RoiGadgetTool::recalculate()
             std::stable_sort(roiPts.begin(), roiPts.end(),
                              [](const auto &a, const auto &b) { return a.first < b.first; });
             for (const auto &rp : roiPts) {
-                if (!ux.empty() && std::fabs(rp.first - ux.back()) <= 1e-14) {
+                if (!ux.empty() && std::fabs(rp.first - ux.back()) <= sameX) {
                     const int cNew = dupCount.back() + 1;
                     uy.back() = (uy.back() * double(dupCount.back()) + rp.second) / double(cNew);
                     dupCount.back() = cNew;
@@ -3375,16 +3379,20 @@ void RoiGadgetTool::recalculate()
         double xAtMaxD2 = xv.front();
         double minD1 = std::numeric_limits<double>::infinity();
         double maxD1 = -std::numeric_limits<double>::infinity();
+        // X differences that are only rounding (a scan turning back) have no slope.
+        const auto xvRange = std::minmax_element(xv.begin(), xv.end());
+        const double sameStep = 1e-15 * std::min(1.0, *xvRange.second - *xvRange.first);
 
         for (size_t i = 0; i < n; ++i) {
             double d1 = 0.0, d2 = 0.0;
             if (hasXReversals) {
                 if (n >= 3 && i > 0 && i + 1 < n) {
                     const double dx = xv[i + 1] - xv[i - 1];
-                    d1 = (std::fabs(dx) > 1e-15) ? ((yv[i + 1] - yv[i - 1]) / dx) : 0.0;
+                    d1 = (std::fabs(dx) > sameStep) ? ((yv[i + 1] - yv[i - 1]) / dx) : 0.0;
                     const double dx1 = xv[i] - xv[i - 1];
                     const double dx2 = xv[i + 1] - xv[i];
-                    if (std::fabs(dx1) > 1e-15 && std::fabs(dx2) > 1e-15 && std::fabs(dx) > 1e-15) {
+                    if (std::fabs(dx1) > sameStep && std::fabs(dx2) > sameStep
+                        && std::fabs(dx) > sameStep) {
                         const double s1 = (yv[i] - yv[i - 1]) / dx1;
                         const double s2 = (yv[i + 1] - yv[i]) / dx2;
                         d2 = 2.0 * (s2 - s1) / dx;
@@ -3392,7 +3400,7 @@ void RoiGadgetTool::recalculate()
                 } else if (n >= 2) {
                     const size_t i0 = (i == 0) ? 0 : (n - 2);
                     const double dx = xv[i0 + 1] - xv[i0];
-                    d1 = (std::fabs(dx) > 1e-15) ? ((yv[i0 + 1] - yv[i0]) / dx) : 0.0;
+                    d1 = (std::fabs(dx) > sameStep) ? ((yv[i0 + 1] - yv[i0]) / dx) : 0.0;
                 }
             } else {
                 evalSavitzkyGolayAtPoint(ux, uy, xv[i], d_sg_window, d1, d2);
@@ -4713,7 +4721,7 @@ bool VerticalCursorTool::interpolateCurveAtX(QwtPlotCurve *c, double xQuery, dou
             const double x1 = pts[i + 1].first;
             if ((x0 <= xQuery && xQuery <= x1) || (x1 <= xQuery && xQuery <= x0)) {
                 const double dx = x1 - x0;
-                yOut = (std::fabs(dx) > 1e-15)
+                yOut = (dx != 0.0)
                         ? (pts[i].second + ((xQuery - x0) / dx) * (pts[i + 1].second - pts[i].second))
                         : pts[i].second;
                 return true;
@@ -4746,7 +4754,7 @@ bool VerticalCursorTool::interpolateCurveAtX(QwtPlotCurve *c, double xQuery, dou
 
     auto it = std::lower_bound(pts.begin(), pts.end(), xQuery,
                                [](const auto &pt, double val) { return pt.first < val; });
-    if (it != pts.end() && std::fabs(it->first - xQuery) <= 1e-15) {
+    if (it != pts.end() && it->first == xQuery) {
         yOut = it->second;
         return true;
     }
@@ -4756,7 +4764,7 @@ bool VerticalCursorTool::interpolateCurveAtX(QwtPlotCurve *c, double xQuery, dou
     const double x1 = pts[idx + 1].first;
     const double y1 = pts[idx + 1].second;
     const double dx = x1 - x0;
-    yOut = (std::fabs(dx) > 1e-15) ? (y0 + ((xQuery - x0) / dx) * (y1 - y0)) : y0;
+    yOut = (dx > 0.0) ? (y0 + ((xQuery - x0) / dx) * (y1 - y0)) : y0;
     return true;
 }
 
@@ -5516,7 +5524,7 @@ void DeltaCursorTool::recalculate()
                 const double x1 = pts[i + 1].first;
                 if ((x0 <= xq && xq <= x1) || (x1 <= xq && xq <= x0)) {
                     const double dx = x1 - x0;
-                    return (std::fabs(dx) > 1e-15)
+                    return (dx != 0.0)
                             ? (pts[i].second + ((xq - x0) / dx) * (pts[i + 1].second - pts[i].second))
                             : pts[i].second;
                 }
@@ -5538,7 +5546,7 @@ void DeltaCursorTool::recalculate()
             return pts.back().second;
         auto it = std::lower_bound(pts.begin(), pts.end(), xq,
                                    [](const auto &pt, double val) { return pt.first < val; });
-        if (it != pts.end() && std::fabs(it->first - xq) <= 1e-15)
+        if (it != pts.end() && it->first == xq)
             return it->second;
         const size_t idx = (it == pts.begin()) ? 0 : size_t(std::distance(pts.begin(), it) - 1);
         const double x0 = pts[idx].first;
@@ -5546,7 +5554,7 @@ void DeltaCursorTool::recalculate()
         const double x1 = pts[idx + 1].first;
         const double y1 = pts[idx + 1].second;
         const double dx = x1 - x0;
-        return (std::fabs(dx) > 1e-15) ? (y0 + ((xq - x0) / dx) * (y1 - y0)) : y0;
+        return (dx > 0.0) ? (y0 + ((xq - x0) / dx) * (y1 - y0)) : y0;
     };
 
     auto nearestIdx = [&](double xq) -> int {
@@ -5573,11 +5581,11 @@ void DeltaCursorTool::recalculate()
             d_y2 = ry2;
         } else if (d_snap_mode == SnapNearestPoint) {
             if (d_snap_idx1 < 0 || d_snap_idx1 >= static_cast<int>(pts.size())
-                || std::fabs(pts[size_t(d_snap_idx1)].first - d_x1) > 1e-12) {
+                || pts[size_t(d_snap_idx1)].first != d_x1) {
                 d_snap_idx1 = nearestIdx(rx1);
             }
             if (d_snap_idx2 < 0 || d_snap_idx2 >= static_cast<int>(pts.size())
-                || std::fabs(pts[size_t(d_snap_idx2)].first - d_x2) > 1e-12) {
+                || pts[size_t(d_snap_idx2)].first != d_x2) {
                 d_snap_idx2 = nearestIdx(rx2);
             }
             rx1 = pts[size_t(d_snap_idx1)].first;
@@ -5627,10 +5635,10 @@ void DeltaCursorTool::recalculate()
                 const double yHi = interpAt(cHi);
                 spanPts.emplace_back(cLo, yLo);
                 for (const auto &pt : pts) {
-                    if (pt.first > cLo + 1e-15 && pt.first < cHi - 1e-15)
+                    if (pt.first > cLo && pt.first < cHi)
                         spanPts.push_back(pt);
                 }
-                if (cHi > cLo + 1e-15)
+                if (cHi > cLo)
                     spanPts.emplace_back(cHi, yHi);
             }
         }

@@ -513,7 +513,7 @@ int countValidCurvePoints(QwtPlotCurve *c, int *distinctXOut)
         std::sort(xs.begin(), xs.end());
         int uniq = 1;
         for (size_t i = 1; i < xs.size(); ++i) {
-            if (std::abs(xs[i] - xs[i - 1]) > 1e-15)
+            if (xs[i] > xs[i - 1]) // exact: fs / fm steps are valid data
                 ++uniq;
         }
         *distinctXOut = uniq;
@@ -1391,18 +1391,19 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (isLinearBuiltIn) {
             const auto &xv = nlf.x();
             const auto &yv = nlf.y();
-            double sx = 0.0, sy = 0.0, sxx = 0.0, sxy = 0.0;
+            // Sums about the means: no absolute threshold on X, fs / fm steps are valid data.
+            double mx = 0.0, my = 0.0, sxx = 0.0, sxy = 0.0;
             const size_t nLin = std::min(xv.size(), yv.size());
             for (size_t i = 0; i < nLin; ++i) {
-                sx += xv[i];
-                sy += yv[i];
-                sxx += xv[i] * xv[i];
-                sxy += xv[i] * yv[i];
+                mx += xv[i] / double(nLin);
+                my += yv[i] / double(nLin);
             }
-            const double denom = double(nLin) * sxx - sx * sx;
-            const double bGuess =
-                    (nLin >= 2 && std::abs(denom) > 1e-15) ? ((double(nLin) * sxy - sx * sy) / denom) : 1.0;
-            const double aGuess = (nLin >= 1) ? ((sy - bGuess * sx) / double(nLin)) : 0.0;
+            for (size_t i = 0; i < nLin; ++i) {
+                sxx += (xv[i] - mx) * (xv[i] - mx);
+                sxy += (xv[i] - mx) * (yv[i] - my);
+            }
+            const double bGuess = (sxx > 0.0) ? (sxy / sxx) : 1.0;
+            const double aGuess = my - bGuess * mx;
             nlf.setInitialGuess(0, aGuess);
             nlf.setInitialGuess(1, bGuess);
         } else if (!resolvedBuiltInModel.isEmpty())
@@ -2006,6 +2007,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             }
             double xMin = *std::min_element(xs.begin(), xs.end());
             double xMax = *std::max_element(xs.begin(), xs.end());
+            // Pairs whose X agree up to rounding have no slope; fs / fm steps are valid data.
+            const double sameX = 1e-15 * std::min(1.0, xMax - xMin);
             const int n = static_cast<int>(xs.size());
             constexpr int kMaxPairwiseRobustPoints = 4000;
             if (n > kMaxPairwiseRobustPoints) {
@@ -2028,7 +2031,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                         if (i == j)
                             continue;
                         const double dx = xs[size_t(j)] - xs[size_t(i)];
-                        if (std::abs(dx) > 1e-15)
+                        if (std::abs(dx) > sameX)
                             rowSlopes.push_back((ys[size_t(j)] - ys[size_t(i)]) / dx);
                     }
                     if (!rowSlopes.empty())
@@ -2042,7 +2045,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 for (int i = 0; i < n; ++i) {
                     for (int j = i + 1; j < n; ++j) {
                         const double dx = xs[size_t(j)] - xs[size_t(i)];
-                        if (std::abs(dx) > 1e-15)
+                        if (std::abs(dx) > sameX)
                             pairSlopes.push_back((ys[size_t(j)] - ys[size_t(i)]) / dx);
                     }
                 }
@@ -3668,9 +3671,9 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             bool inc = true, dec = true;
             for (size_t k = 1; k < xs.size(); ++k) {
                 const double dx = xs[k] - xs[k - 1];
-                if (!(dx > 1e-15))
+                if (!(dx > 0.0))
                     inc = false;
-                if (!(dx < -1e-15))
+                if (!(dx < 0.0))
                     dec = false;
             }
             if (!inc && !dec) {
@@ -3828,6 +3831,22 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             && (!std::isfinite(fHigh) || fHigh <= fLow)) {
             throwInvalidParams(
                     QStringLiteral("signal.iir_filter bandpass/bandstop requires 'cutoff_high' (or 'high_cutoff') > 'cutoff'."));
+        }
+        double minHz = 0.0, maxHz = 0.0;
+        if (AdvancedSignalProc::iirCutoffRange(g, curveTitle, minHz, maxHz)) {
+            const bool isBand =
+                    (pass == AdvancedSignalProc::BandPass || pass == AdvancedSignalProc::BandStop);
+            const auto outside = [&](double f) { return f < minHz || f > maxHz; };
+            if (outside(fLow) || (isBand && outside(fHigh))) {
+                throwInvalidParams(
+                        QStringLiteral("signal.iir_filter cutoff %1 Hz is outside the range %2 to %3 Hz that "
+                                       "can be filtered at the sampling rate of curve '%4' (upper end: "
+                                       "Nyquist frequency).")
+                                .arg(outside(fLow) ? fLow : fHigh, 0, 'g', 6)
+                                .arg(minHz, 0, 'g', 6)
+                                .arg(maxHz, 0, 'g', 6)
+                                .arg(curveTitle));
+            }
         }
         const bool zeroPhase = params.contains(QStringLiteral("zero_phase"))
                 ? params.value(QStringLiteral("zero_phase")).toBool(true)

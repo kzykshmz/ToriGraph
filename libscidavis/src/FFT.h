@@ -41,7 +41,8 @@ public:
     FFT(ApplicationWindow *parent, Graph *g, const QString &curveTitle);
 
     void setInverseFFT(bool inverse = true) { d_inverse = inverse; };
-    void setSampling(double sampling) { d_sampling = sampling; };
+    //! Interval between neighbouring points of the source data (blank and masked ones included).
+    void setSampling(double sampling) { d_sampling = sampling * d_grid_ratio; };
     void normalizeAmplitudes(bool norm = true) { d_normalize = norm; };
     void shiftFrequencies(bool shift = true) { d_shift_order = shift; };
 
@@ -56,6 +57,9 @@ private:
                           const QString &imagColName = QString());
 
     double d_sampling;
+    //! Step of the grid the transform works on / interval between neighbouring source points.
+    //! Differs from 1 when blank or masked points between the samples were left out.
+    double d_grid_ratio;
     //! Flag telling if an inverse FFT must be performed.
     bool d_inverse;
     //! Flag telling if the amplitudes in the output spectrum must be normalized.

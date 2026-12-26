@@ -98,6 +98,9 @@ void registerSignalProcTranslationsOnce()
         ToriGraphFullJapaneseTranslator::registerExtraTranslation(
                 QString::fromUtf8(en), QString::fromUtf8(ja));
     };
+    reg("The filter was not applied. The curve needs at least 4 points, and the two cutoff "
+        "frequencies must differ.",
+        "フィルタを適用できませんでした。曲線には 4 点以上が必要で、2 つのカットオフ周波数は異なる値にしてください。");
     reg("2D Spatial Filter & Plane Leveling", "2D空間フィルタ・平面傾斜補正");
     reg("2D Spatial Filter & Plane Leveling...", "2D空間フィルタ・平面傾斜補正...");
     reg("Source Matrix:", "入力行列:");
@@ -762,6 +765,11 @@ void splitConjAndReal(const std::vector<cdbl> &roots, std::vector<cdbl> &upperPa
               [](double a, double b) { return std::fabs(a) < std::fabs(b); });
 }
 
+// Lowest usable cutoff / sampling rate, and the distance to keep from the Nyquist frequency.
+// At this ratio the second-order sections still follow the exact amplitude response to about
+// 5e-5 (orders 1..12, all pass types); below it 1 + a1 + a2 drowns in the rounding of a1, a2.
+constexpr double kIirMinCutoffRatio = 1e-6;
+
 std::vector<Biquad> designDigitalIirSOS(AdvancedSignalProc::IirDesign design,
                                         AdvancedSignalProc::PassType pass, int order,
                                         double fs, double fLow, double fHigh, double rippleDb)
@@ -769,18 +777,16 @@ std::vector<Biquad> designDigitalIirSOS(AdvancedSignalProc::IirDesign design,
     const int M = std::clamp(order, 1, 12);
     const std::vector<cdbl> protoPoles = computePrototypePoles(design, M, rippleDb);
 
-    const double fMin = 0.0005 * fs;
-    const double fMax = 0.4995 * fs;
-    double fc1 = std::clamp(fLow, fMin, fMax);
-    double fc2 = std::clamp(fHigh, fMin, fMax);
-    if (pass == AdvancedSignalProc::BandPass || pass == AdvancedSignalProc::BandStop) {
-        if (fc2 <= fc1) {
-            if (fc2 > fMin)
-                std::swap(fc1, fc2);
-            if (fc2 <= fc1)
-                fc2 = std::min(fMax, fc1 * 1.5 + 0.01 * fs);
-        }
-    }
+    // A cutoff outside the usable range is refused, never moved: the caller would get the curve
+    // of another filter. The upper cutoff only matters for the band filters.
+    const bool isBand = (pass == AdvancedSignalProc::BandPass || pass == AdvancedSignalProc::BandStop);
+    const auto usable = [fs](double f) {
+        return f >= kIirMinCutoffRatio * fs && f <= (0.5 - kIirMinCutoffRatio) * fs;
+    };
+    if (!usable(fLow) || (isBand && (!usable(fHigh) || fHigh == fLow)))
+        return {};
+    const double fc1 = isBand ? std::min(fLow, fHigh) : fLow;
+    const double fc2 = isBand ? std::max(fLow, fHigh) : fLow;
 
     // Pre-warped analog frequencies with T = 2 (s = 2*(z-1)/(z+1))
     const double W1 = 2.0 * std::tan(M_PI * fc1 / fs);
@@ -832,8 +838,9 @@ std::vector<Biquad> designDigitalIirSOS(AdvancedSignalProc::IirDesign design,
     for (const cdbl &sp : sPoles) {
         cdbl zp = (cdbl(2.0, 0.0) + sp) / (cdbl(2.0, 0.0) - sp);
         const double mag = std::abs(zp);
-        if (mag >= 0.999999)
-            zp *= (0.999999 / mag);
+        // Only rounding can put a pole on the unit circle; low cutoffs have poles right below 1.
+        if (mag >= 1.0)
+            zp *= ((1.0 - 1e-12) / mag);
         zPoles.push_back(zp);
     }
     for (const cdbl &sz : sZeros)
@@ -956,7 +963,7 @@ void applyCascadeForward(const std::vector<Biquad> &sos, std::vector<double> &si
     for (const Biquad &s : sos) {
         const double x0 = sig.front();
         const double denDc = 1.0 + s.a1 + s.a2;
-        const double gDc = (std::fabs(denDc) > 1e-12) ? ((s.b0 + s.b1 + s.b2) / denDc) : 0.0;
+        const double gDc = (std::fabs(denDc) > 1e-15) ? ((s.b0 + s.b1 + s.b2) / denDc) : 0.0;
         double z2 = (s.b2 - s.a2 * gDc) * x0;
         double z1 = (s.b1 - s.a1 * gDc) * x0 + z2;
 
@@ -1684,6 +1691,18 @@ bool computeDecimatedVectors(Graph *g, const QString &curveTitle,
 // Public Static Methods
 // ============================================================================
 
+bool AdvancedSignalProc::iirCutoffRange(Graph *g, const QString &curveTitle, double &minHz,
+                                        double &maxHz)
+{
+    std::vector<double> t, y;
+    double fs = 0.0;
+    if (!g || !extractUniformSignal(g, curveTitle, t, y, fs) || !std::isfinite(fs) || fs <= 0.0)
+        return false;
+    minHz = kIirMinCutoffRatio * fs;
+    maxHz = (0.5 - kIirMinCutoffRatio) * fs;
+    return true;
+}
+
 QwtPlotCurve *AdvancedSignalProc::iirFilter(ApplicationWindow *app, Graph *g,
                                             const QString &curveTitle,
                                             IirDesign design, PassType pass, int order,
@@ -2247,8 +2266,8 @@ Matrix *AdvancedSignalProc::fft2D(ApplicationWindow *app, Matrix *srcMatrix,
     const double dy = (rows > 1) ? std::fabs(srcMatrix->yEnd() - srcMatrix->yStart())
                     / static_cast<double>(rows - 1)
                                  : 1.0;
-    const double effDx = (dx > 1e-15) ? dx : 1.0;
-    const double effDy = (dy > 1e-15) ? dy : 1.0;
+    const double effDx = (dx > 0.0) ? dx : 1.0;
+    const double effDy = (dy > 0.0) ? dy : 1.0;
     double outXStart = srcMatrix->xStart();
     double outXEnd = srcMatrix->xEnd();
     double outYStart = srcMatrix->yStart();
@@ -2650,14 +2669,21 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
             dlgGuard.ptr.data());
 
     QDoubleSpinBox *sbLow = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbLow->setRange(1e-6, 1e12);
-    sbLow->setDecimals(4);
-    sbLow->setValue(std::max(1e-5, 0.10 * currentFs));
-
+    sbLow->setObjectName(QStringLiteral("iirLowCutoffSpin"));
     QDoubleSpinBox *sbHigh = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbHigh->setRange(1e-6, 1e12);
-    sbHigh->setDecimals(4);
-    sbHigh->setValue(std::max(2e-5, 0.25 * currentFs));
+    sbHigh->setObjectName(QStringLiteral("iirHighCutoffSpin"));
+    // Only cutoffs iirFilter() accepts at this sampling rate can be entered; the decimals follow
+    // the rate so that slowly sampled data (one point per day, in s) can be filtered as well.
+    auto setCutoffLimits = [sbLow, sbHigh](double fs) {
+        const int decimals = std::clamp(int(std::ceil(6.0 - std::log10(fs))), 4, 18);
+        for (QDoubleSpinBox *sb : { sbLow, sbHigh }) {
+            sb->setDecimals(decimals);
+            sb->setRange(2.0 * kIirMinCutoffRatio * fs, (0.5 - 2.0 * kIirMinCutoffRatio) * fs);
+        }
+    };
+    setCutoffLimits(currentFs);
+    sbLow->setValue(0.10 * currentFs);
+    sbHigh->setValue(0.25 * currentFs);
     sbHigh->setEnabled(false);
 
     QDoubleSpinBox *sbRipple = new QDoubleSpinBox(dlgGuard.ptr.data());
@@ -2705,7 +2731,7 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
                          if (extractUniformSignal(gSafe, curveName, tmpT, tmpY, newFs)
                              && newFs > 0.0 && std::isfinite(newFs)) {
                              const double ratioLow = (currentFs > 0.0)
-                                     ? std::clamp(sbLow->value() / currentFs, 0.001, 0.48)
+                                     ? std::min(sbLow->value() / currentFs, 0.48)
                                      : 0.10;
                              const double ratioHigh = (currentFs > 0.0)
                                      ? std::clamp(sbHigh->value() / currentFs,
@@ -2717,8 +2743,9 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
                                                     .arg(0.5 * currentFs, 0, 'g', 5));
                              sbLow->blockSignals(true);
                              sbHigh->blockSignals(true);
-                             sbLow->setValue(std::max(1e-6, ratioLow * currentFs));
-                             sbHigh->setValue(std::max(2e-6, ratioHigh * currentFs));
+                             setCutoffLimits(currentFs);
+                             sbLow->setValue(ratioLow * currentFs);
+                             sbHigh->setValue(ratioHigh * currentFs);
                              sbLow->blockSignals(false);
                              sbHigh->blockSignals(false);
                          }
@@ -2774,11 +2801,16 @@ void AdvancedSignalProc::showIirFilterDialog(ApplicationWindow *app, Graph *g)
         return;
     if (res == QDialog::Accepted) {
         previewGuard.clear();
-        if (gSafe) {
-            iirFilter(appSafe.data(), gSafe.data(), cbCurve->currentText(),
-                      static_cast<IirDesign>(cbDesign->currentData().toInt()),
-                      static_cast<PassType>(cbPass->currentData().toInt()), sbOrder->value(),
-                      sbLow->value(), sbHigh->value(), chkZeroPhase->isChecked(), sbRipple->value());
+        if (gSafe
+            && !iirFilter(appSafe.data(), gSafe.data(), cbCurve->currentText(),
+                          static_cast<IirDesign>(cbDesign->currentData().toInt()),
+                          static_cast<PassType>(cbPass->currentData().toInt()), sbOrder->value(),
+                          sbLow->value(), sbHigh->value(), chkZeroPhase->isChecked(),
+                          sbRipple->value())
+            && appSafe) {
+            SafeModal::warning(appSafe.data(), trSig("IIR Digital Filter"),
+                               trSig("The filter was not applied. The curve needs at least 4 "
+                                     "points, and the two cutoff frequencies must differ."));
         }
     }
 }
@@ -3903,8 +3935,8 @@ Matrix *AdvancedSignalProc::filterMatrix2D(ApplicationWindow *app, Matrix *srcMa
         suffix = QStringLiteral("SobelGrad2D");
         const double spanX = std::fabs(srcMatrix->xEnd() - srcMatrix->xStart());
         const double spanY = std::fabs(srcMatrix->yEnd() - srcMatrix->yStart());
-        const double dx = (cols > 1 && spanX > 1e-15) ? (spanX / static_cast<double>(cols - 1)) : 1.0;
-        const double dy = (rows > 1 && spanY > 1e-15) ? (spanY / static_cast<double>(rows - 1)) : 1.0;
+        const double dx = (cols > 1 && spanX > 0.0) ? (spanX / static_cast<double>(cols - 1)) : 1.0;
+        const double dy = (rows > 1 && spanY > 0.0) ? (spanY / static_cast<double>(rows - 1)) : 1.0;
         for (int r = 0; r < rows; ++r) {
             for (int c = 0; c < cols; ++c) {
                 auto safeVal = [&](int rr, int cc, double fallback) {

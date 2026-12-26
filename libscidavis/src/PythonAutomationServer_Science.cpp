@@ -924,9 +924,9 @@ bool dispatchCurveMathAndStatsMethod(ApplicationWindow *d_app, const QString &me
                     continue;
                 if (!first) {
                     const double dx = xv - prev;
-                    if (!(dx > 1e-15))
+                    if (!(dx > 0.0))
                         inc = false;
-                    if (!(dx < -1e-15))
+                    if (!(dx < 0.0))
                         dec = false;
                 }
                 first = false;

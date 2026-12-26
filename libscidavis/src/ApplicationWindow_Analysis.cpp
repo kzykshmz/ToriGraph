@@ -1850,7 +1850,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
             const QPointF &p1 = *it;
             const QPointF &p0 = *(it - 1);
             const double dx = p1.x() - p0.x();
-            if (std::abs(dx) <= 1e-15)
+            if (!(dx > 0.0))
                 return 0.5 * (p0.y() + p1.y());
             const double t = (xQuery - p0.x()) / dx;
             return p0.y() + t * (p1.y() - p0.y());
@@ -3038,13 +3038,13 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
                     [](const QPair<double, double> &p, double v) { return p.first < v; });
             if (it == basePts.end())
                 return basePts.last().second;
-            if (std::abs(it->first - xv) <= 1e-12 * qMax(1.0, std::abs(xv)))
+            if (std::abs(it->first - xv) <= 1e-12 * std::abs(xv))
                 return it->second;
             if (it == basePts.begin())
                 return it->second;
             auto prev = it - 1;
             const double dx = it->first - prev->first;
-            const double frac = (std::abs(dx) > 1e-15) ? ((xv - prev->first) / dx) : 0.0;
+            const double frac = (dx > 0.0) ? ((xv - prev->first) / dx) : 0.0;
             return prev->second + frac * (it->second - prev->second);
         };
 

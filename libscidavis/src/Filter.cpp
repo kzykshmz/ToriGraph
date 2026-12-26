@@ -92,6 +92,41 @@ bool Filter::isSilentOrNonInteractive() const
     return false;
 }
 
+double Filter::tableSample(Table *t, int row, int col)
+{
+    const double missing = std::numeric_limits<double>::quiet_NaN();
+    Column *c = t ? t->column(col) : nullptr;
+    if (!c || row < 0 || row >= c->rowCount() || c->isInvalid(row) || c->isMasked(row))
+        return missing;
+    if (c->columnMode() == SciDAVis::ColumnMode::Text) {
+        bool ok = false;
+        const double v = QLocale().toDouble(c->textAt(row), &ok);
+        return ok ? v : missing;
+    }
+    return c->valueAt(row);
+}
+
+std::vector<double> Filter::tableSignal(Table *t, int col)
+{
+    const int rows = t ? t->numRows() : 0;
+    std::vector<double> y(size_t(std::max(0, rows)), 0.0);
+    int prev = -1; // last row with a sample
+    for (int r = 0; r < rows; ++r) {
+        const double v = tableSample(t, r, col);
+        if (!std::isfinite(v))
+            continue;
+        y[size_t(r)] = v;
+        if (prev >= 0) {
+            for (int k = prev + 1; k < r; ++k) {
+                const double f = double(k - prev) / double(r - prev);
+                y[size_t(k)] = (1.0 - f) * y[size_t(prev)] + f * v;
+            }
+        }
+        prev = r;
+    }
+    return y;
+}
+
 void Filter::setInterval(double from, double to)
 {
     if (!d_curve || (d_graph && d_graph->curveIndex(d_curve) < 0)) {
