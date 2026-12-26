@@ -3224,6 +3224,17 @@ void ApplicationWindow::checkCrashRecovery()
         restored->recentProjects.removeAll(dataPath);
         restored->updateRecentProjectsList();
         restored->projectname = hadFile ? origProject : QStringLiteral("untitled");
+        if (hadFile) {
+            // Same protection as a project opened from its own file: Save asks before it
+            // overwrites a file that is open, or was changed meanwhile, in another program.
+            QPointer<ApplicationWindow> safeRestored(restored);
+            const bool lockOk = restored->acquireProjectFileLock(origProject, true);
+            if (!safeRestored)
+                return;
+            if (!lockOk)
+                restored->d_project_read_only_lock = true;
+            restored->trackOpenedProjectFile(origProject);
+        }
         restored->setWindowTitle(QStringLiteral("ToriGraph - ") + restored->projectname
                                  + QStringLiteral(" ") + tr("[restored]"));
         restored->modifiedProject();
