@@ -269,7 +269,7 @@ bool GraphInspectorDock::hasZeroReferenceLine(const Graph *g, int orientation)
         const bool isConst = sm.isEmpty()
                 || sm.compare(QLatin1String("Constant"), Qt::CaseInsensitive) == 0;
         if (spec.visible && spec.orientation == wantOrient && isConst
-            && std::fabs(spec.value) <= 1e-12 && spec.style != Qt::NoPen) {
+            && spec.value == 0.0 && spec.style != Qt::NoPen) {
             return true;
         }
     }
@@ -289,7 +289,7 @@ void GraphInspectorDock::toggleZeroReferenceLine(Graph *g, int orientation)
         const QString sm = spec.statMode.trimmed();
         const bool isConst = sm.isEmpty()
                 || sm.compare(QLatin1String("Constant"), Qt::CaseInsensitive) == 0;
-        if (spec.orientation == wantOrient && isConst && std::fabs(spec.value) <= 1e-12) {
+        if (spec.orientation == wantOrient && isConst && spec.value == 0.0) {
             foundIdx = i;
             break;
         }
@@ -1506,7 +1506,7 @@ void GraphInspectorDock::onObjectTreeContextMenu(const QPoint &pos)
         const bool isLog10 = out.brk.enabled ? (out.brk.log10Before && out.brk.log10After)
                                              : Plot::isLog10ScaleEngine(eng);
         out.scaleType = isLog10 ? 1 : 0;
-        out.valid = std::isfinite(out.lo) && std::isfinite(out.hi) && qAbs(out.hi - out.lo) > 1e-30;
+        out.valid = std::isfinite(out.lo) && std::isfinite(out.hi) && out.hi != out.lo;
     };
 
     auto applySingleAxis = [](MultiLayer *ml, Graph *lg, int ax, const CopiedSingleAxisScale &in) {

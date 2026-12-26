@@ -481,6 +481,215 @@ void testTextBackground227(ApplicationWindow *mw)
              "227i: no background of an older project comes back as " + background());
     close227(ml);
 }
+//! The curve as QwtPlot would draw it, on axes from 0 to xMax and 0 to yMax.
+QImage drawn227(QwtPlotItem *item, double xMax, double yMax)
+{
+    QwtScaleMap xMap, yMap;
+    xMap.setScaleInterval(0.0, xMax);
+    xMap.setPaintInterval(0, 200);
+    yMap.setScaleInterval(0.0, yMax);
+    yMap.setPaintInterval(300, 0);
+    QImage img(200, 301, QImage::Format_RGB32);
+    img.fill(Qt::white);
+    QPainter p(&img);
+    item->draw(&p, xMap, yMap, QRect(0, 0, 200, 301));
+    return img;
+}
+
+// 227j: whiskers, outliers and violins of small values are those of the same values x 2^n
+void testBoxOfSmallValues227(ApplicationWindow *mw)
+{
+    QVector<double> x, y;
+    for (int i = 0; i < 20; ++i) {
+        x << i + 1;
+        y << 8.0 + 0.2 * i + (i == 19 ? 6.0 : 0.0);
+    }
+    for (int kind = 0; kind < 3; ++kind) { // whiskers with an outlier, violin, equal values
+        QImage expected;
+        for (int e : { 0, -20, -40, -50, -60 }) { // powers of 2 scale without rounding
+            const double f = std::ldexp(1.0, e);
+            QVector<double> ys;
+            for (double v : y)
+                ys << (kind == 2 ? 2.0 : v) * f;
+            Table *t = table227(mw, mw->generateUniqueName(QStringLiteral("S227Small")), x, ys);
+            MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Box);
+            BoxCurve *bc = ml ? dynamic_cast<BoxCurve *>(ml->activeGraph()->curve(0)) : nullptr;
+            check227(bc != nullptr, "227j: box plot created");
+            if (bc) {
+                bc->setBoxRange(BoxCurve::r25_75, 75.0);
+                bc->setWhiskersRange(BoxCurve::Tukey15IQR, 1.5);
+                bc->setViolinMode(kind > 0);
+                const QImage img = drawn227(bc, 2.0 * bc->x(0), 20.0 * f);
+                if (f == 1.0)
+                    expected = img;
+                check227(img == expected,
+                         QStringLiteral("227j: kind %1 x %2 is drawn like x 1").arg(kind).arg(f));
+            }
+            close227(ml);
+            close227(t);
+        }
+    }
+}
+
+// 227k: a stacked area leaves out rows without X, and names no category after a row number
+void testStackedAreaWithoutX227(ApplicationWindow *mw)
+{
+    for (bool text : { false, true }) {
+        Table *t = mw->newTable(QStringLiteral("S227Area"), 6, 3);
+        t->column(1)->setPlotDesignation(SciDAVis::Y);
+        t->column(2)->setPlotDesignation(SciDAVis::Y);
+        if (text)
+            t->column(0)->setColumnMode(SciDAVis::ColumnMode::Text);
+        for (int r = 0; r < 4; ++r) {
+            if (r != 2) {
+                if (text)
+                    t->setText(r, 0, QStringLiteral("c%1").arg(r));
+                else
+                    t->setCell(r, 0, 300.0 + 100.0 * r);
+            }
+            t->setCell(r, 1, 10.0 * (r + 1));
+            t->setCell(r, 2, 5.0);
+        }
+        t->selectAll();
+        mw->activateSubWindow(t);
+        mw->plotStackedArea();
+        MultiLayer *ml = qobject_cast<MultiLayer *>(mw->activeWindow());
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g && g->curves() == 2, "227k: stacked area created");
+        if (g && g->curves() == 2) {
+            QStringList points;
+            for (int i = 0; i < g->curve(0)->dataSize(); ++i)
+                points << QString::number(g->curve(0)->x(i));
+            check227(points.join(' ') == QLatin1String(text ? "1 2 3 4" : "300 400 600"),
+                     "227k: the area has points at x = " + points.join(' '));
+            if (text) {
+                const QString third = g->plotWidget()->axisScaleDraw(QwtPlot::xBottom)->label(3.0).text();
+                const QString last = g->plotWidget()->axisScaleDraw(QwtPlot::xBottom)->label(6.0).text();
+                check227(third.trimmed().isEmpty() && last.trimmed().isEmpty(),
+                         "227k: rows without a name are called '" + third + "' and '" + last + "'");
+            }
+        }
+        close227(ml);
+        close227(t);
+    }
+}
+
+// 227l: Plot details keeps a small custom Z range when only the palette is changed
+void testSmallCustomZRange227(ApplicationWindow *mw)
+{
+    Matrix *m = mw->newMatrix(QStringLiteral("S227Z"), 8, 8);
+    for (int r = 0; r < 8; ++r)
+        for (int c = 0; c < 8; ++c)
+            m->setCell(r, c, 1.8e-7 * (r + c) / 14.0);
+    MultiLayer *ml = mw->plotColorMap(m);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    Spectrogram *sp = nullptr;
+    for (QwtPlotItem *it : g ? g->plotWidget()->itemList() : QwtPlotItemList())
+        if (auto *s = dynamic_cast<Spectrogram *>(it))
+            sp = s;
+    check227(sp != nullptr, "227l: heat map created");
+    if (!sp)
+        return;
+    sp->setCustomValueRange(true, 2.5e-8, 9.5e-8);
+    mw->activateSubWindow(ml);
+    QPointer<PlotDialog> pd = new PlotDialog(true, mw);
+    pd->setAttribute(Qt::WA_DeleteOnClose);
+    pd->setMultiLayer(ml);
+    pd->selectCurve(0);
+    pd->show();
+    QCoreApplication::processEvents();
+    QList<QDoubleSpinBox *> zBoxes;
+    for (QDoubleSpinBox *b : pd->findChildren<QDoubleSpinBox *>())
+        if (b->maximum() >= 1e299)
+            zBoxes << b;
+    QCheckBox *reverse = nullptr;
+    for (QCheckBox *b : pd->findChildren<QCheckBox *>())
+        if (b->text() == QCoreApplication::translate("PlotDialog", "Reverse Palette"))
+            reverse = b;
+    check227(zBoxes.size() == 2 && reverse, "227l: Z range fields found");
+    if (zBoxes.size() == 2 && reverse) {
+        check227(zBoxes[0]->value() == 2.5e-8 && zBoxes[1]->value() == 9.5e-8,
+                 "227l: the fields show " + zBoxes[0]->text() + " and " + zBoxes[1]->text());
+        reverse->click();
+        bool ok = false;
+        QMetaObject::invokeMethod(pd, "acceptParams", Qt::DirectConnection, Q_RETURN_ARG(bool, ok));
+        check227(ok && sp->reversePalette(), "227l: the palette is reversed");
+        check227(sp->customZMin() == 2.5e-8 && sp->customZMax() == 9.5e-8,
+                 QStringLiteral("227l: the Z range became %1 .. %2")
+                         .arg(sp->customZMin())
+                         .arg(sp->customZMax()));
+        for (const char *typed : { "3.25e-08", "0.0000000325" }) {
+            zBoxes[0]->findChild<QLineEdit *>()->setText(QString::fromLatin1(typed));
+            zBoxes[0]->interpretText();
+            check227(zBoxes[0]->value() == 3.25e-8,
+                     QStringLiteral("227l: %1 typed gives %2").arg(typed).arg(zBoxes[0]->value()));
+        }
+        QMetaObject::invokeMethod(pd, "acceptParams", Qt::DirectConnection, Q_RETURN_ARG(bool, ok));
+        check227(ok && sp->customZMin() == 3.25e-8, "227l: a typed small Z minimum is used");
+    }
+    if (pd)
+        pd->close();
+    QCoreApplication::processEvents();
+    close227(ml);
+    close227(m);
+}
+
+// 227m: wheel zoom, legend, custom labels and markers behave alike for data x 10^n
+void testGraphOfSmallValues227(ApplicationWindow *mw)
+{
+    QString expected;
+    for (double f : { 1.0, 1e-9, 1e-15, 1e-20 }) {
+        Table *t = table227(mw, QStringLiteral("S227Scale"), { 1 * f, 2 * f, 3 * f, 4 * f },
+                            { 3 * f, 8 * f, 5 * f, 11 * f });
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g != nullptr, "227m: line plot created");
+        if (!g)
+            return;
+        Plot *p = g->plotWidget();
+        for (int a = 0; a < QwtPlot::axisCnt; ++a)
+            p->enableAxis(a, false); // tick labels of another width would change the canvas
+        g->setScale(QwtPlot::xBottom, 0.0, 5 * f);
+        g->setScale(QwtPlot::yLeft, 0.0, 20 * f);
+        p->updateLayout();
+        QStringList seen;
+        auto range = [&](int axis) {
+            const QwtScaleDiv *d = p->axisScaleDiv(axis);
+            seen << QStringLiteral("%1..%2").arg(d->lowerBound() / f, 0, 'g', 4)
+                            .arg(d->upperBound() / f, 0, 'g', 4);
+        };
+        auto legendPos = [&]() {
+            seen << QStringLiteral("legend %1").arg(p->canvasMap(QwtPlot::yLeft)
+                                                            .transform(g->legend()->yValue())
+                                                    / 4);
+        };
+        g->legend()->setOrigin(QPoint(40, 100));
+        legendPos();
+        g->setScale(QwtPlot::yLeft, 0.0, 40 * f);
+        p->updateLayout();
+        legendPos(); // the legend keeps its place on the page
+        p->zoomAxisAroundPos(QwtPlot::yLeft, p->canvas()->height() / 2, 0.5);
+        range(QwtPlot::yLeft);
+        g->setCustomTickLabels(QwtPlot::yLeft, { 12 * f, 20 * f }, { "low", "high" });
+        for (double v : { 12.0, 16.0, 20.0 })
+            seen << p->axisScaleDraw(QwtPlot::yLeft)->label(v * f).text();
+        g->setCustomTickLabels(QwtPlot::yLeft, {}, {});
+        Graph::AxisBreakSpec brk;
+        brk.enabled = true;
+        brk.breakFrom = 1 * f;
+        brk.breakTo = 3 * f;
+        g->setAxisBreak(QwtPlot::xBottom, brk);
+        seen << QString::number(p->canvasMap(QwtPlot::xBottom).xTransform(3 * f) / p->canvas()->width(),
+                                'f', 2);
+        g->clearAxisBreak(QwtPlot::xBottom);
+        if (f == 1.0)
+            expected = seen.join(' ');
+        check227(seen.join(' ') == expected,
+                 QStringLiteral("227m: data x %1 gives '%2', x 1 '%3'").arg(f).arg(seen.join(' '), expected));
+        close227(ml);
+        close227(t);
+    }
+}
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -500,6 +709,10 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     testLabelRotationFields227(mw);
     testPlainCurve227(mw);
     testTextBackground227(mw);
+    testBoxOfSmallValues227(mw);
+    testStackedAreaWithoutX227(mw);
+    testSmallCustomZRange227(mw);
+    testGraphOfSmallValues227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

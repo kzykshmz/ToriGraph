@@ -2433,7 +2433,7 @@ void GraphMiniToolbar::rebuildCurrentButtons()
         const QwtScaleDiv *div = p->axisScaleDiv(scaleAxisId);
         const QwtScaleEngine *eng = p->axisScaleEngine(scaleAxisId);
         const ScaleDraw *sd = dynamic_cast<const ScaleDraw *>(p->axisScaleDraw(scaleAxisId));
-        const double divFactor = (sd && std::fabs(sd->divideByFactor()) > 1e-15)
+        const double divFactor = (sd && std::fabs(sd->divideByFactor()) > 1e-300)
                 ? sd->divideByFactor()
                 : 1.0;
         const double absDivFactor = std::fabs(divFactor);
@@ -4728,7 +4728,7 @@ void GraphMiniToolbar::onAxisToggleLog()
             lo = 0.1;
             hi = 100.0;
         } else if (lo <= 0.0) {
-            lo = qMax(1e-6, hi * 1e-4);
+            lo = hi * 1e-4;
         }
     }
     const int keepMajor = qMax(2, p->axisMaxMajor(scaleAxisId));
@@ -4901,7 +4901,7 @@ bool GraphMiniToolbar::tryCommitAxisInlineScale()
         return true;
     const QwtScaleEngine *eng = p->axisScaleEngine(scaleAxisId);
     const ScaleDraw *sd = dynamic_cast<const ScaleDraw *>(p->axisScaleDraw(scaleAxisId));
-    const double divFactor = (sd && std::fabs(sd->divideByFactor()) > 1e-15)
+    const double divFactor = (sd && std::fabs(sd->divideByFactor()) > 1e-300)
             ? sd->divideByFactor()
             : 1.0;
     const double absDivFactor = std::fabs(divFactor);

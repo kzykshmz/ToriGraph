@@ -3531,13 +3531,12 @@ QVector<PanelLabelItem> computePanelLabelItems(const MultiLayer *ml, const QWidg
                         const double yLo = qMin(iySd->lowerBound(), iySd->upperBound());
                         const double yHi = qMax(iySd->lowerBound(), iySd->upperBound());
                         if (std::isfinite(xLo) && std::isfinite(xHi) && std::isfinite(yLo)
-                            && std::isfinite(yHi) && (xHi > xLo + 1e-15 || yHi > yLo + 1e-15)) {
+                            && std::isfinite(yHi) && (xHi > xLo || yHi > yLo)) {
                             zoomData = QRectF(QPointF(xLo, yLo), QPointF(xHi, yHi));
                         }
                     }
                 }
-                if (zoomData.isEmpty() && qAbs(zoomData.width()) <= 1e-15
-                    && qAbs(zoomData.height()) <= 1e-15)
+                if (zoomData.isNull())
                     continue;
                 const double rx0 = innerCanvas.left() + xMap.xTransform(zoomData.left());
                 const double rx1 = innerCanvas.left() + xMap.xTransform(zoomData.right());
@@ -3811,13 +3810,12 @@ void MultiLayer::drawInsetConnectors(QPainter *painter, const QPoint &originOffs
                 const double yLo = qMin(iySd->lowerBound(), iySd->upperBound());
                 const double yHi = qMax(iySd->lowerBound(), iySd->upperBound());
                 if (std::isfinite(xLo) && std::isfinite(xHi) && std::isfinite(yLo)
-                    && std::isfinite(yHi) && (xHi > xLo + 1e-15 || yHi > yLo + 1e-15)) {
+                    && std::isfinite(yHi) && (xHi > xLo || yHi > yLo)) {
                     zoomData = QRectF(QPointF(xLo, yLo), QPointF(xHi, yHi));
                 }
             }
         }
-        if (zoomData.isEmpty()
-            && qAbs(zoomData.width()) <= 1e-15 && qAbs(zoomData.height()) <= 1e-15)
+        if (zoomData.isNull())
             continue;
 
         const QPoint srcOrigin = src->pos() + srcCanvasLocal.topLeft() + originOffset;

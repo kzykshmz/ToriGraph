@@ -983,7 +983,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                     const QwtScaleDiv *sdiv = plt->axisScaleDiv(qwtAxis);
                     const double lo = std::min(sdiv->lowerBound(), sdiv->upperBound());
                     const double hi = std::max(sdiv->lowerBound(), sdiv->upperBound());
-                    const double spanEps = std::max(1e-12, 1e-7 * std::abs(hi - lo));
+                    const double spanEps = 1e-7 * std::abs(hi - lo);
                     const QwtValueList majTicks = sdiv->ticks(QwtScaleDiv::MajorTick);
                     const QwtScaleWidget *sw = plt ? plt->axisWidget(qwtAxis) : nullptr;
                     const QFont axFont = sw
@@ -1144,10 +1144,10 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                  plt->axisScaleDiv(yAx)->upperBound());
             }
             const double xEps = std::isfinite(axXHi - axXLo)
-                    ? std::max(1e-12, 1e-6 * std::abs(axXHi - axXLo))
+                    ? 1e-6 * std::abs(axXHi - axXLo)
                     : 0.0;
             const double yEps = std::isfinite(axYHi - axYLo)
-                    ? std::max(1e-12, 1e-6 * std::abs(axYHi - axYLo))
+                    ? 1e-6 * std::abs(axYHi - axYLo)
                     : 0.0;
 
             const int nPts = static_cast<int>(c->dataSize());
@@ -2681,12 +2681,15 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             QList<Column *> stCols;
             auto *colX = new Column(QStringLiteral("X"), SciDAVis::ColumnMode::Numeric);
             colX->setPlotDesignation(SciDAVis::X);
+            // The row number is the X value only without an X column and for text. As in a plain bar
+            // plot, a row of a numeric X column without a value, or without any Y, has no bar.
+            QVector<bool> hasBar(nRows, false);
             for (int r = 0; r < nRows; ++r) {
                 double xv = double(r + 1);
-                if (xColObj && !isTextX && !xColObj->isInvalid(r)) {
-                    const double cand = xColObj->valueAt(r);
-                    if (std::isfinite(cand))
-                        xv = cand;
+                bool hasX = true;
+                if (xColObj && !isTextX) {
+                    xv = xColObj->valueAt(r);
+                    hasX = !xColObj->isInvalid(r) && !xColObj->isMasked(r) && std::isfinite(xv);
                 } else if (isTextX) {
                     const QString txt = xColObj->isInvalid(r)
                             ? QString()
@@ -2694,9 +2697,18 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                        ? xColObj->asStringColumn()->textAt(r)
                                        : xColObj->textAt(r))
                                       .trimmed();
-                    catLabels.append(txt.isEmpty() ? QString::number(r + 1) : txt);
+                    catLabels.append(txt);
                 }
-                colX->setValueAt(r, xv);
+                for (int yi : yIdxs) {
+                    const Column *yc = t->column(yi);
+                    if (hasX && yc && !yc->isInvalid(r) && !yc->isMasked(r)
+                        && std::isfinite(t->cell(r, yi)))
+                        hasBar[r] = true;
+                }
+                if (hasX)
+                    colX->setValueAt(r, xv);
+                else
+                    colX->setInvalid(r);
             }
             stCols << colX;
 
@@ -2714,6 +2726,11 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             double maxPosCum = 0.0;
             double minNegCum = 0.0;
             for (int r = 0; r < nRows; ++r) {
+                if (!hasBar[r]) {
+                    for (int k = 0; k < K; ++k)
+                        cumCols[k]->setInvalid(r);
+                    continue;
+                }
                 QVector<double> rowVals(K, 0.0);
                 double rowAbsSum = 0.0;
                 for (int k = 0; k < K; ++k) {
@@ -2838,7 +2855,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         const double yHi = std::max(ysd->lowerBound(), ysd->upperBound());
                         const int legRows = std::max(1, (K + 1) / 2);
                         const double topFrac = std::min(0.45, 0.13 * double(legRows) + 0.03);
-                        const double span = std::max(1.0, yHi - yLo);
+                        const double span = yHi > yLo ? yHi - yLo : 1.0;
                         g->setScale(QwtPlot::yLeft, yLo, yHi + span * topFrac / (1.0 - topFrac));
                         g->setAxisUserLocked(QwtPlot::yLeft, true);
                     }
@@ -3094,7 +3111,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         const double yHi = std::max(ysd->lowerBound(), ysd->upperBound());
                         const int legRows = std::max(1, (yIdxs.size() + 1) / 2);
                         const double topFrac = std::min(0.45, 0.13 * double(legRows) + 0.03);
-                        const double span = std::max(1.0, yHi - yLo);
+                        const double span = yHi > yLo ? yHi - yLo : 1.0;
                         g->setScale(QwtPlot::yLeft, yLo, yHi + span * topFrac / (1.0 - topFrac));
                         g->setAxisUserLocked(QwtPlot::yLeft, true);
                     }
@@ -3218,7 +3235,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         QwtPlotCurve *addedCurve = (g->curves() > 0) ? g->curve(g->curves() - 1) : nullptr;
         if (addedRightY && addedCurve) {
             addedCurve->setYAxis(QwtPlot::yRight);
-            g->enableAxis(QwtPlot::yRight, true);
+            if (!g->isPolarPlot() && !g->isTernaryPlot()) // these draw their own axes
+                g->enableAxis(QwtPlot::yRight, true);
             if (auto *sd = g->plotWidget() ? g->plotWidget()->axisScaleDraw(QwtPlot::yRight)
                                            : nullptr) {
                 sd->enableComponent(QwtAbstractScaleDraw::Labels, true);

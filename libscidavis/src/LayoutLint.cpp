@@ -1586,11 +1586,11 @@ void retranslateDeveloperMenuActions(QMenu *helpMenu)
 
 namespace {
 
-int linkedTickRoundnessRank(double v)
+int linkedTickRoundnessRank(double v, double span)
 {
     if (!std::isfinite(v))
         return 100;
-    if (std::fabs(v) <= 1e-12)
+    if (std::fabs(v) <= 1e-12 * span)
         return 0;
     const double av = std::fabs(v);
     const double k = std::floor(std::log10(av) + 1e-12);
@@ -1687,7 +1687,7 @@ void pruneCrowdedLinkedHorizontalTicks(MultiLayer *ml)
                 const QSizeF lsz = lbl.textSize(axFont);
                 const bool isRich = Qt::mightBeRichText(lbl.text());
                 const double w = isRich ? qMax(1.0, lsz.width() - 8.0) : lsz.width();
-                cands.append({ v, px, 0.5 * w, linkedTickRoundnessRank(v), ti });
+                cands.append({ v, px, 0.5 * w, linkedTickRoundnessRank(v, span), ti });
             }
             if (cands.size() <= 2)
                 continue;

@@ -471,7 +471,7 @@ QwtText ScaleDraw::label(double value) const
     if (d_break_enabled && (d_break_log_after || d_break_log_before)) {
         const double bf = qMin(d_break_value, d_break_to);
         const double bt = qMax(d_break_value, d_break_to);
-        if (std::fabs(v) <= 1e-13 * qMax(1.0, std::fabs(bt)))
+        if (std::fabs(v) <= 1e-13 * std::fabs(bt))
             return QwtText(d_prefix + QStringLiteral("0") + d_suffix);
         const bool inLogAfter = d_break_log_after && bt > 0.0 && value >= bt * (1.0 - 1e-11);
         const bool inLogBefore = d_break_log_before && bf > 0.0 && value > 0.0
@@ -514,13 +514,16 @@ QwtText ScaleDraw::label(double value) const
         if (!isLog10) {
             const QwtValueList maj = scDiv.ticks(QwtScaleDiv::MajorTick);
             if (maj.size() >= 2) {
+                double tSpan = std::fabs(transformValue(rawHi) - transformValue(rawLo));
+                if (!std::isfinite(tSpan)) // e.g. a 1/x axis formula at 0
+                    tSpan = rawHi - rawLo;
                 tMaj.reserve(maj.size());
                 double maxAbsMaj = 0.0;
                 for (int i = 0; i < maj.size(); ++i) {
                     double tv = transformValue(maj[i]);
                     if (!std::isfinite(tv))
                         continue;
-                    if (rawLo <= 0.0 && rawHi >= 0.0 && std::fabs(tv) <= 1e-12)
+                    if (rawLo <= 0.0 && rawHi >= 0.0 && std::fabs(tv) <= 1e-11 * tSpan)
                         tv = 0.0;
                     tMaj.append(tv);
                     maxAbsMaj = qMax(maxAbsMaj, std::fabs(tv));

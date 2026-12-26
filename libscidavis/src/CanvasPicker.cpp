@@ -1307,7 +1307,7 @@ bool CanvasPicker::eventFilter(QObject *object, QEvent *e)
                         return;
                     const double newMin = qMin(v1, v2);
                     const double newMax = qMax(v1, v2);
-                    if (newMax - newMin <= 1e-15)
+                    if (newMax - newMin <= 1e-15 * qMax(qAbs(newMin), qAbs(newMax)))
                         return;
                     const bool hasBreak = g->axisBreak(axis).enabled;
                     const Graph::AxisBreakSpec brk = g->axisBreak(axis);

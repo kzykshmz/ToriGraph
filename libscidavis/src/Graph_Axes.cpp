@@ -263,7 +263,7 @@ public:
         const double pos = qBound(0.10, d_spec.positionPct, 0.90);
 
         double u = 0.0;
-        if (!d_spec.enabled || !(bf > lo && bt < hi && bt > bf + 1e-15)) {
+        if (!d_spec.enabled || !(bf > lo && bt < hi && bt > bf)) {
             u = (s - lo) / (hi - lo);
         } else if (s <= bf) {
             if (d_spec.log10Before && lo > 0.0 && bf > lo) {
@@ -305,7 +305,7 @@ public:
         const double bt = qMax(d_spec.breakFrom, d_spec.breakTo);
         const double pos = qBound(0.10, d_spec.positionPct, 0.90);
 
-        if (!d_spec.enabled || !(bf > lo && bt < hi && bt > bf + 1e-15))
+        if (!d_spec.enabled || !(bf > lo && bt < hi && bt > bf))
             return lo + u * (hi - lo);
 
         if (u <= pos) {
@@ -563,7 +563,7 @@ public:
         const double span = hi - lo;
         const int maxMaj = qBound(2, maxMajSteps, 6);
 
-        if (span > 1e-30 && stepSize <= 0.0 && d_xp.size() >= 2 && d_uc.size() >= 2) {
+        if (span > 0.0 && stepSize <= 0.0 && d_xp.size() >= 2 && d_uc.size() >= 2) {
             const FormulaLinkedScaleTransformation tf(d_xp, d_uc, d_parentLo, d_parentHi,
                                                       d_parentLog);
             const double xp0 = tf.parentXAtScaleBound(lo);
@@ -572,7 +572,7 @@ public:
             const double coord0 = useLogParent ? std::log10(xp0) : xp0;
             const double coord1 = useLogParent ? std::log10(xp1) : xp1;
             const double coordSpan = coord1 - coord0;
-            if (std::isfinite(coordSpan) && std::fabs(coordSpan) > 1e-30) {
+            if (std::isfinite(coordSpan) && std::fabs(coordSpan) > 0.0) {
                 auto parentCoord = [&](double u) -> double {
                     const double xp = tf.invertUToParentX(u);
                     if (useLogParent)
@@ -586,7 +586,7 @@ public:
                     const double ua = lo + span * (double(m) / double(kProbes));
                     const double ub = lo + span * (double(m + 1) / double(kProbes));
                     const double dx = std::fabs(parentCoord(ub) - parentCoord(ua));
-                    if (dx > 1e-30) {
+                    if (dx > 1e-12 * std::fabs(coordSpan)) {
                         minDx = qMin(minDx, dx);
                         maxDx = qMax(maxDx, dx);
                     }
@@ -619,7 +619,7 @@ public:
                             return;
                         const int effRank = isInterior ? baseRank : (baseRank + 2);
                         for (int k = 0; k < cands.size(); ++k) {
-                            if (std::fabs(cands[k].u - u) <= 1e-9 * qMax(1.0, std::fabs(u))) {
+                            if (std::fabs(cands[k].u - u) <= 1e-9 * span) {
                                 if (effRank < cands[k].rank)
                                     cands[k].rank = effRank;
                                 return;
@@ -646,10 +646,10 @@ public:
                     auto populateSign = [&](double sgn, double absLo, double absHi) {
                         if (!(absHi > 0.0))
                             return;
-                        const double safeLo = qMax(1e-24, absLo > 0.0 ? absLo : 1e-6 * absHi);
+                        const double safeLo = qMax(1e-300, absLo > 0.0 ? absLo : 1e-6 * absHi);
                         const int kMin = int(std::floor(std::log10(safeLo))) - 1;
                         const int kMax = int(std::ceil(std::log10(absHi))) + 1;
-                        for (int k = qMax(-24, kMin); k <= qMin(24, kMax); ++k) {
+                        for (int k = qMax(-300, kMin); k <= qMin(300, kMax); ++k) {
                             const double p10 = std::pow(10.0, double(k));
                             for (const MantRank &mr : kMantissas)
                                 addCand(sgn * mr.m * p10, mr.r);
@@ -730,7 +730,7 @@ public:
                             const double a = knots[k];
                             const double b = knots[k + 1];
                             const double du = b - a;
-                            if (!(du > 1e-30))
+                            if (!(du > 0.0))
                                 continue;
                             const double p10 =
                                     std::pow(10.0, std::floor(std::log10(du) + 1e-9));
@@ -799,7 +799,7 @@ void tryRestoreSuspendedAxisBreak(Graph *graph, Plot *plot, int axis,
     const bool isLog = Plot::isLog10ScaleEngine(plot->axisScaleEngine(axis));
     const bool logBefore = isLog || brk.log10Before;
     const bool logAfter = isLog || brk.log10After;
-    const bool validBreak = (bf > lo && bt < hi && bt > bf + 1e-15)
+    const bool validBreak = (bf > lo && bt < hi && bt > bf)
             && (!logBefore || (lo > 0.0 && bf > 0.0))
             && (!logAfter || (bt > 0.0 && hi > 0.0));
     if (!validBreak)
@@ -880,7 +880,7 @@ QwtScaleDiv PiecewiseBreakScaleEngine::divideScale(double x1, double x2, int max
         const double bt = qMax(d_spec.breakFrom, d_spec.breakTo);
         const double pos = qBound(0.10, d_spec.positionPct, 0.90);
 
-        if (!d_spec.enabled || !(bf > lo && bt < hi && bt > bf + 1e-15))
+        if (!d_spec.enabled || !(bf > lo && bt < hi && bt > bf))
             return QwtLinearScaleEngine::divideScale(x1, x2, maxMajSteps, maxMinSteps, stepSize);
 
         const int maj1 = qMax(1, qRound(qMax(2, maxMajSteps) * pos));
@@ -3358,8 +3358,7 @@ double Graph::effectiveMajorStep(int axis) const
         return userStep;
     const QwtScaleEngine *se = d_plot->axisScaleEngine(axis);
     const QwtScaleDiv *sd = d_plot->axisScaleDiv(axis);
-    // An autoscaled axis gets its ticks from autoscaling again after reopening.
-    if (!se || !sd || Plot::isLog10ScaleEngine(se) || d_plot->axisAutoScale(axis))
+    if (!se || !sd || Plot::isLog10ScaleEngine(se))
         return userStep;
     QwtValueList cur = sd->ticks(QwtScaleDiv::MajorTick);
     if (cur.size() < 2)
@@ -3499,7 +3498,7 @@ void Graph::setScale(int axis, double start, double end, double step, int majorT
         const bool wasBothLog = d_axis_breaks[axis].log10Before && d_axis_breaks[axis].log10After;
         const bool logBefore = isLog ? true : (wasBothLog ? false : d_axis_breaks[axis].log10Before);
         const bool logAfter = isLog ? true : (wasBothLog ? false : d_axis_breaks[axis].log10After);
-        const bool validBreak = (bf > lo && bt < hi && bt > bf + 1e-15)
+        const bool validBreak = (bf > lo && bt < hi && bt > bf)
                 && (!logBefore || (lo > 0.0 && bf > 0.0))
                 && (!logAfter || (bt > 0.0 && hi > 0.0));
         if (!validBreak) {
@@ -3781,7 +3780,7 @@ public:
             return QwtText();
         const QwtScaleDiv sc = scaleDiv();
         const double span = std::fabs(sc.upperBound() - sc.lowerBound());
-        double tol = 1e-4 * qMax(1.0, span);
+        double tol = 1e-4 * span;
         const int n = qMin(d_positions.size(), d_labels.size());
         int bestIdx = -1;
         double bestDist = 1e300;
@@ -3793,11 +3792,11 @@ public:
             }
             if (i > 0) {
                 const double gap = std::fabs(d_positions[i] - d_positions[i - 1]);
-                if (gap > 1e-12)
+                if (gap > 0.0)
                     tol = qMin(tol, 0.25 * gap);
             }
         }
-        if (bestIdx >= 0 && bestDist <= qMax(1e-7, tol))
+        if (bestIdx >= 0 && bestDist <= tol)
             return QwtText(d_labels[bestIdx]);
         return QwtText();
     }
@@ -4117,14 +4116,15 @@ void Graph::syncCustomAndWeibullAxes()
                 const double dLo = qMin(curDiv->lowerBound(), curDiv->upperBound());
                 const double dHi = qMax(curDiv->lowerBound(), curDiv->upperBound());
                 if (std::isfinite(dLo) && std::isfinite(dHi) && dHi > dLo
-                    && dLo <= minPos + 1e-6 && dHi >= maxPos - 1e-6) {
+                    && dLo <= minPos + 1e-6 * (dHi - dLo) && dHi >= maxPos - 1e-6 * (dHi - dLo)) {
                     cLo = dLo;
                     cHi = dHi;
                 }
             }
             if (!(cHi > cLo)) {
-                cLo = minPos - 0.5;
-                cHi = maxPos + 0.5;
+                const double half = minPos != 0.0 ? qMin(0.5, 0.5 * std::fabs(minPos)) : 0.5;
+                cLo = minPos - half;
+                cHi = maxPos + half;
             } else if (!isToriAxisUserLocked(d_plot, a) && pos.size() >= 2
                        && std::fabs(minPos - 1.0) <= 1e-6
                        && std::fabs(maxPos - double(pos.size())) <= 1e-6) {
@@ -4684,7 +4684,7 @@ void Graph::syncLinkedAxesFromParent()
         double pLoSafe = pLo;
         const double pHiSafe = pHi;
         if (pLoSafe <= 0.0 && pHiSafe > 0.0 && expr.contains(QLatin1Char('/')))
-            pLoSafe = qMax(1e-3, pHiSafe * 0.02);
+            pLoSafe = pHiSafe * 0.02;
         if (pHiSafe - pLoSafe <= 1e-300)
             return;
 
@@ -4879,7 +4879,7 @@ void Graph::setAxisBreak(int axis, const AxisBreakSpec &spec)
     const bool inv = oldEng ? oldEng->testAttribute(QwtScaleEngine::Inverted) : false;
 
     const bool validBreak = (norm.breakFrom > lo && norm.breakTo < hi
-                             && norm.breakTo > norm.breakFrom + 1e-15)
+                             && norm.breakTo > norm.breakFrom)
             && (!norm.log10Before || (lo > 0.0 && norm.breakFrom > 0.0))
             && (!norm.log10After || (norm.breakTo > 0.0 && hi > 0.0));
     if (oldDiv && oldDiv->isValid() && !validBreak) {
@@ -4991,7 +4991,7 @@ void Graph::refreshAxisBreakIndicator(int axis)
     const double hi = div ? qMax(div->lowerBound(), div->upperBound()) : 0.0;
     const double bf = qMin(brk->breakFrom, brk->breakTo);
     const double bt = qMax(brk->breakFrom, brk->breakTo);
-    const bool straddles = (bf > lo && bt < hi && bt > bf + 1e-15);
+    const bool straddles = (bf > lo && bt < hi && bt > bf);
     sd->setAxisBreakIndicator(straddles, bf, bt, brk->log10Before, brk->log10After);
 }
 

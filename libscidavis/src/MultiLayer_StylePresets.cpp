@@ -1324,7 +1324,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                             const QwtDoublePoint sC = am->startPointCoord();
                             const QwtDoublePoint eC = am->endPointCoord();
                             if (std::fabs(sC.y() - eC.y())
-                                <= 1e-4 * qMax(1.0, std::fabs(sC.y()) + std::fabs(eC.y()))) {
+                                <= 1e-4 * (std::fabs(sC.y()) + std::fabs(eC.y()))) {
                                 maxHorizBrkY = qMax(maxHorizBrkY, qMax(sC.y(), eC.y()));
                             }
                         }
@@ -1339,7 +1339,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                                 const double reqFrac = qBound(0.10, reqTopPy / chPx, 0.38);
                                 const double newYHi =
                                         qMax(yHi, (maxHorizBrkY - reqFrac * yLo) / (1.0 - reqFrac));
-                                if (newYHi > yHi + 1e-9 && !gr->isAxisUserLocked(QwtPlot::yLeft)) {
+                                if (newYHi > yHi + 1e-9 * (yHi - yLo)
+                                    && !gr->isAxisUserLocked(QwtPlot::yLeft)) {
                                     const QwtValueList mTicks =
                                             yDiv->ticks(QwtScaleDiv::MajorTick);
                                     const double step = (mTicks.size() >= 2)
@@ -1390,11 +1391,11 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                         const QwtDoublePoint sC = am->startPointCoord();
                         const QwtDoublePoint eC = am->endPointCoord();
                         if (std::fabs(sC.y() - eC.y())
-                            > 1e-4 * qMax(1.0, std::fabs(sC.y()) + std::fabs(eC.y())))
+                            > 1e-4 * (std::fabs(sC.y()) + std::fabs(eC.y())))
                             continue;
                         const double xLo = qMin(sC.x(), eC.x());
                         const double xHi = qMax(sC.x(), eC.x());
-                        const double span = qMax(1e-9, xHi - xLo);
+                        const double span = xHi - xLo;
                         if (tm->xValue() < xLo - 0.35 * span || tm->xValue() > xHi + 0.35 * span)
                             continue;
                         const double brkPy = yMap.xTransform(sC.y());
@@ -1657,7 +1658,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
                 pl->updateLayout();
                 const QwtScaleMap yMap = pl->canvasMap(QwtPlot::yLeft);
                 const double cy = yMap.xTransform(0.0);
-                const double rMax = qMax(1e-6, gr->polarRadiusMax());
+                const double rMax = gr->polarRadiusMax();
                 const double ryOuter = std::fabs(yMap.xTransform(rMax) - cy);
                 const double lblH = QFontMetricsF(gr->axisFont(QwtPlot::xBottom)).height();
                 const double topOf90Px = cy - (ryOuter + 5.5 + 0.95 * lblH);
@@ -1775,7 +1776,7 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
         const double ySpan = yHi - yLo;
         if (!std::isfinite(ySpan) || ySpan <= 0.0)
             return false;
-        const double newLo = (botFrac > 0.0 && std::abs(yLo) > 1e-12)
+        const double newLo = (botFrac > 0.0 && std::abs(yLo) > 1e-12 * ySpan)
                 ? (yLo - botFrac * ySpan)
                 : yLo;
         const double newHi = yHi + topFrac * ySpan;

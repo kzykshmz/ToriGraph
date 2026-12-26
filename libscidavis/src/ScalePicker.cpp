@@ -921,7 +921,7 @@ bool ScalePicker::commitInlineScaleEditor(bool openOppositeEnd)
     if (hasBreak) {
         const double bf = std::min(brk.breakFrom, brk.breakTo);
         const double bt = std::max(brk.breakFrom, brk.breakTo);
-        const bool breakValid = (bf > newMin && bt < newMax && bt > bf + 1e-15)
+        const bool breakValid = (bf > newMin && bt < newMax && bt > bf)
                 && (!brk.log10Before || (newMin > 0.0 && bf > 0.0))
                 && (!brk.log10After || (bt > 0.0 && newMax > 0.0));
         if (breakValid)

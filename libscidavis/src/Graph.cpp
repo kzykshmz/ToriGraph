@@ -3217,7 +3217,8 @@ bool Graph::editReferenceLineDialog(int index)
     orientBox->addItem(tr("Vertical (X = const)"), 1);
     orientBox->setCurrentIndex(spec.orientation == 1 ? 1 : 0);
 
-    QLineEdit *valEdit = new QLineEdit(QLocale::c().toString(spec.value, 'g', 10), dlg);
+    const QString valText = QLocale::c().toString(spec.value, 'g', 10);
+    QLineEdit *valEdit = new QLineEdit(valText, dlg);
     QLineEdit *labelEdit = new QLineEdit(spec.label, dlg);
     labelEdit->setPlaceholderText(tr("Optional label (e.g. Y = 0)"));
 
@@ -3316,7 +3317,9 @@ bool Graph::editReferenceLineDialog(int index)
     MultiLayer *ml = safeG->multiLayerParent();
     const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
 
-    if (qAbs(newVal - spec.value) > 1e-15
+    if (valEdit->text() == valText)
+        newVal = spec.value; // not edited: keep all digits, and the statistic it comes from
+    if (newVal != spec.value
         || orientBox->currentData().toInt() != spec.orientation) {
         spec.statMode.clear();
     }
@@ -3347,7 +3350,7 @@ bool axisViewportStatesEqual(const Graph::AxisViewportState &a, const Graph::Axi
             || a.inverted[i] != b.inverted[i]) {
             return false;
         }
-        const double span = qMax(1e-15, qAbs(a.upper[i] - a.lower[i]));
+        const double span = qAbs(a.upper[i] - a.lower[i]);
         if (qAbs(a.lower[i] - b.lower[i]) > 1e-9 * span
             || qAbs(a.upper[i] - b.upper[i]) > 1e-9 * span) {
             return false;
@@ -3440,7 +3443,7 @@ void Graph::applyAxisViewportState(const AxisViewportState &st)
         if (hasBreak) {
             const double bf = qMin(d_axis_breaks[a].breakFrom, d_axis_breaks[a].breakTo);
             const double bt = qMax(d_axis_breaks[a].breakFrom, d_axis_breaks[a].breakTo);
-            const bool straddles = (bf > st.lower[a] && bt < st.upper[a] && bt > bf + 1e-15);
+            const bool straddles = (bf > st.lower[a] && bt < st.upper[a] && bt > bf);
             if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(a)))
                 sd->setAxisBreakIndicator(straddles, bf, bt, d_axis_breaks[a].log10Before,
                                           d_axis_breaks[a].log10After);
@@ -3881,7 +3884,7 @@ public:
         }
         if (first)
             return QwtDoubleRect(0.0, 0.0, -1.0, -1.0);
-        return QwtDoubleRect(minX, minY, qMax(1e-15, maxX - minX), qMax(1e-15, maxY - minY));
+        return QwtDoubleRect(minX, minY, maxX - minX, maxY - minY);
     }
 
     void draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
