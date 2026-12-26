@@ -148,6 +148,29 @@ def test_strain_rate_sample_uses_superscripts(tg_app: tg.Session) -> None:
     assert "^" not in text
 
 
+# --------------------------------------------------------------------------- 3D export and page fit
+
+Image = pytest.importorskip("PIL.Image")
+
+
+
+def test_fit_layers_to_page_refits_a_fixed_frame(tg_app: tg.Session, tmp_path: Path) -> None:
+    def width(g: tg.GraphProxy) -> int:
+        """Width of everything drawn on the page (px)."""
+        g.export(str(tmp_path / "fit.png"), dpi=100)
+        with Image.open(tmp_path / "fit.png") as im:
+            box = im.convert("L").point(lambda v: 255 if v < 128 else 0).getbbox()
+        return int(box[2] - box[0])
+
+    for fit in (lambda g: g.fit_layers_to_page(), lambda g: g.arrange_layers(1, 1, fit=True)):
+        g = tg_app.plot_xy(tg_app.create_table({"x": [1, 2, 3], "y": [1, 2, 3]}), 0, 1)
+        g.apply_style_preset("isij_85mm")
+        g.set_page_size(170, 170, "mm")
+        before = width(g)
+        fit(g)
+        assert width(g) > 1.5 * before
+
+
 # --------------------------------------------------------------------------- command line
 
 

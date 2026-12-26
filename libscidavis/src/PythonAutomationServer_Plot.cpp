@@ -6144,7 +6144,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             // この配置の間だけ、収まらない格子のためにページを広げてよい（warnings で知らせる）。
             LayoutPageGrowthScope growthScope(ml);
             ml->arrangeLayers(fitGrid && !(hasExplicitRows || hasExplicitCols), false);
-            if (ml->pageViewMode() && !fitGrid)
+            if (fitGrid)
+                ml->fillPageWithFrames(); // a fixed frame size would keep the layers small
+            else if (ml->pageViewMode())
                 ml->fitLayersToPage();
             LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         }
@@ -6244,7 +6246,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
     if (method == QStringLiteral("graph.fit_layers_to_page")) {
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Fit Layers to Page"));
-        ml->fitLayersToPage();
+        ml->fillPageWithFrames(); // as ApplicationWindow::fitLayersToPage()
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);
