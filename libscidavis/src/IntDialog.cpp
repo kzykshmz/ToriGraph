@@ -30,6 +30,7 @@
 #include "MyParser.h"
 #include "Graph.h"
 #include "ApplicationWindow.h"
+#include "PlotCurve.h"
 #include "Integration.h"
 #include "FunctionCurve.h"
 #include "Differentiation.h"
@@ -113,22 +114,35 @@ void IntDialog::accept()
     }
 
     double start = 0, stop = 0;
-    double minx = c->minXValue();
-    double maxx = c->maxXValue();
+    const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
+    const double minx = data.minX;
+    const double maxx = data.maxX;
+    ApplicationWindow *app = (ApplicationWindow *)parent();
+    const int digits = app ? app->d_decimal_digits : 6;
+    // A limit left as the dialog filled it in stands for the exact data value: rounded to the
+    // display digits it could leave out the first or the last point.
+    double rangeStart = minx, rangeEnd = maxx;
+    graph->range(graph->curveIndex(curveName), rangeStart, rangeEnd);
+    auto exactLimit = [&](double shown) {
+        for (double v : { minx, maxx, qMin(rangeStart, rangeEnd), qMax(rangeStart, rangeEnd) })
+            if (shown == QString::number(v, 'g', digits).toDouble())
+                return v;
+        return shown;
+    };
 
     // Check the Xmin
     QString from = boxStart->text().toLower();
     if (from == "min") {
-        boxStart->setText(QString::number(minx));
+        boxStart->setText(QString::number(minx, 'g', digits));
         return;
     } else if (from == "max") {
-        boxStart->setText(QString::number(maxx));
+        boxStart->setText(QString::number(maxx, 'g', digits));
         return;
     } else {
         try {
             MyParser parser;
             parser.SetExpr((boxStart->text()).toUtf8().constData());
-            start = parser.Eval();
+            start = exactLimit(parser.Eval());
 
             if (start < minx) {
                 QPointer<IntDialog> self(this);
@@ -169,16 +183,16 @@ void IntDialog::accept()
     // Check Xmax
     QString end = boxEnd->text().toLower();
     if (end == "min") {
-        boxEnd->setText(QString::number(minx));
+        boxEnd->setText(QString::number(minx, 'g', digits));
         return;
     } else if (end == "max") {
-        boxEnd->setText(QString::number(maxx));
+        boxEnd->setText(QString::number(maxx, 'g', digits));
         return;
     } else {
         try {
             MyParser parser;
             parser.SetExpr(boxEnd->text());
-            stop = parser.Eval();
+            stop = exactLimit(parser.Eval());
             if (stop > maxx) {
                 // FIXME: I don't understand why this doesn't work for FunctionCurves!!(Ion)
                 /*QMessageBox::warning((ApplicationWindow *)parent(), tr("Input error"),
@@ -188,7 +202,7 @@ void IntDialog::accept()
                 boxEnd->setFocus();
                 return;
                 */
-                boxEnd->setText(QString::number(maxx));
+                boxEnd->setText(QString::number(maxx, 'g', digits));
             }
             if (stop < minx) {
                 QPointer<IntDialog> self(this);
@@ -215,7 +229,7 @@ void IntDialog::accept()
     }
 
     Integration *i = new Integration((ApplicationWindow *)this->parent(), graph, curveName,
-                                     boxStart->text().toDouble(), boxEnd->text().toDouble());
+                                     start, qMin(stop, maxx));
     i->setMethod((Integration::InterpolationMethod)boxMethod->currentIndex());
     i->run();
     delete i;

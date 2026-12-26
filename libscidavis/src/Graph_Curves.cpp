@@ -420,8 +420,9 @@ int Graph::range(const int index, double& start, double& end) const
     } else {
     QwtPlotCurve *c = curve(index);
         if (!c) return 0;
-        start = c->minXValue();
-        end = c->maxXValue();
+        const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
+        start = data.minX;
+        end = data.maxX;
         return c->dataSize();
     }
 }

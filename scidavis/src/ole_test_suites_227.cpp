@@ -162,6 +162,120 @@ void testOneLegend227(ApplicationWindow *mw)
     }
 }
 
+// 227c: analysis dialogs offer the range of the data, not of the drawn symbols
+void testAnalysisRange227(ApplicationWindow *mw)
+{
+    QVector<double> x, y;
+    for (int i = 0; i <= 10; ++i) {
+        x << i + 5;
+        y << 2.0 * i + 3.0;
+    }
+    Table *t = table227(mw, QStringLiteral("S227Range"), x, y);
+    for (int style : { int(Graph::LineSymbols), int(Graph::VerticalBars) }) {
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), style);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g && g->curves() == 1, "227c: graph created");
+        if (!g)
+            continue;
+        g->replot();
+        double lo = 0.0, hi = 0.0;
+        g->range(0, lo, hi);
+        check227(lo == 5.0 && hi == 15.0,
+                 QStringLiteral("227c: style %1 range %2..%3, expected 5..15")
+                         .arg(style).arg(lo, 0, 'g', 12).arg(hi, 0, 'g', 12));
+
+        IntDialog dlg(mw);
+        dlg.setGraph(g);
+        const QList<QLineEdit *> edits = dlg.findChildren<QLineEdit *>();
+        check227(edits.size() == 2 && edits[0]->text() == QLatin1String("5")
+                         && edits[1]->text() == QLatin1String("15"),
+                 "227c: integration limits " + (edits.size() == 2 ? edits[0]->text() + ".."
+                                 + edits[1]->text() : QString()));
+        if (edits.size() == 2) { // "max" typed into the upper limit
+            edits[1]->setText(QStringLiteral("max"));
+            dlg.accept();
+            check227(edits[1]->text() == QLatin1String("15"),
+                     "227c: 'max' becomes " + edits[1]->text());
+        }
+
+        ExpDecayDialog decay(1, mw);
+        decay.setGraph(g);
+        QStringList shown;
+        for (QLineEdit *e : decay.findChildren<QLineEdit *>())
+            shown << e->text();
+        // amplitude 23 - 3, start 5, y offset 3
+        check227(shown.contains(QStringLiteral("20")) && shown.contains(QStringLiteral("5"))
+                         && shown.contains(QStringLiteral("3")),
+                 "227c: exponential fit fields " + shown.join(QStringLiteral(" | ")));
+        close227(ml);
+    }
+    close227(t);
+
+    // Limits shown rounded to the display digits still take in the first and the last point.
+    Table *t2 = table227(mw, QStringLiteral("S227Round"), { 5.0000567, 6, 7, 10.1234321 },
+                         { 1, 2, 3, 4 });
+    for (int style : { int(Graph::Line), int(Graph::LineSymbols) }) {
+        MultiLayer *ml = mw->multilayerPlot(t2, QStringList() << t2->colName(1), style);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        if (!g)
+            continue;
+        g->replot();
+        IntDialog dlg(mw);
+        dlg.setGraph(g);
+        dlg.accept();
+        QwtPlotCurve *res = g->curves() == 2 ? g->curve(1) : nullptr;
+        check227(res && res->dataSize() == 4,
+                 QStringLiteral("227c: style %1: integral over %2 of 4 points")
+                         .arg(style).arg(res ? int(res->dataSize()) : 0));
+
+        // a limit may be an expression
+        const QList<QLineEdit *> edits = dlg.findChildren<QLineEdit *>();
+        const int before = g->curves();
+        if (edits.size() == 2) {
+            edits[0]->setText(QStringLiteral("5+1"));
+            dlg.accept();
+        }
+        res = g->curves() == before + 1 ? g->curve(before) : nullptr;
+        check227(res && res->dataSize() == 3,
+                 QStringLiteral("227c: integral from 5+1 over %1 of 3 points")
+                         .arg(res ? int(res->dataSize()) : 0));
+        close227(ml);
+    }
+    close227(t2);
+
+    // The end of the range is the last point itself, not first + width (one rounding below it).
+    Table *t3 = table227(mw, QStringLiteral("S227Exact"), { 0.2, 0.5, 0.9 }, { 1, 2, 3 });
+    if (MultiLayer *ml = mw->multilayerPlot(t3, QStringList() << t3->colName(1), Graph::Line)) {
+        double lo = 0.0, hi = 0.0;
+        ml->activeGraph()->range(0, lo, hi);
+        check227(lo == 0.2 && hi == 0.9,
+                 QStringLiteral("227c: the range ends %1 off the last point").arg(hi - 0.9));
+        close227(ml);
+    }
+    close227(t3);
+}
+
+// 227d: data selectors left at the two ends of a curve with symbols are still "the whole curve"
+void testWholeCurveSelection227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Sel"), { 5, 6, 7, 8, 9, 10 },
+                        { 1, 4, 2, 5, 3, 6 });
+    MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::LineSymbols);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    check227(g && g->enableRangeSelectors(), "227d: data selectors enabled");
+    if (g) {
+        QDialog host(mw);
+        XFunctionDialogFrame frame(QStringLiteral("S227"), mw, &host);
+        QVBoxLayout lay(&host);
+        frame.addToLayout(&lay, nullptr);
+        frame.initializeInput(g, nullptr);
+        check227(frame.isRangeAuto(), "227d: the whole curve stays an automatic range");
+        g->disableTools();
+    }
+    close227(ml);
+    close227(t);
+}
+
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -174,6 +288,8 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     qApp->setProperty("torigraph_noninteractive", true);
     testBoxOnLogAxis227(mw);
     testOneLegend227(mw);
+    testAnalysisRange227(mw);
+    testWholeCurveSelection227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)

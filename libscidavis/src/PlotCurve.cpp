@@ -1136,6 +1136,26 @@ int PlotCurve::symbolSkip() const
     return d_symbol_skip;
 }
 
+PlotCurve::DataBounds PlotCurve::dataBounds(const QwtPlotCurve *c)
+{
+    bool any = false;
+    double minX = 0.0, maxX = 0.0, minY = 0.0, maxY = 0.0;
+    for (int i = 0; i < int(c->dataSize()); ++i) {
+        const double vx = c->x(i);
+        const double vy = c->y(i);
+        if (!std::isfinite(vx) || !std::isfinite(vy))
+            continue;
+        minX = any ? qMin(minX, vx) : vx;
+        maxX = any ? qMax(maxX, vx) : vx;
+        minY = any ? qMin(minY, vy) : vy;
+        maxY = any ? qMax(maxY, vy) : vy;
+        any = true;
+    }
+    if (!any)
+        return { c->minXValue(), c->maxXValue(), c->minYValue(), c->maxYValue() };
+    return { minX, maxX, minY, maxY };
+}
+
 QwtDoubleRect PlotCurve::boundingRect() const
 {
     QwtDoubleRect r = QwtPlotCurve::boundingRect();

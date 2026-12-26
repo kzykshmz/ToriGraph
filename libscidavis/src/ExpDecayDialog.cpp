@@ -30,6 +30,7 @@
 #include "Graph.h"
 #include "ColorButton.h"
 #include "ApplicationWindow.h"
+#include "PlotCurve.h"
 #include "Fit.h"
 #include "ExponentialFit.h"
 #include "Legend.h"
@@ -170,10 +171,12 @@ void ExpDecayDialog::activateCurve(const QString &curveName)
     int precision = app->fit_output_precision;
     double start, end;
     graph->range(graph->curveIndex(curveName), start, end);
-    boxStart->setText(QString::number(qMin(start, end)));
-    boxYOffset->setText(QString::number(c->minYValue(), 'g', precision));
+    // all digits: a rounded-up start would leave out the first point
+    boxStart->setText(QString::number(qMin(start, end), 'g', QLocale::FloatingPointShortest));
+    const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
+    boxYOffset->setText(QString::number(data.minY, 'g', precision));
     if (slopes < 2)
-        boxAmplitude->setText(QString::number(c->maxYValue() - c->minYValue(), 'g', precision));
+        boxAmplitude->setText(QString::number(data.maxY - data.minY, 'g', precision));
 }
 
 void ExpDecayDialog::changeDataRange()
@@ -232,7 +235,7 @@ void ExpDecayDialog::fit()
     }
 
     if (fitter->setDataFromCurve(boxName->currentText(), boxStart->text().toDouble(),
-                                 c->maxXValue())) {
+                                 PlotCurve::dataBounds(c).maxX)) {
         fitter->setColor(btnColor->color());
         fitter->scaleErrors(app->fit_scale_errors);
         fitter->setOutputPrecision(app->fit_output_precision);
