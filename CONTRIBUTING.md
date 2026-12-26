@@ -1,144 +1,123 @@
 # Contributing to ToriGraph
 
-Thank you for contributing to ToriGraph! This guide covers the codebase layout, local development workflow, automated quality gates, test suites, Japanese localization rules, and repository safety policies.
+How to set up the source, check a change and add tests or translations. Reports of bugs and requests are welcome as [GitHub issues](https://github.com/kzykshmz/ToriGraph/issues). Please report security problems [privately](SECURITY.md).
 
----
+- [1. Set up](#1-set-up)
+- [2. Everyday commands](#2-everyday-commands)
+- [3. Before you open a pull request](#3-before-you-open-a-pull-request)
+- [4. Coding rules](#4-coding-rules)
+- [5. Adding a C++ test](#5-adding-a-c-test)
+- [6. Adding a Python test](#6-adding-a-python-test)
+- [7. Japanese translation](#7-japanese-translation)
+- [8. Changing the documentation](#8-changing-the-documentation)
+- [9. Safety rules](#9-safety-rules)
+- [10. License of contributions](#10-license-of-contributions)
 
-## 1. Repository Architecture Overview
+The [architecture](docs/architecture.md) page shows what is where in the source tree.
 
-| Path | Role |
-| --- | --- |
-| `libscidavis/` | Core C++/Qt5 static library (`ApplicationWindow`, `MultiLayer`, `Graph`, `Table`, `Matrix`, `Workbook`, `PlotDialog`, `GraphInspectorDock`, `PythonAutomationServer`, `AutoUpdater`, `PptxExport`, `XlsxImport`, `ImportOPJU`, `I18nJapanese`, `future/`). |
-| `scidavis/` | Main executable entry point (`ToriGraph.exe` via `src/main.cpp`), resources/icons, Qt translation sources (`translations/`), and the C++ automated regression test runner (`scidavis_ole_test.exe`). |
-| `fitPlugins/` | External GSL nonlinear fit plugins (`explin`, `exp_saturation`, `fitRational0`, `fitRational1`, `planck_wavelength`). |
-| `python/torigraph/` | Standard-library-only Python JSON-RPC 2.0 SDK (`client.py`) and Zero-COM native OLE `.pptx` slide builder (`pptx.py`), configured via `python/pyproject.toml`. |
-| `scripts/` | Developer workflow driver (`dev.ps1`), packaging (`build-windows-installer.ps1`, `install-python-sdk.ps1`), and CI verification gates (`check_version.py`, `check_ja_glossary.py`, `check_static_hygiene.py`). |
-| `installer/` | Inno Setup 6 Windows installer definition (`ToriGraph.iss`). |
-| `3rdparty/` | Bundled/submodule dependencies (`qwt5-qt5`, `qwtplot3d`, `liborigin`, `minigzip`). |
+## 1. Set up
 
----
-
-## 2. Development Setup
-
-1. Clone with submodules:
-   ```bash
-   git clone --recursive https://github.com/kzykshmz/ToriGraph.git
-   ```
-2. On Windows, create the `micromamba` `.deps` junction and build using [`scripts/dev.ps1`](scripts/dev.ps1) or [`CMakePresets.json`](CMakePresets.json) — see [INSTALL.md](INSTALL.md#2-building-on-windows) for exact steps.
-3. On Japanese Windows, **always** prefer `scripts/dev.ps1` over raw `cmake` commands: `dev.ps1` enforces `VSLANG=1033` and wraps CMake inside `chcp 932` so MSVC `/showIncludes` header tracking is never corrupted by UTF-8/CP932 mis-decoding.
-
----
-
-## 3. Standard Development Commands (`scripts/dev.ps1`)
-
-```powershell
-# Configure + incremental Release build (PCH + sccache + detached .pdb)
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
-
-# Run specific C++ regression suite(s) (36..139, 141..221, comma-separated; 54 and 140 unallocated)
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 40,77,78
-
-# Run all 219 C++ regression suites in parallel buckets (clipboard suites serialized)
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Parallel
-
-# Run MSVC AddressSanitizer in isolated build-asan/
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 asan -Suite 78
-
-# Run Python SDK tests in parallel (pytest-xdist, excluding @slow)
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 py-test
-
-# Run all fast static/consistency checks (version SSOT, ja glossary, static hygiene, Ruff)
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 lint
-
-# Format or statically analyze modified C++ files
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 format
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 cppcheck -Files libscidavis/src/Foo.cpp
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 tidy -Files libscidavis/src/Foo.cpp
-
-# Full local verification gates (lint + build + test + py-test; gate-parallel overlaps ASan)
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 gate
-powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 gate-parallel
+```bash
+git clone --recursive https://github.com/kzykshmz/ToriGraph.git
 ```
 
-Useful `dev.ps1` flags: `-BuildDir <dir>` (isolate parallel builds), `-Preset release|asan|debug`, `-TestOnly`, `-NoBuild`, `-Jobs <n>`, `-Notify`.
+Then follow [Building on Windows](INSTALL.md#2-building-on-windows). On Japanese Windows use `scripts/dev.ps1` rather than `cmake` directly. Otherwise changes to header files may be missed.
 
----
+## 2. Everyday commands
 
-## 4. Coding Standards & Automated Gates
+Run them as `powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 <command>`.
 
-All PRs should pass `scripts/dev.ps1 lint` and conform to:
+| Command | What it does |
+|---|---|
+| `build` | configure and build what has changed |
+| `test -Suite 78` | build, then run the chosen C++ suites (`40,77,78` for several) |
+| `test -Parallel` | run all C++ suites in several processes |
+| `asan -Suite 78` | the same with AddressSanitizer, in `build-asan/` |
+| `smoke` | start the real program and close it |
+| `py-test` | Python tests without the slow ones |
+| `lint` | version, glossary, C++/Qt rules, documentation, Ruff |
+| `format` | format the C++ files you changed |
+| `cppcheck -Files <file>`, `tidy -Files <file>` | static analysis |
+| `gate`, `gate-parallel` | everything; `gate-parallel` adds AddressSanitizer |
 
-- **C++ formatting ([`_clang-format`](_clang-format))**: Qt coding style (`ColumnLimit: 100`, `BreakBeforeBraces: Custom`, `BreakBeforeBinaryOperators: NonAssignment`). Run `scripts/dev.ps1 format`.
-- **C++ static analysis ([`.clang-tidy`](.clang-tidy))**: Enables `bugprone-*`, `clang-analyzer-core.*`, `clang-analyzer-cplusplus.NewDelete*`, `clang-analyzer-nullability.*`, and `misc-redundant-expression`.
-- **C++/Qt static hygiene ([`scripts/check_static_hygiene.py`](scripts/check_static_hygiene.py))**: Enforces 8 recurring ToriGraph rules:
-  1. `bare-qsettings`: Use `ApplicationWindow::getSettings()` instead of bare `QSettings var;`.
-  2. `omit-group-sep-parse`: Use `QLocale::RejectGroupSeparator` (not `OmitGroupSeparator`) for `.toDouble()` parsing.
-  3. `unscoped-stylesheet-bg`: Scope `background`/`background-color` stylesheets on containers with a selector block (`{ ... }`) so popups and tooltips are not corrupted.
-  4. `unescaped-ampersand`: Escape literal ` & ` as ` && ` in mnemonic-parsing Qt widgets/actions (`tr("A && B")`).
-  5. `ctrl-a-shortcut-scope`: Pass `Qt::WidgetWithChildrenShortcut` (or `Qt::WidgetShortcut`) to `Ctrl+A` `QShortcut` instances.
-  6. `addrow-layout-double-amp`: Do not double `&&` in buddy-less `QFormLayout::addRow(QString, QLayout*)` labels.
-  7. `deletelater-signal-guard`: Do not call `blockSignals(true)` or 0-arg `disconnect()` shortly before `deleteLater()` (protects Qt5 `QStyleSheetStyleCaches`).
-  8. `context-free-i18n-collision`: Do not call context-free `registerExtraTranslation()` on generic multi-context UI terms.
-- **Python SDK & scripts ([`python/pyproject.toml`](python/pyproject.toml))**: Ruff (`target-version = "py38"`, `line-length = 120`, rules `E9`, `F`, `B006`, `B012`, `B015`, `B018`, `B023`, `PLE`). Keep `python/torigraph/` free of third-party runtime dependencies (`dependencies = []`, aside from optional `python-pptx` fallback if needed).
-- **Version Single Source of Truth ([`scripts/check_version.py`](scripts/check_version.py))**: `CMakeLists.txt` (`project(scidavis VERSION x.y.z)` + `TORIGRAPH_RELEASE_DATE`) must match `python/torigraph/__init__.py` (`__version__`).
+Useful flags: `-BuildDir <dir>`, `-Preset release|asan`, `-TestOnly`, `-NoBuild`, `-Jobs <n>`, `-Notify`.
 
----
+`scidavis_ole_test.exe --list-suites` shows the suites.
 
-## 5. Adding C++ Regression Tests (`scidavis_ole_test`)
+## 3. Before you open a pull request
 
-`scidavis_ole_test` runs **219 regression suites** (`1..221`, skipping `54` and `140` which were never allocated) split across **148 translation units** (`ole_test*.cpp`) in `scidavis/src/`:
+1. `lint` passes.
+2. The C++ suites for the part you changed pass. If you changed memory handling, object lifetime or a file reader, run them with `asan` too.
+3. `py-test` passes if you changed the SDK, the RPC methods or the `.pptx` export.
+4. New texts in the interface have a Japanese translation, and the documentation is up to date in both languages.
 
-- **Legacy inline suites (`1..35`)**: inside [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp) (run via `--legacy-only`).
-- **Modular suites (`36..139` and `141..221`; 184 suites)**:
-  - Grouped modules: `ole_test_suites_36_46.cpp`, `47_52.cpp`, `53_63.cpp`, `64_72.cpp`, `73_78.cpp`
-  - Per-suite modules: `ole_test_suites_79.cpp` through `ole_test_suites_221.cpp` (excluding `140`)
+## 4. Coding rules
 
-To add a new suite (e.g. Suite `222`):
+**C++**: format with `dev.ps1 format` ([`_clang-format`](_clang-format)). `lint` also checks these rules ([`check_static_hygiene.py`](scripts/check_static_hygiene.py)):
 
-1. Create a new file `scidavis/src/ole_test_suites_222.cpp` (do not bloat `ole_test.cpp`) implementing `int runSuite222... (ApplicationWindow *)`.
-2. Declare the entry point in [`scidavis/src/ole_test_common.h`](scidavis/src/ole_test_common.h).
-3. Register `{ 222, "runSuite222...", &runSuite222... }` in `kModularSuites[]` in [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp).
-4. Add `"src/ole_test_suites_222.cpp"` to `OLE_TEST_SRCS` and append `222` to `_ole_suite_ids` in [`scidavis/CMakeLists.txt`](scidavis/CMakeLists.txt).
-5. If the new suite touches the Windows system clipboard, add its suite ID to `$serialClipboardSet` in [`scripts/dev.ps1`](scripts/dev.ps1) so `test -Parallel` keeps clipboard access serialized.
+| Rule | Do this |
+|---|---|
+| Settings | use `ApplicationWindow::getSettings()`, not a bare `QSettings` |
+| Reading numbers | use `QLocale::RejectGroupSeparator`, not `OmitGroupSeparator` |
+| Background colours in style sheets | put them in a selector block `{ ... }`, so that tooltips and popups do not inherit them |
+| `&` in labels and actions | write `&&` where Qt reads shortcuts from the text |
+| `&&` in `QFormLayout::addRow(QString, QLayout*)` | write a single `&`; this label has no shortcut |
+| `Ctrl+A` with `QShortcut` | pass `Qt::WidgetWithChildrenShortcut` |
+| Before `deleteLater()` | no `blockSignals(true)` and no `disconnect()` without arguments; Qt 5 may crash |
+| `registerExtraTranslation()` | not for common words that have several meanings |
 
----
+**Python**: Ruff with the settings in [`python/pyproject.toml`](python/pyproject.toml). The code must run on Python 3.8, and `torigraph` itself needs only the standard library. `python-pptx` is optional.
 
-## 6. Adding Python SDK Tests (`python/tests/`)
+**Version**: see [INSTALL.md](INSTALL.md#5-version).
 
-Tests live in `python/tests/` and are executed with `scripts/dev.ps1 py-test` (or `pytest python/tests`). Available markers in [`python/pyproject.toml`](python/pyproject.toml):
+**Widgets**: give new buttons, tabs, fields and dialogs a unique `setObjectName(...)` and a clear `setAccessibleName(...)`.
 
-- `@pytest.mark.app`: Drives a real `ToriGraph.exe` process (auto-skipped if `TORIGRAPH_EXE` / executable is unavailable).
-- `@pytest.mark.slow`: Long end-to-end verification gates (excluded from default fast runs via `-m "not slow"`).
-- `@pytest.mark.gui`: Opens a visible (non-headless) ToriGraph window.
-- `@pytest.mark.visual`: Perceptual image/PDF rendering & DPI-invariance checks (requires `Pillow` / `PyMuPDF`).
-- `@pytest.mark.fuzz`: Property-based Hypothesis boundary and serialization fuzz tests.
+## 5. Adding a C++ test
 
----
+Take the next free number from `scidavis_ole_test.exe --list-suites`; `N` stands for it here.
 
-## 7. Japanese Translation Workflow
+1. Create `scidavis/src/ole_test_suites_N.cpp` with `int runSuiteN...(ApplicationWindow *)`.
+2. Declare the function in [`ole_test_common.h`](scidavis/src/ole_test_common.h).
+3. Add it to `kModularSuites[]` in [`ole_test.cpp`](scidavis/src/ole_test.cpp).
+4. Add the file to `OLE_TEST_SRCS` and the number to `_ole_suite_ids` in [`scidavis/CMakeLists.txt`](scidavis/CMakeLists.txt).
+5. If the suite uses the clipboard, add the number to `$serialClipboardSet` in [`scripts/dev.ps1`](scripts/dev.ps1) and to `kClipboardSuites[]` in `ole_test.cpp`.
 
-ToriGraph supports English (`en`) and Japanese (`ja`) with live UI switching:
+## 6. Adding a Python test
 
-1. **Primary dictionary**: [`libscidavis/src/i18n/ja_dictionary.tsv`](libscidavis/src/i18n/ja_dictionary.tsv) (8,780 verified entries; UTF-8 TSV format: `english<TAB>japanese[<TAB>QtContext]`).
-2. **Runtime translator**: `ToriGraphFullJapaneseTranslator` in [`libscidavis/src/I18nJapanese.cpp`](libscidavis/src/I18nJapanese.cpp) loads the TSV, applies context overrides (`registerContextTranslation`) and programmatic entries (`registerExtraTranslation`), and normalizes terminology via `normalizeGlossary`.
-3. **Glossary gate**: Whenever you edit Japanese translations, run:
-   ```powershell
-   python scripts/check_ja_glossary.py
-   ```
-   Use `--fix` to apply automatic glossary replacements to the TSV, or `--sources` to inspect C++-registered translations. All dictionary rules (consistent terms such as `レイヤー`, `目盛り`, `インスペクタ`, half-width parentheses/colons, plain `OK`, no `&&` in Japanese strings) must pass with zero violations.
+Tests are in `python/tests/`. Mark them where it applies:
 
----
+| Marker | Meaning |
+|---|---|
+| `app` | needs `ToriGraph.exe`; skipped if it is not found |
+| `slow` | long; `py-test` leaves it out |
+| `gui` | opens a visible window |
+| `visual` | compares pictures (needs Pillow and PyMuPDF) |
+| `fuzz` | random input with Hypothesis |
 
-## 8. Critical Safety Rules
+## 7. Japanese translation
 
-1. **No OLE Registry Pollution (`TORIGRAPH_NO_OLE_REGISTER=1`)**: Always keep `TORIGRAPH_NO_OLE_REGISTER=1` set during development and tests (handled automatically by `scripts/dev.ps1` and `CMakePresets.json`) so dev builds never overwrite the user's installed `HKCU\Software\Classes\CLSID\{8E6B9541-3C74-4D28-A915-7D84E5A12001}` (`ToriGraph.Graph.1`).
-2. **No Intel MKL**: Never link or bundle `mkl_rt` in release packages; use netlib BLAS or OpenBLAS.
-3. **Zero-COM PowerPoint & Process Safety**: Automated tests and the SDK must never terminate running `POWERPNT.EXE` or Origin processes. `.pptx` export uses Zero-COM OpenXML generation (`PptxExport.cpp` / `torigraph.pptx`).
-4. **Build Directory Isolation**: When running parallel builds or multiple agents/worktrees simultaneously, pass `-BuildDir build-worker1` to `scripts/dev.ps1` so build directories do not collide (`sccache` still shares cached object compilations).
+Add the text to [`ja_dictionary.tsv`](libscidavis/src/i18n/ja_dictionary.tsv): `English<TAB>Japanese`, and a Qt context as the third column if the same word needs different translations. Then run:
 
----
+```powershell
+python scripts/check_ja_glossary.py
+```
 
-## 9. Licensing & Attribution
+`--fix` corrects known wording. `--sources` lists translations that are written in C++.
 
-ToriGraph is a derivative work based on **SciDAVis** (which descended from **QtiPlot 0.9-rc2**). Source contributions are licensed under **GPL-2.0-or-later** ([`LICENSE`](LICENSE)); compiled binary distributions are licensed under **GPL-3.0-or-later** ([`LICENSE-GPL-3.0.txt`](LICENSE-GPL-3.0.txt)). Preserve all upstream copyright notices, credits, and [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md) attributions.
+## 8. Changing the documentation
+
+- User guides exist in Japanese (`*.ja.md`) and English (`*.md`). Change both.
+- Settings and their defaults belong in the [cheat sheet](docs/cheatsheet.md); other pages link to it.
+- Do not write numbers that go out of date, such as the number of tests or methods.
+- `python scripts/check_docs.py` finds broken links, missing translations and names that no longer exist. `lint` runs it.
+
+## 9. Safety rules
+
+1. Keep `TORIGRAPH_NO_OLE_REGISTER=1` while you develop and test. Otherwise the development build replaces the PowerPoint link of the installed program. `dev.ps1` and the CMake presets set it.
+2. Never end a running PowerPoint or Origin from a test or the SDK.
+3. Do not link or ship Intel MKL. Use netlib BLAS or OpenBLAS.
+4. If you build in parallel, use a different `-BuildDir` for each build.
+
+## 10. License of contributions
+
+Contributions are licensed under GPL-2.0-or-later, like the rest of the source. ToriGraph is based on SciDAVis and QtiPlot. Keep the existing copyright notices, [the credits](docs/credits.md) and [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). More in [License and trademarks](docs/licensing.md).
