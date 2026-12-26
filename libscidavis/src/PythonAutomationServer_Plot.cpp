@@ -3271,6 +3271,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         if (d_app)
             d_app->invalidateModelessGraphDialogs(ml);
         g->removeCurve(curveIdx);
+        g->updatePlot(); // autoscale to the remaining curves, as the GUI commands and undo do
         g->replot();
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);

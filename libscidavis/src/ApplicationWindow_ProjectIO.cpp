@@ -4328,12 +4328,43 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     Graph *ag = 0;
     int curveID = 0;
     bool hasToriAutoscaleFonts = false;
+    // Gap and offset of the grouped bars: inserting a bar curve lays out the group again in curve
+    // order, so the values of the bars read before it have to be set again.
+    struct BarLayout
+    {
+        int curve;
+        int gap;
+        int offset;
+    };
+    QVector<BarLayout> barLayouts;
+    // The curves of the polar series are inserted before the first tag that names a curve by its
+    // number (<ToriBackbones>, <ToriCurveAlpha>).
+    const auto isPolarTag = [](const QString &line) {
+        return line.startsWith(QLatin1String("<ToriPolarPlot"))
+                || line.startsWith(QLatin1String("<ToriPolarSeries"));
+    };
+    const bool legendPlaceSaved =
+            list.indexOf(QRegularExpression(QStringLiteral("<ToriBackbones .* legendRelX=.*"))) >= 0;
+    bool polarSeriesRead = false;
     for (int j = 0; j < (int)list.count() - 1; j++) {
         QString s = list[j];
         const QString trimmedLine = s.trimmed();
         if (ag && trimmedLine.startsWith(QLatin1String("<Tori"))) {
             if (trimmedLine.startsWith(QLatin1String("<ToriAutoscaleFonts")))
                 hasToriAutoscaleFonts = true;
+            if (!polarSeriesRead) {
+                polarSeriesRead = true;
+                const Legend *leg = ag->legend();
+                const QPointF legendPos = leg ? QPointF(leg->xValue(), leg->yValue()) : QPointF();
+                for (const QString &line : list)
+                    if (isPolarTag(line))
+                        ag->restorePhase5Tag(line);
+                // the series put the legend at the top right
+                if (leg && legendPlaceSaved)
+                    ag->legend()->setOriginCoord(legendPos.x(), legendPos.y());
+            }
+            if (isPolarTag(trimmedLine))
+                continue;
             const QString tag = isModernFormulaLogBase10(app)
                     ? trimmedLine
                     : migrateLegacyRecalcLinksTag(trimmedLine);
@@ -4630,6 +4661,13 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                         else if (curve.count() > (16 + s_offset))
                             ag->setBarsGap(curveID, curve[15 + s_offset].toInt(),
                                            curve[16 + s_offset].toInt());
+                        if (d_file_version >= 0x030000 && plotType != Graph::Histogram
+                            && curve.count() > (16 + s_offset)) {
+                            barLayouts.append({ curveID, curve[15 + s_offset].toInt(),
+                                                curve[16 + s_offset].toInt() });
+                            for (const BarLayout &bar : barLayouts)
+                                ag->setBarsGap(bar.curve, bar.gap, bar.offset);
+                        }
                     }
                     if (curve_loaded)
                         ag->updateCurveLayout(curveID, &cl);

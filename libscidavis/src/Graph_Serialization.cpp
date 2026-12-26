@@ -1465,6 +1465,11 @@ QString Graph::saveToString(bool saveAsTemplate)
                         polarCurves << pc;
                 }
                 const bool byOrder = (polarCurves.size() == d_polar_series.size());
+                // The reader adds these curves after the ones of saveCurves(). When another curve
+                // comes after one of them, the legend and all other tags that name a curve by its
+                // number need the place of each one ("idx").
+                const bool needIndex = !polarCurves.isEmpty()
+                        && plotItemIndex(polarCurves.first()) != n_curves - polarCurves.size();
                 QList<PlotCurve *> unused = polarCurves;
                 for (int si = 0; si < d_polar_series.size(); ++si) {
                     const PolarSeriesSpec &ps = d_polar_series[si];
@@ -1514,6 +1519,8 @@ QString Graph::saveToString(bool saveAsTemplate)
                                                      : sym.brush().color().name(QColor::HexArgb),
                                              QString::number(pc->isVisible() ? 1 : 0));
                     }
+                    if (needIndex && pc)
+                        look += QString(" idx=\"%1\"").arg(plotItemIndex(pc));
                     s += QString("<ToriPolarSeries label=\"%1\" color=\"%2\" width=\"%3\"%4 "
                                  "x=\"%5\" y=\"%6\"/>\n")
                                  .arg(escAttr(pc ? pc->title().text() : ps.label),
@@ -1985,6 +1992,8 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
 
     if (g->d_is_polar) {
         d_polar_rmax = g->d_polar_rmax;
+        // setting up the polar plot puts the legend at the top right
+        const Legend *srcLegend = g->legend();
         setupPolarPlot(QVector<double>(), QVector<double>(), QString(), true);
         d_polar_series = g->d_polar_series;
         const double rMax = qMax(1e-6, d_polar_rmax);
@@ -2000,6 +2009,17 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         if (g->d_polar_view_set)
             setPolarViewRange(g->d_polar_view[0], g->d_polar_view[1], g->d_polar_view[2],
                               g->d_polar_view[3]);
+        if (srcLegend && legend()) {
+            legend()->setOriginCoord(srcLegend->xValue(), srcLegend->yValue());
+            d_legend_rel_pos = g->d_legend_rel_pos;
+            d_legend_rel_pos_valid = g->d_legend_rel_pos_valid;
+        }
+    }
+
+    for (int a = 0; a < QwtPlot::axisCnt; ++a) {
+        if (g->hasColorScaleOnAxis(a))
+            restoreColorBarAxis(a, g->d_plot->axisEnabled(a), g->hasTickLabelsOnAxis(a),
+                                g->d_plot->axisFont(a), g->d_plot->axisTitle(a).font());
     }
 
     d_axis_unit_format = g->axisUnitFormat();
@@ -3016,6 +3036,17 @@ bool Graph::restorePhase5Tag(const QString &line)
             c_type[n_curves - 1] = Function;
             c_keys.resize(n_curves);
             c_keys[n_curves - 1] = d_plot->insertCurve(pc);
+            const int idx = attrs.value("idx", "-1").toInt();
+            if (idx >= 0 && idx < n_curves - 1) {
+                // other curves come after this one (see the writer)
+                c_keys.insert(idx, c_keys.takeLast());
+                c_type.insert(idx, c_type.takeLast());
+                QMap<int, QString> shiftedLabels;
+                for (auto it = d_last_auto_curve_labels.constBegin();
+                     it != d_last_auto_curve_labels.constEnd(); ++it)
+                    shiftedLabels.insert(it.key() < idx ? it.key() : it.key() + 1, it.value());
+                d_last_auto_curve_labels = shiftedLabels;
+            }
             syncCurveZOrder();
             d_polar_series.append(ps);
             d_polar_view_set = false;
@@ -3030,7 +3061,8 @@ bool Graph::restorePhase5Tag(const QString &line)
             setScale(QwtPlot::yLeft, yLo, yHi, 0.0, 5, 0, 0, false);
             for (int a = 0; a < QwtPlot::axisCnt; ++a)
                 enableAxis(a, false);
-            if (hasLegend())
+            // older files do not hold the place and visibility the user chose for the legend
+            if (hasLegend() && !d_legend_rel_pos_valid)
                 placeLegendAnchor(LegendTopRight);
         }
         return true;
@@ -3040,7 +3072,7 @@ bool Graph::restorePhase5Tag(const QString &line)
         if (d_is_polar) {
             setPolarViewRange(attrs.value("xmin").toDouble(), attrs.value("xmax").toDouble(),
                               attrs.value("ymin").toDouble(), attrs.value("ymax").toDouble());
-            if (hasLegend())
+            if (hasLegend() && !d_legend_rel_pos_valid)
                 placeLegendAnchor(LegendTopRight);
         }
         return true;
