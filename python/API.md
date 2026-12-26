@@ -395,8 +395,10 @@ All methods of the Python SDK `torigraph`, grouped by purpose. To get started se
 
 `g.to_python_script("redraw.py")` writes code that redraws the graph. Anything it cannot reproduce is listed at the top of the code as `# Not reproduced: ...`.
 
-- stacked bars, the offset of side-by-side bars, shifted (waterfall) curves
-- vector plots, scatter plots coloured by value, probability scales, custom tick labels
+- stacked bars, shifted (waterfall) curves
+- vector plots, probability scales, custom tick labels
+- data labels, pasted images, titles, axes and panels moved by hand, bold or italic text (bold text added with `g.add_text` is kept)
+- fill patterns, one-sided error bars, symbols in another colour than their line
 - colours and axis ranges of 3D graphs
 - the fits and analyses themselves (the drawn curves are redrawn as data)
 

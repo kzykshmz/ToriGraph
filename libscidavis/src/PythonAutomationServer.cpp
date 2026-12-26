@@ -3014,9 +3014,19 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             return QStringLiteral("--");
         if (ps == Qt::DotLine)
             return QStringLiteral(":");
-        if (ps == Qt::DashDotLine || ps == Qt::DashDotDotLine)
+        if (ps == Qt::DashDotLine)
             return QStringLiteral("-.");
+        if (ps == Qt::DashDotDotLine)
+            return QStringLiteral("-..");
         return QStringLiteral("-");
+    };
+
+    auto pyBool = [](bool on) -> QString {
+        return on ? QStringLiteral("True") : QStringLiteral("False");
+    };
+    // '#RRGGBB', or '#AARRGGBB' when the color is not opaque
+    auto pyColor = [](const QColor &c) -> QString {
+        return pyEscapeStr(c.name(c.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb));
     };
 
     auto symStyleStr = [](QwtSymbol::Style st) -> QString {
@@ -3636,6 +3646,11 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             if (g0->curveType(ci) == Graph::ErrorBars)
                 continue;
             if (auto *dc = dynamic_cast<DataCurve *>(g0->curve(ci))) {
+                if (emitColorScatterCurve(dc, 0, true)) { // a hidden one is not found above
+                    emittedBasePlot = true;
+                    firstEmittedCurveOnL0 = ci;
+                    break;
+                }
                 Table *ct = dc->table();
                 const int xIdx = ct ? ct->colIndex(dc->xColumnName()) : -1;
                 const int yIdx = ct ? ct->colIndex(dc->yColumnName()) : -1;
@@ -3714,18 +3729,52 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
     }
 
     QString pageSizeLine;
-    if (ml->pageViewMode() || ml->pageUnit() != MultiLayer::UnitPx) {
-        pageSizeLine = QStringLiteral("g.set_page_size(%1, %2, unit=%3, dpi=%4, page_view=%5)")
+    const QColor pageBg = ml->pageBackgroundColor();
+    const bool hasPageBg = pageBg.isValid() && pageBg.alpha() > 0;
+    if (ml->pageViewMode() || ml->pageUnit() != MultiLayer::UnitPx || hasPageBg) {
+        pageSizeLine = QStringLiteral("g.set_page_size(%1, %2, unit=%3, dpi=%4, page_view=%5%6)")
                                .arg(pyFormatNum(ml->pageWidthPhysical()),
                                     pyFormatNum(ml->pageHeightPhysical()),
                                     pyEscapeStr(pageUnitToString(ml->pageUnit())))
                                .arg(ml->pageDpi())
-                               .arg(ml->pageViewMode() ? QStringLiteral("True")
-                                                       : QStringLiteral("False"));
+                               .arg(pyBool(ml->pageViewMode()),
+                                    hasPageBg ? QStringLiteral(", background_color=%1")
+                                                        .arg(pyColor(pageBg))
+                                              : QString());
         lines << pageSizeLine;
     }
     if (wantStackedHistSquareFrame)
         lines << QStringLiteral("g.apply_square_frame()");
+
+    auto emitInsetLayer = [&](Graph *lg) {
+        const int srcIdx = std::max(0, layers.indexOf(ml->insetSourceLayer(lg)));
+        const QRectF nr = ml->insetNormGeo(lg);
+        const QRectF zr = ml->insetZoomDataRect(lg);
+        if (zr.isValid() && zr.width() > 0.0 && zr.height() > 0.0) {
+            lines << QStringLiteral(
+                             "g.add_inset(source_layer=%1, x_min=%2, x_max=%3, y_min=%4, y_max=%5, rel_x=%6, rel_y=%7, rel_w=%8, rel_h=%9, show_connectors=%10)")
+                             .arg(srcIdx)
+                             .arg(pyFormatNum(zr.left()), pyFormatNum(zr.right()),
+                                  pyFormatNum(zr.top()), pyFormatNum(zr.bottom()),
+                                  pyFormatNum(nr.x()), pyFormatNum(nr.y()),
+                                  pyFormatNum(nr.width()), pyFormatNum(nr.height()),
+                                  pyBool(ml->insetShowConnectors(lg)));
+        } else {
+            lines << QStringLiteral(
+                             "g.add_inset(source_layer=%1, rel_x=%2, rel_y=%3, rel_w=%4, rel_h=%5, show_connectors=%6)")
+                             .arg(srcIdx)
+                             .arg(pyFormatNum(nr.x()), pyFormatNum(nr.y()),
+                                  pyFormatNum(nr.width()), pyFormatNum(nr.height()),
+                                  pyBool(ml->insetShowConnectors(lg)));
+        }
+    };
+    // add_inset copies the curves its source layer has at that moment. Trailing insets are
+    // therefore made after their source layer is complete (in the per-layer pass below); an inset
+    // followed by another layer has to be made here to keep the layer numbers.
+    int firstLateInset = layers.size();
+    while (firstLateInset > 1 && layers[firstLateInset - 1]
+           && ml->isInsetLayer(layers[firstLateInset - 1]))
+        --firstLateInset;
 
     // Create additional layers (primary, linked, inset)
     int nPrimaryLayers = 0;
@@ -3750,47 +3799,68 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                                        : QStringLiteral("False"))
                              .arg(pyEscapeStr(lg->xLinkExpr()), pyEscapeStr(lg->yLinkExpr()));
         } else if (isInset) {
-            const int srcIdx = std::max(0, layers.indexOf(ml->insetSourceLayer(lg)));
-            const QRectF nr = ml->insetNormGeo(lg);
-            const QRectF zr = ml->insetZoomDataRect(lg);
-            if (zr.isValid() && zr.width() > 0.0 && zr.height() > 0.0) {
-                lines << QStringLiteral(
-                                 "g.add_inset(source_layer=%1, x_min=%2, x_max=%3, y_min=%4, y_max=%5, rel_x=%6, rel_y=%7, rel_w=%8, rel_h=%9, show_connectors=%10)")
-                                 .arg(srcIdx)
-                                 .arg(pyFormatNum(zr.left()), pyFormatNum(zr.right()),
-                                      pyFormatNum(zr.top()), pyFormatNum(zr.bottom()),
-                                      pyFormatNum(nr.x()), pyFormatNum(nr.y()),
-                                      pyFormatNum(nr.width()), pyFormatNum(nr.height()),
-                                      ml->insetShowConnectors(lg) ? QStringLiteral("True")
-                                                                  : QStringLiteral("False"));
-            } else {
-                lines << QStringLiteral(
-                                 "g.add_inset(source_layer=%1, rel_x=%2, rel_y=%3, rel_w=%4, rel_h=%5, show_connectors=%6)")
-                                 .arg(srcIdx)
-                                 .arg(pyFormatNum(nr.x()), pyFormatNum(nr.y()),
-                                      pyFormatNum(nr.width()), pyFormatNum(nr.height()),
-                                      ml->insetShowConnectors(lg) ? QStringLiteral("True")
-                                                                  : QStringLiteral("False"));
-            }
+            if (li < firstLateInset)
+                emitInsetLayer(lg);
         } else if (!preCreatedPrimaryLayers.contains(li)) {
             lines << QStringLiteral("g.add_layer()");
         }
     }
 
-    if (nPrimaryLayers >= 2) {
-        if (preCreatedPrimaryLayers.size() < nPrimaryLayers) {
-            lines << QStringLiteral("g.arrange_layers(rows=%1, cols=%2, fit=False)")
-                             .arg(std::max(1, ml->getRows()))
-                             .arg(std::max(1, ml->getCols()));
+    // Panels placed by hand: a script can only leave them where new layers are made (panels on top
+    // of each other) or line them up in a grid.
+    bool panelsOverlap = false;
+    bool panelsOffGrid = false;
+    {
+        QList<QRect> frames;
+        for (Graph *lg : layers) {
+            if (!lg || ml->isInsetLayer(lg) || lg->linkedParentLayer() || !lg->plotWidget())
+                continue;
+            lg->plotWidget()->updateLayout();
+            frames << lg->plotWidget()->plotLayout()->canvasRect().translated(lg->pos());
         }
-        if (ml->hasPanelLabels()) {
-            const QString plStr =
-                    (ml->panelLabelPlacement() == MultiLayer::PanelInsideTopLeft)
-                    ? QStringLiteral("inside_top_left")
-                    : QStringLiteral("outside_top_left");
-            lines << QStringLiteral("g.set_panel_labels(True, placement=%1, pattern=%2)")
-                             .arg(pyEscapeStr(plStr), pyEscapeStr(ml->panelLabelPattern()));
+        const int nCols = std::max(1, ml->getCols());
+        for (int i = 0; i < frames.size(); ++i) {
+            for (int k = 0; k < i; ++k)
+                panelsOverlap = panelsOverlap || frames[i].intersects(frames[k]);
+            const int row0 = i - i % nCols, col0 = i % nCols; // first panels of the row and column
+            if (std::abs(frames[i].top() - frames[row0].top()) > 4
+                || std::abs(frames[i].left() - frames[col0].left()) > 4)
+                panelsOffGrid = true;
         }
+        if (panelsOverlap || panelsOffGrid)
+            noteUnreproduced(pyTr("positions of the panels set by hand"));
+    }
+    // Margins and spacing between the panels (5 px each unless changed)
+    QString arrangeExtra;
+    if (ml->rowsSpacing() != 5 || ml->colsSpacing() != 5)
+        arrangeExtra += QStringLiteral(", row_spacing=%1, col_spacing=%2")
+                                .arg(ml->rowsSpacing())
+                                .arg(ml->colsSpacing());
+    if (ml->leftMargin() != 5 || ml->rightMargin() != 5 || ml->topMargin() != 5
+        || ml->bottomMargin() != 5) {
+        arrangeExtra += QStringLiteral(
+                                ", left_margin=%1, right_margin=%2, top_margin=%3, bottom_margin=%4")
+                                .arg(ml->leftMargin())
+                                .arg(ml->rightMargin())
+                                .arg(ml->topMargin())
+                                .arg(ml->bottomMargin());
+    }
+    if ((nPrimaryLayers >= 2 && preCreatedPrimaryLayers.size() < nPrimaryLayers && !panelsOverlap)
+        || !arrangeExtra.isEmpty()) {
+        lines << QStringLiteral("g.arrange_layers(rows=%1, cols=%2, fit=False%3)")
+                         .arg(std::max(1, ml->getRows()))
+                         .arg(std::max(1, ml->getCols()))
+                         .arg(arrangeExtra);
+    }
+    if (ml->hasPanelLabels()) {
+        const QString plStr = (ml->panelLabelPlacement() == MultiLayer::PanelInsideTopLeft)
+                ? QStringLiteral("inside_top_left")
+                : QStringLiteral("outside_top_left");
+        const QString plPt = (ml->panelLabelFontPt() > 0)
+                ? QStringLiteral(", font_pt=%1").arg(ml->panelLabelFontPt())
+                : QString();
+        lines << QStringLiteral("g.set_panel_labels(True, placement=%1, pattern=%2%3)")
+                         .arg(pyEscapeStr(plStr), pyEscapeStr(ml->panelLabelPattern()), plPt);
     }
 
     // Style preset: applied once all layers exist, as the base look; the explicit page,
@@ -3844,8 +3914,6 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 if (bar->isStacked())
                     noteUnreproduced(pyTr(
                             "stacked bar stacking (bars overlap; recreate with app.plot_stacked_bars)"));
-                else if (bar->offset() != 0)
-                    noteUnreproduced(pyTr("grouped bar horizontal offset (bar offset amount)"));
             }
             if (auto *pc = dynamic_cast<PlotCurve *>(c)) {
                 if (pc->stackOffsetX() != 0.0 || pc->stackOffsetY() != 0.0 || pc->stackNormalize01())
@@ -3861,6 +3929,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
     }
 
     // Per-layer curves, styles, error bars, axes, reference lines, shaded bands, annotations
+    QHash<int, QList<const QwtPlotItem *>> layerReplayItems;
     for (int li = 0; li < layers.size(); ++li) {
         Graph *lg = layers[li];
         Plot *plt = lg ? lg->plotWidget() : nullptr;
@@ -3872,6 +3941,8 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         const QString layerKw =
                 (layers.size() > 1) ? QStringLiteral(", layer=%1").arg(li) : QString();
 
+        if (isInset && li >= firstLateInset)
+            emitInsetLayer(lg);
         const QwtPlotItem *emittedSpectrogram = (li == 0) ? l0EmittedSpectrogram : nullptr;
         // Non-L0 PoleFigure / Spectrogram / BoxCurve / Violin reproduction
         if (li >= 1 && !isInset) {
@@ -3941,7 +4012,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
         }
 
-        // Additional curves on this layer (skip inset auto-cloned curves)
+        // Additional curves on this layer
         //
         // The curve numbers of the emitted calls are the indices the curves have in the replayed
         // layer (graph.get_info's index, which the RPCs take): the heatmap made by the base plot
@@ -3950,11 +4021,58 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         // used to skip heatmaps and error bars, so on a heatmap layer or after a curve with error
         // bars the replayed script styled another curve or put the error bars on it.)
         QList<const QwtPlotItem *> replayItems;
-        if (emittedSpectrogram)
+        if (emittedSpectrogram) {
             replayItems << emittedSpectrogram;
+            if (!emittedSpectrogram->isVisible())
+                lines << QStringLiteral("g.set_curve_visible(0, False%1)").arg(layerKw);
+        }
+        auto madeByBasePlot = [&](int layerIdx, int ci) {
+            return (layerIdx == 0 && (ci == firstEmittedCurveOnL0 || l0HandledAllCurves))
+                    || preHandledLayerCurves.contains(qMakePair(layerIdx, ci));
+        };
+        // Items add_inset copied from the source layer (curves first, then the error bars whose
+        // curve was copied); a copy that has no counterpart on this inset any more is removed.
+        QSet<const QwtPlotItem *> clonedItems;
+        if (isInset) {
+            const int srcIdx = std::max(0, layers.indexOf(ml->insetSourceLayer(lg)));
+            Graph *srcG = layers[srcIdx];
+            QList<const QwtPlotItem *> clones;
+            for (int pass = 0; srcG && pass < 2; ++pass) {
+                for (int si = 0; si < srcG->curves(); ++si) {
+                    QwtPlotCurve *sc = srcG->curve(si);
+                    const int sType = srcG->curveType(si);
+                    const bool isErr = (sType == Graph::ErrorBars);
+                    if (!sc || isErr != (pass == 1) || sType == Graph::Pie || sType == Graph::Box
+                        || (li >= firstLateInset ? !layerReplayItems.value(srcIdx).contains(sc)
+                                                 : !madeByBasePlot(srcIdx, si)))
+                        continue;
+                    const QwtPlotItem *match = nullptr;
+                    for (int ci = 0; ci < lg->curves() && !match; ++ci) {
+                        QwtPlotCurve *c = lg->curve(ci);
+                        if (!c || clonedItems.contains(c)
+                            || (lg->curveType(ci) == Graph::ErrorBars) != isErr
+                            || c->title().text() != sc->title().text())
+                            continue;
+                        auto *a = dynamic_cast<DataCurve *>(c);
+                        auto *b = dynamic_cast<DataCurve *>(sc);
+                        if ((a ? a->xColumnName() : QString()) == (b ? b->xColumnName() : QString()))
+                            match = c;
+                    }
+                    if (match)
+                        clonedItems.insert(match);
+                    clones << match;
+                }
+            }
+            for (int k = clones.size() - 1; k >= 0; --k) {
+                if (!clones[k]) {
+                    lines << QStringLiteral("g.remove_curve(%1%2)").arg(k).arg(layerKw);
+                    clones.removeAt(k);
+                }
+            }
+            replayItems = clones;
+        }
         auto presentBeforeLoop = [&](int ci) {
-            return (li == 0 && (ci == firstEmittedCurveOnL0 || l0HandledAllCurves))
-                    || preHandledLayerCurves.contains(qMakePair(li, ci));
+            return madeByBasePlot(li, ci) || clonedItems.contains(lg->curve(ci));
         };
         for (int ci = 0; !isInset && ci < lg->curves(); ++ci) {
             QwtPlotCurve *c = lg->curve(ci);
@@ -3962,7 +4080,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 && !dynamic_cast<QwtErrorPlotCurve *>(c) && presentBeforeLoop(ci))
                 replayItems << c;
         }
-        if (!isInset) {
+        // Bars side by side: the offsets follow from the number of bars, so they are set last.
+        QStringList barSpacingLines;
+        {
             for (int ci = 0; ci < lg->curves(); ++ci) {
                 QwtPlotCurve *c = lg->curve(ci);
                 if (!c || lg->curveType(ci) == Graph::ErrorBars
@@ -3970,11 +4090,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     continue;
                 }
                 auto *boxC = dynamic_cast<BoxCurve *>(c);
-                const bool isPieOrHist = lg->isPiePlot()
-                        || lg->curveType(ci) == Graph::Pie
-                        || lg->curveType(ci) == Graph::Histogram
-                        || dynamic_cast<QwtPieCurve *>(c) != nullptr
-                        || dynamic_cast<QwtHistogram *>(c) != nullptr;
+                auto *barC = dynamic_cast<QwtBarCurve *>(c); // histograms as well
                 auto *dc = dynamic_cast<DataCurve *>(c);
                 auto *fc = dynamic_cast<FunctionCurve *>(c);
                 auto *pc = dynamic_cast<PlotCurve *>(c);
@@ -4032,49 +4148,98 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     replayItems << c;
                 // this curve's index in the replayed layer
                 const int replayIdx = std::max(0, int(replayItems.indexOf(c)));
-                if (isPieOrHist)
+                if (lg->isPiePlot() || lg->curveType(ci) == Graph::Pie
+                    || dynamic_cast<QwtPieCurve *>(c) != nullptr) {
+                    const QString pieLabel = lg->curveCustomLabel(ci);
+                    lines << QStringLiteral("g.set_curve_style(%1, color=%2, lw=%3, ls=%4%5%6)")
+                                     .arg(replayIdx)
+                                     .arg(pyColor(c->pen().color()), pyFormatNum(c->pen().widthF()),
+                                          pyEscapeStr(penStyleStr(c->pen().style())),
+                                          pieLabel.trimmed().isEmpty()
+                                                  ? QString()
+                                                  : QStringLiteral(", label=%1")
+                                                            .arg(pyEscapeStr(pieLabel)),
+                                          layerKw);
+                    if (!lg->isCurveVisible(ci))
+                        lines << QStringLiteral("g.set_curve_visible(%1, False%2)")
+                                         .arg(replayIdx)
+                                         .arg(layerKw);
                     continue;
+                }
+                if (lg->hasCurveLabelSpec(ci) && lg->curveLabelSpec(ci).enabled)
+                    noteUnreproduced(pyTr("data labels of the points of a curve"));
 
                 const double lw = c->pen().widthF() > 0.0 ? c->pen().widthF()
                                                           : double(std::max(1, c->pen().width()));
                 const int skip = pc ? std::max(1, pc->symbolSkip()) : 1;
-                if (boxC) {
-                    QString boxStyleExtra;
-                    if (c->brush().style() != Qt::NoBrush) {
-                        const QColor fillCol = c->brush().color();
-                        const QString fcHex = (fillCol.alpha() < 255)
-                                ? fillCol.name(QColor::HexArgb)
-                                : fillCol.name(QColor::HexRgb);
-                        boxStyleExtra = QStringLiteral(", fill_area=True, fill_color=%1")
-                                                .arg(pyEscapeStr(fcHex));
-                    } else {
-                        boxStyleExtra = QStringLiteral(", fill_area=False");
+                QString styleExtra;
+                if (c->pen().color().alpha() < 255)
+                    styleExtra += QStringLiteral(", alpha=%1")
+                                          .arg(QString::number(c->pen().color().alphaF(), 'f', 3));
+                if (c->brush().style() != Qt::NoBrush) {
+                    styleExtra += QStringLiteral(", fill_area=True, fill_color=%1")
+                                          .arg(pyColor(c->brush().color()));
+                    if (c->brush().style() != Qt::SolidPattern)
+                        noteUnreproduced(pyTr("fill pattern (drawn as a solid fill)"));
+                } else if (boxC || barC || lg->curveType(ci) == Graph::Area) {
+                    styleExtra += QStringLiteral(", fill_area=False");
+                }
+                // The user's own label; a function has no column and keeps it as its title.
+                const QString ownLabel = fc ? (addedHere ? QString() : c->title().text())
+                                            : lg->curveCustomLabel(ci);
+                const QString labelExtra = ownLabel.trimmed().isEmpty()
+                        ? QString()
+                        : QStringLiteral(", label=%1").arg(pyEscapeStr(ownLabel));
+                styleExtra += labelExtra;
+                if (barC
+                    && (barC->offset() != 0 || dynamic_cast<QwtHistogram *>(c) == nullptr)) {
+                    barSpacingLines << QStringLiteral(
+                                               "g.set_curve_style(%1, bar_gap=%2, bar_offset=%3%4)")
+                                               .arg(replayIdx)
+                                               .arg(barC->gap())
+                                               .arg(barC->offset())
+                                               .arg(layerKw);
+                }
+                if (!boxC && !barC && !(dc && dc->hasPointColorMap())
+                    && c->symbol().style() != QwtSymbol::NoSymbol
+                    && (c->symbol().pen().color() != c->pen().color()
+                        || (!Graph::isSymbolWhiteHollow(c->symbol())
+                            && (c->symbol().brush().style() == Qt::NoBrush
+                                || c->symbol().brush().color() != c->pen().color()))))
+                    noteUnreproduced(pyTr("symbol colors that differ from the line color"));
+                if (boxC || barC) {
+                    if (c->pen().style() != Qt::SolidLine)
+                        styleExtra += QStringLiteral(", ls=%1")
+                                              .arg(pyEscapeStr(penStyleStr(c->pen().style())));
+                    if (boxC && c->symbol().style() != QwtSymbol::NoSymbol) { // data points, outliers
+                        styleExtra += QStringLiteral(", marker=%1, ms=%2, symbol_hollow=%3")
+                                              .arg(pyEscapeStr(symStyleStr(c->symbol().style())))
+                                              .arg(std::max(1, c->symbol().size().width()))
+                                              .arg(pyBool(Graph::isSymbolWhiteHollow(c->symbol())));
                     }
                     lines << QStringLiteral("g.set_curve_style(%1, color=%2, lw=%3%4%5)")
                                      .arg(replayIdx)
                                      .arg(pyEscapeStr(c->pen().color().name(QColor::HexRgb)),
-                                          pyFormatNum(lw), boxStyleExtra, layerKw);
+                                          pyFormatNum(lw), styleExtra, layerKw);
                 } else if (dc && dc->hasPointColorMap()) {
                     lines << QStringLiteral(
-                                     "g.set_curve_style(%1, marker=%2, ms=%3, symbol_skip=%4%5)")
+                                     "g.set_curve_style(%1, marker=%2, ms=%3, symbol_skip=%4%5%6)")
                                      .arg(replayIdx)
                                      .arg(pyEscapeStr(symStyleStr(c->symbol().style())))
                                      .arg(std::max(1, c->symbol().size().width()))
                                      .arg(skip)
-                                     .arg(layerKw);
+                                     .arg(labelExtra, layerKw);
                 } else {
                     lines << QStringLiteral(
-                                     "g.set_curve_style(%1, color=%2, lw=%3, ls=%4, marker=%5, ms=%6, symbol_hollow=%7, symbol_skip=%8%9)")
+                                     "g.set_curve_style(%1, color=%2, lw=%3, ls=%4, marker=%5, ms=%6, symbol_hollow=%7, symbol_skip=%8%9%10)")
                                      .arg(replayIdx)
                                      .arg(pyEscapeStr(c->pen().color().name(QColor::HexRgb)),
                                           pyFormatNum(lw), pyEscapeStr(penStyleStr(c->pen().style())),
                                           pyEscapeStr(symStyleStr(c->symbol().style())))
                                      .arg(std::max(1, c->symbol().size().width()))
-                                     .arg(Graph::isSymbolWhiteHollow(c->symbol())
-                                                  ? QStringLiteral("True")
-                                                  : QStringLiteral("False"))
+                                     .arg(pyBool(Graph::isSymbolWhiteHollow(c->symbol())))
                                      .arg(skip)
-                                     .arg(layerKw);
+                                     .arg(styleExtra, layerKw);
                 }
                 if (!lg->isCurveVisible(ci)) {
                     lines << QStringLiteral("g.set_curve_visible(%1, False%2)")
@@ -4090,7 +4255,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     QList<const QwtPlotItem *> bandItems;
                     for (DataCurve *ebBase : dc->errorBarsList()) {
                         auto *ec = dynamic_cast<QwtErrorPlotCurve *>(ebBase);
-                        if (!ec || !ec->isBand() || !ec->table()
+                        if (!ec || clonedItems.contains(ec) || !ec->isBand() || !ec->table()
                             || !tblVarMap.contains(ec->table()))
                             continue;
                         const int eIdx = ec->table()->colIndex(ec->yColumnName());
@@ -4133,7 +4298,7 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                     }
                     for (DataCurve *ebBase : dc->errorBarsList()) {
                         if (auto *ec = dynamic_cast<QwtErrorPlotCurve *>(ebBase)) {
-                            if (ec->isBand())
+                            if (ec->isBand() || clonedItems.contains(ec))
                                 continue;
                             if (ec->table() && tblVarMap.contains(ec->table())) {
                                 Table *et = ec->table();
@@ -4143,11 +4308,17 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                     const QString dir = ec->xErrors() ? QStringLiteral("x")
                                                                       : QStringLiteral("y");
                                     lines << QStringLiteral(
-                                                     "g.add_error_bars(%1, curve=%2, table=%3.name, direction=%4%5)")
+                                                     "g.add_error_bars(%1, curve=%2, table=%3.name, direction=%4, color=%5, width=%6, cap=%7%8)")
                                                      .arg(pyEscapeStr(eLbl))
                                                      .arg(replayIdx)
                                                      .arg(tblVarMap.value(et), pyEscapeStr(dir),
-                                                          layerKw);
+                                                          pyColor(ec->color()))
+                                                     .arg(std::max(1, ec->width()))
+                                                     .arg(ec->capLength())
+                                                     .arg(layerKw);
+                                    if (!ec->plusSide() || !ec->minusSide())
+                                        noteUnreproduced(pyTr(
+                                                "one-sided error bars (drawn on both sides)"));
                                     replayItems << ec;
                                 }
                             }
@@ -4157,11 +4328,33 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
         }
 
+        lines << barSpacingLines;
+        layerReplayItems.insert(li, replayItems);
+
+        if (lg->canvasFrameWidth() > 0
+            || (plt->canvasBackground().alpha() > 0 && plt->canvasBackground() != QColor(Qt::white))
+            || (plt->paletteBackgroundColor().alpha() > 0
+                && plt->paletteBackgroundColor() != QColor(Qt::white)))
+            noteUnreproduced(pyTr("background color or outer frame of the graph"));
+        // Fonts: the setters below take a family and a size only.
+        auto noteFontStyle = [&](const QFont &f) {
+            if (f.bold() || f.italic() || f.underline() || f.strikeOut())
+                noteUnreproduced(pyTr("bold, italic or underlined text"));
+        };
         if (!plt->title().text().trimmed().isEmpty()) {
-            lines << QStringLiteral("g.set_title(%1, font_size=%2%3)")
+            const QColor titleCol = plt->title().color();
+            lines << QStringLiteral("g.set_title(%1, font_size=%2%3%4)")
                              .arg(pyEscapeStr(plt->title().text()))
-                             .arg(fontPtPy(plt->title().font(), 8.0))
+                             .arg(fontPtPy(plt->title().font(), 4.0))
+                             .arg(titleCol == QColor(Qt::black)
+                                          ? QString()
+                                          : QStringLiteral(", color=%1").arg(pyColor(titleCol)))
                              .arg(layerKw);
+            noteFontStyle(plt->title().font());
+            if (!plt->property("_toriPlotTitleShift").toPointF().isNull())
+                noteUnreproduced(pyTr("titles or axes moved by hand"));
+            if (plt->title().font().family() != QLatin1String("Arial"))
+                noteUnreproduced(pyTr("font family of the graph title (Arial is used)"));
         }
 
         // Axes & category labels & breaks (skip hidden Cartesian scaffolding on Polar/Ternary/Pie)
@@ -4172,11 +4365,28 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                       QwtPlot::yRight };
         static const char *const kAxNames[4] = { "x", "y", "top", "right" };
         const QList<int> majTickStyles = plt->getMajorTicksType();
+        const QList<int> minTickStyles = plt->getMinorTicksType();
+        const QStringList axFormulas = lg->getAxesFormulas();
+        bool hasRightCurve = false;
+        for (int ci = 0; ci < lg->curves(); ++ci) {
+            if (const QwtPlotCurve *c = lg->curve(ci))
+                hasRightCurve = hasRightCurve || c->yAxis() == QwtPlot::yRight;
+        }
+        bool frameWidthEmitted = false;
         for (int ai = 0; !isNonCartesianLayer && ai < 4; ++ai) {
             const int ax = kAxes[ai];
             const bool enabled = plt->axisEnabled(ax);
-            if (!enabled && (ax == QwtPlot::xTop || ax == QwtPlot::yRight))
+            const bool isOpposite = (ax == QwtPlot::xTop || ax == QwtPlot::yRight);
+            if (!enabled && isOpposite) {
+                // a new graph has all four axes
+                lines << QStringLiteral("g.set_axis(%1, enabled=False%2%3)")
+                                 .arg(pyEscapeStr(QLatin1String(kAxNames[ai])),
+                                      lg->isAxisBackboneVisible(ax)
+                                              ? QString()
+                                              : QStringLiteral(", show_backbone=False"),
+                                      layerKw);
                 continue;
+            }
             const QwtScaleDiv *sdiv = plt->axisScaleDiv(ax);
             if (!sdiv)
                 continue;
@@ -4218,8 +4428,11 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             }
             if (effStep > 0.0)
                 axArgs += QStringLiteral(", step=%1").arg(pyFormatNum(effStep));
+            const int maxMinor = plt->axisMaxMinor(ax);
+            if (maxMinor >= 0 && maxMinor <= 32)
+                axArgs += QStringLiteral(", minor_ticks=%1").arg(maxMinor);
             const QString tTxt = lg->axisTitle(ax);
-            if (!tTxt.isEmpty())
+            if (!tTxt.isEmpty() || !isOpposite || hasRightCurve)
                 axArgs += QStringLiteral(", title=%1").arg(pyEscapeStr(tTxt));
             const QFont titleFnt = lg->axisTitleFont(ax);
             if (titleFnt.pointSizeF() >= 4.0)
@@ -4227,8 +4440,42 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             const QFont tickFnt = plt->axisFont(ax);
             if (tickFnt.pointSizeF() >= 4.0)
                 axArgs += QStringLiteral(", tick_font_size=%1").arg(fontPtPy(tickFnt, 4.0));
-            if (enabled && !lg->hasTickLabelsOnAxis(ax))
-                axArgs += QStringLiteral(", show_labels=False");
+            if (titleFnt.family() == tickFnt.family()) {
+                if (titleFnt.family() != QLatin1String("Arial"))
+                    axArgs += QStringLiteral(", font_family=%1").arg(pyEscapeStr(titleFnt.family()));
+            } else {
+                noteUnreproduced(pyTr("different fonts for the axis title and the tick labels"));
+            }
+            if (enabled) {
+                noteFontStyle(tickFnt);
+                if (!tTxt.isEmpty())
+                    noteFontStyle(titleFnt);
+            }
+            const int tickFmt = plt->axisLabelFormat(ax);
+            const int tickPrec = plt->axisLabelPrecision(ax);
+            if (tickFmt != 0 || tickPrec != 4) {
+                static const char *const kFmtNames[4] = { "auto", "f", "e", "superscript" };
+                axArgs += QStringLiteral(", tick_format=%1, precision=%2")
+                                  .arg(pyEscapeStr(QLatin1String(kFmtNames[std::clamp(tickFmt, 0, 3)])))
+                                  .arg(std::clamp(tickPrec, 0, 15));
+            }
+            if (lg->tickDivideFactor(ax) != 1.0 || !lg->tickPrefix(ax).isEmpty()
+                || !lg->tickSuffix(ax).isEmpty()) {
+                axArgs += QStringLiteral(", divide_by=%1, prefix=%2, suffix=%3")
+                                  .arg(pyFormatNum(lg->tickDivideFactor(ax)),
+                                       pyEscapeStr(lg->tickPrefix(ax)),
+                                       pyEscapeStr(lg->tickSuffix(ax)));
+            }
+            if (enabled && plt->axisWidget(ax)
+                && (!plt->axisWidget(ax)->property("_toriAxisTitleShift").toPointF().isNull()
+                    || plt->axisWidget(ax)->property("_toriAxisNormalShift").toDouble() != 0.0
+                    || plt->axisWidget(ax)->property("_toriAxisParallelShift").toDouble() != 0.0))
+                noteUnreproduced(pyTr("titles or axes moved by hand"));
+            if (!axFormulas.value(ax).trimmed().isEmpty())
+                noteUnreproduced(pyTr("formula of the tick labels"));
+            if (enabled && (isOpposite || !lg->hasTickLabelsOnAxis(ax)))
+                axArgs += QStringLiteral(", show_labels=%1")
+                                  .arg(pyBool(lg->hasTickLabelsOnAxis(ax)));
             const int majStyle = majTickStyles.value(ax, int(ScaleDraw::Out));
             if (majStyle == int(ScaleDraw::None)) {
                 axArgs += QStringLiteral(", show_ticks=False");
@@ -4237,8 +4484,38 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                   .arg(majStyle == int(ScaleDraw::In) ? QStringLiteral("True")
                                                                       : QStringLiteral("False"));
             }
+            // Categories and colour scales (that of a hidden map too) have no minor ticks here.
+            Spectrogram *axisMap = firstSpectrogramOn(lg);
+            const bool colorAxis = lg->hasColorScaleOnAxis(ax)
+                    || (axisMap && axisMap->colorScaleAxis() == ax);
+            if (enabled && cats.isEmpty() && !colorAxis
+                && (majStyle == int(ScaleDraw::Both)
+                    || minTickStyles.value(ax, majStyle) != majStyle))
+                noteUnreproduced(pyTr("ticks on both sides of an axis, or minor ticks drawn "
+                                      "differently from the major ticks"));
             if (lg->labelsRotation(ax) != 0)
                 axArgs += QStringLiteral(", label_rotation=%1").arg(lg->labelsRotation(ax));
+            if (!lg->isAxisBackboneVisible(ax) || !stylePresetId.isEmpty())
+                axArgs += QStringLiteral(", show_backbone=%1")
+                                  .arg(pyBool(lg->isAxisBackboneVisible(ax)));
+            const QColor axCol = lg->axisColor(ax);
+            const QColor numCol = lg->axisNumbersColor(ax);
+            const QColor axTitleCol = lg->axisTitleColor(ax);
+            const QColor black(Qt::black);
+            if (axCol != black || numCol != black || axTitleCol != black || hasRightCurve
+                || !stylePresetId.isEmpty()) {
+                axArgs += QStringLiteral(", axis_color=%1").arg(pyColor(axCol));
+                if (numCol != axCol)
+                    axArgs += QStringLiteral(", numbers_color=%1").arg(pyColor(numCol));
+                if (axTitleCol != axCol)
+                    axArgs += QStringLiteral(", title_color=%1").arg(pyColor(axTitleCol));
+            }
+            if (!frameWidthEmitted) { // one width for the whole frame
+                frameWidthEmitted = true;
+                axArgs += QStringLiteral(", axes_linewidth=%1").arg(plt->axesLinewidth());
+                if (lg->hasOwnTicksLinewidth())
+                    axArgs += QStringLiteral(", ticks_linewidth=%1").arg(lg->ticksLinewidth());
+            }
             lines << QStringLiteral("g.set_axis(%1, %2%3)")
                              .arg(pyEscapeStr(QLatin1String(kAxNames[ai])), axArgs, layerKw);
 
@@ -4270,20 +4547,48 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
         }
 
         if (Grid *grid = lg->grid()) {
-            if (!isNonCartesianLayer
-                && (grid->xEnabled() || grid->yEnabled() || grid->xMinEnabled()
-                    || grid->yMinEnabled())) {
+            const bool major = grid->xEnabled() || grid->yEnabled();
+            const bool minor = grid->xMinEnabled() || grid->yMinEnabled();
+            const bool zero = grid->xZeroLineEnabled() || grid->yZeroLineEnabled();
+            if (!isNonCartesianLayer && (major || minor || zero)) {
+                QString gridExtra;
+                if (zero)
+                    gridExtra += QStringLiteral(", zero_x=%1, zero_y=%2")
+                                         .arg(pyBool(grid->xZeroLineEnabled()),
+                                              pyBool(grid->yZeroLineEnabled()));
+                // graph.set_grid gives the X and Y lines the same pen.
+                const Grid newGrid;
+                auto penArgs = [&](bool xOn, bool yOn, const QPen &xPen, const QPen &yPen,
+                                   const QString &prefix) {
+                    if (!xOn && !yOn)
+                        return;
+                    if (xOn && yOn
+                        && (xPen.color() != yPen.color() || xPen.style() != yPen.style()
+                            || xPen.widthF() != yPen.widthF()))
+                        noteUnreproduced(pyTr("grid lines that look different for X and Y "
+                                              "(both are drawn like those of X)"));
+                    const QPen &p = xOn ? xPen : yPen;
+                    const QPen unset = prefix.isEmpty() ? newGrid.majPenY() : newGrid.minPenY();
+                    if (stylePresetId.isEmpty() && p.color() == unset.color()
+                        && p.style() == unset.style() && p.widthF() == unset.widthF())
+                        return;
+                    gridExtra += QStringLiteral(", %1color=%2, %1style=%3")
+                                         .arg(prefix, pyColor(p.color()),
+                                              pyEscapeStr(penStyleStr(p.style())));
+                    // a new grid has hairlines (width 0), which set_grid cannot ask for
+                    if (!stylePresetId.isEmpty() || p.widthF() != unset.widthF())
+                        gridExtra += QStringLiteral(", %1width=%2")
+                                             .arg(prefix, pyFormatNum(p.widthF()));
+                };
+                penArgs(grid->xEnabled(), grid->yEnabled(), grid->majPenX(), grid->majPenY(),
+                        QString());
+                penArgs(grid->xMinEnabled(), grid->yMinEnabled(), grid->minPenX(),
+                        grid->minPenY(), QStringLiteral("minor_"));
                 lines << QStringLiteral(
-                                 "g.set_grid(x_major=%1, y_major=%2, x_minor=%3, y_minor=%4%5)")
-                                 .arg(grid->xEnabled() ? QStringLiteral("True")
-                                                       : QStringLiteral("False"),
-                                      grid->yEnabled() ? QStringLiteral("True")
-                                                       : QStringLiteral("False"),
-                                      grid->xMinEnabled() ? QStringLiteral("True")
-                                                          : QStringLiteral("False"),
-                                      grid->yMinEnabled() ? QStringLiteral("True")
-                                                          : QStringLiteral("False"),
-                                      layerKw);
+                                 "g.set_grid(x_major=%1, y_major=%2, x_minor=%3, y_minor=%4%5%6)")
+                                 .arg(pyBool(grid->xEnabled()), pyBool(grid->yEnabled()),
+                                      pyBool(grid->xMinEnabled()), pyBool(grid->yMinEnabled()),
+                                      gridExtra, layerKw);
             }
         }
 
@@ -4293,12 +4598,19 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 continue;
             const QString orient = (rs.orientation == 1) ? QStringLiteral("vertical")
                                                          : QStringLiteral("horizontal");
+            QString refExtra;
+            if (!rs.statMode.isEmpty())
+                refExtra += QStringLiteral(", stat_mode=%1").arg(pyEscapeStr(rs.statMode));
+            if (rs.fillToAxis)
+                refExtra += QStringLiteral(", fill_to_axis=True, fill_color=%1")
+                                    // always with its alpha: without one the fill is translucent
+                                    .arg(pyEscapeStr(rs.fillColor.name(QColor::HexArgb)));
             lines << QStringLiteral(
-                             "g.add_reference_line(orientation=%1, value=%2, label=%3, color=%4, width=%5%6)")
+                             "g.add_reference_line(orientation=%1, value=%2, label=%3, color=%4, width=%5, style=%6%7%8)")
                              .arg(pyEscapeStr(orient), pyFormatNum(rs.value),
-                                  pyEscapeStr(rs.label),
-                                  pyEscapeStr(rs.color.name(QColor::HexRgb)),
-                                  pyFormatNum(rs.width), layerKw);
+                                  pyEscapeStr(rs.label), pyColor(rs.color),
+                                  pyFormatNum(rs.width), pyEscapeStr(penStyleStr(rs.style)),
+                                  refExtra, layerKw);
         }
 
         // Shaded bands (parsed cleanly from Graph::saveToString line-anchored <ToriRefLine kind="band">)
@@ -4360,50 +4672,88 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
 
         // Legend visibility & styling
         Legend *leg = lg->legend();
-        if (!lg->isLegendVisible()) {
+        if (!lg->isLegendVisible() && (lg->curves() > 0 || lg->hasLegend())) {
             lines << QStringLiteral("g.set_legend(visible=False%1)").arg(layerKw);
         } else if (leg) {
             const QString legPt = fontPtPy(leg->font(), 6.0);
-            const bool legFramed = (leg->frameStyle() != 0);
             QString legExtra;
+            if (leg->font().family() != QLatin1String("Arial"))
+                legExtra += QStringLiteral(", font_family=%1")
+                                    .arg(pyEscapeStr(leg->font().family()));
+            noteFontStyle(leg->font());
+            const QColor legBg = leg->backgroundColor();
+            if (leg->textColor() != QColor(Qt::black)
+                || (legBg.alpha() > 0 && legBg != QColor(Qt::white) && legBg != QColor(Qt::black)))
+                noteUnreproduced(pyTr("text color or background color of the legend"));
             if (leg->numColumns() > 1)
                 legExtra += QStringLiteral(", columns=%1").arg(leg->numColumns());
-            if (lg->property("_outsideRightMargin").toInt() > 0) {
+            if (plt->property("_outsideRightMargin").toInt() > 0) {
                 legExtra += QStringLiteral(", position='outside_right'");
             } else if (lg->isPiePlot()) {
                 legExtra += QStringLiteral(", position='top_center'");
-                if (!leg->text().trimmed().isEmpty())
-                    legExtra += QStringLiteral(", text=%1").arg(pyEscapeStr(leg->text()));
             } else if (invokeGraphIsPolarPlot(lg)) {
                 legExtra += QStringLiteral(", position='top_right'");
             } else if (std::isfinite(leg->xValue()) && std::isfinite(leg->yValue())) {
                 legExtra += QStringLiteral(", x=%1, y=%2")
                                     .arg(pyFormatNum(leg->xValue()), pyFormatNum(leg->yValue()));
             }
-            if (!lg->isPiePlot() && preHandledLayerCurves.contains(qMakePair(li, 0))
-                && lg->curves() >= 2 && !leg->text().trimmed().isEmpty()) {
-                legExtra += QStringLiteral(", text=%1").arg(pyEscapeStr(leg->text()));
+            // The text as shown, with the curve numbers (\c{n}) of the replayed layer
+            QString legText;
+            {
+                static const QRegularExpression rxCurveRef(
+                        QStringLiteral("(\\\\c\\{|%\\()(\\d+)(?=[})])"));
+                const QString src = leg->text();
+                int done = 0;
+                auto it = rxCurveRef.globalMatch(src);
+                while (it.hasNext()) {
+                    const auto m = it.next();
+                    const int ci = m.captured(2).toInt() - 1;
+                    const int ri = (ci >= 0 && ci < lg->curves())
+                            ? int(replayItems.indexOf(lg->plotItem(ci)))
+                            : -1;
+                    legText += src.mid(done, m.capturedStart() - done) + m.captured(1)
+                            + (ri >= 0 ? QString::number(ri + 1) : m.captured(2));
+                    done = m.capturedEnd();
+                }
+                legText += src.mid(done);
             }
+            if (!legText.trimmed().isEmpty())
+                legExtra += QStringLiteral(", text=%1").arg(pyEscapeStr(legText));
+            const QString legFrame = (leg->frameStyle() <= 1) ? pyBool(leg->frameStyle() == 1)
+                                                              : QString::number(leg->frameStyle());
             lines << QStringLiteral("g.set_legend(visible=True, font_size=%1, framed=%2%3%4)")
-                             .arg(legPt)
-                             .arg(legFramed ? QStringLiteral("True") : QStringLiteral("False"))
-                             .arg(legExtra, layerKw);
+                             .arg(legPt, legFrame, legExtra, layerKw);
         }
+
+        if (!lg->imageMarkerKeys().isEmpty())
+            noteUnreproduced(pyTr("image pasted on the graph"));
 
         // Text callouts & arrows
         for (int tid : lg->textMarkerKeys()) {
             Legend *tm = lg->textMarker(tid);
             if (!tm || tm == leg || tm->text().trimmed().isEmpty())
                 continue;
+            QString txtExtra;
+            const QFont txtFont = tm->font();
+            if (txtFont.family() != QLatin1String("Arial"))
+                txtExtra += QStringLiteral(", font_family=%1").arg(pyEscapeStr(txtFont.family()));
+            if (txtFont.bold())
+                txtExtra += QStringLiteral(", bold=True");
+            if (txtFont.italic() || txtFont.underline() || txtFont.strikeOut())
+                noteUnreproduced(pyTr("bold, italic or underlined text"));
+            // A text without a background reports black, which Legend does not draw either.
+            if (tm->backgroundColor().alpha() > 0 && tm->backgroundColor() != QColor(Qt::black))
+                txtExtra += QStringLiteral(", background_color=%1")
+                                    .arg(pyColor(tm->backgroundColor()));
             lines << QStringLiteral(
-                             "g.add_text(%1, %2, %3, font_size=%4, color=%5, frame=%6, angle=%7%8)")
+                             "g.add_text(%1, %2, %3, font_size=%4, color=%5, frame=%6, angle=%7%8%9)")
                              .arg(pyEscapeStr(tm->text()), pyFormatNum(tm->xValue()),
                                   pyFormatNum(tm->yValue()))
                              .arg(fontPtPy(tm->font(), 6.0))
-                             .arg(pyEscapeStr(tm->textColor().name(QColor::HexRgb)))
+                             .arg(pyColor(tm->textColor()))
                              .arg(tm->frameStyle())
                              .arg(tm->angle())
-                             .arg(layerKw);
+                             .arg(txtExtra, layerKw);
         }
         for (int aid : lg->lineMarkerKeys()) {
             ArrowMarker *am = lg->arrow(aid);
@@ -4412,20 +4762,22 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             const QwtDoublePoint p1 = am->startPointCoord();
             const QwtDoublePoint p2 = am->endPointCoord();
             lines << QStringLiteral(
-                             "g.add_arrow(%1, %2, %3, %4, color=%5, width=%6, end_arrow=%7, start_arrow=%8%9)")
+                             "g.add_arrow(%1, %2, %3, %4, color=%5, width=%6, end_arrow=%7, start_arrow=%8, style=%9, head_length=%10, head_angle=%11, filled=%12%13)")
                              .arg(pyFormatNum(p1.x()), pyFormatNum(p1.y()), pyFormatNum(p2.x()),
-                                  pyFormatNum(p2.y()),
-                                  pyEscapeStr(am->color().name(QColor::HexRgb)))
+                                  pyFormatNum(p2.y()), pyColor(am->color()))
                              .arg(std::max(1, am->width()))
-                             .arg(am->hasEndArrow() ? QStringLiteral("True")
-                                                    : QStringLiteral("False"),
-                                  am->hasStartArrow() ? QStringLiteral("True")
-                                                      : QStringLiteral("False"),
-                                  layerKw);
+                             .arg(pyBool(am->hasEndArrow()), pyBool(am->hasStartArrow()),
+                                  pyEscapeStr(penStyleStr(am->style())))
+                             .arg(am->headLength())
+                             .arg(am->headAngle())
+                             .arg(pyBool(am->filledArrowHead()), layerKw);
         }
     }
     if (wantStackedHistSquareFrame)
         lines << QStringLiteral("g.apply_square_frame()");
+    if (!ml->keepAspectRatio() || std::abs(ml->targetAspectRatio() - 1.0) > 1e-9)
+        lines << QStringLiteral("g.set_aspect_ratio(%1, %2)")
+                         .arg(pyBool(ml->keepAspectRatio()), pyFormatNum(ml->targetAspectRatio()));
 
     return finishScript();
 }
