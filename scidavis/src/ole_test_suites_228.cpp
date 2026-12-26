@@ -708,6 +708,38 @@ void recalcBadge228(ApplicationWindow *w, const QString &lang)
     ml->askOnCloseEvent(false);
 }
 
+// 228o: the parameter sheet of an analysis started from a graph stays behind the graph (outside a
+// workbook too), so that the next Undo or edit goes to the graph.
+void resultSheetBehind228(ApplicationWindow *w)
+{
+    MultiLayer *book = samplePlot228(w, QStringLiteral("Book228"));
+    Table *hiddenSheet = RecalcManager::createWorkbookResultSheet(
+            w, w->table(QStringLiteral("Book228")), QStringLiteral("FitNL"), 3, 2, QString(), false);
+    pump228();
+    check228(hiddenSheet && hiddenSheet->isHidden() && w->activeWindow() == book,
+             "228o: setup (hidden result sheet)");
+    // When the application gets the focus back (the fit dialog was closed), Qt activates the last
+    // window of this list, hidden or not.
+    const QList<QMdiSubWindow *> order = w->findChild<QMdiArea *>()->subWindowList(
+            QMdiArea::ActivationHistoryOrder);
+    check228(!order.isEmpty() && order.last() == book,
+             "228o: the hidden result sheet is next to become the active window");
+    book->askOnCloseEvent(false);
+
+    w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Sheet228"));
+    Table *t = w->table(QStringLiteral("Sheet228"));
+    Table *kept = RecalcManager::createWorkbookResultSheet(w, t, QStringLiteral("FitNL"), 3, 2,
+                                                           QString(), false);
+    pump228();
+    check228(kept && w->activeWindow() == ml, "228o: the result sheet took the place of the graph");
+    Table *shown = RecalcManager::createWorkbookResultSheet(w, t, QStringLiteral("FitNL"), 3, 2,
+                                                            QString(), true);
+    pump228();
+    check228(shown && w->activeWindow() == shown, "228o: the requested sheet is not active");
+    ml->askOnCloseEvent(false);
+}
+
 // 228l: "text" in a tooltip does not give an entry the icon of the TeX / PDF export.
 void textIsNotTex228(ApplicationWindow *w)
 {
@@ -810,6 +842,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         inspectorUndo228(w);
         presetUndoZoom228(w);
         textIsNotTex228(w);
+        resultSheetBehind228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en"))
             colorAlpha228(w);

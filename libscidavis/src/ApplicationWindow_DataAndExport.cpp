@@ -742,6 +742,19 @@ Table *ApplicationWindow::newTable(const QString &name, const QString &legend,
     return w;
 }
 
+namespace {
+//! QMdiArea puts a new window first in its activation order, a hidden one as well, and activates
+//! it when the application gets the focus back. Give the place back to the window before it.
+void keepActivationOrder(QMdiArea &area, QMdiSubWindow *before)
+{
+    if (!before || !area.subWindowList().contains(before))
+        return;
+    const QSignalBlocker blocker(&area);
+    area.setActiveSubWindow(nullptr);
+    area.setActiveSubWindow(before);
+}
+} // namespace
+
 Table *ApplicationWindow::newHiddenTable(const QString &name, const QString &label,
                                          QList<Column *> columns)
 {
@@ -750,8 +763,10 @@ Table *ApplicationWindow::newHiddenTable(const QString &name, const QString &lab
         ScopedCreatingHidden() : prev(creatingHiddenTableFlag()) { creatingHiddenTableFlag() = true; }
         ~ScopedCreatingHidden() { creatingHiddenTableFlag() = prev; }
     } guard;
+    QMdiSubWindow *before = d_workspace.activeSubWindow();
     auto w = newTable(name, label, columns);
     hideWindow(w);
+    keepActivationOrder(d_workspace, before);
     return w;
 }
 
@@ -762,8 +777,10 @@ Table *ApplicationWindow::newHiddenTable(int r, int c, const QString &name, cons
         ScopedCreatingHidden() : prev(creatingHiddenTableFlag()) { creatingHiddenTableFlag() = true; }
         ~ScopedCreatingHidden() { creatingHiddenTableFlag() = prev; }
     } guard;
+    QMdiSubWindow *before = d_workspace.activeSubWindow();
     Table *w = newTable(r, c, name, legend);
     hideWindow(w);
+    keepActivationOrder(d_workspace, before);
     return w;
 }
 

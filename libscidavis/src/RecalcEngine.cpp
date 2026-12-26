@@ -4027,6 +4027,7 @@ Table *RecalcManager::createWorkbookResultSheet(ApplicationWindow *app, Table *s
     const QString cleanPrefix = sheetPrefix.trimmed().isEmpty()
             ? QStringLiteral("Result")
             : WorkbookManager::sanitizeName(sheetPrefix.trimmed());
+    const QPointer<MyWidget> before = activateSheet ? nullptr : app->activeWindow();
 
     Table *sheet = nullptr;
     if (srcTable) {
@@ -4075,6 +4076,11 @@ Table *RecalcManager::createWorkbookResultSheet(ApplicationWindow *app, Table *s
 
     for (int c = 0; c < sheet->numCols(); ++c)
         sheet->setColName(c, future::Table::originColumnLetter(c));
+
+    // A new window becomes the active one; the next Undo and the next edit belong to the window
+    // the analysis was started from.
+    if (before && app->activeWindow() != before)
+        app->activateSubWindow(before);
 
     return sheet;
 }
