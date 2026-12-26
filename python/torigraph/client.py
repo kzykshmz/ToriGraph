@@ -155,7 +155,9 @@ def _cleanup_spawned_session(
             pass
 
 
-_MAX_RPC_FRAME_BYTES = 64 * 1024 * 1024
+# Guards only against an endless line. The 64 MiB frame limit of the server is for requests:
+# its answers (a 2000 x 2000 matrix, a column with millions of rows) may be much larger.
+_MAX_RPC_RESPONSE_BYTES = 2 * 1024 * 1024 * 1024
 
 
 def _is_ascii_digits(value: str) -> bool:
@@ -1219,15 +1221,15 @@ class _TcpTransport:
                         f"Timed out after {t:.1f}s waiting for a response from {self.endpoint}."
                     )
                 self._sock.settimeout(max(0.01, rem))
-                line = self._reader.readline(_MAX_RPC_FRAME_BYTES + 2)
+                line = self._reader.readline(_MAX_RPC_RESPONSE_BYTES + 2)
                 if not line:
                     raise TransportError(f"Connection closed by ToriGraph ({self.endpoint}).")
-                if len(line) > _MAX_RPC_FRAME_BYTES and (
-                    not line.endswith(b"\n") or len(line.rstrip(b"\r\n")) > _MAX_RPC_FRAME_BYTES
+                if len(line) > _MAX_RPC_RESPONSE_BYTES and (
+                    not line.endswith(b"\n") or len(line.rstrip(b"\r\n")) > _MAX_RPC_RESPONSE_BYTES
                 ):
                     self.close()
                     raise TransportError(
-                        f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self.endpoint}."
+                        f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self.endpoint}."
                     )
                 stripped = line.strip()
                 if stripped:
@@ -1486,30 +1488,33 @@ class _LocalPipeTransport:
         """
         t = self._effective_timeout(timeout)
         deadline = time.monotonic() + t
+        searched = 0  # bytes of the buffer known to hold no line end
         try:
             if self._win_handle is not None:
                 peek_fn = ctypes.windll.kernel32.PeekNamedPipe
                 avail = ctypes.c_uint32(0)
                 sleep_step = 0.001
                 while True:
-                    nl = self._buf.find(b"\n")
+                    nl = self._buf.find(b"\n", searched)
                     if nl >= 0:
-                        if nl > _MAX_RPC_FRAME_BYTES:
+                        searched = 0
+                        if nl > _MAX_RPC_RESPONSE_BYTES:
                             self._abort_win_handle_nonblocking()
                             self._buf.clear()
                             raise TransportError(
-                                f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                                f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self._endpoint}."
                             )
                         raw = bytes(self._buf[:nl]).strip()
                         del self._buf[: nl + 1]
                         if raw:
                             return raw
                         continue
-                    if len(self._buf) > _MAX_RPC_FRAME_BYTES:
+                    searched = len(self._buf)
+                    if searched > _MAX_RPC_RESPONSE_BYTES:
                         self._abort_win_handle_nonblocking()
                         self._buf.clear()
                         raise TransportError(
-                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                            f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self._endpoint}."
                         )
                     rem = deadline - time.monotonic()
                     if rem <= 0:
@@ -1543,35 +1548,28 @@ class _LocalPipeTransport:
                     if not chunk:
                         raise TransportError(f"Named pipe closed ({self._endpoint}).")
                     self._buf.extend(chunk)
-                    first_nl = self._buf.find(b"\n")
-                    if first_nl > _MAX_RPC_FRAME_BYTES or (
-                        first_nl < 0 and len(self._buf) > _MAX_RPC_FRAME_BYTES
-                    ):
-                        self._abort_win_handle_nonblocking()
-                        self._buf.clear()
-                        raise TransportError(
-                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
-                        )
             elif self._unix_sock is not None:
                 while True:
-                    nl = self._buf.find(b"\n")
+                    nl = self._buf.find(b"\n", searched)
                     if nl >= 0:
-                        if nl > _MAX_RPC_FRAME_BYTES:
+                        searched = 0
+                        if nl > _MAX_RPC_RESPONSE_BYTES:
                             self.close()
                             self._buf.clear()
                             raise TransportError(
-                                f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                                f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self._endpoint}."
                             )
                         raw = bytes(self._buf[:nl]).strip()
                         del self._buf[: nl + 1]
                         if raw:
                             return raw
                         continue
-                    if len(self._buf) > _MAX_RPC_FRAME_BYTES:
+                    searched = len(self._buf)
+                    if searched > _MAX_RPC_RESPONSE_BYTES:
                         self.close()
                         self._buf.clear()
                         raise TransportError(
-                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
+                            f"RPC response frame exceeded {_MAX_RPC_RESPONSE_BYTES} bytes on {self._endpoint}."
                         )
                     rem = deadline - time.monotonic()
                     if rem <= 0:
@@ -1584,15 +1582,6 @@ class _LocalPipeTransport:
                     if not chunk:
                         raise TransportError(f"Unix socket closed ({self._endpoint}).")
                     self._buf.extend(chunk)
-                    first_nl = self._buf.find(b"\n")
-                    if first_nl > _MAX_RPC_FRAME_BYTES or (
-                        first_nl < 0 and len(self._buf) > _MAX_RPC_FRAME_BYTES
-                    ):
-                        self.close()
-                        self._buf.clear()
-                        raise TransportError(
-                            f"RPC response frame exceeded {_MAX_RPC_FRAME_BYTES} bytes on {self._endpoint}."
-                        )
             raise TransportError("Transport is closed.")
         except TransportError:
             raise
