@@ -708,6 +708,20 @@ void recalcBadge228(ApplicationWindow *w, const QString &lang)
     ml->askOnCloseEvent(false);
 }
 
+// 228l: "text" in a tooltip does not give an entry the icon of the TeX / PDF export.
+void textIsNotTex228(ApplicationWindow *w)
+{
+    ModernUiTheme::upgradeAllWindowIcons(w);
+    auto image = [w](const char *name) {
+        auto *a = w->findChild<QAction *>(QLatin1String(name));
+        return a ? a->icon().pixmap(QSize(20, 20)).toImage() : QImage();
+    };
+    const QImage painter = image("actionFormatPainter");
+    check228(!painter.isNull() && painter != image("actionExportPDF"),
+             "228l: Format Painter shows the PDF export icon");
+    check228(painter == image("actionCopyGraphFormat"), "228l: Format Painter icon");
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -739,6 +753,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         pageSize228(w);
         inspectorUndo228(w);
         presetUndoZoom228(w);
+        textIsNotTex228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en"))
             colorAlpha228(w);

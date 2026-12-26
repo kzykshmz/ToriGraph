@@ -693,6 +693,7 @@ static const ExactMapEntry kExactObjectNameMap[] = {
     { "actionexportgraph", "export-image" },
     { "actionexportallgraphs", "export-image" },
     { "actionexportpdf", "export-pdf" },
+    { "actionformatpainter", "format-copy" },
     { "actioncopygraphole", "copy-ole" },
     { "actioncopypageimage", "copy-page-image" },
     { "actionprint", "print" },
@@ -1451,7 +1452,7 @@ static QString matchByTextAndToolTipUncached(const QString &text, const QString 
     if (has("save project") || textIs("save") || has("プロジェクトを保存") || textIs("保存"))
         return QStringLiteral("file-save");
     if (has("export pdf") || has("export to pdf") || has("export to tex") || has("pdfエクスポート")
-        || has("pdf出力") || has("tex"))
+        || has("pdf出力") || has("tex 形式"))
         return QStringLiteral("export-pdf");
     if (has("export current graph") || has("export all graphs") || has("export ascii")
         || has("add image") || has("グラフをエクスポート") || has("エクスポート"))
