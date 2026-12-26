@@ -32,6 +32,7 @@
 #include "globals.h"
 #include "ApplicationWindow.h"
 #include "CurvesDialog.h"
+#include "DataValueSpinBox.h"
 #include "PlotDialog.h"
 #include "AxesDialog.h"
 #include "LineDialog.h"
@@ -799,7 +800,6 @@ void ApplicationWindow::showExpDecayDialog(int type)
     ExpDecayDialog *edd = new ExpDecayDialog(type, this);
     edd->setAttribute(Qt::WA_DeleteOnClose);
     edd->setProperty("targetMultiLayerPtr", QVariant::fromValue(static_cast<QObject *>(ml)));
-    connect(g, SIGNAL(destroyed()), edd, SLOT(close()));
     if (createdTemp)
         attachTempGraphCancelCleanup(edd, snap);
 
@@ -2790,9 +2790,7 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
     dblRatioSpin->setDecimals(3);
     dblRatioSpin->setSingleStep(0.05);
     dblRatioSpin->setValue(0.5);
-    QDoubleSpinBox *dblSplitSpin = new QDoubleSpinBox(doubletGroup);
-    dblSplitSpin->setRange(-5000.0, 5000.0);
-    dblSplitSpin->setDecimals(3);
+    QDoubleSpinBox *dblSplitSpin = new DataValueSpinBox(doubletGroup);
     dblSplitSpin->setSingleStep(0.1);
     dblSplitSpin->setValue(3.67);
     QCheckBox *dblShareWidthCheck = new QCheckBox(tr("Share FWHM"), doubletGroup);
@@ -2983,7 +2981,8 @@ void ApplicationWindow::showPeakAnalyzerDialog(int defaultProfile)
         QTableWidgetItem *idxItem = new QTableWidgetItem(QString::number(peakIdx));
         idxItem->setFlags(idxItem->flags() & ~Qt::ItemIsEditable);
         st->peakTable->setItem(row, 0, idxItem);
-        st->peakTable->setItem(row, 1, new QTableWidgetItem(QString::number(xc, 'g', 6)));
+        // read back as the start value of the fit
+        st->peakTable->setItem(row, 1, new QTableWidgetItem(QString::number(xc, 'g', 12)));
         QTableWidgetItem *hItem = new QTableWidgetItem(QString::number(height, 'g', 6));
         hItem->setFlags(hItem->flags() & ~Qt::ItemIsEditable);
         st->peakTable->setItem(row, 2, hItem);

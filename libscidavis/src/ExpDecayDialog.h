@@ -30,6 +30,8 @@
 #define EXPDECAYDIALOG_H
 
 #include <QDialog>
+#include <QLineEdit>
+#include <QMap>
 #include <QPointer>
 
 class QPushButton;
@@ -65,9 +67,14 @@ signals:
 
 private:
     void closeEvent(QCloseEvent *);
+    //! Puts a start value taken from the data into a field; see edited().
+    void fill(QLineEdit *box, const QString &text);
+    //! The user (or an earlier fit) has put another start value into the field.
+    bool edited(QLineEdit *box) const { return box->text() != d_filled.value(box); }
 
     Fit *fitter;
-    Graph *graph;
+    QPointer<Graph> graph;
+    QMap<QLineEdit *, QString> d_filled;
     int slopes;
 
     QPushButton *buttonFit;

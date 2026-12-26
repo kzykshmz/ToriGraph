@@ -1581,7 +1581,7 @@ void GraphInspectorDock::syncLegendControls()
                 d_combo_ref_orient->setCurrentIndex(oIdx);
             if (d_edit_ref_val) {
                 syncLineEditClean(d_edit_ref_val,
-                                  spec.statMode.isEmpty() ? QString::number(spec.value, 'g', 8)
+                                  spec.statMode.isEmpty() ? QString::number(spec.value, 'g', 15)
                                                           : spec.statMode);
             }
             if (d_edit_ref_label)

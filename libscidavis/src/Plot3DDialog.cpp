@@ -864,19 +864,38 @@ void Plot3DDialog::changeTransparency(int val)
 bool Plot3DDialog::updatePlot()
 {
     int axis = -1;
+    double first = 0.0, second = 0.0;
+    auto readNumber = [this](QLineEdit *box, double *value) {
+        QString errorText;
+        if (evalAxisScalarExpr(box->text(), value, &errorText))
+            return true;
+        QPointer<Plot3DDialog> self(this);
+        SafeModal::critical(parentWidget(), tr("Input error"), errorText);
+        if (self)
+            box->setFocus();
+        return false;
+    };
 
     if (generalDialog->currentWidget() == (QWidget *)bars) {
-        emit updateBars(boxBarsRad->text().toDouble());
+        if (!readNumber(boxBarsRad, &first))
+            return false;
+        emit updateBars(first);
     }
 
     if (generalDialog->currentWidget() == (QWidget *)points) {
-        if (boxPointStyle->currentIndex() == 0)
-            emit updatePoints(boxSize->text().toDouble(), boxSmooth->isChecked());
-        else if (boxPointStyle->currentIndex() == 1)
-            emit updateCross(boxCrossRad->text().toDouble(), boxCrossLinewidth->text().toDouble(),
-                             boxCrossSmooth->isChecked(), boxBoxed->isChecked());
-        else if (boxPointStyle->currentIndex() == 2)
-            emit updateCones(boxConesRad->text().toDouble(), boxQuality->value());
+        if (boxPointStyle->currentIndex() == 0) {
+            if (!readNumber(boxSize, &first))
+                return false;
+            emit updatePoints(first, boxSmooth->isChecked());
+        } else if (boxPointStyle->currentIndex() == 1) {
+            if (!readNumber(boxCrossRad, &first) || !readNumber(boxCrossLinewidth, &second))
+                return false;
+            emit updateCross(first, second, boxCrossSmooth->isChecked(), boxBoxed->isChecked());
+        } else if (boxPointStyle->currentIndex() == 2) {
+            if (!readNumber(boxConesRad, &first))
+                return false;
+            emit updateCones(first, boxQuality->value());
+        }
     }
 
     if (generalDialog->currentWidget() == (QWidget *)title) {
@@ -905,33 +924,23 @@ bool Plot3DDialog::updatePlot()
         QString from = boxFrom->text().toLower();
         QString to = boxTo->text().toLower();
         double start, end;
-        bool error = false;
+        QString errorText;
         QPointer<Plot3DDialog> self(this);
         QPointer<QWidget> msgParent(parentWidget());
-        try {
-            MyParser parser;
-            parser.SetExpr(from);
-            start = parser.Eval();
-        } catch (mu::ParserError &e) {
+        if (!evalAxisScalarExpr(from, &start, &errorText)) {
             SafeModal::critical(msgParent.data(), tr("Start limit error"),
-                                formatMuParserError(e));
+                                errorText);
             if (!self)
                 return false;
             boxFrom->setFocus();
-            error = true;
             return false;
         }
-        try {
-            MyParser parser;
-            parser.SetExpr(to);
-            end = parser.Eval();
-        } catch (mu::ParserError &e) {
+        if (!evalAxisScalarExpr(to, &end, &errorText)) {
             SafeModal::critical(msgParent.data(), tr("End limit error"),
-                                formatMuParserError(e));
+                                errorText);
             if (!self)
                 return false;
             boxTo->setFocus();
-            error = true;
             return false;
         }
 
@@ -944,17 +953,17 @@ bool Plot3DDialog::updatePlot()
             return false;
         }
 
-        if (!error)
-            emit updateScale(axis,
-                             scaleOptions(axis, start, end, boxMajors->text(), boxMinors->text()));
+        emit updateScale(axis,
+                         scaleOptions(axis, start, end, boxMajors->text(), boxMinors->text()));
     }
 
     if (generalDialog->currentWidget() == (QWidget *)axes) {
+        if (!readNumber(boxMajorLength, &first) || !readNumber(boxMinorLength, &second))
+            return false;
         axis = axesList2->currentRow();
         labels[axis] = boxLabel->text();
         emit updateLabel(axis, boxLabel->text(), axisFont(axis));
-        emit updateTickLength(axis, boxMajorLength->text().toDouble(),
-                              boxMinorLength->text().toDouble());
+        emit updateTickLength(axis, first, second);
     }
 
     return true;
@@ -966,8 +975,8 @@ QStringList Plot3DDialog::scaleOptions(int axis, double start, double end, const
     Q_ASSERT(0 <= axis);
     Q_ASSERT(5 * axis + 4 < scales.size());
     QStringList l;
-    l << QString::number(start);
-    l << QString::number(end);
+    l << QString::number(start, 'g', 15);
+    l << QString::number(end, 'g', 15);
     l << majors;
     l << minors;
     l << QString::number(boxType->currentIndex());

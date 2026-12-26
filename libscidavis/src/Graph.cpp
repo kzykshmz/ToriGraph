@@ -3217,8 +3217,8 @@ bool Graph::editReferenceLineDialog(int index)
     orientBox->addItem(tr("Vertical (X = const)"), 1);
     orientBox->setCurrentIndex(spec.orientation == 1 ? 1 : 0);
 
-    const QString valText = QLocale::c().toString(spec.value, 'g', 10);
-    QLineEdit *valEdit = new QLineEdit(valText, dlg);
+    const QString shownValue = QString::number(spec.value, 'g', 15);
+    QLineEdit *valEdit = new QLineEdit(shownValue, dlg);
     QLineEdit *labelEdit = new QLineEdit(spec.label, dlg);
     labelEdit->setPlaceholderText(tr("Optional label (e.g. Y = 0)"));
 
@@ -3307,18 +3307,17 @@ bool Graph::editReferenceLineDialog(int index)
         return true;
     }
 
-    bool valOk = false;
-    double newVal = QLocale::c().toDouble(valEdit->text().trimmed(), &valOk);
-    if (!valOk)
-        newVal = QLocale().toDouble(valEdit->text().trimmed(), &valOk);
-    if (!valOk || !std::isfinite(newVal))
+    double newVal = spec.value;
+    QString valueError;
+    if (valEdit->text() != shownValue
+        && !evalAxisScalarExpr(valEdit->text(), &newVal, &valueError)) {
+        SafeModal::warning(safeG->window(), tr("Edit Reference Line"), valueError);
         return false;
+    }
 
     MultiLayer *ml = safeG->multiLayerParent();
     const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
 
-    if (valEdit->text() == valText)
-        newVal = spec.value; // not edited: keep all digits, and the statistic it comes from
     if (newVal != spec.value
         || orientBox->currentData().toInt() != spec.orientation) {
         spec.statMode.clear();

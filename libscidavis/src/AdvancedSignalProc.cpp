@@ -13,6 +13,7 @@
 
 #include "ApplicationWindow.h"
 #include "CurveMathTools.h"
+#include "DataValueSpinBox.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
 #include "Legend.h"
@@ -4290,10 +4291,6 @@ void AdvancedSignalProc::showFourierSelfDeconvolveDialog(ApplicationWindow *app,
     QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
 
-    QDoubleSpinBox *sbGamma = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbGamma->setRange(1e-9, 1e12);
-    sbGamma->setDecimals(6);
-
     auto estimateDefaultGamma = [&](const QString &cname) {
         if (!gSafe)
             return 10.0;
@@ -4303,15 +4300,11 @@ void AdvancedSignalProc::showFourierSelfDeconvolveDialog(ApplicationWindow *app,
             return 10.0;
         const double span = std::fabs(xs.back() - xs.front());
         const double dx = span / static_cast<double>(xs.size() - 1);
-        // Three digits below the point spacing: gamma ~ 1e-8 (X in m or s) must not become 0.
-        if (dx > 0.0 && std::isfinite(dx)) {
-            const int decimals = std::clamp(3 - static_cast<int>(std::floor(std::log10(dx))), 6, 60);
-            sbGamma->setDecimals(decimals);
-            sbGamma->setRange(std::min(1e-9, 1e-3 * dx), std::max(1e12, 10.0 * span));
-        }
         return std::max(4.0 * dx, 0.04 * span);
     };
 
+    QDoubleSpinBox *sbGamma = new DataValueSpinBox(dlgGuard.ptr.data());
+    sbGamma->setMinimum(1e-300);
     sbGamma->setValue(estimateDefaultGamma(curves.first()));
 
     QDoubleSpinBox *sbK = new QDoubleSpinBox(dlgGuard.ptr.data());

@@ -8,6 +8,7 @@
 #include "GraphDigitizer.h"
 
 #include "ApplicationWindow.h"
+#include "DataValueSpinBox.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
 #include "Legend.h"
@@ -700,9 +701,7 @@ public:
         QFormLayout *calForm = new QFormLayout(grpCal);
 
         auto makeValueSpin = [&](double initVal) {
-            QDoubleSpinBox *sb = new QDoubleSpinBox(grpCal);
-            sb->setRange(-1e15, 1e15);
-            sb->setDecimals(6);
+            QDoubleSpinBox *sb = new DataValueSpinBox(grpCal);
             sb->setValue(initVal);
             return sb;
         };

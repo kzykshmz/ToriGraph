@@ -185,12 +185,9 @@ void FFTDialog::accept()
 {
     QPointer<FFTDialog> self(this);
     double sampling;
-    try {
-        MyParser parser;
-        parser.SetExpr(boxSampling->text());
-        sampling = parser.Eval();
-    } catch (mu::ParserError &e) {
-        SafeModal::critical(this, tr("Sampling value error"), formatMuParserError(e));
+    QString errorText;
+    if (!evalAxisScalarExpr(boxSampling->text(), &sampling, &errorText)) {
+        SafeModal::critical(this, tr("Sampling value error"), errorText);
         if (!self)
             return;
         boxSampling->setFocus();
@@ -234,6 +231,7 @@ void FFTDialog::accept()
 void FFTDialog::setGraph(Graph *g)
 {
     graph = g;
+    connect(g, &QObject::destroyed, this, &QWidget::close);
     boxName->addItems(g->analysableCurvesList());
     activateCurve(boxName->currentText());
 }
@@ -255,6 +253,7 @@ void FFTDialog::activateCurve(const QString &curveName)
 void FFTDialog::setTable(Table *t)
 {
     d_table = t;
+    connect(t, &QObject::destroyed, this, &QWidget::close);
     QStringList l = t->columnsList();
     boxName->addItems(l);
     boxReal->addItems(l);

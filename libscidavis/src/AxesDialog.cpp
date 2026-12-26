@@ -38,6 +38,7 @@
 #include "Grid.h"
 #include "Plot.h"
 #include "MyParser.h"
+#include "DataValueSpinBox.h"
 #include "ColorButton.h"
 #include "TextFormatButtons.h"
 #include "PlotCurve.h"
@@ -77,9 +78,7 @@
 #include <QScrollArea>
 #include <QGuiApplication>
 #include <QLocale>
-#include <QPair>
 #include <QScreen>
-#include <QSet>
 #include <cmath>
 #include <limits>
 
@@ -297,164 +296,6 @@ QString formatLocaleScalar(double val, int prec = 12)
     QLocale loc = QLocale();
     loc.setNumberOptions(loc.numberOptions() | QLocale::OmitGroupSeparator);
     return loc.toString(val, 'g', prec);
-}
-
-bool parseLocaleOrCScalar(const QString &trimmed, double *outVal)
-{
-    if (trimmed.isEmpty())
-        return false;
-    const QLocale curLoc = QLocale();
-    QLocale locNoGroup = curLoc;
-    locNoGroup.setNumberOptions((curLoc.numberOptions() & ~QLocale::OmitGroupSeparator)
-                                | QLocale::RejectGroupSeparator);
-    bool ok = false;
-    double val = locNoGroup.toDouble(trimmed, &ok);
-    if (ok && std::isfinite(val)) {
-        if (outVal)
-            *outVal = val;
-        return true;
-    }
-    QLocale cLoc = QLocale::c();
-    cLoc.setNumberOptions(QLocale::RejectGroupSeparator);
-    val = cLoc.toDouble(trimmed, &ok);
-    if (ok && std::isfinite(val)) {
-        if (outVal)
-            *outVal = val;
-        return true;
-    }
-    if (!(curLoc.numberOptions() & (QLocale::OmitGroupSeparator | QLocale::RejectGroupSeparator))) {
-        val = curLoc.toDouble(trimmed, &ok);
-        if (ok && std::isfinite(val)) {
-            if (outVal)
-                *outVal = val;
-            return true;
-        }
-    }
-    return false;
-}
-
-QString normalizeExprDecimalCommas(const QString &expr)
-{
-    if (QLocale().decimalPoint() != QLatin1Char(','))
-        return expr;
-    static const QSet<QString> kMultiArgFns = {
-        QStringLiteral("avg"),  QStringLiteral("min"),       QStringLiteral("max"),
-        QStringLiteral("sum"),  QStringLiteral("beta"),      QStringLiteral("bessel_jn"),
-        QStringLiteral("bessel_yn")
-    };
-    QVector<QPair<int, int>> skipRanges;
-    const int n = expr.size();
-    for (int i = 0; i < n; ++i) {
-        if (!expr[i].isLetter() && expr[i] != QLatin1Char('_'))
-            continue;
-        const int idStart = i;
-        while (i < n && (expr[i].isLetterOrNumber() || expr[i] == QLatin1Char('_')))
-            ++i;
-        const QString fnName = expr.mid(idStart, i - idStart).toLower();
-        int j = i;
-        while (j < n && expr[j].isSpace())
-            ++j;
-        if (j < n && expr[j] == QLatin1Char('(') && kMultiArgFns.contains(fnName)) {
-            int depth = 1;
-            int k = j + 1;
-            bool hasCommaSpace = false;
-            bool hasTightComma = false;
-            while (k < n && depth > 0) {
-                if (expr[k] == QLatin1Char('('))
-                    ++depth;
-                else if (expr[k] == QLatin1Char(')'))
-                    --depth;
-                else if (depth == 1 && expr[k] == QLatin1Char(',')) {
-                    if ((k + 1 < n && expr[k + 1].isSpace())
-                        || (k > 0 && expr[k - 1].isSpace()))
-                        hasCommaSpace = true;
-                    else
-                        hasTightComma = true;
-                }
-                ++k;
-            }
-            if (depth == 0 && hasTightComma && !hasCommaSpace)
-                skipRanges.append(qMakePair(j, k));
-        }
-        --i;
-    }
-
-    QString out = expr;
-    for (int i = 1; i + 1 < n; ++i) {
-        if (out[i] != QLatin1Char(',') || !out[i - 1].isDigit() || !out[i + 1].isDigit())
-            continue;
-        bool inSkip = false;
-        for (const auto &rng : skipRanges) {
-            if (i > rng.first && i < rng.second) {
-                inSkip = true;
-                break;
-            }
-        }
-        if (!inSkip)
-            out[i] = QLatin1Char('.');
-    }
-    return out;
-}
-
-bool evalAxisScalarExpr(const QString &raw, double *out, QString *errMsg = nullptr)
-{
-    const QString trimmed = raw.trimmed();
-    if (trimmed.isEmpty()) {
-        if (errMsg)
-            *errMsg = QObject::tr("Expression is empty.");
-        return false;
-    }
-
-    double val = 0.0;
-    if (parseLocaleOrCScalar(trimmed, &val)) {
-        if (out)
-            *out = val;
-        return true;
-    }
-
-    const QString normalized = normalizeExprDecimalCommas(trimmed);
-    auto tryEval = [&](const QString &expr, double &res, QString *localErr) -> bool {
-        try {
-            MyParser parser;
-            parser.SetExpr(expr);
-            int nRes = 0;
-            const double *vals = parser.Eval(nRes);
-            if (nRes != 1 || !vals) {
-                if (localErr)
-                    *localErr = QObject::tr("Multiple comma-separated expressions are not allowed.");
-                return false;
-            }
-            res = vals[0];
-            if (!std::isfinite(res)) {
-                if (localErr)
-                    *localErr = QObject::tr("Expression evaluates to a non-finite value.");
-                return false;
-            }
-            return true;
-        } catch (mu::ParserError &e) {
-            if (localErr)
-                *localErr = formatMuParserError(e);
-            return false;
-        }
-    };
-
-    QString primaryErr;
-    if (tryEval(normalized, val, &primaryErr)) {
-        if (out)
-            *out = val;
-        return true;
-    }
-    if (normalized != trimmed) {
-        double rawVal = 0.0;
-        if (tryEval(trimmed, rawVal, nullptr)) {
-            if (out)
-                *out = rawVal;
-            return true;
-        }
-    }
-    if (errMsg)
-        *errMsg = primaryErr;
-    return false;
 }
 
 double evalAxisScalarOrEmptyFallback(const QString &raw, double fallback, bool *okOut)
@@ -1837,9 +1678,7 @@ void AxesDialog::initReferenceLinesPage()
     gl->addWidget(refStatBox, 1, 1);
 
     gl->addWidget(new QLabel(tr("Value")), 2, 0);
-    refValueBox = new QDoubleSpinBox();
-    refValueBox->setRange(-1e12, 1e12);
-    refValueBox->setDecimals(4);
+    refValueBox = new DataValueSpinBox();
     refValueBox->setValue(0.0);
     gl->addWidget(refValueBox, 2, 1);
 

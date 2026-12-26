@@ -115,6 +115,7 @@ void IntDialog::accept()
     }
 
     double start = 0, stop = 0;
+    QString errorText;
     const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
     const double minx = data.minX;
     const double maxx = data.maxX;
@@ -140,11 +141,8 @@ void IntDialog::accept()
         boxStart->setText(QString::number(maxx, 'g', digits));
         return;
     } else {
-        try {
-            MyParser parser;
-            parser.SetExpr((boxStart->text()).toUtf8().constData());
-            start = exactLimit(parser.Eval());
-
+        if (evalAxisScalarExpr(boxStart->text(), &start, &errorText)) {
+            start = exactLimit(start);
             if (start < minx) {
                 QPointer<IntDialog> self(this);
                 SafeModal::warning((ApplicationWindow *)parent(), tr("Input error"),
@@ -169,10 +167,10 @@ void IntDialog::accept()
                 boxStart->setFocus();
                 return;
             }
-        } catch (mu::ParserError &e) {
+        } else {
             QPointer<IntDialog> self(this);
             SafeModal::critical((ApplicationWindow *)parent(), tr("Start limit error"),
-                                formatMuParserError(e));
+                                errorText);
             if (!self)
                 return;
             boxStart->clear();
@@ -190,10 +188,8 @@ void IntDialog::accept()
         boxEnd->setText(QString::number(maxx, 'g', digits));
         return;
     } else {
-        try {
-            MyParser parser;
-            parser.SetExpr(boxEnd->text());
-            stop = exactLimit(parser.Eval());
+        if (evalAxisScalarExpr(boxEnd->text(), &stop, &errorText)) {
+            stop = exactLimit(stop);
             if (stop > maxx) {
                 // FIXME: I don't understand why this doesn't work for FunctionCurves!!(Ion)
                 /*QMessageBox::warning((ApplicationWindow *)parent(), tr("Input error"),
@@ -217,10 +213,10 @@ void IntDialog::accept()
                 boxEnd->setFocus();
                 return;
             }
-        } catch (mu::ParserError &e) {
+        } else {
             QPointer<IntDialog> self(this);
             SafeModal::critical((ApplicationWindow *)parent(), tr("End limit error"),
-                                formatMuParserError(e));
+                                errorText);
             if (!self)
                 return;
             boxEnd->clear();
@@ -249,6 +245,7 @@ void IntDialog::setGraph(Graph *g)
     activateCurve(boxName->currentText());
 
     connect(graph, SIGNAL(closedGraph()), this, SLOT(close()));
+    connect(g, &QObject::destroyed, this, &QWidget::close);
     connect(graph, SIGNAL(dataRangeChanged()), this, SLOT(changeDataRange()));
 }
 

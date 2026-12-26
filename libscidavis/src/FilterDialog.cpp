@@ -170,7 +170,7 @@ void FilterDialog::filter()
     }
 
     QPointer<ApplicationWindow> appGuard(qobject_cast<ApplicationWindow *>(this->parent()));
-    if (!appGuard)
+    if (!appGuard || !graph)
         return;
     QPointer<QCheckBox> offsetGuard(boxOffset);
     QPointer<ColorButton> colorGuard(btnColor);
@@ -203,5 +203,6 @@ void FilterDialog::filter()
 void FilterDialog::setGraph(Graph *g)
 {
     graph = g;
+    connect(g, &QObject::destroyed, this, &QWidget::close);
     boxName->addItems(g->analysableCurvesList());
 }

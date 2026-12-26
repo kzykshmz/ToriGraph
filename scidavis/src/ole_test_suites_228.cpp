@@ -8,24 +8,44 @@
 
 #include "ole_test_common.h"
 
+#include "AdvancedSignalProc.h"
 #include "ApplicationWindow.h"
+#include "AxesDialog.h"
+#include "CurveMathTools.h"
+#include "DataSetDialog.h"
+#include "ErrDialog.h"
+#include "ExpDecayDialog.h"
+#include "LineDialog.h"
+#include "ArrowMarker.h"
+#include "RenameWindowDialog.h"
+#include "AssociationsDialog.h"
 #include "ExportDialog.h"
+#include "ExtraPlotTypes.h"
+#include "FFTDialog.h"
 #include "FFTFilter.h"
 #include "FilterDialog.h"
 #include "FirstRunGuide.h"
+#include "FunctionDialog.h"
+#include "GraphDigitizer.h"
 #include "GraphInspectorDock.h"
 #include "GraphMiniToolbar.h"
+#include "GraphStatsAndSurfaceFit.h"
 #include "I18nJapanese.h"
+#include "IntDialog.h"
 #include "InterpolationDialog.h"
 #include "LayerDialog.h"
 #include "Legend.h"
 #include "ModernUiTheme.h"
 #include "MultiPeakFit.h"
+#include "NonLinearFit.h"
 #include "OriginStyleUiManager.h"
+#include "Plot3DDialog.h"
+#include "PlotDialog.h"
 #include "PythonAutomationServer.h"
 #include "RecalcEngine.h"
 #include "SafeModalDialog.h"
 #include "SmoothCurveDialog.h"
+#include "SurfaceDialog.h"
 #include "UsageLog.h"
 
 #include <QColorDialog>
@@ -36,10 +56,15 @@
 #include <QMenu>
 #include <QScreen>
 #include <QScrollArea>
+#include <QStackedWidget>
+#include <QTableWidget>
+#include <QUndoStack>
 #include <QStyleOptionButton>
 #include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
+
+#include <functional>
 
 namespace {
 int g228Failures = 0;
@@ -1006,6 +1031,651 @@ void untranslated228()
                  qPrintable(QStringLiteral("228s: no Japanese text: ") + en));
     }
 }
+
+// 228t: a fit chosen in the menu whose dialog is followed by an error message. The menu bar is
+// rebuilt while the dialog is open (window activation does that); the menu that runs the
+// command must stay alive until the command has returned, and must go away afterwards.
+void menuOutlivesCommand228(ApplicationWindow *w)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Fail228"));
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    QPointer<QMenu> running;
+    int boxes = 0, deleted = 0;
+    QTimer driver;
+    driver.setInterval(30);
+    QPointer<QWidget> seen;
+    QObject::connect(&driver, &QTimer::timeout, [&]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        const bool same = modal && modal == seen.data();
+        seen = modal;
+        if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+            if (!same)
+                return;
+            ++boxes;
+            if (!running)
+                ++deleted;
+            box->button(QMessageBox::Ok)->click();
+        } else if (auto *dlg = qobject_cast<QDialog *>(modal)) {
+            if (!same) {
+                w->customMenu(ml);
+                return;
+            }
+            const QList<QLineEdit *> edits = dlg->findChildren<QLineEdit *>();
+            if (edits.size() > 1)
+                edits.at(1)->setText(QStringLiteral("  ")); // no parameters: the fit fails
+            if (auto *buttons = dlg->findChild<QDialogButtonBox *>())
+                buttons->button(QDialogButtonBox::Ok)->click();
+        }
+    });
+    driver.start();
+    const int rounds = 3;
+    for (int i = 0; i < rounds; ++i) {
+        w->activateSubWindow(ml);
+        pump228();
+        running = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Analysis_Fitting"));
+        auto *action = w->findChild<QAction *>(QStringLiteral("actionImplicitODRFit"));
+        check228(running && action && running->actions().contains(action), "228t: no menu entry");
+        if (!running || !action)
+            break;
+        running->popup(w->geometry().center());
+        running->setActiveAction(action);
+        QKeyEvent enter(QEvent::KeyPress, Qt::Key_Return, Qt::NoModifier);
+        QApplication::sendEvent(running.data(), &enter);
+        pump228(300);
+        check228(!running, "228t: a replaced menu was never deleted");
+    }
+    driver.stop();
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+    check228(boxes == rounds, "228t: a failed fit showed no message");
+    check228(deleted == 0, "228t: the menu was deleted while its command was running");
+    ml->askOnCloseEvent(false);
+}
+//! Runs @p open (which may block in exec()); hands every new dialog once to @p act and closes
+//! every message box. Returns the texts of the message boxes.
+QStringList runDialog228(const std::function<void()> &open,
+                         const std::function<void(QDialog *)> &act = {})
+{
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    QStringList messages;
+    QPointer<QWidget> done;
+    QTimer driver;
+    driver.setInterval(20);
+    QObject::connect(&driver, &QTimer::timeout, [&]() {
+        QWidget *modal = QApplication::activeModalWidget();
+        if (!modal || modal == done.data())
+            return;
+        done = modal;
+        if (auto *box = qobject_cast<QMessageBox *>(modal)) {
+            messages << box->text();
+            box->accept();
+        } else if (auto *dlg = qobject_cast<QDialog *>(modal)) {
+            if (dlg->property("seen228").toBool())
+                return;
+            dlg->setProperty("seen228", true);
+            if (act)
+                act(dlg);
+            else
+                dlg->reject();
+        }
+    });
+    driver.start();
+    open();
+    driver.stop();
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+    return messages;
+}
+
+Table *table228(ApplicationWindow *w, const QString &name, const QVector<QVector<double>> &cols)
+{
+    Table *t = w->newTable(name, cols.first().size(), cols.size());
+    for (int c = 0; c < cols.size(); ++c)
+        for (int r = 0; r < cols[c].size(); ++r)
+            t->column(c)->setValueAt(r, cols[c][r]);
+    return t;
+}
+
+Graph *plot228(ApplicationWindow *w, Table *t)
+{
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::LineSymbols);
+    ml->askOnCloseEvent(false);
+    w->activateSubWindow(ml);
+    pump228();
+    return ml->activeGraph();
+}
+
+// 228u: number boxes for a value in the units of the data (1e-9, 1e9 ...) keep every digit.
+void dataValueBoxes228(ApplicationWindow *w)
+{
+    QVector<double> x, y;
+    for (int i = 0; i <= 20; ++i) {
+        x << i * 1e-7;
+        y << 2e-9 + 3e-3 * x.last() + (i == 10 ? 5e-9 : 0.0);
+    }
+    Table *t = table228(w, QStringLiteral("Tiny228"), { x, y });
+    Graph *g = plot228(w, t);
+
+    struct Case
+    {
+        const char *name;
+        int boxes;
+        std::function<void()> open;
+    };
+    const QVector<Case> cases = {
+        { "subtract line", 4, [&]() { CurveMathTools::showSubtractLineDialog(w, g); } },
+        { "normalize", 1, [&]() { CurveMathTools::showNormalizeDialog(w, g); } },
+        { "X/Y lookup", 1, [&]() { CurveMathTools::showIntersectionLookupDialog(w, g); } },
+        { "t-test", 1, [&]() { GraphStatsAndSurfaceFit::showTTestDialog(w); } },
+        { "self-deconvolution", 1,
+          [&]() { AdvancedSignalProc::showFourierSelfDeconvolveDialog(w, g); } },
+        { "histogram", 2, [&]() { ExtraPlotTypes::showHistogramCumulativeDialog(w); } },
+        { "2D density", 2, [&]() { ExtraPlotTypes::showDensity2DDialog(w); } },
+        { "digitizer", 4, [&]() { GraphDigitizer::showDigitizerDialog(w); } },
+        { "axes: reference line", 1,
+          [&]() {
+              AxesDialog d;
+              d.setGraph(g);
+              d.exec();
+          } },
+        { "plot details: Z range", 2,
+          [&]() {
+              PlotDialog d(true, w);
+              d.setMultiLayer(g->multiLayerParent());
+              d.exec();
+          } },
+    };
+    for (const Case &c : cases) {
+        int boxes = 0;
+        QStringList lost;
+        runDialog228(c.open, [&](QDialog *dlg) {
+            for (QDoubleSpinBox *sb : dlg->findChildren<QDoubleSpinBox *>()) {
+                if (sb->maximum() < 1e12 || sb->decimals() < 3)
+                    continue;
+                ++boxes;
+                sb->setEnabled(true);
+                for (double v : { 2.5e-7, 123456789.125, 3.25e10 }) {
+                    sb->setValue(v);
+                    if (sb->value() != v)
+                        lost << QStringLiteral("%1 became %2").arg(v).arg(sb->value());
+                }
+                sb->findChild<QLineEdit *>()->setText(QStringLiteral("3.5e-7"));
+                sb->interpretText();
+                if (sb->value() != 3.5e-7)
+                    lost << QStringLiteral("typed 3.5e-7 became %1").arg(sb->value());
+                // leaving the box without an edit does not round the value to the digits shown
+                sb->setValue(1.0 / 3e7);
+                sb->interpretText();
+                if (sb->value() != 1.0 / 3e7)
+                    lost << QStringLiteral("rounded to the digits shown");
+            }
+            dlg->reject();
+        });
+        check228(boxes == c.boxes && lost.isEmpty(),
+                 qPrintable(QStringLiteral("228u: %1: %2 boxes, %3")
+                                    .arg(QLatin1String(c.name)).arg(boxes).arg(joined228(lost))));
+    }
+
+    auto accept = [](QDialog *dlg) { dlg->accept(); };
+    // The default end points are the first and the last point: the result is zero there.
+    int before = g->curves();
+    runDialog228([&]() { CurveMathTools::showSubtractLineDialog(w, g); }, accept);
+    QwtPlotCurve *res = g->curves() == before + 1 ? g->curve(before) : nullptr;
+    check228(res && res->dataSize() == 21 && std::fabs(res->y(0)) < 1e-15
+                     && std::fabs(res->y(20)) < 1e-15 && std::fabs(res->y(10) - 5e-9) < 1e-15,
+             "228u: subtracting the line through the end points left them off zero");
+
+    before = g->curves();
+    runDialog228([&]() { CurveMathTools::showNormalizeDialog(w, g); }, [](QDialog *dlg) {
+        const QList<QComboBox *> combos = dlg->findChildren<QComboBox *>();
+        combos[0]->setCurrentIndex(1);
+        combos[1]->setCurrentIndex(combos[1]->count() - 1);
+        dlg->findChild<QDoubleSpinBox *>()->setValue(5e-7);
+        dlg->accept();
+    });
+    res = g->curves() == before + 1 ? g->curve(before) : nullptr;
+    check228(res && res->dataSize() == 21 && std::fabs(res->y(5) - 1.0) < 1e-9
+                     && std::fabs(res->y(0) - y[0] / y[5]) < 1e-9,
+             "228u: normalizing at the reference X 5e-7 used another X");
+
+    // Editing the label of a reference line keeps its value.
+    Graph::ReferenceLineSpec line;
+    line.value = 3.5e-9;
+    line.label = QStringLiteral("limit228");
+    g->addReferenceLine(line);
+    {
+        AxesDialog d;
+        d.setGraph(g);
+        for (QLineEdit *e : d.findChildren<QLineEdit *>())
+            if (e->text() == line.label)
+                e->setText(QStringLiteral("Limit 2"));
+        d.updatePlot();
+    }
+    const QVector<Graph::ReferenceLineSpec> lines = g->referenceLines();
+    check228(lines.size() == 1 && lines[0].label == QLatin1String("Limit 2")
+                     && lines[0].value == 3.5e-9,
+             "228u: editing the label of a reference line changed its value");
+
+    // The dialog of the line itself: OK without a new value keeps the value, a text that is no
+    // number is reported.
+    g->removeReferenceLine(0);
+    line.value = 1234.56789012345;
+    g->addReferenceLine(line);
+    const Graph::ReferenceLineSpec before228 = g->referenceLines().last();
+    int said = runDialog228([&]() { g->editReferenceLineDialog(0); },
+                            [](QDialog *d) { d->accept(); }).size();
+    check228(said == 0 && g->referenceLines()[0].value == before228.value,
+             "228u: OK in the reference line dialog changed the line");
+    said = runDialog228([&]() { g->editReferenceLineDialog(0); }, [](QDialog *d) {
+               d->findChild<QLineEdit *>()->setText(QStringLiteral("12a"));
+               d->accept();
+           }).size();
+    check228(said == 1 && g->referenceLines()[0].value == before228.value,
+             "228u: a wrong value in the reference line dialog gave no message");
+
+    // Peak Analyzer: the centres in its table are the start values of the fit. With seconds
+    // since 1970 on X, 6 digits put every peak outside the data.
+    QVector<double> px, py;
+    for (int i = 0; i <= 400; ++i) {
+        px << 1.7e9 + i;
+        py << 10.0 * std::exp(-0.5 * std::pow((i - 123) / 8.0, 2));
+    }
+    Graph *pg = plot228(w, table228(w, QStringLiteral("Peak228"), { px, py }));
+    w->activateSubWindow(pg->multiLayerParent());
+    pump228(20);
+    double centre = 0.0, split = 0.0;
+    runDialog228([&]() {
+        w->showPeakAnalyzerDialog(0);
+        pump228(100);
+        for (QDialog *d : w->findChildren<QDialog *>())
+            for (QTableWidget *peaks : d->findChildren<QTableWidget *>())
+                if (peaks->rowCount() > 0 && peaks->columnCount() == 6 && peaks->item(0, 1)) {
+                    centre = peaks->item(0, 1)->text().toDouble();
+                    for (QDoubleSpinBox *box : d->findChildren<QDoubleSpinBox *>())
+                        if (box->value() == 3.67) { // split of a doublet
+                            box->setValue(5e-7);
+                            split = box->value();
+                        }
+                    d->close();
+                    break;
+                }
+        pump228(20);
+    });
+    check228(std::fabs(centre - (1.7e9 + 123)) < 8.0,
+             qPrintable(QStringLiteral("228u: peak table: centre %1").arg(centre, 0, 'g', 15)));
+    check228(split == 5e-7, "228u: a doublet split of 5e-7 became another value");
+
+    // "Edit value" of the mini toolbar of a reference line.
+    line.value = 3.5e-9;
+    g->updateReferenceLine(0, line);
+    GraphMiniToolbar bar;
+    QString shown;
+    runDialog228([&]() {
+        bar.popupForReferenceLine(g, 0, QPoint(50, 50));
+        QMetaObject::invokeMethod(&bar, "onRefLineEditValue");
+    }, [&](QDialog *d) {
+        if (auto *box = d->findChild<QLineEdit *>()) {
+            shown = box->text();
+            box->setText(QStringLiteral("4.5e-9"));
+        }
+        d->accept();
+    });
+    check228(shown == QLatin1String("3.5e-09") && g->referenceLines()[0].value == 4.5e-9,
+             qPrintable(QStringLiteral("228u: mini toolbar: reference line %1 became %2")
+                                .arg(shown).arg(g->referenceLines()[0].value)));
+}
+
+// 228v: error bars dialog. A percentage that is no number is reported, not taken as 0 %; the
+// standard error leaves masked rows out, as the standard deviation does.
+void errorBars228(ApplicationWindow *w)
+{
+    Table *t = table228(w, QStringLiteral("Err228"),
+                        { { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 },
+                          { 10, 12, 11, 13, 12, 11, 10, 12, 13, 500 } });
+    t->column(1)->setMasked(9);
+    Graph *g = plot228(w, t);
+    auto run = [&](int button, const QString &text, QStringList *messages) {
+        const int cols = t->numCols();
+        *messages = runDialog228([&]() {
+            ErrDialog d(w);
+            QObject::connect(&d, SIGNAL(options(const QString &, int, const QString &, int)), w,
+                             SLOT(defineErrorBars(const QString &, int, const QString &, int)));
+            QObject::connect(&d, SIGNAL(options(const QString &, const QString &, int)), w,
+                             SLOT(defineErrorBars(const QString &, const QString &, int)));
+            d.setCurveNames(g->analysableCurvesList());
+            QList<MyWidget *> tables = { t };
+            d.setSrcTables(&tables);
+            for (QRadioButton *b : d.findChildren<QRadioButton *>())
+                if (b->text().contains(button == 0 ? QStringLiteral("(%)") : QStringLiteral("(SE)")))
+                    b->setChecked(true);
+            for (QLineEdit *e : d.findChildren<QLineEdit *>())
+                if (!qobject_cast<QComboBox *>(e->parentWidget()))
+                    e->setText(text);
+            d.add();
+        });
+        return t->numCols() == cols + 1 ? t->column(cols) : nullptr;
+    };
+    QStringList messages;
+    for (const char *bad : { "2,5", "abc", "", "-3" }) {
+        Column *c = run(0, QString::fromLatin1(bad), &messages);
+        check228(!c && messages.size() == 1,
+                 qPrintable(QStringLiteral("228v: percentage '%1': %2 message(s)")
+                                    .arg(QLatin1String(bad)).arg(messages.size())));
+    }
+    for (const char *good : { "5", "5%", "2.5+2.5" }) {
+        Column *c = run(0, QString::fromLatin1(good), &messages);
+        check228(c && messages.isEmpty() && std::fabs(c->valueAt(1) - 0.6) < 1e-12,
+                 qPrintable(QStringLiteral("228v: percentage '%1'").arg(QLatin1String(good))));
+    }
+    Column *se = run(1, QString(), &messages);
+    check228(se && std::fabs(se->valueAt(0) - 0.376796) < 1e-6 && se->isInvalid(9),
+             qPrintable(QStringLiteral("228v: standard error %1 instead of 0.3768")
+                                .arg(se ? se->valueAt(0) : -1.0)));
+}
+
+// 228w: "0,1" typed for a number is no list whose last element counts.
+void commaLists228(ApplicationWindow *w)
+{
+    QVector<double> x, y;
+    for (int i = 0; i < 64; ++i) {
+        x << i * 0.1;
+        y << std::sin(2 * M_PI * x.last());
+    }
+    Table *t = table228(w, QStringLiteral("Comma228"), { x, y });
+    Graph *g = plot228(w, t);
+    const int windows = w->windowsList().size();
+    auto edits = [](QWidget *d) {
+        QList<QLineEdit *> out;
+        for (QLineEdit *e : d->findChildren<QLineEdit *>())
+            if (!qobject_cast<QComboBox *>(e->parentWidget())
+                && !qobject_cast<QAbstractSpinBox *>(e->parentWidget()))
+                out << e;
+        return out;
+    };
+    auto report = [](const char *name, int n) {
+        check228(n == 1, qPrintable(QStringLiteral("228w: %1: '0,5' gave %2 message(s)")
+                                            .arg(QLatin1String(name)).arg(n)));
+    };
+    const QString bad = QStringLiteral("0,5");
+    {
+        FFTDialog d(FFTDialog::onGraph, w);
+        d.setGraph(g);
+        edits(&d).first()->setText(bad);
+        report("FFT", runDialog228([&]() { d.accept(); }).size());
+    }
+    check228(w->windowsList().size() == windows, "228w: an FFT ran with a wrong interval");
+    for (int type = 0; type < 3; ++type) {
+        for (int limit = 0; limit < 2; ++limit) {
+            FunctionDialog d(w);
+            d.setGraph(g);
+            auto *box = d.findChildren<QComboBox *>().first();
+            for (QComboBox *c : d.findChildren<QComboBox *>())
+                if (c->count() == 3 && !c->isEditable())
+                    box = c;
+            box->setCurrentIndex(type);
+            emit box->activated(type);
+            const auto *pages = d.findChild<QStackedWidget *>();
+            const QList<QLineEdit *> e = edits(pages->widget(type));
+            const int first = type == 0 ? 0 : 1; // after the name of the parameter
+            if (e.size() != first + 2) {
+                check228(false, "228w: function dialog setup");
+                return;
+            }
+            d.findChild<QTextEdit *>()->setText(QStringLiteral("x"));
+            for (QComboBox *c : d.findChildren<QComboBox *>())
+                if (c->isEditable())
+                    c->setEditText(QStringLiteral("t"));
+            e[first]->setText(limit == 0 ? bad : QStringLiteral("0"));
+            e[first + 1]->setText(limit == 1 ? bad : QStringLiteral("10"));
+            const int curves = g->curves();
+            report("function", runDialog228([&]() { d.apply(); }).size());
+            check228(g->curves() == curves, "228w: a function curve with a wrong range");
+        }
+    }
+    for (int limit = 0; limit < 2; ++limit) {
+        IntDialog d(w);
+        d.setGraph(g);
+        edits(&d)[limit]->setText(bad);
+        report("integration", runDialog228([&]() { d.accept(); }).size());
+    }
+    for (int limit = 0; limit < 6; ++limit) {
+        SurfaceDialog d(w);
+        d.setFunction(QStringLiteral("x+y"));
+        int emitted = 0;
+        QObject::connect(&d, &SurfaceDialog::options, [&]() { ++emitted; });
+        d.setLimits(0, 1.23456789, 0, 2e9 + 1, 0, 3);
+        check228(edits(&d)[1]->text() == QLatin1String("1.23456789")
+                         && edits(&d)[3]->text() == QLatin1String("2000000001"),
+                 "228w: surface dialog: limits shown with 6 digits");
+        edits(&d)[limit]->setText(bad);
+        report("surface", runDialog228([&]() { d.accept(); }).size());
+        check228(emitted == 0, "228w: a surface with wrong limits");
+    }
+    {
+        Plot3DDialog d(w);
+        const QStringList axis = { QStringLiteral("0"), QStringLiteral("1"), QStringLiteral("5"),
+                                   QStringLiteral("5"), QStringLiteral("0") };
+        d.setScales(axis + axis + axis);
+        QStringList sent;
+        QObject::connect(&d, &Plot3DDialog::updateScale,
+                         [&](int, const QStringList &l) { sent = l; });
+        const QList<QLineEdit *> e = edits(d.findChild<QTabWidget *>()->widget(0));
+        for (int limit = 0; limit < 2; ++limit) {
+            e[0]->setText(limit == 0 ? bad : QStringLiteral("0"));
+            e[1]->setText(limit == 1 ? bad : QStringLiteral("10"));
+            report("3D scale", runDialog228([&]() { d.updatePlot(); }).size());
+            check228(sent.isEmpty(), "228w: a 3D scale with wrong limits");
+            sent.clear();
+        }
+        e[0]->setText(QStringLiteral("1.0000001"));
+        e[1]->setText(QStringLiteral("1.0000009"));
+        runDialog228([&]() { d.updatePlot(); });
+        check228(sent.value(0) == QLatin1String("1.0000001")
+                         && sent.value(1) == QLatin1String("1.0000009"),
+                 "228w: 3D scale limits cut to 6 digits");
+
+        // Sizes of bars and points, tick lengths: a wrong text was taken as 0.
+        int emitted = 0;
+        QObject::connect(&d, &Plot3DDialog::updateBars, [&]() { ++emitted; });
+        QObject::connect(&d, &Plot3DDialog::updatePoints, [&]() { ++emitted; });
+        QObject::connect(&d, &Plot3DDialog::updateTickLength, [&]() { ++emitted; });
+        d.initPointsOptionsStack();
+        d.showPointsTab(5, false);
+        d.showBarsTab(0.5);
+        d.setAxesLabels(QStringList{ QStringLiteral("X"), QStringLiteral("Y"), QStringLiteral("Z") });
+        d.setAxesTickLengths(QStringList{ QStringLiteral("1"), QStringLiteral("1"),
+                                          QStringLiteral("1"), QStringLiteral("1"),
+                                          QStringLiteral("1"), QStringLiteral("1") });
+        auto *tabs = d.findChild<QTabWidget *>();
+        int pages = 0;
+        for (int page = 0; page < tabs->count(); ++page) {
+            const QString title = tabs->tabText(page).remove(QLatin1Char('&'));
+            QLineEdit *box = nullptr;
+            if (title == Plot3DDialog::tr("Bars"))
+                box = edits(tabs->widget(page)).value(0);
+            else if (title == Plot3DDialog::tr("Points"))
+                box = edits(tabs->widget(page)->findChild<QStackedWidget *>()->currentWidget())
+                              .value(0);
+            else if (title == Plot3DDialog::tr("&Axis").remove(QLatin1Char('&')))
+                box = edits(tabs->widget(page)).value(1);
+            if (!box)
+                continue;
+            ++pages;
+            tabs->setCurrentIndex(page);
+            for (const QString &text : { QStringLiteral("0.75"), QStringLiteral("x"), bad }) {
+                emitted = 0;
+                box->setText(text);
+                const int said = runDialog228([&]() { d.updatePlot(); }).size();
+                const bool good = text == QLatin1String("0.75");
+                check228(said == (good ? 0 : 1) && emitted == (good ? 1 : 0),
+                         qPrintable(QStringLiteral("228w: 3D page %1, '%2': %3 message(s), %4")
+                                            .arg(title, text).arg(said).arg(emitted)));
+            }
+        }
+        check228(pages == 3, "228w: a page of the 3D dialog is missing");
+    }
+}
+
+// 228x: exponential fits start from the data, whatever the time scale, and say so when the start
+// values or the result are unusable.
+void expDecay228(ApplicationWindow *w)
+{
+    auto edits = [](ExpDecayDialog *d) { return d->findChildren<QLineEdit *>(); };
+    for (int terms : { 1, -1, 2, 3 }) {
+        for (double tau : { 1e-13, 1.0, 1e3 }) {
+            QVector<double> x, y;
+            for (int i = 0; i <= 200; ++i) {
+                x << i * tau / 40;
+                const double u = x.last() / tau;
+                double v = 1.0 + 1e-6 * std::sin(37.0 * i);
+                if (terms == -1)
+                    v += 0.01 * std::exp(u);
+                else
+                    v += 5.0 * std::exp(-u) + (terms > 1 ? 3.0 * std::exp(-8.0 * u) : 0.0);
+                if (terms == 3)
+                    v += 2.0 * std::exp(-60.0 * u);
+                y << v;
+            }
+            Table *t = table228(w, QStringLiteral("Decay228"), { x, y });
+            Graph *g = plot228(w, t);
+            ExpDecayDialog d(terms, w);
+            d.setGraph(g);
+            const QStringList messages = runDialog228([&]() { d.fit(); });
+            const QList<QLineEdit *> e = edits(&d);
+            QVector<double> times;
+            for (int i = 0; i < qMax(1, terms); ++i)
+                times << e[i]->text().toDouble() / tau;
+            std::sort(times.begin(), times.end());
+            const QVector<double> want = terms == 2 ? QVector<double>{ 0.125, 1.0 }
+                    : terms == 3 ? QVector<double>{ 1.0 / 60, 0.125, 1.0 }
+                                 : QVector<double>{ 1.0 };
+            bool ok = messages.isEmpty();
+            for (int i = 0; i < want.size(); ++i)
+                ok = ok && std::fabs(times[i] / want[i] - 1.0) < 0.02;
+            QStringList got;
+            for (QLineEdit *f : e)
+                got << f->text();
+            check228(ok, qPrintable(QStringLiteral("228x: %1 term(s), time scale %2: %3 %4")
+                                            .arg(terms).arg(tau).arg(joined228(got))
+                                            .arg(joined228(messages))));
+        }
+    }
+
+    QVector<double> x, y;
+    for (int i = 0; i <= 100; ++i) {
+        x << i * 50.0;
+        y << 1.0 + 5.0 * std::exp(-x.last() / 1000.0);
+    }
+    Graph *g = plot228(w, table228(w, QStringLiteral("Decay228"), { x, y }));
+    ExpDecayDialog d(1, w);
+    d.setGraph(g);
+    const int curves = g->curves();
+    for (int field = 0; field < 4; ++field) {
+        const QString good = edits(&d)[field]->text();
+        for (const char *bad : { "abc", "", "2,5", "0" }) {
+            if (field > 0 && QLatin1String(bad) == QLatin1String("0"))
+                continue; // only the time cannot be zero
+            edits(&d)[field]->setText(QString::fromLatin1(bad));
+            const QStringList messages = runDialog228([&]() { d.fit(); });
+            check228(messages.size() == 1 && g->curves() == curves
+                             && edits(&d)[field]->text() == QLatin1String(bad),
+                     qPrintable(QStringLiteral("228x: field %1 '%2': %3 message(s), now '%4'")
+                                        .arg(field).arg(QLatin1String(bad)).arg(messages.size())
+                                        .arg(edits(&d)[field]->text())));
+        }
+        edits(&d)[field]->setText(good);
+    }
+    // A start value the solver cannot leave (every exp(-x/t) is 0): no "result".
+    edits(&d)[0]->setText(QStringLiteral("0.001"));
+    const QStringList messages = runDialog228([&]() { d.fit(); });
+    check228(messages.size() == 1, "228x: a fit without a usable decay time gave no message");
+    edits(&d)[0]->setText(QStringLiteral("500"));
+    check228(runDialog228([&]() { d.fit(); }).isEmpty()
+                     && std::fabs(edits(&d)[0]->text().toDouble() - 1000.0) < 1.0,
+             "228x: a typed start value is not used");
+}
+
+// 228z: Global Curve Fit. The formula and the parameter list belong to <Custom Formula>; with a
+// built-in model they only show it.
+void globalFitFields228(ApplicationWindow *w)
+{
+    Graph *g = samplePlot228(w, QStringLiteral("Global228"))->activeGraph();
+    g->multiLayerParent()->askOnCloseEvent(false);
+    bool builtIn = true, custom = false, back = true;
+    runDialog228([&]() { NonLinearFit::showGlobalFitDialog(w, g); }, [&](QDialog *dlg) {
+        QComboBox *model = dlg->findChild<QComboBox *>();
+        const QList<QLineEdit *> e = dlg->findChildren<QLineEdit *>();
+        auto editable = [&]() { return e[0]->isEnabled() || e[1]->isEnabled(); };
+        builtIn = editable();
+        model->setCurrentIndex(0);
+        custom = e[0]->isEnabled() && e[1]->isEnabled();
+        model->setCurrentIndex(2);
+        back = editable();
+        dlg->reject();
+    });
+    check228(!builtIn && custom && !back,
+             "228z: the formula of a built-in model looks editable but is ignored");
+}
+
+// 228y: a dialog whose graph or worksheet disappears (a script closes the window) closes too.
+void dialogLosesWindow228(ApplicationWindow *w)
+{
+    struct Case
+    {
+        const char *name;
+        std::function<QDialog *(Graph *, Table *)> make;
+        bool usesTable;
+    };
+    const QVector<Case> cases = {
+        { "FFT", [w](Graph *g, Table *) {
+             auto *d = new FFTDialog(FFTDialog::onGraph, w); d->setGraph(g); return d; }, false },
+        { "FFT of a worksheet", [w](Graph *, Table *t) {
+             auto *d = new FFTDialog(FFTDialog::onTable, w); d->setTable(t); return d; }, true },
+        { "FFT filter", [w](Graph *g, Table *) {
+             auto *d = new FilterDialog(FFTFilter::LowPass, w); d->setGraph(g); return d; }, false },
+        { "smoothing", [w](Graph *g, Table *) {
+             auto *d = new SmoothCurveDialog(1, w); d->setGraph(g); return d; }, false },
+        { "data set", [w](Graph *g, Table *) {
+             auto *d = new DataSetDialog(QStringLiteral("Curve: "), w);
+             d->setGraph(g); d->setOperationType(QStringLiteral("fitLinear")); return d; }, false },
+        { "integration", [w](Graph *g, Table *) {
+             auto *d = new IntDialog(w); d->setGraph(g); return d; }, false },
+        { "exponential fit", [w](Graph *g, Table *) {
+             auto *d = new ExpDecayDialog(1, w); d->setGraph(g); return d; }, false },
+        { "function", [w](Graph *g, Table *) {
+             auto *d = new FunctionDialog(w); d->setGraph(g); return d; }, false },
+        { "rename", [w](Graph *g, Table *) {
+             auto *d = new RenameWindowDialog(w); d->setWidget(g->multiLayerParent()); return d; },
+          false },
+        { "arrow", [w](Graph *g, Table *) {
+             ArrowMarker arrow;
+             g->addArrow(&arrow);
+             auto *m = dynamic_cast<ArrowMarker *>(g->arrow(g->lineMarkerKeys().last()));
+             return new LineDialog(m, w); }, false },
+        { "error bars", [w](Graph *g, Table *) {
+             auto *d = new ErrDialog(w); d->setCurveNames(g->analysableCurvesList());
+             d->setSrcTables(w->tableList()); return d; }, true },
+        { "plot associations", [w](Graph *g, Table *) {
+             auto *d = new AssociationsDialog(w); d->setGraph(g);
+             d->initTablesList(w->tableList(), 0); return d; }, true },
+    };
+    for (const Case &c : cases) {
+        Table *t = table228(w, QStringLiteral("Lose228"), { { 1, 2, 3, 4, 5 }, { 1, 3, 2, 5, 4 } });
+        Graph *g = plot228(w, t);
+        QPointer<QDialog> d = c.make(g, t);
+        d->show();
+        pump228(20);
+        QPointer<QUndoStack> undo = t->d_future_table->undoStack();
+        w->closeWindow(c.usesTable ? static_cast<MyWidget *>(t) : g->multiLayerParent());
+        if (undo)
+            undo->clear(); // a closed worksheet lives on in its Undo step
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        pump228(20);
+        check228(!d || !d->isVisible(),
+                 qPrintable(QStringLiteral("228y: %1 dialog stays open").arg(QLatin1String(c.name))));
+        delete d.data();
+    }
+}
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -1044,10 +1714,18 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         presetUndoZoom228(w);
         textIsNotTex228(w);
         peakFitUndo228(w);
+        menuOutlivesCommand228(w);
+        dataValueBoxes228(w);
+        errorBars228(w);
+        commaLists228(w);
+        expDecay228(w);
+        globalFitFields228(w);
         resultSheetBehind228(w);
         tallDialogs228(w);
-        if (lang == QLatin1String("en"))
+        if (lang == QLatin1String("en")) { // no texts in these
             colorAlpha228(w);
+            dialogLosesWindow228(w);
+        }
         close228(w);
     }
 

@@ -331,8 +331,10 @@ void AssociationsDialog::initTablesList(QList<MyWidget *> *lst, int curve)
         if (tables) {
             for (int i = 0; i < tables->count(); i++) {
                 Table *t = qobject_cast<Table *>(tables->at(i));
-                if (t)
+                if (t) {
                     boxTable->addItem(t->name(), t->objectName());
+                    connect(t, &QObject::destroyed, this, &QWidget::close);
+                }
             }
         }
     }

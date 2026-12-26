@@ -95,6 +95,7 @@ RenameWindowDialog::RenameWindowDialog(QWidget *parent, Qt::WindowFlags fl) : QD
 void RenameWindowDialog::setWidget(MyWidget *w)
 {
     window = w;
+    connect(w, &QObject::destroyed, this, &QWidget::close);
     boxNameLine->setText(w->name());
     boxLabelEdit->setText(w->windowLabel());
     switch (w->captionPolicy()) {

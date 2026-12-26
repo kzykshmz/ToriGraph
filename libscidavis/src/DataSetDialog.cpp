@@ -103,5 +103,6 @@ void DataSetDialog::setGraph(Graph *g)
         return;
 
     d_graph = g;
+    connect(g, &QObject::destroyed, this, &QWidget::close);
     boxName->addItems(g->analysableCurvesList());
 }

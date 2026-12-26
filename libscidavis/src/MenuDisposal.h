@@ -11,9 +11,11 @@
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
+#include <QPointer>
 #include <QSet>
 #include <QSize>
 #include <QString>
+#include <QVector>
 
 // Menus that are rebuilt when the active subwindow changes (ApplicationWindow::customMenu,
 // OriginStyleUiManager::rebuildMenusForWindow, ...) can be rebuilt from inside a Qt loop that
@@ -21,14 +23,22 @@
 // sends StyleChange to every widget. Deleting a child QMenu there leaves a dangling pointer in
 // Qt's snapshot (access violation in QWidget::style()). These helpers detach the old submenus
 // and owned actions from the menu at once -- so findChildren() and actions() change
-// immediately -- and leave the actual deletion to the event loop (deleteLater).
+// immediately -- and leave the actual deletion to the event loop.
 namespace MenuDisposal {
+
+// deleteLater() alone is too early for a menu whose command opened a dialog: the menu's own
+// event handler is still on the stack below the dialog's event loop, and a second loop in the
+// same command (a message box after the dialog) runs the deferred deletion. The objects are
+// therefore deleted only when no dialog, open menu or nested event loop is left.
+// Defined in OriginStyleMenus.cpp (<QThread> pulls in <future>, which clashes with our namespace).
+void deleteWhenIdle(const QVector<QPointer<QObject>> &objects, int delayMs = 0);
 
 // Detaches every direct child QMenu of `menu` and schedules it for deletion.
 inline void discardSubmenus(QMenu *menu)
 {
     if (!menu)
         return;
+    QVector<QPointer<QObject>> detached;
     const QList<QMenu *> subs = menu->findChildren<QMenu *>(QString(), Qt::FindDirectChildrenOnly);
     for (QMenu *sub : subs) {
         if (!sub)
@@ -37,8 +47,9 @@ inline void discardSubmenus(QMenu *menu)
         sub->hide();
         // Keep the Qt::Popup window type: setParent(QWidget *) alone would strip it.
         sub->setParent(nullptr, sub->windowFlags());
-        sub->deleteLater();
+        detached << QPointer<QObject>(sub);
     }
+    deleteWhenIdle(detached);
 }
 
 // Same result as QMenu::clear(), but nothing is deleted synchronously: actions owned by
@@ -48,6 +59,7 @@ inline void clearDeferred(QMenu *menu)
 {
     if (!menu)
         return;
+    QVector<QPointer<QObject>> detached;
     const QList<QAction *> acts = menu->actions();
     for (QAction *act : acts) {
         if (!act)
@@ -55,9 +67,10 @@ inline void clearDeferred(QMenu *menu)
         menu->removeAction(act);
         if (act->parent() == menu && act->associatedWidgets().isEmpty()) {
             act->setParent(nullptr);
-            act->deleteLater();
+            detached << QPointer<QObject>(act);
         }
     }
+    deleteWhenIdle(detached);
 }
 
 // Replacement for

@@ -9,6 +9,7 @@
 
 #include "ApplicationWindow.h"
 #include "ArrowMarker.h"
+#include "DataValueSpinBox.h"
 #include "ExtraPlotTypes.h"
 #include "Graph.h"
 #include "I18nJapanese.h"
@@ -11240,10 +11241,8 @@ void GraphStatsAndSurfaceFit::showTTestDialog(ApplicationWindow *app, TTestMode 
     col2Combo->setObjectName(QStringLiteral("TTestCol2Combo"));
     fl->addRow(QObject::tr("Data Column 2:"), col2Combo);
 
-    QDoubleSpinBox *mean0Spin = new QDoubleSpinBox(dlg);
+    QDoubleSpinBox *mean0Spin = new DataValueSpinBox(dlg);
     mean0Spin->setObjectName(QStringLiteral("TTestMean0Spin"));
-    mean0Spin->setRange(-1e12, 1e12);
-    mean0Spin->setDecimals(6);
     mean0Spin->setValue(0.0);
     fl->addRow(QObject::tr("Hypothesized Mean (H0):"), mean0Spin);
 

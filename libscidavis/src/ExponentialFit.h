@@ -31,6 +31,10 @@
 
 #include "Fit.h"
 
+//! Start values for the lifetimes of a sum of exponentials, spread over the X range of the data.
+//! (Equal lifetimes cannot separate, and exp(-x/t) of a much too short one is 0 everywhere.)
+std::vector<double> guessLifetimes(const std::vector<double> &x, int terms);
+
 class ExponentialFit : public Fit
 {
     Q_OBJECT
@@ -68,6 +72,7 @@ public:
     TwoExpFit(ApplicationWindow *parent, Graph *g, const QString &curveTitle);
     TwoExpFit(ApplicationWindow *parent, Graph *g, const QString &curveTitle, double start,
               double end);
+    void guessInitialValues() override;
 
 protected:
     bool evaluateModelCurve(const std::vector<double> &solverPar, std::vector<double> &X,
@@ -92,6 +97,7 @@ public:
     ThreeExpFit(ApplicationWindow *parent, Graph *g, const QString &curveTitle);
     ThreeExpFit(ApplicationWindow *parent, Graph *g, const QString &curveTitle, double start,
                 double end);
+    void guessInitialValues() override;
 
 protected:
     bool evaluateModelCurve(const std::vector<double> &solverPar, std::vector<double> &X,

@@ -33,6 +33,7 @@
 #include "PlotCurve.h"
 #include "Fit.h"
 #include "ExponentialFit.h"
+#include "MyParser.h"
 #include "Legend.h"
 #include "SafeModalDialog.h"
 
@@ -44,6 +45,8 @@
 #include <QLineEdit>
 #include <QComboBox>
 #include <QCloseEvent>
+
+#include <cmath>
 
 ExpDecayDialog::ExpDecayDialog(int type, QWidget *parent, Qt::WindowFlags fl) : QDialog(parent, fl)
 {
@@ -155,6 +158,7 @@ void ExpDecayDialog::setGraph(Graph *g)
     activateCurve(boxName->currentText());
 
     connect(graph, SIGNAL(closedGraph()), this, SLOT(close()));
+    connect(g, &QObject::destroyed, this, &QWidget::close);
     connect(graph, SIGNAL(dataRangeChanged()), this, SLOT(changeDataRange()));
 }
 
@@ -174,9 +178,26 @@ void ExpDecayDialog::activateCurve(const QString &curveName)
     // all digits: a rounded-up start would leave out the first point
     boxStart->setText(QString::number(qMin(start, end), 'g', QLocale::FloatingPointShortest));
     const PlotCurve::DataBounds data = PlotCurve::dataBounds(c);
-    boxYOffset->setText(QString::number(data.minY, 'g', precision));
+    fill(boxYOffset, QString::number(data.minY, 'g', precision));
     if (slopes < 2)
-        boxAmplitude->setText(QString::number(data.maxY - data.minY, 'g', precision));
+        fill(boxAmplitude, QString::number(data.maxY - data.minY, 'g', precision));
+
+    std::vector<double> x;
+    for (int i = 0; i < c->dataSize(); ++i)
+        if (c->x(i) >= qMin(start, end))
+            x.push_back(c->x(i));
+    const std::vector<double> times = guessLifetimes(x, qMax(1, slopes));
+    fill(boxFirst, QString::number(times[0], 'g', precision));
+    if (slopes > 1)
+        fill(boxSecond, QString::number(times[1], 'g', precision));
+    if (slopes > 2)
+        fill(boxThird, QString::number(times[2], 'g', precision));
+}
+
+void ExpDecayDialog::fill(QLineEdit *box, const QString &text)
+{
+    box->setText(text);
+    d_filled[box] = text;
 }
 
 void ExpDecayDialog::changeDataRange()
@@ -209,32 +230,54 @@ void ExpDecayDialog::fit()
 
     int precision = app->fit_output_precision;
 
-    if (fitter)
-        delete fitter;
-
-    if (slopes == 3) {
-        double x_init[7] = { 1.0,
-                             boxFirst->text().toDouble(),
-                             1.0,
-                             boxSecond->text().toDouble(),
-                             1.0,
-                             boxThird->text().toDouble(),
-                             boxYOffset->text().toDouble() };
-        fitter = new ThreeExpFit(app, graph);
-        fitter->setInitialGuesses(x_init);
-    } else if (slopes == 2) {
-        double x_init[5] = { 1.0, boxFirst->text().toDouble(), 1.0, boxSecond->text().toDouble(),
-                             boxYOffset->text().toDouble() };
-        fitter = new TwoExpFit(app, graph);
-        fitter->setInitialGuesses(x_init);
-    } else if (slopes == 1 || slopes == -1) {
-        double x_init[3] = { boxAmplitude->text().toDouble(), slopes / boxFirst->text().toDouble(),
-                             boxYOffset->text().toDouble() };
-        fitter = new ExponentialFit(app, graph, slopes == -1);
-        fitter->setInitialGuesses(x_init);
+    struct Field
+    {
+        QLineEdit *box;
+        QString name;
+        int parameter; //!< index in the fit, -1 for the start of the range
+        bool isTime;
+        double value;
+    };
+    QVector<Field> fields = { { boxFirst, dampingLabel->text(), 1, true, 0.0 } };
+    if (slopes > 1)
+        fields.append({ boxSecond, tr("Second decay time (t2)"), 3, true, 0.0 });
+    if (slopes > 2)
+        fields.append({ boxThird, tr("Third decay time (t3)"), 5, true, 0.0 });
+    if (slopes < 2)
+        fields.append({ boxAmplitude, tr("Amplitude"), 0, false, 0.0 });
+    fields.append({ boxYOffset, tr("Y Offset"), 2 * qMax(1, slopes), false, 0.0 });
+    fields.append({ boxStart, tr("Initial time"), -1, false, 0.0 });
+    for (Field &f : fields) {
+        QString error;
+        if (evalAxisScalarExpr(f.box->text(), &f.value, &error)) {
+            if (!f.isTime || f.value != 0.0)
+                continue;
+            error = tr("Initial time constant '%1' cannot be zero.").arg(f.name);
+        } else
+            error = f.name + QStringLiteral(": ") + error;
+        QPointer<ExpDecayDialog> self(this);
+        SafeModal::critical(this, tr("Input error"), error);
+        if (self)
+            f.box->setFocus();
+        return;
     }
 
-    if (fitter->setDataFromCurve(boxName->currentText(), boxStart->text().toDouble(),
+    delete fitter;
+    fitter = nullptr;
+
+    if (slopes == 3) {
+        fitter = new ThreeExpFit(app, graph);
+    } else if (slopes == 2) {
+        fitter = new TwoExpFit(app, graph);
+    } else if (slopes == 1 || slopes == -1) {
+        fitter = new ExponentialFit(app, graph, slopes == -1);
+    }
+    // Start values the user left as they were filled in come from the points of the fit itself.
+    for (const Field &f : fields)
+        if (f.parameter >= 0 && edited(f.box))
+            fitter->setInitialGuess(f.parameter, f.value);
+
+    if (fitter->setDataFromCurve(boxName->currentText(), fields.last().value,
                                  PlotCurve::dataBounds(c).maxX)) {
         fitter->setColor(btnColor->color());
         fitter->scaleErrors(app->fit_scale_errors);
@@ -279,6 +322,29 @@ void ExpDecayDialog::fit()
         }
 
         auto &results = fitter->results();
+        bool finite = !results.empty(), determined = true;
+        for (double v : results)
+            finite = finite && std::isfinite(v);
+        // A time without influence on the curve (exp(-x/t) is 0 at every point) has a huge
+        // standard error, or 0 when the solver has dropped the parameter.
+        for (const Field &f : fields) {
+            if (!finite || !f.isTime || fitter->degreesOfFreedom() <= 0)
+                continue;
+            const double error = fitter->parameterStdError(f.parameter);
+            if (!(error <= 1e6 * std::fabs(results[size_t(f.parameter)]))
+                || (error == 0.0 && fitter->chiSquare() > 0.0))
+                determined = false;
+        }
+        if (!finite || !determined || !fitter->converged()) {
+            QString message = tr("The fit gave no usable result. Please check the start values "
+                                 "and the range of the data.");
+            if (!fitter->converged())
+                message += QLatin1Char('\n') + fitter->convergenceMessage();
+            QPointer<ExpDecayDialog> self(this);
+            SafeModal::warning(this, tr("Exponential Fit"), message);
+            if (!self || !finite || !determined)
+                return; // keep the start values: these results are none
+        }
         boxFirst->setText(QString::number(results[1], 'g', precision));
         if (slopes < 2) {
             boxAmplitude->setText(QString::number(results[0], 'g', precision));

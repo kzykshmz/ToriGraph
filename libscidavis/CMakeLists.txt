@@ -110,6 +110,7 @@ set( HEADERS
   "src/LineProfileTool.h"
   "src/OriginGadgets.h"
   "src/CurveMathTools.h"
+  "src/DataValueSpinBox.h"
   "src/AdvancedSignalProc.h"
   "src/GraphStatsAndSurfaceFit.h"
   "src/ExtraPlotTypes.h"

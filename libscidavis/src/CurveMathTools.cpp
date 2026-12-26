@@ -11,6 +11,7 @@
 
 #include "ApplicationWindow.h"
 #include "ArrowMarker.h"
+#include "DataValueSpinBox.h"
 #include "ExtraPlotTypes.h"
 #include "Graph.h"
 #include "GraphStatsAndSurfaceFit.h"
@@ -1365,9 +1366,7 @@ void CurveMathTools::showSubtractLineDialog(ApplicationWindow *app, Graph *g)
     cbCurve->addItems(curves);
 
     auto makeSpin = [&](double val) {
-        QDoubleSpinBox *sb = new QDoubleSpinBox(dlgGuard.ptr.data());
-        sb->setRange(-1e15, 1e15);
-        sb->setDecimals(6);
+        QDoubleSpinBox *sb = new DataValueSpinBox(dlgGuard.ptr.data());
         sb->setValue(val);
         return sb;
     };
@@ -1525,9 +1524,7 @@ void CurveMathTools::showNormalizeDialog(ApplicationWindow *app, Graph *g)
     cbMode->addItem(trMath("Sum to 100%"), static_cast<int>(SumTo100));
     cbMode->addItem(trMath("Divide by Y at Reference X"), static_cast<int>(DivideByRefX));
 
-    QDoubleSpinBox *sbRefX = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbRefX->setRange(-1e15, 1e15);
-    sbRefX->setDecimals(6);
+    QDoubleSpinBox *sbRefX = new DataValueSpinBox(dlgGuard.ptr.data());
     sbRefX->setEnabled(false);
 
     QObject::connect(cbMode, QOverload<int>::of(&QComboBox::currentIndexChanged),
@@ -1609,9 +1606,7 @@ void CurveMathTools::showIntersectionLookupDialog(ApplicationWindow *app, Graph 
     QFormLayout *formLookup = new QFormLayout(tabLookup);
     QComboBox *cbLookCurve = new QComboBox(tabLookup);
     cbLookCurve->addItems(curves);
-    QDoubleSpinBox *sbQueryVal = new QDoubleSpinBox(tabLookup);
-    sbQueryVal->setRange(-1e15, 1e15);
-    sbQueryVal->setDecimals(6);
+    QDoubleSpinBox *sbQueryVal = new DataValueSpinBox(tabLookup);
     QHBoxLayout *lookupBtnRow = new QHBoxLayout();
     QPushButton *btnFindY = new QPushButton(trMath("Find Y at X"), tabLookup);
     QPushButton *btnFindX = new QPushButton(trMath("Find X at Y"), tabLookup);

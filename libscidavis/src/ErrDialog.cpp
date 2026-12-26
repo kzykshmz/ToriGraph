@@ -31,6 +31,7 @@
 #include "Table.h"
 #include "ApplicationWindow.h"
 #include "MultiLayer.h"
+#include "MyParser.h"
 #include "Graph.h"
 #include "PlotCurve.h"
 #include "future/table/future_Table.h"
@@ -387,6 +388,7 @@ void ErrDialog::setSrcTables(QList<MyWidget *> *tables)
                     continue;
                 const QString tName = (*i)->name().isEmpty() ? (*i)->objectName() : (*i)->name();
                 tableNamesBox->addItem(tName);
+                connect(*i, &QObject::destroyed, this, &QWidget::close);
             }
         }
         const int matched = findMatchingTableIndex(currentCurveName());
@@ -517,7 +519,7 @@ void ErrDialog::add()
         double mean = 0.0;
         double m2 = 0.0;
         for (int r = 0; r < rows; ++r) {
-            if (dataCol->isInvalid(r))
+            if (dataCol->isInvalid(r) || dataCol->isMasked(r))
                 continue;
             const double v = dataCol->valueAt(r);
             if (!std::isfinite(v))
@@ -537,7 +539,8 @@ void ErrDialog::add()
         errors->setPlotDesignation(direction == 0 ? SciDAVis::xErr : SciDAVis::yErr);
         const int totalRows = t->numRows();
         for (int r = 0; r < totalRows; ++r) {
-            if (r < rows && !dataCol->isInvalid(r) && std::isfinite(dataCol->valueAt(r)))
+            if (r < rows && !dataCol->isInvalid(r) && !dataCol->isMasked(r)
+                && std::isfinite(dataCol->valueAt(r)))
                 errors->setValueAt(r, seVal);
         }
         t->d_future_table->addChild(errors);
@@ -547,7 +550,24 @@ void ErrDialog::add()
         emit options(curveName, t->name() + QLatin1Char('_') + errors->name(), direction);
     } else {
         const int type = percentBox->isChecked() ? 0 : 1;
-        emit options(curveName, type, valueBox->text(), direction);
+        QString percent = valueBox->text().trimmed();
+        if (type == 0) {
+            if (percent.endsWith(QLatin1Char('%')))
+                percent.chop(1);
+            double value = 0.0;
+            QString errorText;
+            if (evalAxisScalarExpr(percent, &value, &errorText) && value < 0.0)
+                errorText = tr("The percentage cannot be negative.");
+            if (!errorText.isEmpty()) {
+                QPointer<ErrDialog> self(this);
+                SafeModal::critical(this, tr("Input error"), errorText);
+                if (self)
+                    valueBox->setFocus();
+                return;
+            }
+            percent = QString::number(value, 'g', QLocale::FloatingPointShortest);
+        }
+        emit options(curveName, type, percent, direction);
     }
 }
 

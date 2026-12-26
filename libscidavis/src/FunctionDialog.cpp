@@ -193,12 +193,18 @@ void FunctionDialog::raiseWidget(int index)
     optionStack->setCurrentIndex(index);
 }
 
+void FunctionDialog::setGraph(Graph *g)
+{
+    graph = g;
+    connect(g, &QObject::destroyed, this, &QWidget::close);
+}
+
 void FunctionDialog::setCurveToModify(Graph *g, int curve)
 {
     if (!g)
         return;
 
-    graph = g;
+    setGraph(g);
 
     FunctionCurve *c = (FunctionCurve *)graph->curve(curve);
     if (!c)
@@ -264,25 +270,18 @@ bool FunctionDialog::acceptFunction()
     QString points = boxPoints->text().toLower();
 
     double start, end;
-    try {
-        MyParser parser;
-        parser.SetExpr(from);
-        start = parser.Eval();
-    } catch (mu::ParserError &e) {
+    QString errorText;
+    if (!evalAxisScalarExpr(from, &start, &errorText)) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("Start limit error"), formatMuParserError(e));
+        SafeModal::critical(0, tr("Start limit error"), errorText);
         if (!self)
             return false;
         boxFrom->setFocus();
         return false;
     }
-    try {
-        MyParser parser;
-        parser.SetExpr(to);
-        end = parser.Eval();
-    } catch (mu::ParserError &e) {
+    if (!evalAxisScalarExpr(to, &end, &errorText)) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("End limit error"), formatMuParserError(e));
+        SafeModal::critical(0, tr("End limit error"), errorText);
         if (!self)
             return false;
         boxTo->setFocus();
@@ -333,26 +332,19 @@ bool FunctionDialog::acceptParametric()
     QString points = boxParPoints->text().toLower();
 
     double start, end;
-    try {
-        MyParser parser;
-        parser.SetExpr(from);
-        start = parser.Eval();
-    } catch (mu::ParserError &e) {
+    QString errorText;
+    if (!evalAxisScalarExpr(from, &start, &errorText)) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("Start limit error"), formatMuParserError(e));
+        SafeModal::critical(0, tr("Start limit error"), errorText);
         if (!self)
             return false;
         boxParFrom->setFocus();
         return false;
     }
 
-    try {
-        MyParser parser;
-        parser.SetExpr(to);
-        end = parser.Eval();
-    } catch (mu::ParserError &e) {
+    if (!evalAxisScalarExpr(to, &end, &errorText)) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("End limit error"), formatMuParserError(e));
+        SafeModal::critical(0, tr("End limit error"), errorText);
         if (!self)
             return false;
         boxParTo->setFocus();
@@ -407,26 +399,19 @@ bool FunctionDialog::acceptPolar()
     QString points = boxPolarPoints->text().toLower();
 
     double start, end;
-    try {
-        MyParser parser;
-        parser.SetExpr(from);
-        start = parser.Eval();
-    } catch (mu::ParserError &e) {
+    QString errorText;
+    if (!evalAxisScalarExpr(from, &start, &errorText)) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("Start limit error"), formatMuParserError(e));
+        SafeModal::critical(0, tr("Start limit error"), errorText);
         if (!self)
             return false;
         boxPolarFrom->setFocus();
         return false;
     }
 
-    try {
-        MyParser parser;
-        parser.SetExpr(to);
-        end = parser.Eval();
-    } catch (mu::ParserError &e) {
+    if (!evalAxisScalarExpr(to, &end, &errorText)) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("End limit error"), formatMuParserError(e));
+        SafeModal::critical(0, tr("End limit error"), errorText);
         if (!self)
             return false;
         boxPolarTo->setFocus();

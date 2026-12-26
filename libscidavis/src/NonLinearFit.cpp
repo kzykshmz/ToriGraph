@@ -3096,6 +3096,9 @@ void NonLinearFit::showGlobalFitDialog(ApplicationWindow *app, Graph *g)
             formulaEdit->setText(builtInModelFormula(m));
             paramsEdit->setText(builtInModelParameters(m).join(", "));
         }
+        // Only <Custom Formula> uses what is typed here.
+        formulaEdit->setEnabled(modelBox->currentIndex() == 0);
+        paramsEdit->setEnabled(modelBox->currentIndex() == 0);
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
         QStringList pList = paramsEdit->text().split(QRegExp("[,;\\s]+"), Qt::SkipEmptyParts);
 #else

@@ -8,6 +8,7 @@
 #include "ExtraPlotTypes.h"
 
 #include "ApplicationWindow.h"
+#include "DataValueSpinBox.h"
 #include "Graph.h"
 #include "Grid.h"
 #include "I18nJapanese.h"
@@ -1142,13 +1143,13 @@ void ExtraPlotTypes::showHistogramCumulativeDialog(ApplicationWindow *app)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
     auto *cbCol = new QComboBox(dlgGuard.ptr.data());
-    auto *sbW = new PlotStyleLimits::DataValueSpinBox(dlgGuard.ptr.data());
+    auto *sbW = new DataValueSpinBox(dlgGuard.ptr.data());
     sbW->setMinimum(0.0);
     sbW->setValue(0.0);
     auto *chkAutoBegin =
             new QCheckBox(trE11("Automatic (from data minimum)"), dlgGuard.ptr.data());
     chkAutoBegin->setChecked(true);
-    auto *sbBegin = new PlotStyleLimits::DataValueSpinBox(dlgGuard.ptr.data());
+    auto *sbBegin = new DataValueSpinBox(dlgGuard.ptr.data());
     sbBegin->setValue(0.0);
     sbBegin->setEnabled(false);
     auto *beginRow = new QHBoxLayout();
@@ -3102,9 +3103,9 @@ void ExtraPlotTypes::showDensity2DDialog(ApplicationWindow *app)
     sbBx->setRange(0, 4096);
     auto *sbBy = new QSpinBox(dlgGuard.ptr.data());
     sbBy->setRange(0, 4096);
-    auto *sbWx = new PlotStyleLimits::DataValueSpinBox(dlgGuard.ptr.data());
+    auto *sbWx = new DataValueSpinBox(dlgGuard.ptr.data());
     sbWx->setMinimum(0.0);
-    auto *sbWy = new PlotStyleLimits::DataValueSpinBox(dlgGuard.ptr.data());
+    auto *sbWy = new DataValueSpinBox(dlgGuard.ptr.data());
     sbWy->setMinimum(0.0);
     auto *cbMap = new QComboBox(dlgGuard.ptr.data());
     fillPresetCombo(cbMap);

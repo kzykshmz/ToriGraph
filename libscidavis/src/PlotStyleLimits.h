@@ -131,55 +131,6 @@ protected:
     }
 };
 
-//! Spin box for a value in the units of the user's data. It shows all digits, as 2.5e-08 where
-//! that is shorter, so a small value is neither rounded to 0 nor changed by writing it back.
-class DataValueSpinBox : public QDoubleSpinBox
-{
-public:
-    explicit DataValueSpinBox(QWidget *parent = nullptr) : QDoubleSpinBox(parent)
-    {
-        setDecimals(323); // the most Qt allows: value() is not rounded
-        setRange(-1e300, 1e300);
-        setMinimumWidth(110);
-    }
-
-    void stepBy(int steps) override
-    {
-        setStepType(value() == 0.0 ? DefaultStepType : AdaptiveDecimalStepType);
-        QDoubleSpinBox::stepBy(steps);
-    }
-
-    QString textFromValue(double value) const override
-    {
-        QLocale loc = locale();
-        loc.setNumberOptions(loc.numberOptions() | QLocale::OmitGroupSeparator);
-        return loc.toString(value, 'g', QLocale::FloatingPointShortest);
-    }
-
-    double valueFromText(const QString &text) const override
-    {
-        double v = 0.0;
-        return parse(text, &v) ? v : value();
-    }
-
-    QValidator::State validate(QString &text, int &) const override
-    {
-        double v = 0.0;
-        return parse(text, &v) && v >= minimum() && v <= maximum() ? QValidator::Acceptable
-                                                                   : QValidator::Intermediate;
-    }
-
-private:
-    bool parse(const QString &text, double *v) const
-    {
-        bool ok = false;
-        *v = locale().toDouble(text.trimmed(), &ok);
-        if (!ok)
-            *v = QLocale::c().toDouble(text.trimmed(), &ok);
-        return ok && std::isfinite(*v);
-    }
-};
-
 } // namespace PlotStyleLimits
 
 #endif

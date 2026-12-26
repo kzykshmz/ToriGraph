@@ -30,6 +30,7 @@
 #include "future/table/future_Table.h"
 
 #include <QAction>
+#include <QApplication>
 #include <QCoreApplication>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -37,12 +38,31 @@
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QRegularExpression>
+#include <QThread>
+#include <QTimer>
 #include <QToolBar>
 #include <QVector>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+
+void MenuDisposal::deleteWhenIdle(const QVector<QPointer<QObject>> &objects, int delayMs)
+{
+    if (objects.isEmpty() || !qApp)
+        return;
+    QTimer::singleShot(delayMs, qApp, [objects]() {
+        if (QThread::currentThread()->loopLevel() > 1 || QApplication::activeModalWidget()
+            || QApplication::activePopupWidget()) {
+            deleteWhenIdle(objects, 200);
+            return;
+        }
+        for (const QPointer<QObject> &object : objects) {
+            if (object)
+                object->deleteLater();
+        }
+    });
+}
 
 namespace {
 
