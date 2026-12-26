@@ -342,3 +342,16 @@ def test_read_only_project_is_not_replaced(fresh_app: tg.Session, tmp_path: Path
     app.save_project(prj)
     app.open_project(prj, force=True)
     assert app.table("T").get_column("x") == [7.0, 8.0, 9.0]
+
+
+def test_uxd_with_counts_only_gets_its_angles(fresh_app: tg.Session, tmp_path: Path) -> None:
+    counts = [100 + i * i for i in range(20)]
+    lines = [" ".join(str(c) for c in counts[i : i + 8]) for i in range(0, 20, 8)]
+    f = tmp_path / "c8.uxd"
+    f.write_text("_STEPSIZE=0.500000\n_START=10.000000\n_COUNTS\n" + "\n".join(lines) + "\n")
+    t = fresh_app.import_csv(f)
+    assert t.get_column(0) == pytest.approx([10 + 0.5 * i for i in range(20)])
+    assert t.get_column(1) == counts
+    f.write_text("_START=10.000000\n_COUNTS\n" + "\n".join(lines) + "\n")
+    with pytest.raises(tg.ToriGraphError, match="_STEPSIZE"):
+        fresh_app.import_csv(f)

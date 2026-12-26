@@ -820,6 +820,67 @@ void tableTemplate226()
     check226(n->column(2)->property("_tg_label_role").toBool(), "226p: label column lost");
 }
 
+std::unique_ptr<future::Table> uxd226(const QByteArray &text)
+{
+    return std::unique_ptr<future::Table>(AsciiTableImportFilter::importLabTextData(
+            text, QStringLiteral("U226"), QStringLiteral("a226.uxd")));
+}
+
+//! A .uxd that lists only counts gets its angles from _START and _STEPSIZE.
+void uxdCounts226()
+{
+    const QByteArray head = "; converted\n_FILEVERSION=2\n_SAMPLE='Al 7075'\n_DRIVE='COUPLED'\n"
+                            "_STEPTIME=1.0\n_STEPSIZE=0.500000\n_STEPMODE='C'\n_START=10.000000\n"
+                            "_THETA=5.0\n_2THETA=10.0\n; Data for range 1\n";
+    // 20 counts, 8 per line, 1 per line and separated by commas
+    QByteArray perLine[3];
+    for (int i = 0; i < 20; ++i) {
+        const QByteArray n = QByteArray::number(100 + i * i);
+        perLine[0] += "      " + n + ((i % 8 == 7) ? "\n" : "");
+        perLine[1] += n + "\r\n";
+        perLine[2] += n + ((i % 8 == 7) ? "\n" : ", ");
+    }
+    for (const QByteArray &block : { "_COUNTS\n" + perLine[0], "_COUNTS\n" + perLine[1],
+                                     "_CPS\n" + perLine[2] }) {
+        const auto t = uxd226(head + block + "\n");
+        check226(t && t->columnCount() == 2 && t->rowCount() == 20, "226n: size of the table");
+        if (!t || t->columnCount() != 2 || t->rowCount() != 20)
+            continue;
+        bool same = true;
+        for (int i = 0; i < 20; ++i)
+            same = same && qAbs(t->column(0)->valueAt(i) - (10 + 0.5 * i)) < 1e-12
+                    && t->column(1)->valueAt(i) == 100 + i * i;
+        check226(same, "226n: angles or counts");
+        check226(t->column(0)->units() == "deg" && t->column(0)->plotDesignation() == SciDAVis::X
+                         && t->column(1)->plotDesignation() == SciDAVis::Y
+                         && t->column(1)->units() == (block.startsWith("_CPS") ? "cps" : "counts"),
+                 "226n: units or designations");
+    }
+    // Two ranges; the second one is a theta scan without a step of its own and has a bad value.
+    auto t = uxd226(head + "_COUNTS\n1 2 3\n; Data for range 2\n_DRIVE='THETA'\n_START=30\n"
+                           "_2THETA=99\n_COUNTS\n7 x\n; note\n9 11\n");
+    check226(t && t->columnCount() == 4 && t->rowCount() == 4, "226n: two ranges");
+    if (t && t->columnCount() == 4 && t->rowCount() == 4) {
+        check226(t->column(1)->valueAt(2) == 3 && t->column(1)->isInvalid(3)
+                         && t->column(2)->valueAt(3) == 31.5 && t->column(3)->isInvalid(1)
+                         && t->column(3)->valueAt(3) == 11,
+                 "226n: values of two ranges");
+        check226(t->column(2)->longName() == QString::fromUtf8("\u03b8")
+                         && t->column(0)->longName() == QString::fromUtf8("2\u03b8")
+                         && t->column(2)->plotDesignation() == SciDAVis::X,
+                 "226n: scan axis of the second range");
+    }
+    // Without the keys the angles are unknown.
+    check226(!uxd226("_DRIVE='COUPLED'\n_START=10\n_COUNTS\n1 2 3\n4 5 6\n"),
+             "226n: counts without a step were imported");
+    check226(!AsciiTableImportFilter::lastImportReport().refusal.isEmpty(), "226n: no reason given");
+    // Files with angles are read as before.
+    t = uxd226(head + "_2THETACOUNTS\n 10.0 5\n 10.5 6\n 11.0 8\n");
+    check226(t && t->columnCount() == 2 && t->rowCount() == 3 && t->column(0)->valueAt(1) == 10.5
+                     && t->column(1)->valueAt(2) == 8,
+             "226n: _2THETACOUNTS");
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -842,6 +903,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     readOnlyProject226(mw);
     framePresetsTransfer226();
     labDefaultsAfterFirstRun226();
+    uxdCounts226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;

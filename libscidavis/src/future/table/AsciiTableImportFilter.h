@@ -211,6 +211,9 @@ public:
                                             const QString &encodingHint = QString(),
                                             int unitsRowHint = -1 /* -1=auto, 0=none, 1=row2 is units */,
                                             int keepOriginShortNames = -1);
+    //! True for the text of a Bruker .uxd file with blocks of counts only (_COUNTS, _CPS), whose
+    //! angles importLabTextData() calculates from _START and _STEPSIZE.
+    static bool isUxdCountsText(const QString &text, const QString &filePath);
     static future::Table *importVaspTextData(const QByteArray &rawBytes, const QString &tableName,
                                              const QString &filePathHint = QString(),
                                              double *outFermiEV = nullptr);

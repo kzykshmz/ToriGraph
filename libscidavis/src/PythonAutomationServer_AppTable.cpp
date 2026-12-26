@@ -4490,6 +4490,20 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                     && optionalJsonBool(params, QStringLiteral("numeric"), true)
                     && !optionalJsonBool(params, QStringLiteral("with_comments"), false)
                     && !optionalJsonBool(params, QStringLiteral("comments"), false);
+            if (defaultLayout && AsciiTableImportFilter::isUxdCountsText(text, absPath)) {
+                std::unique_ptr<future::Table> uxdFt(AsciiTableImportFilter::importLabTextData(
+                        rawBytes, QStringLiteral("UxdImportTmp"), absPath, QString(),
+                        encodingHint));
+                if (!uxdFt)
+                    throwInvalidParams(AsciiTableImportFilter::lastImportReport().refusal);
+                if (uxdFt->columnCount() > 0) {
+                    Table *t = createTableFromImportedColumns(d_app, uxdFt.get(), reqImportName,
+                                                              absPath, QStringLiteral("__uxd_col_"));
+                    outResult = serializeTableInfo(t);
+                    outResult[QStringLiteral("ok")] = true;
+                    return true;
+                }
+            }
             if (defaultLayout
                 && AsciiTableImportFilter::hasDataPreamble(rawBytes, absPath, encodingHint)) {
                 // The columns are named after the header in either UI style, as the import

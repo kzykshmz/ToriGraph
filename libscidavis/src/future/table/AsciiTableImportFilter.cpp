@@ -2481,6 +2481,165 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
         return result;
     }
 
+    // 1a. Bruker .uxd with blocks of counts only: any number of counts per line. Files with angles
+    // (_2THETACOUNTS, _2THETACPS) are ordinary two-column texts and are read below.
+    if (AsciiTableImportFilter::isUxdCountsText(decoded, filePathHint)) {
+        QLocale cLoc = QLocale::c();
+        cLoc.setNumberOptions(QLocale::RejectGroupSeparator);
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        auto number = [&cLoc, nan](const QString &text) {
+            bool ok = false;
+            const double v = cLoc.toDouble(text, &ok);
+            return (ok && std::isfinite(v)) ? v : nan;
+        };
+        struct Range
+        {
+            QString drive;
+            QString unit;
+            double start;
+            double step;
+            bool withAngles; //!< the values are pairs of angle and intensity
+            QVector<double> values;
+        };
+        QVector<Range> ranges;
+        QString drive;
+        double start = nan, twoTheta = nan, step = nan;
+        bool inBlock = false;
+        const QStringList lines = decoded.split(QLatin1Char('\n'));
+        for (const QString &rawLine : lines) {
+            const QString line = rawLine.trimmed();
+            if (line.startsWith(QLatin1Char(';')))
+                continue;
+            if (line.startsWith(QLatin1Char('_'))) {
+                const QString key = line.section(QLatin1Char('='), 0, 0).trimmed().toUpper();
+                QString value = line.section(QLatin1Char('='), 1).trimmed();
+                value.remove(QLatin1Char('\''));
+                if (inBlock) // the header of the next range
+                    start = twoTheta = nan;
+                inBlock = (key == QLatin1String("_COUNTS") || key == QLatin1String("_CPS")
+                           || key == QLatin1String("_2THETACOUNTS")
+                           || key == QLatin1String("_2THETACPS"));
+                if (inBlock) {
+                    const bool withAngles = key.startsWith(QLatin1String("_2THETA"));
+                    const bool overTwoTheta = drive.isEmpty() || drive == QLatin1String("COUPLED")
+                            || drive.contains(QLatin1String("2THETA"));
+                    ranges.append({ withAngles || overTwoTheta ? QString() : drive,
+                                    key.endsWith(QLatin1String("CPS")) ? QStringLiteral("cps")
+                                                                       : QStringLiteral("counts"),
+                                    std::isnan(start) && overTwoTheta ? twoTheta : start, step,
+                                    withAngles, {} });
+                } else if (key == QLatin1String("_START")) {
+                    start = number(value);
+                } else if (key == QLatin1String("_2THETA")) {
+                    twoTheta = number(value);
+                } else if (key == QLatin1String("_STEPSIZE")) {
+                    step = number(value);
+                } else if (key == QLatin1String("_DRIVE")) {
+                    drive = value.trimmed().toUpper();
+                }
+                continue;
+            }
+            if (!inBlock)
+                continue;
+            static const QRegularExpression kSep(QStringLiteral("\\s*,\\s*|\\s+"));
+            if (!line.isEmpty()) {
+                QStringList fields = line.split(kSep);
+                if (fields.last().isEmpty()) // comma at the end of the line
+                    fields.removeLast();
+                for (const QString &field : fields)
+                    ranges.last().values.append(number(field));
+            }
+        }
+
+        QList<Column *> cols;
+        int missingCells = 0;
+        int totalRows = 0;
+        int scans = 0;
+        for (const Range &range : ranges) {
+            const int nRows = range.withAngles ? (range.values.size() + 1) / 2 : range.values.size();
+            if (nRows == 0)
+                continue;
+            totalRows = std::max(totalRows, nRows);
+            const bool tooLarge = cols.size() + 2 > g_maxImportColumns
+                    || (qint64(cols.size()) + 2) * totalRows > g_maxImportCells;
+            if (tooLarge
+                || (!range.withAngles
+                    && (std::isnan(range.start) || std::isnan(range.step) || range.step == 0.0))) {
+                qDeleteAll(cols);
+                g_lastImportReport.refusal = tooLarge
+                        ? QObject::tr("Import exceeds maximum allowed size (%1 columns / %2 cells).")
+                                  .arg(g_maxImportColumns)
+                                  .arg(g_maxImportCells)
+                        : QObject::tr("The .uxd file lists only counts and has no _START or "
+                                      "_STEPSIZE, so the angles cannot be calculated.");
+                return nullptr;
+            }
+            ++scans;
+            const QString suffix = (scans == 1) ? QString() : QStringLiteral("_%1").arg(scans);
+            for (int c = 0; c < 2; ++c) {
+                std::unique_ptr<QVector<qreal>> vec(new QVector<qreal>(nRows, 0.0));
+                AscendingRowRuns inv;
+                for (int r = 0; r < nRows; ++r) {
+                    const double v = range.withAngles ? range.values.value(2 * r + c, nan)
+                            : (c == 0)                ? range.start + r * range.step
+                                                      : range.values[r];
+                    if (std::isnan(v)) {
+                        inv.add(r);
+                        ++missingCells;
+                    } else {
+                        (*vec)[r] = v;
+                    }
+                }
+                QString shortName = QStringLiteral("Intensity");
+                QString longName = shortName;
+                QString unit = range.unit;
+                if (c == 0) {
+                    static const struct
+                    {
+                        const char *drive;
+                        const char *shortName;
+                        const char *longName;
+                    } kDrives[] = { { "", "TwoTheta", "2θ" },
+                                    { "THETA", "Theta", "θ" },
+                                    { "OMEGA", "Omega", "ω" },
+                                    { "PHI", "Phi", "φ" },
+                                    { "CHI", "Chi", "χ" } };
+                    shortName = longName = range.drive;
+                    unit.clear();
+                    for (const auto &d : kDrives) {
+                        if (range.drive == QLatin1String(d.drive)) {
+                            shortName = QLatin1String(d.shortName);
+                            longName = QString::fromUtf8(d.longName);
+                            unit = QStringLiteral("deg");
+                        }
+                    }
+                }
+                Column *col = new Column(shortName + suffix, std::move(vec), inv.attribute());
+                col->setLongName(longName);
+                col->setUnits(unit);
+                col->setPlotDesignation(c == 0 ? SciDAVis::X : SciDAVis::Y);
+                if (scans > 1)
+                    col->setComment(QObject::tr("Scan %1").arg(scans));
+                if (auto *d2s = qobject_cast<Double2StringFilter *>(col->outputFilter())) {
+                    d2s->setNumericFormat('g');
+                    d2s->setNumDigits(6);
+                }
+                cols << col;
+            }
+        }
+        if (!cols.isEmpty()) {
+            g_lastImportReport.separator = QStringLiteral(" ");
+            g_lastImportReport.rasBlocks = scans;
+            g_lastImportReport.dataRows = totalRows;
+            g_lastImportReport.columns = cols.size();
+            g_lastImportReport.missingCells = missingCells;
+            g_lastImportReport.headerLines = 0;
+            future::Table *result = new future::Table(0, 0, effTableName);
+            result->appendColumns(cols);
+            return result;
+        }
+    }
+
     // 1b. Specialized VASP DOSCAR & EIGENVAL parser
     if (ignoredLines == 0) {
         if (future::Table *vaspTbl =
@@ -5674,6 +5833,14 @@ void AsciiTableImportFilter::splitHeaderNameAndUnits(const QString &rawHeader,
         if (outShortName.isEmpty())
             outShortName = base;
     }
+}
+
+bool AsciiTableImportFilter::isUxdCountsText(const QString &text, const QString &filePath)
+{
+    static const QRegularExpression re(QStringLiteral("^[ \\t]*_(COUNTS|CPS)[ \\t]*\\r?$"),
+                                       QRegularExpression::MultilineOption
+                                               | QRegularExpression::CaseInsensitiveOption);
+    return filePath.endsWith(QLatin1String(".uxd"), Qt::CaseInsensitive) && text.contains(re);
 }
 
 future::Table *AsciiTableImportFilter::importLabTextData(const QByteArray &rawBytes,
