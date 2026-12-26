@@ -403,7 +403,10 @@ struct HingeContext
         std::vector<double> tau(size_t(ctx->numKnots));
         for (int j = 0; j < ctx->numKnots; ++j)
             tau[size_t(j)] = gsl_vector_get(v, size_t(j));
-        return ctx->evalObjective(tau);
+        // The GSL simplex rejects a start vertex with a non-finite value, and the first step
+        // from knots that lie close together (or near an end) is easily infeasible.
+        const double rss = ctx->evalObjective(tau);
+        return std::isfinite(rss) ? rss : std::numeric_limits<double>::max();
     }
 };
 
@@ -745,8 +748,8 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
             gsl_multimin_fminimizer *sim =
                     gsl_multimin_fminimizer_alloc(gsl_multimin_fminimizer_nmsimplex2, 2);
             if (sim) {
-                gsl_multimin_fminimizer_set(sim, &fn, x0, ss);
-                for (int iter = 0; iter < 400; ++iter) {
+                const bool simOk = gsl_multimin_fminimizer_set(sim, &fn, x0, ss) == GSL_SUCCESS;
+                for (int iter = 0; simOk && iter < 400; ++iter) {
                     const int st = gsl_multimin_fminimizer_iterate(sim);
                     if (st)
                         break;
@@ -754,7 +757,7 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
                     if (gsl_multimin_test_size(sz, 1e-11) == GSL_SUCCESS)
                         break;
                 }
-                if (std::isfinite(sim->fval) && (!haveBest || sim->fval < bestRss)) {
+                if (simOk && std::isfinite(sim->fval) && (!haveBest || sim->fval < bestRss)) {
                     bestRss = sim->fval;
                     bestTau[0] = gsl_vector_get(sim->x, 0);
                     bestTau[1] = gsl_vector_get(sim->x, 1);
