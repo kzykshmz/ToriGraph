@@ -1,15 +1,21 @@
-# ToriGraph - Build and Installation Guide
+# Building ToriGraph from source
 
-Most end users should install the prebuilt Windows installer or portable ZIP (see [README.md](README.md#installation-windows)).
-This guide covers building ToriGraph from source with **CMake** (the only supported build system; legacy qmake files were removed), packaging Windows distributions, and installing the Python SDK.
+For developers who build ToriGraph, package it or install the Python SDK from this repository. If you only want to use ToriGraph, take the installer: see [README.md](README.md#install).
 
----
+- [1. Requirements](#1-requirements)
+- [2. Building on Windows](#2-building-on-windows)
+- [3. Linux & macOS build notes](#3-linux--macos-build-notes)
+- [4. CMake options](#4-cmake-options)
+- [5. Version](#5-version)
+- [6. Installer and portable ZIP](#6-installer-and-portable-zip)
+- [7. Python SDK](#7-python-sdk)
+- [8. License](#8-license)
 
 ## 1. Requirements
 
 - **CMake** >= 3.16 and a **C++17** compiler (Visual Studio 2022 MSVC x64 on Windows; GCC/Clang on Linux/macOS)
 - **Qt 5.15** (`Core`, `Gui`, `Widgets`, `Svg`, `Network`, `PrintSupport`, `Xml`, `OpenGL`, `LinguistTools`)
-- **GSL** (linked with **netlib** BLAS or **OpenBLAS**; do **not** redistribute Intel MKL — see [Section 6](#6-windows-installer--portable-zip-packaging))
+- **GSL** (linked with **netlib** BLAS or **OpenBLAS**; do **not** redistribute Intel MKL — see [section 6](#6-installer-and-portable-zip))
 - **muParser**
 - **zlib** >= 1.2.11
 - **Git submodules** `3rdparty/qwt5-qt5` and `3rdparty/liborigin`:
@@ -19,13 +25,11 @@ This guide covers building ToriGraph from source with **CMake** (the only suppor
   git submodule update --init --recursive
   ```
 
----
-
 ## 2. Building on Windows
 
-### Option A: `micromamba` `.deps` + `scripts/dev.ps1` / `CMakePresets.json` (Recommended)
+### Option A: `micromamba` and `scripts/dev.ps1` (recommended)
 
-This is the exact setup used by GitHub Actions CI ([.github/workflows/main.yml](.github/workflows/main.yml)) and [`scripts/dev.ps1`](scripts/dev.ps1). It handles Visual Studio 2022 `vcvars64.bat`, `VSLANG=1033` + CP932 `/showIncludes` decoding on Japanese Windows, `sccache`, precompiled headers (PCH), and Qt runtime DLL paths automatically.
+CI uses the same setup. [`scripts/dev.ps1`](scripts/dev.ps1) finds Visual Studio 2022, sets the paths to the Qt DLLs and avoids the problems of a Japanese MSVC.
 
 1. Create a conda-forge environment with `micromamba` (using **netlib** BLAS, not MKL):
    ```powershell
@@ -66,9 +70,7 @@ cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release `
 cmake --build build --target scidavis explin exp_saturation fitRational0 fitRational1 planck_wavelength --parallel
 ```
 
----
-
-## 3. Linux & macOS Build Notes
+## 3. Linux & macOS build notes
 
 Core plotting, fitting, `.sciprj`/`.opju`/`.xlsx` support, and the Python SDK build on Linux and macOS with Qt 5.15, GSL, muParser, and zlib:
 
@@ -88,9 +90,7 @@ cmake --build build --parallel
   - `scidavis_ole_test` automated C++ regression suite executable (`WIN32` only)
 - **EPS / PS export**: EPS/PostScript export is **not supported** in Qt 5 builds (removed from `ImageExportDialog` because Qt 5 does not support writing EPS directly; use PDF or SVG instead).
 
----
-
-## 4. CMake Options
+## 4. CMake options
 
 | Option | Default (`CMakeLists.txt`) | Preset / `dev.ps1` | Description |
 | --- | --- | --- | --- |
@@ -106,24 +106,18 @@ cmake --build build --parallel
 | `SEARCH_FOR_UPDATES` | `ON` | `ON` | Enable built-in GitHub Releases update checks (`Network` Qt component + `SEARCH_FOR_UPDATES` definition). |
 | `DOWNLOAD_LINKS` | `ON` | `ON` | Enable download links in Help menus (`DOWNLOAD_LINKS` definition). |
 
----
+## 5. Version
 
-## 5. Version Single Source of Truth (SSOT)
+Set the version and the release date in the top-level [`CMakeLists.txt`](CMakeLists.txt), and nowhere else:
 
-The version is defined once in the top-level [`CMakeLists.txt`](CMakeLists.txt):
+```cmake
+project( scidavis VERSION x.y.z ... )
+set( TORIGRAPH_RELEASE_DATE "YYYY-MM-DD" )
+```
 
-- `project( scidavis VERSION x.y.z ... )`
-- `set( TORIGRAPH_RELEASE_DATE "YYYY-MM-DD" )`
+Then write the same version in [`python/torigraph/__init__.py`](python/torigraph/__init__.py) (`__version__`). CMake and `python scripts/check_version.py` report an error if the two differ. `version.cpp`, the appdata file and the installer take the version from CMake.
 
-From this single source:
-
-- `libscidavis/src/version.cpp` is generated at configure time from `libscidavis/src/version.cpp.in` (do not commit a hand-written `version.cpp`).
-- `scidavis/scidavis.appdata.xml` and the Windows installer receive the version automatically.
-- [`python/torigraph/__init__.py`](python/torigraph/__init__.py) stores `__version__` (and `python/pyproject.toml` reads it dynamically), which must match `CMakeLists.txt`. Both CMake configure and `python scripts/check_version.py` fail on mismatch.
-
----
-
-## 6. Windows Installer & Portable ZIP Packaging
+## 6. Installer and portable ZIP
 
 After building the Release targets (`scidavis` and `fitPlugins`), package the Windows distribution with:
 
@@ -141,9 +135,7 @@ This script:
 > [!WARNING]
 > **Intel MKL is strictly prohibited in redistributions.** `scripts/build-windows-installer.ps1` inspects `libcblas.dll`, `libblas.dll`, and `liblapack.dll` and aborts if any references `mkl_rt`. Always build release environments against netlib BLAS (`libblas=*=*netlib` / `libcblas=*=*netlib`) or OpenBLAS.
 
----
-
-## 7. Python SDK Installation
+## 7. Python SDK
 
 Install the pure-Python JSON-RPC 2.0 SDK (`torigraph`) in editable or standard mode:
 
@@ -157,8 +149,6 @@ pip install -e "./python[dev]"
 
 On Windows, [`scripts/install-python-sdk.ps1`](scripts/install-python-sdk.ps1) (invoked automatically by the Inno Setup installer) locates Python 3.8+ (`py -3`, `python`, `python3`) and installs either a bundled wheel (`python/wheels/torigraph-*.whl`) or `./python`. It also supports `-Uninstall` and `-PythonExe <path>`.
 
----
-
 ## 8. License
 
-ToriGraph's source code is distributed under the **GNU General Public License v2.0 or later (`GPL-2.0-or-later`)**; see [`LICENSE`](LICENSE). Binary distributions link against GPL-3.0-or-later / LGPL-3.0 libraries (such as GSL, Qt 5, and liborigin) and are therefore distributed under **GPL-3.0-or-later**; see [`LICENSE-GPL-3.0.txt`](LICENSE-GPL-3.0.txt) and [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+The source code is under GPL-2.0-or-later. Binaries are under GPL-3.0-or-later, because they are linked with GSL, Qt 5 and liborigin. See [License and trademarks](docs/licensing.md).

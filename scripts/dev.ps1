@@ -474,8 +474,11 @@ switch ($Action) {
         Invoke-Checked "Check Static Hygiene Rules" {
             python scripts/check_static_hygiene.py
         }
+        Invoke-Checked "Check Documentation" {
+            python scripts/check_docs.py
+        }
         Invoke-Checked "Run Ruff Linter on Python SDK & Scripts" {
-            python -m ruff check --config python/pyproject.toml python scripts/check_version.py scripts/check_ja_glossary.py scripts/check_static_hygiene.py
+            python -m ruff check --config python/pyproject.toml python scripts/check_version.py scripts/check_ja_glossary.py scripts/check_static_hygiene.py scripts/check_docs.py
         }
     }
     "format" {
