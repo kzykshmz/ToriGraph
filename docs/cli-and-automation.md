@@ -23,7 +23,7 @@ ToriGraph [options] [file_name]
 | `-a`, `--about` | — | Show the About dialog and exit `0` (when passed as the sole argument without `--headless`). |
 | `-l=XX`, `--lang=XX` | `XX` (`en`, `ja`, ...) | Start ToriGraph in the specified UI language (`en` or `ja`). |
 | `--ui-style` | `gui_1_0_0` \| `torigraph` | Launch with **`GUI 1.0.0`** (default classic menu + 4-edge toolbar UI) or **ToriGraph Ribbon UI** (`torigraph`). Accepts `--ui-style <value>` or `--ui-style=<value>`. |
-| `-m`, `--manual` | — | Open the ToriGraph quick guide / manual in a standalone window. |
+| `-m`, `--manual` | — | Open the ToriGraph quick guide (the page behind `F1`) in the default browser and exit `0` (when passed as the sole argument without `--headless`). |
 | `-x`, `--execute` | `<script>` | Execute the script file given as the `[file_name]` argument. |
 | `--headless` | — | Run without a visible GUI window for Python automation. Disables user settings persistence, disables crash-recovery prompts, initializes clipboard-only OLE on Windows, and starts a local JSON-RPC 2.0 server. |
 | `--rpc-port` | `<port>` (`0–65535`) | Bind a loopback (`127.0.0.1`) JSON-RPC 2.0 TCP server to `<port>` (`0` = ephemeral OS-assigned port). Accepts `--rpc-port <port>` or `--rpc-port=<port>`. |
@@ -38,7 +38,7 @@ ToriGraph [options] [file_name]
 
 | Code | Meaning |
 | :--- | :--- |
-| `0` | Normal exit (`--version`, `--help`, `--about`, normal GUI shutdown, or `--headless --run-python` script exiting `0`). |
+| `0` | Normal exit (`--version`, `--help`, `--about`, `--manual`, normal GUI shutdown, or `--headless --run-python` script exiting `0`). |
 | `2` | CLI validation or RPC startup error: invalid `--rpc-port` value (non-integer or outside `0–65535`), missing flag value (`--rpc-port`, `--rpc-port-file`, `--rpc-pipe`, `--run-python`, `--ui-style`), failure to bind the requested RPC pipe/TCP port, or failure to write `--rpc-port-file`. |
 | `<script rc>` / `1` | Under `--headless --run-python`, ToriGraph exits with the Python child process's exit code (or `1` on abnormal termination or interpreter launch failure). |
 

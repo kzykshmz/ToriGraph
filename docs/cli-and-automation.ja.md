@@ -23,7 +23,7 @@ ToriGraph [options] [file_name]
 | `-a`, `--about` | — | バージョン情報ダイアログを表示して終了コード `0` で終了（`--headless` なしの単独指定時）。 |
 | `-l=XX`, `--lang=XX` | `XX` (`en`, `ja`, ...) | 指定した UI 言語（`en` または `ja`）で起動します。 |
 | `--ui-style` | `gui_1_0_0` \| `torigraph` | **`GUI 1.0.0`**（既定のクラシックメニュー＋四辺ツールバー UI）または **ToriGraph リボン UI**（`torigraph`）で起動します。`--ui-style <値>` と `--ui-style=<値>` の両形式に対応しています。 |
-| `-m`, `--manual` | — | クイックガイド / マニュアルを独立ウィンドウで開きます。 |
+| `-m`, `--manual` | — | クイックガイド（`F1` と同じページ）を既定のブラウザで開いて終了コード `0` で終了（`--headless` なしの単独指定時）。 |
 | `-x`, `--execute` | `<script>` | `[file_name]` に指定したスクリプトファイルを実行します。 |
 | `--headless` | — | Python 自動化向けに GUI ウィンドウを表示せず起動します。設定の保存やクラッシュ復旧ダイアログを無効化し、Windows ではクリップボード専用 OLE を初期化してローカル JSON-RPC 2.0 サーバーを起動します。 |
 | `--rpc-port` | `<port>` (`0–65535`) | ループバック（`127.0.0.1`）の JSON-RPC 2.0 TCP サーバーを指定ポートへバインドします（`0` は OS 自動割り当て）。`--rpc-port <port>` / `--rpc-port=<port>` 両対応。 |
@@ -38,7 +38,7 @@ ToriGraph [options] [file_name]
 
 | コード | 意味 |
 | :--- | :--- |
-| `0` | 正常終了（`--version`、`--help`、`--about`、通常終了、または `--headless --run-python` スクリプトが `0` で終了）。 |
+| `0` | 正常終了（`--version`、`--help`、`--about`、`--manual`、通常終了、または `--headless --run-python` スクリプトが `0` で終了）。 |
 | `2` | CLI 引数検証または RPC 起動エラー（不正な `--rpc-port`、引数値の欠落、`--rpc-pipe` / TCP ポートのバインド失敗、`--rpc-port-file` 書き込み失敗）。 |
 | `<script rc>` / `1` | `--headless --run-python` 実行時、Python 子プロセスの終了コードをそのまま返します（異常終了や起動失敗時は `1`）。 |
 

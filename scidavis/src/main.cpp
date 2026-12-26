@@ -432,14 +432,17 @@ int main(int argc, char **argv)
     ToriGraphCrash::installCrashHandler();
     ToriGraphCrash::runCrashSelfTestIfRequested(); // TORIGRAPH_CRASH_SELFTEST only
 
-    // -h/--help and -a/--about are answered before any OLE registration or window creation,
-    // and leave through a normal return (no ::exit() that would skip OLE shutdown).
+    // -h/--help, -a/--about and -m/--manual are answered before any OLE registration or window
+    // creation, and leave through a normal return (no ::exit() that would skip OLE shutdown).
     {
         const bool wantHelp = filteredArgs.contains(QStringLiteral("-h"))
                 || filteredArgs.contains(QStringLiteral("--help"));
         const bool wantAbout = !headlessMode && filteredArgs.count() == 1
                 && (filteredArgs[0] == QStringLiteral("-a")
                     || filteredArgs[0] == QStringLiteral("--about"));
+        const bool wantManual = !headlessMode && filteredArgs.count() == 1
+                && (filteredArgs[0] == QStringLiteral("-m")
+                    || filteredArgs[0] == QStringLiteral("--manual"));
         if (wantHelp) {
             QString s = QStringLiteral("\n") + QObject::tr("Usage") + QStringLiteral(": ToriGraph [")
                     + QObject::tr("options") + QStringLiteral("] [") + QObject::tr("file")
@@ -498,6 +501,10 @@ int main(int argc, char **argv)
         if (wantAbout) {
             ModernUiTheme::applyModernTheme(&app);
             ApplicationWindow::about();
+            return 0;
+        }
+        if (wantManual) {
+            ApplicationWindow::showStandAloneManual();
             return 0;
         }
     }
