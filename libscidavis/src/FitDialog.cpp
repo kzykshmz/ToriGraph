@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FitDialog.h"
+#include "MuParserScript.h"
 #include "MyParser.h"
 #include "ApplicationWindow.h"
 #include "ColorButton.h"
@@ -331,7 +332,7 @@ bool evalScalarExpr(const QString &raw, double *out, QString *errMsg = nullptr)
             return true;
         } catch (mu::ParserError &e) {
             if (localErr)
-                *localErr = QStringFromString(e.GetMsg());
+                *localErr = formatMuParserError(e);
             return false;
         }
     };

@@ -42,6 +42,9 @@ class QByteArray;
 class QDateTime;
 class Column;
 
+//! The parser's message in the language of the user interface.
+QString formatMuParserError(const mu::ParserError &e);
+
 class MuParserScript : public Script
 {
     Q_OBJECT

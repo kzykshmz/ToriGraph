@@ -1727,6 +1727,8 @@ void MultiLayer::setPageViewMode(bool enabled)
         && canvas->height() >= 80) {
         d_base_page_px = QSize(qMax(80, qRound(canvas->width() / d_page_zoom)),
                                qMax(80, qRound(canvas->height() / d_page_zoom)));
+        d_page_width_val = d_base_page_px.width();
+        d_page_height_val = d_base_page_px.height();
     }
     d_page_view_mode = enabled;
     setPageBackgroundColor(d_page_view_mode && !d_page_bg_color.isValid() ? QColor("#FFFFFF")
@@ -2176,6 +2178,16 @@ void MultiLayer::setPageSizePhysical(double widthVal, double heightVal, PageUnit
     emit modifiedPlot();
 }
 
+QSizeF MultiLayer::currentPageSize() const
+{
+    if (d_page_unit != UnitPx)
+        return QSizeF(d_page_width_val, d_page_height_val);
+    const bool followsWindow = !d_page_view_mode && qAbs(d_page_zoom - 1.0) <= 1e-4;
+    if (followsWindow && canvas && canvas->width() >= 80 && canvas->height() >= 80)
+        return QSizeF(canvas->size());
+    return QSizeF(d_base_page_px);
+}
+
 int MultiLayer::pageDpi() const
 {
     return d_page_dpi;
@@ -2323,14 +2335,14 @@ void MultiLayer::showPageSetupDialog()
     QDoubleSpinBox *spinW = new QDoubleSpinBox(grpPreset);
     spinW->setRange(1.0, 10000.0);
     spinW->setDecimals(2);
-    spinW->setValue(d_page_width_val);
+    spinW->setValue(currentPageSize().width());
     grid->addWidget(spinW, 2, 1, 1, 2);
 
     grid->addWidget(new QLabel(tr("Height:"), grpPreset), 3, 0);
     QDoubleSpinBox *spinH = new QDoubleSpinBox(grpPreset);
     spinH->setRange(1.0, 10000.0);
     spinH->setDecimals(2);
-    spinH->setValue(d_page_height_val);
+    spinH->setValue(currentPageSize().height());
     grid->addWidget(spinH, 3, 1, 1, 2);
 
     grid->addWidget(new QLabel(tr("Resolution (DPI):"), grpPreset), 4, 0);
@@ -2464,8 +2476,8 @@ void MultiLayer::showPageSetupDialog()
         comboPreset->setCurrentIndex(0);
         comboUnit->setCurrentIndex(comboUnit->findData(int(d_page_unit)));
         lastUnit = d_page_unit;
-        spinW->setValue(d_page_width_val);
-        spinH->setValue(d_page_height_val);
+        spinW->setValue(currentPageSize().width());
+        spinH->setValue(currentPageSize().height());
         spinZoom->setValue(d_page_zoom * 100.0);
     };
     QObject::connect(btnFitPage, &QPushButton::clicked, dlg, [&]() {
@@ -2491,16 +2503,37 @@ void MultiLayer::showPageSetupDialog()
         const PageUnit u = PageUnit(comboUnit->currentData().toInt());
         QColor bg = btnBg->color();
         bg.setAlpha(chkTransparentBg->isChecked() ? 0 : 255);
-        setPageBackgroundColor(bg);
-        setPageViewMode(chkPageView->isChecked());
+        // Only what was changed: setting the same values again would lay out the page anew.
+        if (bg != d_page_bg_color)
+            setPageBackgroundColor(bg);
+        if (chkPageView->isChecked() != d_page_view_mode)
+            setPageViewMode(chkPageView->isChecked());
         setPageZoom(spinZoom->value() / 100.0);
         // The boxes round to 0.01: a page they show unchanged (after a fit, say) is not set
         // again, which would lay the panels out once more.
-        const bool sameSize = u == d_page_unit && qAbs(spinW->value() - d_page_width_val) < 0.006
-                && qAbs(spinH->value() - d_page_height_val) < 0.006
+        const QSizeF now = currentPageSize();
+        const bool sameSize = u == d_page_unit && qAbs(spinW->value() - now.width()) < 0.006
+                && qAbs(spinH->value() - now.height()) < 0.006
                 && spinDpi->value() == d_page_dpi;
-        if (!sameSize)
-            setPageSizePhysical(spinW->value(), spinH->value(), u, spinDpi->value());
+        if (!sameSize) {
+            const QSizeF wanted(spinW->value(), spinH->value());
+            setPageSizePhysical(wanted.width(), wanted.height(), u, spinDpi->value());
+            const QSizeF got = currentPageSize();
+            if (u == UnitPx
+                && (qAbs(got.width() - wanted.width()) > 2.0
+                    || qAbs(got.height() - wanted.height()) > 2.0)) {
+                spinW->setValue(got.width());
+                spinH->setValue(got.height());
+                ApplicationWindow *app = findMultiLayerApp(this);
+                if (app && app->statusBar())
+                    app->statusBar()->showMessage(
+                            tr("A page in px follows its window and is now %1 x %2 px. Turn on "
+                               "Page View Mode or use mm to set the size exactly.")
+                                    .arg(got.width())
+                                    .arg(got.height()),
+                            10000);
+            }
+        }
         anyApplied = true;
     };
 

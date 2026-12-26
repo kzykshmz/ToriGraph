@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "MultiPeakFit.h"
+#include "MultiLayer.h"
 #include "ApplicationWindow.h"
 #include "Graph.h"
 #include "Plot.h"
@@ -2678,6 +2679,9 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
     if (!d_doublet_constraints.isEmpty())
         applyDoubletConstraints(effPar);
 
+    MultiLayer *ml = d_graph->multiLayerParent();
+    const QString beforeSnap = ml ? ml->captureUndoSnapshot() : QString();
+
     std::vector<double> X(d_points);
     std::vector<double> Y(d_points);
     int i, j;
@@ -2826,6 +2830,8 @@ void MultiPeakFit::generateFitCurve(const vector<double> &par)
     d_graph->replot();
 
     gsl_matrix_free(m);
+    if (ml && !beforeSnap.isEmpty())
+        ml->pushUndoSnapshot(tr("Fit Curve"), beforeSnap);
 }
 
 void MultiPeakFit::evalSinglePeakMetrics(PeakProfile prof, double signedRawA, double w,

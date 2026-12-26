@@ -49,7 +49,7 @@ void dismissPlotThisDataBar(Table *table);
 bool fitWindowToAvailableScreen(QWidget *window, const QRect &available = QRect());
 
 //! Install the application-wide filter that passes every dialog through
-//! fitWindowToAvailableScreen() when it is polished and shown.
+//! fitWindowToAvailableScreen() when it is shown.
 void installDialogScreenFit();
 
 //! Available bounds for in-window popups (mini-toolbar), excluding docked side panels.

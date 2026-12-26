@@ -15,14 +15,27 @@
 #include "FirstRunGuide.h"
 #include "GraphInspectorDock.h"
 #include "InterpolationDialog.h"
+#include "LayerDialog.h"
+#include "Legend.h"
 #include "ModernUiTheme.h"
+#include "MultiPeakFit.h"
 #include "OriginStyleUiManager.h"
+#include "PythonAutomationServer.h"
+#include "RecalcEngine.h"
 #include "SafeModalDialog.h"
 #include "SmoothCurveDialog.h"
+#include "UsageLog.h"
 
 #include <QColorDialog>
+#include <QDialogButtonBox>
+#include <QKeyEvent>
+#include <QJsonObject>
+#include <QMdiArea>
 #include <QMenu>
+#include <QScreen>
+#include <QScrollArea>
 #include <QStyleOptionButton>
+#include <QTabBar>
 #include <QToolBar>
 #include <QToolButton>
 
@@ -391,6 +404,434 @@ void japaneseTexts228(ApplicationWindow *w)
                  "228f: DC offset label not translated");
     }
 }
+
+MultiLayer *samplePlot228(ApplicationWindow *w, const QString &name)
+{
+    Table *t = w->newTable(name, 11, 2);
+    for (int r = 0; r < 11; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, 3.0 * r + 5.0);
+    }
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::LineSymbols);
+    w->activateSubWindow(ml);
+    pump228();
+    return ml;
+}
+
+// 228g: a dialog taller than the screen opens in a scroll area. The fit used to replace the
+// dialog's layout while Qt was activating it, which crashed the application.
+void tallDialogs228(ApplicationWindow *w)
+{
+    auto check = [](QDialog *dlg, QDialogButtonBox *box, const char *how) {
+        const QRect screen = dlg->screen()->availableGeometry();
+        auto *scroll = dlg->findChild<QScrollArea *>(QStringLiteral("ToriScreenFitScrollArea"));
+        const bool ok = scroll && scroll->isVisible() && scroll->widget()->isVisible()
+                && dlg->height() <= screen.height() && box->isVisible()
+                && !scroll->isAncestorOf(box)
+                && dlg->rect().contains(QRect(box->mapTo(dlg, QPoint(0, 0)), box->size()));
+        check228(ok, qPrintable(QStringLiteral("228g: tall dialog, %1").arg(QLatin1String(how))));
+    };
+    for (bool grid : { false, true }) {
+        for (bool modal : { true, false }) {
+            QDialog dlg(w);
+            auto *content = new QWidget(&dlg);
+            auto *contentLayout = new QVBoxLayout(content);
+            for (int i = 0; i < 120; ++i)
+                contentLayout->addWidget(new QLabel(QString::number(i)));
+            auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+            if (grid) {
+                auto *l = new QGridLayout(&dlg);
+                l->addWidget(content, 0, 0, 1, 2);
+                l->addWidget(box, 1, 0, 1, 2);
+            } else {
+                auto *l = new QVBoxLayout(&dlg);
+                l->addWidget(content);
+                l->addWidget(box);
+            }
+            if (modal) {
+                QTimer::singleShot(150, &dlg, [&]() {
+                    check(&dlg, box, "exec");
+                    dlg.reject();
+                });
+                dlg.exec();
+            } else {
+                dlg.show();
+                pump228(120);
+                check(&dlg, box, "show");
+            }
+        }
+    }
+}
+
+// 228h: Page Setup, the Plot Details page tab and the inspector show the page as it is; OK without
+// a change leaves it alone, and a px size that the window does not allow is shown as achieved.
+void pageSize228(ApplicationWindow *w)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Page228"));
+    QWidget *canvas = ml->canvasWidget();
+    const QSize before = canvas->size();
+    check228(before != QSize(640, 640), "228h: setup (the page follows the window)");
+    auto shown = [](QDialog *d) {
+        const QList<QDoubleSpinBox *> s = d->findChildren<QDoubleSpinBox *>();
+        return QSizeF(s.value(0)->value(), s.value(1)->value());
+    };
+    auto button = [](QDialog *d, const QString &text) {
+        for (QPushButton *b : d->findChildren<QPushButton *>())
+            if (b->text() == text)
+                return b;
+        return static_cast<QPushButton *>(nullptr);
+    };
+    QSizeF first, typed;
+    QTimer::singleShot(150, w, [&]() {
+        auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!d)
+            return;
+        first = shown(d);
+        if (QPushButton *ok = button(d, MultiLayer::tr("&OK")))
+            ok->click();
+        else
+            d->reject();
+    });
+    ml->showPageSetupDialog();
+    pump228();
+    check228(first == QSizeF(before), "228h: Page Setup does not show the real page size");
+    check228(canvas->size() == before, "228h: OK without a change resized the page");
+
+    PythonAutomationServer srv(w);
+    const QJsonObject page =
+            srv.handleRpcRequest(
+                       QJsonObject{ { "jsonrpc", "2.0" },
+                                    { "id", 1 },
+                                    { "method", "graph.get_info" },
+                                    { "params", QJsonObject{ { "graph", ml->name() } } } })
+                    .value(QStringLiteral("result"))
+                    .toObject();
+    check228(page.value(QStringLiteral("page_width")).toDouble() == before.width()
+                     && page.value(QStringLiteral("page_height")).toDouble() == before.height(),
+             "228h: graph.get_info does not report the real page size");
+
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    auto *pw = dock->findChild<QDoubleSpinBox *>(QStringLiteral("InspectorPageWidth"));
+    auto *ph = dock->findChild<QDoubleSpinBox *>(QStringLiteral("InspectorPageHeight"));
+    dock->setTargetMultiLayer(ml, true);
+    pump228();
+    check228(pw && ph && pw->value() == before.width() && ph->value() == before.height(),
+             "228h: the inspector does not show the real page size");
+
+    QTimer::singleShot(150, w, [&]() {
+        auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!d)
+            return;
+        const QList<QDoubleSpinBox *> s = d->findChildren<QDoubleSpinBox *>();
+        s.at(0)->setValue(5000.0);
+        s.at(1)->setValue(400.0);
+        if (QPushButton *apply = button(d, MultiLayer::tr("&Apply")))
+            apply->click();
+        typed = shown(d);
+        d->reject();
+    });
+    ml->showPageSetupDialog();
+    pump228();
+    check228(typed.width() < 5000.0 && typed == QSizeF(canvas->size()),
+             "228h: a size the window limited stays in Page Setup as typed");
+
+    // Page view fixes the page at the size it has.
+    const QSize now = canvas->size();
+    ml->setPageViewMode(true);
+    check228(ml->pageWidthPhysical() == now.width() && ml->pageHeightPhysical() == now.height(),
+             "228h: Page View Mode took another page size");
+    ml->askOnCloseEvent(false);
+}
+
+// 228i: once an inspector field has applied its text, Undo reverts the graph, not the text only.
+void inspectorUndo228(ApplicationWindow *w)
+{
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Undo228"));
+    // Undo rebuilds the layers, so the graph is looked up each time.
+    auto graph = [ml]() { return ml->activeGraph(); };
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    dock->show();
+    dock->setCollapsedRail(false);
+    dock->setTargetMultiLayer(ml, true);
+    dock->switchToInspectorPage(GraphInspectorDock::PageTabAxis);
+    pump228();
+    auto axisMax = [graph]() { return graph()->plotWidget()->axisScaleDiv(QwtPlot::xBottom)->upperBound(); };
+    const double max0 = axisMax();
+    const QString text0 = QString::number(max0);
+    QLineEdit *field = nullptr;
+    for (QLineEdit *e : dock->findChildren<QLineEdit *>())
+        if (e->isVisible() && e->text() == text0)
+            field = e;
+    check228(field != nullptr, "228i: no field with the axis maximum");
+    if (field) {
+        QApplication::setActiveWindow(w);
+        field->setFocus();
+        auto key = [&](int k, Qt::KeyboardModifiers m, const QString &text) {
+            QKeyEvent press(QEvent::KeyPress, k, m, text);
+            QApplication::sendEvent(QApplication::focusWidget(), &press);
+            pump228(30);
+        };
+        // As Qt does it: a key that the focused widget does not claim goes to the menu shortcut.
+        auto shortcut = [&](int k, QAction *action) {
+            QKeyEvent over(QEvent::ShortcutOverride, k, Qt::ControlModifier);
+            over.ignore();
+            QApplication::sendEvent(QApplication::focusWidget(), &over);
+            if (over.isAccepted())
+                key(k, Qt::ControlModifier, QString());
+            else
+                action->trigger();
+            pump228();
+        };
+        check228(QApplication::focusWidget() == field, "228i: setup (focus)");
+        auto *undo = w->findChild<QAction *>(QStringLiteral("actionUndo"));
+        auto *redo = w->findChild<QAction *>(QStringLiteral("actionRedo"));
+        auto type15 = [&]() {
+            field->setFocus();
+            field->selectAll();
+            key(Qt::Key_1, Qt::NoModifier, QStringLiteral("1"));
+            key(Qt::Key_5, Qt::NoModifier, QStringLiteral("5"));
+        };
+        // Text that was not applied yet is undone in the field.
+        type15();
+        shortcut(Qt::Key_Z, undo);
+        check228(axisMax() == max0 && field->text() != QLatin1String("15"),
+                 "228i: Ctrl+Z while typing must undo the typing");
+        dock->setTargetMultiLayer(ml, true);
+        for (int viaToolbar = 0; viaToolbar < 2; ++viaToolbar) {
+            type15();
+            key(Qt::Key_Return, Qt::NoModifier, QStringLiteral("\r"));
+            check228(axisMax() == 15.0, "228i: setup (typed maximum)");
+            if (viaToolbar) {
+                undo->trigger();
+                pump228();
+            } else {
+                shortcut(Qt::Key_Z, undo);
+            }
+            check228(axisMax() == max0 && field->text() == text0,
+                     viaToolbar ? "228i: the first toolbar Undo did not revert the graph"
+                                : "228i: the first Ctrl+Z did not revert the graph");
+            shortcut(Qt::Key_Y, redo);
+            check228(axisMax() == 15.0, "228i: Ctrl+Y did not redo the graph change");
+            shortcut(Qt::Key_Z, undo);
+        }
+        // A spin box has no text to undo after a step: the key goes to the graph.
+        auto *size = dock->findChild<QDoubleSpinBox *>(QStringLiteral("InspectorAxisTitleSize"));
+        check228(size != nullptr, "228i: no axis title size box");
+        if (size) {
+            const double pt0 = graph()->axisTitleFont(QwtPlot::xBottom).pointSizeF();
+            size->setFocus();
+            size->stepUp();
+            pump228();
+            check228(graph()->axisTitleFont(QwtPlot::xBottom).pointSizeF() != pt0, "228i: setup (step)");
+            shortcut(Qt::Key_Z, undo);
+            check228(graph()->axisTitleFont(QwtPlot::xBottom).pointSizeF() == pt0,
+                     "228i: Ctrl+Z in a spin box did not revert the graph");
+        }
+    }
+    ml->askOnCloseEvent(false);
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+}
+
+// 228j: undoing a preset also takes back the view zoom the preset chose; a zoom the user chose
+// stays.
+void presetUndoZoom228(ApplicationWindow *w)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Zoom228"));
+    for (const char *id : { "isij_85mm", "slide_28pt" }) {
+        const double z0 = ml->pageZoom();
+        const QSize page0 = ml->canvasWidget()->size();
+        check228(ml->applyStylePresetById(QLatin1String(id)), "228j: preset");
+        pump228();
+        const double z1 = ml->pageZoom();
+        check228(qAbs(z1 - z0) > 0.05, "228j: setup (the preset zooms)");
+        ml->undoStack()->undo();
+        pump228();
+        check228(qAbs(ml->pageZoom() - z0) < 1e-6 && ml->canvasWidget()->size() == page0,
+                 qPrintable(QStringLiteral("228j: Undo of %1 left the zoom at %2")
+                                    .arg(QLatin1String(id))
+                                    .arg(ml->pageZoom())));
+        ml->undoStack()->redo();
+        pump228();
+        check228(qAbs(ml->pageZoom() - z1) < 1e-6, "228j: Redo lost the preset's zoom");
+        ml->undoStack()->undo();
+        pump228();
+    }
+    ml->applyStylePresetById(QStringLiteral("isij_85mm"));
+    ml->setPageZoom(1.2); // by the user
+    ml->undoStack()->undo();
+    pump228();
+    check228(qAbs(ml->pageZoom() - 1.2) < 1e-6, "228j: Undo changed the zoom the user chose");
+    ml->askOnCloseEvent(false);
+}
+
+// 228k: the recalculation badge keeps off the notes of the graph and is translated.
+void recalcBadge228(ApplicationWindow *w, const QString &lang)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Badge228"));
+    Graph *g = ml->activeGraph();
+    Table *t = w->table(QStringLiteral("Badge228"));
+    RecalcManager *mgr = RecalcManager::instance(w);
+    mgr->registerLink(w, g, t, g->analysableCurvesList().value(0), QStringLiteral("BadgeFit228"),
+                      RecalcManager::OpLinearFit);
+    pump228();
+    QWidget *canvas = g->plotWidget()->canvas();
+    auto *badge = canvas->findChild<QPushButton *>(QStringLiteral("ToriGraphRecalcLockBadge"));
+    check228(badge && badge->isVisible(), "228k: no badge");
+    if (!badge)
+        return;
+    const QString want = lang == QLatin1String("ja") ? QString::fromUtf8("[自動 ✓]")
+                                                     : QString::fromUtf8("[Auto ✓]");
+    check228(badge->text() == want,
+             qPrintable(QStringLiteral("228k (%1): badge text %2").arg(lang, badge->text())));
+    Legend *note = g->newLegend(QStringLiteral("Gauss (Condition A)\nR = 0.99"));
+    auto covered = [&]() {
+        for (int id : g->textMarkerKeys())
+            if (Legend *l = g->textMarker(id))
+                if (l->isVisible() && l->rect().intersects(badge->geometry()))
+                    return true;
+        return false;
+    };
+    for (const QPoint &p : { QPoint(10, 10), QPoint(canvas->width() - 150, 10), QPoint(10, 10) }) {
+        note->setOrigin(p);
+        g->replot();
+        canvas->grab(); // the test desktop is hidden: nothing is painted by itself there
+        pump228();
+        check228(!covered() && canvas->rect().contains(badge->geometry()),
+                 "228k: the badge covers a note");
+    }
+    mgr->setGraphRecalcMode(g, RecalcManager::Disabled);
+    check228(badge->text() == (lang == QLatin1String("ja") ? QString::fromUtf8("[再計算オフ]")
+                                                           : QStringLiteral("[Recalc Off]")),
+             "228k: text of the switched-off badge");
+    ml->askOnCloseEvent(false);
+}
+
+// 228o: the parameter sheet of an analysis started from a graph stays behind the graph (outside a
+// workbook too), so that the next Undo or edit goes to the graph.
+void resultSheetBehind228(ApplicationWindow *w)
+{
+    MultiLayer *book = samplePlot228(w, QStringLiteral("Book228"));
+    Table *hiddenSheet = RecalcManager::createWorkbookResultSheet(
+            w, w->table(QStringLiteral("Book228")), QStringLiteral("FitNL"), 3, 2, QString(), false);
+    pump228();
+    check228(hiddenSheet && hiddenSheet->isHidden() && w->activeWindow() == book,
+             "228o: setup (hidden result sheet)");
+    // When the application gets the focus back (the fit dialog was closed), Qt activates the last
+    // window of this list, hidden or not.
+    const QList<QMdiSubWindow *> order = w->findChild<QMdiArea *>()->subWindowList(
+            QMdiArea::ActivationHistoryOrder);
+    check228(!order.isEmpty() && order.last() == book,
+             "228o: the hidden result sheet is next to become the active window");
+    book->askOnCloseEvent(false);
+
+    w->setUiStyle(ApplicationWindow::UiStyle::ToriGraph, false);
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Sheet228"));
+    Table *t = w->table(QStringLiteral("Sheet228"));
+    Table *kept = RecalcManager::createWorkbookResultSheet(w, t, QStringLiteral("FitNL"), 3, 2,
+                                                           QString(), false);
+    pump228();
+    check228(kept && w->activeWindow() == ml, "228o: the result sheet took the place of the graph");
+    Table *shown = RecalcManager::createWorkbookResultSheet(w, t, QStringLiteral("FitNL"), 3, 2,
+                                                            QString(), true);
+    pump228();
+    check228(shown && w->activeWindow() == shown, "228o: the requested sheet is not active");
+    ml->askOnCloseEvent(false);
+}
+
+// 228p: a peak fit is one Undo step of its graph, as the other fits are.
+void peakFitUndo228(ApplicationWindow *w)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Peak228"));
+    Table *t = w->table(QStringLiteral("Peak228"));
+    for (int r = 0; r < 11; ++r)
+        t->setCell(r, 1, 2.0 + 50.0 * std::exp(-0.3 * (r - 5.0) * (r - 5.0)));
+    pump228();
+    const int before = ml->activeGraph()->curves();
+    const int steps = ml->undoStack()->count();
+    {
+        MultiPeakFit fit(w, ml->activeGraph(), MultiPeakFit::Gauss, 1);
+        fit.setDataFromCurve(t->colName(1));
+        fit.fit();
+    }
+    pump228();
+    check228(ml->activeGraph()->curves() == before + 1, "228p: setup (fit curve)");
+    check228(ml->undoStack()->count() == steps + 1, "228p: the peak fit is not an Undo step");
+    ml->undoStack()->undo();
+    pump228();
+    check228(ml->activeGraph()->curves() == before, "228p: Undo left the fit curve");
+    ml->askOnCloseEvent(false);
+}
+
+// 228l: "text" in a tooltip does not give an entry the icon of the TeX / PDF export.
+void textIsNotTex228(ApplicationWindow *w)
+{
+    ModernUiTheme::upgradeAllWindowIcons(w);
+    auto image = [w](const char *name) {
+        auto *a = w->findChild<QAction *>(QLatin1String(name));
+        return a ? a->icon().pixmap(QSize(20, 20)).toImage() : QImage();
+    };
+    const QImage painter = image("actionFormatPainter");
+    check228(!painter.isNull() && painter != image("actionExportPDF"),
+             "228l: Format Painter shows the PDF export icon");
+    check228(painter == image("actionCopyGraphFormat"), "228l: Format Painter icon");
+}
+
+// 228m: every tab label of the usage records is readable at the default size.
+void usageTabs228(ApplicationWindow *w, const QString &lang)
+{
+    UsageSummaryDialog d(w);
+    d.show();
+    pump228();
+    auto *tabs = d.findChild<QTabWidget *>();
+    QTabBar *bar = tabs ? tabs->tabBar() : nullptr;
+    check228(bar && bar->count() == 4, "228m: tabs");
+    if (!bar)
+        return;
+    for (int i = 0; i < bar->count(); ++i)
+        check228(bar->rect().contains(bar->tabRect(i))
+                         && tabs->rect().contains(QRect(bar->mapTo(tabs, bar->tabRect(i).topLeft()),
+                                                        bar->tabRect(i).size())),
+                 qPrintable(QStringLiteral("228m (%1): cut off: %2").arg(lang, bar->tabText(i))));
+}
+
+// 228n: messages and labels that were English or misleading in the Japanese UI.
+void japaneseMessages228(ApplicationWindow *w)
+{
+    check228(ErrDialog::tr("Please select an error column.")
+                     == QString::fromUtf8("誤差の列を選択してください。"),
+             "228n: Add Error Bars message is English");
+    LayerDialog d(w);
+    QStringList titles;
+    for (QGroupBox *b : d.findChildren<QGroupBox *>())
+        titles << b->title();
+    check228(titles.contains(QString::fromUtf8("揃え"))
+                     && !titles.contains(QString::fromUtf8("文字揃え")),
+             qPrintable(QStringLiteral("228n: Arrange Layers groups: ") + joined228(titles)));
+
+    // The reason why a typed limit is refused.
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    FilterDialog filter(FFTFilter::LowPass, w);
+    filter.show();
+    pump228();
+    QString reason;
+    QTimer::singleShot(150, &filter, [&]() {
+        if (auto *box = qobject_cast<QMessageBox *>(QApplication::activeModalWidget())) {
+            reason = box->text();
+            box->reject();
+        }
+    });
+    if (auto *start = filter.findChild<QLineEdit *>())
+        start->setText(QStringLiteral("abc"));
+    for (QPushButton *b : filter.findChildren<QPushButton *>())
+        if (b->isDefault())
+            b->click();
+    check228(reason == QString::fromUtf8("不明な記述または構文エラー \"abc\" です。"),
+             qPrintable(QStringLiteral("228n: message for a limit that is no number: ") + reason));
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+}
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -409,6 +850,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         ApplicationWindow *w = window228(lang);
         if (lang == QLatin1String("ja")) {
             japaneseTexts228(w);
+            japaneseMessages228(w);
         } else {
             FilterDialog d(FFTFilter::BandBlock, w);
             check228(labels228(&d).contains(QStringLiteral("Subtract DC Offset")),
@@ -418,6 +860,15 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         dataMenu228(w);
         digitizer228(w, lang);
         guideCheckBox228(w);
+        usageTabs228(w, lang);
+        recalcBadge228(w, lang);
+        pageSize228(w);
+        inspectorUndo228(w);
+        presetUndoZoom228(w);
+        textIsNotTex228(w);
+        peakFitUndo228(w);
+        resultSheetBehind228(w);
+        tallDialogs228(w);
         if (lang == QLatin1String("en"))
             colorAlpha228(w);
         close228(w);

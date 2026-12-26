@@ -608,43 +608,42 @@ public:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        const QEvent::Type t = event->type();
-        if ((t == QEvent::Polish || t == QEvent::Show) && watched->isWidgetType()) {
+        // Not on Polish: Qt polishes a dialog from inside QLayout::activate() of the very layout
+        // that the fit replaces and deletes. Show comes before the window appears on screen.
+        if (event->type() == QEvent::Show && watched->isWidgetType()) {
             QWidget *w = static_cast<QWidget *>(watched);
             if (isScreenFitCandidate(w)) {
                 const QSize prevSz = w->size();
                 fitWindowToAvailableScreen(w);
-                if (t == QEvent::Show) {
-                    if (QDialog *dlg = qobject_cast<QDialog *>(w)) {
-                        if (dlg->windowModality() == Qt::ApplicationModal) {
-                            if (dlg->size() != prevSz) {
-                                QWidget *owner = dlg->parentWidget() ? dlg->parentWidget()->window()
-                                                                     : nullptr;
-                                QScreen *scr = (owner && owner->screen()) ? owner->screen()
-                                                                          : dlg->screen();
-                                if (!scr)
-                                    scr = QGuiApplication::primaryScreen();
-                                const QRect avail =
-                                        scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
-                                const QRect ownerRect =
-                                        (owner && owner->isVisible()) ? owner->frameGeometry()
-                                                                      : avail;
-                                const int minX = avail.left() + 8;
-                                const int maxX = qMax(minX, avail.right() - dlg->width() - 8);
-                                const int minY = avail.top() + 8;
-                                const int maxY = qMax(minY, avail.bottom() - dlg->height() - 8);
-                                dlg->move(qBound(minX, ownerRect.center().x() - dlg->width() / 2,
-                                                 maxX),
-                                          qBound(minY, ownerRect.center().y() - dlg->height() / 2,
-                                                 maxY));
-                            }
-                        } else if (!dlg->property("toriPositionedBesideGraph").toBool()
-                                   || dlg->size() != prevSz) {
-                            QObject *mlObj =
-                                    dlg->property("targetMultiLayerPtr").value<QObject *>();
-                            if (MultiLayer *ml = qobject_cast<MultiLayer *>(mlObj))
-                                ToriUx::positionDialogBesideGraph(dlg, ml, dlg->parentWidget());
+                if (QDialog *dlg = qobject_cast<QDialog *>(w)) {
+                    if (dlg->windowModality() == Qt::ApplicationModal) {
+                        if (dlg->size() != prevSz) {
+                            QWidget *owner = dlg->parentWidget() ? dlg->parentWidget()->window()
+                                                                 : nullptr;
+                            QScreen *scr = (owner && owner->screen()) ? owner->screen()
+                                                                      : dlg->screen();
+                            if (!scr)
+                                scr = QGuiApplication::primaryScreen();
+                            const QRect avail =
+                                    scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+                            const QRect ownerRect =
+                                    (owner && owner->isVisible()) ? owner->frameGeometry()
+                                                                  : avail;
+                            const int minX = avail.left() + 8;
+                            const int maxX = qMax(minX, avail.right() - dlg->width() - 8);
+                            const int minY = avail.top() + 8;
+                            const int maxY = qMax(minY, avail.bottom() - dlg->height() - 8);
+                            dlg->move(qBound(minX, ownerRect.center().x() - dlg->width() / 2,
+                                             maxX),
+                                      qBound(minY, ownerRect.center().y() - dlg->height() / 2,
+                                             maxY));
                         }
+                    } else if (!dlg->property("toriPositionedBesideGraph").toBool()
+                               || dlg->size() != prevSz) {
+                        QObject *mlObj =
+                                dlg->property("targetMultiLayerPtr").value<QObject *>();
+                        if (MultiLayer *ml = qobject_cast<MultiLayer *>(mlObj))
+                            ToriUx::positionDialogBesideGraph(dlg, ml, dlg->parentWidget());
                     }
                 }
             }

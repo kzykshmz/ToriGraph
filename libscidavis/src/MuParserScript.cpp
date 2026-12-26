@@ -1405,6 +1405,8 @@ bool validateCompiledFormulaTokens(const QString &expr, const mu::Parser &parser
     return true;
 }
 
+} // namespace
+
 QString formatMuParserError(const mu::ParserError &e)
 {
     const QString tok = QStringFromString(e.GetToken());
@@ -1433,8 +1435,6 @@ QString formatMuParserError(const mu::ParserError &e)
         return QStringFromString(e.GetMsg());
     }
 }
-
-} // namespace
 
 bool MuParserScript::translateLegacyFunctions(QString &input)
 {

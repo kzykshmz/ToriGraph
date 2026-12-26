@@ -27,6 +27,7 @@
  *                                                                         *
  ***************************************************************************/
 #include "FunctionDialog.h"
+#include "MuParserScript.h"
 #include "MyParser.h"
 #include "ApplicationWindow.h"
 #include "FunctionCurve.h"
@@ -269,7 +270,7 @@ bool FunctionDialog::acceptFunction()
         start = parser.Eval();
     } catch (mu::ParserError &e) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(0, tr("Start limit error"), formatMuParserError(e));
         if (!self)
             return false;
         boxFrom->setFocus();
@@ -281,7 +282,7 @@ bool FunctionDialog::acceptFunction()
         end = parser.Eval();
     } catch (mu::ParserError &e) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(0, tr("End limit error"), formatMuParserError(e));
         if (!self)
             return false;
         boxTo->setFocus();
@@ -338,7 +339,7 @@ bool FunctionDialog::acceptParametric()
         start = parser.Eval();
     } catch (mu::ParserError &e) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(0, tr("Start limit error"), formatMuParserError(e));
         if (!self)
             return false;
         boxParFrom->setFocus();
@@ -351,7 +352,7 @@ bool FunctionDialog::acceptParametric()
         end = parser.Eval();
     } catch (mu::ParserError &e) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(0, tr("End limit error"), formatMuParserError(e));
         if (!self)
             return false;
         boxParTo->setFocus();
@@ -412,7 +413,7 @@ bool FunctionDialog::acceptPolar()
         start = parser.Eval();
     } catch (mu::ParserError &e) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("Start limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(0, tr("Start limit error"), formatMuParserError(e));
         if (!self)
             return false;
         boxPolarFrom->setFocus();
@@ -425,7 +426,7 @@ bool FunctionDialog::acceptPolar()
         end = parser.Eval();
     } catch (mu::ParserError &e) {
         QPointer<FunctionDialog> self(this);
-        SafeModal::critical(0, tr("End limit error"), QStringFromString(e.GetMsg()));
+        SafeModal::critical(0, tr("End limit error"), formatMuParserError(e));
         if (!self)
             return false;
         boxPolarTo->setFocus();

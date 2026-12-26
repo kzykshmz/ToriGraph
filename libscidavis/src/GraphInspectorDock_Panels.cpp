@@ -664,6 +664,9 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                     return;
                 applyPageSize();
             });
+    // A half-typed size ("80" on the way to "800") must not resize the page.
+    d_spin_page_w_mm->setKeyboardTracking(false);
+    d_spin_page_h_mm->setKeyboardTracking(false);
     connect(d_spin_page_w_mm, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [applyPageSize](double) { applyPageSize(); });
     connect(d_spin_page_h_mm, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
@@ -873,6 +876,7 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
     d_edit_inset_ymax = new QLineEdit(d_inset_wrap);
     for (QLineEdit *ed : { d_edit_inset_xmin, d_edit_inset_xmax, d_edit_inset_ymin, d_edit_inset_ymax }) {
         wirePendingEditCue(ed);
+        dropTextUndoOnceApplied(ed);
         connect(ed, &QLineEdit::editingFinished, this, [this]() { applyInsetRoiFromUi(true); });
     }
     insetGrid->addWidget(d_lbl_inset_xmin, 0, 0);
@@ -1234,8 +1238,11 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_lbl_axis_step = new QLabel(page);
     d_edit_axis_step = new QLineEdit(page);
     wirePendingEditCue(d_edit_axis_min);
+    dropTextUndoOnceApplied(d_edit_axis_min);
     wirePendingEditCue(d_edit_axis_max);
+    dropTextUndoOnceApplied(d_edit_axis_max);
     wirePendingEditCue(d_edit_axis_step);
+    dropTextUndoOnceApplied(d_edit_axis_step);
 
     rngGrid->addWidget(d_lbl_axis_min, 0, 0);
     rngGrid->addWidget(d_edit_axis_min, 0, 1);
@@ -1290,6 +1297,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_combo_minor_subdiv->setInsertPolicy(QComboBox::NoInsert);
     d_combo_minor_subdiv->lineEdit()->setValidator(new QRegularExpressionValidator(
             QRegularExpression(QStringLiteral("^\\s*\\d{1,3}(\\s.*)?$")), d_combo_minor_subdiv));
+    dropTextUndoOnceApplied(d_combo_minor_subdiv->lineEdit());
     fillMinorTickCombo(d_combo_minor_subdiv, false, 0);
     connect(d_combo_minor_subdiv, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
             [this](int) {
@@ -1748,7 +1756,9 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     d_lbl_break_to = new QLabel(page);
     d_edit_break_to = new QLineEdit(page);
     wirePendingEditCue(d_edit_break_from);
+    dropTextUndoOnceApplied(d_edit_break_from);
     wirePendingEditCue(d_edit_break_to);
+    dropTextUndoOnceApplied(d_edit_break_to);
     d_lbl_break_scale_before = new QLabel(page);
     d_combo_break_scale_before = new QComboBox(page);
     d_combo_break_scale_before->addItem(QString(), 0); // Linear
@@ -1877,6 +1887,7 @@ QWidget *GraphInspectorDock::buildAxisInspector()
     });
     if (QLineEdit *divEdit = d_combo_tick_divide->lineEdit()) {
         wirePendingEditCue(divEdit);
+        dropTextUndoOnceApplied(divEdit);
         connect(divEdit, &QLineEdit::editingFinished, this, [this]() {
             if (!d_syncing_props)
                 applyTickDivideFromUi(true);
@@ -2010,6 +2021,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         d_lbl_curve_leg_label = new QLabel(page);
         d_edit_curve_leg_label = new QLineEdit(page);
         wirePendingEditCue(d_edit_curve_leg_label);
+        dropTextUndoOnceApplied(d_edit_curve_leg_label);
         connect(d_edit_curve_leg_label, &QLineEdit::editingFinished, this, [this]() {
             Graph *g = activeLayer();
             if (d_syncing_props || !d_target_ml || !g || !d_edit_curve_leg_label)
@@ -3071,13 +3083,16 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     d_lbl_pcm_cb_title = new QLabel(d_point_cmap_wrap);
     d_edit_pcm_cb_title = new QLineEdit(d_point_cmap_wrap);
     wirePendingEditCue(d_edit_pcm_cb_title);
+    dropTextUndoOnceApplied(d_edit_pcm_cb_title);
     d_chk_pcm_custom_z = new QCheckBox(d_point_cmap_wrap);
     d_lbl_pcm_zmin = new QLabel(d_point_cmap_wrap);
     d_edit_pcm_zmin = new QLineEdit(d_point_cmap_wrap);
     d_lbl_pcm_zmax = new QLabel(d_point_cmap_wrap);
     d_edit_pcm_zmax = new QLineEdit(d_point_cmap_wrap);
     wirePendingEditCue(d_edit_pcm_zmin);
+    dropTextUndoOnceApplied(d_edit_pcm_zmin);
     wirePendingEditCue(d_edit_pcm_zmax);
+    dropTextUndoOnceApplied(d_edit_pcm_zmax);
 
     auto applyPointColorMapFromUi = [this](const QString &undoLabel, int mergeId = -1,
                                            bool fromZEdits = false,
@@ -3480,7 +3495,9 @@ QWidget *GraphInspectorDock::buildCurveInspector()
     d_lbl_spec_zmax = new QLabel(d_spectrogram_wrap);
     d_edit_spec_zmax = new QLineEdit(d_spectrogram_wrap);
     wirePendingEditCue(d_edit_spec_zmin);
+    dropTextUndoOnceApplied(d_edit_spec_zmin);
     wirePendingEditCue(d_edit_spec_zmax);
+    dropTextUndoOnceApplied(d_edit_spec_zmax);
 
     auto applySpecZRange = [this](bool fromZEdits) {
         Graph *g = activeLayer();
@@ -4382,12 +4399,14 @@ QWidget *GraphInspectorDock::buildLegendInspector()
     d_lbl_ref_val = new QLabel(d_ref_editor_wrap);
     d_edit_ref_val = new QLineEdit(d_ref_editor_wrap);
     wirePendingEditCue(d_edit_ref_val);
+    dropTextUndoOnceApplied(d_edit_ref_val);
     connect(d_edit_ref_val, &QLineEdit::editingFinished, this,
             [this]() { applyReferenceLineFromUi(tr("Edit Reference Line")); });
 
     d_lbl_ref_label = new QLabel(d_ref_editor_wrap);
     d_edit_ref_label = new QLineEdit(d_ref_editor_wrap);
     wirePendingEditCue(d_edit_ref_label);
+    dropTextUndoOnceApplied(d_edit_ref_label);
     connect(d_edit_ref_label, &QLineEdit::editingFinished, this,
             [this]() { applyReferenceLineFromUi(tr("Edit Reference Line")); });
 

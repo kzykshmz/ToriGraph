@@ -28,6 +28,7 @@
  ***************************************************************************/
 #include "ApplicationWindow.h"
 #include "PlotDialog.h"
+#include "MuParserScript.h"
 #include "I18nJapanese.h"
 #include "IconLoader.h"
 #include "ColorButton.h"
@@ -4800,7 +4801,7 @@ bool PlotDialog::evaluateHistogramInputs(double *beginVal, double *endVal, doubl
                 return true;
             } catch (mu::ParserError &e) {
                 if (localErr)
-                    *localErr = QStringFromString(e.GetMsg());
+                    *localErr = formatMuParserError(e);
                 return false;
             }
         };
@@ -5281,8 +5282,8 @@ void PlotDialog::syncPageTabFromMultiLayer()
     }
     if (labelPageSize)
         labelPageSize->setText(QStringLiteral("%1 x %2 %3, %4 dpi")
-                                       .arg(d_ml->pageWidthPhysical(), 0, 'f', 2)
-                                       .arg(d_ml->pageHeightPhysical(), 0, 'f', 2)
+                                       .arg(d_ml->currentPageSize().width(), 0, 'f', 2)
+                                       .arg(d_ml->currentPageSize().height(), 0, 'f', 2)
                                        .arg(unitName)
                                        .arg(d_ml->pageDpi()));
     if (labelPageZoom)

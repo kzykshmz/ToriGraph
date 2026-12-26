@@ -2999,7 +2999,12 @@ bool MultiLayer::restoreSnapshotInPlace(ApplicationWindow *app, const QString &s
 
     // グラフ操作改善 16: Undo / Redo bring the figure back, not the view. The snapshot holds the
     // zoom it was taken at; the page is shown again at the zoom the user is looking at now.
-    if (viewZoomBeforeRestore > 0.0 && qAbs(d_page_zoom - viewZoomBeforeRestore) > 1e-6) {
+    // A zoom that a preset chose for its own page goes with that page.
+    const bool zoomOfUndonePage = !d_user_zoomed
+            && (d_page_unit != prevPageUnit || d_page_view_mode != prevPageView
+                || d_base_page_px != prevBasePagePx);
+    if (!zoomOfUndonePage && viewZoomBeforeRestore > 0.0
+        && qAbs(d_page_zoom - viewZoomBeforeRestore) > 1e-6) {
         const bool prevInternalZoom = d_internal_zoom_change;
         d_internal_zoom_change = true;
         setPageZoom(viewZoomBeforeRestore);

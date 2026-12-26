@@ -8794,3 +8794,83 @@ Workbook Sheet Tabs	ワークブックシートタブ	WorkbookManager
 Matrix Control Tabs	行列コントロールタブ	MatrixView
 This axis is used by the color bar. Turn off the color bar before assigning a curve to it.	この軸はカラーバーが使っています。曲線を割り当てる前にカラーバーを非表示にしてください。
 A curve already uses this axis. Move the curve to the other axis before showing the color bar here.	この軸は曲線が使っています。カラーバーを表示する前に曲線を反対側の軸へ移してください。
+Alignment	揃え	LayerDialog
+[Auto ✓]	[自動 ✓]
+[Manual ✓]	[手動 ✓]
+[Recalc Off]	[再計算オフ]
+[Recalc Error !]	[再計算エラー !]
+[Recalc Pending !]	[再計算待ち !]
+A page in px follows its window and is now %1 x %2 px. Turn on Page View Mode or use mm to set the size exactly.	px 単位のページはウィンドウの大きさに従うため、現在 %1 x %2 px です。大きさを正確に決めるには、ページ表示モードをオンにするか、mm で指定してください。
+Please select an error column.	誤差の列を選択してください。
+%1: flip/rotate	%1: 反転・回転
+%1: paste	%1: 貼り付け
+%1: resize	%1: サイズ変更
+%1: set data	%1: データを設定
+%1: missing closing parenthesis	%1: 閉じ括弧がありません
+&Activate	アクティブ化(&A)
+&Resize...	サイズ変更(&R)...
+Save &Template...	テンプレートを保存(&T)...
+2D %1 failed: out of memory allocating FFT workspace.	2D %1 に失敗しました: 計算用のメモリを確保できませんでした。
+Add Confidence Ellipse	信頼楕円の追加
+Add Violin Plot	バイオリン図の追加
+Average Curves	曲線の平均化
+Fourier Self-Deconvolution	フーリエ自己デコンボリューション
+Integrate Curve	曲線の積分
+Interpolate Curve	曲線の補間
+Normalize Curve	曲線の正規化
+Signal Envelope	信号の包絡線
+Smooth Curve	曲線の平滑化
+Wavelet Denoise	ウェーブレットによるノイズ除去
+Smoothed Y	平滑化した Y
+At least 2 columns are needed.	2 列以上が必要です。
+At least 2 groups with valid numeric values are needed (%1 found).	有効な数値をもつグループが 2 つ以上必要です (見つかったのは %1 個)。
+Kruskal-Wallis needs at least 3 values in all (%1 found).	Kruskal-Wallis 検定には全体で 3 個以上の値が必要です (見つかったのは %1 個)。
+Wilcoxon Signed-Rank needs at least 2 rows with values in both columns (%1 found).	Wilcoxon の符号付順位検定には、両方の列に値がある行が 2 行以上必要です (見つかったのは %1 行)。
+Create or open a table with numeric columns first.	先に数値の列をもつワークシートを作成するか開いてください。
+Reject H0	H0 を棄却
+Reject H0 (alpha=%1)	H0 を棄却 (alpha=%1)
+Do not reject H0	H0 を棄却しない
+Do not reject H0 (alpha=%1)	H0 を棄却しない (alpha=%1)
+Upper-tailed (> 0)	上側片側 (> 0)
+Lower-tailed (< 0)	下側片側 (< 0)
+Two-tailed (!= 0)	両側 (!= 0)
+Update mixed cell texts	混在セルの文字列を更新
+Clear mixed cell text	混在セルの文字列を消去
+Column display format selector	列の表示形式の選択
+Displayed numeric digits or decimal places	表示する桁数または小数点以下の桁数
+Decimal Places:	小数点以下の桁数:
+Digits:	桁数:
+From Row	開始行
+To Row	終了行
+Error Table	誤差のワークシート
+Error Column	誤差の列
+Please select a valid table and X/Y columns.	有効なワークシートと X・Y 列を選択してください。
+Range limit error	範囲の指定エラー
+Could not capture the 3D graph image.	3D グラフの画像を取得できませんでした。
+Failed to open PDF for post-processing: %1	後処理のために PDF を開けませんでした: %1
+Failed to write post-processed PDF: %1	後処理した PDF を書き込めませんでした: %1
+Graph window was closed during export.	エクスポート中にグラフウィンドウが閉じられました。
+Formula nesting depth limit exceeded.	数式の入れ子が深すぎます。
+Import ASCII (New Columns)	ASCII インポート (新しい列)
+Import ASCII (New Rows)	ASCII インポート (新しい行)
+Import exceeds maximum allowed size (%1 columns / %2 cells).	読み込めるサイズの上限 (%1 列 / %2 セル) を超えています。
+Matrix dimensions (%1 x %2) exceed the maximum allowed size (%3 cells).	行列のサイズ (%1 x %2) が上限 (%3 セル) を超えています。
+Please activate a graph or worksheet with data to run %1.	%1 を実行するには、データのあるグラフまたはワークシートをアクティブにしてください。
+The active graph "%1" has no valid curve data for %2.	アクティブなグラフ「%1」には、%2 に使える曲線データがありません。
+Select at least one Y column (with an X column) in "%1" to run %2.	「%1」で Y 列を 1 列以上選択してから %2 を実行してください (X 列も必要です)。
+Please open or select a worksheet before creating a plot.	作図の前に、ワークシートを開くか選択してください。
+Polynomial Fit (Order %1)	多項式フィット (%1 次)
+The number of smoothing points is too large!	平滑化の点数が多すぎます。
+The polynomial order must be non-negative!	多項式の次数は 0 以上にしてください。
+X and Y calibration axes must not be collinear.	校正用の X 軸と Y 軸が同じ直線上にあります。異なる方向に指定してください。
+[Error] Failed to start Python interpreter.	[エラー] Python を起動できませんでした。
+[Error] Failed to write temporary Python script file: %1	[エラー] 一時的な Python スクリプトを書き込めませんでした: %1
+[Error] Python interpreter not found (%1).	[エラー] Python が見つかりません (%1)。
+Blocked invalid update asset file name: %1	更新ファイルの名前が正しくないため、処理を中止しました: %1
+Failed to write update file: %1	更新ファイルを書き込めませんでした: %1
+The staged update script was modified after it was generated, so installation was blocked.	更新用スクリプトが生成後に変更されていたため、インストールを中止しました。
+The staged update script was not verified in memory, so elevated installation was blocked.	更新用スクリプトを検証できなかったため、管理者権限でのインストールを中止しました。
+int(x):\n Truncate x toward zero.	int(x):\n x の小数部分を切り捨てます (0 に近い方へ)。
+nint(x):\n Round to nearest integer.	nint(x):\n 最も近い整数に丸めます。
+prec(x, p):\n Round x to p significant digits.	prec(x, p):\n x を有効数字 p 桁に丸めます。
+round(x[, n]):\n Round x to n decimal places (default n=0).	round(x[, n]):\n x を小数点以下 n 桁に丸めます (既定は n=0)。

@@ -262,9 +262,9 @@ void GraphInspectorDock::syncPageLayerControls()
     d_syncing_props = true;
 
     const double wMm =
-            physicalValueToMm(d_target_ml->pageWidthPhysical(), d_target_ml->pageUnit());
+            physicalValueToMm(d_target_ml->currentPageSize().width(), d_target_ml->pageUnit());
     const double hMm =
-            physicalValueToMm(d_target_ml->pageHeightPhysical(), d_target_ml->pageUnit());
+            physicalValueToMm(d_target_ml->currentPageSize().height(), d_target_ml->pageUnit());
 
     {
         QSignalBlocker b1(d_spin_page_w_mm);
@@ -1236,6 +1236,7 @@ void GraphInspectorDock::rebuildLegendCurveEntryRows(Graph *g, Legend *leg)
         edit->installEventFilter(this);
         syncLineEditClean(edit, spec.label);
         wirePendingEditCue(edit);
+        dropTextUndoOnceApplied(edit);
 
         QLabel *previewLbl = new QLabel(rowW);
         previewLbl->setObjectName(QStringLiteral("InspectorRichPreviewLabel"));
