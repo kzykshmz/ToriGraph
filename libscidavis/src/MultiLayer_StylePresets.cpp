@@ -380,6 +380,15 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             && ((panelH > 1.0 && qAbs(cellAspect - 1.0) <= 0.12)
                 || (panelCols == 1 && panelRows == 1 && qAbs(specAspect - 1.0) <= 0.12));
     d_target_aspect_ratio = isSquarePagePreset ? 1.0 : cellAspect;
+    for (int i = 0; i < graphsList.count(); ++i) {
+        // A circle or a composition triangle must keep equal scales in x and y on any page.
+        const Graph *gr = qobject_cast<const Graph *>(graphsList.at(i));
+        if (gr && !d_inset_specs.contains(const_cast<Graph *>(gr))
+            && (gr->isPolarPlot() || gr->isTernaryPlot() || gr->isPoleFigurePlot())) {
+            d_keep_aspect_ratio = true;
+            d_target_aspect_ratio = 1.0;
+        }
+    }
 
     static const QRegularExpression kBoldTagRx(QStringLiteral("</?b\\s*>"),
                                                QRegularExpression::CaseInsensitiveOption);
@@ -1875,7 +1884,8 @@ void MultiLayer::applyStylePresetSpec(const GraphStylePresetSpec &spec)
             // a project written before the mark was saved. A box the user wrote or moved (even
             // one reading "E = 70 ± 2 GPa") is the user's layout and keeps its place, font and
             // the axis range.
-            const bool isCallout = mrk->isAutoCallout()
+            const bool isCallout =
+                    (mrk->isAutoCallout() && !ExtraPlotTypes::isPoleFigureSummary(gr, mrk))
                     || (mrk->autoCalloutMark() == Legend::AutoCalloutMark::Unknown
                         && isFitCalloutText(t));
             if (isCallout) {

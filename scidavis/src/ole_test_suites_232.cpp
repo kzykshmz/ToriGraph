@@ -9,16 +9,105 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "ExtraPlotTypes.h"
+#include "Folder.h"
+#include "Graph.h"
+#include "GraphStatsAndSurfaceFit.h"
+#include "LayerDialog.h"
+#include "Legend.h"
+#include "Matrix.h"
+#include "MultiLayer.h"
+#include "Plot.h"
+#include "Spectrogram.h"
+#include "Table.h"
+
+#include <QCheckBox>
+#include <QTemporaryDir>
+#include <qwt_plot_canvas.h>
+#include <qwt_plot_layout.h>
+#include <qwt_scale_div.h>
+
+#include <cmath>
 
 namespace {
 int g232Failures = 0;
 
-[[maybe_unused]] void check232(bool ok, const char *what)
+void check232(bool ok, const char *what)
 {
     if (ok)
         return;
     ++g232Failures;
     std::cerr << "Suite 232 FAIL: " << what << std::endl;
+}
+
+double axisLow(Graph *g, int axis)
+{
+    const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(axis);
+    return qMin(d->lowerBound(), d->upperBound());
+}
+
+double axisHigh(Graph *g, int axis)
+{
+    const QwtScaleDiv *d = g->plotWidget()->axisScaleDiv(axis);
+    return qMax(d->lowerBound(), d->upperBound());
+}
+
+//! Every number of a correlation matrix is inside its cell and centred there.
+bool correlationLabelsInCells(MultiLayer *ml, int p)
+{
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    if (!g)
+        return false;
+    Plot *pl = g->plotWidget();
+    pl->updateLayout();
+    const double cellW = std::fabs(pl->transform(QwtPlot::xBottom, 2.0) - pl->transform(QwtPlot::xBottom, 1.0));
+    const double cellH = std::fabs(pl->transform(QwtPlot::yLeft, 2.0) - pl->transform(QwtPlot::yLeft, 1.0));
+    int n = 0;
+    for (int key : g->textMarkerKeys()) {
+        Legend *tm = g->textMarker(key);
+        if (!tm || tm == g->legend())
+            continue;
+        const QRect r = tm->rect();
+        const double cx = pl->invTransform(QwtPlot::xBottom, r.center().x());
+        const double cy = pl->invTransform(QwtPlot::yLeft, r.center().y());
+        if (std::fabs(cx - qRound(cx)) * cellW > 2.0 || std::fabs(cy - qRound(cy)) * cellH > 2.0
+            || r.width() > cellW + 1.0 || r.height() > cellH + 1.0)
+            return false;
+        ++n;
+    }
+    return n == p * p;
+}
+
+Legend *poleSummary(Graph *g)
+{
+    for (int key : g->textMarkerKeys()) {
+        Legend *tm = g->textMarker(key);
+        if (tm && tm != g->legend() && tm->text().contains(QLatin1String("MRD")))
+            return tm;
+    }
+    return nullptr;
+}
+
+//! Round circle, room for the angle and RD / TD labels on each side, summary box below it.
+bool poleFigureLaidOut(MultiLayer *ml)
+{
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    Legend *box = g ? poleSummary(g) : nullptr;
+    if (!box)
+        return false;
+    Plot *pl = g->plotWidget();
+    pl->updateLayout();
+    const QRect canvas = pl->plotLayout()->canvasRect();
+    const int left = pl->transform(QwtPlot::xBottom, -1.0), right = pl->transform(QwtPlot::xBottom, 1.0);
+    const int top = pl->transform(QwtPlot::yLeft, 1.0), bottom = pl->transform(QwtPlot::yLeft, -1.0);
+    const QFontMetricsF fm(pl->displayFont(pl->axisFont(QwtPlot::xBottom)));
+    // Labels may be drawn smaller, but not below 30 % of their size.
+    const double w = 0.3 * fm.boundingRect(QStringLiteral("270\u00B0")).width(), h = 0.3 * fm.height();
+    const QRect r = box->rect();
+    return std::abs((right - left) - (bottom - top)) <= 3 && left >= 10 + w
+            && canvas.width() - right >= 16 + 2.0 * w && top >= 13 + 2.0 * h
+            && r.top() >= bottom + 10 + h && r.left() >= 0 && r.right() <= canvas.width()
+            && r.bottom() <= canvas.height();
 }
 } // namespace
 
@@ -27,6 +116,144 @@ int runSuite232ReviewAnalysisPlots(ApplicationWindow *mw)
     g232Failures = 0;
     if (!mw)
         return 1;
+
+    // 232a: the r values of a correlation matrix stay in the middle of their cells (R2-render-4)
+    {
+        const int P = 5;
+        Table *t = mw->newTable(QStringLiteral("Corr232"), 30, P);
+        QStringList cols;
+        for (int c = 0; c < P; ++c) {
+            for (int r = 0; r < 30; ++r)
+                t->setCell(r, c, std::sin(1.7 * r * (c + 1)) + (c % 2) * 0.1 * r);
+            cols << t->colName(c);
+        }
+        Matrix *m = nullptr;
+        MultiLayer *ml = GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(mw, t, cols, false, &m);
+        check232(correlationLabelsInCells(ml, P), "a: r values not centred in their cells");
+        if (ml && m) {
+            for (const char *preset : { "isij_85mm", "slide_28pt", "journal_2col_175mm" }) {
+                ml->applyStylePresetById(QLatin1String(preset));
+                check232(correlationLabelsInCells(ml, P), "a: r values off their cells after a preset");
+            }
+            // still so in a duplicate and in a reopened project
+            MultiLayer *copy = mw->newGraph(QStringLiteral("CorrCopy232"));
+            copy->copy(mw, ml);
+            check232(correlationLabelsInCells(copy, P), "a: r values off their cells in a copy");
+            QTemporaryDir dir;
+            const QString file = dir.filePath(QStringLiteral("corr232.sciprj"));
+            const QString name = ml->name();
+            check232(mw->writeProjectFile(mw->projectFolder(), file), "a: project not saved");
+            ApplicationWindow *re = mw->open(file);
+            check232(re && re != mw, "a: project not opened");
+            if (re && re != mw) {
+                MultiLayer *back = nullptr;
+                for (MyWidget *w : re->windowsList()) {
+                    if (w->name() == name)
+                        back = qobject_cast<MultiLayer *>(w);
+                }
+                check232(correlationLabelsInCells(back, P), "a: r values off their cells after reopening");
+                re->savedProject();
+                re->close();
+                QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            }
+
+            // The coloured blocks end half way between the ticks.
+            Spectrogram *sp = nullptr;
+            for (QwtPlotItem *it : ml->activeGraph()->plotWidget()->itemList()) {
+                if (!sp)
+                    sp = dynamic_cast<Spectrogram *>(it);
+            }
+            const int S = 500;
+            QImage img(S, S, QImage::Format_RGB32);
+            img.fill(Qt::white);
+            if (sp) {
+                QwtScaleMap xm, ym;
+                xm.setPaintInterval(0, S);
+                xm.setScaleInterval(0.5, P + 0.5);
+                ym.setPaintInterval(S, 0);
+                ym.setScaleInterval(0.5, P + 0.5);
+                QPainter p(&img);
+                static_cast<QwtPlotItem *>(sp)->draw(&p, xm, ym, QRect(0, 0, S, S));
+            }
+            // r = 1 on the diagonal: go up and right from the middle of cell 3 to half of the
+            // colour change; the neighbours have |r| < 1.
+            auto edge = [&](int dx, int dy) {
+                const int c = S / 2;
+                const QColor a = img.pixelColor(c, c), b = img.pixelColor(c + 100 * dx, c + 100 * dy);
+                for (int k = 0; k < 100; ++k) {
+                    const QColor q = img.pixelColor(c + k * dx, c + k * dy);
+                    if (std::abs(q.green() - a.green()) * 2 >= std::abs(b.green() - a.green()))
+                        return k;
+                }
+                return 100;
+            };
+            check232(std::abs(edge(1, 0) - 50) <= 6 && std::abs(edge(0, 1) - 50) <= 6
+                             && std::abs(edge(-1, 0) - 50) <= 6 && std::abs(edge(0, -1) - 50) <= 6,
+                     "a: colour blocks shifted against the axes");
+        }
+    }
+
+    // 232b: pole figure labels and summary box fit around the circle (R2-render-5, R2-matsci-6),
+    // the circle stays round on any page (R2-render-6)
+    {
+        Table *t = mw->newTable(QStringLiteral("Pole232"), 19 * 72, 3);
+        for (int i = 0, r = 0; i < 19; ++i) {
+            for (int j = 0; j < 72; ++j, ++r) {
+                const double al = 5.0 * i, be = 5.0 * j;
+                t->setCell(r, 0, al);
+                t->setCell(r, 1, be);
+                t->setCell(r, 2, 1.0 + 5.0 * std::exp(-(std::pow(al - 80.0, 2) + std::pow(be - 90.0, 2)) / 200.0));
+            }
+        }
+        const ExtraPlotTypes::PoleFigureResult pf =
+                ExtraPlotTypes::plotPoleFigure(mw, t, t->colName(0), t->colName(1), t->colName(2));
+        check232(pf.plot != nullptr, "b: no pole figure");
+        check232(poleFigureLaidOut(pf.plot), "b: pole figure labels cut or covered");
+        if (pf.plot) {
+            for (const char *preset : { "isij_85mm", "slide_28pt", "lab_slide_83mm", "journal_2col_175mm" }) {
+                pf.plot->applyStylePresetById(QLatin1String(preset));
+                check232(poleFigureLaidOut(pf.plot), "b: pole figure labels cut or covered after a preset");
+            }
+            pf.plot->setPageSizePhysical(120.0, 60.0, MultiLayer::UnitMm, 300);
+            check232(poleFigureLaidOut(pf.plot), "b: pole figure labels cut or covered on a wide page");
+            // A box that the user moved stays where it is.
+            Legend *box = poleSummary(pf.plot->activeGraph());
+            if (box) {
+                box->setOriginCoord(-1.1, 1.1);
+                box->setAutoCallout(false);
+                pf.plot->applyStylePresetById(QStringLiteral("isij_85mm"));
+                check232(box->yValue() > 0.0, "b: summary box placed by the user was moved away");
+            }
+        }
+    }
+
+    // 232c: hiding the inner axes of a grid gives the panels one common range (R2-render-8)
+    {
+        Table *t = mw->newTable(QStringLiteral("Share232"), 6, 3);
+        for (int r = 0; r < 6; ++r) {
+            t->setCell(r, 0, r);
+            t->setCell(r, 1, r);
+            t->setCell(r, 2, 2 * r);
+        }
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList(t->colName(1)), Graph::Line);
+        Graph *a = ml->activeGraph();
+        Graph *b = ml->addLayer();
+        b->insertCurve(t, t->colName(0), t->colName(2), Graph::Line);
+        b->setAutoScale();
+        ml->setCols(2);
+        ml->setRows(1);
+        check232(axisHigh(b, QwtPlot::yLeft) > axisHigh(a, QwtPlot::yLeft) + 1.0, "c: test set-up");
+        LayerDialog ld(mw);
+        ld.setMultiLayer(ml);
+        if (auto *fit = ld.findChild<QCheckBox *>(QStringLiteral("layerHideInnerAxesCheck")))
+            fit->setChecked(true);
+        QMetaObject::invokeMethod(&ld, "update");
+        check232(b->enabledTickLabels().value(QwtPlot::yLeft) == QLatin1String("0"), "c: inner labels not hidden");
+        check232(std::fabs(axisLow(a, QwtPlot::yLeft) - axisLow(b, QwtPlot::yLeft)) < 1e-9
+                         && std::fabs(axisHigh(a, QwtPlot::yLeft) - axisHigh(b, QwtPlot::yLeft)) < 1e-9
+                         && axisHigh(a, QwtPlot::yLeft) >= 10.0,
+                 "c: panels without tick labels have another range than the outer one");
+    }
 
     if (g232Failures == 0)
         std::cout << "[PASS] Suite 232 passed.\n";

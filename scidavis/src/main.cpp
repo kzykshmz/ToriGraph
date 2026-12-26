@@ -341,6 +341,23 @@ int main(int argc, char **argv)
         }
     }
 
+    // Option values that would otherwise be ignored without a word.
+    for (int i = 0; i < filteredArgs.size() && cmdLineError.isEmpty(); ++i) {
+        const QString &arg = filteredArgs.at(i);
+        const QString val = arg.mid(arg.indexOf(QLatin1Char('=')) + 1).trimmed();
+        ApplicationWindow::UiStyle style;
+        if (arg.startsWith(QLatin1String("--ui-style="))) {
+            if (!ApplicationWindow::parseUiStyleName(val, &style))
+                cmdLineError = QStringLiteral("invalid --ui-style value '%1' (gui_1_0_0 or torigraph)")
+                                       .arg(val);
+        } else if (headlessMode
+                   && (arg.startsWith(QLatin1String("--lang=")) || arg.startsWith(QLatin1String("-l=")))) {
+            // With a window, parseCommandLineArguments() reports it.
+            if (!val.startsWith(QLatin1String("ja")) && !val.startsWith(QLatin1String("en")))
+                cmdLineError = QStringLiteral("invalid --lang value '%1' (ja or en)").arg(val);
+        }
+    }
+
     if (!cmdLineError.isEmpty()) {
         QCoreApplication coreApp(argc, argv);
         const QByteArray msg = QByteArray("ToriGraph: ") + cmdLineError.toUtf8() + '\n';
@@ -375,7 +392,7 @@ int main(int argc, char **argv)
                 + QObject::tr("show command line options") + QStringLiteral("\n");
         s += QStringLiteral("-l=XX ") + QObject::tr("or") + QStringLiteral(" --lang=XX: ")
                 + QObject::tr("start ToriGraph in language")
-                + QStringLiteral(" XX ('en', 'fr', 'de', ...)\n");
+                + QStringLiteral(" XX ('ja', 'en')\n");
         s += QStringLiteral("-m ") + QObject::tr("or") + QStringLiteral(" --manual: ")
                 + QObject::tr("show ToriGraph manual in a standalone window")
                 + QStringLiteral("\n");
@@ -454,7 +471,7 @@ int main(int argc, char **argv)
                     + QObject::tr("show command line options") + QStringLiteral("\n");
             s += QStringLiteral("-l=XX ") + QObject::tr("or") + QStringLiteral(" --lang=XX: ")
                     + QObject::tr("start ToriGraph in language")
-                    + QStringLiteral(" XX ('en', 'fr', 'de', ...)\n");
+                    + QStringLiteral(" XX ('ja', 'en')\n");
             s += QStringLiteral("-m ") + QObject::tr("or") + QStringLiteral(" --manual: ")
                     + QObject::tr("show ToriGraph manual in a standalone window")
                     + QStringLiteral("\n");

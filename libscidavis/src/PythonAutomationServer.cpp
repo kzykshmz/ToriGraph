@@ -1586,7 +1586,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
     { "plot.polar", "plot",
       "Session.plot_polar(table=None, theta_col=0, r_cols=None, *, theta_in_radians=False, graph_name=None)",
       "Create a 2D polar coordinate plot (theta, r) with circular radial & angular grid rings.",
-      "table:str=''; theta_col:int|str=null; r_col:int|str=null; r_cols:list=null; theta:list[float]=null; r:list[float]=null; theta_in_radians:bool=false; radians:bool=false; style:str='line_symbol'; color:str=''; lw:float=null; graph_name:str=''",
+      "table:str=''; theta_col:int|str=null; r_col:int|str=null; r_cols:list=null; theta:list[float]=null; r:list[float]=null; theta_in_radians:bool=false; radians:bool=false; style:str='line'[line|scatter|line_symbol]; color:str=''; lw:float=null; graph_name:str=''",
       "g = app.plot_polar(tbl, 'Angle_deg', 'Gain')" },
     { "plot.function", "plot",
       "Session.plot_function(formula, *, x_min=0.0, x_max=10.0, points=200, type='normal')",
@@ -3420,12 +3420,19 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             QStringList thVals;
             QStringList rColEntries;
             QStringList rColNames;
+            QString polarStyle;
             int maxLen = 0;
             constexpr double kRadToDeg = 180.0 / 3.14159265358979323846;
             for (int ci = 0; ci < g0->curves(); ++ci) {
                 QwtPlotCurve *c = g0->curve(ci);
                 if (!c || g0->curveType(ci) == Graph::ErrorBars)
                     continue;
+                if (polarStyle.isEmpty()) {
+                    polarStyle = c->symbol().style() == QwtSymbol::NoSymbol
+                            ? QStringLiteral("line")
+                            : (c->style() == QwtPlotCurve::NoCurve ? QStringLiteral("scatter")
+                                                                  : QStringLiteral("line_symbol"));
+                }
                 QStringList curR, curTh;
                 for (int k = 0; k < static_cast<int>(c->dataSize()); ++k) {
                     const double xv = c->x(k);
@@ -3470,8 +3477,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                  .arg(thVals.join(QStringLiteral(", ")),
                                       rColEntries.join(QStringLiteral(", ")));
                 lines << QStringLiteral(
-                                 "g = app.plot_polar(_tbl_polar.name, theta_col='Theta', r_cols=[%1], theta_in_radians=False, graph_name=%2)")
-                                 .arg(qRNames.join(QStringLiteral(", ")), pyEscapeStr(ml->name()));
+                                 "g = app.plot_polar(_tbl_polar.name, theta_col='Theta', r_cols=[%1], theta_in_radians=False, style='%2', graph_name=%3)")
+                                 .arg(qRNames.join(QStringLiteral(", ")), polarStyle,
+                                      pyEscapeStr(ml->name()));
                 emittedBasePlot = true;
                 l0HandledAllCurves = true;
             }
@@ -4745,8 +4753,17 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
             Legend *tm = lg->textMarker(tid);
             if (!tm || tm == leg || tm->text().trimmed().isEmpty())
                 continue;
+            double textX = tm->xValue(), textY = tm->yValue();
+            QFont textFont = tm->font();
+            if (tm->isCellLabel() && lg->plotWidget()) {
+                // add_text() places the frame of the text, 9 x 6 px outside it, by its top left.
+                const QPoint p = tm->rect().topLeft() - QPoint(9, 6);
+                textX = lg->plotWidget()->invTransform(tm->xAxis(), p.x());
+                textY = lg->plotWidget()->invTransform(tm->yAxis(), p.y());
+                textFont = tm->cellLabelFont();
+            }
             QString txtExtra;
-            const QFont txtFont = tm->font();
+            const QFont txtFont = textFont;
             if (txtFont.family() != QLatin1String("Arial"))
                 txtExtra += QStringLiteral(", font_family=%1").arg(pyEscapeStr(txtFont.family()));
             if (txtFont.bold())
@@ -4759,9 +4776,9 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                                     .arg(pyColor(tm->backgroundColor()));
             lines << QStringLiteral(
                              "g.add_text(%1, %2, %3, font_size=%4, color=%5, frame=%6, angle=%7%8%9)")
-                             .arg(pyEscapeStr(tm->text()), pyFormatNum(tm->xValue()),
-                                  pyFormatNum(tm->yValue()))
-                             .arg(fontPtPy(tm->font(), 6.0))
+                             .arg(pyEscapeStr(tm->text()), pyFormatNum(textX),
+                                  pyFormatNum(textY))
+                             .arg(fontPtPy(textFont, 6.0))
                              .arg(pyColor(tm->textColor()))
                              .arg(tm->frameStyle())
                              .arg(tm->angle())

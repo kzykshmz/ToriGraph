@@ -898,35 +898,7 @@ void LayerDialog::update()
         multi_layer->arrangeLayers(fitBox->isChecked(), GroupCanvasSize->isChecked());
 
         if (hideInnerAxesBox && hideInnerAxesBox->isChecked()) {
-            const int effCols = qMax(1, multi_layer->getCols());
-            QList<Graph *> primaryPanels;
-            for (Graph *lg : multi_layer->layersList()) {
-                if (lg && !lg->linkedParentLayer() && !multi_layer->isInsetLayer(lg))
-                    primaryPanels.append(lg);
-            }
-            for (int idx = 0; idx < primaryPanels.size(); ++idx) {
-                Graph *lg = primaryPanels[idx];
-                const int c = idx % effCols;
-                if (c > 0 && !lg->hasColorScaleOnAxis(QwtPlot::yLeft)) {
-                    QStringList tl = lg->enabledTickLabels();
-                    if (tl.size() == 4) {
-                        tl[QwtPlot::yLeft] = QStringLiteral("0");
-                        lg->setEnabledTickLabels(tl);
-                    }
-                    lg->setAxisTitleAuto(QwtPlot::yLeft, false);
-                    lg->setAxisTitle(QwtPlot::yLeft, QString());
-                }
-                if ((idx + effCols) < primaryPanels.size()) {
-                    QStringList tl = lg->enabledTickLabels();
-                    if (tl.size() == 4) {
-                        tl[QwtPlot::xBottom] = QStringLiteral("0");
-                        lg->setEnabledTickLabels(tl);
-                    }
-                    lg->setAxisTitleAuto(QwtPlot::xBottom, false);
-                    lg->setAxisTitle(QwtPlot::xBottom, QString());
-                }
-                lg->replot();
-            }
+            multi_layer->shareInnerAxes(multi_layer->getCols(), true, true);
             multi_layer->arrangeLayers(fitBox->isChecked(), GroupCanvasSize->isChecked());
         }
 

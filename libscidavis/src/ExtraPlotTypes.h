@@ -16,6 +16,7 @@
 #include <limits>
 
 class ApplicationWindow;
+class Legend;
 class Graph;
 class Matrix;
 class MultiLayer;
@@ -212,8 +213,14 @@ public:
     //! Updates <ToriDensity2D> / <ToriPoleFigure> tags on table, column, or matrix rename.
     static bool updateGraphTagsForRename(Graph *g, const QString &oldName, const QString &newName,
                                          bool updateTableName, bool updateMatrixName = false);
-    //! Scale limit around unit pole-figure circle, expanding beyond 1.38 for large axis fonts.
-    static double poleFigureScaleLimit(const Graph *g);
+    //! Axis ranges of a pole figure for its present canvas: equal scales in x and y, with room
+    //! around the unit circle for the angle / RD / TD labels and the summary box below it.
+    static void poleFigureViewRange(Graph *g, double *xLo, double *xHi, double *yLo, double *yHi);
+    //! Applies poleFigureViewRange() and puts the summary box below the circle. To be called
+    //! whenever the canvas or the fonts change; does nothing for other plots.
+    static void syncPoleFigureLayout(Graph *g);
+    //! True for the summary box of a pole figure that is still where the program put it.
+    static bool isPoleFigureSummary(Graph *g, Legend *box);
 
     // ---- Dialogs (no-ops in headless / non-interactive mode) ------------------------------
     static void showErrorBandDialog(ApplicationWindow *app);

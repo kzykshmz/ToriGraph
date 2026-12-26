@@ -269,6 +269,46 @@ int safeLegendTransform(const QwtScaleMap &map, double val, int fallback)
 }
 } // namespace
 
+QwtText Legend::cellLabelText(const QwtScaleMap &xMap, const QwtScaleMap &yMap) const
+{
+    auto makeText = [this](QString s, const QFont &f) {
+        if (Qt::mightBeRichText(s))
+            s.replace(QLatin1Char('\n'), QLatin1String("<br>"));
+        QwtText t(s);
+        t.setFont(f);
+        t.setColor(d_text->color());
+        t.setRenderFlags(Qt::AlignCenter);
+        return t;
+    };
+    // The displayed font, shrunk until the text fits the cell. Every label is measured at least
+    // as large as "-0.00" over "**", so that all the cells of a matrix get the same size.
+    QFont f = displayFont();
+    const QSize need = makeText(d_text->text(), f).textSize().expandedTo(
+            makeText(QStringLiteral("-0.00\n**"), f).textSize());
+    const QwtMetricsMap map = QwtPainter::metricsMap();
+    const double x = xValue(), y = yValue();
+    const double cellW =
+            map.deviceToLayoutX(qRound(std::fabs(xMap.xTransform(x + 0.5) - xMap.xTransform(x - 0.5))));
+    const double cellH =
+            map.deviceToLayoutY(qRound(std::fabs(yMap.xTransform(y + 0.5) - yMap.xTransform(y - 0.5))));
+    const double fit = qMin(0.86 * cellW / qMax(1, need.width()), 0.92 * cellH / qMax(1, need.height()));
+    if (std::isfinite(fit) && fit < 1.0) {
+        if (f.pointSizeF() > 0.0)
+            f.setPointSizeF(qMax(0.5, f.pointSizeF() * fit));
+        else
+            f.setPixelSize(qMax(1, int(f.pixelSize() * fit)));
+    }
+    return makeText(d_text->text(), f);
+}
+
+QFont Legend::cellLabelFont() const
+{
+    QFont f = cellLabelText(d_plot->canvasMap(xAxis()), d_plot->canvasMap(yAxis())).font();
+    if (f.pointSizeF() > 0.0)
+        f.setPointSizeF(f.pointSizeF() / qMax(0.01, d_plot->displayFontScale()));
+    return f;
+}
+
 Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                                           const QRect &canvasRect) const
 {
@@ -280,6 +320,13 @@ Legend::DrawGeometry Legend::drawGeometry(const QwtScaleMap &xMap, const QwtScal
 
     const int x = safeLegendTransform(xMap, xValue(), d_pos.x());
     const int y = safeLegendTransform(yMap, yValue(), d_pos.y());
+    if (isCellLabel() && d_text && !d_text->text().trimmed().isEmpty()) {
+        const QSize size = cellLabelText(xMap, yMap).textSize();
+        const QPoint centre = map.deviceToLayout(QPoint(x, y));
+        geo.layoutRect = QRect(centre - QPoint(size.width() / 2, size.height() / 2), size);
+        geo.valid = !size.isEmpty() && canvasRect.contains(QPoint(x, y));
+        return geo;
+    }
     geo.symbolLineLength = symbolsMaxLineLength();
 
     int width = 0, height = 0;
@@ -401,6 +448,12 @@ void Legend::draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
     if (!geo.valid)
         return;
 
+    if (isCellLabel()) {
+        QwtPainter::fillRect(p, geo.layoutRect, d_text->backgroundBrush());
+        cellLabelText(xMap, yMap).draw(p, geo.layoutRect);
+        return;
+    }
+
     p->save();
     if (p->hasClipping() && geo.intentionallyOutside)
         p->setClipping(false);
@@ -485,8 +538,15 @@ void Legend::setTextColor(const QColor &c)
     d_text->setColor(c);
 }
 
-void Legend::setOrigin(const QPoint &p)
+void Legend::setOrigin(const QPoint &topLeft)
 {
+    QPoint p = topLeft;
+    if (isCellLabel()) { // its origin is the centre of the text
+        const QRect r = rect();
+        if (r.topLeft() == topLeft)
+            return;
+        p += QPoint((r.width() + 1) / 2, (r.height() + 1) / 2);
+    }
     d_pos = p;
 
     const QwtScaleMap &xMap = d_plot->canvasMap(xAxis());
@@ -498,7 +558,7 @@ void Legend::setOrigin(const QPoint &p)
 
 void Legend::updateOrigin()
 {
-    if (!d_plot)
+    if (!d_plot || isCellLabel()) // a cell label stays on its cell
         return;
 
     const QwtScaleMap &xMap = d_plot->canvasMap(xAxis());

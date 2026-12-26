@@ -1670,9 +1670,6 @@ void Graph::updatePlot()
             d_plot->enableAxis(i, false);
         drawAxesBackbones(false);
     } else if (isPoleFigurePlot()) {
-        const double lim = ExtraPlotTypes::poleFigureScaleLimit(this);
-        d_plot->setAxisScale(QwtPlot::xBottom, -lim, lim);
-        d_plot->setAxisScale(QwtPlot::yLeft, -lim, lim);
         d_plot->enableAxis(QwtPlot::xBottom, false);
         d_plot->enableAxis(QwtPlot::yLeft, false);
         d_plot->enableAxis(QwtPlot::xTop, false);
@@ -1723,6 +1720,7 @@ void Graph::updatePlot()
     }
 
     updateMarkersBoundingRect(axesBefore);
+    ExtraPlotTypes::syncPoleFigureLayout(this);
     d_zoomer[0]->setZoomBase(false);
     d_zoomer[1]->setZoomBase(false);
     updateStatReferenceLines();

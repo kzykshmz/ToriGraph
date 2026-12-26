@@ -401,6 +401,11 @@ public slots:
 
     QSize arrangeLayers(bool userSize);
     void arrangeLayers(bool fit, bool userSize);
+    //! Shares the x axis of every column and / or the y axis of every row of a grid with \a cols
+    //! columns: the panels get one common range and only the outer ones keep the axis title and
+    //! tick labels. Panels whose axes cannot be read off one scale (linear and log, different
+    //! categories, ...) keep theirs. Returns false if there were any.
+    bool shareInnerAxes(int cols, bool shareX, bool shareY);
 
     int getRows() { return rows; };
     void setRows(int r);

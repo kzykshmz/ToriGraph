@@ -936,6 +936,18 @@ bool padAxisBoundKeepingStep(Graph *g, Plot *plt, MultiLayer *ml, int ax, bool p
     const double span = hi - lo;
     if (!std::isfinite(span) || span <= 0.0)
         return false;
+    // Bars stand on the frame at 0: a margin there would lift them off it.
+    if (std::fabs(padHighSide ? hi : lo) <= 1e-9 * span) {
+        const bool horizontal = (ax == QwtPlot::xBottom || ax == QwtPlot::xTop);
+        for (int ci = 0; ci < g->curves(); ++ci) {
+            const QwtPlotCurve *c = g->curve(ci);
+            const int type = g->curveType(ci);
+            if (c && (horizontal ? c->xAxis() : c->yAxis()) == ax
+                && (horizontal ? type == Graph::HorizontalBars
+                               : (type == Graph::VerticalBars || type == Graph::Histogram)))
+                return false;
+        }
+    }
 
     double step = g->axisStep(ax);
     QVector<double> majTicks;
@@ -2761,7 +2773,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     for (int tid : g->textMarkerKeys()) {
                         Legend *tm = g->textMarker(tid);
                         if (!tm || tm == legAfter || !tm->isVisible()
-                            || tm->text().trimmed().isEmpty()) {
+                            || tm->text().trimmed().isEmpty() || tm->isCellLabel()
+                            || ExtraPlotTypes::isPoleFigureSummary(g, tm)) {
                             continue;
                         }
                         const QRect r = tm->rect();
@@ -2809,7 +2822,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
 
                     for (int tid : g->textMarkerKeys()) {
                         Legend *tm = g->textMarker(tid);
-                        if (!tm || tm == leg || !tm->isVisible() || tm->text().trimmed().isEmpty())
+                        if (!tm || tm == leg || !tm->isVisible() || tm->text().trimmed().isEmpty()
+                            || tm->isCellLabel() || ExtraPlotTypes::isPoleFigureSummary(g, tm))
                             continue;
                         QRect curRect = tm->rect();
                         const bool isOutsideBadge =

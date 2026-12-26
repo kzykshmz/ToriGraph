@@ -477,7 +477,8 @@ void clampGraphCalloutMarkersInCanvas(Graph *gr)
 
     for (int key : txtKeys) {
         Legend *mrk = gr->textMarker(key);
-        if (!mrk || !mrk->isVisible() || mrk == mainLeg)
+        if (!mrk || !mrk->isVisible() || mrk == mainLeg || mrk->isCellLabel()
+            || ExtraPlotTypes::isPoleFigureSummary(gr, mrk))
             continue;
         const QString rawTxt = mrk->text();
         if (rawTxt.trimmed().isEmpty()
@@ -1443,6 +1444,7 @@ void MultiLayer::syncChildOverlayAndInsetGeometries()
         Graph *gr = (Graph *)graphsList.at(i);
         if (!gr)
             continue;
+        ExtraPlotTypes::syncPoleFigureLayout(gr);
         if (Graph *parentLayer = gr->linkedParentLayer()) {
             Plot *pPlot = parentLayer->plotWidget();
             Plot *cPlot = gr->plotWidget();
@@ -2770,6 +2772,110 @@ Graph *MultiLayer::addAxisLayer(AxisLayerPreset preset, Graph *parentLayer)
     refreshLayerButtonBadges();
     emit modifiedPlot();
     return child;
+}
+
+namespace {
+bool isLogAxis(Graph *g, int axis)
+{
+    return dynamic_cast<const QwtLog10ScaleEngine *>(g->plotWidget()->axisScaleEngine(axis))
+            != nullptr;
+}
+
+//! True if tick labels of \a a also describe positions along the same axis of \a b, once both
+//! have the same range.
+bool axesReadAlike(Graph *a, Graph *b, int axis)
+{
+    const Graph::AxisBreakSpec ba = a->axisBreak(axis), bb = b->axisBreak(axis);
+    const QwtScaleDiv *da = a->plotWidget()->axisScaleDiv(axis);
+    const QwtScaleDiv *db = b->plotWidget()->axisScaleDiv(axis);
+    return a->axesType().value(axis) == b->axesType().value(axis)
+            && a->categoryLabels(axis) == b->categoryLabels(axis)
+            && isLogAxis(a, axis) == isLogAxis(b, axis)
+            && (da->lowerBound() > da->upperBound()) == (db->lowerBound() > db->upperBound())
+            && a->hasWeibullProbabilityAxis(axis) == b->hasWeibullProbabilityAxis(axis)
+            && a->customTickPositions(axis) == b->customTickPositions(axis)
+            && a->customTickLabels(axis) == b->customTickLabels(axis)
+            && a->getAxesFormulas().value(axis) == b->getAxesFormulas().value(axis)
+            && a->tickDivideFactor(axis) == b->tickDivideFactor(axis)
+            && a->tickPrefix(axis) == b->tickPrefix(axis)
+            && a->tickSuffix(axis) == b->tickSuffix(axis)
+            && ba.enabled == bb.enabled
+            && (!ba.enabled || (ba.breakFrom == bb.breakFrom && ba.breakTo == bb.breakTo));
+}
+} // namespace
+
+bool MultiLayer::shareInnerAxes(int cols, bool shareX, bool shareY)
+{
+    cols = qMax(1, cols);
+    QList<Graph *> panels;
+    for (Graph *gr : layersList()) {
+        if (gr && gr->plotWidget() && !gr->linkedParentLayer() && !isInsetLayer(gr))
+            panels << gr;
+    }
+
+    bool allShared = true;
+    auto share = [&](const QList<Graph *> &group, int axis) {
+        if (group.size() < 2)
+            return;
+        double lo = 0.0, hi = 0.0;
+        bool sameRange = true;
+        for (int i = 0; i < group.size(); ++i) {
+            if (!axesReadAlike(group.first(), group[i], axis)) {
+                allShared = false;
+                return;
+            }
+            const QwtScaleDiv *div = group[i]->plotWidget()->axisScaleDiv(axis);
+            const double l = qMin(div->lowerBound(), div->upperBound());
+            const double h = qMax(div->lowerBound(), div->upperBound());
+            if (i > 0) {
+                const double eps = 1e-9 * qMax(hi - lo, h - l);
+                sameRange = sameRange && std::fabs(l - lo) <= eps && std::fabs(h - hi) <= eps;
+            }
+            lo = i ? qMin(lo, l) : l;
+            hi = i ? qMax(hi, h) : h;
+        }
+        for (Graph *gr : group) {
+            if (sameRange)
+                break;
+            const Plot *pl = gr->plotWidget();
+            const QwtScaleDiv *div = pl->axisScaleDiv(axis);
+            gr->setScale(axis, lo, hi, 0.0, pl->axisMaxMajor(axis), pl->axisMaxMinor(axis),
+                         isLogAxis(gr, axis) ? 1 : 0, div->lowerBound() > div->upperBound());
+            gr->replot();
+        }
+        // The outer panel is the first one of a row and the last one of a column.
+        for (Graph *gr : group) {
+            if (gr == (axis == QwtPlot::yLeft ? group.first() : group.last()))
+                continue;
+            gr->setTickLabelsOnAxis(axis, false);
+            gr->setAxisTitleAuto(axis, false);
+            gr->setAxisTitle(axis, QString());
+        }
+    };
+    auto hasAxis = [](Graph *gr, int axis) {
+        return gr->plotWidget()->axisEnabled(axis) && !gr->hasColorScaleOnAxis(axis);
+    };
+    if (shareY) {
+        for (int first = 0; first < panels.size(); first += cols) {
+            QList<Graph *> row;
+            for (Graph *gr : panels.mid(first, cols)) {
+                if (hasAxis(gr, QwtPlot::yLeft))
+                    row << gr;
+            }
+            share(row, QwtPlot::yLeft);
+        }
+    }
+    if (shareX) {
+        for (int c = 0; c < cols; ++c) {
+            QList<Graph *> column;
+            for (int i = c; i < panels.size(); i += cols) {
+                if (hasAxis(panels[i], QwtPlot::xBottom))
+                    column << panels[i];
+            }
+            share(column, QwtPlot::xBottom);
+        }
+    }
+    return allShared;
 }
 
 bool MultiLayer::isInsetLayer(const Graph *g) const
@@ -4332,6 +4438,7 @@ void MultiLayer::applySquareCanvasFrame70Percent()
         Graph *gr = primaryGraphs.at(i);
         if (!gr || !gr->plotWidget())
             continue;
+        ExtraPlotTypes::syncPoleFigureLayout(gr);
         clampGraphCalloutMarkersInCanvas(gr);
         if (!gr->legend() || !gr->isLegendVisible())
             continue;

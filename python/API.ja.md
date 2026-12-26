@@ -155,7 +155,7 @@ Python SDK `torigraph` のメソッドを、用途別に並べた一覧です。
 | `app.plot_pie(table, col, graph_name, *, label_col)`<br><sub>plot.pie</sub> | 円グラフ |
 | `app.plot_vectors(table, cols, y_col, u_col, v_col, *, x_col, mode="xyxy", graph_name, color, lw, head_length, head_angle)`<br><sub>plot.vectors</sub> | ベクトル図（`xyxy`：始点と終点、`xyam`：角度と大きさ） |
 | `app.plot_ternary(table, a_col=0, b_col=1, c_col=2, *, cols, graph_name)`<br><sub>plot.ternary</sub> | 三角図 |
-| `app.plot_polar(table, theta_col=0, r_cols, *, theta_in_radians=False, degrees, graph_name, r_col, theta, r, radians, style="line_symbol", color, lw)`<br><sub>plot.polar</sub> | 極座標グラフ |
+| `app.plot_polar(table, theta_col=0, r_cols, *, theta_in_radians=False, degrees, graph_name, r_col, theta, r, radians, style="line", color, lw)`<br><sub>plot.polar</sub> | 極座標グラフ |
 | `app.plot_function(formula, x_min=0.0, x_max=10.0, points=200, graph_name, *, type, variable, graph)`<br><sub>plot.function</sub> | 関数のグラフ（`f(x)`、媒介変数、極座標）`type`：`normal`、`parametric`、`polar` |
 | `app.plot_matrix(matrix, style="colormap", graph_name, *, palette="viridis", colormap, levels, use_colormap_pen, show_colorbar=True, colorbar_title)`<br><sub>plot.matrix</sub> | 行列のヒートマップ、等高線、グレースケール。`style`：`colormap`、`contour`、`gray`、`image` |
 | `app.plot_3d_matrix(matrix, style="surface", graph_name)`<br><sub>plot.3d_matrix</sub> | 行列の 3D 曲面・メッシュ・棒。`style`：`surface`、`wireframe`、`hidden_line`、`bars`、`scatter` |

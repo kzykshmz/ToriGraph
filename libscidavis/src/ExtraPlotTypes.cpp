@@ -1650,6 +1650,29 @@ double screenAngleDeg(double betaDeg, bool zeroTop, bool clockwise)
     return (zeroTop ? 90.0 : 0.0) + (clockwise ? -betaDeg : betaDeg);
 }
 
+class PoleFigureFrameItem;
+const PoleFigureFrameItem *poleFrameItem(const Plot *pl);
+
+//! Room taken outside the unit circle by the ticks and labels of a pole figure: fixed distances
+//! (at \a sc device pixels per screen pixel) and text widths, the latter scaled by \a fit.
+struct PoleLabelRoom
+{
+    PoleLabelRoom(const QFont &angleFont, const QFont &axisFont, const PoleFigureFrameItem *frame,
+                  double sc, QPaintDevice *device);
+    double fixedW() const { return (2.0 * (kTick + kGap + kPad) + 2.0 * kGap) * px; }
+    double fixedH() const { return (2.0 * (kTick + kGap + kPad) + kGap) * px; }
+    double textW() const { return 2.0 * angleW + rightW; }
+    double textH() const { return 2.0 * angleH + topH; }
+    double left() const { return (kTick + kGap + kPad) * px + fit * angleW; }
+    double right() const { return (kTick + 3.0 * kGap + kPad) * px + fit * (angleW + rightW); }
+    double top() const { return (kTick + 2.0 * kGap + kPad) * px + fit * (angleH + topH); }
+    double bottom() const { return (kTick + kGap + kPad) * px + fit * angleH; }
+
+    static constexpr double kTick = 7.0, kGap = 3.0, kPad = 3.0;
+    double px = 1.0, fit = 1.0;
+    double angleW = 1.0, angleH = 1.0, rightW = 1.0, topH = 1.0;
+};
+
 //! Outer circle, 30°/90° ticks, 0/90/180/270° labels and RD/TD labels of a pole figure.
 class PoleFigureFrameItem : public QwtPlotItem
 {
@@ -1674,8 +1697,12 @@ public:
     static constexpr int kRtti = QwtPlotItem::Rtti_PlotUserItem + 67;
     int rtti() const override { return kRtti; }
 
+    //! Labels of the sample axes at the screen top and right.
+    QString topLabel() const { return d_rd_top ? axisLabel(d_ax1, "RD") : axisLabel(d_ax2, "TD"); }
+    QString rightLabel() const { return d_rd_top ? axisLabel(d_ax2, "TD") : axisLabel(d_ax1, "RD"); }
+
     void draw(QPainter *painter, const QwtScaleMap &xMap, const QwtScaleMap &yMap,
-              const QRect &) const override
+              const QRect &canvasRect) const override
     {
         if (!painter)
             return;
@@ -1724,6 +1751,25 @@ public:
         }
         f.setHintingPreference(QFont::PreferNoHinting);
         fAxis.setHintingPreference(QFont::PreferNoHinting);
+        // The labels are clipped by the canvas: draw them only as large as fits around the circle
+        // (poleFigureViewRange() leaves the room for full size wherever the canvas allows).
+        PoleLabelRoom room(f, fAxis, this, sc, painter->device());
+        auto fitTo = [&room](double space, double text, double full) {
+            return text > 0.0 ? (space - (full - text)) / text : 1.0;
+        };
+        const double fit = qBound(
+                0.2,
+                qMin(qMin(fitTo(cx - rx - canvasRect.left(), room.angleW, room.left()),
+                          fitTo(canvasRect.right() - cx - rx, room.angleW + room.rightW, room.right())),
+                     qMin(fitTo(cy - ry - canvasRect.top(), room.angleH + room.topH, room.top()),
+                          fitTo(canvasRect.bottom() - cy - ry, room.angleH, room.bottom()))),
+                1.0);
+        for (QFont *lf : { &f, &fAxis }) {
+            if (fit < 0.999 && lf->pointSizeF() > 0.0)
+                lf->setPointSizeF(qMax(0.5, lf->pointSizeF() * fit));
+            else if (fit < 0.999)
+                lf->setPixelSize(qMax(1, int(lf->pixelSize() * fit)));
+        }
         const QFontMetricsF fm(f, painter->device()), fmAxis(fAxis, painter->device());
         const double gap = 3.0 * sc;
 
@@ -1756,10 +1802,8 @@ public:
         }
         // Sample reference axes outside the angle labels (screen top and right)
         painter->setFont(fAxis);
-        const QString a1 = d_ax1.trimmed().isEmpty() ? QStringLiteral("RD") : d_ax1.trimmed();
-        const QString a2 = d_ax2.trimmed().isEmpty() ? QStringLiteral("TD") : d_ax2.trimmed();
-        const QString topLbl = d_rd_top ? a1 : a2;
-        const QString rightLbl = d_rd_top ? a2 : a1;
+        const QString topLbl = topLabel();
+        const QString rightLbl = rightLabel();
         const double angleH = fm.height();
         const double angleW = fm.boundingRect(QStringLiteral("270") + QChar(0x00B0)).width();
         {
@@ -1778,12 +1822,38 @@ public:
     }
 
 private:
+    static QString axisLabel(const QString &custom, const char *standard)
+    {
+        return custom.trimmed().isEmpty() ? QString::fromLatin1(standard) : custom.trimmed();
+    }
+
     QPointer<Graph> d_graph;
     ExtraPlotTypes::PoleProjection d_proj;
     bool d_zero_top, d_clockwise, d_rd_top;
     QString d_ax1, d_ax2;
     bool d_show_tilt_circles = false;
 };
+
+const PoleFigureFrameItem *poleFrameItem(const Plot *pl)
+{
+    for (QwtPlotItem *it : pl->itemList()) {
+        if (it && it->rtti() == PoleFigureFrameItem::kRtti)
+            return static_cast<PoleFigureFrameItem *>(it);
+    }
+    return nullptr;
+}
+
+PoleLabelRoom::PoleLabelRoom(const QFont &angleFont, const QFont &axisFont,
+                             const PoleFigureFrameItem *frame, double sc, QPaintDevice *device)
+    : px(sc)
+{
+    const QFontMetricsF fm = device ? QFontMetricsF(angleFont, device) : QFontMetricsF(angleFont);
+    const QFontMetricsF fmAxis = device ? QFontMetricsF(axisFont, device) : QFontMetricsF(axisFont);
+    angleW = qMax(1.0, fm.boundingRect(QStringLiteral("270") + QChar(0x00B0)).width() + 2.0);
+    angleH = qMax(1.0, fm.height());
+    rightW = fmAxis.boundingRect(frame ? frame->rightLabel() : QStringLiteral("TD")).width() + 2.0;
+    topH = fmAxis.height();
+}
 
 void attachPoleFrame(Graph *g, ExtraPlotTypes::PoleProjection proj, bool zeroTop, bool clockwise,
                      bool rdTop, const QString &ax1 = QString(), const QString &ax2 = QString(),
@@ -1822,9 +1892,10 @@ void setupPoleFigurePage(Graph *g)
     }
     // no box around the circle; the colour bar keeps its own outline (re-enabled by the sync)
     g->drawAxesBackbones(false);
-    const double lim = ExtraPlotTypes::poleFigureScaleLimit(g);
-    g->setScale(QwtPlot::xBottom, -lim, lim);
-    g->setScale(QwtPlot::yLeft, -lim, lim);
+    double xLo, xHi, yLo, yHi;
+    ExtraPlotTypes::poleFigureViewRange(g, &xLo, &xHi, &yLo, &yHi);
+    g->setScale(QwtPlot::xBottom, xLo, xHi);
+    g->setScale(QwtPlot::yLeft, yLo, yHi);
     if (Spectrogram *sp = firstSpectrogram(g))
         sp->syncColorScale();
 }
@@ -2517,15 +2588,15 @@ ExtraPlotTypes::PoleFigureResult buildPoleFigure(ApplicationWindow *app, const P
     if (!opt.label.trimmed().isEmpty())
         summary += opt.label.trimmed() + QStringLiteral(" ");
     summary += QString::fromLatin1(projectionName(opt.projection)) + QStringLiteral("\n");
-    summary += QStringLiteral("max = %1 %2\n")
+    summary += QStringLiteral("max = %1%2 (<i>α</i> = %3°, <i>β</i> = %4°)")
                        .arg(res.maxValue, 0, 'f', opt.normalizeMRD ? 2 : 0)
-                       .arg(opt.normalizeMRD ? QStringLiteral("MRD") : QString());
-    summary += QStringLiteral("(<i>α</i> = %1°, <i>β</i> = %2°)")
+                       .arg(opt.normalizeMRD ? QStringLiteral(" MRD") : QString())
                        .arg(res.maxAlpha, 0, 'g', 4)
                        .arg(res.maxBeta, 0, 'g', 4);
     if (res.alphaMax < 90.0 - 1e-6)
         summary += QStringLiteral("\n") + trE11("measured alpha <= %1°").arg(res.alphaMax, 0, 'g', 4);
-    addSummaryBox(g, -1.36, 1.36, summary);
+    if (Legend *box = addSummaryBox(g, -1.36, 1.36, summary))
+        box->setAutoCallout(true); // kept below the circle by syncPoleFigureLayout()
 
     QString extraPoleAttrs;
     if (!opt.axis1Label.trimmed().isEmpty())
@@ -2546,6 +2617,7 @@ ExtraPlotTypes::PoleFigureResult buildPoleFigure(ApplicationWindow *app, const P
                           + tagAttr("label", opt.label) + tagNum("max", res.maxValue)
                           + tagNum("maxa", res.maxAlpha) + tagNum("maxb", res.maxBeta)
                           + tagNum("mean", res.meanIntensity) + QStringLiteral("/>"));
+    ExtraPlotTypes::syncPoleFigureLayout(g);
     g->replot();
     emit g->modifiedGraph();
     return res;
@@ -2663,30 +2735,109 @@ QString rebuildTagWithUpdates(const QString &tag, const QString &kind,
 }
 } // namespace
 
-double ExtraPlotTypes::poleFigureScaleLimit(const Graph *g)
+namespace {
+Legend *poleFigureSummary(Graph *g)
 {
-    double lim = 1.38;
-    if (!g || !g->plotWidget())
-        return lim;
-    const Plot *pl = g->plotWidget();
-    const QFont f = pl->axisFont(QwtPlot::xBottom);
-    const QFont fAxis = pl->axisTitle(QwtPlot::xBottom).font();
-    const QFontMetricsF fm(f);
-    const QFontMetricsF fmAxis(fAxis);
-    const double tickH = fm.height();
-    const double tickW = fm.boundingRect(QStringLiteral("270") + QChar(0x00B0)).width();
-    const double axisH = fmAxis.height();
-    const double axisW = fmAxis.boundingRect(QStringLiteral("TD")).width();
-    const double needPx = qMax(7.0 + 3.0 + tickH + 3.0 + axisH + 4.0,
-                               7.0 + 3.0 + tickW + 6.0 + axisW + 4.0);
-    const double zoom = qMax(0.25, pl->displayFontScale());
-    const int sidePx = qMax(120, qRound(double(qMin(pl->width(), pl->height())) / zoom));
-    const double halfSpanPx = 0.5 * double(sidePx);
-    if (halfSpanPx > needPx + 24.0) {
-        const double reqLim = 1.0 / (1.0 - needPx / halfSpanPx);
-        lim = qBound(1.38, reqLim, 1.75);
+    for (int key : g->textMarkerKeys()) {
+        Legend *box = g->textMarker(key);
+        if (box && box->isVisible() && ExtraPlotTypes::isPoleFigureSummary(g, box))
+            return box;
     }
-    return lim;
+    return nullptr;
+}
+} // namespace
+
+bool ExtraPlotTypes::isPoleFigureSummary(Graph *g, Legend *box)
+{
+    return g && box && box->isAutoCallout() && box != g->legend() && g->isPoleFigurePlot();
+}
+
+void ExtraPlotTypes::poleFigureViewRange(Graph *g, double *xLo, double *xHi, double *yLo,
+                                         double *yHi)
+{
+    *xLo = *yLo = -1.38;
+    *xHi = *yHi = 1.38;
+    if (!g || !g->plotWidget())
+        return;
+    const Plot *pl = g->plotWidget();
+    QRectF canvas = pl->plotLayout()->canvasRect();
+    if (canvas.width() < 40.0 || canvas.height() < 40.0)
+        canvas = pl->rect();
+    // Everything below in pixels at 100 % page zoom.
+    const double zoom = qMax(0.25, pl->displayFontScale());
+    const double w = qMax(40.0, canvas.width() / zoom);
+    const double h = qMax(40.0, canvas.height() / zoom);
+    PoleLabelRoom room(pl->axisFont(QwtPlot::xBottom), pl->axisTitle(QwtPlot::xBottom).font(),
+                       poleFrameItem(pl), 1.0, nullptr);
+    const Legend *summary = poleFigureSummary(g);
+    const double boxH = summary ? summary->rect().height() / zoom + 4.0 : 0.0;
+
+    // The circle never takes more than the old 1 / 1.38 of the canvas; the labels get smaller
+    // when they would leave it less than that.
+    const double rMax = qMin(w, h) / 2.76;
+    const double rMin = 0.62 * rMax;
+    double r = 0.5 * qMin(w - room.fixedW() - room.textW(), h - boxH - room.fixedH() - room.textH());
+    if (r < rMin) {
+        r = rMin;
+        room.fit = qBound(0.2,
+                          qMin((w - 2.0 * r - room.fixedW()) / room.textW(),
+                               (h - boxH - 2.0 * r - room.fixedH()) / room.textH()),
+                          1.0);
+    }
+    r = qMin(r, rMax);
+    // In the middle of the canvas unless one side needs more room.
+    const double cx = qMin(qMax(0.5 * w, room.left() + r), qMax(r, w - room.right() - r));
+    const double cy = qMin(qMax(0.5 * h, room.top() + r), qMax(r, h - boxH - room.bottom() - r));
+    *xLo = -cx / r;
+    *xHi = (w - cx) / r;
+    *yLo = -(h - cy) / r;
+    *yHi = cy / r;
+}
+
+void ExtraPlotTypes::syncPoleFigureLayout(Graph *g)
+{
+    if (!g || !g->isPoleFigurePlot())
+        return;
+    Plot *pl = g->plotWidget();
+    pl->updateLayout();
+    const QRect canvas = pl->plotLayout()->canvasRect();
+    if (canvas.width() < 40 || canvas.height() < 40)
+        return;
+
+    Legend *box = poleFigureSummary(g);
+    if (box) {
+        // As large as its font allows, but no wider than the canvas and no higher than a
+        // quarter of it. The size before the reduction is kept, for a canvas that grows again.
+        QFont f = box->font();
+        const double fitted = pl->property("_toriPoleSummaryFittedPt").toDouble();
+        double pt = (fitted > 0.0 && std::fabs(f.pointSizeF() - fitted) < 1e-6)
+                ? pl->property("_toriPoleSummaryPt").toDouble()
+                : f.pointSizeF();
+        if (pt > 0.0) {
+            pl->setProperty("_toriPoleSummaryPt", pt);
+            for (;; pt = qMax(4.0, pt - 0.5)) {
+                f.setPointSizeF(pt);
+                box->setFont(f);
+                const QRect r = box->rect();
+                if (pt <= 4.0 || (r.width() <= canvas.width() - 6 && r.height() <= canvas.height() / 4))
+                    break;
+            }
+            pl->setProperty("_toriPoleSummaryFittedPt", box->font().pointSizeF());
+        }
+    }
+
+    double xLo, xHi, yLo, yHi;
+    poleFigureViewRange(g, &xLo, &xHi, &yLo, &yHi);
+    pl->setAxisScale(QwtPlot::xBottom, xLo, xHi);
+    pl->setAxisScale(QwtPlot::yLeft, yLo, yHi);
+    pl->updateAxes();
+    pl->updateLayout();
+    if (box) {
+        const QRect r = box->rect();
+        box->setOrigin(QPoint((canvas.width() - r.width()) / 2, canvas.height() - r.height() - 3));
+    }
+    g->refreshMarkerPixelCaches();
+    pl->replot();
 }
 
 QStringList ExtraPlotTypes::syncedGraphTagsForState(const Graph *g)

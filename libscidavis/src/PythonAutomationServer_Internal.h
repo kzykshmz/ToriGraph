@@ -461,10 +461,6 @@ bool resolveStylePresetForRpc(const QString &rawPreset, MultiLayer::GraphStylePr
 void applyResolvedStylePreset(MultiLayer *ml, const MultiLayer::GraphStylePresetSpec &spec);
 void replotGraphOrDefer(Graph *g);
 void enforceArialGraph3DFonts(Graph3D *g3d);
-//! Titles of the two curves of a two-curve method. A curve that is left out is the first (A) or the
-//! second (B) data curve of the layer, or the other one of these when that is already taken.
-void resolveCurvePairTitles(Graph *g, const QJsonObject &params, const QString &keyA,
-                            const QString &keyB, QString &outA, QString &outB);
 QString resolveCurveTitle(Graph *g, const QJsonObject &params,
                           const QString &key = QStringLiteral("curve"), bool required = true);
 //! Titles of the data curves (Graph::dataCurvesList()) for a method called without 'curves'.

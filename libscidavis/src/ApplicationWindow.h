@@ -217,6 +217,8 @@ public:
     QString defaultNoteBaseName() const;
     void setUiStyle(UiStyle style, bool persist = true);
     bool setUiStyleByName(const QString &name, bool persist = true);
+    //! The style of a --ui-style name; false if there is none of that name.
+    static bool parseUiStyleName(const QString &name, UiStyle *style);
     QString uiStyleName() const;
     void arrangeOriginProSubWindow(QMdiSubWindow *sub, bool preferGraphSize = false,
                                    bool showIfHidden = false);

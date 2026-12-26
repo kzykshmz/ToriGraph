@@ -8694,9 +8694,11 @@ MultiLayer *GraphStatsAndSurfaceFit::plotCorrelationMatrixHeatmap(
                     cellTxt += QStringLiteral("\n") + starRatingForP(pv);
                 const QColor txtCol = (std::fabs(rv) > 0.62) ? QColor(255, 255, 255)
                                                              : QColor(20, 25, 35);
-                addTextLabelOnGraph(g, static_cast<double>(j) + 1.0,
-                                    static_cast<double>(i) + 1.0, cellTxt, txtCol, true,
-                                    (P > 6) ? -2 : -1);
+                Legend *cellLbl = addTextLabelOnGraph(g, static_cast<double>(j) + 1.0,
+                                                      static_cast<double>(i) + 1.0, cellTxt,
+                                                      txtCol, true, (P > 6) ? -2 : -1);
+                if (cellLbl)
+                    cellLbl->setAutoCalloutMark(Legend::AutoCalloutMark::Cell);
             }
         }
         applyArialGraphFonts(g);
