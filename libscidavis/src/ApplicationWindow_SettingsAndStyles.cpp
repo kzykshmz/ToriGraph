@@ -5346,35 +5346,8 @@ void ApplicationWindow::mergeOpenGraphsDialog()
         merged->resize(winW, winH);
     }
 
-    if (chkHideInner->isChecked()) {
-        QList<Graph *> primaryPanels;
-        for (Graph *lg : merged->layersList()) {
-            if (lg && !lg->linkedParentLayer())
-                primaryPanels.append(lg);
-        }
-        for (int idx = 0; idx < primaryPanels.size(); ++idx) {
-            Graph *lg = primaryPanels[idx];
-            const int c = idx % cols;
-            if (c > 0 && !lg->hasColorScaleOnAxis(QwtPlot::yLeft)) {
-                QStringList tl = lg->enabledTickLabels();
-                if (tl.size() == 4) {
-                    tl[QwtPlot::yLeft] = QStringLiteral("0");
-                    lg->setEnabledTickLabels(tl);
-                }
-                lg->setAxisTitleAuto(QwtPlot::yLeft, false);
-                lg->setAxisTitle(QwtPlot::yLeft, QString());
-            }
-            if ((idx + cols) < primaryPanels.size()) {
-                QStringList tl = lg->enabledTickLabels();
-                if (tl.size() == 4) {
-                    tl[QwtPlot::xBottom] = QStringLiteral("0");
-                    lg->setEnabledTickLabels(tl);
-                }
-                lg->setAxisTitleAuto(QwtPlot::xBottom, false);
-                lg->setAxisTitle(QwtPlot::xBottom, QString());
-            }
-        }
-    }
+    if (chkHideInner->isChecked())
+        merged->shareInnerAxes(cols, true, true);
 
     merged->setPanelLabels(chkPanelLabels->isChecked(),
                            panelPosCombo->currentIndex() == 1 ? MultiLayer::PanelInsideTopLeft

@@ -585,6 +585,12 @@ QString layoutPageGrowthWarning(MultiLayer *ml, const QSizeF &grownFrom)
             .arg(ml->pageHeightPhysical(), 0, 'g', 6);
 }
 
+QString axesNotSharedWarning()
+{
+    return QStringLiteral("Panels with different kinds of axes (linear and log, other categories, "
+                          "...) cannot share one scale; they keep their own tick labels.");
+}
+
 } // namespace
 
 namespace rpc_internal {
@@ -4675,12 +4681,6 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             thetaInRad = uStr.startsWith(QStringLiteral("rad"));
         }
 
-        MultiLayer *ml = d_app->newGraph(d_app->generateUniqueName(QStringLiteral("PolarGraph")));
-        if (!ml)
-            throwRpcRuntime(QStringLiteral("Failed to create Polar graph."));
-        ScopedNewMultiLayerGuard mlGuard(d_app, ml);
-        Graph *g = ml->activeGraph() ? ml->activeGraph() : ml->addLayer();
-        g->setProperty("_toriIsPolarPlot", true);
         const int polarStyle = parsePlotStyle(
                 optionalJsonString(params, QStringLiteral("style")), Graph::Line);
         if (polarStyle != Graph::Line && polarStyle != Graph::Scatter
@@ -4689,6 +4689,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     "plot.polar style must be 'line', 'scatter' or 'line_symbol'."));
         }
 
+        MultiLayer *ml = d_app->newGraph(d_app->generateUniqueName(QStringLiteral("PolarGraph")));
+        if (!ml)
+            throwRpcRuntime(QStringLiteral("Failed to create Polar graph."));
+        ScopedNewMultiLayerGuard mlGuard(d_app, ml);
+        Graph *g = ml->activeGraph() ? ml->activeGraph() : ml->addLayer();
+        g->setProperty("_toriIsPolarPlot", true);
 
         auto plotPolarSeries = [&](auto *graphPtr) {
             using GType = std::remove_pointer_t<decltype(graphPtr)>;
@@ -5983,35 +5989,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             }
         }
 
-        if (params.value(QStringLiteral("hide_inner_axes")).toBool(false)) {
-            QList<Graph *> primaryPanels;
-            for (Graph *lg : merged->layersList()) {
-                if (lg && !lg->linkedParentLayer() && !merged->isInsetLayer(lg))
-                    primaryPanels.append(lg);
-            }
-            for (int idx = 0; idx < primaryPanels.size(); ++idx) {
-                Graph *lg = primaryPanels[idx];
-                const int c = idx % cols;
-                if (c > 0 && !lg->hasColorScaleOnAxis(QwtPlot::yLeft)) {
-                    QStringList tl = lg->enabledTickLabels();
-                    if (tl.size() == 4) {
-                        tl[QwtPlot::yLeft] = QStringLiteral("0");
-                        lg->setEnabledTickLabels(tl);
-                    }
-                    lg->setAxisTitleAuto(QwtPlot::yLeft, false);
-                    lg->setAxisTitle(QwtPlot::yLeft, QString());
-                }
-                if ((idx + cols) < primaryPanels.size()) {
-                    QStringList tl = lg->enabledTickLabels();
-                    if (tl.size() == 4) {
-                        tl[QwtPlot::xBottom] = QStringLiteral("0");
-                        lg->setEnabledTickLabels(tl);
-                    }
-                    lg->setAxisTitleAuto(QwtPlot::xBottom, false);
-                    lg->setAxisTitle(QwtPlot::xBottom, QString());
-                }
-            }
-        }
+        const bool axesShared = !params.value(QStringLiteral("hide_inner_axes")).toBool(false)
+                || merged->shareInnerAxes(cols, true, true);
 
         const bool panelLabels = params.value(QStringLiteral("panel_labels")).toBool(true);
         const QString plPlaceStr =
@@ -6076,9 +6055,13 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         outResult = serializeGraphInfo(merged);
         outResult[QStringLiteral("ok")] = true;
         outResult[QStringLiteral("primary_panels")] = primaryPanelCount;
+        QJsonArray mergeWarnings;
         if (mergeGrownFrom.isValid())
-            outResult[QStringLiteral("warnings")] =
-                    QJsonArray{ layoutPageGrowthWarning(merged, mergeGrownFrom) };
+            mergeWarnings.append(layoutPageGrowthWarning(merged, mergeGrownFrom));
+        if (!axesShared)
+            mergeWarnings.append(axesNotSharedWarning());
+        if (!mergeWarnings.isEmpty())
+            outResult[QStringLiteral("warnings")] = mergeWarnings;
         return true;
     }
 
@@ -6136,28 +6119,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 || optionalJsonBool(params, QStringLiteral("hide_inner_axes"), false);
         const bool shareY = optionalJsonBool(params, QStringLiteral("share_y"), false)
                 || optionalJsonBool(params, QStringLiteral("hide_inner_axes"), false);
-        if (shareX || shareY) {
-            const int cols = std::max(1, ml->getCols());
-            QList<Graph *> primaryPanels;
-            for (Graph *lg : ml->layersList()) {
-                if (lg && !lg->linkedParentLayer() && !ml->isInsetLayer(lg))
-                    primaryPanels.append(lg);
-            }
-            for (int idx = 0; idx < primaryPanels.size(); ++idx) {
-                Graph *lg = primaryPanels[idx];
-                const int c = idx % cols;
-                if (shareY && c > 0 && !lg->hasColorScaleOnAxis(QwtPlot::yLeft)) {
-                    lg->setTickLabelsOnAxis(QwtPlot::yLeft, false);
-                    lg->setAxisTitleAuto(QwtPlot::yLeft, false);
-                    lg->setAxisTitle(QwtPlot::yLeft, QString());
-                }
-                if (shareX && (idx + cols) < primaryPanels.size()) {
-                    lg->setTickLabelsOnAxis(QwtPlot::xBottom, false);
-                    lg->setAxisTitleAuto(QwtPlot::xBottom, false);
-                    lg->setAxisTitle(QwtPlot::xBottom, QString());
-                }
-            }
-        }
+        const bool axesShared = ml->shareInnerAxes(ml->getCols(), shareX, shareY);
         // Default fit=false when explicit rows/cols are passed so MultiLayer::arrangeLayers preserves them
         const bool defaultFit = !(hasExplicitRows || hasExplicitCols);
         const bool fitGrid = params.contains(QStringLiteral("fit"))
@@ -6179,6 +6141,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         QJsonArray arrangeWarnings;
         if (grownFrom.isValid())
             arrangeWarnings.append(layoutPageGrowthWarning(ml, grownFrom));
+        if (!axesShared)
+            arrangeWarnings.append(axesNotSharedWarning());
         for (Graph *lg : ml->layersList()) {
             if (!lg || lg->linkedParentLayer() || ml->isInsetLayer(lg) || !ml->canvasWidget())
                 continue;
