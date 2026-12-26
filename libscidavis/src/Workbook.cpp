@@ -1896,14 +1896,15 @@ void WorkbookManager::showSheetPropertiesDialog(Table *t)
     auto *rowsSpin = new QSpinBox(dlg);
     rowsSpin->setObjectName(QStringLiteral("WsPropRowsSpin"));
     rowsSpin->setAccessibleName(wbTr("Rows"));
-    rowsSpin->setRange(1, 1000000);
+    // never below the size of the table: the spin box would clamp it, and OK cut the table
+    rowsSpin->setRange(1, qMax(1000000, t->numRows()));
     rowsSpin->setValue(qMax(1, t->numRows()));
     form->addRow(wbTr("Rows:"), rowsSpin);
 
     auto *colsSpin = new QSpinBox(dlg);
     colsSpin->setObjectName(QStringLiteral("WsPropColsSpin"));
     colsSpin->setAccessibleName(wbTr("Columns"));
-    colsSpin->setRange(1, 10000);
+    colsSpin->setRange(1, qMax(10000, t->numCols()));
     colsSpin->setValue(qMax(1, t->numCols()));
     form->addRow(wbTr("Columns:"), colsSpin);
 

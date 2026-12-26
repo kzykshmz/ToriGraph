@@ -651,21 +651,25 @@ int runSuite92RenamePropagation(ApplicationWindow *mw)
               { QStringLiteral("col(\"a\\b\")*2"), QStringLiteral("col(\"a\\b\")*3"),
                 QStringLiteral("column(\"a\\\\b\")*4"), QStringLiteral("cell(\"a\\\\b\", i)*5"),
                 QStringLiteral("tablecol(\"S92S\",\"a\\b\")*6"),
-                QStringLiteral("column(\"S92S/a\\\\b\")*7"), QStringLiteral("col(\"S92S/a\\b\")*8") },
-              { true, true, true, true, true, true, false } },
+                QStringLiteral("column(\"S92S/a\\\\b\")*7"),
+                QStringLiteral("col(\"S92S/a\\\\b\")*8") },
+              { true, true, true, true, true, true, true } },
             { QStringLiteral("a/b"),
               { QStringLiteral("col(\"a/b\")*2"), QStringLiteral("col(\"a/b\")*3"),
                 QStringLiteral("column(\"a\\/b\")*4"), QStringLiteral("cell(\"a\\/b\", i)*5"),
                 QStringLiteral("tablecol(\"S92S\",\"a/b\")*6"),
-                QStringLiteral("column(\"S92S/a\\/b\")*7"), QStringLiteral("col(\"S92S/a/b\")*8") },
-              { true, true, true, true, true, true, false } },
-            // legacy col / tablecol cannot hold ": left as they were (they no longer resolve)
+                QStringLiteral("column(\"S92S/a\\/b\")*7"),
+                QStringLiteral("col(\"S92S/a\\/b\")*8") },
+              { true, true, true, true, true, true, true } },
+            // legacy col / tablecol cannot hold ": left as they were (they no longer resolve);
+            // col("table/column") is read as a path and follows with the escapes of column()
             { QStringLiteral("x\"y"),
               { QStringLiteral("col(\"a/b\")*2"), QStringLiteral("col(\"a/b\")*3"),
                 QStringLiteral("column(\"x\\\"y\")*4"), QStringLiteral("cell(\"x\\\"y\", i)*5"),
                 QStringLiteral("tablecol(\"S92S\",\"a/b\")*6"),
-                QStringLiteral("column(\"S92S/x\\\"y\")*7"), QStringLiteral("col(\"S92S/a/b\")*8") },
-              { false, false, true, true, false, true, false } },
+                QStringLiteral("column(\"S92S/x\\\"y\")*7"),
+                QStringLiteral("col(\"S92S/x\\\"y\")*8") },
+              { false, false, true, true, false, true, true } },
         };
         const double factors[] = { 2, 3, 4, 5, 6, 7, 8 };
         for (const Step &st : steps) {

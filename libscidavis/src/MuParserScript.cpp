@@ -866,9 +866,18 @@ QString stripCommentsAndSimplify(const QString &raw)
     out.reserve(raw.size());
     const int n = raw.size();
     int i = 0;
+    // Set by a line end or ';' and written before the next expression only: a comment after it
+    // ("A*2\n# note") must not leave a separator with nothing behind it.
+    bool separatorPending = false;
+    auto writeSeparator = [&]() {
+        if (separatorPending)
+            out.append(QStringLiteral(", "));
+        separatorPending = false;
+    };
     while (i < n) {
         const QChar c = raw.at(i);
         if (c == QLatin1Char('"')) {
+            writeSeparator();
             const int end = skipQuotedString(raw, i);
             out.append(raw.midRef(i, end - i));
             i = end;
@@ -884,10 +893,10 @@ QString stripCommentsAndSimplify(const QString &raw)
                              || raw.at(i).isSpace())) {
                 ++i;
             }
-            if (!out.isEmpty() && i < n)
-                out.append(QStringLiteral(", "));
+            separatorPending = !out.isEmpty();
             continue;
         }
+        writeSeparator();
         if (c == QLatin1Char('*') && i + 1 < n && raw.at(i + 1) == QLatin1Char('*')) {
             out.append(QLatin1Char('^'));
             i += 2;

@@ -1342,6 +1342,30 @@ QList<Column *> sheetToColumns(const Sheet &sheet, bool date1904, SheetLayout *o
         }
     }
 
+    // Rows of missing values only ("NaN", "N/A", #N/A) between the header and the first number
+    // are data rows, not the names or units ("-" can be the unit of a dimensionless column).
+    auto isMissingDataRow = [&](int r) {
+        static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
+        bool any = false;
+        for (int c : targetCols) {
+            const Cell &cell = cellAt(sheet, r, c);
+            if (isBlank(cell))
+                continue;
+            if (!isMissingOrErrorCell(cell)
+                || dashes.match(cellDisplayText(cell, date1904).trimmed()).hasMatch())
+                return false;
+            any = true;
+        }
+        return any;
+    };
+    if (detectedDataStart > firstRow) {
+        int top = detectedDataStart;
+        while (top > firstRow && isMissingDataRow(top - 1))
+            --top;
+        if (top > firstRow && rowHasNonMissingText(top - 1))
+            detectedDataStart = top;
+    }
+
     bool hasHeader = false;
     bool hasUnits = false;
     bool hasComments = false;

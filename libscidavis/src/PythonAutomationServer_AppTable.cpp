@@ -2200,7 +2200,11 @@ bool looksLikeSecondRowUnits(const QVector<ParsedCsvCell> &candUnitRow,
         if (!uTxt.isEmpty()) {
             if (uTxt.size() > 28)
                 return false;
-            ++nonEmptyUnitTokens;
+            // "NaN", "N/A" ...: a missing value of the first data row ("-" and "--" can be the
+            // unit of a dimensionless column)
+            static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
+            if (dashes.match(uTxt).hasMatch() || !isImportMissingNumericCell(uTxt, false))
+                ++nonEmptyUnitTokens;
         }
     }
     return (numericColsInDataRow >= 1 && nonEmptyUnitTokens >= 1);
@@ -2261,8 +2265,18 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
             if (unitsRowHint >= 1 && dataStartIdx < records.size()) {
                 useRowAsUnits = true;
             } else if (unitsRowHint < 0 && records.size() >= 3) {
-                useRowAsUnits =
-                        looksLikeSecondRowUnits(records[1], records[2], maxCols, decimalComma);
+                // the first row with a value: the data may start with rows of missing values
+                int firstData = 2;
+                auto allMissing = [](const QVector<ParsedCsvCell> &row) {
+                    return std::all_of(row.begin(), row.end(), [](const ParsedCsvCell &c) {
+                        const QString tok = c.value.trimmed();
+                        return tok.isEmpty() || isImportMissingNumericCell(tok, false);
+                    });
+                };
+                while (firstData + 1 < records.size() && allMissing(records[firstData]))
+                    ++firstData;
+                useRowAsUnits = looksLikeSecondRowUnits(records[1], records[firstData], maxCols,
+                                                        decimalComma);
             }
             if (useRowAsUnits && dataStartIdx < records.size()) {
                 unitsRowCells = records[dataStartIdx];
@@ -2638,6 +2652,32 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
     // run it again now that the names are back (inside the caller's undo macro, if any).
     if (relabelHeader)
         t->handleColumnChange(startColOffset, maxCols);
+}
+
+//! Names the columns from `first` on; an empty entry keeps the column's name if none of the
+//! others takes it. The columns get temporary names first when a wanted name is still carried by
+//! another one of them (the default names "A", "B", ...): renamed one after the other, "B" would
+//! have been made unique ("B 1"). For new columns: references in formulas keep their names.
+void nameNewColumns(Table *t, int first, const QStringList &wanted)
+{
+    Table::RenamePropagationBlocker renameBlocker(t);
+    const QStringList oldNames = t->colNamesInRange(first, wanted.size());
+    QHash<QString, int> oldPos;
+    for (int c = 0; c < oldNames.size(); ++c)
+        oldPos.insert(oldNames.at(c), c);
+    bool taken = false;
+    for (int c = 0; c < wanted.size() && !taken; ++c)
+        taken = !wanted.at(c).isEmpty() && oldPos.value(wanted.at(c), c) != c;
+    for (int c = 0; taken && c < wanted.size(); ++c)
+        t->setColName(first + c, QStringLiteral("__new_col_%1__").arg(first + c));
+    for (int c = 0; c < wanted.size(); ++c) {
+        if (!wanted.at(c).isEmpty())
+            t->setColName(first + c, wanted.at(c));
+    }
+    for (int c = 0; taken && c < wanted.size(); ++c) {
+        if (wanted.at(c).isEmpty())
+            t->setColName(first + c, oldNames.at(c));
+    }
 }
 
 //! New worksheet holding the columns of `src` (a table read by AsciiTableImportFilter), named
@@ -4485,20 +4525,35 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             hasHeader = optionalJsonBool(params, QStringLiteral("header"), true);
         } else if (!records.isEmpty()) {
             // Auto-detect headerless numeric files (.xy, .xye, .dat, etc.): if every non-empty cell in row 0 is numeric, row 0 is data!
+            // Rows of "nan" only leave the decision to the row below them ("Na", "NA" or "null"
+            // on the first line can be a name).
+            static const QRegularExpression nanWord(
+                    QStringLiteral("^[+-]?(nan|inf|infinity)$"),
+                    QRegularExpression::CaseInsensitiveOption);
             int numTokens = 0;
             bool allRow0Numeric = true;
-            for (const ParsedCsvCell &cell : records[0]) {
-                const QString tok = cell.value.trimmed();
-                // missing values ("NaN 1") are data cells like the empty ones
-                if (tok.isEmpty() || (!cell.quoted && isImportMissingNumericCell(tok, false)))
-                    continue;
-                double dv = 0.0;
-                if (!cell.quoted && parseImportNumber(tok, decimalComma, dv)) {
-                    ++numTokens;
-                } else {
-                    allRow0Numeric = false;
-                    break;
+            bool nanOnly = true;
+            for (int r = 0; r < records.size() && nanOnly && numTokens == 0 && allRow0Numeric;
+                 ++r) {
+                int nanTokens = 0;
+                for (const ParsedCsvCell &cell : records[r]) {
+                    const QString tok = cell.value.trimmed();
+                    if (!cell.quoted && nanWord.match(tok).hasMatch())
+                        ++nanTokens;
+                    else if (!tok.isEmpty())
+                        nanOnly = false;
+                    // missing values ("NaN 1") are data cells like the empty ones
+                    if (tok.isEmpty() || (!cell.quoted && isImportMissingNumericCell(tok, false)))
+                        continue;
+                    double dv = 0.0;
+                    if (!cell.quoted && parseImportNumber(tok, decimalComma, dv)) {
+                        ++numTokens;
+                    } else {
+                        allRow0Numeric = false;
+                        break;
+                    }
                 }
+                nanOnly = nanOnly && nanTokens > 0;
             }
             if (allRow0Numeric && numTokens >= 1)
                 hasHeader = false;
@@ -6296,21 +6351,30 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         if (params.contains(QStringLiteral("columns"))
             && params.value(QStringLiteral("columns")).isArray()) {
             const QJsonArray cArr = params.value(QStringLiteral("columns")).toArray();
+            QStringList wanted;
+            for (int c = 0; c < cols; ++c) {
+                const QJsonValue cv = c < cArr.size() ? cArr[c] : QJsonValue();
+                wanted << (cv.isObject()
+                                   ? optionalJsonString(cv.toObject(), QStringLiteral("name")).trimmed()
+                                   : sanitizeUtf16Surrogates(cv.toString()));
+            }
+            nameNewColumns(t, 0, wanted);
             for (int c = 0; c < std::min(cols, cArr.size()); ++c) {
-                if (cArr[c].isString())
-                    t->setColName(c, sanitizeUtf16Surrogates(cArr[c].toString()));
-                else if (cArr[c].isObject())
-                    applyColumnMetadataObject(t, c, cArr[c].toObject());
+                if (cArr[c].isObject()) {
+                    QJsonObject meta = cArr[c].toObject();
+                    meta.remove(QStringLiteral("name")); // named above
+                    applyColumnMetadataObject(t, c, meta);
+                }
             }
         }
         if (params.contains(QStringLiteral("col_names"))
             && params.value(QStringLiteral("col_names")).isArray()) {
             const QJsonArray nArr = params.value(QStringLiteral("col_names")).toArray();
-            for (int c = 0; c < std::min(cols, nArr.size()); ++c) {
-                const QString nm = sanitizeUtf16Surrogates(nArr[c].toString()).trimmed();
-                if (!nm.isEmpty())
-                    t->setColName(c, nm);
-            }
+            QStringList wanted;
+            for (int c = 0; c < cols; ++c)
+                wanted << sanitizeUtf16Surrogates(c < nArr.size() ? nArr[c].toString() : QString())
+                                  .trimmed();
+            nameNewColumns(t, 0, wanted);
         }
         if (params.contains(QStringLiteral("designations"))
             && !params.value(QStringLiteral("designations")).isNull()) {
@@ -6639,11 +6703,17 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             if (t->numRows() < maxRows)
                 t->setNumRows(maxRows);
         }
+        QStringList newColumnKeys;
+        for (int k = 0; k < keys.size(); ++k) {
+            if (targetCol[k] >= preexistingCols) // in the order of the new columns
+                newColumnKeys << keys[k];
+        }
+        nameNewColumns(t, preexistingCols, newColumnKeys);
 
         for (int k = 0; k < keys.size(); ++k) {
             const QString colKey = keys[k];
             const int c = targetCol[k];
-            if (t->colLabel(c) != colKey)
+            if (c < preexistingCols && t->colLabel(c) != colKey)
                 t->setColName(c, colKey);
             // Default X,Y,Y,... roles only for a freshly created table or newly appended columns;
             // an existing table keeps the roles the user (or table.create) already assigned.
