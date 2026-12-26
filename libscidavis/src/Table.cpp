@@ -2443,6 +2443,7 @@ bool Table::evaluateCrossTableDag(const QVector<int> &localEvalCols, bool includ
 
     QVector<QSet<int>> deps(nodes.size());
     QVector<QList<int>> users(nodes.size());
+    QVector<bool> readsThis(nodes.size(), false);
     for (int i = 0; i < nodes.size(); ++i) {
         DagNode &n = nodes[i];
         Column *cp = n.tbl->column(n.col);
@@ -2463,12 +2464,38 @@ bool Table::evaluateCrossTableDag(const QVector<int> &localEvalCols, bool includ
                 n.selfCircular = true;
         }
         n.unresolved = !resolved;
+        readsThis[i] = n.unresolved || n.tbl == this;
         for (const auto &ref : rawRefs) {
+            readsThis[i] = readsThis[i] || ref.first == this;
             const int depIdx = nodeIndex.value(ref.first).value(ref.second, -1);
             if (depIdx >= 0 && !deps[i].contains(depIdx)) {
                 deps[i].insert(depIdx);
                 users[depIdx].append(i);
             }
+        }
+    }
+
+    // While Undo is off (live statistics or the result sheet of a linked fit are written), only
+    // the formulas that read this table: the others may depend on the user's edit that led here,
+    // and recalculated now they would not be part of its Undo step.
+    const Project *proj = d_future_table ? d_future_table->project() : nullptr;
+    if (includeProjectTables && proj && proj->isUndoSuppressed()) {
+        QList<int> stack;
+        for (int i = 0; i < nodes.size(); ++i) {
+            if (readsThis[i])
+                stack << i;
+        }
+        while (!stack.isEmpty()) {
+            for (int user : users[stack.takeLast()]) {
+                if (!readsThis[user]) {
+                    readsThis[user] = true;
+                    stack << user;
+                }
+            }
+        }
+        for (int i = 0; i < nodes.size(); ++i) {
+            if (!readsThis[i])
+                nodes[i].evaluate = nodes[i].markErrors = false;
         }
     }
 

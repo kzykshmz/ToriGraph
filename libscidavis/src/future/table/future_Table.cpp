@@ -4463,7 +4463,9 @@ void Table::handleDataChange(const AbstractColumn *col)
             if (!::Table::isUndoRedoReplaying())
                 setRowCount(col->rowCount());
         }
-        const int lastRow = qMin(rowCount(), col->rowCount()) - 1;
+        // All rows: the column may have become shorter or empty (Clear Columns, Undo of the first
+        // data), and the plots and the dependent formula columns have to follow that as well.
+        const int lastRow = rowCount() - 1;
         if (lastRow >= 0)
             emit dataChanged(0, index, lastRow, index);
     }

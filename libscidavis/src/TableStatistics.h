@@ -67,7 +67,11 @@ protected:
 private:
     QPointer<Table> d_base;
     Type d_type;
+    //! Sets d_targets to the present positions of the target columns, which move when columns of
+    //! the base table are inserted, moved or removed.
+    void syncTargets();
     QList<int> d_targets;
+    QList<QPointer<Column>> d_target_columns; // StatColumn: the columns of d_targets
 };
 
 #endif

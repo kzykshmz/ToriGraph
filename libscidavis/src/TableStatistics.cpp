@@ -121,6 +121,8 @@ TableStatistics::TableStatistics(ScriptingEnv *env, QWidget *parent, Table *base
 
         update(d_base, QString());
     } else if (d_type == TableStatistics::StatColumn) {
+        for (int target : d_targets)
+            d_target_columns << d_base->column(target);
         setName(QString(d_base->name()) + "-" + tr("ColStats"));
         setWindowLabel(tr("Column Statistics of %1").arg(d_base->name()));
         d_future_table->setRowCount(d_targets.size());
@@ -163,10 +165,20 @@ TableStatistics::TableStatistics(ScriptingEnv *env, QWidget *parent, Table *base
     setColPlotDesignation(0, SciDAVis::X);
 }
 
+void TableStatistics::syncTargets()
+{
+    for (int k = 0; k < d_target_columns.size(); ++k) {
+        const int idx = d_base->d_future_table->columnIndex(d_target_columns.at(k));
+        if (idx >= 0)
+            d_targets[k] = idx;
+    }
+}
+
 void TableStatistics::update(Table *t, const QString &colName)
 {
     if (!d_base || t != d_base)
         return;
+    syncTargets();
 
     ScopedProjectUndoSuppressor undoSuppress(d_future_table ? d_future_table->project() : nullptr);
 
@@ -351,21 +363,19 @@ void TableStatistics::removeCol(const QString &col)
     for (int c = 0; c < d_targets.size(); c++) {
         if (col == prefix + text(c, 0)) {
             d_targets.removeAt(c);
+            d_target_columns.removeAt(c);
             d_future_table->removeRows(c, 1);
             break;
         }
     }
-    for (int k = 0; k < d_targets.size(); ++k) {
-        const int idx = d_base->colIndex(prefix + text(k, 0));
-        if (idx >= 0)
-            d_targets[k] = idx;
-    }
+    syncTargets();
 }
 
 QString TableStatistics::saveToString(const QString &geometry)
 {
     if (!d_base)
         return QString();
+    syncTargets();
     QString s = "<TableStatistics>\n";
     s += QString(name()) + "\t";
     s += QString(d_base->name()) + "\t";
