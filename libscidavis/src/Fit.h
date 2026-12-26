@@ -257,6 +257,14 @@ public:
     //! "positive"); a value on or outside a bound starts 1e-4 of the width inside, because the
     //! transform is flat at the bound itself.
     static double boxedStartValue(double p, double lo, double hi);
+    //! Parameter p(u) = lo + (hi - lo) (tanh(u) + 1) / 2 of the solver variable u, and dp/du. The
+    //! distance from the nearer bound is computed directly, not as a difference: in a box of
+    //! 0..1e15 tanh(u) + 1 has steps of 0.1 and no value below 13 could be reached.
+    static double boxedParameter(double u, double lo, double hi);
+    static double boxedParameterSlope(double u, double lo, double hi);
+    //! True when the bounds leave no room, so the parameter is fixed. Relative to the bounds: a
+    //! diffusion coefficient in 0..1e-15 m^2/s is not fixed.
+    static bool isDegenerateBox(double lo, double hi);
     //! One solver variable u of a bounded LM fit: the range [lo, hi] of its parameter (either
     //! side may be infinite), the scale used by boundSide, and p(u) with its derivative.
     struct BoxedVariable
