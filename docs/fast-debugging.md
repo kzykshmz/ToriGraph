@@ -82,11 +82,11 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -NoBuild -Suite 12
 - **失敗時の成果物保持**: テストが失敗したとき、または環境変数 `TORIGRAPH_TEST_KEEP_TEMP=1` を設定したときは、一時フォルダ（`%TEMP%\torigraph_ole_test_*`）が削除されずにログへ出力される。生成された `.opju`、`.tgp`、`.pptx`、`.png` をそのまま開いて原因を確認できる。
 - **非対話ガード**: 実行全体で働くのは `ModalWatchdog`（[ole_test_common.h](../scidavis/src/ole_test_common.h)）で、20 秒放置されたモーダルダイアログを閉じ、その実行を失敗にする。`torigraph_automated_test` プロパティは実行全体に立ち、初回ガイドを抑止する。`torigraph_noninteractive` は確認ダイアログを出さないための値で、必要なスイートが自分の中だけで一時的に立てる。
 
-### 3.3 クリップボード排他つき 8 バケット並列実行
+### 3.3 クリップボード排他つき並列実行（作業キュー）
 
-`scripts/dev.ps1 test -Parallel`（既定 `-Jobs 8`）は、Win32 クリップボードを共有するスイート群（インライン `1..35` およびモジュラー `47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 117, 120, 137`）を `bucket-0` にまとめて直列実行しつつ、残りの独立スイートを `bucket-1`〜`bucket-7` に分散して並列プロセス実行する。これにより全 146 スイートを約 150 秒で完了でき、失敗時は該当バケットの標準出力・標準エラーのみが表示される。
+`scripts/dev.ps1 test -Parallel`（既定 `-Jobs 8`）では、Win32 クリップボードを共有するスイート群（インライン `1..35` およびモジュラー `47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 78, 117, 120, 137, 150, 165, 179`）は 1 本の直列レーン（インラインとモジュラーの 2 プロセス）で順に走らせ、残りの独立スイートは 1 つずつ別プロセスの作業キューに入れて、空いた枠（`-Jobs` から直列レーンの 1 を引いた数）が次の 1 つを取る。前回の所要時間を `<ビルドディレクトリ>/ole_suite_times.txt` に残し、長いスイートから先に始めるので、短いスイートが長いスイートの後ろで待たない。失敗時は該当スイートの標準出力・標準エラーのみが表示され、最後に `[SUMMARY] Failed suites` で番号が並ぶ。
 
-バケット分けは 1 回の `-Parallel` 実行の中だけの排他である。別の作業ツリーや別の `test -Suite` と同時に走らせた場合に備え、`scidavis_ole_test.exe` 自身もクリップボードを使うスイートの実行中だけ PC 全体の名前付きミューテックス（`ClipboardSuiteLock`）を取る。対象一覧は [ole_test.cpp](../scidavis/src/ole_test.cpp) の `kClipboardSuites[]` で、`dev.ps1` の `$serialClipboardSet` と同じに保つ（片方だけ変えない）。待ち時間の上限は `TORIGRAPH_TEST_CLIPBOARD_LOCK_TIMEOUT_S`（既定 900 秒）、`TORIGRAPH_TEST_NO_CLIPBOARD_LOCK=1` で排他を外せる。
+この直列化は 1 回の `-Parallel` 実行の中だけの排他である。別の作業ツリーや別の `test -Suite` と同時に走らせた場合に備え、`scidavis_ole_test.exe` 自身もクリップボードを使うスイートの実行中だけ PC 全体の名前付きミューテックス（`ClipboardSuiteLock`）を取る。対象一覧は [ole_test.cpp](../scidavis/src/ole_test.cpp) の `kClipboardSuites[]` で、`dev.ps1` の `$serialClipboardSet` と同じに保つ（片方だけ変えない）。待ち時間の上限は `TORIGRAPH_TEST_CLIPBOARD_LOCK_TIMEOUT_S`（既定 900 秒）、`TORIGRAPH_TEST_NO_CLIPBOARD_LOCK=1` で排他を外せる。
 
 ---
 

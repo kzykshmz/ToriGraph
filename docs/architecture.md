@@ -84,7 +84,7 @@ flowchart TD
     - 142 per-suite files: `ole_test_suites_79.cpp` through `ole_test_suites_221.cpp` (excluding `140`)
   - All modular suites register in `scidavis/src/ole_test_common.h`, `kModularSuites[]` in `ole_test.cpp`, and `OLE_TEST_SRCS` + `_ole_suite_ids` in `scidavis/CMakeLists.txt`.
   - A `ModalWatchdog` (`kModalWatchdogMs = 20000`) fails runs if an unexpected modal dialog hangs.
-- **Parallel Execution (`dev.ps1 test -Parallel`)**: Enumerates `--list-suites`, isolates clipboard-touching suites into serial Bucket 0, and distributes remaining suites across parallel worker buckets.
+- **Parallel Execution (`dev.ps1 test -Parallel`)**: Enumerates `--list-suites`, runs the clipboard-touching suites one after the other in a serial lane, and hands the remaining suites to the free slots from a work queue (one process each, longest first by the times of the last run in `<build dir>/ole_suite_times.txt`).
 - **MSVC AddressSanitizer (`dev.ps1 asan`)**: Builds into isolated `build-asan/` with `/fsanitize=address`, `ASAN_OPTIONS=detect_leaks=0:halt_on_error=1:allocator_may_return_null=1`, and `kTestTimingScale = 10`.
 - **App Launch Smoke (`dev.ps1 smoke`)**: Launches the real `ToriGraph.exe` binary (~10s) to catch startup/linking regressions outside `scidavis_ole_test.exe`.
 

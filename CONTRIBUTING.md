@@ -39,7 +39,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 build
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 78
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Suite 40,77,78
 
-# Run all 219 C++ regression suites in parallel buckets (clipboard suites serialized)
+# Run all 219 C++ regression suites in parallel from a work queue (clipboard suites serialized)
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 test -Parallel
 
 # Run MSVC AddressSanitizer in isolated build-asan/
@@ -61,7 +61,7 @@ powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 gate
 powershell -ExecutionPolicy Bypass -File scripts/dev.ps1 gate-parallel
 ```
 
-Useful `dev.ps1` flags: `-BuildDir <dir>` (isolate parallel builds), `-Preset release|asan|debug`, `-TestOnly`, `-NoBuild`, `-Jobs <n>`, `-Notify`.
+Useful `dev.ps1` flags: `-BuildDir <dir>` (isolate parallel builds), `-Preset release|asan`, `-TestOnly`, `-NoBuild`, `-Jobs <n>`, `-Notify`.
 
 ---
 
@@ -100,7 +100,7 @@ To add a new suite (e.g. Suite `222`):
 2. Declare the entry point in [`scidavis/src/ole_test_common.h`](scidavis/src/ole_test_common.h).
 3. Register `{ 222, "runSuite222...", &runSuite222... }` in `kModularSuites[]` in [`scidavis/src/ole_test.cpp`](scidavis/src/ole_test.cpp).
 4. Add `"src/ole_test_suites_222.cpp"` to `OLE_TEST_SRCS` and append `222` to `_ole_suite_ids` in [`scidavis/CMakeLists.txt`](scidavis/CMakeLists.txt).
-5. If the new suite touches the Windows system clipboard, add its suite ID to `$serialClipboardSet` in [`scripts/dev.ps1`](scripts/dev.ps1) so `test -Parallel` keeps clipboard access serialized.
+5. If the new suite touches the Windows system clipboard, add its suite ID to both `$serialClipboardSet` in [`scripts/dev.ps1`](scripts/dev.ps1) and `kClipboardSuites[]` in `ole_test.cpp` so `test -Parallel` keeps clipboard access serialized.
 
 ---
 

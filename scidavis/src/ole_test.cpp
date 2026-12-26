@@ -275,7 +275,8 @@ static void restoreSuiteSettingsBaseline(const SuiteSettingsBaseline &b)
 }
 
 //! クリップボードを使うスイート（dev.ps1 の $serialClipboardSet と同じ一覧。変えるときは両方）
-static const int kClipboardSuites[] = { 47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 117, 120, 137 };
+static const int kClipboardSuites[] = { 47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 78, 117, 120,
+                                        137, 150, 165, 179 };
 
 static bool suiteUsesClipboard(int id)
 {
@@ -726,7 +727,7 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
     }
 
     if (!requestedSuites.isEmpty()) {
-        // Run every requested suite even after a failure, so that a -Parallel bucket reports
+        // Run every requested suite even after a failure, so that the clipboard lane of -Parallel reports
         // all of its failures instead of hiding the suites after the first failed one.
         // --fail-fast keeps the old stop-at-first-failure behaviour.
         const int rcSelected = runSuiteList(requestedSuites, mw, settingsBaseline,
@@ -737,7 +738,7 @@ static int runAllTests(int argc, char **argv, QTemporaryDir &runTempDir)
         return rcSelected;
     }
 
-    // Suites 1..35 below copy to the clipboard (12: OLE copy) and run in bucket-0 of
+    // Suites 1..35 below copy to the clipboard (12: OLE copy) and run in the serial lane of
     // dev.ps1 test -Parallel with the clipboard suites, so they hold the clipboard lock too.
     ClipboardSuiteLock legacyClipboardLock;
     CHECK_COND(legacyClipboardLock.acquire(QStringLiteral("Suites 1..35")),
