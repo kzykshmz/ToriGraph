@@ -4752,6 +4752,7 @@ Two-Way ANOVA & Interaction Plot...	二元配置分散分析・交互作用プ�
 Two-Way ANOVA && Interaction Plot	二元配置分散分析・交互作用プロット
 Two-Way ANOVA && Interaction Plot...	二元配置分散分析・交互作用プロット...
 Two-Way ANOVA Summary	二元配置分散分析 要約
+Two-Way ANOVA Summary (empty cells: Type II SS)	二元配置分散分析 要約(空のセルあり: Type II 平方和)
 Two-Way Factorial ANOVA & Interaction Plot	二元配置分散分析・交互作用プロット
 Two-Way Interaction Means	二元配置・水準別平均値
 Two-Way Interaction Plot (%1 × %2, p_AB = %3)	二元配置交互作用プロット (%1 × %2, p_AB = %3)

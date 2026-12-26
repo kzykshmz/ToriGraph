@@ -191,6 +191,15 @@ bool isEffectivelyConstantSorted(const std::vector<double> &sorted)
     return !((hi - lo) > relTol(std::max(std::fabs(lo), std::fabs(hi))));
 }
 
+// Span of an axis range [lo, hi] for data of size `mag`. When the values are equal up to rounding it
+// is a small fraction of their size, not a fixed 1e-6 (data of 1e-9 were drawn on a +/-1e-7 axis).
+double axisSpan(double lo, double hi, double mag)
+{
+    if (hi - lo > relTol(mag))
+        return hi - lo;
+    return 1e-6 * (mag > 0.0 ? mag : 1.0);
+}
+
 bool isNonInteractiveApp(const ApplicationWindow *app)
 {
     if (qApp && qApp->property("torigraph_noninteractive").toBool())
@@ -2051,8 +2060,15 @@ bool solveOlsRssAndRank(const std::vector<std::vector<double>> &designRows,
     double chisq = 0.0;
     size_t rk = 0;
     const int st = gsl_multifit_linear_tsvd(X, yv, 1e-10, c, cov, &chisq, &rk, ws);
-    rssOut = std::max(0.0, chisq);
     rankOut = static_cast<int>(rk);
+    // Not chisq: for a rank-deficient design (empty cells) GSL also takes the projections of y on
+    // the dropped singular directions off it, and those are arbitrary (they follow the row order).
+    for (size_t i = 0; i < n; ++i) {
+        double fit = 0.0;
+        for (size_t j = 0; j < p; ++j)
+            fit += designRows[i][j] * gsl_vector_get(c, j);
+        rssOut += (y[i] - fit) * (y[i] - fit);
+    }
 
     gsl_multifit_linear_free(ws);
     gsl_matrix_free(cov);
@@ -5508,25 +5524,27 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
     double ssB = std::max(0.0, rssNoB - rssFull);
     int dfBInt = rkFull - rkNoB;
     const double ssAB = std::max(0.0, rssNoAB - rssFull);
-    const int dfABInt = std::max(1, rkFull - rkNoAB);
+    const int dfABInt = rkFull - rkNoAB;
 
-    // Fallback to Type II main effects if an empty cell made Type III main-effect contrast aliased
-    if (dfAInt < 1) {
+    // Type II main effects if an empty cell aliased (part of) the Type III main-effect contrast:
+    // a factor of 3 levels was tested with 1 degree of freedom instead of 2.
+    const bool typeII = dfAInt < nA || dfBInt < nB;
+    if (dfAInt < nA) {
         double rssOnlyB = 0.0;
         int rkOnlyB = 0;
         if (solveOlsRssAndRank(buildDesign(false, true, false), yVec, rssOnlyB, rkOnlyB)) {
             ssA = std::max(0.0, rssOnlyB - rssNoAB);
-            dfAInt = std::max(1, rkNoAB - rkOnlyB);
+            dfAInt = rkNoAB - rkOnlyB;
         } else {
             dfAInt = nA;
         }
     }
-    if (dfBInt < 1) {
+    if (dfBInt < nB) {
         double rssOnlyA = 0.0;
         int rkOnlyA = 0;
         if (solveOlsRssAndRank(buildDesign(true, false, false), yVec, rssOnlyA, rkOnlyA)) {
             ssB = std::max(0.0, rssOnlyA - rssNoAB);
-            dfBInt = std::max(1, rkNoAB - rkOnlyA);
+            dfBInt = rkNoAB - rkOnlyA;
         } else {
             dfBInt = nB;
         }
@@ -5552,7 +5570,12 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
     // Zero tests relative to the rounding floor of the data (1e-16-scale data used to give F = 0).
     const double ssZero = ssRoundoffFloor(sumOfSquares(yVec));
     auto evalFAndP = [&](double msEff, double dfEff, double &fOut, double &pOut) {
-        if (msE > 0.0 && rssFull > ssZero) {
+        if (!(dfEff > 0.0)) {
+            // The empty cells leave nothing to test this effect with (a 2 x 2 design with one
+            // empty cell has no interaction contrast).
+            fOut = std::numeric_limits<double>::quiet_NaN();
+            pOut = std::numeric_limits<double>::quiet_NaN();
+        } else if (msE > 0.0 && rssFull > ssZero) {
             fOut = msEff / msE;
             pOut = (fOut > 0.0) ? std::clamp(gsl_cdf_fdist_Q(fOut, dfEff, dfE), 0.0, 1.0) : 1.0;
         } else if (msEff * dfEff > ssZero) {
@@ -5572,7 +5595,9 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
     // Build Two-Way ANOVA Summary Table
     QString repName =
             app->generateUniqueName(srcTable->name() + QStringLiteral("_TwoWayANOVA"), false);
-    Table *repTbl = app->newTable(5, 7, repName, QObject::tr("Two-Way ANOVA Summary"));
+    Table *repTbl = app->newTable(5, 7, repName,
+                                  typeII ? QObject::tr("Two-Way ANOVA Summary (empty cells: Type II SS)")
+                                         : QObject::tr("Two-Way ANOVA Summary"));
     if (repTbl) {
         repTbl->setHeader(QStringList() << QStringLiteral("Source") << QStringLiteral("SS")
                                         << QStringLiteral("df") << QStringLiteral("MS")
@@ -5599,7 +5624,7 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
                 repTbl->column(3)->setValueAt(r, msVal);
             else
                 repTbl->column(3)->setInvalid(r, true);
-            if (hasF) {
+            if (hasF && std::isfinite(fVal)) {
                 repTbl->column(4)->setValueAt(r, fVal);
                 repTbl->column(5)->setValueAt(r, pVal);
                 repTbl->column(6)->setTextAt(r, starRatingForP(pVal));
@@ -5726,7 +5751,9 @@ GraphStatsAndSurfaceFit::runTwoWayANOVA(ApplicationWindow *app, Table *srcTable,
                     g->setYAxisTitle(QObject::tr("%1 (Mean ± SE)").arg(colY->name()));
                     g->setTitle(QObject::tr("Two-Way Interaction Plot (%1 × %2, p_AB = %3)")
                                         .arg(colA->name(), colB->name())
-                                        .arg(res.pInteraction, 0, 'g', 4));
+                                        .arg(std::isfinite(res.pInteraction)
+                                                     ? QString::number(res.pInteraction, 'g', 4)
+                                                     : QStringLiteral("N/A")));
                     if (g->legend())
                         g->legend()->setText(g->legendText());
                     applyArialGraphFonts(g);
