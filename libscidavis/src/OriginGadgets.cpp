@@ -3593,13 +3593,19 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
         t->setColPlotDesignation(1, SciDAVis::Y);
         t->setColPlotDesignation(2, SciDAVis::Y);
         t->setColPlotDesignation(3, SciDAVis::Y);
+        QVector<qreal> vx(rows), vy(rows), vd1(rows), vd2(rows);
         for (int r = 0; r < rows; ++r) {
             const auto &dr = d_diff_rows[r];
-            t->setCell(r, 0, dr.x);
-            t->setCell(r, 1, dr.y);
-            t->setCell(r, 2, dr.dydx);
-            t->setCell(r, 3, dr.d2ydx2);
+            vx[r] = dr.x;
+            vy[r] = dr.y;
+            vd1[r] = dr.dydx;
+            vd2[r] = dr.d2ydx2;
         }
+        // whole columns: a cell by cell write takes milliseconds per cell
+        t->column(0)->replaceValues(0, vx);
+        t->column(1)->replaceValues(0, vy);
+        t->column(2)->replaceValues(0, vd1);
+        t->column(3)->replaceValues(0, vd2);
         return finalizeOutputTable(t, baseName);
     }
 
@@ -3668,10 +3674,13 @@ Table *RoiGadgetTool::createOutputTable(const QString &tableName)
         t->setColComment(1, tr("Magnitude"));
         t->setColPlotDesignation(0, SciDAVis::X);
         t->setColPlotDesignation(1, SciDAVis::Y);
+        QVector<qreal> vf(rows), vm(rows);
         for (int r = 0; r < rows; ++r) {
-            t->setCell(r, 0, d_fft_spectrum_pts[r].x());
-            t->setCell(r, 1, d_fft_spectrum_pts[r].y());
+            vf[r] = d_fft_spectrum_pts[r].x();
+            vm[r] = d_fft_spectrum_pts[r].y();
         }
+        t->column(0)->replaceValues(0, vf);
+        t->column(1)->replaceValues(0, vm);
         return finalizeOutputTable(t, baseName);
     }
 
@@ -6744,26 +6753,22 @@ Table *ImageProfileGadgetTool::extractProfilesToTableAndGraph(bool createGraph)
     t->setColPlotDesignation(2, SciDAVis::X);
     t->setColPlotDesignation(3, SciDAVis::Y);
 
-    for (int r = 0; r < nRows; ++r) {
-        if (r < nH) {
-            t->setCell(r, 0, d_horiz_profile[r].x());
-            t->setCell(r, 1, d_horiz_profile[r].y());
-        } else {
-            if (t->column(0))
-                t->column(0)->setInvalid(r, true);
-            if (t->column(1))
-                t->column(1)->setInvalid(r, true);
+    auto writeProfile = [&](int col, const auto &profile) {
+        const int n = profile.size();
+        QVector<qreal> pos(n), val(n);
+        for (int r = 0; r < n; ++r) {
+            pos[r] = profile[r].x();
+            val[r] = profile[r].y();
         }
-        if (r < nV) {
-            t->setCell(r, 2, d_vert_profile[r].x());
-            t->setCell(r, 3, d_vert_profile[r].y());
-        } else {
-            if (t->column(2))
-                t->column(2)->setInvalid(r, true);
-            if (t->column(3))
-                t->column(3)->setInvalid(r, true);
+        t->column(col)->replaceValues(0, pos);
+        t->column(col + 1)->replaceValues(0, val);
+        if (n < nRows) {
+            t->column(col)->setInvalid(Interval<int>(n, nRows - 1), true);
+            t->column(col + 1)->setInvalid(Interval<int>(n, nRows - 1), true);
         }
-    }
+    };
+    writeProfile(0, d_horiz_profile);
+    writeProfile(2, d_vert_profile);
 
     if (createGraph && (nH >= 2 || nV >= 2)) {
         MultiLayer *ml = d_app->newGraph(

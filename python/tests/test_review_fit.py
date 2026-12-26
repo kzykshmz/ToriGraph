@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 
 import pytest
 
@@ -496,3 +497,30 @@ def test_constant_data_is_reported_as_no_peak_fit(tg_app):
     res = tg_app.analyze_peaks(graph=tg_app.plot_xy(t, "X", ["Y"]).name, curve=0)
     assert res["converged"] is False
     assert "constant" in res["convergence_message"]
+
+
+def test_residuals_and_gadget_tables_are_written_in_one_go(tg_app):
+    # 4000 rows took 18 s when the tables were filled cell by cell
+    n = 4000
+    rng = random.Random(1)
+    x = [-20 + 40 * i / (n - 1) for i in range(n)]
+    y = [10 * math.exp(-v * v / 2) + rng.gauss(0, 0.05) for v in x]
+    g = tg_app.plot_xy(_table(tg_app, x=x, y=y), "x", ["y"]).name
+    start = time.perf_counter()
+    res = tg_app.analyze_peaks(
+        graph=g, curve=0, profile="Gauss", peak_count=1, baseline="none", create_residuals=True
+    )
+    took = time.perf_counter() - start
+    d = tg_app.table(res["residuals_table"]).get_data_dict()
+    assert len(d["Residual"]) == n
+    for i in (0, 2000, n - 1):
+        assert d["Residual"][i] == pytest.approx(y[i] - d["Y_Fit"][i], abs=1e-9)
+    assert took < 6
+
+    tg_app.attach_gadget(g, "differentiate", x_min=-20, x_max=20)
+    start = time.perf_counter()
+    res = tg_app.query_gadget(g, create_table=True)
+    took = time.perf_counter() - start
+    d = tg_app.table(res["table"]).get_data_dict()
+    assert len(next(iter(d.values()))) == n
+    assert took < 6

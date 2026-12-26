@@ -4078,12 +4078,9 @@ Table *Fit::createResidualsTable(const QString &tableName)
     for (int col = 1; col < 7; ++col)
         t->column(col)->setPlotDesignation(SciDAVis::Y);
 
-    auto setNumericOrInvalid = [](Column *col, int row, double val) {
-        if (std::isfinite(val))
-            col->setValueAt(row, val);
-        else
-            col->setInvalid(row, true);
-    };
+    // Every write to a Column is a command of its own (milliseconds): collect the columns and
+    // write each one once. A value that stays NaN becomes an empty cell.
+    std::vector<QVector<qreal>> out(7, QVector<qreal>(rows, std::numeric_limits<double>::quiet_NaN()));
     for (int i = 0; i < rows; ++i) {
         const size_t idx = size_t(i);
         const double xVal = d_x[idx];
@@ -4091,21 +4088,15 @@ Table *Fit::createResidualsTable(const QString &tableName)
         const double yFitVal = d_y_fit[idx];
         const double sw = sqrtW[idx];
         const double hii = leverage[idx];
-        setNumericOrInvalid(t->column(0), i, xVal);
-        setNumericOrInvalid(t->column(1), i, yVal);
-        if (!std::isfinite(yFitVal)) {
-            for (int col : { 2, 3, 4, 5, 6 })
-                t->column(col)->setInvalid(i, true);
+        out[0][i] = xVal;
+        out[1][i] = yVal;
+        if (!std::isfinite(yFitVal))
             continue;
-        }
         const double rawRes = yVal - yFitVal;
-        t->column(2)->setValueAt(i, yFitVal);
-        setNumericOrInvalid(t->column(3), i, rawRes);
-        setNumericOrInvalid(t->column(5), i, hii);
-        if (!validDof || !isActiveRow[idx]) {
-            t->column(4)->setInvalid(i, true);
-            t->column(6)->setInvalid(i, true);
-        } else {
+        out[2][i] = yFitVal;
+        out[3][i] = rawRes;
+        out[5][i] = hii;
+        if (validDof && isActiveRow[idx]) {
             const double wRes = rawRes * sw;
             const double oneMinusH = std::max(1e-6, 1.0 - hii);
             double stdRes = std::numeric_limits<double>::quiet_NaN();
@@ -4119,9 +4110,24 @@ Table *Fit::createResidualsTable(const QString &tableName)
                     cooksD = 0.0;
                 }
             }
-            setNumericOrInvalid(t->column(4), i, stdRes);
-            setNumericOrInvalid(t->column(6), i, cooksD);
+            out[4][i] = stdRes;
+            out[6][i] = cooksD;
         }
+    }
+    for (int col = 0; col < 7; ++col) {
+        QVector<qreal> &vals = out[size_t(col)];
+        QList<Interval<int>> empty;
+        for (int i = 0; i < rows; ++i) {
+            if (std::isfinite(vals[i]))
+                continue;
+            vals[i] = 0.0;
+            if (!empty.isEmpty() && empty.last().end() == i - 1)
+                empty.last() = Interval<int>(empty.last().start(), i);
+            else
+                empty << Interval<int>(i, i);
+        }
+        t->column(col)->replaceValues(0, vals);
+        t->column(col)->setInvalid(empty);
     }
 
     if (!d_silent)
