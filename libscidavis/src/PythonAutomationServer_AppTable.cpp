@@ -4631,6 +4631,9 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         if (path.isEmpty() || !opjFi.exists() || !opjFi.isFile())
             throwInvalidParams(QStringLiteral("OPJ file does not exist: %1").arg(path));
         const QString absPath = opjFi.absoluteFilePath();
+        const QString codec = optionalJsonString(params, QStringLiteral("codec")).trimmed();
+        if (!codec.isEmpty() && !QTextCodec::codecForName(codec.toUtf8()))
+            throwInvalidParams(QStringLiteral("Unknown text encoding '%1' (codec).").arg(codec));
         const bool isOpjuExt = absPath.endsWith(QStringLiteral(".opju"), Qt::CaseInsensitive);
         if (isOpjuExt || ImportOPJU::isSupportedOpjuFile(absPath)) {
             if (!ImportOPJU::isSupportedOpjuFile(absPath)) {
@@ -4640,7 +4643,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             const int beforeCount = d_app->windowsList().size();
             QString opjuErr;
             ImportOPJU::ImportStats stats;
-            if (!ImportOPJU::importFile(d_app, absPath, &opjuErr, &stats)) {
+            if (!ImportOPJU::importFile(d_app, absPath, &opjuErr, &stats, 0, codec)) {
                 throwRpcRuntime(
                         opjuErr.isEmpty()
                                 ? QStringLiteral("Failed to import OPJU file '%1'.").arg(path)
@@ -4672,7 +4675,6 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                             .arg(path));
         }
         const int beforeCount = d_app->windowsList().size();
-        const QString codec = optionalJsonString(params, QStringLiteral("codec")).trimmed();
         ImportOPJ importer(d_app, absPath, codec);
         if (importer.error() != 0) {
             throwRpcRuntime(

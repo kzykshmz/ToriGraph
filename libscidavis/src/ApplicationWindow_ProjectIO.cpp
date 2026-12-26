@@ -5344,6 +5344,8 @@ Graph3D *ApplicationWindow::openSurfacePlot(ApplicationWindow *app, const QStrin
 ApplicationWindow *ApplicationWindow::importOPJ(const QString &filename [[maybe_unused]])
 {
     const bool nonInteractive = isNonInteractiveContext(this);
+    const QString codec =
+            getSettings().value("/General/Dialogs/LastUsedOriginLocale", "").toString();
     if (filename.endsWith(".opju", Qt::CaseInsensitive)) {
         if (!nonInteractive)
             QApplication::setOverrideCursor(QCursor(Qt::WaitCursor));
@@ -5360,7 +5362,7 @@ ApplicationWindow *ApplicationWindow::importOPJ(const QString &filename [[maybe_
         app->updateRecentProjectsList();
 
         QString opjuErr;
-        const bool ok = ImportOPJU::importFile(app, filename, &opjuErr);
+        const bool ok = ImportOPJU::importFile(app, filename, &opjuErr, nullptr, 0, codec);
         if (!nonInteractive)
             QApplication::restoreOverrideCursor();
         if (!ok) {
@@ -5377,7 +5379,6 @@ ApplicationWindow *ApplicationWindow::importOPJ(const QString &filename [[maybe_
         return app;
     }
 #ifdef ORIGIN_IMPORT
-    auto codec = getSettings().value("/General/Dialogs/LastUsedOriginLocale", "").toString();
     if (filename.endsWith(".opj", Qt::CaseInsensitive)
         || filename.endsWith(".ogg", Qt::CaseInsensitive)
         || filename.endsWith(".org", Qt::CaseInsensitive)) {
@@ -5959,7 +5960,9 @@ void ApplicationWindow::appendProject(const QString &fn)
         file->close();
         delete file;
         QString opjuErr;
-        if (!ImportOPJU::importFile(this, fn, &opjuErr)) {
+        const QString codec =
+                getSettings().value("/General/Dialogs/LastUsedOriginLocale", "").toString();
+        if (!ImportOPJU::importFile(this, fn, &opjuErr, nullptr, 0, codec)) {
             if (!safeSelf) {
                 appendMacro.active = false;
                 batchGuard.d_app = nullptr;

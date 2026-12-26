@@ -41,6 +41,7 @@
 #include <QMessageBox>
 #include <QPen>
 #include <QRegularExpression>
+#include <QScopedValueRollback>
 #include <QSet>
 #include <QSignalBlocker>
 #include <QStatusBar>
@@ -228,6 +229,11 @@ inline bool isOriginMissingNumericText(const QString &s)
     return false;
 }
 
+// The text encoding the user chose for the file being imported (ImportOPJU::importFile), or null.
+// Origin writes .opju texts as UTF-8; the choice is for 8-bit texts that are not valid UTF-8, so a
+// choice remembered from an older .opj cannot garble them.
+QTextCodec *g_opjuChosenCodec = nullptr;
+
 QString decodeTextBytes(const QByteArray &bytes, const QString &encodingHint = QString())
 {
     if (bytes.isEmpty())
@@ -290,6 +296,8 @@ QString decodeTextBytes(const QByteArray &bytes, const QString &encodingHint = Q
         if (state.invalidChars == 0)
             return s;
     }
+    if (g_opjuChosenCodec)
+        return g_opjuChosenCodec->toUnicode(bytes);
     if (QTextCodec *sjis = QTextCodec::codecForName("Shift-JIS")) {
         QTextCodec::ConverterState state;
         const QString s = sjis->toUnicode(bytes.constData(), bytes.size(), &state);
@@ -4580,9 +4588,13 @@ bool ImportOPJU::importFile(ApplicationWindow *app, const QString &fileName, QSt
 }
 
 bool ImportOPJU::importFile(ApplicationWindow *app, const QString &fileName, QString *outError,
-                            ImportStats *outStats, int codePage)
+                            ImportStats *outStats, int codePage, const QString &codecName)
 {
     registerOpjuTranslations();
+    const QScopedValueRollback<QTextCodec *> chosenCodec(
+            g_opjuChosenCodec,
+            codecName.trimmed().isEmpty() ? nullptr
+                                          : QTextCodec::codecForName(codecName.trimmed().toUtf8()));
     if (!app) {
         if (outError)
             *outError = QStringLiteral("ApplicationWindow is null.");
