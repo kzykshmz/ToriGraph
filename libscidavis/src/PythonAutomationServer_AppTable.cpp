@@ -3986,9 +3986,6 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 d_app->untrackOpenedProjectFile();
                 d_app->projectname = absPath;
                 d_app->savedProject();
-            } else if (d_app->projectname.isEmpty()
-                       || d_app->projectname == QStringLiteral("untitled")) {
-                d_app->projectname = absPath;
             }
             const int winAfter = d_app->windowsList().size();
             outResult[QStringLiteral("ok")] = true;
@@ -4063,8 +4060,6 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
                 }
                 throwRpcRuntime(QStringLiteral("Failed to append project: %1").arg(path));
             }
-            if (d_app->projectname.isEmpty() || d_app->projectname == QStringLiteral("untitled"))
-                d_app->projectname = absPath;
             outResult[QStringLiteral("ok")] = true;
             outResult[QStringLiteral("appended")] = true;
             outResult[QStringLiteral("path")] = absPath;
