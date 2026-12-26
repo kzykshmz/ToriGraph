@@ -6,6 +6,55 @@ from pathlib import Path
 import pytest
 
 
+def _names(table):
+    return [c["name"] for c in table.info()["columns"]]
+
+
+@pytest.mark.parametrize("key", ["col_names", "columns"])
+def test_create_table_names_equal_to_default_letters(tg_app, key):
+    # the names were given one after the other: "B" was still the default name of column 2
+    assert _names(tg_app.create_table(2, 2, **{key: ["B", "A"]})) == ["B", "A"]
+    assert _names(tg_app.create_table(2, 3, **{key: ["C", "A", "B"]})) == ["C", "A", "B"]
+    assert _names(tg_app.create_table(2, 3, **{key: ["C"]}))[:2] == ["C", "B"]
+
+
+def test_table_create_columns_metadata_names(tg_app):
+    res = tg_app.call(
+        "table.create", rows=2, cols=2, columns=[{"name": "B", "units": "mm"}, {"name": "A"}]
+    )
+    assert [(c["name"], c["units"]) for c in res["columns"]] == [("B", "mm"), ("A", "")]
+
+
+def test_tabular_data_keeps_names_and_order(tg_app):
+    data = {"C": [1, 2], "A": [3, 4], "B": [5, 6]}
+    assert tg_app.create_table(data=data).get_data_dict() == data
+    res = tg_app.call(
+        "table.set_data_dict", table="SwapDict", name="SwapDict", data=data, column_order=["C", "A", "B"]
+    )
+    assert [c["name"] for c in res["columns"]] == ["C", "A", "B"]
+    assert tg_app.table(res["name"]).get_data_dict() == data
+
+
+def test_set_data_dict_new_columns_named_like_default_letters(tg_app):
+    t = tg_app.create_table(2, 2)  # A, B; the new columns 3 and 4 start as C, D
+    tg_app.call(
+        "table.set_data_dict",
+        table=t.name,
+        data={"A": [1, 2], "D": [3, 4], "C": [5, 6]},
+        column_order=["A", "D", "C"],
+    )
+    assert _names(t) == ["A", "B", "D", "C"]
+    assert (t.get_column("D"), t.get_column("C")) == ([3, 4], [5, 6])
+
+
+def test_dataframe_columns_named_like_default_letters(tg_app):
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame({"C": [1, 2], "A": [3, 4], "B": [5, 6]})
+    t = tg_app.create_table(df)
+    assert _names(t) == ["C", "A", "B"]
+    assert t.to_dataframe().to_dict("list") == df.to_dict("list")
+
+
 @pytest.mark.parametrize(
     "text, expected",
     [
@@ -74,3 +123,13 @@ def test_import_xlsx_keeps_header_above_missing_rows(tg_app, tmp_path: Path, tok
 def test_paste_tsv_keeps_missing_first_row(tg_app):
     t = tg_app.paste_tsv("a\tb\nNaN\tNaN\n1\t2\n")
     assert (t.get_column("a")[:3], t.get_column("b")[:3]) == ([None, 1, None], [None, 2, None])
+
+
+def test_pareto_table_keeps_the_column_name(tg_app):
+    t = tg_app.create_table({"X": ["p", "q", "r"], "C": [3, 9, 5]})
+    before = {w["name"] for w in tg_app.list_windows()}
+    tg_app.plot_pareto(t, value_col="C", category_col="X")
+    new = [w["name"] for w in tg_app.list_windows() if w["name"] not in before]
+    pareto = [n for n in new if n.startswith(t.name + "Pareto")]
+    assert len(pareto) == 1
+    assert _names(tg_app.table(pareto[0])) == ["Rank", "C", "Cumulative_Pct", "Category"]

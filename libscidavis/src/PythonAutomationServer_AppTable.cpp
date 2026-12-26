@@ -2654,6 +2654,32 @@ void populateDelimitedRecordsIntoTable(Table *t, const QVector<QVector<ParsedCsv
         t->handleColumnChange(startColOffset, maxCols);
 }
 
+//! Names the columns from `first` on; an empty entry keeps the column's name if none of the
+//! others takes it. The columns get temporary names first when a wanted name is still carried by
+//! another one of them (the default names "A", "B", ...): renamed one after the other, "B" would
+//! have been made unique ("B 1"). For new columns: references in formulas keep their names.
+void nameNewColumns(Table *t, int first, const QStringList &wanted)
+{
+    Table::RenamePropagationBlocker renameBlocker(t);
+    const QStringList oldNames = t->colNamesInRange(first, wanted.size());
+    QHash<QString, int> oldPos;
+    for (int c = 0; c < oldNames.size(); ++c)
+        oldPos.insert(oldNames.at(c), c);
+    bool taken = false;
+    for (int c = 0; c < wanted.size() && !taken; ++c)
+        taken = !wanted.at(c).isEmpty() && oldPos.value(wanted.at(c), c) != c;
+    for (int c = 0; taken && c < wanted.size(); ++c)
+        t->setColName(first + c, QStringLiteral("__new_col_%1__").arg(first + c));
+    for (int c = 0; c < wanted.size(); ++c) {
+        if (!wanted.at(c).isEmpty())
+            t->setColName(first + c, wanted.at(c));
+    }
+    for (int c = 0; taken && c < wanted.size(); ++c) {
+        if (wanted.at(c).isEmpty())
+            t->setColName(first + c, oldNames.at(c));
+    }
+}
+
 //! New worksheet holding the columns of `src` (a table read by AsciiTableImportFilter), named
 //! `reqName` or labelled with the file path, with the columns' names, units, comments and plot
 //! designations.
@@ -6325,21 +6351,30 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         if (params.contains(QStringLiteral("columns"))
             && params.value(QStringLiteral("columns")).isArray()) {
             const QJsonArray cArr = params.value(QStringLiteral("columns")).toArray();
+            QStringList wanted;
+            for (int c = 0; c < cols; ++c) {
+                const QJsonValue cv = c < cArr.size() ? cArr[c] : QJsonValue();
+                wanted << (cv.isObject()
+                                   ? optionalJsonString(cv.toObject(), QStringLiteral("name")).trimmed()
+                                   : sanitizeUtf16Surrogates(cv.toString()));
+            }
+            nameNewColumns(t, 0, wanted);
             for (int c = 0; c < std::min(cols, cArr.size()); ++c) {
-                if (cArr[c].isString())
-                    t->setColName(c, sanitizeUtf16Surrogates(cArr[c].toString()));
-                else if (cArr[c].isObject())
-                    applyColumnMetadataObject(t, c, cArr[c].toObject());
+                if (cArr[c].isObject()) {
+                    QJsonObject meta = cArr[c].toObject();
+                    meta.remove(QStringLiteral("name")); // named above
+                    applyColumnMetadataObject(t, c, meta);
+                }
             }
         }
         if (params.contains(QStringLiteral("col_names"))
             && params.value(QStringLiteral("col_names")).isArray()) {
             const QJsonArray nArr = params.value(QStringLiteral("col_names")).toArray();
-            for (int c = 0; c < std::min(cols, nArr.size()); ++c) {
-                const QString nm = sanitizeUtf16Surrogates(nArr[c].toString()).trimmed();
-                if (!nm.isEmpty())
-                    t->setColName(c, nm);
-            }
+            QStringList wanted;
+            for (int c = 0; c < cols; ++c)
+                wanted << sanitizeUtf16Surrogates(c < nArr.size() ? nArr[c].toString() : QString())
+                                  .trimmed();
+            nameNewColumns(t, 0, wanted);
         }
         if (params.contains(QStringLiteral("designations"))
             && !params.value(QStringLiteral("designations")).isNull()) {
@@ -6668,11 +6703,17 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             if (t->numRows() < maxRows)
                 t->setNumRows(maxRows);
         }
+        QStringList newColumnKeys;
+        for (int k = 0; k < keys.size(); ++k) {
+            if (targetCol[k] >= preexistingCols) // in the order of the new columns
+                newColumnKeys << keys[k];
+        }
+        nameNewColumns(t, preexistingCols, newColumnKeys);
 
         for (int k = 0; k < keys.size(); ++k) {
             const QString colKey = keys[k];
             const int c = targetCol[k];
-            if (t->colLabel(c) != colKey)
+            if (c < preexistingCols && t->colLabel(c) != colKey)
                 t->setColName(c, colKey);
             // Default X,Y,Y,... roles only for a freshly created table or newly appended columns;
             // an existing table keeps the roles the user (or table.create) already assigned.

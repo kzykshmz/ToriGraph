@@ -4100,11 +4100,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                                               srcTable->name() + QStringLiteral("Pareto"));
         pt->setColName(0, QStringLiteral("Rank"));
         pt->setColPlotDesignation(0, SciDAVis::X);
-        pt->setColName(1, srcTable->colLabel(yCol));
         pt->setColPlotDesignation(1, SciDAVis::Y);
         pt->setColName(2, QStringLiteral("Cumulative_Pct"));
         pt->setColPlotDesignation(2, SciDAVis::Y);
         pt->setColName(3, QStringLiteral("Category"));
+        // last: the default names "C" / "D" of the columns above would make it "C 1"
+        pt->setColName(1, srcTable->colLabel(yCol));
         if (pt->column(3))
             pt->column(3)->setColumnMode(SciDAVis::ColumnMode::Text);
         pt->setColPlotDesignation(3, SciDAVis::noDesignation);
