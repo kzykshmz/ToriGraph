@@ -382,6 +382,11 @@ QString pyEscapeStr(const QString &raw)
             out.append(QStringLiteral("\\x%1").arg(u, 2, 16, QLatin1Char('0')));
         else if (u == 0x2028 || u == 0x2029)
             out.append(QStringLiteral("\\u%1").arg(u, 4, 16, QLatin1Char('0')));
+        else if (u == '%' && i + 1 < s.size()
+                 && (s.at(i + 1).digitValue() != -1 || s.at(i + 1) == QLatin1Char('L')))
+            // The literal is put into script lines with chained QString::arg() calls: a "%1" (or
+            // "%L1") of the user's text would be replaced by a later argument.
+            out.append(QStringLiteral("\\x25"));
         else
             out.append(s.at(i));
     }

@@ -2847,20 +2847,9 @@ void Graph::refreshAutoAxisTitlesFromColumns()
     }
 
     d_refreshing_auto_titles = prevRefreshing;
-    // Also auto-enable Right-Y curve color tracking when a curve is attached to yRight
-    // unless the user explicitly locked a manual color, and re-sync any auto-colored axes.
-    if (d_plot && d_plot->axisEnabled(QwtPlot::yRight) && !d_axis_color_manual[QwtPlot::yRight]
-        && !d_axis_color_auto[QwtPlot::yRight] && !colorBarAxes.contains(QwtPlot::yRight)) {
-        for (int i = 0; i < n_curves; ++i) {
-            if (i < c_type.size() && c_type[i] == ErrorBars)
-                continue;
-            const QwtPlotCurve *cv = curve(i);
-            if (cv && cv->yAxis() == QwtPlot::yRight) {
-                d_axis_color_auto[QwtPlot::yRight] = true;
-                break;
-            }
-        }
-    }
+    // Only axes that already track a curve follow it here. This function also runs while a project
+    // is read, on undo and when any worksheet of the project changes, so it must not start the
+    // tracking: that is done where a curve is moved to the right axis (trackRightAxisCurveColor).
     syncAutoAxisColors();
     if (anyChanged) {
         d_plot->replot();
@@ -4365,6 +4354,22 @@ void Graph::setAxisColorAuto(int axis, bool on)
     if (on)
         d_axis_color_manual[axis] = false;
     syncAutoAxisColors();
+}
+
+void Graph::trackRightAxisCurveColor()
+{
+    if (!d_plot || !d_plot->axisEnabled(QwtPlot::yRight) || d_axis_color_manual[QwtPlot::yRight]
+        || d_axis_color_auto[QwtPlot::yRight] || hasColorScaleOnAxis(QwtPlot::yRight))
+        return;
+    for (int i = 0; i < n_curves; ++i) {
+        if (i < c_type.size() && c_type[i] == ErrorBars)
+            continue;
+        const QwtPlotCurve *cv = curve(i);
+        if (cv && cv->yAxis() == QwtPlot::yRight) {
+            setAxisColorAuto(QwtPlot::yRight, true);
+            return;
+        }
+    }
 }
 
 void Graph::syncAutoAxisColors()

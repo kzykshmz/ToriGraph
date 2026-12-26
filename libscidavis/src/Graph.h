@@ -1288,6 +1288,9 @@ public:
         if (axis >= 0 && axis < 4)
             d_axis_color_manual[axis] = on;
     }
+    //! Let the right axis follow the colour of its curve (for commands that move a curve there),
+    //! unless the user chose a colour for the axis or it shows a colour bar.
+    void trackRightAxisCurveColor();
     void syncAutoAxisColors();
 
     struct GroupPlotSpec {

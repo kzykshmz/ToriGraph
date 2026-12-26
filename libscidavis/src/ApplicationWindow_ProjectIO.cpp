@@ -3224,6 +3224,17 @@ void ApplicationWindow::checkCrashRecovery()
         restored->recentProjects.removeAll(dataPath);
         restored->updateRecentProjectsList();
         restored->projectname = hadFile ? origProject : QStringLiteral("untitled");
+        if (hadFile) {
+            // Same protection as a project opened from its own file: Save asks before it
+            // overwrites a file that is open, or was changed meanwhile, in another program.
+            QPointer<ApplicationWindow> safeRestored(restored);
+            const bool lockOk = restored->acquireProjectFileLock(origProject, true);
+            if (!safeRestored)
+                return;
+            if (!lockOk)
+                restored->d_project_read_only_lock = true;
+            restored->trackOpenedProjectFile(origProject);
+        }
         restored->setWindowTitle(QStringLiteral("ToriGraph - ") + restored->projectname
                                  + QStringLiteral(" ") + tr("[restored]"));
         restored->modifiedProject();
@@ -4274,6 +4285,25 @@ TableStatistics *ApplicationWindow::openTableStatistics(const QStringList &flist
     return w;
 }
 
+// Text of a PlotTitle / AxesTitles field (written by sanitizeProjectLineField() in
+// Graph_Serialization.cpp; "&#60;" is decoded by Graph::setTitle() / setAxisTitle()).
+static QString decodeProjectTitleField(const QString &field)
+{
+    QString text = field;
+    text.replace(QLatin1String("&#9;"), QLatin1String("\t"));
+    if (text.contains(QLatin1String("<br>"))) {
+        // Written by 1.1.0 or older, where "<br>" is a line break or typed markup. In a title
+        // with other markup it stays (it is drawn as a line break there); a plain title gets its
+        // line break back instead of showing the characters "<br>".
+        QString plain = text;
+        plain.replace(QLatin1String("<br>"), QLatin1String("\n"));
+        if (!Qt::mightBeRichText(plain))
+            text = plain;
+    }
+    text.replace(QLatin1String("&#10;"), QLatin1String("\n"));
+    return text;
+}
+
 Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
                                     const QStringList &list)
 {
@@ -4860,7 +4890,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         } else if (s.startsWith(QLatin1String("PlotTitle\t"))) {
             QStringList fList = s.split("\t");
             if (fList.size() >= 4) {
-                ag->setTitle(QString(fList[1]).replace(QLatin1String("&#9;"), QLatin1String("\t")));
+                ag->setTitle(decodeProjectTitleField(fList[1]));
                 ag->setTitleColor(QColor(COLORVALUE(fList[2])));
                 ag->setTitleAlignment(fList[3].toInt());
             }
@@ -4879,9 +4909,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
             legend.pop_front();
             for (int i = 0; i < 4; i++) {
                 if (legend.count() > i) {
-                    ag->setAxisTitle(
-                            Graph::mapToQwtAxis(i),
-                            QString(legend[i]).replace(QLatin1String("&#9;"), QLatin1String("\t")));
+                    ag->setAxisTitle(Graph::mapToQwtAxis(i), decodeProjectTitleField(legend[i]));
                 }
             }
         } else if (s.startsWith(QLatin1String("AxesTitleColors\t"))) {

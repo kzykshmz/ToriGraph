@@ -4448,6 +4448,8 @@ void GraphMiniToolbar::onCurveToggleRightY()
     }
     d_graph->setAutoScaleAxis(targetY);
     d_graph->refreshAutoAxisTitlesFromColumns();
+    if (targetY == QwtPlot::yRight)
+        d_graph->trackRightAxisCurveColor();
     d_graph->replot();
     d_graph->notifyChanges();
     commitGraphUndo(tr("Assign Curve Y Axis"), beforeSnap);

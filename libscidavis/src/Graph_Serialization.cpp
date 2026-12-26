@@ -372,13 +372,18 @@ QString Graph::saveAxesTitleColors()
 }
 
 namespace {
-QString sanitizeProjectLineField(const QString &raw, bool newlineToBr)
+// Plot and axis titles pass escapeNewlines = true: a line break is stored as "&#10;" and a typed
+// "<br>" as "&#60;br>", so that both come back unchanged (see decodeProjectTitleField() in
+// ApplicationWindow_ProjectIO.cpp). Up to 1.1.0 a line break was stored as "<br>".
+QString sanitizeProjectLineField(const QString &raw, bool escapeNewlines)
 {
     QString out = raw;
     out.replace(QLatin1String("\r\n"), QLatin1String("\n"));
     out.replace(QLatin1Char('\r'), QLatin1Char('\n'));
-    if (newlineToBr)
-        out.replace(QLatin1Char('\n'), QLatin1String("<br>"));
+    if (escapeNewlines) {
+        out.replace(QLatin1String("<br>"), QLatin1String("&#60;br>"));
+        out.replace(QLatin1Char('\n'), QLatin1String("&#10;"));
+    }
     out.replace(QLatin1Char('\t'), QLatin1String("&#9;"));
     static const char *const kProtectedTags[] = {
         "<Tori",       "</graph>",  "<graph>",    "</multiLayer>", "<multiLayer>",

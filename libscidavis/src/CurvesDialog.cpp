@@ -646,6 +646,7 @@ void CurvesDialog::addCurves()
                 }
             }
         }
+        d_graphGuard->trackRightAxisCurveColor();
         if (rightCount == 1 && rightIdx >= 0)
             d_graphGuard->syncAxisColorToCurve(QwtPlot::yRight, rightIdx);
     }

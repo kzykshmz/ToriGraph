@@ -1415,6 +1415,8 @@ void Graph::setCurveAxes(int curveIndex, int xAxis, int yAxis)
 
     if (!d_refreshing_auto_titles)
         refreshAutoAxisTitlesFromColumns();
+    if (yAxis == QwtPlot::yRight)
+        trackRightAxisCurveColor();
     if (scalePicker)
         scalePicker->refresh();
     updatePlot();

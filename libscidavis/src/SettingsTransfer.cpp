@@ -263,16 +263,21 @@ int SettingsTransfer::exportToIni(QSettings &src, const QString &path, QString *
     const QFileInfo fi(path);
     if (!fi.dir().exists())
         QDir().mkpath(fi.dir().absolutePath());
-    QTemporaryFile tmpFile(
-            QDir(fi.absolutePath()).filePath(QStringLiteral("torigraph-export-XXXXXX.ini")));
-    tmpFile.setAutoRemove(false);
-    if (!tmpFile.open()) {
-        if (error)
-            *error = QStringLiteral("cannot write '%1'").arg(path);
-        return -1;
+    QString tmpPath;
+    {
+        // Only reserves a unique name. close() keeps the native handle, and while it is open
+        // Windows refuses the rename with which QSettings::sync() replaces the file, so the
+        // object must be gone before QSettings uses the path.
+        QTemporaryFile tmpFile(
+                QDir(fi.absolutePath()).filePath(QStringLiteral("torigraph-export-XXXXXX.ini")));
+        tmpFile.setAutoRemove(false);
+        if (!tmpFile.open()) {
+            if (error)
+                *error = QStringLiteral("cannot write '%1'").arg(path);
+            return -1;
+        }
+        tmpPath = tmpFile.fileName();
     }
-    const QString tmpPath = tmpFile.fileName();
-    tmpFile.close();
     struct TempFileGuard {
         QString path;
         ~TempFileGuard()
