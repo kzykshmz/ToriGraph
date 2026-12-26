@@ -2250,6 +2250,8 @@ void GraphInspectorDock::openAddCurvePopover()
         const QString xOverride = comboXCol->currentData().toString();
         const int plotStyle = comboStyle->currentData().toInt();
         const bool toRightY = chkRightY->isChecked();
+        if (toRightY && safeG->refuseCurveOnColorBarAxis(QwtPlot::yRight))
+            return;
 
         QStringList selectedYCols;
         for (int i = 0; i < yChecklist->count(); ++i) {

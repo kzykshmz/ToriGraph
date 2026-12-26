@@ -4432,8 +4432,12 @@ void GraphMiniToolbar::onCurveToggleRightY()
     if (!c)
         return;
 
-    const QString beforeSnap = beginGraphUndo();
     const int targetY = (c->yAxis() == QwtPlot::yRight) ? QwtPlot::yLeft : QwtPlot::yRight;
+    if (d_graph->refuseCurveOnColorBarAxis(targetY)) {
+        rebuildCurrentButtons();
+        return;
+    }
+    const QString beforeSnap = beginGraphUndo();
     c->setYAxis(targetY);
     if ( auto *dc = dynamic_cast<DataCurve *>(c) ) {
         for (DataCurve *ec : dc->errorBarsList()) {

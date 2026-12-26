@@ -29,6 +29,7 @@
 #include "Spectrogram.h"
 #include "ColorButton.h"
 #include "Graph.h"
+#include "Graph_Internal.h"
 #include "Plot.h"
 #include "ScaleDraw.h"
 #include <algorithm>
@@ -93,19 +94,9 @@ double spectrogramScreenZoomScale(const QwtPlot *qwtPlot)
     return qBound(0.25, s, 4.0);
 }
 
-QString unwrapColorBarTitleNoWrap(const QString &s)
-{
-    QString out = s;
-    const QString pre = QStringLiteral("<span style=\"white-space:nowrap;\">");
-    const QString suf = QStringLiteral("</span>");
-    while (out.startsWith(pre) && out.endsWith(suf) && out.size() >= pre.size() + suf.size())
-        out = out.mid(pre.size(), out.size() - pre.size() - suf.size());
-    return out;
-}
-
 QString wrapColorBarTitleNoWrap(const QString &raw)
 {
-    const QString clean = unwrapColorBarTitleNoWrap(raw);
+    const QString clean = GraphInternal::unwrapNoWrapAxisTitle(raw);
     if (clean.trimmed().isEmpty() || clean.contains(QLatin1Char('\n'))
         || clean.contains(QLatin1String("<br"), Qt::CaseInsensitive)) {
         return clean;
@@ -284,7 +275,7 @@ void Spectrogram::enforceColorBarArialFont()
     QwtText t = colorAxis->title();
     const QString rawTitle = !d_colorbar_title.isEmpty()
             ? d_colorbar_title
-            : unwrapColorBarTitleNoWrap(t.text());
+            : GraphInternal::unwrapNoWrapAxisTitle(t.text());
     if (!rawTitle.isEmpty())
         t.setText(wrapColorBarTitleNoWrap(rawTitle));
     QFont tf = t.font();
@@ -296,7 +287,15 @@ void Spectrogram::enforceColorBarArialFont()
     t.setFont(tf);
     colorAxis->setTitle(t);
 
-    if (colorAxis->isColorBarEnabled()) {
+    if (colorAxis->isColorBarEnabled())
+        styleColorBarAxis(plot, color_axis, colorMap());
+    else if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(color_axis)))
+        sd->setColorBarBorder(false, 0, 1);
+}
+
+void Spectrogram::styleColorBarAxis(QwtPlot *plot, int axis, const QwtColorMap &cm)
+{
+    if (QwtScaleWidget *colorAxis = plot ? plot->axisWidget(axis) : nullptr) {
         colorAxis->setMargin(4);
         colorAxis->setSpacing(0);
         colorAxis->setMinBorderDist(0, 0);
@@ -307,7 +306,7 @@ void Spectrogram::enforceColorBarArialFont()
             plot->plotLayout()->setAlignCanvasToScales(true);
             plot->plotLayout()->setCanvasMargin(0);
         }
-        if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(color_axis))) {
+        if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(axis))) {
             sd->enableComponent(QwtAbstractScaleDraw::Backbone, true);
             sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
             sd->enableComponent(QwtAbstractScaleDraw::Ticks, true);
@@ -317,8 +316,8 @@ void Spectrogram::enforceColorBarArialFont()
                 // since a disabled axis counts as having inward ticks), so a new heatmap's colour
                 // bar axis was 4 px narrower, and its plot area wider, than after save -> reopen
                 // or clone_window, where the saved outward style brings the major length (9 px).
-                pp->setMajorTicksType(color_axis, ScaleDraw::Out);
-                pp->setMinorTicksType(color_axis, ScaleDraw::None);
+                pp->setMajorTicksType(axis, ScaleDraw::Out);
+                pp->setMinorTicksType(axis, ScaleDraw::None);
             } else {
                 sd->setMajorTicksStyle(ScaleDraw::Out);
                 sd->setMinorTicksStyle(ScaleDraw::None);
@@ -327,7 +326,6 @@ void Spectrogram::enforceColorBarArialFont()
                                   qMax(1, colorAxis->penWidth()));
             QGradientStops stops;
             const QwtDoubleInterval unitIv(0.0, 1.0);
-            const QwtColorMap &cm = colorMap();
             constexpr int kGradSamples = 32;
             stops.reserve(kGradSamples + 1);
             for (int k = 0; k <= kGradSamples; ++k) {
@@ -336,8 +334,6 @@ void Spectrogram::enforceColorBarArialFont()
             }
             sd->setColorBarGradient(stops);
         }
-    } else if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(plot->axisScaleDraw(color_axis))) {
-        sd->setColorBarBorder(false, 0, 1);
     }
 }
 
@@ -366,7 +362,7 @@ void Spectrogram::syncColorScale()
 
 void Spectrogram::setColorBarTitle(const QString &title)
 {
-    d_colorbar_title = unwrapColorBarTitleNoWrap(title);
+    d_colorbar_title = GraphInternal::unwrapNoWrapAxisTitle(title);
     QwtPlot *plot = this->plot();
     if (!plot || plot->property("_tg_spec_title_data_only").toBool() || color_axis < 0
         || color_axis >= QwtPlot::axisCnt)
@@ -1124,13 +1120,14 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
     const QwtDoubleInterval rawRange = data().range();
     const bool degenerateRange =
             rawRange.isValid() && std::abs(rawRange.maxValue() - rawRange.minValue()) <= 1e-12;
-    if ((!drawsMissingCellsTransparent() && !degenerateRange)
-        || colorMap().format() != QwtColorMap::RGB)
+    if (colorMap().format() != QwtColorMap::RGB)
         return QwtPlotSpectrogram::renderImage(xMap, yMap, area);
     if (area.isEmpty())
         return QImage();
 
-    // Same raster set-up as QwtPlotSpectrogram::renderImage, but NaN pixels stay transparent.
+    // Same raster set-up as QwtPlotSpectrogram::renderImage, but NaN pixels stay transparent and
+    // each raster pixel takes the value at its centre. Qwt takes the value at the pixel's left /
+    // top edge, which shifted the image by half a raster pixel (1/8 cell) against the axes.
     QRect rect = transform(xMap, yMap, area);
     QwtScaleMap xxMap = xMap;
     QwtScaleMap yyMap = yMap;
@@ -1175,10 +1172,10 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
     rd.initRaster(area, rect.size());
     const QwtColorMap &cm = colorMap();
     for (int y = rect.top(); y <= rect.bottom(); y++) {
-        const double ty = yyMap.invTransform(y);
+        const double ty = yyMap.invTransform(y + 0.5);
         QRgb *line = reinterpret_cast<QRgb *>(image.scanLine(y - rect.top()));
         for (int x = rect.left(); x <= rect.right(); x++) {
-            const double tx = xxMap.invTransform(x);
+            const double tx = xxMap.invTransform(x + 0.5);
             const double v = rd.value(tx, ty);
             *line++ = std::isfinite(v) ? (cm.rgb(intensityRange, v) | 0xFF000000u) : 0u;
         }

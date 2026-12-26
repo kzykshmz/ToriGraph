@@ -4328,10 +4328,11 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     Graph *ag = 0;
     int curveID = 0;
     bool hasToriAutoscaleFonts = false;
+    QVector<bool> axesOn; // EnabledAxes line, empty when the file has none
     // Axes whose range the user chose. The flags are stored after the category labels, but the
     // labels and every replot of the plot in between already need them to keep the range.
     int userRangeMask = 0;
-    QStringList axesOn, tickLabelsOn;
+    QStringList tickLabelsOn;
     QFont numbersFonts[QwtPlot::axisCnt], titleFonts[QwtPlot::axisCnt];
     bool fontsRead[QwtPlot::axisCnt][2] = {};
     for (const QString &line : list) {
@@ -4431,7 +4432,7 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
         } else if (s.startsWith(QLatin1String("EnabledAxes\t"))) {
             QStringList fList = s.split("\t");
             ag->enableAxes(fList);
-            axesOn = fList.mid(1);
+            axesOn = ag->enabledAxes();
         } else if (s.startsWith(QLatin1String("AxesBaseline\t"))) {
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
             QStringList fList = s.split("\t", Qt::SkipEmptyParts);
@@ -5219,9 +5220,12 @@ Graph *ApplicationWindow::openGraph(ApplicationWindow *app, MultiLayer *plot,
     }
     if (!ag)
         return nullptr;
+    // A colour bar restored with its heatmap or scatter switches its axis on; it stays hidden when
+    // the project says so. This resets the fonts of the bar, so it comes before the saved fonts.
+    ag->hideColorBarAxes(axesOn);
     for (int a = 0; a < QwtPlot::axisCnt; ++a) {
         if (fontsRead[a][0] && fontsRead[a][1])
-            ag->restoreColorBarAxis(a, axesOn.value(a) != QLatin1String("0"),
+            ag->restoreColorBarAxis(a, axesOn.value(a, true),
                                     tickLabelsOn.value(a) != QLatin1String("0"), numbersFonts[a],
                                     titleFonts[a]);
     }

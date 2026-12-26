@@ -507,6 +507,7 @@ QwtText ScaleDraw::label(double value) const
     } else {
         bool formattedLinear = false;
         QVector<double> tMaj; // transformed, sorted major tick values (linear axes only)
+        double minGap = 0.0;  // smallest distance between two major ticks (0 = unknown)
         if (!isLog10) {
             const QwtValueList maj = scDiv.ticks(QwtScaleDiv::MajorTick);
             if (maj.size() >= 2) {
@@ -522,6 +523,11 @@ QwtText ScaleDraw::label(double value) const
                     maxAbsMaj = qMax(maxAbsMaj, std::fabs(tv));
                 }
                 std::sort(tMaj.begin(), tMaj.end());
+                for (int i = 0; i + 1 < tMaj.size(); ++i) {
+                    const double dt = tMaj[i + 1] - tMaj[i];
+                    if (dt > 0.0 && (minGap <= 0.0 || dt < minGap))
+                        minGap = dt;
+                }
 
                 bool uniformStep = (tMaj.size() >= 2);
                 if (uniformStep && !d_break_enabled && tMaj.size() >= 3) {
@@ -545,8 +551,12 @@ QwtText ScaleDraw::label(double value) const
                     for (int d = 0; d <= qMin(6, maxDec); ++d) {
                         bool allExact = true;
                         for (double tv : tMaj) {
+                            // The rounding must also be small against the tick spacing: at
+                            // 60000 the relative tolerance alone accepts an error of 0.6, so
+                            // ticks every 0.5 were labelled 60000, 60000, 60001, 60001.
                             const double sc = tv * pow10;
-                            if (std::fabs(sc - std::round(sc)) > 1e-5 * qMax(1.0, std::fabs(sc))) {
+                            if (std::fabs(sc - std::round(sc))
+                                > qMin(1e-5 * qMax(1.0, std::fabs(sc)), 1e-3 * minGap * pow10)) {
                                 allExact = false;
                                 break;
                             }
@@ -554,7 +564,7 @@ QwtText ScaleDraw::label(double value) const
                         if (allExact) {
                             const double vSc = v * pow10;
                             if (std::fabs(vSc - std::round(vSc))
-                                <= 1e-4 * qMax(1.0, std::fabs(vSc))) {
+                                <= qMin(1e-4 * qMax(1.0, std::fabs(vSc)), 1e-2 * minGap * pow10)) {
                                 neededDec = d;
                             }
                             break;
@@ -571,12 +581,13 @@ QwtText ScaleDraw::label(double value) const
         }
 
         if (!formattedLinear) {
-            auto formatAuto = [&cLoc](double x, int prec) -> QString {
+            const double snapTol = (minGap > 0.0) ? 1e-3 * minGap : 1e300;
+            auto formatAuto = [&cLoc, snapTol](double x, int prec) -> QString {
                 QString s;
                 if (x == 0.0) {
                     s = QStringLiteral("0");
                 } else if (std::fabs(x) >= 1.0 && std::fabs(x) <= 99999.5
-                           && std::fabs(x - std::round(x)) <= 1e-7 * std::fabs(x)) {
+                           && std::fabs(x - std::round(x)) <= qMin(1e-7 * std::fabs(x), snapTol)) {
                     s = cLoc.toString(std::round(x), 'f', 0);
                     stripNegativeZeroString(s);
                 } else {
@@ -615,16 +626,16 @@ QwtText ScaleDraw::label(double value) const
                     return false;
                 };
                 if (collides(prec)) {
-                    double minGap = 1e300;
+                    double nbGap = 1e300;
                     double maxAbs = std::fabs(v);
                     for (double x : nb) {
                         if (std::fabs(x - v) > 0.0)
-                            minGap = qMin(minGap, std::fabs(x - v));
+                            nbGap = qMin(nbGap, std::fabs(x - v));
                         maxAbs = qMax(maxAbs, std::fabs(x));
                     }
                     int need = prec + 1;
-                    if (minGap < 1e300 && maxAbs > 0.0)
-                        need = int(std::ceil(std::log10(maxAbs / minGap))) + 1;
+                    if (nbGap < 1e300 && maxAbs > 0.0)
+                        need = int(std::ceil(std::log10(maxAbs / nbGap))) + 1;
                     int p = qMin(15, qMax(prec + 1, need));
                     while (p < 15 && collides(p))
                         ++p;

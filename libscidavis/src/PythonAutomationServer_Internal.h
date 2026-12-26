@@ -451,6 +451,8 @@ inline QString fullColumnName(Table *t, int colIdx)
 }
 
 void enforceArialGraphFonts(Graph *g);
+//! Refuse a curve on the right axis of a graph whose colour bar uses that axis (Z scale).
+void requireRightAxisFreeOfColorBar(const Graph *g, const QString &graphName);
 bool resolveStylePresetForRpc(const QString &rawPreset, MultiLayer::GraphStylePresetSpec *outSpec,
                               bool throwOnUnknown = true);
 void applyResolvedStylePreset(MultiLayer *ml, const MultiLayer::GraphStylePresetSpec &spec);

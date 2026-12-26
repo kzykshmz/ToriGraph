@@ -4295,8 +4295,17 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
         if (tabsToCommit.contains(axesPage) && curveItem->plotItemType() != Graph::Pie) {
             const int oldXAxis = plotItem->xAxis();
             const int oldYAxis = plotItem->yAxis();
-            const int newXAxis = boxXAxis->currentIndex() + 2;
-            const int newYAxis = boxYAxis->currentIndex();
+            int newXAxis = boxXAxis->currentIndex() + 2;
+            int newYAxis = boxYAxis->currentIndex();
+            if (newXAxis != oldXAxis && graph->refuseCurveOnColorBarAxis(newXAxis))
+                newXAxis = oldXAxis;
+            if (newYAxis != oldYAxis && graph->refuseCurveOnColorBarAxis(newYAxis))
+                newYAxis = oldYAxis;
+            {
+                QScopedValueRollback<bool> guard(d_loadingUi, true);
+                boxXAxis->setCurrentIndex(newXAxis - 2);
+                boxYAxis->setCurrentIndex(newYAxis);
+            }
             if (oldXAxis != newXAxis || oldYAxis != newYAxis) {
                 if (plotItem->rtti() == QwtPlotItem::Rtti_PlotCurve) {
                     graph->setCurveAxes(curveItem->plotItemIndex(), newXAxis, newYAxis);
@@ -4350,6 +4359,14 @@ bool PlotDialog::commitParamsForItem(QTreeWidgetItem *targetItem, bool explicitA
                 }
 
                 sp->setColorBarTitle(editColorBarTitle->text());
+                const bool barMoves = axisScaleBox->isChecked()
+                        && (!sp->hasColorScale()
+                            || sp->colorScaleAxis() != colorScaleBox->currentIndex());
+                if (barMoves && graph->refuseColorBarOnCurveAxis(colorScaleBox->currentIndex())) {
+                    QScopedValueRollback<bool> guard(d_loadingUi, true);
+                    colorScaleBox->setCurrentIndex(sp->colorScaleAxis());
+                    axisScaleBox->setChecked(sp->hasColorScale());
+                }
                 sp->showColorScale((QwtPlot::Axis)colorScaleBox->currentIndex(),
                                    axisScaleBox->isChecked());
                 sp->setColorBarWidth(colorScaleWidthBox->value());

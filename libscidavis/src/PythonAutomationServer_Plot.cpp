@@ -3142,6 +3142,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         const int yIdx = resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true);
         const int style = parsePlotStyle(params.value(QStringLiteral("style")).toString(),
                                          Graph::LineSymbols);
+        if (params.value(QStringLiteral("right_axis")).toBool(false))
+            requireRightAxisFreeOfColorBar(g, ml->name());
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Add Curve"));
         bool ok = false;
         if (xIdx >= 0) {

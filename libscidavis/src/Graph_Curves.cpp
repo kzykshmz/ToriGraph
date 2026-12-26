@@ -1390,6 +1390,10 @@ void Graph::setCurveAxes(int curveIndex, int xAxis, int yAxis)
     QwtPlotItem *it = plotItem(curveIndex);
     if (!it)
         return;
+    if (xAxis != it->xAxis() && refuseCurveOnColorBarAxis(xAxis))
+        xAxis = it->xAxis();
+    if (yAxis != it->yAxis() && refuseCurveOnColorBarAxis(yAxis))
+        yAxis = it->yAxis();
     it->setAxis(xAxis, yAxis);
     if (DataCurve *dc = dynamic_cast<DataCurve *>(it)) {
         for (DataCurve *eb : dc->errorBarsList()) {
@@ -4059,8 +4063,13 @@ void Graph::showCurve(int index, bool visible)
                 if (sp->hasColorScale() || hiddenByVis) {
                     if (hiddenByVis)
                         removeHiddenSpecCbOwner(sw, sp);
-                    resetLinearColorAxisIfNeeded(d_plot, sp, cbAxis);
-                    sp->showColorScale(cbAxis, true);
+                    // a curve may have taken the axis while the heatmap was hidden
+                    if (hiddenByVis && refuseColorBarOnCurveAxis(cbAxis)) {
+                        sp->showColorScale(cbAxis, false);
+                    } else {
+                        resetLinearColorAxisIfNeeded(d_plot, sp, cbAxis);
+                        sp->showColorScale(cbAxis, true);
+                    }
                 }
             }
         }
@@ -4941,8 +4950,11 @@ void Graph::syncPointColorBar()
     if (!sw)
         return;
     DataCurve *src = pointColorMapCurve();
-    if (!src || !src->pointColorMap().showColorBar) {
+    // The bar gives the axis the Z scale, so no new bar goes on the axis of a curve.
+    if (!src || !src->pointColorMap().showColorBar
+        || (!d_point_colorbar_active && hasCurveOnAxis(axis))) {
         if (d_point_colorbar_active || sw->isColorBarEnabled()) {
+            const bool titleOfBar = d_point_colorbar_active;
             d_point_colorbar_active = false;
             sw->setColorBarEnabled(false);
             sw->setMargin(0);
@@ -4955,12 +4967,20 @@ void Graph::syncPointColorBar()
                     }
                 }
             }
+            // the outward major ticks belonged to the colour bar
+            d_plot->setMajorTicksType(axis, d_plot->getMajorTicksType().value(QwtPlot::yLeft));
+            d_plot->setMinorTicksType(axis, d_plot->getMinorTicksType().value(QwtPlot::yLeft));
             if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(axis))) {
                 sd->setColorBarBorder(false, 0, 1);
                 if (!anyRightCurve)
                     sd->enableComponent(QwtAbstractScaleDraw::Labels, false);
             }
             if (!anyRightCurve) {
+                if (titleOfBar) { // the title named the colours; the curve still keeps it
+                    QwtText t = d_plot->axisTitle(axis);
+                    t.setText(QString());
+                    d_plot->setAxisTitle(axis, t);
+                }
                 if (d_plot->axisEnabled(QwtPlot::xTop) && isAxisBackboneVisible(axis))
                     updateSecondaryAxis(axis);
                 else
@@ -4976,18 +4996,12 @@ void Graph::syncPointColorBar()
     const DataCurve::PointColorMap &spec = src->pointColorMap();
     const QwtLinearColorMap map = Spectrogram::presetColorMap(
             static_cast<Spectrogram::ColorMapPreset>(spec.preset), spec.reverse);
-    d_point_colorbar_active = true;
-    if (!d_plot->axisEnabled(axis))
+    // Only a new bar switches the axis on; a bar hidden through the axis stays hidden.
+    if (!d_point_colorbar_active && !d_plot->axisEnabled(axis))
         d_plot->enableAxis(axis, true);
+    d_point_colorbar_active = true;
     sw->setColorBarEnabled(true);
     sw->setColorMap(QwtDoubleInterval(lo, hi), map);
-    sw->setMargin(4);
-    sw->setSpacing(0);
-    sw->setMinBorderDist(0, 0);
-    if (ScaleDraw *sd = dynamic_cast<ScaleDraw *>(d_plot->axisScaleDraw(axis))) {
-        sd->enableComponent(QwtAbstractScaleDraw::Labels, true);
-        sd->setColorBarBorder(true, sw->colorBarWidth(), qMax(1, sw->penWidth()));
-    }
     d_plot->setAxisScale(axis, lo, hi);
     if (!spec.colorBarTitle.isEmpty())
         setAxisTitle(axis, spec.colorBarTitle);
@@ -4995,7 +5009,8 @@ void Graph::syncPointColorBar()
     tf.setFamily(QStringLiteral("Arial"));
     tf.setHintingPreference(QFont::PreferNoHinting);
     d_plot->setAxisFont(axis, tf);
-    sw->show();
+    Spectrogram::styleColorBarAxis(d_plot, axis, map);
+    sw->setVisible(d_plot->axisEnabled(axis));
     d_plot->updateLayout();
     d_plot->replot();
 }

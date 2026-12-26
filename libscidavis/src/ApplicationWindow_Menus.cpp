@@ -2880,7 +2880,7 @@ QMenu *ApplicationWindow::showCurveContextMenuImpl(int curveKey)
             if (idx < 0 || idx >= gGuard->curves())
                 return;
             QwtPlotCurve *c = gGuard->curve(idx);
-            if (!c)
+            if (!c || gGuard->refuseCurveOnColorBarAxis(onRightY ? QwtPlot::yLeft : QwtPlot::yRight))
                 return;
             MultiLayer *ml = gGuard->multiLayerParent();
             const QString before = ml ? ml->captureUndoSnapshot() : QString();

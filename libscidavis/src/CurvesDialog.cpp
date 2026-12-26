@@ -539,6 +539,8 @@ void CurvesDialog::addCurves()
     ApplicationWindow *app = appWindow();
     const bool useRightY =
             (boxTargetAxis && boxTargetAxis->currentData().toInt() == QwtPlot::yRight);
+    if (useRightY && d_graphGuard && d_graphGuard->refuseCurveOnColorBarAxis(QwtPlot::yRight))
+        return;
 
     QStringList emptyColumns;
     QStringList missingXColumns;

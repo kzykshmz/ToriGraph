@@ -6171,6 +6171,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                         QStringLiteral("Unknown y_axis '%1' (expected 'left'|'right').")
                                 .arg(params.value(QStringLiteral("y_axis")).toString()));
             }
+            if (targetYAxis == QwtPlot::yRight)
+                requireRightAxisFreeOfColorBar(g, ml->name());
             c->setYAxis(targetYAxis);
             if (targetYAxis == QwtPlot::yRight) {
                 g->enableAxis(QwtPlot::yRight, true);
@@ -6588,10 +6590,21 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             validateFiniteCoordRange(zLo, zHi, QStringLiteral("Colorbar [z_min, z_max]"));
             targetSpec->setCustomValueRange(true, std::min(zLo, zHi), std::max(zLo, zHi));
         }
+        const bool barOnRight = targetSpec->hasColorScale()
+                && targetSpec->colorScaleAxis() == QwtPlot::yRight;
+        const bool rightAxisTaken = !barOnRight && g->hasCurveOnAxis(QwtPlot::yRight);
         if (params.contains(QStringLiteral("visible"))) {
-            targetSpec->showColorScale(QwtPlot::yRight,
-                                       optionalJsonBool(params, QStringLiteral("visible"), true));
-        } else if (!targetSpec->hasColorScale()) {
+            const bool showBar = optionalJsonBool(params, QStringLiteral("visible"), true);
+            if (showBar && rightAxisTaken) {
+                throwInvalidParams(
+                        QStringLiteral("The right axis of '%1' is used by a curve, so the color bar "
+                                       "cannot be shown there. Move the curve to the left axis first.")
+                                .arg(ml->name()));
+            }
+            targetSpec->showColorScale(QwtPlot::yRight, showBar);
+            if (showBar && g->plotWidget() && !g->plotWidget()->axisEnabled(QwtPlot::yRight))
+                g->enableAxis(QwtPlot::yRight, true); // hidden with graph.set_axis(enabled=false)
+        } else if (!targetSpec->hasColorScale() && !rightAxisTaken) {
             targetSpec->showColorScale(QwtPlot::yRight, true);
         }
         if (params.contains(QStringLiteral("title")))
@@ -6928,6 +6941,8 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
         if (!graphName.isEmpty()) {
             targetMl = resolveMultiLayer(d_app, params, QStringLiteral("graph"), true);
             targetGraph = resolveGraphLayer(targetMl, params, true);
+            if (rightY && !replace)
+                requireRightAxisFreeOfColorBar(targetGraph, targetMl->name());
         }
 
         QSet<MyWidget *> beforeWindows;
