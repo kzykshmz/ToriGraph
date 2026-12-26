@@ -2650,9 +2650,10 @@ bool Graph::modifyFunctionCurve(ApplicationWindow *parent, int curve, int type,
             if (std::isfinite(rk) && rk > maxR)
                 maxR = rk;
         }
+        const double prevRMax = d_is_polar ? d_polar_rmax : 0.0;
         setupPolarPlot(QVector<double>(), QVector<double>(), QString(), true);
         if (maxR > 0.0) {
-            d_polar_rmax = qMax(d_polar_rmax, maxR);
+            d_polar_rmax = qMax(prevRMax, maxR);
             const double rBound = 1.32 * d_polar_rmax;
             setScale(QwtPlot::xBottom, -rBound, rBound, 0.0, 5, 0, 0, false);
             setScale(QwtPlot::yLeft, -rBound, rBound, 0.0, 5, 0, 0, false);
@@ -2738,6 +2739,7 @@ bool Graph::addFunctionCurve(ApplicationWindow *parent, int type, const QStringL
             if (std::isfinite(rk) && rk > maxR)
                 maxR = rk;
         }
+        const double prevRMax = d_is_polar ? d_polar_rmax : 0.0;
         setupPolarPlot(QVector<double>(), QVector<double>(), QString(), true);
         if (maxR > 0.0) {
             double rLo = 0.0;
@@ -2745,7 +2747,7 @@ bool Graph::addFunctionCurve(ApplicationWindow *parent, int type, const QStringL
             double rStep = 0.0;
             QwtLinearScaleEngine rse;
             rse.autoScale(4, rLo, rHi, rStep);
-            d_polar_rmax = qMax(d_polar_rmax, (rHi >= maxR && std::isfinite(rHi)) ? rHi : maxR);
+            d_polar_rmax = qMax(prevRMax, (rHi >= maxR && std::isfinite(rHi)) ? rHi : maxR);
             const int extraRows = qMax(0, qMax(int(d_polar_series.size()), n_curves) - 1);
             const double yLo = -1.44 * d_polar_rmax;
             const double yHi = (1.64 + 0.36 * double(extraRows)) * d_polar_rmax;
@@ -4149,6 +4151,16 @@ int Graph::visibleCurves()
 // OriginPro Plot Types Support (Waterfall Y-Offset Stack & Ternary Diagram)
 // ============================================================================
 
+namespace {
+// Offset between flat curves, which have no height of their own to take it from.
+double flatCurveStep(double maxAbs)
+{
+    if (!(maxAbs > 0.0) || maxAbs >= 1.0)
+        return 1.0;
+    return std::pow(10.0, std::floor(std::log10(maxAbs)));
+}
+} // namespace
+
 void Graph::applyYOffsetStack(double offsetStep, bool autoOffset)
 {
     QList<QwtPlotCurve *> visibleDataCurves;
@@ -4165,8 +4177,9 @@ void Graph::applyYOffsetStack(double offsetStep, bool autoOffset)
         return;
 
     double deltaY = offsetStep;
-    if (autoOffset && qAbs(offsetStep) <= 1e-15) {
+    if (autoOffset && offsetStep == 0.0) {
         double sumSpan = 0.0;
+        double maxAbs = 0.0;
         int validSpans = 0;
         for (QwtPlotCurve *c : visibleDataCurves) {
             const int n = c->dataSize();
@@ -4182,10 +4195,11 @@ void Graph::applyYOffsetStack(double offsetStep, bool autoOffset)
                     maxY = yv;
             }
             sumSpan += (maxY - minY);
+            maxAbs = qMax(maxAbs, qMax(qAbs(minY), qAbs(maxY)));
             validSpans++;
         }
         const double avgSpan = (validSpans > 0) ? (sumSpan / double(validSpans)) : 0.0;
-        deltaY = (avgSpan > 1e-12) ? (0.8 * avgSpan) : 1.0;
+        deltaY = (avgSpan > 1e-14 * maxAbs) ? (0.8 * avgSpan) : flatCurveStep(maxAbs);
     }
 
     for (int k = 1; k < visibleDataCurves.size(); ++k) {
@@ -4467,7 +4481,7 @@ public:
         if (!painter || !d_graph)
             return;
 
-        const double rMax = qMax(1e-6, d_graph->polarRadiusMax());
+        const double rMax = d_graph->polarRadiusMax();
         const double cx = xMap.xTransform(0.0);
         const double cy = yMap.xTransform(0.0);
         const double rxOuter = std::fabs(xMap.xTransform(rMax) - cx);
@@ -4586,7 +4600,7 @@ public:
         if (!painter || !d_graph || !d_graph->isPolarPlot())
             return;
 
-        const double rMax = qMax(1e-6, d_graph->polarRadiusMax());
+        const double rMax = d_graph->polarRadiusMax();
         const double cx = xMap.xTransform(0.0);
         const double cy = yMap.xTransform(0.0);
         const double rxOuter = std::fabs(xMap.xTransform(rMax) - cx);
@@ -4705,7 +4719,7 @@ QPointF Graph::ternaryToCartesian(double a, double b, double c)
 {
     const double sum = a + b + c;
     const double h = std::sqrt(3.0) * 0.5;
-    if (qAbs(sum) <= 1e-15)
+    if (qAbs(sum) <= 1e-15 * (qAbs(a) + qAbs(b) + qAbs(c)))
         return QPointF(0.5, h / 3.0);
 
     const double bn = b / sum;
@@ -4901,7 +4915,7 @@ void Graph::setupPolarPlot(const QVector<double> &thetaDeg, const QVector<double
         addLegendItem(lbl);
     }
 
-    const double rMax = qMax(1e-6, d_polar_rmax);
+    const double rMax = polarRadiusMax();
     const int nPolarRows = qMax(1, qMax(int(d_polar_series.size()), n_curves));
     const int extraRows = qMax(0, nPolarRows - 1);
     const double yLo = -1.44 * rMax;
@@ -4921,7 +4935,7 @@ void Graph::setupPolarPlot(const QVector<double> &thetaDeg, const QVector<double
 
 void Graph::polarDefaultViewRange(double *xMin, double *xMax, double *yMin, double *yMax) const
 {
-    const double rMax = qMax(1e-6, d_polar_rmax);
+    const double rMax = polarRadiusMax();
     const int nPolarRows = qMax(1, qMax(int(d_polar_series.size()), n_curves));
     const int extraRows = qMax(0, nPolarRows - 1);
     const double yLo = -1.44 * rMax;
@@ -5131,6 +5145,7 @@ void Graph::setStackOffsets(int mode, double yGapPct, double xGapPct, bool norma
     double sumSpanY = 0.0;
     int validSpansY = 0;
     double maxSpanX = 0.0;
+    double maxAbsY = 0.0;
 
     for (int k = 0; k < m; ++k) {
         PlotCurve *pc = targetCurves[k];
@@ -5168,12 +5183,14 @@ void Graph::setStackOffsets(int mode, double yGapPct, double xGapPct, bool norma
             sumSpanY += spanY[k];
             validSpansY++;
             maxSpanX = qMax(maxSpanX, hiX - loX);
+            maxAbsY = qMax(maxAbsY, qMax(qAbs(loY), qAbs(hiY)));
         }
     }
 
-    const double avgSpanY =
-            (validSpansY > 0 && sumSpanY > 1e-12) ? (sumSpanY / double(validSpansY)) : 1.0;
-    const double refSpanX = (maxSpanX > 1e-12) ? maxSpanX : 1.0;
+    const double avgSpanY = (validSpansY > 0 && sumSpanY > 1e-14 * maxAbsY)
+            ? (sumSpanY / double(validSpansY))
+            : flatCurveStep(maxAbsY);
+    const double refSpanX = (maxSpanX > 0.0) ? maxSpanX : 1.0;
     const double stepX =
             (qAbs(xGapPct) > 1e-12) ? (refSpanX * (xGapPct / 100.0)) : 0.0;
 
@@ -5272,7 +5289,7 @@ void Graph::resetStackOffsets()
         PlotCurve *pc = dynamic_cast<PlotCurve *>(curve(i));
         if (!pc)
             continue;
-        if (qAbs(pc->stackOffsetX()) > 1e-15 || qAbs(pc->stackOffsetY()) > 1e-15
+        if (pc->stackOffsetX() != 0.0 || pc->stackOffsetY() != 0.0
             || pc->stackNormalize01()) {
             pc->setStackNormalize01(false);
             pc->setStackOffset(0.0, 0.0);

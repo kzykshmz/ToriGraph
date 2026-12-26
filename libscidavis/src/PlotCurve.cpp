@@ -928,7 +928,7 @@ void PlotCurve::setStackOffset(double dx, double dy)
 
     const double deltaX = dx - d_applied_dx;
     const double deltaY = dy - d_applied_dy;
-    if (std::fabs(deltaX) <= 1e-15 && std::fabs(deltaY) <= 1e-15)
+    if (deltaX == 0.0 && deltaY == 0.0)
         return;
 
     QVector<double> xs(n);
@@ -1423,7 +1423,7 @@ QPolygonF clipPolygonHalfPlane(const QPolygonF &poly, bool alongX, double edge, 
         const double ca = coord(a);
         const double cb = coord(b);
         const double d = cb - ca;
-        const double t = (std::fabs(d) > 1e-12) ? (edge - ca) / d : 0.0;
+        const double t = (d != 0.0) ? (edge - ca) / d : 0.0;
         QPointF r = a + t * (b - a);
         if (alongX)
             r.setX(edge);
@@ -1468,11 +1468,11 @@ PlotCurve::AxisBreakBands PlotCurve::axisBreakBands(const QwtScaleMap &xMap,
         const double bt = qMax(xb.breakFrom, xb.breakTo);
         const double sLo = qMin(xMap.s1(), xMap.s2());
         const double sHi = qMax(xMap.s1(), xMap.s2());
-        if (bf > sLo && bt < sHi && bt > bf + 1e-15) {
+        if (bf > sLo && bt < sHi && bt > bf) {
             b.xBf = bf;
             b.xBt = bt;
             b.xBrkPx = 0.5 * (xMap.xTransform(b.xBf) + xMap.xTransform(b.xBt));
-            b.xEps = 1e-12 * qMax(1.0, b.xBt - b.xBf);
+            b.xEps = 1e-12 * (b.xBt - b.xBf);
             b.xLo = b.xBrkPx - halfGap;
             b.xHi = b.xBrkPx + halfGap;
             b.hasX = std::isfinite(b.xBrkPx);
@@ -1487,11 +1487,11 @@ PlotCurve::AxisBreakBands PlotCurve::axisBreakBands(const QwtScaleMap &xMap,
         const double bt = qMax(yb.breakFrom, yb.breakTo);
         const double sLo = qMin(yMap.s1(), yMap.s2());
         const double sHi = qMax(yMap.s1(), yMap.s2());
-        if (bf > sLo && bt < sHi && bt > bf + 1e-15) {
+        if (bf > sLo && bt < sHi && bt > bf) {
             b.yBf = bf;
             b.yBt = bt;
             b.yBrkPx = 0.5 * (yMap.xTransform(b.yBf) + yMap.xTransform(b.yBt));
-            b.yEps = 1e-12 * qMax(1.0, b.yBt - b.yBf);
+            b.yEps = 1e-12 * (b.yBt - b.yBf);
             b.yLo = b.yBrkPx - halfGap;
             b.yHi = b.yBrkPx + halfGap;
             b.hasY = std::isfinite(b.yBrkPx);

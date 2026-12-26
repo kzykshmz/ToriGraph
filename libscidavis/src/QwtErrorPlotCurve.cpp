@@ -59,7 +59,7 @@ double scalePercent100Error(const QwtBarCurve *bar, int idx, double e)
 
     double absTotal = 0.0;
     double maxAbs = 0.0;
-    const double tol = 1e-12 * qMax(1.0, std::fabs(catVal));
+    const double tol = 1e-12 * std::fabs(catVal);
     const QList<QwtPlotItem *> items = const_cast<Plot *>(p)->curvesList();
     for (QwtPlotItem *item : items) {
         const auto *bc = dynamic_cast<const QwtBarCurve *>(item);
@@ -723,7 +723,7 @@ bool QwtErrorPlotCurve::syncStackedTops()
     auto differs = [](double a, double b) {
         if (std::isnan(a) || std::isnan(b))
             return std::isnan(a) != std::isnan(b);
-        return std::fabs(a - b) > 1e-12 * qMax(1.0, qMax(std::fabs(a), std::fabs(b)));
+        return std::fabs(a - b) > 1e-12 * qMax(std::fabs(a), std::fabs(b));
     };
 
     // Same values as loadData() computes, but the error comes from d_raw_err instead of the

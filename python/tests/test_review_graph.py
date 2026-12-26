@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Tuple
@@ -565,7 +566,292 @@ def test_black_text_background_is_drawn_and_saved(rt: RoundTrip, tmp_path: Path)
 # --- One table-driven test for every plot type: data x 10^k gives the same picture ---------------
 # Thresholds such as "span <= 1e-12" or "max(1.0, span)" assume data of order 1. New plot types
 # belong in this table: builder(app, sx, sy) plus the unit ("x", "y" or "1") of the x and y axes.
+_SCALES = (1e-18, 1e-15, 1e-12, 1e-6, 1e6, 1e12)
+_SX = [float(i) for i in range(1, 13)]
+_SA = [17.0, 14.0, 15.0, 12.0, 11.0, 9.0, 8.0, 6.0, 7.0, 4.0, 3.0, 2.0]
+_SB = [12.0, 9.0, 10.0, 8.0, 7.0, 5.0, 6.0, 4.0, 5.0, 3.0, 2.0, 1.0]
+_SV = [5 + 1.7 * math.sin(2.3 * i) * math.cos(0.7 * i) for i in range(40)] + [12.0, 14.0, -3.0]
 
+
+def _mul(values: List[float], f: float) -> List[float]:
+    return [v * f for v in values]
+
+
+def _xy(app: tg.Session, sx: float, sy: float) -> Any:
+    data = {"x": _mul(_SX, sx), "a": _mul(_SA, sy), "b": _mul(_SB, sy), "e": [0.5 * sy] * 12}
+    return app.create_table("Scale", data=data)
+
+
+def _values(app: tg.Session, sy: float) -> Any:
+    data = {"v": _mul(_SV, sy), "w": _mul(_SV[::-1], 2 * sy)}
+    return app.create_table("Scale", data=data)
+
+
+def _polar(app: tg.Session, sx: float, sy: float) -> Any:
+    theta = [10.0 * i for i in range(36)]
+    r = [sy * (2 + math.cos(math.radians(t))) for t in theta]
+    return app.plot_polar(app.create_table("Scale", data={"t": theta, "r": r}), 0, 1)
+
+
+def _matrix(app: tg.Session, sx: float, sy: float, z: float = 1.0) -> Any:
+    rows = [
+        [z * (0.01 + math.exp(-((i - 5) ** 2 + (j - 7) ** 2) / 9.0)) for i in range(12)]
+        for j in range(10)
+    ]
+    return app.create_matrix(rows, x_min=0, x_max=11 * sx, y_min=0, y_max=9 * sy)
+
+
+def _then(make: Callable[..., Any], step: Callable[..., Any]) -> Callable[..., Any]:
+    def build(app: tg.Session, sx: float, sy: float) -> Any:
+        g = make(app, sx, sy)
+        step(g, sx, sy)
+        return g
+
+    return build
+
+
+def _style(style: str) -> Callable[..., Any]:
+    return lambda app, sx, sy: app.plot_xy(_xy(app, sx, sy), "x", ["a", "b"], style=style)
+
+
+def _bars(method: str, **kw: Any) -> Callable[..., Any]:
+    return lambda app, sx, sy: getattr(app, method)(_xy(app, sx, sy), "x", ["a", "b"], **kw)
+
+
+def _dist(method: str, cols: Any, **kw: Any) -> Callable[..., Any]:
+    return lambda app, sx, sy: getattr(app, method)(_values(app, sy), cols, **kw)
+
+
+_line = _style("line")
+_SCALE_CASES: Dict[str, Tuple[Callable[..., Any], str, str]] = {
+    "line": (_line, "x", "y"),
+    "line_symbol": (_style("line_symbol"), "x", "y"),
+    "area": (_style("area"), "x", "y"),
+    "error_bars": (
+        lambda app, sx, sy: app.plot_xy(_xy(app, sx, sy), "x", "a", y_err_col="e"),
+        "x",
+        "y",
+    ),
+    "bars": (_bars("plot_bars"), "x", "y"),
+    "bars_h": (_bars("plot_bars", horizontal=True), "y", "x"),
+    "stacked": (_bars("plot_stacked_bars"), "x", "y"),
+    "stacked_h": (_bars("plot_stacked_bars", horizontal=True), "y", "x"),
+    "waterfall": (_bars("plot_waterfall", x_offset_pct=5), "x", "y"),
+    "stack_auto_gap": (
+        _then(_line, lambda g, sx, sy: g.set_stack_offsets(mode="auto_gap", y_offset_pct=20)),
+        "x",
+        "y",
+    ),
+    "stack_uniform": (
+        _then(_line, lambda g, sx, sy: g.set_stack_offsets(mode="uniform", y_offset_pct=20)),
+        "x",
+        "y",
+    ),
+    "double_y": (
+        lambda app, sx, sy: app.plot_double_y(_xy(app, sx, sy), "x", "a", "b"),
+        "x",
+        "y",
+    ),
+    "polar": (_polar, "y", "y"),
+    "histogram": (_dist("plot_histogram", "v"), "y", "1"),
+    "box": (_dist("plot_box", ["v", "w"], show_points=True), "1", "y"),
+    "box_notched": (_dist("plot_box", ["v", "w"], notched=True), "1", "y"),
+    "violin": (_dist("plot_violin", ["v", "w"]), "1", "y"),
+    "qq": (_dist("plot_qq", "v"), "1", "y"),
+    "ternary": (
+        lambda app, sx, sy: app.plot_ternary(
+            app.create_table(
+                "Scale", data={"a": _mul(_SA, sy), "b": _mul(_SB, sy), "c": _mul(_SX, sy)}
+            ),
+            0,
+            1,
+            2,
+        ),
+        "1",
+        "1",
+    ),
+    "color_scatter": (
+        lambda app, sx, sy: app.plot_color_scatter(_xy(app, sx, sy), "x", "a", "b"),
+        "x",
+        "y",
+    ),
+    "density": (
+        lambda app, sx, sy: app.plot_density2d(_values(app, sy), "v", "w", bins_x=8, bins_y=8),
+        "y",
+        "y",
+    ),
+    "heatmap_xy": (lambda app, sx, sy: app.plot_matrix(_matrix(app, sx, sy)), "x", "y"),
+    "heatmap_z": (lambda app, sx, sy: app.plot_matrix(_matrix(app, 1, 1, sy)), "1", "1"),
+    "contour_z": (
+        lambda app, sx, sy: app.plot_matrix(_matrix(app, 1, 1, sy), style="contour"),
+        "1",
+        "1",
+    ),
+    "reference_lines": (
+        _then(
+            _line,
+            lambda g, sx, sy: (
+                g.add_reference_line(8 * sy),
+                g.add_reference_line(4 * sx, "vertical"),
+            ),
+        ),
+        "x",
+        "y",
+    ),
+    "band": (
+        _then(
+            _line,
+            lambda g, sx, sy: g.add_shaded_band(_mul(_SX, sx), _mul(_SB, sy), _mul(_SA, 1.2 * sy)),
+        ),
+        "x",
+        "y",
+    ),
+    "flat_band": (
+        _then(
+            _line,
+            lambda g, sx, sy: g.add_shaded_band(_mul(_SX, sx), [20 * sy] * 12, [20 * sy] * 12),
+        ),
+        "x",
+        "y",
+    ),
+    "y_break": (
+        _then(_line, lambda g, sx, sy: g.set_axis_break("y", start=5 * sy, end=10 * sy)),
+        "x",
+        "y",
+    ),
+    "x_break": (
+        _then(_line, lambda g, sx, sy: g.set_axis_break("x", start=5 * sx, end=8 * sx)),
+        "x",
+        "y",
+    ),
+    "log_log": (
+        _then(
+            _line,
+            lambda g, sx, sy: (g.set_axis("x", scale="log10"), g.set_axis("y", scale="log10")),
+        ),
+        "x",
+        "y",
+    ),
+    "inset": (
+        _then(_line, lambda g, sx, sy: g.add_inset(3 * sx, 6 * sx, 2 * sy, 10 * sy)),
+        "x",
+        "y",
+    ),
+    "inset_auto": (_then(_line, lambda g, sx, sy: g.add_inset()), "x", "y"),
+    "linked_1/x": (
+        _then(_line, lambda g, sx, sy: g.add_linked_layer(link_x=True, x_formula="1/x")),
+        "x",
+        "y",
+    ),
+    "isij_preset": (
+        _then(_bars("plot_bars"), lambda g, sx, sy: g.apply_style_preset("isij_85mm")),
+        "x",
+        "y",
+    ),
+    "auto_layout": (_then(_line, lambda g, sx, sy: g.auto_layout()), "x", "y"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(_SCALE_CASES))
+def test_plot_does_not_depend_on_the_size_of_the_data(
+    rt: RoundTrip, tmp_path: Path, case: str
+) -> None:
+    """R3 lead-1: absolute thresholds made plots of data around 1e-12 and smaller wrong."""
+    make, x_unit, y_unit = _SCALE_CASES[case]
+    # the numbers below do not show these; compare the picture on the same axes as well
+    picture = case in ("violin", "heatmap_z", "contour_z", "heatmap_xy")
+    if picture:
+        image = pytest.importorskip("PIL.Image")
+        chops = pytest.importorskip("PIL.ImageChops")
+    reference: Dict[str, List[float]] = {}
+
+    def shoot(sx: float, sy: float) -> Tuple[Dict[str, List[float]], Any]:
+        """Axis ranges and curve extents in units of the scale, and the plotted area."""
+        unit = {"x": sx, "y": sy, "1": 1.0}
+        shot = None
+        g = make(rt.app, sx, sy)
+        ranges: Dict[str, List[float]] = {}
+        for n, layer in enumerate(g.inspect()["layers"]):
+            for key, u in (("x", x_unit), ("y", y_unit)):
+                ax = layer["axes"][key]
+                f = unit[u]
+                if case == "linked_1/x" and n == 1:  # empty layer: only its x axis follows
+                    f = 1 / sx if key == "x" else 1.0
+                ranges[f"{n}.{key}"] = [ax["min"] / f, ax["max"] / f]
+                for c in layer["curves"]:
+                    b = c["data_bounds"]
+                    name = f"{n}.curve{c['index']}.{key}"
+                    if c[f"{key}_axis"] == key and b.get(f"{key}_min") is not None:
+                        ranges[name] = [b[f"{key}_min"] / f, b[f"{key}_max"] / f]
+                if picture:
+                    lo, hi = reference.get(f"{n}.{key}", ranges[f"{n}.{key}"])
+                    g.set_axis(key, min=lo * f, max=hi * f, layer=n)
+        if picture:
+            for key in ("x", "y", "right"):
+                g.set_axis(key, show_labels=False, title="")
+            info = g.inspect()
+            path = tmp_path / "s.png"
+            g.export(str(path), dpi=100)
+            with image.open(path) as im:
+                zoom = im.width / info["page"]["width_px"]
+                x, y, w, h = (v * zoom for v in info["layers"][0]["canvas_rect_px"])
+                box = (int(x) + 2, int(y) + 2, int(x + w) - 2, int(y + h) - 2)
+                shot = im.convert("L").crop(box).resize((40, 40), image.BOX)
+        rt.app.new_project(force=True)
+        return ranges, shot
+
+    ranges1, shot1 = shoot(1.0, 1.0)
+    reference.update(ranges1)
+    problems = []
+    for sx, sy in [(1.0, f) for f in _SCALES] + [(f, 1.0) for f in _SCALES]:
+        if (sx != 1.0 and "x" not in (x_unit, y_unit)) or (case == "linked_1/x" and sx > 1):
+            continue
+        ranges, shot = shoot(sx, sy)
+        assert ranges.keys() == ranges1.keys()
+        for name, (lo1, hi1) in ranges1.items():
+            lo, hi = ranges[name]
+            span = hi1 - lo1
+            # Wide tick labels leave less room, so an automatic axis may get coarser ticks and end
+            # later; the curves stay. A histogram may get one empty bin more (rounding).
+            slack = 1e-6 * max(abs(lo1), abs(hi1)) if "curve" in name else 20 * span
+            slack = 0.2 * span if case == "histogram" else slack
+            if abs(lo - lo1) > slack or abs(hi - hi1) > slack or hi - lo < 0.2 * span:
+                problems.append(f"({sx:g}, {sy:g}) {name}: {[lo1, hi1]} -> {[lo, hi]}")
+        if picture:
+            hist = chops.difference(shot1, shot).histogram()
+            diff = sum(i * c for i, c in enumerate(hist)) / (255 * sum(hist))
+            if diff > 0.05:
+                problems.append(f"({sx:g}, {sy:g}): {100 * diff:.1f} % of the picture differs")
+    assert not problems, "\n".join(problems)
+
+
+def test_small_stack_offsets_and_polar_radii_are_saved(rt: RoundTrip) -> None:
+    """R3-sdk-8 / R3-layout3d-4: offsets below 1e-15 and radii below 1e-6 were lost or replaced."""
+    x = [1, 2, 3, 4]
+    data = {"x": x, "a": _mul([3, 8, 5, 11], 1e-17), "b": _mul([2, 9, 4, 7], 1e-17)}
+    t = rt.app.create_table("Small", data=data)
+    rt.app.plot_waterfall(t, "x", ["a", "b"], graph_name="wf")
+
+    def second(name: str) -> List[float]:
+        c = rt.app.call("graph.get_info", graph=name)["layers"][0]["curves"][1]
+        return [c["y_min"], c["y_max"]]
+
+    seen = second("wf")
+    assert seen[0] > 5e-17, "no offset"
+    for way, got in rt.after_each_way("wf", second):
+        assert got == pytest.approx(seen, rel=1e-6, abs=0), way
+
+    t = rt.app.create_table("Pol", data={"t": [0, 90, 180, 270], "r": _mul(x, 1e-9)})
+    rt.app.plot_polar(t, 0, 1, graph_name="po")
+
+    def axis(name: str) -> List[float]:
+        a = rt.axis(name, "y")
+        return [a["min"], a["max"]]
+
+    first = axis("po")
+    assert 4e-9 < first[1] < 1e-8
+    for way, got in rt.after_each_way("po", axis):
+        assert got == pytest.approx(first, rel=1e-9, abs=0), way
 
 
 @pytest.mark.parametrize("horizontal", [False, True])

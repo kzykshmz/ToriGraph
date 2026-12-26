@@ -1120,7 +1120,7 @@ bool resolveCrossAxisTickOverlap(MultiLayer *ml, Graph *g, int layerIdx,
     const bool hRotated = (std::abs(g->labelsRotation(horizAx)) >= 1);
 
     if (axisPadTotals.value(vertAx, 0.0) < 0.24 - 1e-4
-        && (std::abs(vBound) > 1e-12 || hRotated)
+        && (std::abs(vBound) > 1e-12 * std::abs(vHi - vLo) || hRotated)
         && padAxisBoundKeepingStep(g, plt, ml, vertAx, vPadHigh, 0.08, actionsTaken, layerIdx,
                                    QStringLiteral("corner tick clearance"))) {
         axisPadTotals[vertAx] = axisPadTotals.value(vertAx, 0.0) + 0.08;
@@ -1210,7 +1210,9 @@ bool resolveLinkedLayerTickOverlap(MultiLayer *ml, QHash<int, QHash<int, double>
                                          : (el.rect.center().y() < mid.y()) != inv;
             const double bound = atHighEnd ? std::max(sdiv->lowerBound(), sdiv->upperBound())
                                            : std::min(sdiv->lowerBound(), sdiv->upperBound());
-            if ((keepZero && std::abs(bound) <= 1e-12)
+            if ((keepZero
+                 && std::abs(bound)
+                         <= 1e-12 * std::abs(sdiv->upperBound() - sdiv->lowerBound()))
                 || !padAxisBoundKeepingStep(g, plt, ml, ax, atHighEnd, frac, actionsTaken, li,
                                             QStringLiteral("linked layer tick clearance")))
                 return false;
@@ -1881,7 +1883,9 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                 } else {
                     const double span = (dMax > dMin)
                             ? (dMax - dMin)
-                            : std::max(1.0, std::abs(dMax) * 0.1);
+                            : (dMax != 0.0 ? std::max(std::min(1.0, std::abs(dMax)),
+                                                      std::abs(dMax) * 0.1)
+                                           : 1.0);
                     if (curLo == 0.0 && dMin >= 0.0 && dMin <= 0.08 * span)
                         newLo = 0.0;
                     else
@@ -2560,7 +2564,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         const double yHi = ysd->upperBound();
                         const double ySpan = yHi - yLo;
                         if (std::isfinite(ySpan) && ySpan > 0.0) {
-                            const double newLo = (botFrac > 0.0 && std::abs(yLo) > 1e-12)
+                            const double newLo = (botFrac > 0.0 && std::abs(yLo) > 1e-12 * ySpan)
                                     ? (yLo - botFrac * ySpan)
                                     : yLo;
                             g->setScale(QwtPlot::yLeft, newLo, yHi + frac * ySpan, 0.0,
@@ -3193,7 +3197,7 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                             const double xSpan = xHi - xLo;
                             if (!std::isfinite(xSpan) || xSpan <= 0.0)
                                 return false;
-                            const double newLo = (leftFrac > 0.0 && std::abs(xLo) > 1e-12)
+                            const double newLo = (leftFrac > 0.0 && std::abs(xLo) > 1e-12 * xSpan)
                                     ? (xLo - leftFrac * xSpan)
                                     : xLo;
                             const double newHi = xHi + rightFrac * xSpan;
@@ -5853,9 +5857,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                                     .arg(axMax));
                 }
             }
-            if (spec.breakTo <= spec.breakFrom + 1e-15) {
+            if (spec.breakTo <= spec.breakFrom) {
                 throwInvalidParams(
-                        QStringLiteral("Axis break width must be > 1e-15, got [%1, %2].")
+                        QStringLiteral("Axis break width must be > 0, got [%1, %2].")
                                 .arg(spec.breakFrom)
                                 .arg(spec.breakTo));
             }

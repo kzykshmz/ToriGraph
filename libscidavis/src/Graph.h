@@ -1454,7 +1454,10 @@ public:
                         const QString &seriesLabel = QString(), bool thetaInRadians = false);
     bool isPolarPlot() const { return d_is_polar; }
     bool isPoleFigurePlot() const;
-    double polarRadiusMax() const { return d_polar_rmax; }
+    double polarRadiusMax() const
+    {
+        return (d_polar_rmax > 0.0 && std::isfinite(d_polar_rmax)) ? d_polar_rmax : 1.0;
+    }
     // View range of a polar plot that differs from the one derived from the radius (set by a
     // style preset that makes room for the legend, or restored from a project). updatePlot()
     // keeps it; adding a series (setupPolarPlot) drops it.

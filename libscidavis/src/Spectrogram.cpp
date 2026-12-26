@@ -208,6 +208,12 @@ QwtDoubleInterval Spectrogram::rawDataRange() const
     return data().range();
 }
 
+// All values equal, apart from the rounding error of the values themselves.
+static bool isFlatRange(double zMin, double zMax)
+{
+    return std::abs(zMax - zMin) <= 1e-14 * std::max(std::abs(zMin), std::abs(zMax));
+}
+
 static QwtDoubleInterval padDegenerateColorRange(const QwtDoubleInterval &raw)
 {
     double zMin = raw.minValue();
@@ -216,7 +222,7 @@ static QwtDoubleInterval padDegenerateColorRange(const QwtDoubleInterval &raw)
         return QwtDoubleInterval(0.0, 1.0);
     if (zMin > zMax)
         std::swap(zMin, zMax);
-    if (std::abs(zMax - zMin) <= 1e-12) {
+    if (isFlatRange(zMin, zMax)) {
         const double z = 0.5 * (zMin + zMax);
         const double pad = std::max(0.5, 0.1 * std::abs(z));
         return QwtDoubleInterval(z - pad, z + pad);
@@ -1122,7 +1128,7 @@ QImage Spectrogram::renderImage(const QwtScaleMap &xMap, const QwtScaleMap &yMap
 {
     const QwtDoubleInterval rawRange = data().range();
     const bool degenerateRange =
-            rawRange.isValid() && std::abs(rawRange.maxValue() - rawRange.minValue()) <= 1e-12;
+            rawRange.isValid() && isFlatRange(rawRange.minValue(), rawRange.maxValue());
     if (colorMap().format() != QwtColorMap::RGB)
         return QwtPlotSpectrogram::renderImage(xMap, yMap, area);
     if (area.isEmpty())

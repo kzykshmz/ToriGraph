@@ -17,6 +17,7 @@
 #include "MyWidget.h"
 #include "Plot.h"
 #include "PlotCurve.h"
+#include "PlotStyleLimits.h"
 #include "QwtErrorPlotCurve.h"
 #include "QwtHistogram.h"
 #include "SafeModalDialog.h"
@@ -1141,16 +1142,13 @@ void ExtraPlotTypes::showHistogramCumulativeDialog(ApplicationWindow *app)
             cbTable->setCurrentIndex(cbTable->count() - 1);
     }
     auto *cbCol = new QComboBox(dlgGuard.ptr.data());
-    auto *sbW = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbW->setDecimals(6);
-    sbW->setRange(0.0, 1e12);
+    auto *sbW = new PlotStyleLimits::DataValueSpinBox(dlgGuard.ptr.data());
+    sbW->setMinimum(0.0);
     sbW->setValue(0.0);
     auto *chkAutoBegin =
             new QCheckBox(trE11("Automatic (from data minimum)"), dlgGuard.ptr.data());
     chkAutoBegin->setChecked(true);
-    auto *sbBegin = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbBegin->setDecimals(6);
-    sbBegin->setRange(-1e12, 1e12);
+    auto *sbBegin = new PlotStyleLimits::DataValueSpinBox(dlgGuard.ptr.data());
     sbBegin->setValue(0.0);
     sbBegin->setEnabled(false);
     auto *beginRow = new QHBoxLayout();
@@ -1387,7 +1385,7 @@ ExtraPlotTypes::plotProbability(ApplicationWindow *app, Table *t, const QString 
         }
         g->setScale(QwtPlot::xBottom, xLo, xHi, 0.0, 5, 8, 1);
     } else {
-        const double pad = qMax(1e-12, 0.08 * (xHi - xLo));
+        const double pad = xHi > xLo ? 0.08 * (xHi - xLo) : (xHi != 0.0 ? 0.5 * std::fabs(xHi) : 0.5);
         xLo -= pad;
         xHi += pad;
         g->setScale(QwtPlot::xBottom, xLo, xHi);
@@ -3104,12 +3102,10 @@ void ExtraPlotTypes::showDensity2DDialog(ApplicationWindow *app)
     sbBx->setRange(0, 4096);
     auto *sbBy = new QSpinBox(dlgGuard.ptr.data());
     sbBy->setRange(0, 4096);
-    auto *sbWx = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbWx->setDecimals(6);
-    sbWx->setRange(0.0, 1e12);
-    auto *sbWy = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbWy->setDecimals(6);
-    sbWy->setRange(0.0, 1e12);
+    auto *sbWx = new PlotStyleLimits::DataValueSpinBox(dlgGuard.ptr.data());
+    sbWx->setMinimum(0.0);
+    auto *sbWy = new PlotStyleLimits::DataValueSpinBox(dlgGuard.ptr.data());
+    sbWy->setMinimum(0.0);
     auto *cbMap = new QComboBox(dlgGuard.ptr.data());
     fillPresetCombo(cbMap);
     auto *chkReverse = new QCheckBox(trE11("Reverse color map"), dlgGuard.ptr.data());

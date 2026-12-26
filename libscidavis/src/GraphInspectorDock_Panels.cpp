@@ -3170,7 +3170,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
             double hi = QLocale::c().toDouble(d_edit_pcm_zmax->text().trimmed(), &okHi);
             if (!okHi)
                 hi = QLocale().toDouble(d_edit_pcm_zmax->text().trimmed(), &okHi);
-            if (okLo && okHi && std::isfinite(lo) && std::isfinite(hi) && qAbs(hi - lo) > 1e-15) {
+            if (okLo && okHi && std::isfinite(lo) && std::isfinite(hi) && hi != lo) {
                 pcm.zMin = qMin(lo, hi);
                 pcm.zMax = qMax(lo, hi);
             }
@@ -3531,7 +3531,7 @@ QWidget *GraphInspectorDock::buildCurveInspector()
         double zMax = d_edit_spec_zmax->text().trimmed().toDouble(&okMax);
         if (custom && (!okMin || !okMax || !std::isfinite(zMin) || !std::isfinite(zMax)))
             return;
-        if (custom && qAbs(zMax - zMin) < 1e-30)
+        if (custom && zMax == zMin)
             zMax = zMin + 1.0;
         const QString before = d_target_ml->captureUndoSnapshot();
         sp->setCustomValueRange(custom, zMin, zMax);
@@ -4223,7 +4223,7 @@ QWidget *GraphInspectorDock::buildLegendInspector()
         ImageMarker *newIm = gGuard->addImage(fn);
         if (!newIm)
             return;
-        if (qAbs(oldRight - oldLeft) > 1e-12 && qAbs(oldBottom - oldTop) > 1e-12)
+        if (oldRight != oldLeft && oldBottom != oldTop)
             newIm->setBoundingRect(oldLeft, oldTop, oldRight, oldBottom);
         else if (oldPx.isValid() && !oldPx.isEmpty())
             newIm->setRect(oldPx.x(), oldPx.y(), oldPx.width(), oldPx.height());

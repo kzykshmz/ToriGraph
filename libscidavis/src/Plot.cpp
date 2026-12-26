@@ -3516,7 +3516,7 @@ void Plot::applyBreakIndicator(int axis)
     const double hi = qMax(div->lowerBound(), div->upperBound());
     const double bf = qMin(brk.breakFrom, brk.breakTo);
     const double bt = qMax(brk.breakFrom, brk.breakTo);
-    const bool straddles = (bf > lo && bt < hi && bt > bf + 1e-15);
+    const bool straddles = (bf > lo && bt < hi && bt > bf);
     sd->setAxisBreakIndicator(straddles, bf, bt, brk.log10Before, brk.log10After);
 }
 
@@ -3596,7 +3596,7 @@ void Plot::zoomAxisAroundPos(int axis, int pixelPos, double factor)
             if (newMin <= 0.0 || std::log10(newMax) - std::log10(newMin) < 1e-6
                 || std::log10(newMin) < -300.0 || std::log10(newMax) > 300.0)
                 return;
-        } else if (newMax - newMin <= 1e-15) {
+        } else if (newMax - newMin <= 1e-15 * qMax(qAbs(newMin), qAbs(newMax))) {
             return;
         }
     } else {
@@ -3622,7 +3622,7 @@ void Plot::zoomAxisAroundPos(int axis, int pixelPos, double factor)
             centerVal = qBound(minVal, centerVal, maxVal);
             newMin = centerVal + (minVal - centerVal) * factor;
             newMax = centerVal + (maxVal - centerVal) * factor;
-            if (newMax - newMin <= 1e-15)
+            if (newMax - newMin <= 1e-15 * qMax(qAbs(newMin), qAbs(newMax)))
                 return;
         }
     }

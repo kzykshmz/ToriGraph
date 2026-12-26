@@ -2273,16 +2273,16 @@ void PlotDialog::initSpectrogramPage()
     gl2->addWidget(boxCustomZRange, 3, 0, 1, 4);
 
     gl2->addWidget(new QLabel(tr("Z Min")), 4, 0);
-    boxZMin = new QDoubleSpinBox();
-    boxZMin->setRange(-1e300, 1e300);
-    boxZMin->setDecimals(6);
+    boxZMin = new PlotStyleLimits::DataValueSpinBox();
+    boxZMin->setObjectName(QStringLiteral("boxZMin"));
+    boxZMin->setAccessibleName(tr("Z Min"));
     boxZMin->setEnabled(false);
     gl2->addWidget(boxZMin, 4, 1);
 
     gl2->addWidget(new QLabel(tr("Z Max")), 4, 2);
-    boxZMax = new QDoubleSpinBox();
-    boxZMax->setRange(-1e300, 1e300);
-    boxZMax->setDecimals(6);
+    boxZMax = new PlotStyleLimits::DataValueSpinBox();
+    boxZMax->setObjectName(QStringLiteral("boxZMax"));
+    boxZMax->setAccessibleName(tr("Z Max"));
     boxZMax->setEnabled(false);
     gl2->addWidget(boxZMax, 4, 3);
 

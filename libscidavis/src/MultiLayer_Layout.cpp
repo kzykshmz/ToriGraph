@@ -2994,7 +2994,7 @@ void MultiLayer::setInsetZoomDataRect(Graph *insetLayer, const QRectF &roi)
     if (!insetLayer || !d_inset_specs.contains(insetLayer))
         return;
     const QRectF norm = roi.normalized();
-    if (norm.width() <= 1e-15 && norm.height() <= 1e-15)
+    if (norm.isNull())
         return;
 
     Plot *inPlot = insetLayer->plotWidget();
@@ -3025,7 +3025,7 @@ void MultiLayer::setInsetZoomDataRect(Graph *insetLayer, const QRectF &roi)
     const bool xInv = invertedForAxis(QwtPlot::xBottom);
     const bool yInv = invertedForAxis(targetYAxis);
 
-    if (norm.width() > 1e-15) {
+    if (norm.width() > 0.0) {
         const double xLo = qMin(norm.left(), norm.right());
         const double xHi = qMax(norm.left(), norm.right());
         if (xType != 1 || (xLo > 0.0 && xHi > xLo)) {
@@ -3034,7 +3034,7 @@ void MultiLayer::setInsetZoomDataRect(Graph *insetLayer, const QRectF &roi)
             insetLayer->setScale(QwtPlot::xTop, xLo, xHi, 0.0, inXMaj, 1, xType, xInv);
         }
     }
-    if (norm.height() > 1e-15) {
+    if (norm.height() > 0.0) {
         const double yLo = qMin(norm.top(), norm.bottom());
         const double yHi = qMax(norm.top(), norm.bottom());
         if (yType != 1 || (yLo > 0.0 && yHi > yLo)) {
@@ -3132,7 +3132,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     const double xNext = cv->x(k + 1);
                     const double yNext = cv->y(k + 1);
                     if (std::isfinite(xv) && std::isfinite(xNext) && std::isfinite(yv)
-                        && std::isfinite(yNext) && qAbs(xNext - xv) > 1e-18) {
+                        && std::isfinite(yNext) && xNext != xv) {
                         const double segLo = qMin(xv, xNext);
                         const double segHi = qMax(xv, xNext);
                         if (xMin >= segLo && xMin <= segHi) {
@@ -3197,7 +3197,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                 aHi = qMax(sd->lowerBound(), sd->upperBound());
             }
         }
-        if (!(aHi > aLo + 1e-15)) {
+        if (!(aHi > aLo)) {
             aLo = 0.0;
             aHi = 1.0;
         }
@@ -3217,14 +3217,14 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     if (effectiveRoi.isEmpty()) {
         if (RoiGadgetTool *roiTool = dynamic_cast<RoiGadgetTool *>(sourceLayer->activeTool())) {
             const QRectF r = roiTool->roiRect();
-            if (qAbs(r.width()) > 1e-15 || qAbs(r.height()) > 1e-15)
+            if (!r.isNull())
                 effectiveRoi = r.normalized();
         } else if (sourceLayer->rangeSelectorsEnabled()) {
             const double x0 = sourceLayer->selectedXStartValue();
             const double x1 = sourceLayer->selectedXEndValue();
             const double xMin = qMin(x0, x1);
             const double xMax = qMax(x0, x1);
-            if (xMax > xMin + 1e-15) {
+            if (xMax > xMin) {
                 double yMin = 0.0, yMax = 0.0;
                 if (scanYInXWindow(xMin, xMax, yMin, yMax)) {
                     const bool logY = srcPlot
@@ -3239,7 +3239,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                         yHi = std::pow(10.0, ly1 + 0.08 * lSpan);
                     } else {
                         const double padY = (yMax > yMin) ? 0.08 * (yMax - yMin)
-                                                          : (qAbs(yMax) * 0.05 + 1e-6);
+                                                          : (yMax != 0.0 ? qAbs(yMax) * 0.05 : 1e-6);
                         yLo = yMin - padY;
                         yHi = yMax + padY;
                     }
@@ -3311,7 +3311,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
             double zX0 = 0.0, zX1 = 1.0;
             const bool logX = srcPlot
                     && Plot::isLog10ScaleEngine(srcPlot->axisScaleEngine(QwtPlot::xBottom));
-            if (hasDataX && dataXMax > dataXMin + 1e-15) {
+            if (hasDataX && dataXMax > dataXMin) {
                 if (logX && dataXMin > 0.0) {
                     const double l0 = std::log10(dataXMin);
                     const double l1 = std::log10(dataXMax);
@@ -3337,8 +3337,8 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     zY0 = std::pow(10.0, ly0 - 0.08 * lSpan);
                     zY1 = std::pow(10.0, ly1 + 0.08 * lSpan);
                 } else {
-                    const double padY = (yMax > yMin + 1e-15) ? 0.08 * (yMax - yMin)
-                                                              : qMax(1e-6, qAbs(yMax) * 0.08);
+                    const double padY = (yMax > yMin) ? 0.08 * (yMax - yMin)
+                                                      : (yMax != 0.0 ? qAbs(yMax) * 0.08 : 1e-6);
                     zY0 = yMin - padY;
                     zY1 = yMax + padY;
                 }
@@ -3394,8 +3394,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     avoidInsets.append(it.key()->geometry());
             }
             QRect roiRectPx;
-            if (!effectiveRoi.isNull()
-                && (qAbs(effectiveRoi.width()) > 1e-15 || qAbs(effectiveRoi.height()) > 1e-15)) {
+            if (!effectiveRoi.isNull()) {
                 const QwtScaleMap xm = srcPlot->canvasMap(QwtPlot::xBottom);
                 const QwtScaleMap ym = srcPlot->canvasMap(primaryYAxis);
                 const double rx0 = xm.xTransform(effectiveRoi.left()) + cvOff.x();
@@ -3557,8 +3556,7 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
     d_inset_specs[inset] = spec;
 
     inset->setIgnoreResizeEvents(true);
-    if (!effectiveRoi.isNull()
-        && (qAbs(effectiveRoi.width()) > 1e-15 || qAbs(effectiveRoi.height()) > 1e-15)) {
+    if (!effectiveRoi.isNull()) {
         inset->enableAutoscaling(false);
     }
     inset->removeLegend();
@@ -3717,18 +3715,17 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                 || srcAxisTypes[QwtPlot::xBottom] == Graph::AxisType::DateTime
                 || srcAxisTypes[QwtPlot::xBottom] == Graph::AxisType::Txt);
 
-    if (!effectiveRoi.isNull()
-        && (qAbs(effectiveRoi.width()) > 1e-15 || qAbs(effectiveRoi.height()) > 1e-15)) {
+    if (!effectiveRoi.isNull()) {
         inset->enableAutoscaling(false);
         const double xLo = qMin(effectiveRoi.left(), effectiveRoi.right());
         const double xHi = qMax(effectiveRoi.left(), effectiveRoi.right());
-        if (qAbs(effectiveRoi.width()) > 1e-15) {
+        if (effectiveRoi.width() != 0.0) {
             const int inXMaj = (xWideTickFormat || iw < 160 || hasRightY) ? 2 : 3;
             inset->setScale(QwtPlot::xBottom, xLo, xHi, 0.0, inXMaj, 1, xScaleType, xInv);
             inset->setScale(QwtPlot::xTop, xLo, xHi, 0.0, inXMaj, 1, xScaleType, xInv);
         }
         const int inYMaj = (ih < 120) ? 2 : 3;
-        if (qAbs(effectiveRoi.height()) > 1e-15) {
+        if (effectiveRoi.height() != 0.0) {
             const double yLo = qMin(effectiveRoi.top(), effectiveRoi.bottom());
             const double yHi = qMax(effectiveRoi.top(), effectiveRoi.bottom());
             inset->setScale(primaryYAxis, yLo, yHi, 0.0, inYMaj, 1, yScaleType, yInv);
@@ -3757,9 +3754,9 @@ Graph *MultiLayer::addInsetLayer(Graph *sourceLayer, const QRectF &roiDataRect, 
                     zYS0 = std::pow(10.0, ly0 - 0.08 * lSpan);
                     zYS1 = std::pow(10.0, ly1 + 0.08 * lSpan);
                 } else {
-                    const double padY = (ysMax > ysMin + 1e-15)
+                    const double padY = (ysMax > ysMin)
                             ? 0.08 * (ysMax - ysMin)
-                            : qMax(1e-6, qAbs(ysMax) * 0.08);
+                            : (ysMax != 0.0 ? qAbs(ysMax) * 0.08 : 1e-6);
                     zYS0 = ysMin - padY;
                     zYS1 = ysMax + padY;
                 }

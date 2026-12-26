@@ -142,7 +142,7 @@ bool QwtBarCurve::stackedValueRange(int idx, double &baseValOut, double &topValO
     double absTotal = 0.0;
     double maxAbs = 0.0;
     bool seenSelf = false;
-    const double tol = 1e-12 * qMax(1.0, std::fabs(catVal));
+    const double tol = 1e-12 * std::fabs(catVal);
     const QList<QwtPlotItem *> items = const_cast<Plot *>(p)->curvesList();
 
     for (QwtPlotItem *item : items) {

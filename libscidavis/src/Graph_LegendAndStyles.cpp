@@ -1419,9 +1419,9 @@ void Graph::updateMarkersBoundingRect(const MarkerAxisState &before)
                         || !std::isfinite(d_legend_last_x_val)
                         || !std::isfinite(d_legend_last_y_val)
                         || qAbs(leg->xValue() - d_legend_last_x_val)
-                                > 1e-12 * qMax(1.0, qAbs(d_legend_last_x_val))
+                                > 1e-12 * qAbs(d_legend_last_x_val)
                         || qAbs(leg->yValue() - d_legend_last_y_val)
-                                > 1e-12 * qMax(1.0, qAbs(d_legend_last_y_val));
+                                > 1e-12 * qAbs(d_legend_last_y_val);
                 QwtScaleMap xm, ym;
                 if (movedExternally && previousMap(leg->xAxis(), xm)
                     && previousMap(leg->yAxis(), ym)) {
@@ -3464,7 +3464,7 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                     Spectrogram *sp = static_cast<Spectrogram *>(it);
                     const QwtDoubleInterval zRange = sp->effectiveValueRange();
                     const double zSpan = zRange.width();
-                    if (zSpan > 1e-30) {
+                    if (zSpan > 0.0) {
                         constexpr int kGrid = 7;
                         for (int gy = 0; gy < kGrid; ++gy) {
                             const double py = candRect.top()
@@ -3854,13 +3854,12 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                         const double yLo = qMin(iySd->lowerBound(), iySd->upperBound());
                         const double yHi = qMax(iySd->lowerBound(), iySd->upperBound());
                         if (std::isfinite(xLo) && std::isfinite(xHi) && std::isfinite(yLo)
-                            && std::isfinite(yHi) && (xHi > xLo + 1e-15 || yHi > yLo + 1e-15)) {
+                            && std::isfinite(yHi) && (xHi > xLo || yHi > yLo)) {
                             zoomData = QRectF(QPointF(xLo, yLo), QPointF(xHi, yHi));
                         }
                     }
                 }
-                if (!zoomData.isEmpty() || qAbs(zoomData.width()) > 1e-15
-                    || qAbs(zoomData.height()) > 1e-15) {
+                if (!zoomData.isNull()) {
                     const double rx0 = myXMap.xTransform(zoomData.left());
                     const double rx1 = myXMap.xTransform(zoomData.right());
                     const double ry0 = myYMap.xTransform(zoomData.top());
@@ -4243,7 +4242,7 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                 const double yLo = yDiv->lowerBound();
                 const double yHi = yDiv->upperBound();
                 const double span = yHi - yLo;
-                if (span > 1e-30 && std::isfinite(span)) {
+                if (span > 0.0 && std::isfinite(span)) {
                     const QwtValueList majTicks = yDiv->ticks(QwtScaleDiv::MajorTick);
                     const double yStep = (majTicks.size() >= 2)
                             ? std::fabs(majTicks[1] - majTicks[0])
@@ -4255,14 +4254,14 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
                             qBound(0.18, double(legH + mT + 10) / double(qMax(60, ch)), 0.56);
                     const double neededYHi = (dataTop - reqFrac * yLo) / (1.0 - reqFrac);
                     double newYHi = std::max(yHi + 0.22 * span, neededYHi);
-                    if (yStep > 1e-30 && std::isfinite(yStep))
+                    if (yStep > 0.0 && std::isfinite(yStep))
                         newYHi = std::ceil((newYHi - 1e-9 * yStep) / yStep) * yStep;
 
                     const int maj = d_plot->axisMaxMajor(QwtPlot::yLeft);
                     const int minT = d_plot->axisMaxMinor(QwtPlot::yLeft);
                     const int maxMinInt = (minT >= 1) ? (minT + 1) : 0;
                     double useStep = d_user_step[QwtPlot::yLeft];
-                    if (useStep <= 0.0 && yStep > 1e-30) {
+                    if (useStep <= 0.0 && yStep > 0.0) {
                         const double nSteps = (newYHi - yLo) / yStep;
                         if (nSteps <= double(qMax(maj + 2, 7)) + 1e-6)
                             useStep = yStep;
@@ -4438,9 +4437,9 @@ void Graph::syncLegendRelativePosBeforeScaleChange()
             || !std::isfinite(d_legend_last_x_val)
             || !std::isfinite(d_legend_last_y_val)
             || qAbs(leg->xValue() - d_legend_last_x_val)
-                    > 1e-12 * qMax(1.0, qAbs(d_legend_last_x_val))
+                    > 1e-12 * qAbs(d_legend_last_x_val)
             || qAbs(leg->yValue() - d_legend_last_y_val)
-                    > 1e-12 * qMax(1.0, qAbs(d_legend_last_y_val));
+                    > 1e-12 * qAbs(d_legend_last_y_val);
     if (movedExternally)
         captureLegendRelativePos();
 }
@@ -4532,16 +4531,16 @@ void Graph::syncPinnedLegendOnReplot()
     }
 
     const bool scalesSame =
-            qAbs(sx1 - d_legend_scale_x1) <= 1e-12 * qMax(1.0, qAbs(sx1))
-            && qAbs(sx2 - d_legend_scale_x2) <= 1e-12 * qMax(1.0, qAbs(sx2))
-            && qAbs(sy1 - d_legend_scale_y1) <= 1e-12 * qMax(1.0, qAbs(sy1))
-            && qAbs(sy2 - d_legend_scale_y2) <= 1e-12 * qMax(1.0, qAbs(sy2));
+            qAbs(sx1 - d_legend_scale_x1) <= 1e-12 * qMax(qAbs(sx1), qAbs(sx2))
+            && qAbs(sx2 - d_legend_scale_x2) <= 1e-12 * qMax(qAbs(sx1), qAbs(sx2))
+            && qAbs(sy1 - d_legend_scale_y1) <= 1e-12 * qMax(qAbs(sy1), qAbs(sy2))
+            && qAbs(sy2 - d_legend_scale_y2) <= 1e-12 * qMax(qAbs(sy1), qAbs(sy2));
     const bool markerChanged = !std::isfinite(d_legend_last_x_val)
             || !std::isfinite(d_legend_last_y_val)
             || qAbs(leg->xValue() - d_legend_last_x_val)
-                    > 1e-12 * qMax(1.0, qAbs(d_legend_last_x_val))
+                    > 1e-12 * qAbs(d_legend_last_x_val)
             || qAbs(leg->yValue() - d_legend_last_y_val)
-                    > 1e-12 * qMax(1.0, qAbs(d_legend_last_y_val));
+                    > 1e-12 * qAbs(d_legend_last_y_val);
 
     if (scalesSame && markerChanged) {
         captureLegendRelativePos();

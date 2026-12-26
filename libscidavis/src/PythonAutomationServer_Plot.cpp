@@ -983,7 +983,7 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                     const QwtScaleDiv *sdiv = plt->axisScaleDiv(qwtAxis);
                     const double lo = std::min(sdiv->lowerBound(), sdiv->upperBound());
                     const double hi = std::max(sdiv->lowerBound(), sdiv->upperBound());
-                    const double spanEps = std::max(1e-12, 1e-7 * std::abs(hi - lo));
+                    const double spanEps = 1e-7 * std::abs(hi - lo);
                     const QwtValueList majTicks = sdiv->ticks(QwtScaleDiv::MajorTick);
                     const QwtScaleWidget *sw = plt ? plt->axisWidget(qwtAxis) : nullptr;
                     const QFont axFont = sw
@@ -1144,10 +1144,10 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
                                  plt->axisScaleDiv(yAx)->upperBound());
             }
             const double xEps = std::isfinite(axXHi - axXLo)
-                    ? std::max(1e-12, 1e-6 * std::abs(axXHi - axXLo))
+                    ? 1e-6 * std::abs(axXHi - axXLo)
                     : 0.0;
             const double yEps = std::isfinite(axYHi - axYLo)
-                    ? std::max(1e-12, 1e-6 * std::abs(axYHi - axYLo))
+                    ? 1e-6 * std::abs(axYHi - axYLo)
                     : 0.0;
 
             const int nPts = static_cast<int>(c->dataSize());
@@ -2855,7 +2855,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         const double yHi = std::max(ysd->lowerBound(), ysd->upperBound());
                         const int legRows = std::max(1, (K + 1) / 2);
                         const double topFrac = std::min(0.45, 0.13 * double(legRows) + 0.03);
-                        const double span = std::max(1.0, yHi - yLo);
+                        const double span = yHi > yLo ? yHi - yLo : 1.0;
                         g->setScale(QwtPlot::yLeft, yLo, yHi + span * topFrac / (1.0 - topFrac));
                         g->setAxisUserLocked(QwtPlot::yLeft, true);
                     }
@@ -3111,7 +3111,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                         const double yHi = std::max(ysd->lowerBound(), ysd->upperBound());
                         const int legRows = std::max(1, (yIdxs.size() + 1) / 2);
                         const double topFrac = std::min(0.45, 0.13 * double(legRows) + 0.03);
-                        const double span = std::max(1.0, yHi - yLo);
+                        const double span = yHi > yLo ? yHi - yLo : 1.0;
                         g->setScale(QwtPlot::yLeft, yLo, yHi + span * topFrac / (1.0 - topFrac));
                         g->setAxisUserLocked(QwtPlot::yLeft, true);
                     }

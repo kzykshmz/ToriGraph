@@ -988,7 +988,7 @@ QString Graph::saveToString(bool saveAsTemplate)
             if (!saveAsTemplate) {
                 PlotCurve *pc = dynamic_cast<PlotCurve *>(cv);
                 if (pc
-                    && (qAbs(pc->stackOffsetX()) > 1e-15 || qAbs(pc->stackOffsetY()) > 1e-15
+                    && (pc->stackOffsetX() != 0.0 || pc->stackOffsetY() != 0.0
                         || pc->stackNormalize01())) {
                     stackParts << QString("%1:%2,%3,%4")
                                           .arg(ci)
@@ -1583,8 +1583,8 @@ QString Graph::saveToString(bool saveAsTemplate)
                     const double vx1 = qMax(xd->lowerBound(), xd->upperBound());
                     const double vy0 = qMin(yd->lowerBound(), yd->upperBound());
                     const double vy1 = qMax(yd->lowerBound(), yd->upperBound());
-                    auto differs = [](double a, double b) {
-                        return std::fabs(a - b) > 1e-9 * qMax(1.0, std::fabs(b));
+                    auto differs = [&](double a, double b) {
+                        return std::fabs(a - b) > 1e-9 * (dx1 - dx0);
                     };
                     if (vx1 > vx0 && vy1 > vy0
                         && (differs(vx0, dx0) || differs(vx1, dx1) || differs(vy0, dy0)
@@ -2049,7 +2049,7 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
         const Legend *srcLegend = g->legend();
         setupPolarPlot(QVector<double>(), QVector<double>(), QString(), true);
         d_polar_series = g->d_polar_series;
-        const double rMax = qMax(1e-6, d_polar_rmax);
+        const double rMax = polarRadiusMax();
         const int nPolarRows = qMax(1, qMax(int(d_polar_series.size()), n_curves));
         const int extraRows = qMax(0, nPolarRows - 1);
         const double yLo = -1.44 * rMax;
@@ -3033,7 +3033,7 @@ bool Graph::restorePhase5Tag(const QString &line)
     if (s.startsWith("<ToriPolarPlot")) {
         const bool en = attrs.value("enabled", "1").toInt() != 0;
         if (en) {
-            d_polar_rmax = qMax(1e-6, attrs.value("rmax", "1").toDouble());
+            d_polar_rmax = attrs.value("rmax", "1").toDouble();
             setupPolarPlot(QVector<double>(), QVector<double>(), QString(), true);
         }
         return true;
@@ -3161,7 +3161,7 @@ bool Graph::restorePhase5Tag(const QString &line)
             d_polar_series.append(ps);
             d_polar_view_set = false;
 
-            const double rMax = qMax(1e-6, d_polar_rmax);
+            const double rMax = polarRadiusMax();
             const int nPolarRows = qMax(1, qMax(int(d_polar_series.size()), n_curves));
             const int extraRows = qMax(0, nPolarRows - 1);
             const double yLo = -1.44 * rMax;

@@ -101,7 +101,7 @@ void computeTukeyWhiskers(const double *dat, int size, double &wLoVal, double &w
     const double iqr = qMax(0.0, q3 - q1);
     fenceLo = q1 - 1.5 * iqr;
     fenceHi = q3 + 1.5 * iqr;
-    tol = 1e-12 * qMax(1.0, qMax(std::fabs(fenceLo), std::fabs(fenceHi)));
+    tol = 1e-12 * qMax(std::fabs(fenceLo), std::fabs(fenceHi));
 
     wLoVal = q1;
     for (int i = 0; i < size; ++i) {
@@ -237,14 +237,19 @@ void BoxCurve::drawBox(QPainter *painter, const QwtScaleMap &xMap, const QwtScal
         const double q75 = gsl_stats_quantile_from_sorted_data(dat, 1, size, 0.75);
         const double iqr = q75 - q25;
         double spread = (iqr > 0.0 && sd > 0.0) ? qMin(sd, iqr / 1.34) : (sd > 0.0 ? sd : iqr);
-        const double dataSpan = dat[size - 1] - dat[0];
-        if (spread <= 0.0)
-            spread = (dataSpan > 0.0) ? 0.25 * dataSpan : 1.0;
+        const double level = qMax(std::fabs(dat[0]), std::fabs(dat[size - 1]));
+        double dataSpan = dat[size - 1] - dat[0];
+        if (dataSpan <= 1e-14 * level)
+            dataSpan = 0.0; // equal apart from rounding errors
+        // Equal values have no spread: draw a bump no wider than the axis around them, v +/- v/2.
+        const double flatSpread = (level > 0.0) ? qMin(1.0, 0.5 * level) : 1.0;
+        if (dataSpan <= 0.0)
+            spread = flatSpread;
+        else if (spread <= 0.0)
+            spread = 0.25 * dataSpan;
         kdeBandwidth = 0.9 * spread * std::pow(double(size), -0.2);
-        if (kdeBandwidth <= 1e-12)
-            kdeBandwidth = 1.0;
 
-        const double pad = qMin(1.5 * kdeBandwidth, (dataSpan > 0.0) ? 0.16 * dataSpan : 1.0);
+        const double pad = qMin(1.5 * kdeBandwidth, (dataSpan > 0.0) ? 0.16 * dataSpan : flatSpread);
         const bool isLogY = yMap.transformation()
                 && yMap.transformation()->type() == QwtScaleTransformation::Log10;
         double yLo = dat[0] - pad;

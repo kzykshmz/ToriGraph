@@ -401,16 +401,17 @@ void GraphInspectorDock::applyInsetRoiFromUi(bool fromEdits)
     const double y0 = parseNum(d_edit_inset_ymin, &okY0);
     const double y1 = parseNum(d_edit_inset_ymax, &okY1);
     if (!okX0 || !okX1 || !okY0 || !okY1 || !std::isfinite(x0) || !std::isfinite(x1)
-        || !std::isfinite(y0) || !std::isfinite(y1) || qAbs(x1 - x0) < 1e-15
-        || qAbs(y1 - y0) < 1e-15) {
+        || !std::isfinite(y0) || !std::isfinite(y1) || x1 == x0 || y1 == y0) {
         return;
     }
 
     const QRectF roi(QPointF(qMin(x0, x1), qMin(y0, y1)), QPointF(qMax(x0, x1), qMax(y0, y1)));
     const QRectF cur = d_target_ml->insetZoomDataRect(g);
-    if (cur.isValid() && qAbs(cur.left() - roi.left()) <= 1e-12
-        && qAbs(cur.right() - roi.right()) <= 1e-12 && qAbs(cur.top() - roi.top()) <= 1e-12
-        && qAbs(cur.bottom() - roi.bottom()) <= 1e-12) {
+    const double epsX = 1e-12 * qAbs(roi.width());
+    const double epsY = 1e-12 * qAbs(roi.height());
+    if (cur.isValid() && qAbs(cur.left() - roi.left()) <= epsX
+        && qAbs(cur.right() - roi.right()) <= epsX && qAbs(cur.top() - roi.top()) <= epsY
+        && qAbs(cur.bottom() - roi.bottom()) <= epsY) {
         syncInsetControls();
         return;
     }
@@ -1882,7 +1883,7 @@ void GraphInspectorDock::applyAxisScaleFromUi(int mergeId, bool fromRangeEdits)
             hi = std::max(std::numeric_limits<double>::min(), lo * 1e-4);
         }
     }
-    if (qAbs(hi - lo) < 1e-30)
+    if (hi == lo)
         hi = lo + 1.0;
 
     Plot *pw = g->plotWidget();
@@ -1891,7 +1892,7 @@ void GraphInspectorDock::applyAxisScaleFromUi(int mergeId, bool fromRangeEdits)
         const double curLo = scDiv ? qMin(scDiv->lowerBound(), scDiv->upperBound()) : 0.0;
         const double curHi = scDiv ? qMax(scDiv->lowerBound(), scDiv->upperBound()) : 1.0;
         const double curStp = g->axisStep(d_active_axis);
-        const double eps = qMax(1e-12, qAbs(curHi - curLo) * 1e-9);
+        const double eps = qAbs(curHi - curLo) * 1e-9;
         if (qAbs(lo - curLo) <= eps && qAbs(hi - curHi) <= eps
             && qAbs(stp - qMax(0.0, curStp)) <= eps) {
             syncAxisControls();
@@ -1957,12 +1958,13 @@ void GraphInspectorDock::applyAxisBreakFromUi(bool fromBreakEdits)
     bool okFrom = false, okTo = false;
     const double bf = d_edit_break_from->text().trimmed().toDouble(&okFrom);
     const double bt = d_edit_break_to->text().trimmed().toDouble(&okTo);
-    if (!okFrom || !okTo || !std::isfinite(bf) || !std::isfinite(bt) || qAbs(bt - bf) < 1e-12)
+    if (!okFrom || !okTo || !std::isfinite(bf) || !std::isfinite(bt) || bt == bf)
         return;
 
     if (fromBreakEdits && targets.size() == 1) {
         const Graph::AxisBreakSpec cur = g->axisBreak(d_active_axis);
-        if (cur.enabled && qAbs(cur.breakFrom - bf) <= 1e-12 && qAbs(cur.breakTo - bt) <= 1e-12) {
+        const double eps = 1e-12 * qAbs(bt - bf);
+        if (cur.enabled && qAbs(cur.breakFrom - bf) <= eps && qAbs(cur.breakTo - bt) <= eps) {
             syncAxisControls();
             return;
         }
