@@ -1136,6 +1136,10 @@ public:
     void setAxisBackboneVisible(int axis, bool visible);
     bool isAxisBackboneVisible(int axis) const;
     bool hasColorScaleOnAxis(int axis) const;
+    //! Showing a colour bar shows its axis and its labels and sets them in Arial. Puts back what
+    //! the user had chosen for the axis after a project or a copy has built the colour bar.
+    void restoreColorBarAxis(int axis, bool axisOn, bool labelsOn, const QFont &numbersFont,
+                             const QFont &titleFont);
     void addReferenceLine(const ReferenceLineSpec &spec);
     void setReferenceLines(const QVector<ReferenceLineSpec> &specs);
     QVector<ReferenceLineSpec> referenceLines() const;
@@ -1390,7 +1394,9 @@ public:
     int pendingLinkedParentIndex() const { return d_pending_linked_parent_idx; }
     void clearPendingLinkedParentIndex() { d_pending_linked_parent_idx = -1; }
 
-    void setCategoryLabels(int axis, const QStringList &labels);
+    //! \param keepUserRange keep the range the user chose for this axis as it is; otherwise the
+    //! axis shows all the categories.
+    void setCategoryLabels(int axis, const QStringList &labels, bool keepUserRange = false);
     QStringList categoryLabels(int axis) const;
     void setCustomTickLabels(int axis, const QVector<double> &positions,
                              const QStringList &labels, double rotationDeg = 0.0);
@@ -1670,6 +1676,11 @@ private:
     //! 抜けたのが軸題の元になるデータ曲線（\a removedDataCurve）なら空の層の軸題に戻す。
     void refreshAutoAxisTitlesAfterRemoval(bool removedDataCurve);
     void applyZeroSnapOnAutoAxes();
+    //! Range and ticks of the axes with text categories.
+    void layOutCategoryAxes();
+    //! Widens the range of a category axis so that it shows all points of the curves (lines,
+    //! symbols, areas) that were added to a bar or box plot.
+    void widenToNumericCurves(int axis, double *lo, double *hi);
     void applyLogAutoScalePositiveRange();
 };
 #endif // GRAPH_H

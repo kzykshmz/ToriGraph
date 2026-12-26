@@ -1526,50 +1526,34 @@ void Graph::updateVectorsLayout(int curve, const QColor &color, int width, int a
     emit modifiedGraph();
 }
 
-void Graph::updatePlot()
+void Graph::widenToNumericCurves(int axis, double *lo, double *hi)
 {
-    const MarkerAxisState axesBefore = markerAxisState();
-    if (d_is_ternary) {
-        d_plot->setAxisScale(QwtPlot::xBottom, -0.24, 1.24, 0.2);
-        d_plot->setAxisScale(QwtPlot::yLeft, -0.25, 1.23, 0.2);
-        for (int i = 0; i < QwtPlot::axisCnt; i++)
-            d_plot->enableAxis(i, false);
-        drawAxesBackbones(false);
-    } else if (d_is_polar) {
-        double xLo = 0.0, xHi = 0.0, yLo = 0.0, yHi = 0.0;
-        if (d_polar_view_set) {
-            xLo = d_polar_view[0];
-            xHi = d_polar_view[1];
-            yLo = d_polar_view[2];
-            yHi = d_polar_view[3];
-        } else {
-            polarDefaultViewRange(&xLo, &xHi, &yLo, &yHi);
+    // Labels given by hand to the axis of a line or scatter plot say themselves what to show.
+    if (!d_custom_category_labels[axis].isEmpty() && !c_type.contains(VerticalBars)
+        && !c_type.contains(HorizontalBars) && !c_type.contains(Box))
+        return;
+    for (int i = 0; i < n_curves; ++i) {
+        const auto *dc = dynamic_cast<DataCurve *>(curve(i));
+        const int type = curveType(i);
+        if (!dc || !dc->isVisible() || dc->dataSize() <= 0 || type == VerticalBars
+            || type == HorizontalBars || type == Histogram || type == Box || type == ErrorBars
+            || (dc->xAxis() != axis && dc->yAxis() != axis))
+            continue;
+        const PlotCurve::DataBounds data = PlotCurve::dataBounds(dc);
+        const double first = dc->xAxis() == axis ? data.minX : data.minY;
+        const double last = dc->xAxis() == axis ? data.maxX : data.maxY;
+        if (std::isfinite(first) && std::isfinite(last) && first <= last) {
+            *lo = qMin(*lo, first - 0.5);
+            *hi = qMax(*hi, last + 0.5);
         }
-        d_plot->setAxisScale(QwtPlot::xBottom, xLo, xHi);
-        d_plot->setAxisScale(QwtPlot::yLeft, yLo, yHi);
-        for (int i = 0; i < QwtPlot::axisCnt; i++)
-            d_plot->enableAxis(i, false);
-        drawAxesBackbones(false);
-    } else if (isPoleFigurePlot()) {
-        const double lim = ExtraPlotTypes::poleFigureScaleLimit(this);
-        d_plot->setAxisScale(QwtPlot::xBottom, -lim, lim);
-        d_plot->setAxisScale(QwtPlot::yLeft, -lim, lim);
-        d_plot->enableAxis(QwtPlot::xBottom, false);
-        d_plot->enableAxis(QwtPlot::yLeft, false);
-        d_plot->enableAxis(QwtPlot::xTop, false);
-        drawCanvasFrame(false, 0);
-        drawAxesBackbones(false);
-    } else if (m_autoscale && !zoomOn() && d_active_tool == NULL) {
-        for (int i = 0; i < QwtPlot::axisCnt; i++) {
-            if (!isToriAxisUserLocked(d_plot, i) && !d_weibull_prob_axis[i]
-                && d_custom_tick_positions[i].isEmpty())
-                d_plot->setAxisAutoScale(i);
-        }
-        applyZeroSnapOnAutoAxes();
     }
+}
 
+void Graph::layOutCategoryAxes()
+{
     // Lock discrete category axes (AxisType::Txt) to [minKey - 0.5, maxKey + 0.5, step = 1.0]
-    // (preserving explicit category headroom when user-locked) with 0 minor ticks.
+    // (preserving explicit category headroom when user-locked, and a range the user chose as it
+    // is) with 0 minor ticks. Numeric points of an added curve outside the categories widen it.
     if (!d_is_ternary && !d_is_polar && !isPoleFigurePlot() && !isPiePlot()) {
         for (int a = 0; a < QwtPlot::axisCnt; ++a) {
             if (const QwtTextScaleDraw *tsd =
@@ -1580,12 +1564,18 @@ void Graph::updatePlot()
                     const double maxKey = double(catMap.lastKey());
                     double cLo = minKey - 0.5;
                     double cHi = maxKey + 0.5;
+                    widenToNumericCurves(a, &cLo, &cHi);
                     if (isToriAxisUserLocked(d_plot, a)) {
                         if (const QwtScaleDiv *curDiv = d_plot->axisScaleDiv(a)) {
                             const double curLo = qMin(curDiv->lowerBound(), curDiv->upperBound());
                             const double curHi = qMax(curDiv->lowerBound(), curDiv->upperBound());
-                            if (std::isfinite(curLo) && std::isfinite(curHi) && curHi > curLo
-                                && curLo >= minKey - 1.5 && curLo <= minKey
+                            if (!std::isfinite(curLo) || !std::isfinite(curHi) || curHi <= curLo) {
+                                // no usable range: the default of the categories
+                            } else if (isAxisRangeUserFixed(a)) {
+                                // The user chose this range (e.g. only some of the categories).
+                                cLo = curLo;
+                                cHi = curHi;
+                            } else if (curLo >= minKey - 1.5 && curLo <= minKey
                                 && curHi >= maxKey && curHi <= maxKey + 4.5) {
                                 cLo = qMin(cLo, curLo);
                                 cHi = qMax(cHi, curHi);
@@ -1631,6 +1621,51 @@ void Graph::updatePlot()
             }
         }
     }
+}
+
+void Graph::updatePlot()
+{
+    const MarkerAxisState axesBefore = markerAxisState();
+    if (d_is_ternary) {
+        d_plot->setAxisScale(QwtPlot::xBottom, -0.24, 1.24, 0.2);
+        d_plot->setAxisScale(QwtPlot::yLeft, -0.25, 1.23, 0.2);
+        for (int i = 0; i < QwtPlot::axisCnt; i++)
+            d_plot->enableAxis(i, false);
+        drawAxesBackbones(false);
+    } else if (d_is_polar) {
+        double xLo = 0.0, xHi = 0.0, yLo = 0.0, yHi = 0.0;
+        if (d_polar_view_set) {
+            xLo = d_polar_view[0];
+            xHi = d_polar_view[1];
+            yLo = d_polar_view[2];
+            yHi = d_polar_view[3];
+        } else {
+            polarDefaultViewRange(&xLo, &xHi, &yLo, &yHi);
+        }
+        d_plot->setAxisScale(QwtPlot::xBottom, xLo, xHi);
+        d_plot->setAxisScale(QwtPlot::yLeft, yLo, yHi);
+        for (int i = 0; i < QwtPlot::axisCnt; i++)
+            d_plot->enableAxis(i, false);
+        drawAxesBackbones(false);
+    } else if (isPoleFigurePlot()) {
+        const double lim = ExtraPlotTypes::poleFigureScaleLimit(this);
+        d_plot->setAxisScale(QwtPlot::xBottom, -lim, lim);
+        d_plot->setAxisScale(QwtPlot::yLeft, -lim, lim);
+        d_plot->enableAxis(QwtPlot::xBottom, false);
+        d_plot->enableAxis(QwtPlot::yLeft, false);
+        d_plot->enableAxis(QwtPlot::xTop, false);
+        drawCanvasFrame(false, 0);
+        drawAxesBackbones(false);
+    } else if (m_autoscale && !zoomOn() && d_active_tool == NULL) {
+        for (int i = 0; i < QwtPlot::axisCnt; i++) {
+            if (!isToriAxisUserLocked(d_plot, i) && !d_weibull_prob_axis[i]
+                && d_custom_tick_positions[i].isEmpty())
+                d_plot->setAxisAutoScale(i);
+        }
+        applyZeroSnapOnAutoAxes();
+    }
+
+    layOutCategoryAxes();
 
     // Clamp extreme ±1e308 auto-scaled spans before QwtLinearScaleEngine::divideScale can spin
     for (int a = 0; a < QwtPlot::axisCnt; ++a) {
@@ -3319,6 +3354,12 @@ void Graph::restoreSpectrogram(ApplicationWindow *app, const QStringList &lst)
         QString s = *line;
         if (s.contains("<ToriMaskInvalid>")) {
             maskInvalid = s.remove("<ToriMaskInvalid>").remove("</ToriMaskInvalid>").trimmed().toInt() != 0;
+        } else if (s.contains("<ToriLevels>")) {
+            const int levels = s.remove("<ToriLevels>").remove("</ToriLevels>").trimmed().toInt();
+            if (levels >= 2) {
+                pendingLevels = levels;
+                sp->setLevelsNumber(levels);
+            }
         } else if (s.contains("<ToriLogColor>")) {
             logColor = s.remove("<ToriLogColor>").remove("</ToriLogColor>").trimmed().toInt() != 0;
         } else if (s.contains("<ToriCellBlocks>")) {
@@ -4939,6 +4980,26 @@ void Graph::syncPointColorBar()
     sw->show();
     d_plot->updateLayout();
     d_plot->replot();
+}
+
+void Graph::restoreColorBarAxis(int axis, bool axisOn, bool labelsOn, const QFont &numbersFont,
+                                const QFont &titleFont)
+{
+    if (!hasColorScaleOnAxis(axis))
+        return;
+    QFont font = numbersFont;
+    font.setHintingPreference(QFont::PreferNoHinting);
+    d_plot->setAxisFont(axis, font);
+    font = titleFont;
+    font.setHintingPreference(QFont::PreferNoHinting);
+    QwtText title = d_plot->axisTitle(axis);
+    title.setFont(font);
+    d_plot->setAxisTitle(axis, title);
+    if (!labelsOn)
+        d_plot->axisScaleDraw(axis)->enableComponent(QwtAbstractScaleDraw::Labels, false);
+    if (!axisOn)
+        d_plot->enableAxis(axis, false);
+    d_plot->updateLayout();
 }
 
 bool Graph::isPoleFigurePlot() const

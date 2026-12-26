@@ -3232,6 +3232,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             }
             if (!g->isAxisColorManual(QwtPlot::yRight) && !g->hasColorScaleOnAxis(QwtPlot::yRight))
                 g->setAxisColorAuto(QwtPlot::yRight, true);
+            // The curve was on the left axis while it was inserted, which cleared the title taken
+            // from the one curve there.
+            g->refreshAutoAxisTitlesFromColumns();
         }
         if (g->plotWidget()) {
             bool anyLocked = false;

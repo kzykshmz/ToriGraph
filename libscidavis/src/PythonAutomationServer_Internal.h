@@ -360,13 +360,13 @@ struct HasGraphIsPolarPlot<G, std::void_t<decltype(std::declval<const G *>()->is
 
 template <typename G = Graph>
 void invokeGraphSetCategoryLabels(ApplicationWindow *app, G *g, int qwtAxis,
-                                  const QStringList &labels)
+                                  const QStringList &labels, bool keepUserRange = false)
 {
     if (!g)
         return;
     g->setProperty(QStringLiteral("_toriCatLabels_%1").arg(qwtAxis).toLatin1().constData(), labels);
     if constexpr (HasGraphSetCategoryLabels<G>::value) {
-        g->setCategoryLabels(qwtAxis, labels);
+        g->setCategoryLabels(qwtAxis, labels, keepUserRange);
     } else {
         if (!app || labels.isEmpty())
             return;

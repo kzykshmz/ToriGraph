@@ -178,6 +178,9 @@ Spectrogram::Spectrogram(Matrix *m)
       d_base_custom_map(defaultColorMap())
 {
     setRenderHint(QwtPlotItem::RenderAntialiased, true);
+    // Without this the item draws with Qwt's own blue-yellow map, while the project file says
+    // (and opens) the default one: a contour plot changed its colours on opening.
+    setColorMap(color_map);
     if (!m)
         return;
     setData(MatrixData(m));
@@ -901,6 +904,9 @@ QString Spectrogram::saveToString()
             s += "\t\t\t<PenStyle>" + QString::number(defaultContourPen().style() - 1)
                     + "</PenStyle>\n";
         }
+    } else {
+        // the number of levels for when the contour lines are shown again
+        s += "\t<ToriLevels>" + QString::number(levels()) + "</ToriLevels>\n";
     }
     QwtScaleWidget *colorAxis = plot() ? plot()->axisWidget(color_axis) : nullptr;
     if (colorAxis

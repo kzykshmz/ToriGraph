@@ -214,7 +214,10 @@ QString Graph::saveLabelsRotation()
 {
     QString s = "LabelsRotation\t";
     s += QString::number(labelsRotation(QwtPlot::xBottom)) + "\t";
-    s += QString::number(labelsRotation(QwtPlot::xTop)) + "\n";
+    s += QString::number(labelsRotation(QwtPlot::xTop)) + "\t";
+    // The Y axes come last: older versions read the first two fields only.
+    s += QString::number(labelsRotation(QwtPlot::yLeft)) + "\t";
+    s += QString::number(labelsRotation(QwtPlot::yRight)) + "\n";
     return s;
 }
 
@@ -1795,6 +1798,10 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
                     d_plot->setAxisScaleDraw(i, new QwtTextScaleDraw(tsd->labelsMap()));
             }
         } else {
+            // hidden labels keep their format for when they are shown again
+            if (axisType[i] == AxisType::Numeric)
+                setLabelsNumericFormat(i, plot->axisLabelFormat(i), plot->axisLabelPrecision(i),
+                                       axesFormulas[i]);
             sd = d_plot->axisScaleDraw(i);
             sd->enableComponent(QwtAbstractScaleDraw::Labels, false);
         }
@@ -1888,8 +1895,8 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
     setMinorTicksType(g->plotWidget()->getMinorTicksType());
     setTicksLength(g->minorTickLength(), g->majorTickLength());
 
-    setAxisLabelRotation(QwtPlot::xBottom, g->labelsRotation(QwtPlot::xBottom));
-    setAxisLabelRotation(QwtPlot::xTop, g->labelsRotation(QwtPlot::xTop));
+    for (i = 0; i < QwtPlot::axisCnt; ++i)
+        setAxisLabelRotation(i, g->labelsRotation(i));
 
     QVector<int> imag = g->imageMarkerKeys();
     for (i = 0; i < (int)imag.size(); i++)
@@ -1984,11 +1991,12 @@ void Graph::copy(ApplicationWindow *parent, Graph *g)
             setCustomTickLabels(a, g->d_custom_tick_positions[a], g->d_custom_tick_labels[a],
                                 g->d_custom_tick_rotation[a]);
         } else if (!g->d_custom_category_labels[a].isEmpty()) {
-            setCategoryLabels(a, g->d_custom_category_labels[a]);
+            setCategoryLabels(a, g->d_custom_category_labels[a], true);
         }
         if (g->d_weibull_prob_axis[a])
             setWeibullProbabilityAxis(a, true);
     }
+    setEnabledTickLabels(g->enabledTickLabels()); // setting category labels shows them
 
     if (g->d_is_polar) {
         d_polar_rmax = g->d_polar_rmax;
@@ -2927,6 +2935,7 @@ bool Graph::restorePhase5Tag(const QString &line)
         const QString rawLabels = attrs.value("labels");
         const QString rawPositions = attrs.value("positions");
         if (axis >= 0 && axis < 4 && !rawLabels.isEmpty()) {
+            const bool labelsOn = hasTickLabelsOnAxis(axis);
 #if QT_VERSION >= QT_VERSION_CHECK(5, 14, 0)
             const QStringList lbls = rawLabels.split(QChar(0x1F), Qt::KeepEmptyParts);
 #else
@@ -2941,8 +2950,11 @@ bool Graph::restorePhase5Tag(const QString &line)
                 const double rot = attrs.value("rot", "0").toDouble();
                 setCustomTickLabels(axis, posVec, lbls, rot);
             } else {
-                setCategoryLabels(axis, lbls);
+                setCategoryLabels(axis, lbls, true);
+                refreshAutoAxisTitlesFromColumns(); // categories name themselves
             }
+            if (!labelsOn)
+                setTickLabelsOnAxis(axis, false); // hidden by the user
             if (!d_is_ternary && !d_is_polar && !isPoleFigurePlot() && !isPiePlot()) {
                 updateSecondaryAxis(QwtPlot::xTop);
                 updateSecondaryAxis(QwtPlot::yRight);

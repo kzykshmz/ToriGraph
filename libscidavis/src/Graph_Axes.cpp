@@ -1138,13 +1138,16 @@ void Graph::setLabelsNumericFormat(int axis, const QStringList &l)
         return;
 
     QwtScaleDraw *sd = d_plot->axisScaleDraw(axis);
-    if (!sd || !sd->hasComponent(QwtAbstractScaleDraw::Labels)
-        || axisType[axis] != AxisType::Numeric)
+    if (!sd || axisType[axis] != AxisType::Numeric)
         return;
 
+    const bool labelsOn = sd->hasComponent(QwtAbstractScaleDraw::Labels);
     int format = l[2 * axis].toInt();
     int prec = l[2 * axis + 1].toInt();
     setLabelsNumericFormat(axis, format, prec, axesFormulas[axis]);
+    // Hidden labels stay hidden, but keep their format for when they are shown again.
+    if (!labelsOn)
+        d_plot->axisScaleDraw(axis)->enableComponent(QwtAbstractScaleDraw::Labels, false);
 }
 
 void Graph::setLabelsNumericFormat(const QStringList &l)
@@ -1430,6 +1433,10 @@ void Graph::setLabelsTextFormat(int axis, const Column *column, int startRow, in
     if (axis < 0 || axis > 3)
         return;
 
+    // A range chosen on a numeric axis says nothing about the categories (the project reader
+    // sets the flag again after the axis types).
+    if (axisType[axis] != AxisType::Txt)
+        setAxisRangeUserFixed(axis, false);
     axisType[axis] = AxisType::Txt;
     axesFormatInfo[axis] = table->name() + "_" + column->name();
 
@@ -2720,7 +2727,10 @@ void Graph::refreshAutoAxisTitlesFromColumns()
                 curPlain = curPlain.mid(3, curPlain.length() - 7).trimmed();
             const bool firstAxisHasEmptyLongName = axisCols[a].isEmpty() || !axisCols[a].first()
                     || axisCols[a].first()->longName().trimmed().isEmpty();
-            const bool shouldClearHijack = isAxisPlaceholderTitle(curPlain)
+            // The placeholder stays while no curve comes from a table (empty layer, functions):
+            // this function runs when the project is opened, but not after such a plot is made.
+            const bool shouldClearHijack =
+                    (isAxisPlaceholderTitle(curPlain) && !allGraphCols.isEmpty())
                     || (axisCols[a].size() >= 2 && firstAxisHasEmptyLongName
                         && isSingleColumnHijackCandidate(axisCols[a], curPlain))
                     || (a < axisType.size() && axisType[a] == AxisType::Txt
@@ -2873,6 +2883,17 @@ void Graph::setAxisTitle(int axis, const QString &text)
 
     if (!finalText.trimmed().isEmpty())
         finalText = formatScientificMarkupTokens(finalText);
+
+    // The colour bar of a colour-mapped scatter plot keeps its own title and would put it back.
+    if (axis == QwtPlot::yRight && !finalText.trimmed().isEmpty()) {
+        DataCurve *src = pointColorMapCurve();
+        if (src && src->pointColorMap().showColorBar
+            && src->pointColorMap().colorBarTitle != finalText) {
+            DataCurve::PointColorMap pm = src->pointColorMap();
+            pm.colorBarTitle = finalText;
+            src->setPointColorMap(pm);
+        }
+    }
 
     QwtText t = d_plot->axisTitle(axis);
     QFont f = t.font();
@@ -3264,6 +3285,7 @@ void Graph::setAutoScale()
         d_plot->setAxisAutoScale(i);
     }
     applyZeroSnapOnAutoAxes();
+    layOutCategoryAxes();
 
     d_plot->replot();
     for (int i = 0; i < QwtPlot::axisCnt; ++i)
@@ -3776,7 +3798,7 @@ public:
 
 } // namespace
 
-void Graph::setCategoryLabels(int axis, const QStringList &labels)
+void Graph::setCategoryLabels(int axis, const QStringList &labels, bool keepUserRange)
 {
     if (!d_plot || axis < 0 || axis >= QwtPlot::axisCnt)
         return;
@@ -3803,18 +3825,27 @@ void Graph::setCategoryLabels(int axis, const QStringList &labels)
 
     double cLo = 0.5;
     double cHi = double(labels.size()) + 0.5;
+    widenToNumericCurves(axis, &cLo, &cHi);
+    bool rangeKept = false;
     if (isToriAxisUserLocked(d_plot, axis)) {
         if (const QwtScaleDiv *curDiv = d_plot->axisScaleDiv(axis)) {
             const double curLo = qMin(curDiv->lowerBound(), curDiv->upperBound());
             const double curHi = qMax(curDiv->lowerBound(), curDiv->upperBound());
-            if (std::isfinite(curLo) && std::isfinite(curHi) && curHi > curLo
-                && curLo >= -1.0 && curLo <= 1.0
-                && curHi >= double(labels.size()) && curHi <= double(labels.size()) + 4.5) {
+            if (!std::isfinite(curLo) || !std::isfinite(curHi) || curHi <= curLo) {
+                // no usable range: the default of the categories
+            } else if (keepUserRange && isAxisRangeUserFixed(axis)) {
+                cLo = curLo;
+                cHi = curHi;
+                rangeKept = true;
+            } else if (curLo >= -1.0 && curLo <= 1.0 && curHi >= double(labels.size())
+                       && curHi <= double(labels.size()) + 4.5) {
                 cLo = qMin(cLo, curLo);
                 cHi = qMax(cHi, curHi);
             }
         }
     }
+    if (!rangeKept)
+        setAxisRangeUserFixed(axis, false);
     const bool isInv = d_plot->axisScaleEngine(axis)
             && d_plot->axisScaleEngine(axis)->testAttribute(QwtScaleEngine::Inverted);
     QwtValueList catMaj;
@@ -4973,6 +5004,7 @@ void Graph::setAutoScaleAxis(int qwtAxisId)
     d_user_step[targetAxis] = 0.0;
     d_plot->setAxisAutoScale(targetAxis);
     applyZeroSnapOnAutoAxes();
+    layOutCategoryAxes();
     d_plot->updateAxes();
     tryRestoreSuspendedAxisBreak(this, d_plot, targetAxis, d_axis_breaks[targetAxis],
                                  d_suspended_axis_breaks[targetAxis]);

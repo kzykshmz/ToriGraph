@@ -5611,8 +5611,10 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             QStringList catList;
             for (const QJsonValue &cv : params.value(QStringLiteral("categories")).toArray())
                 catList << sanitizeUtf16Surrogates(cv.toString());
-            if (!catList.isEmpty())
-                invokeGraphSetCategoryLabels(d_app, g, ax, catList);
+            if (!catList.isEmpty()) {
+                invokeGraphSetCategoryLabels(d_app, g, ax, catList, hasLim || hasMin || hasMax);
+                g->refreshAutoAxisTitlesFromColumns();
+            }
         }
         if (params.contains(QStringLiteral("divide_by"))
             || params.contains(QStringLiteral("prefix"))
@@ -5692,6 +5694,9 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
 
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Set Category Labels"));
         invokeGraphSetCategoryLabels(d_app, g, ax, labels);
+        // Categories name themselves: the automatic title (a bare column name) goes now, not
+        // only when the project is opened again.
+        g->refreshAutoAxisTitlesFromColumns();
         if (params.contains(QStringLiteral("rotation"))
             || params.contains(QStringLiteral("label_rotation"))) {
             const int rot = params.contains(QStringLiteral("rotation"))
