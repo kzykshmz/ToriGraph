@@ -55,3 +55,24 @@ def test_anova_twoway_without_interaction_contrast(tg_app):
     assert res["f_interaction"] is None and res["p_interaction"] is None
     assert rep["A"]["f"] == pytest.approx(12.5) and rep["B"]["f"] == pytest.approx(50.0)
     assert rep["error"]["ss"] == pytest.approx(6.0)
+
+
+# --------------------------------------------------------------------------------------------------
+# Passing-Bablok
+# --------------------------------------------------------------------------------------------------
+
+
+def test_passing_bablok_decimals_equal_integers(tg_app):
+    """Pairs with slope -1 are left out also when the data have a decimal (123, 131 or 12.3, 13.1)."""
+    rng = random.Random(4)
+    bad = []
+    for _ in range(25):
+        a = [float(rng.randint(100, 300)) for _ in range(rng.randint(12, 40))]
+        b = [float(round(1.03 * v + rng.gauss(0, 12))) for v in a]
+        t = _table(tg_app, A=a, B=b, C=[v / 10 for v in a], D=[v / 10 for v in b])
+        r1 = tg_app.passing_bablok(t, "A", "B", plot=False)
+        r2 = tg_app.passing_bablok(t, "C", "D", plot=False)
+        for key in ("slope", "slope_ci_low", "slope_ci_high"):
+            if r2[key] != pytest.approx(r1[key], rel=1e-9):
+                bad.append((len(a), key, r2[key], r1[key]))
+    assert not bad

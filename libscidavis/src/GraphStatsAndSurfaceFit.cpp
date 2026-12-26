@@ -9596,7 +9596,8 @@ GraphStatsAndSurfaceFit::runPassingBablokDeming(
                 s = infVal; // vertical pairs are +inf per Passing & Bablok (1983/1988)
             } else {
                 s = dy / dx;
-                if (!std::isfinite(s) || std::fabs(s + 1.0) <= 1e-15)
+                // S_ij = -1 within the rounding of dx and dy (0.1 - 0.2 against 12.4 - 12.3)
+                if (!std::isfinite(s) || std::fabs(dx + dy) <= pbTolX + pbTolY)
                     continue; // non-finite or S_ij == -1 omitted per Passing & Bablok (1983)
             }
             if (s < -1.0)
