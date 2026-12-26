@@ -5224,6 +5224,16 @@ bool Table::noYColumn()
     return d_future_table ? d_future_table->columnCount(SciDAVis::Y) == 0 : true;
 }
 
+static bool isBlankSeparator(const QString &separator)
+{
+    return !separator.isEmpty() && separator.count(QLatin1Char(' ')) == separator.size();
+}
+
+QString Table::emptyNumericCsvField(const QString &separator)
+{
+    return isBlankSeparator(separator) ? QStringLiteral("nan") : QString();
+}
+
 QString Table::quoteCsvField(const QString &raw, const QString &separator)
 {
     // A field must be quoted when it contains any non-blank character of the separator, not
@@ -5238,7 +5248,10 @@ QString Table::quoteCsvField(const QString &raw, const QString &separator)
     }
     const bool needsQuotes = (!separator.isEmpty() && raw.contains(separator)) || hasSepChar
             || raw.contains(QLatin1Char('"')) || raw.contains(QLatin1Char('\n'))
-            || raw.contains(QLatin1Char('\r'));
+            || raw.contains(QLatin1Char('\r'))
+            // between blanks an empty field leaves no trace: the values after it would move one
+            // column to the left when the file is read
+            || (raw.isEmpty() && isBlankSeparator(separator));
     if (!needsQuotes)
         return raw;
     QString escaped = raw;
@@ -5281,6 +5294,8 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
     auto quoteField = [&separator](const QString &raw) -> QString {
         return quoteCsvField(raw, separator);
     };
+
+    const QString noNumber = emptyNumericCsvField(separator);
 
     QLocale cLoc = QLocale::c();
     cLoc.setNumberOptions(QLocale::OmitGroupSeparator);
@@ -5341,18 +5356,18 @@ bool Table::exportASCII(const QString &fname, const QString &separator, bool wit
                 continue;
             }
             if (col->isInvalid(i)) {
-                const QString mixed = (col->columnMode() == SciDAVis::ColumnMode::Numeric)
-                        ? future::Table::mixedCellText(col, i)
-                        : QString();
-                if (!mixed.isEmpty())
-                    out << quoteField(mixed);
+                const bool numeric = col->columnMode() == SciDAVis::ColumnMode::Numeric;
+                const QString mixed = numeric ? future::Table::mixedCellText(col, i) : QString();
+                out << (numeric && mixed.isEmpty() ? noNumber : quoteField(mixed));
                 continue;
             }
             if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
                 const double val = col->valueAt(i);
                 // shortest text that reads back as exactly the same double (up to 17 digits)
-                if (std::isfinite(val))
-                    out << quoteField(cLoc.toString(val, 'g', QLocale::FloatingPointShortest));
+                out << (std::isfinite(val)
+                                ? quoteField(cLoc.toString(val, 'g',
+                                                           QLocale::FloatingPointShortest))
+                                : noNumber);
             } else {
                 out << quoteField(col->asStringColumn()->textAt(i));
             }

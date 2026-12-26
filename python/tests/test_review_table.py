@@ -225,6 +225,17 @@ def test_import_csv_tab_separated_with_blanks_in_cells(tg_app, tmp_path: Path):
     assert tg_app.import_csv(str(p)).get_data_dict() == src.get_data_dict()
 
 
+@pytest.mark.parametrize("ext", ["csv", "dat"])
+def test_space_separated_export_keeps_empty_cells_in_their_column(tg_app, tmp_path: Path, ext):
+    t = tg_app.create_table(
+        {"x": [1, 2, 3], "y": [None, 5, 6], "note": ["a", "", "c d"], "z": [7, 8, None]}
+    )
+    p = tmp_path / f"space.{ext}"
+    t.export_csv(str(p), separator=" ")
+    data, _ = _table_state(tg_app.import_csv(str(p), separator=" "))
+    assert data == {"x": [1, 2, 3], "y": [None, 5, 6], "note": ["a", None, "c d"], "z": [7, 8, None]}
+
+
 def test_import_csv_decimal_commas_between_tabs_are_not_cut(tg_app, tmp_path: Path):
     rows = [f"{i},5\t{10 * i},25\t{i},75" for i in range(12)]
     p = tmp_path / "comma.txt"

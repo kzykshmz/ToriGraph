@@ -7604,6 +7604,7 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
         auto quoteField = [&sep](const QString &field) -> QString {
             return Table::quoteCsvField(field, sep);
         };
+        const QString noNumber = Table::emptyNumericCsvField(sep);
 
         QFile outFile(absPath);
         if (!outFile.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
@@ -7646,19 +7647,19 @@ bool dispatchAppTableMatrixMethod(PythonAutomationServer *server, ApplicationWin
             for (int c = 0; c < cols; ++c) {
                 Column *col = t->column(c);
                 if (!col) {
-                    rowFields << QString();
+                    rowFields << quoteField(QString());
                 } else if (col->isInvalid(r)) {
-                    const QString mixed = (col->columnMode() == SciDAVis::ColumnMode::Numeric)
-                            ? future::Table::mixedCellText(col, r)
-                            : QString();
-                    rowFields << (mixed.isEmpty() ? QString() : quoteField(mixed));
+                    const bool numeric = col->columnMode() == SciDAVis::ColumnMode::Numeric;
+                    const QString mixed =
+                            numeric ? future::Table::mixedCellText(col, r) : QString();
+                    rowFields << (numeric && mixed.isEmpty() ? noNumber : quoteField(mixed));
                 } else if (col->columnMode() == SciDAVis::ColumnMode::Numeric) {
                     const double v = col->valueAt(r);
                     // shortest text that reads back as exactly the same double, as the GUI
                     // export (Table::exportASCII); 15 digits lost 0.1+0.2, 1/3, ...
                     rowFields << (std::isfinite(v)
                                           ? cLoc.toString(v, 'g', QLocale::FloatingPointShortest)
-                                          : QString());
+                                          : noNumber);
                 } else if (col->columnMode() == SciDAVis::ColumnMode::Text) {
                     rowFields << quoteField(col->textAt(r));
                 } else {
