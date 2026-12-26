@@ -4595,7 +4595,7 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
             s += "-a " + tr("or") + " --about: " + tr("show about dialog and exit") + "\n";
             s += "-h " + tr("or") + " --help: " + tr("show command line options") + "\n";
             s += "-l=XX " + tr("or") + " --lang=XX: " + tr("start ToriGraph in language")
-                    + " XX ('en', 'fr', 'de', ...)\n";
+                    + " XX ('ja', 'en')\n";
             s += "-m " + tr("or")
                     + " --manual: " + tr("show ToriGraph manual in a standalone window") + "\n";
             s += "-v " + tr("or") + " --version: " + tr("print ToriGraph version and release date")
@@ -4682,6 +4682,9 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                 SafeModal::critical(
                         this, tr("File opening error"),
                         tr("<b>%1</b> is a directory, please specify a file name!").arg(file_name));
+            } else {
+                std::cerr << "ToriGraph: '" << file_name.toStdString()
+                          << "' is a directory, not a file" << std::endl;
             }
             return;
         } else if (!fi.isReadable()) {
@@ -4689,6 +4692,9 @@ void ApplicationWindow::parseCommandLineArguments(const QStringList &args)
                 SafeModal::critical(this, tr("File opening error"),
                                     tr("You don't have the permission to open this file: <b>%1</b>")
                                             .arg(file_name));
+            } else {
+                std::cerr << "ToriGraph: cannot read the file '" << file_name.toStdString() << "'"
+                          << std::endl;
             }
             return;
         } else if (!fi.exists()) {
@@ -7547,16 +7553,25 @@ QString ApplicationWindow::uiStyleName() const
 
 bool ApplicationWindow::setUiStyleByName(const QString &name, bool persist)
 {
+    UiStyle style = UiStyle::OriginPro;
+    if (!parseUiStyleName(name, &style))
+        return false;
+    setUiStyle(style, persist);
+    return true;
+}
+
+bool ApplicationWindow::parseUiStyleName(const QString &name, UiStyle *style)
+{
     const QString norm = name.trimmed().toLower();
     if (norm == QLatin1String("origin") || norm == QLatin1String("originpro")
         || norm == QLatin1String("origin_pro") || norm == QLatin1String("gui_1_0_0")
         || norm == QLatin1String("gui100") || norm == QLatin1String("1.0.0")) {
-        setUiStyle(UiStyle::OriginPro, persist);
+        *style = UiStyle::OriginPro;
         return true;
     }
     if (norm == QLatin1String("torigraph") || norm == QLatin1String("ribbon")
         || norm == QLatin1String("modern")) {
-        setUiStyle(UiStyle::ToriGraph, persist);
+        *style = UiStyle::ToriGraph;
         return true;
     }
     return false;
