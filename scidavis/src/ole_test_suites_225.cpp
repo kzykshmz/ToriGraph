@@ -239,6 +239,34 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         }
     }
 
+    // 225d: OK in Worksheet Properties keeps the rows of a table longer than the old spin box limit
+    {
+        ApplicationWindow app;
+        app.applyUserSettings();
+        const QVariant prev = qApp->property("torigraph_noninteractive");
+        qApp->setProperty("torigraph_noninteractive", false);
+        app.setHeadlessMode(false);
+        Table *t = app.newTable(QStringLiteral("LongTbl"), 1000500, 1);
+        t->setCell(1000499, 0, 42.0);
+        {
+            HiddenDialogAccepter225 accept("WorksheetPropertiesDialog");
+            QMenu menu;
+            WorkbookManager::instance(&app)->buildSheetMenu(&menu, t, true);
+            const QString text =
+                    QCoreApplication::translate("WorkbookManager", "&Properties...");
+            for (QAction *act : menu.actions()) {
+                if (act->text() == text)
+                    act->trigger();
+            }
+            check225(accept.seen, "225d: the dialog must open");
+        }
+        check225(t->numRows() == 1000500 && t->cell(1000499, 0) == 42.0,
+                 "225d: OK without a change must not cut the table");
+        app.setHeadlessMode(true);
+        qApp->setProperty("torigraph_noninteractive", prev);
+        app.savedProject();
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;
