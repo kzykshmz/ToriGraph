@@ -9,20 +9,38 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "BoxCurve.h"
+#include "FirstRunGuide.h"
+#include "Graph.h"
 #include "I18nJapanese.h"
+#include "Matrix.h"
+#include "ModernRibbonAndHud.h"
+#include "MultiLayer.h"
 #include "PptxExport.h"
 #include "PythonAutomationServer.h"
+#include "ShortcutManager.h"
+#include "SmoothCurveDialog.h"
 #include "Table.h"
 
+#include <QElapsedTimer>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLockFile>
+#include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QStatusBar>
+#include <QTabBar>
+#include <QTableView>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QtMath>
+#include <QToolButton>
+#include <QUndoStack>
 
 #include <cmath>
 
@@ -32,6 +50,7 @@
 //        as it was: modified state, project file lock and read-only state (opened while another
 //        process holds the lock).
 //   229b Every message of the PowerPoint export has a Japanese translation.
+//   229h graph.set_axis unit_format also rewrites an axis title that was typed in.
 // =============================================================================
 
 namespace {
@@ -243,6 +262,116 @@ void pptxMessagesTranslated229()
     }
 }
 
+// A visible (never on screen), interactive main window; dialogs are closed by the caller's timer.
+struct InteractiveApp229
+{
+    ApplicationWindow *win = nullptr;
+    QVariant prevNonInteractive;
+    QString prevLanguage;
+    explicit InteractiveApp229(const char *style)
+        : prevNonInteractive(qApp->property("torigraph_noninteractive"))
+    {
+        qApp->setProperty("torigraph_noninteractive", false);
+        win = new ApplicationWindow;
+        win->setAttribute(Qt::WA_DontShowOnScreen, true);
+        win->applyUserSettings();
+        prevLanguage = win->appLanguage;
+        win->setUiStyleByName(QString::fromLatin1(style), false);
+        win->confirmCloseTable = win->confirmCloseMatrix = win->confirmClosePlot2D = false;
+        win->confirmClosePlot3D = win->confirmCloseFolder = win->confirmCloseNotes = false;
+        win->resize(1600, 900);
+        win->show();
+        pump(60);
+    }
+    ~InteractiveApp229()
+    {
+        if (win->appLanguage != prevLanguage)
+            win->switchToLanguage(prevLanguage);
+        win->savedProject();
+        win->setOleEmbeddedMode(true);
+        delete win;
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
+    }
+    InteractiveApp229(const InteractiveApp229 &) = delete;
+    InteractiveApp229 &operator=(const InteractiveApp229 &) = delete;
+
+    static void pump(int ms)
+    {
+        QElapsedTimer t;
+        t.start();
+        do {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        } while (t.elapsed() < ms);
+    }
+    void activate(MyWidget *w)
+    {
+        win->d_workspace.setActiveSubWindow(w);
+        pump(30);
+    }
+    // Clicks the ribbon button or ribbon menu entry with this (English) text.
+    bool ribbon(const char *text)
+    {
+        ModernRibbonBar *bar = win->modernRibbonBar();
+        const QString wanted = QString::fromUtf8(text);
+        QList<QAction *> entries;
+        for (QMenu *m : bar->findChildren<QMenu *>())
+            entries += m->actions();
+        for (QAction *a : entries) {
+            if (a->text().remove(QLatin1Char('&')) == wanted && !a->menu()) {
+                a->trigger();
+                return true;
+            }
+        }
+        for (QToolButton *b : bar->findChildren<QToolButton *>()) {
+            if (b->text().remove(QLatin1Char('&')) == wanted && !b->menu()) {
+                b->click();
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+Table *data229(ApplicationWindow *app)
+{
+    Table *t = app->newTable(QStringLiteral("D229"), 30, 3);
+    for (int i = 0; i < 30; ++i) {
+        t->setCell(i, 0, i + 1);
+        t->setCell(i, 1, 5.0 + std::sin(i * 0.4));
+        t->setCell(i, 2, 2.0 + 0.3 * i);
+    }
+    return t;
+}
+
+void unitFormatOfTypedTitle229()
+{
+    AppWinGuard229 app;
+    PythonAutomationServer srv(app.win);
+    Table *t = data229(app.win);
+    t->setColName(1, QStringLiteral("Stress"));
+    MultiLayer *ml = app.win->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    const auto set = [&](QJsonObject p) {
+        p.insert(QStringLiteral("graph"), ml->name());
+        p.insert(QStringLiteral("axis"), QStringLiteral("left"));
+        const QJsonObject res = call229(srv, QStringLiteral("graph.set_axis"), p);
+        check229(!res.contains(QStringLiteral("error")), "229h: set_axis accepted");
+        return g->axisTitle(QwtPlot::yLeft);
+    };
+    set({ { "title", "Stress (MPa)" } });
+    check229(set({ { "unit_format", "slash" } }) == QLatin1String("Stress / MPa"), "229h: slash");
+    check229(set({ { "unit_format", "bracket" } }) == QLatin1String("Stress [MPa]"),
+             "229h: bracket");
+    check229(set({ { "unit_format", "paren" } }) == QLatin1String("Stress (MPa)"), "229h: paren");
+    check229(set({ { "title", "Strain (%)" }, { "unit_format", "slash" } })
+                     == QLatin1String("Strain / %"),
+             "229h: title and unit_format in one call");
+    check229(set({ { "title", "Count" }, { "unit_format", "slash" } }) == QLatin1String("Count"),
+             "229h: a title without a unit stays");
+}
+
 } // namespace
 
 int runSuite229ReviewOleRpc(ApplicationWindow *mw)
@@ -253,6 +382,7 @@ int runSuite229ReviewOleRpc(ApplicationWindow *mw)
 
     rollbackKeepsProjectState229();
     pptxMessagesTranslated229();
+    unitFormatOfTypedTitle229();
 
     if (g229Failures == 0)
         std::cout << "[PASS] Suite 229 passed.\n";
