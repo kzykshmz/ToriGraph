@@ -1,0 +1,4 @@
+# Only files that break with the other line ending are pinned here; everything else follows
+# core.autocrlf (true in Git for Windows).
+*.sh text eol=lf
+scripts/register-ole.ps1 text eol=lf

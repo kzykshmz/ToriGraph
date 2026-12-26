@@ -10,6 +10,7 @@
     [switch]$PauseOnError
 )
 
+# UTF-8 with BOM (Windows PowerShell 5.1) and LF line endings (pinned in .gitattributes).
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
