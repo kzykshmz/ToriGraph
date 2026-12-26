@@ -641,6 +641,21 @@ QwtPlotCurve *CurveMathTools::subtractStraightLine(ApplicationWindow *app, Graph
     return resCurve;
 }
 
+QStringList CurveMathTools::curvesToAverage(Graph *g)
+{
+    QStringList names;
+    if (!g)
+        return names;
+    const QStringList data = g->dataCurvesList();
+    for (const QString &name : data) {
+        const auto *dc = dynamic_cast<const DataCurve *>(g->curve(name));
+        if (dc && dc->table() && dc->table()->name().startsWith(QStringLiteral("AvgCurves")))
+            continue;
+        names << name;
+    }
+    return names.isEmpty() ? data : names;
+}
+
 QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Graph *g,
                                                     const QStringList &curveTitles,
                                                     int numPoints, bool addSdBand,
@@ -651,7 +666,7 @@ QwtPlotCurve *CurveMathTools::averageMultipleCurves(ApplicationWindow *app, Grap
     if (!app || !g)
         return nullptr;
 
-    const QStringList names = curveTitles.isEmpty() ? g->analysableCurvesList() : curveTitles;
+    const QStringList names = curveTitles.isEmpty() ? curvesToAverage(g) : curveTitles;
     if (names.isEmpty())
         return nullptr;
 
@@ -1439,9 +1454,10 @@ void CurveMathTools::showAverageCurvesDialog(ApplicationWindow *app, Graph *g)
 
     QListWidget *listWidget = new QListWidget(dlgGuard.ptr.data());
     listWidget->setSelectionMode(QAbstractItemView::MultiSelection);
+    const QStringList preselected = curvesToAverage(g);
     for (const QString &c : curves) {
         QListWidgetItem *item = new QListWidgetItem(c, listWidget);
-        item->setSelected(true);
+        item->setSelected(preselected.contains(c));
     }
     vbox->addWidget(listWidget);
 
@@ -5208,22 +5224,9 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
             return res;
         }
     } else {
-        const QList<QwtPlotCurve *> fitList = targetGraph->fitCurvesList();
-        const QStringList cands = targetGraph->analysableCurvesList();
-        for (const QString &cn : cands) {
-            QwtPlotCurve *cand = targetGraph->curve(cn);
-            if (!cand || fitList.contains(cand))
-                continue;
-            if (auto *dc = dynamic_cast<DataCurve *>(cand)) {
-                if (dc->table()
-                    && (dc->table()->objectName().startsWith(QStringLiteral("GadgetFit_"))
-                        || dc->table()->objectName().startsWith(QStringLiteral("RpcFitCurve")))) {
-                    continue;
-                }
-            }
-            srcCurve = cand;
-            break;
-        }
+        const QStringList cands = targetGraph->dataCurvesList();
+        if (!cands.isEmpty())
+            srcCurve = targetGraph->curve(cands.first());
         if (!srcCurve && targetGraph->curves() > 0)
             srcCurve = targetGraph->curve(0);
         if (!srcCurve) {
@@ -9754,7 +9757,7 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
             ? nullptr
             : resolveCurve(targetGraph, curveTitle.trimmed());
     if (!srcCurve) {
-        const QStringList cList = targetGraph->analysableCurvesList();
+        const QStringList cList = targetGraph->dataCurvesList(); // the curve analyzeTensile took
         if (!cList.isEmpty())
             srcCurve = resolveCurve(targetGraph, cList.first());
     }

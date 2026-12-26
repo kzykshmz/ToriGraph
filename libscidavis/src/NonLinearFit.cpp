@@ -2981,10 +2981,11 @@ void NonLinearFit::showGlobalFitDialog(ApplicationWindow *app, Graph *g)
     QGroupBox *gbCurves = new QGroupBox(tr("1. Datasets to Fit Simultaneously"));
     QVBoxLayout *cl = new QVBoxLayout(gbCurves);
     QListWidget *curveList = new QListWidget();
+    const QStringList dataCurves = g->dataCurvesList(); // earlier fit curves are not data
     for (const QString &c : curves) {
         QListWidgetItem *it = new QListWidgetItem(c, curveList);
         it->setFlags(it->flags() | Qt::ItemIsUserCheckable);
-        it->setCheckState(Qt::Checked);
+        it->setCheckState(dataCurves.contains(c) ? Qt::Checked : Qt::Unchecked);
     }
     cl->addWidget(curveList);
     mainLayout->addWidget(gbCurves);

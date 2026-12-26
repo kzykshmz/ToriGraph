@@ -369,6 +369,10 @@ public slots:
 
     //! Returns the names of all the curves suitable for data analysis, as a string list. The list excludes error bars and spectrograms.
     QStringList analysableCurvesList();
+    //! The curves an operation on "all curves" takes when none are named: analysableCurvesList()
+    //! without the fit curves and plotted functions, which are not measurements. A graph that
+    //! has nothing else gives its functions, or everything.
+    QStringList dataCurvesList();
     //! Returns the names of all the QwtPlotCurve items on the plot, as a string list
     QStringList curvesList();
     //! Returns the names of all plot items, including spectrograms, as a string list

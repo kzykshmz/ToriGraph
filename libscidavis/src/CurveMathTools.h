@@ -46,6 +46,9 @@ public:
     static QwtPlotCurve *subtractStraightLine(ApplicationWindow *app, Graph *g,
                                               const QString &curveTitle,
                                               QPointF p1, QPointF p2, bool inPlace = false);
+    //! Curves averaged by default: Graph::dataCurvesList() without the mean and mean +/- SD
+    //! curves of earlier averages.
+    static QStringList curvesToAverage(Graph *g);
     static QwtPlotCurve *averageMultipleCurves(ApplicationWindow *app, Graph *g,
                                                const QStringList &curveTitles,
                                                int numPoints = 200,
