@@ -594,6 +594,9 @@ QString OriginStyleTheme::originStyleSheet()
             "  border-bottom: 1px solid #BFC6D1;"
             "  padding: 3px 6px;"
             "}"
+            "QHeaderView::section:vertical {" // table and matrix rows are only about 22 px high
+            "  padding: 1px 6px;"
+            "}"
             "QHeaderView::section:hover {"
             "  background-color: #D6E6F9;"
             "  color: #0F172A;"

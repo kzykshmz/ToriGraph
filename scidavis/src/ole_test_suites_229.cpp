@@ -52,6 +52,8 @@
 //   229b Every message of the PowerPoint export has a Japanese translation.
 //   229e Ribbon "Savitzky-Golay Smooth" opens the smoothing dialog, "Savitzky-Golay Derivative"
 //        the derivative dialog.
+//   229f The row numbers of a matrix fit into its rows in both interface styles.
+//   229g The tabs of the Welch PSD dialog are not cut off.
 //   229h graph.set_axis unit_format also rewrites an axis title that was typed in.
 // =============================================================================
 
@@ -372,6 +374,75 @@ void savGolEntries229()
              "229e: derivative dialog");
 }
 
+// Height in pixels of the text drawn in one section of a vertical header.
+int inkRows229(QHeaderView *h, int section)
+{
+    const QRect r(0, h->sectionViewportPosition(section), h->viewport()->width(),
+                  h->sectionSize(section));
+    const QImage img = h->viewport()->grab(r).toImage().convertToFormat(QImage::Format_RGB32);
+    const qreal dpr = img.devicePixelRatio();
+    const int border = qCeil(2 * dpr);
+    int rows = 0;
+    for (int y = border; y < img.height() - border; ++y) {
+        bool ink = false;
+        for (int x = border; x < img.width() - border && !ink; ++x)
+            ink = qGray(img.pixel(x, y)) < 140;
+        rows += ink ? 1 : 0;
+    }
+    return rows;
+}
+
+void matrixRowHeader229(const char *style)
+{
+    InteractiveApp229 app(style);
+    Matrix *m = app.win->newMatrix(QStringLiteral("M229"), 12, 6);
+    app.activate(m);
+    bool found = false;
+    for (QTableView *v : m->findChildren<QTableView *>()) {
+        QHeaderView *h = v->verticalHeader();
+        if (!h || h->count() < 12)
+            continue;
+        found = true;
+        // the row number is drawn as tall as in a row with plenty of room
+        const int drawn = inkRows229(h, 7);
+        h->resizeSection(7, 48);
+        const int full = inkRows229(h, 7);
+        check229(full > 4 && drawn == full,
+                 (std::string("229f: row number cut off (") + style + "): "
+                  + std::to_string(drawn) + " of " + std::to_string(full) + " px")
+                         .c_str());
+    }
+    check229(found, "229f: matrix view");
+}
+
+void welchTabs229(bool japanese)
+{
+    InteractiveApp229 app("torigraph");
+    ApplicationWindow *w = app.win;
+    if (japanese)
+        w->switchToJapanese();
+    else
+        w->switchToEnglish();
+    Table *t = data229(w);
+    app.activate(w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Line));
+    int bars = 0;
+    QTimer closer;
+    QObject::connect(&closer, &QTimer::timeout, [&]() {
+        QWidget *m = QApplication::activeModalWidget();
+        if (!m)
+            return;
+        for (QTabBar *b : m->findChildren<QTabBar *>()) {
+            ++bars;
+            check229(b->tabRect(b->count() - 1).right() < b->width(),
+                     japanese ? "229g: last tab is cut off (ja)" : "229g: last tab is cut off (en)");
+        }
+        m->close();
+    });
+    closer.start(100);
+    w->showWelchPsdCoherenceDialog();
+    check229(bars > 0, "229g: dialog with tabs opened");
+}
+
 void unitFormatOfTypedTitle229()
 {
     AppWinGuard229 app;
@@ -410,6 +481,10 @@ int runSuite229ReviewOleRpc(ApplicationWindow *mw)
     rollbackKeepsProjectState229();
     pptxMessagesTranslated229();
     savGolEntries229();
+    matrixRowHeader229("torigraph");
+    matrixRowHeader229("originpro");
+    welchTabs229(true);
+    welchTabs229(false);
     unitFormatOfTypedTitle229();
 
     if (g229Failures == 0)

@@ -2212,6 +2212,9 @@ QString ModernUiTheme::modernStyleSheet()
             "  border-bottom: 1px solid #CBD5E1;"
             "  padding: 5px 8px;"
             "}"
+            "QHeaderView::section:vertical {" // table and matrix rows are only about 22 px high
+            "  padding: 1px 8px;"
+            "}"
             "QHeaderView::section:hover {"
             "  background-color: #EFF6FF;"
             "  color: #1D4ED8;"
