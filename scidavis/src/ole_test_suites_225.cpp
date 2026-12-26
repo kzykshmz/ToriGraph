@@ -810,6 +810,69 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         app.saved = true;
     }
 
+    // 225n: worksheet <-> matrix and the ternary plot use the values, not the displayed text
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        app.show(); // (QMdiArea activates windows only once the main window was shown)
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        const double v[3][3] = { { 0.123456789, 1234567.891, 3 },
+                                 { 4, nan, 6.02214076e23 },
+                                 { 7, 8, 1.23456789e-9 } };
+        Table *t = app.newTable(QStringLiteral("Mat225"), 3, 5);
+        for (int r = 0; r < 3; ++r) {
+            for (int c = 0; c < 3; ++c) {
+                if (!std::isnan(v[r][c]))
+                    t->setCell(r, c, v[r][c]);
+            }
+        }
+        t->setColumnType(3, SciDAVis::ColumnMode::Text);
+        t->column(3)->setTextAt(0, QLocale().toString(0.5));
+        t->column(3)->setTextAt(1, QStringLiteral("abc"));
+        t->setColumnType(4, SciDAVis::ColumnMode::DateTime);
+        t->column(4)->setDateTimeAt(0, QDateTime(QDate(2026, 1, 2), QTime(0, 0)));
+        app.activateSubWindow(t);
+        QCoreApplication::processEvents();
+        Matrix *m = app.convertTableToMatrix();
+        bool same = m && m->numRows() == 3 && m->numCols() == 5;
+        for (int r = 0; same && r < 3; ++r) {
+            for (int c = 0; c < 3; ++c)
+                same = same && (std::isnan(v[r][c]) ? std::isnan(m->cell(r, c)) : m->cell(r, c) == v[r][c]);
+        }
+        for (int r = 0; m && !same && r < m->numRows(); ++r) {
+            for (int c = 0; c < m->numCols(); ++c)
+                std::cerr << "  [225n] " << r << ',' << c << ' ' << m->cell(r, c) << std::endl;
+        }
+        check225(same, "225n: the matrix has the values of the worksheet");
+        check225(m && m->cell(0, 3) == 0.5 && std::isnan(m->cell(1, 3)) && std::isnan(m->cell(2, 3))
+                         && std::isnan(m->cell(0, 4)),
+                 "225n: text and dates are no numbers");
+        app.activateSubWindow(m);
+        Table *back = app.convertMatrixToTable();
+        check225(back && back->column(1)->isInvalid(1) && !back->column(1)->isInvalid(0)
+                         && back->text(1, 1).isEmpty() && back->cell(0, 0) == v[0][0],
+                 "225n: a missing matrix cell is an empty worksheet cell");
+
+        Table *tern = table225(app, "Tern225", { "A", "B", "C" }, { 0.123456789, 0.2 });
+        tern->setCell(0, 1, 0.987654321);
+        tern->setCell(1, 1, 0.3);
+        tern->setCell(0, 2, 0.555555555);
+        tern->setCell(1, 2, 0.5);
+        app.activateSubWindow(tern);
+        app.plotTernary();
+        const QPointF want = Graph::ternaryToCartesian(0.123456789, 0.987654321, 0.555555555);
+        bool found = false;
+        for (MyWidget *w : app.windowsList()) {
+            auto *res = qobject_cast<Table *>(w);
+            if (res && res->colLabel(0) == QLatin1String("Ternary_X"))
+                found = std::abs(res->cell(0, 0) - want.x()) < 1e-14
+                        && std::abs(res->cell(0, 1) - want.y()) < 1e-14;
+        }
+        check225(found, "225n: the ternary plot uses the full precision");
+        app.saved = true;
+    }
+
     // 225p: Undo and Redo restore the Label role
     {
         ApplicationWindow app;

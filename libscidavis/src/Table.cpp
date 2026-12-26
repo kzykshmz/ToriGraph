@@ -5228,6 +5228,26 @@ double Table::cell(int row, int col)
         return 0.0;
 }
 
+double Table::exactCellValue(int row, int col)
+{
+    const double noValue = std::numeric_limits<double>::quiet_NaN();
+    Column *colPtr = column(col);
+    if (!colPtr || colPtr->isInvalid(row))
+        return noValue;
+    if (colPtr->columnMode() == SciDAVis::ColumnMode::Numeric) {
+        const double v = colPtr->valueAt(row);
+        return std::isfinite(v) ? v : noValue;
+    }
+    if (colPtr->columnMode() != SciDAVis::ColumnMode::Text)
+        return noValue;
+    const QString txt = colPtr->textAt(row).trimmed();
+    bool ok = false;
+    double v = QLocale().toDouble(txt, &ok);
+    if (!ok)
+        ok = AsciiTableImportFilter::parseNumberToken(txt, v);
+    return ok && std::isfinite(v) ? v : noValue;
+}
+
 void Table::setCell(int row, int col, double val)
 {
     Column *colPtr = column(col);
