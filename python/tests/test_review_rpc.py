@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import socket
 import threading
+import warnings
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 import pytest
 
 import torigraph as tg
-from torigraph.client import _TcpTransport
+from torigraph.client import _coerce_1d_sequence, _coerce_tabular_input, _TcpTransport
 
 FAILING_STEP = {"method": "table.get_info", "params": {"table": "no such table"}}
 
@@ -127,3 +128,50 @@ def test_large_matrix_can_be_read_back(tg_app: tg.Session) -> None:
         assert tg_app.usable
     finally:
         tg_app.call("app.close_window", name=m.name)
+
+
+# --------------------------------------------------------------------------- repeated column names
+
+
+def _columns(data: Any, **kwargs: Any) -> Dict[str, List[Any]]:
+    cols, order, *_ = _coerce_tabular_input(data, **kwargs)
+    assert list(cols) == order
+    return cols
+
+
+def test_dataframe_with_repeated_column_names_keeps_every_column() -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame([[1, 2, 3], [4, 5, 6]], columns=["A", "B", "A"])
+    assert _columns(df) == {"A": [1, 4], "B": [2, 5], "A 1": [3, 6]}
+    # the generated name does not take the name of a real column
+    df = pd.DataFrame([[1, 2, 3]], columns=["A", "A", "A 1"])
+    assert _columns(df) == {"A": [1], "A 2": [2], "A 1": [3]}
+    # names that are equal only as text, and an index named like a column
+    assert _columns(pd.DataFrame([[1, 2]], columns=[1, "1"])) == {"1": [1], "1 1": [2]}
+    df = pd.DataFrame({"t": [7, 8]}, index=pd.Index([0, 1], name="t"))
+    assert _columns(df) == {"t": [0, 1], "t 1": [7, 8]}
+    # col_names still renames by position
+    df = pd.DataFrame([[1, 2]], columns=["A", "A"])
+    assert _columns(df, col_names=["p", "q"]) == {"p": [1], "q": [2]}
+
+
+def test_mapping_keys_equal_as_text_keep_every_column() -> None:
+    assert _columns({1: [10], "1": [20]}) == {"1": [10], "1 1": [20]}
+
+
+def test_dataframe_is_not_a_column_of_values() -> None:
+    pd = pytest.importorskip("pandas")
+    with pytest.raises(TypeError, match="1D sequence"):
+        _coerce_1d_sequence(pd.DataFrame({"a": [1, 2]}))
+
+
+def test_repeated_column_names_reach_the_table(tg_app: tg.Session) -> None:
+    pd = pytest.importorskip("pandas")
+    df = pd.DataFrame([[1, 2, 3], [4, 5, 6]], columns=["A", "B", "A"])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        table = tg_app.create_table(df)
+    try:
+        assert table.get_data_dict() == {"A": [1, 4], "B": [2, 5], "A 1": [3, 6]}
+    finally:
+        tg_app.call("app.close_window", name=table.name)
