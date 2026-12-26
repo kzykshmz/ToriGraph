@@ -39,7 +39,7 @@ A preset sets the size, the fonts and the line widths together. All of them use 
 | `slide_28pt` | Large Slide | 185 × 185 | 300 | 28 / 28 / 24 | 3 / 12 | one large graph on a slide |
 
 - The two paper presets rewrite an axis title such as `Stress (MPa)` as `Stress / MPa`.
-- **A new graph made in the GUI gets `isij_85mm` automatically. A graph made from Python does not** (it stays 640 × 640 px). Call `g.apply_style_preset(...)` in Python.
+- **A new graph made in the GUI gets `isij_85mm` automatically. A graph made from Python does not.** Its page is 640 × 640 px with fresh settings, and otherwise the size used last in the GUI. Call `g.apply_style_preset(...)` in Python so that the size is always the same.
 
 | To do this | GUI | Python |
 |---|---|---|
@@ -78,7 +78,7 @@ In the GUI use the **Axis** tab of the inspector, or **Format → Axes...**. In 
 | Leave out a middle range | Inspector **Axis**, "Axis Break" | `g.set_axis_break("x", start=1.5, end=2.5, position_pct=50)` |
 | Grid lines | **Format → Grid ...** | `g.set_grid(x_major=True, y_major=True)` (all `False`) |
 | Shape of the frame | **Format → Frame Presets** | `g.apply_frame_preset("box_inward")`; also `box_plain`, `open_l`, `zero_crossed` and others |
-| Draw a curve on the right Y axis | Inspector **Curve**, "Plot on Right-Y" | `g.add_curve(t, "Rate", right_axis=True)` |
+| Draw a curve on the right Y axis | Inspector **Curve**, "Plot on Right-Y" | `g.add_curve(t, "Rate", right_axis=True)`; not possible while a colour bar is on the right |
 
 ## 3. Lines, symbols and colours
 
@@ -108,7 +108,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 
 | To do this | GUI | Python | Default / choices |
 |---|---|---|---|
-| Place the legend | Inspector **Legend**, "1-Click Legend Placement" | `g.set_legend(position="top_left")` | `auto`, `avoid_data`, `top_right`, `top_left`, `bottom_right`, `bottom_left`, `top_center`, `bottom_center`, `outside_right` |
+| Place the legend | Inspector **Legend**, "1-Click Legend Placement" | `g.set_legend(position="top_left")` | `auto`, `avoid_data`, `top_right`, `top_left`, `bottom_right`, `bottom_left`, `top_center`, `bottom_center`, `outside_right` (may widen the page) |
 | Keep it off the data | same tab, "Place in Empty Space" | `g.auto_place_legend()` | |
 | Columns, size, frame | Inspector **Legend** | `g.set_legend(columns=2, font_size=9, frame=False)` | |
 | Hide the legend | same tab, clear "Show Legend" | `g.set_legend(visible=False)` | |
@@ -128,7 +128,7 @@ In the GUI use the **Curve** tab of the inspector. In Python use `g.set_curve_st
 | Fix the aspect ratio | **Format → Graph Aspect Ratio** | `g.set_aspect_ratio(1.0)` | 1.0 = square |
 | Fix margins and overlaps | **Graph → Automatic Layout** | `g.auto_layout()` | `dry_run=True` only reports |
 | Add a panel | **Graph → New Layer (Axes)** | `g.add_layer()` | |
-| Arrange panels | **Graph → Arrange Layers...** | `g.arrange_layers(1, 2)` (1 row, 2 columns) | `share_x=False`, `share_y=False` |
+| Arrange panels | **Graph → Arrange Layers...** | `g.arrange_layers(1, 2)` (1 row, 2 columns) | `share_x=True`: one X range per column; `share_y=True`: one Y range per row |
 | Merge separate graphs | **Graph → Merge Graph Windows...** | `app.merge_graphs(["Graph1", "Graph2"], cols=2)` | |
 | Add a zoomed inset | **Graph → New Layer (Axes)** | `g.add_inset(x_min=1, x_max=2, y_min=200, y_max=420)` | `rel_x=0.55`, `rel_y=0.10`, `rel_w=0.38`, `rel_h=0.38` (fractions of the page) |
 
@@ -149,7 +149,7 @@ EPS and PS cannot be written. If you ask Python for `.eps` you get a PDF named `
 
 | Item (GUI) | Meaning | Python argument | Default / range |
 |---|---|---|---|
-| Export DPI | resolution of the image | `dpi` | 600 in the GUI; in Python the page DPI of the graph (usually 300, but 600 after a 600 dpi preset such as `isij_85mm`); Python accepts 36 to 2400 |
+| Export DPI | resolution of the image | `dpi` | 600 in the GUI; in Python the page DPI of the graph (300 with fresh settings, 600 after a 600 dpi preset such as `isij_85mm`); Python accepts 36 to 2400 |
 | Transparent background | drop the white background | `transparent` | off |
 
 **Image size in pixels** is width in mm ÷ 25.4 × dpi. 85 mm at 600 dpi gives about 2008 px, 175 mm at 600 dpi about 4134 px.
@@ -161,7 +161,7 @@ A pasted graph opens in ToriGraph for editing when you double-click it. The step
 | Way | GUI | Python |
 |---|---|---|
 | Paste into an open slide | select the graph, `Ctrl+J`, then `Ctrl+V` in PowerPoint | `g.copy_ole()` |
-| Create or extend a `.pptx` | **File → Send to PowerPoint...** | `app.to_pptx("report.pptx", [g])` |
+| Create or extend a `.pptx` | **File → Send to PowerPoint...** | `app.to_pptx("report.pptx", [g])` (the name must end in `.pptx`) |
 
 Options of `to_pptx` (in Python you need `pip install python-pptx`):
 
@@ -192,6 +192,7 @@ In the GUI use **Analysis → Nonlinear Curve Fit...** (`Ctrl+Y`) and **Analysis
 | Bounds | lower and upper limits | `bounds` | none | `bounds={"xc": [1, 4]}` |
 | Fixed | parameters that stay constant | `fixed` | none | `fixed=["y0"]` |
 | Order | order of the polynomial | `order` | `2` | `app.fit_polynomial(3, graph=g)` |
+| Equation | write the equation on the graph (polynomial) | `show_legend` | `False` | `show_legend=True` |
 | X range | points to use (linear fit) | `x_min`, `x_max` | all | `x_min=0.1, x_max=0.5` |
 | Weighting | weight of each point (see below) | `weighting` | `"instrumental"` with error bars, otherwise `"none"` | `weighting="none"` |
 | Weight column | column with weights or errors | `weight_col` | none | `weight_col="SD"` |
@@ -241,7 +242,7 @@ Exit codes and other details are in [CLI and automation](cli-and-automation.md).
 
 ## 11. Settings file and lab defaults
 
-Your settings are stored in the Windows registry (`HKEY_CURRENT_USER\Software\ToriGraph\ToriGraph`). To move them to another PC, use **Preferences → Settings File → Export Settings...** and **Import Settings...**.
+Your settings are stored in the Windows registry (`HKEY_CURRENT_USER\Software\ToriGraph\ToriGraph`). To move them to another PC, use **Preferences → Settings File → Export Settings...** and **Import Settings...**. The file also holds the style presets and frame presets you made.
 
 To share settings within a lab, put a file named `torigraph-lab-defaults.ini` in the same folder as `ToriGraph.exe`.
 
@@ -263,6 +264,7 @@ Resolution=600
 ```
 
 - The order is: the user's own setting, then the lab file, then the built-in default. A setting that the user has changed is never overwritten.
+- If a graph is open when you close ToriGraph, its look is remembered and counts as the user's own setting from then on.
 - The `%` in `[%General]` is required. Without it the section is ignored.
 - **If you write keys under `[2DPlots]`, add `ToriGraphStyleVersion=10` as well.** Without it, the `Curves\...` and `Ticks\...` values are replaced by the built-in ones for people who start ToriGraph for the first time.
 - The safest way is to set up one PC as you like, export the settings, and keep only the lines you need.
