@@ -246,9 +246,10 @@ int runSuite87Graph3DMatrixOrientation(ApplicationWindow *mw)
                     const double x = v[0], y = v[1];
                     const bool inside = x >= -1e-9 && x <= 10.0 + 1e-9 && y >= -1e-9
                             && y <= 2.0 + 1e-9;
-                    const double expected =
-                            inside ? mb->cell(qRound(y), qRound(x)) : 0.0;
-                    if (!near87(v[2], expected)) {
+                    // outside the matrix there are no data (a 0 there would be a false value)
+                    const double expected = inside ? mb->cell(qRound(y), qRound(x))
+                                                   : std::numeric_limits<double>::quiet_NaN();
+                    if (inside ? !near87(v[2], expected) : !std::isnan(v[2])) {
                         if (bad++ == 0)
                             firstBad = QStringLiteral("vertex (%1, %2) has z=%3, expected %4")
                                                .arg(x)

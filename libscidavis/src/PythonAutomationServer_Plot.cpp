@@ -5206,6 +5206,23 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                     : (params.contains(QStringLiteral("y_col"))
                                ? resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true)
                                : std::min(1, t->numCols() - 1));
+            // A ribbon has one value column and no Y data: say so when a Y column with data is given.
+            QString unusedY;
+            if (params.contains(QStringLiteral("z_col"))
+                && !params.value(QStringLiteral("y_col")).isNull()
+                && !params.value(QStringLiteral("y_col")).isUndefined()) {
+                const int col = resolveColumnIndex(t, params.value(QStringLiteral("y_col")), true);
+                double lo = std::numeric_limits<double>::infinity(), hi = -lo;
+                for (int r = 0; r < t->numRows(); ++r) {
+                    const double v = t->cell(r, col);
+                    if (!t->text(r, col).isEmpty() && std::isfinite(v)) {
+                        lo = std::min(lo, v);
+                        hi = std::max(hi, v);
+                    }
+                }
+                if (col != xIdx && col != yIdx && hi > lo)
+                    unusedY = t->colLabel(col);
+            }
             t->setColPlotDesignation(xIdx, SciDAVis::X);
             t->setColPlotDesignation(yIdx, SciDAVis::Y);
             Graph3D *plot = d_app->dataPlot3D(t, fullColumnName(t, yIdx));
@@ -5215,6 +5232,12 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             applyRequestedWindowName(d_app, plot, params);
             outResult = serializeGraph3DInfo(plot);
             outResult[QStringLiteral("style")] = QStringLiteral("ribbon");
+            if (!unusedY.isEmpty()) {
+                outResult[QStringLiteral("warnings")] = QJsonArray { QStringLiteral(
+                        "style='ribbon' draws z_col against x_col as a band of constant width; "
+                        "y_col '%1' is not used. Use style='trajectory' for x, y, z data.")
+                                                                             .arg(unusedY) };
+            }
             outResult[QStringLiteral("ok")] = true;
             return true;
         }
@@ -5309,7 +5332,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                 fLo = -5.0; // no finite value on the grid: the former fixed range
                 fHi = 5.0;
             } else {
-                const double mag = std::max(1.0, std::max(std::fabs(fLo), std::fabs(fHi)));
+                const double mag = std::max(std::fabs(fLo), std::fabs(fHi));
                 if (!(fHi - fLo > 1e-12 * mag)) {
                     const double pad = (fLo != 0.0) ? 0.1 * std::fabs(fLo) : 1.0; // flat surface
                     fLo -= pad;
@@ -6166,7 +6189,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
             // この配置の間だけ、収まらない格子のためにページを広げてよい（warnings で知らせる）。
             LayoutPageGrowthScope growthScope(ml);
             ml->arrangeLayers(fitGrid && !(hasExplicitRows || hasExplicitCols), false);
-            if (ml->pageViewMode() && !fitGrid)
+            if (fitGrid)
+                ml->fillPageWithFrames(); // a fixed frame size would keep the layers small
+            else if (ml->pageViewMode())
                 ml->fitLayersToPage();
             LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         }
@@ -6266,7 +6291,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
     if (method == QStringLiteral("graph.fit_layers_to_page")) {
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Fit Layers to Page"));
-        ml->fitLayersToPage();
+        ml->fillPageWithFrames(); // as ApplicationWindow::fitLayersToPage()
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);
         undoGuard.commit();
         outResult = serializeGraphInfo(ml);

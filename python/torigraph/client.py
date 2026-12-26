@@ -5446,6 +5446,12 @@ class Session:
         graph_name: Optional[str] = None,
         **kwargs: Any,
     ) -> GraphProxy:
+        """Create a 3D plot of three worksheet columns.
+
+        ``style`` is ``scatter``, ``trajectory``, ``bars`` or ``ribbon``. A ribbon is a band of
+        constant width that shows ``z_col`` against ``x_col``; ``y_col`` is not used, and a
+        ``UserWarning`` says so when that column has varying data.
+        """
         tbl_ref = self._ensure_table_ref(table)
         res = self.call(
             "plot.3d_xyz",
@@ -5457,6 +5463,8 @@ class Session:
             graph_name=graph_name,
             **kwargs,
         )
+        for message in res.get("warnings", []):
+            warnings.warn(message, UserWarning, stacklevel=2)
         return GraphProxy(self, res["name"])
 
     def plot_3d_function(

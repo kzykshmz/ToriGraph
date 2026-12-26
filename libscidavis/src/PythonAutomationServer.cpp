@@ -1604,7 +1604,8 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "g3 = app.plot_3d_matrix(m, style='surface')" },
     { "plot.3d_xyz", "plot",
       "Session.plot_3d_xyz(table, x_col=0, y_col=1, z_col=2, *, style='scatter')",
-      "Create a 3D XYZ scatter, trajectory, bar, or ribbon plot from worksheet columns.",
+      "Create a 3D XYZ scatter, trajectory, bar, or ribbon plot from worksheet columns. "
+      "A ribbon is a band of constant width that shows z_col against x_col; y_col is not used.",
       "table:str=''; x_col:int|str=null; y_col:int|str=null; z_col:int|str=null; style:str='scatter'[scatter|trajectory|bars|ribbon]",
       "g3 = app.plot_3d_xyz(tbl, 'X', 'Y', 'Z')" },
     { "plot.3d_function", "plot",

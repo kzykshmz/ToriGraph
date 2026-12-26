@@ -232,7 +232,7 @@ public slots:
     double yShift() { return sp->yShift(); };
     double zShift() { return sp->zShift(); };
 
-    double zoom() { return (d_base_zoom > 1e-12) ? (sp->zoom() / d_base_zoom) : sp->zoom(); };
+    double zoom() { return (d_base_zoom > 0.0) ? (sp->zoom() / d_base_zoom) : sp->zoom(); };
     void setZoom(double val);
     //! Sets the zoom relative to the base zoom, as zoom() returns it and a ToriGraph project
     //! stores it. Unlike setZoom(), a large value (above 0.35 x a base zoom above 10) is not read

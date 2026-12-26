@@ -81,9 +81,9 @@ void Plot3D::setScale(double xVal, double yVal, double zVal)
     if (xScale_ == xVal && yScale_ == yVal && zScale_ == zVal)
         return;
 
-    xScale_ = (xVal < DBL_EPSILON) ? DBL_EPSILON : xVal;
-    yScale_ = (yVal < DBL_EPSILON) ? DBL_EPSILON : yVal;
-    zScale_ = (zVal < DBL_EPSILON) ? DBL_EPSILON : zVal;
+    xScale_ = (xVal < DBL_MIN) ? DBL_MIN : xVal;
+    yScale_ = (yVal < DBL_MIN) ? DBL_MIN : yVal;
+    zScale_ = (zVal < DBL_MIN) ? DBL_MIN : zVal;
 
     update();
     emit scaleChanged(xVal, yVal, zVal);
@@ -98,7 +98,7 @@ void Plot3D::setZoom(double val)
     if (zoom_ == val)
         return;
 
-    zoom_ = (val < DBL_EPSILON) ? DBL_EPSILON : val;
+    zoom_ = (val < DBL_MIN) ? DBL_MIN : val;
     update();
     emit zoomChanged(val);
 }

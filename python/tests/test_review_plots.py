@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
@@ -146,6 +147,225 @@ def test_strain_rate_sample_uses_superscripts(tg_app: tg.Session) -> None:
     text = tg_app.call("graph.get_info", graph=res["graph"])["layers"][0]["legend_text"]
     assert "10<sup>-3</sup> s<sup>-1</sup>" in text
     assert "^" not in text
+
+
+# --------------------------------------------------------------------------- 3D export and page fit
+
+Image = pytest.importorskip("PIL.Image")
+ImageChops = pytest.importorskip("PIL.ImageChops")
+
+STYLES_3D = ["surface", "m_scatter", "m_bars", "scatter", "bars", "trajectory", "ribbon", "function"]
+
+
+def _plot3d(app: tg.Session, style: str, sx: float = 1.0, sz: float = 1.0) -> tg.GraphProxy:
+    """x, y = 0..4 (times sx), z = 1..9 (times sz) in the given 3D style."""
+    if style in ("surface", "m_scatter", "m_bars"):
+        cells = [[(1.0 + r + c) * sz for c in range(5)] for r in range(5)]
+        m = app.create_matrix(data=cells, x_min=0.0, x_max=4 * sx, y_min=0.0, y_max=4 * sx)
+        return app.plot_3d_matrix(m, style=style.replace("m_", ""))
+    if style == "function":
+        return app.plot_3d_function(f"(1+(x+y)/{sx!r})*{sz!r}", 0.0, 4 * sx, 0.0, 4 * sx)
+    x = [i / 5 for i in range(21)]
+    t = app.create_table({"x": [v * sx for v in x], "y": [v * sx for v in x], "z": [(1 + 2 * v) * sz for v in x]})
+    if style == "ribbon":  # Y is not used by this style
+        return app.plot_3d_xyz(t, 0, 0, 2, style=style)
+    return app.plot_3d_xyz(t, 0, 1, 2, style=style)
+
+
+def _export3d(g: tg.GraphProxy, tmp_path: Path, whole: bool = False) -> Any:
+    """The exported figure, without the colour bar at the right unless whole."""
+    out = tmp_path / "g3.png"
+    g.export(str(out), dpi=96)
+    im = Image.open(out).convert("RGB")
+    im.load()
+    return im if whole else im.crop((0, 0, int(im.width * 0.78), im.height))
+
+
+def _data_mask(im: Any) -> Any:
+    """255 where the picture has a colour of the default map (blue to red): data.
+
+    The coloured fringes of subpixel-rendered axis numbers do not count."""
+    r, g, b = im.split()
+    strong = ImageChops.add(r, b, scale=2).point(lambda v: 255 if v > 112 else 0)
+    return ImageChops.darker(strong, g.point(lambda v: 255 if v < 80 else 0))
+
+
+def _above_floor(im: Any) -> Any:
+    """255 where the colour of the data is that of a value well above the bottom of the range."""
+    r, g, _ = im.split()
+    return ImageChops.darker(_data_mask(im), ImageChops.subtract(r, g).point(lambda v: 255 if v > 45 else 0))
+
+
+def _count(mask: Any) -> int:
+    return int(mask.histogram()[255])
+
+
+def _differing(a: Any, b: Any) -> int:
+    return _count(ImageChops.difference(a, b).convert("L").point(lambda v: 255 if v > 24 else 0))
+
+
+def test_fit_layers_to_page_refits_a_fixed_frame(tg_app: tg.Session, tmp_path: Path) -> None:
+    def width(g: tg.GraphProxy) -> int:
+        """Width of everything drawn on the page (px)."""
+        g.export(str(tmp_path / "fit.png"), dpi=100)
+        with Image.open(tmp_path / "fit.png") as im:
+            box = im.convert("L").point(lambda v: 255 if v < 128 else 0).getbbox()
+        return int(box[2] - box[0])
+
+    for fit in (lambda g: g.fit_layers_to_page(), lambda g: g.arrange_layers(1, 1, fit=True)):
+        g = tg_app.plot_xy(tg_app.create_table({"x": [1, 2, 3], "y": [1, 2, 3]}), 0, 1)
+        g.apply_style_preset("isij_85mm")
+        g.set_page_size(170, 170, "mm")
+        before = width(g)
+        fit(g)
+        assert width(g) > 1.5 * before
+
+
+@pytest.mark.parametrize("style", STYLES_3D)
+def test_3d_export_does_not_depend_on_the_magnitude(tg_app: tg.Session, tmp_path: Path, style: str) -> None:
+    ref = _data_mask(_export3d(_plot3d(tg_app, style), tmp_path))
+    size = _count(ref)
+    assert size > 40
+    for scale in (1e-15, 1e-12, 1e-6, 1e6, 1e12, 1e15):
+        for sx, sz in ((scale, 1.0), (1.0, scale)):
+            mask = _data_mask(_export3d(_plot3d(tg_app, style, sx, sz), tmp_path))
+            # The numbers at the axes have other widths, which moves the box a little: compare the size.
+            box, ref_box = mask.getbbox(), ref.getbbox()
+            assert box, (sx, sz)
+            assert 0.8 * size < _count(mask) < 1.25 * size, (sx, sz)
+            for i in (0, 1):
+                assert abs((box[i + 2] - box[i]) - (ref_box[i + 2] - ref_box[i])) < 40, (sx, sz)
+
+
+@pytest.mark.parametrize("style", STYLES_3D)
+def test_3d_ranges_limit_the_exported_data(tg_app: tg.Session, tmp_path: Path, style: str) -> None:
+    g = _plot3d(tg_app, style)
+    g.set_3d_options(z_range=[3.0, 6.0], x_range=[1.0, 3.0], legend=False)
+    im = _export3d(g, tmp_path, whole=True)
+    data = _data_mask(im).getbbox()
+    g.set_3d_options(transparency=0.0)
+    # The box is the black part of the picture; data stay inside of it (points have a radius).
+    dark = im.convert("L").point(lambda v: 255 if v < 60 else 0)
+    box = dark.getbbox()
+    assert data and data[0] >= box[0] - 8 and data[1] >= box[1] - 8
+    assert data[2] <= box[2] + 8 and data[3] <= box[3] + 8
+
+    # A range wider than the data moves the data away from the ends of the box.
+    g = _plot3d(tg_app, style)
+    full = _data_mask(_export3d(g, tmp_path)).getbbox()
+    g.set_3d_options(z_range=[-40.0, 50.0])
+    wide = _data_mask(_export3d(g, tmp_path)).getbbox()
+    if style in ("m_bars", "bars"):  # they stand on the floor
+        assert wide[1] > full[1]
+    else:
+        assert wide[3] - wide[1] < 0.8 * (full[3] - full[1])
+
+
+def test_3d_ribbon_fills_the_y_range(tg_app: tg.Session, tmp_path: Path) -> None:
+    areas = []
+    for top in (1.0, 500.0, 0.01):
+        t = tg_app.create_table({"x": list(range(11)), "z": [top * i / 10 for i in range(11)]})
+        im = _export3d(tg_app.plot_3d_xyz(t, 0, 1, 1, style="ribbon"), tmp_path)
+        areas.append(_count(_data_mask(im)))
+    assert max(areas) < 1.2 * min(areas), areas
+
+
+@pytest.mark.parametrize("style", ["surface", "bars", "scatter"])
+def test_3d_missing_cell_is_a_hole(tg_app: tg.Session, tmp_path: Path, style: str) -> None:
+    def export(hole: bool) -> Any:
+        cells = [[100.0 + c + 0.2 * r for c in range(12)] for r in range(12)]
+        if hole:
+            cells[5][5] = float("nan")
+        return _data_mask(_export3d(tg_app.plot_3d_matrix(tg_app.create_matrix(data=cells), style=style), tmp_path))
+
+    full, hole = export(False), export(True)
+    assert hole.getbbox() == full.getbbox()  # no spike to z = 0
+    assert _count(ImageChops.subtract(hole, full)) < 60  # only what the missing cell had hidden
+    if style != "bars":  # a missing bar can be hidden by the bars in front of it
+        assert _count(ImageChops.subtract(full, hole)) > 10
+
+
+def test_3d_function_undefined_region_is_not_drawn(tg_app: tg.Session, tmp_path: Path) -> None:
+    g = tg_app.plot_3d_function("100+sqrt(x)", -1.0, 1.0, 0.0, 1.0)
+    im = _export3d(g, tmp_path)
+    data, box = _data_mask(im).getbbox(), im.convert("L").point(lambda v: 255 if v < 60 else 0).getbbox()
+    assert data[3] <= box[3] and data[0] > box[0] + 0.2 * (box[2] - box[0])
+
+
+def test_3d_export_keeps_peaks_of_large_data(tg_app: tg.Session, tmp_path: Path) -> None:
+    n = 5000
+    for row in (2501, 2503, 4999):
+        z = [1.0] * n
+        z[0], z[row] = 0.0, 10.0
+        t = tg_app.create_table({"x": [i / n for i in range(n)], "y": [i / n for i in range(n)], "z": z})
+        for style in ("trajectory", "scatter", "bars", "ribbon"):
+            col = 0 if style == "ribbon" else 1
+            im = _export3d(tg_app.plot_3d_xyz(t, 0, col, 2, style=style), tmp_path)
+            assert _count(_above_floor(im)) > 0, (row, style)
+    for cell in (100, 102, 103, 105):
+        rows = [[1.0] * 200 for _ in range(200)]
+        rows[0][0], rows[cell][cell] = 0.0, 10.0
+        im = _export3d(tg_app.plot_3d_matrix(tg_app.create_matrix(data=rows)), tmp_path)
+        assert _count(_above_floor(im)) > 0, cell
+
+
+def test_3d_options_take_effect_in_the_export(tg_app: tg.Session, tmp_path: Path) -> None:
+    options: List[Dict[str, Any]] = [
+        {"coord_style": "none"},
+        {"coord_style": "frame"},
+        {"mesh_line_width": 4},
+        {"resolution": 2},
+        {"zoom": 0.6},
+        {"z_range": [0.0, 20.0]},
+        {"x_range": [-2.0, 6.0]},
+    ]
+    base = _export3d(_plot3d(tg_app, "surface"), tmp_path)
+    for opt in options:
+        g = _plot3d(tg_app, "surface")
+        g.set_3d_options(**opt)
+        assert _differing(base, _export3d(g, tmp_path)) > 100, opt
+
+
+def test_3d_zoom_is_relative_for_large_data(tg_app: tg.Session, tmp_path: Path) -> None:
+    sizes = []
+    for scale in (1.0, 1000.0):
+        g = _plot3d(tg_app, "surface", scale, scale)
+        g.set_3d_options(zoom=0.4)
+        assert tg_app.call("graph.get_info", graph=g.name)["zoom"] == pytest.approx(0.4)
+        sizes.append(_count(_data_mask(_export3d(g, tmp_path))))
+    assert max(sizes) < 1.5 * min(sizes), sizes
+
+
+def test_3d_range_outside_the_matrix_adds_no_data(tg_app: tg.Session, tmp_path: Path) -> None:
+    cells = [[100.0 + r + c for c in range(6)] for r in range(6)]
+    g = tg_app.plot_3d_matrix(tg_app.create_matrix(data=cells, x_min=0, x_max=5, y_min=0, y_max=5))
+    g.set_3d_options(x_range=[-5.0, 10.0])
+    info = tg_app.call("graph.get_info", graph=g.name)
+    assert (info["z_min"], info["z_max"]) == pytest.approx((100.0, 110.0))
+    # a range without any matrix cell
+    g.set_3d_options(x_range=[20.0, 30.0], legend=False)
+    assert _count(_data_mask(_export3d(g, tmp_path))) == 0
+
+
+def test_3d_range_with_a_constant_column(tg_app: tg.Session, tmp_path: Path) -> None:
+    x = [float(i) for i in range(11)]
+    t = tg_app.create_table({"x": x, "y": [2.0] * 11, "z": [50 * v for v in x]})
+    g = tg_app.plot_3d_xyz(t, 0, 1, 2, style="scatter")
+    g.set_3d_options(x_range=[2.0, 6.0], z_range=[100.0, 300.0])
+    info = tg_app.call("graph.get_info", graph=g.name)
+    assert (info["x_min"], info["x_max"]) == pytest.approx((2.0, 6.0))
+    assert info["y_min"] < 2.0 < info["y_max"]
+    assert _count(_data_mask(_export3d(g, tmp_path))) > 40
+
+
+def test_3d_ribbon_says_that_y_is_not_used(tg_app: tg.Session) -> None:
+    t = tg_app.create_table({"x": [1, 2, 3], "y": [1, 5, 2], "c": [4, 4, 4], "z": [1, 2, 3]})
+    with pytest.warns(UserWarning, match="y_col 'y' is not used"):
+        tg_app.plot_3d_xyz(t, "x", "y", "z", style="ribbon")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        tg_app.plot_3d_xyz(t, "x", "c", "z", style="ribbon")
+        tg_app.plot_3d_xyz(t, "x", "y", "z", style="trajectory")
 
 
 # --------------------------------------------------------------------------- command line

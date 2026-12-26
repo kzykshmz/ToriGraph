@@ -975,8 +975,9 @@ QStringList Plot3DDialog::scaleOptions(int axis, double start, double end, const
     Q_ASSERT(0 <= axis);
     Q_ASSERT(5 * axis + 4 < scales.size());
     QStringList l;
-    l << QString::number(start, 'g', 15);
-    l << QString::number(end, 'g', 15);
+    // all digits, as in Graph3D::scaleLimits(): applying an unchanged range must not round it
+    l << QString::number(start, 'g', QLocale::FloatingPointShortest);
+    l << QString::number(end, 'g', QLocale::FloatingPointShortest);
     l << majors;
     l << minors;
     l << QString::number(boxType->currentIndex());

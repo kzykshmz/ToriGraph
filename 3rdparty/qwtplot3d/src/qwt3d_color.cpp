@@ -54,8 +54,13 @@ RGBA StandardColor::operator()(double, double, double z) const
     Q_ASSERT(data_);
     if (colors_.empty())
         return RGBA(0.0, 0.0, 0.0, 1.0);
-    const double minZ = data_->hull().minVertex.z;
-    const double dz = data_->hull().maxVertex.z - minZ;
+    // The colours span the Z axis, like the colour legend; without one, the data.
+    double minZ = data_->coordinates()->first().z;
+    double dz = data_->coordinates()->second().z - minZ;
+    if (!(dz > 0.0)) {
+        minZ = data_->hull().minVertex.z;
+        dz = data_->hull().maxVertex.z - minZ;
+    }
     if (!(dz > 0.0) || !std::isfinite(dz) || !std::isfinite(z))
         return colors_[0];
     const double t = (z - minZ) / dz;
