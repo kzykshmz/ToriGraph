@@ -989,7 +989,7 @@ def _deprecated_alias(canonical: str, old: str) -> Callable[..., Any]:
     """Return a method ``old`` that warns (:class:`DeprecationWarning`) and forwards to ``canonical``.
 
     Older scripts keep working; new code should use the canonical name, which is the one
-    listed in ``python/README.md`` and in ``app.describe_api()`` (``sdk_method``).
+    listed in ``python/API.md`` and in ``app.describe_api()`` (``sdk_method``).
     The forward goes through ``getattr`` so a subclass override of ``canonical`` is honoured.
     """
 

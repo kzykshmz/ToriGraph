@@ -95,7 +95,7 @@ app = tg.connect()
 3. 環境変数 `TORIGRAPH_RPC_TOKEN`
 4. ToriGraph が書いたファイル `%LOCALAPPDATA%\ToriGraph\rpc\tcp_<番号>.token`
 
-**Python 以外からつなぐとき**は、JSON-RPC 2.0 のメッセージを 1 行に 1 つ、UTF-8 で送ります。1 つのメッセージは 64 MiB までです。
+**Python 以外からつなぐとき**は、JSON-RPC 2.0 のメッセージを 1 行に 1 つ、UTF-8 で送ります。送るメッセージは 1 つ 64 MiB までです。返ってくるメッセージは、これより大きいことがあります。
 
 ```json
 {"jsonrpc":"2.0","id":0,"method":"rpc.auth","params":{"token":"..."}}

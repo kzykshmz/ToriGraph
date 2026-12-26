@@ -22,6 +22,7 @@ param(
     [string]$Action = "build",
 
     [string]$BuildDir = "",
+    [ValidateSet("release", "asan")]
     [string]$Preset = "release",
     [string]$Suite = "",
     [string[]]$Files = @(),
@@ -296,106 +297,119 @@ switch ($Action) {
                     $allModularIds += [int]$matches[1]
                 }
             }
-            $serialClipboardSet = @(47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 117, 120, 137, 165)
-            $bucket0Suites = @($allModularIds | Where-Object { $serialClipboardSet -contains $_ })
-            $parallelIds = @($allModularIds | Where-Object { $serialClipboardSet -notcontains $_ })
-
-            $numParallelBuckets = [Math]::Max(1, [Math]::Min([Math]::Max(1, $Jobs - 1), [Math]::Max(1, $parallelIds.Count)))
-            $bucketLists = @()
-            for ($b = 0; $b -lt $numParallelBuckets; $b++) {
-                $bucketLists += ,(@())
+            # Same list as kClipboardSuites[] in scidavis/src/ole_test.cpp (change both).
+            $serialClipboardSet = @(47, 48, 51, 56, 59, 60, 61, 68, 71, 73, 75, 78, 117, 120, 137, 150, 165, 179)
+            # Work queue: every other suite runs in a process of its own and a free slot takes the next
+            # suite, so a few long suites no longer hold up the short ones that shared their fixed
+            # bucket. The longest suites of the last run go first (times kept in the build
+            # directory); suites without a recorded time go before them.
+            $timesFile = Join-Path $resolvedBuildDir "ole_suite_times.txt"
+            $suiteTimes = @{}
+            if (Test-Path -LiteralPath $timesFile) {
+                foreach ($ln in @(Get-Content -LiteralPath $timesFile -ErrorAction SilentlyContinue)) {
+                    if ($ln -match '^(\d+) (\d+)$') {
+                        $suiteTimes[$matches[1]] = [int64]$matches[2]
+                    }
+                }
             }
-            for ($i = 0; $i -lt $parallelIds.Count; $i++) {
-                $idx = $i % $numParallelBuckets
-                $bucketLists[$idx] += $parallelIds[$i]
+            $parallelQueue = New-Object System.Collections.Queue
+            $allModularIds | Where-Object { $serialClipboardSet -notcontains $_ } |
+                Sort-Object @{ Expression = { if ($suiteTimes.ContainsKey("$_")) { $suiteTimes["$_"] } else { [int64]::MaxValue } }; Descending = $true }, @{ Expression = { $_ }; Descending = $true } |
+                ForEach-Object { $parallelQueue.Enqueue("$_") }
+            # The legacy inline suites (1..35) and all clipboard-using modular suites share the
+            # Windows clipboard: one lane runs them one after the other, in two processes only (the
+            # lane is the longest path, and every start costs seconds). Both always run: a failure
+            # in 1..35 must not hide the clipboard suites.
+            $serialQueue = New-Object System.Collections.Queue
+            $serialQueue.Enqueue("legacy(1..35)")
+            $clipboardIds = @($allModularIds | Where-Object { $serialClipboardSet -contains $_ })
+            if ($clipboardIds.Count -gt 0) {
+                $serialQueue.Enqueue($clipboardIds -join ",")
             }
 
             $runId = [System.Diagnostics.Process]::GetCurrentProcess().Id
             $logDir = Join-Path $env:TEMP ("torigraph_ctest_par_" + $runId)
             New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-            $jobsMeta = @()
+            $running = @()
+            $failedSuiteIds = @()
             try {
-                # Bucket 0 runs legacy inline suites (1..35) + all clipboard-using modular suites serially
-                $b0Out = Join-Path $logDir "bucket0.out.log"
-                $b0Err = Join-Path $logDir "bucket0.err.log"
-                # Both halves always run (a failure in 1..35 must not hide the clipboard suites);
-                # the bucket fails when either half failed.
-                $b0ExeSingle = $testExe.Replace("'", "''")
-                $b0Cmd = "& '$b0ExeSingle' --legacy-only; `$rcLegacy = `$LASTEXITCODE; `$rcClip = 0"
-                if ($bucket0Suites.Count -gt 0) {
-                    $b0Csv = ($bucket0Suites -join ",")
-                    $b0Cmd += "; & '$b0ExeSingle' --suite=$b0Csv; `$rcClip = `$LASTEXITCODE"
-                }
-                $b0Cmd += "; if (`$rcLegacy -ne 0) { Write-Host '[SUMMARY] Failed suites: legacy(1..35)' }"
-                $b0Cmd += "; if (`$rcLegacy -ne 0) { exit `$rcLegacy } else { exit `$rcClip }"
-                $b0Args = @("-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", $b0Cmd) | ForEach-Object { Format-ProcessArg $_ }
-                $b0Proc = Start-Process -FilePath "powershell.exe" -ArgumentList $b0Args -NoNewWindow -PassThru -RedirectStandardOutput $b0Out -RedirectStandardError $b0Err
-                $null = $b0Proc.Handle
-                $jobsMeta += [PSCustomObject]@{
-                    Name = "bucket-0 (legacy+clipboard: $($bucket0Suites -join ','))"
-                    Proc = $b0Proc
-                    OutLog = $b0Out
-                    ErrLog = $b0Err
-                    Timer = [System.Diagnostics.Stopwatch]::StartNew()
-                }
-
-                for ($b = 0; $b -lt $numParallelBuckets; $b++) {
-                    $ids = @($bucketLists[$b])
-                    if ($ids.Count -eq 0) { continue }
-                    $csv = ($ids -join ",")
-                    $outLog = Join-Path $logDir ("bucket" + ($b + 1) + ".out.log")
-                    $errLog = Join-Path $logDir ("bucket" + ($b + 1) + ".err.log")
-                    $p = Start-Process -FilePath $testExe -ArgumentList @("--suite=$csv") -NoNewWindow -PassThru -RedirectStandardOutput $outLog -RedirectStandardError $errLog
-                    $null = $p.Handle
-                    $jobsMeta += [PSCustomObject]@{
-                        Name = "bucket-$($b + 1) ($csv)"
-                        Proc = $p
-                        OutLog = $outLog
-                        ErrLog = $errLog
-                        Timer = [System.Diagnostics.Stopwatch]::StartNew()
-                    }
-                }
-
-                $failed = $false
-                $failedSuiteIds = @()
-                foreach ($jm in $jobsMeta) {
-                    $jm.Proc.WaitForExit()
-                    $jm.Timer.Stop()
-                    $rc = $jm.Proc.ExitCode
-                    $sec = [Math]::Round($jm.Timer.Elapsed.TotalSeconds, 1)
-                    if ($rc -ne 0) {
-                        $failed = $true
-                        Write-Host "[FAIL] $($jm.Name) rc=$rc (${sec}s)" -ForegroundColor Red
-                        $bucketIds = @()
-                        foreach ($logPath in @($jm.OutLog, $jm.ErrLog)) {
-                            if (-not (Test-Path $logPath)) { continue }
-                            $logLines = @(Get-Content -Path $logPath -Encoding UTF8)
-                            $logLines | Write-Host
-                            # scidavis_ole_test runs every suite of the bucket and ends with
-                            # "[SUMMARY] Failed suites: a,b,..."; collect those IDs.
-                            foreach ($ln in $logLines) {
-                                if ($ln -match '^\[SUMMARY\] Failed suites: ([^ ]+)') {
-                                    $bucketIds += @($matches[1] -split ',' | Where-Object { $_ })
+                while ($true) {
+                    # Take the finished ones out first ...
+                    $stillRunning = @()
+                    foreach ($jm in $running) {
+                        if (-not $jm.Proc.HasExited) {
+                            $stillRunning += $jm
+                            continue
+                        }
+                        $jm.Proc.WaitForExit()
+                        $rc = $jm.Proc.ExitCode
+                        $ms = [int64]($jm.Proc.ExitTime - $jm.Proc.StartTime).TotalMilliseconds
+                        $sec = [Math]::Round($ms / 1000, 1)
+                        if ($rc -ne 0) {
+                            Write-Host "[FAIL] suite $($jm.Name) rc=$rc (${sec}s)" -ForegroundColor Red
+                            $failedIds = @()
+                            foreach ($logPath in @($jm.OutLog, $jm.ErrLog)) {
+                                if (-not (Test-Path $logPath)) { continue }
+                                $logLines = @(Get-Content -Path $logPath -Encoding UTF8)
+                                $logLines | Write-Host
+                                # The clipboard process runs several suites and names the failed ones.
+                                foreach ($ln in $logLines) {
+                                    if ($ln -match '^\[SUMMARY\] Failed suites: ([^ ]+)') {
+                                        $failedIds += @($matches[1] -split ',' | Where-Object { $_ })
+                                    }
                                 }
                             }
+                            if ($failedIds.Count -eq 0) {
+                                # Crashed or aborted before the summary line.
+                                $failedIds = @(if ($jm.Name.Contains(",")) { "?($($jm.Name))" } else { $jm.Name })
+                            }
+                            $failedSuiteIds += $failedIds
+                        } else {
+                            if (-not $jm.Serial) { $suiteTimes[$jm.Name] = $ms }
+                            Write-Host "[PASS] suite $($jm.Name) (${sec}s)" -ForegroundColor Green
                         }
-                        if ($bucketIds.Count -eq 0) {
-                            # Crashed or aborted before the summary line: name the bucket instead.
-                            $bucketIds = @("?(" + $jm.Name + ")")
-                        }
-                        $failedSuiteIds += $bucketIds
-                    } else {
-                        Write-Host "[PASS] $($jm.Name) (${sec}s)" -ForegroundColor Green
                     }
+                    $running = $stillRunning
+
+                    # ... then fill the free slots: one for the serial lane while it has work, the
+                    # others (at least one) for the queue.
+                    $serialBusy = @($running | Where-Object { $_.Serial }).Count -gt 0
+                    $parallelSlots = if ($serialBusy -or $serialQueue.Count -gt 0) { $Jobs - 1 } else { $Jobs }
+                    $parallelSlots = [Math]::Max(1, $parallelSlots) - @($running | Where-Object { -not $_.Serial }).Count
+                    $toStart = @()
+                    if (-not $serialBusy -and $serialQueue.Count -gt 0) {
+                        $toStart += [PSCustomObject]@{ Name = $serialQueue.Dequeue(); Serial = $true }
+                    }
+                    for (; $parallelSlots -gt 0 -and $parallelQueue.Count -gt 0; $parallelSlots--) {
+                        $toStart += [PSCustomObject]@{ Name = $parallelQueue.Dequeue(); Serial = $false }
+                    }
+                    foreach ($item in $toStart) {
+                        $isLegacy = $item.Name.StartsWith("legacy")
+                        $logBase = Join-Path $logDir $(if ($isLegacy) { "legacy" } elseif ($item.Serial) { "clipboard" } else { "suite" + $item.Name })
+                        $suiteArg = if ($isLegacy) { "--legacy-only" } else { "--suite=" + $item.Name }
+                        $p = Start-Process -FilePath $testExe -ArgumentList @($suiteArg) -NoNewWindow -PassThru -RedirectStandardOutput "$logBase.out.log" -RedirectStandardError "$logBase.err.log"
+                        $null = $p.Handle
+                        $running += [PSCustomObject]@{
+                            Name = $item.Name
+                            Serial = $item.Serial
+                            Proc = $p
+                            OutLog = "$logBase.out.log"
+                            ErrLog = "$logBase.err.log"
+                        }
+                    }
+                    if ($running.Count -eq 0) { break }
+                    Start-Sleep -Milliseconds 50
                 }
                 $swAll.Stop()
                 Write-Host ("==> Parallel C++ Suites Finished in {0:F1}s" -f $swAll.Elapsed.TotalSeconds) -ForegroundColor Cyan
-                if ($failed) {
+                $suiteTimes.Keys | ForEach-Object { "$_ $($suiteTimes[$_])" } |
+                    Set-Content -LiteralPath $timesFile -Encoding Ascii -ErrorAction SilentlyContinue
+                if ($failedSuiteIds.Count -gt 0) {
                     Write-Host ("[SUMMARY] Failed suites ({0}): {1}" -f $failedSuiteIds.Count, ($failedSuiteIds -join ", ")) -ForegroundColor Red
                     throw ("{0} C++ suite(s) failed: {1}" -f $failedSuiteIds.Count, ($failedSuiteIds -join ", "))
                 }
             } finally {
-                foreach ($jm in $jobsMeta) {
+                foreach ($jm in $running) {
                     Stop-ProcessTree $jm.Proc
                 }
                 Remove-Item -Path $logDir -Recurse -Force -ErrorAction SilentlyContinue

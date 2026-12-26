@@ -95,7 +95,7 @@ A normally started ToriGraph does not accept connections. It does so only with `
 3. the environment variable `TORIGRAPH_RPC_TOKEN`
 4. the file `%LOCALAPPDATA%\ToriGraph\rpc\tcp_<port>.token`, which ToriGraph writes
 
-**From other languages**, send JSON-RPC 2.0 messages in UTF-8, one per line. A message can be up to 64 MiB.
+**From other languages**, send JSON-RPC 2.0 messages in UTF-8, one per line. A request can be up to 64 MiB. A response can be larger.
 
 ```json
 {"jsonrpc":"2.0","id":0,"method":"rpc.auth","params":{"token":"..."}}

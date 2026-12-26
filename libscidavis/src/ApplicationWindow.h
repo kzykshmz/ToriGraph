@@ -639,6 +639,8 @@ public slots:
 
     //! Show about dialog
     static void about();
+    //! Opens the quick guide without a main window (command line option -m / --manual)
+    static bool showStandAloneManual();
     //! Return a version string ("SciDAVis x.y.z")
     static QString versionString();
     static int qtVersion() { return QT_VERSION; }
@@ -1965,6 +1967,8 @@ private:
 public:
     //! Location of the bundled F1 guide (manual/index.html), or the Japanese README on GitHub
     QUrl quickGuideUrl() const;
+    //! The same for a given UI language and stored help file (no window needed)
+    static QUrl quickGuideUrl(const QString &language, const QString &helpFile);
     //! Human readable name of the active graph tool mode; empty when the pointer is active
     QString currentToolModeName() const;
     //! Refresh the "Mode: ... (Esc to cancel)" indicator in the status bar

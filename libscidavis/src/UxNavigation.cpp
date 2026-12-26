@@ -1674,13 +1674,17 @@ private:
 
 QUrl ApplicationWindow::quickGuideUrl() const
 {
-    const bool isEn =
-            appLanguage.trimmed().startsWith(QLatin1String("en"), Qt::CaseInsensitive);
-    const QString local = ToriUx::quickGuideFilePath(appLanguage);
+    return quickGuideUrl(appLanguage, helpFilePath);
+}
+
+QUrl ApplicationWindow::quickGuideUrl(const QString &language, const QString &helpFile)
+{
+    const bool isEn = language.trimmed().startsWith(QLatin1String("en"), Qt::CaseInsensitive);
+    const QString local = ToriUx::quickGuideFilePath(language);
     if (!local.isEmpty())
         return QUrl::fromLocalFile(local);
-    if (!helpFilePath.isEmpty()) {
-        const QFileInfo fi(helpFilePath);
+    if (!helpFile.isEmpty()) {
+        const QFileInfo fi(helpFile);
         if (isEn && fi.fileName().compare(QLatin1String("index.html"), Qt::CaseInsensitive) == 0) {
             const QFileInfo enSibling(fi.dir().filePath(QStringLiteral("index.en.html")));
             if (enSibling.isFile() && enSibling.size() > 256)
@@ -1696,6 +1700,30 @@ QUrl ApplicationWindow::quickGuideUrl() const
             return QUrl::fromLocalFile(fi.absoluteFilePath());
     }
     return QUrl(isEn ? QStringLiteral(MANUAL_URI_EN) : QStringLiteral(MANUAL_URI_JA));
+}
+
+bool ApplicationWindow::showStandAloneManual()
+{
+    if (isNonInteractiveContext(nullptr))
+        return false;
+    // No main window exists yet: take the language and the help file as its constructor and
+    // readSettings() do.
+    const QSettings &settings = getSettings();
+    QString language = settings.value(QStringLiteral("/General/Language")).toString();
+    if (language.isEmpty())
+        language = settings.value(QStringLiteral("Language")).toString();
+    if (language.isEmpty())
+        language = QLocale::system().name().section('_', 0, 0);
+    const QUrl url = quickGuideUrl(
+            language, settings.value(QStringLiteral("/General/Paths/HelpFile")).toString());
+    if (QDesktopServices::openUrl(url))
+        return true;
+    SafeModal::information(nullptr, tr("Help"),
+                           tr("The guide could not be opened automatically. Open this "
+                              "address in a web browser:")
+                                   + QStringLiteral("<p><a href=\"%1\">%1</a></p>")
+                                             .arg(url.toString().toHtmlEscaped()));
+    return false;
 }
 
 QString ApplicationWindow::currentToolModeName() const
