@@ -45,6 +45,18 @@ void close227(MyWidget *w)
     w->close();
 }
 
+//! Legends that list curves (free text markers are not counted).
+QStringList curveLegends227(Graph *g)
+{
+    QStringList found;
+    for (int key : g->textMarkerKeys()) {
+        Legend *leg = g->textMarker(key);
+        if (leg && leg->text().contains(QStringLiteral("\\c{")))
+            found << leg->text();
+    }
+    return found;
+}
+
 // 227a: a box / whisker / notch bound <= 0 on a log axis must not drop the rest of the box
 void testBoxOnLogAxis227(ApplicationWindow *mw)
 {
@@ -121,6 +133,35 @@ void testBoxOnLogAxis227(ApplicationWindow *mw)
     close227(t);
 }
 
+// 227b: Pareto and Q-Q plots carry one legend that lists both curves
+void testOneLegend227(ApplicationWindow *mw)
+{
+    Table *t = table227(mw, QStringLiteral("S227Legend"), { 1, 2, 3, 4, 5, 6 },
+                        { 15, 80, 35, 50, 20, 42 });
+    for (int kind = 0; kind < 2; ++kind) {
+        const QString what = kind == 0 ? QStringLiteral("Pareto") : QStringLiteral("Q-Q");
+        t->deselectAll();
+        t->setCellsSelected(0, 1, 5, 1, true);
+        mw->activateSubWindow(t);
+        if (kind == 0)
+            mw->plotPareto();
+        else
+            mw->plotQQ();
+        MultiLayer *ml = qobject_cast<MultiLayer *>(mw->windowsList().last());
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check227(g && g->curves() == 2, "227b: " + what + " plot has two curves");
+        if (!g)
+            continue;
+        const QStringList legends = curveLegends227(g);
+        check227(legends.size() == 1,
+                 QStringLiteral("227b: %1 plot has %2 legends").arg(what).arg(legends.size()));
+        check227(!legends.isEmpty() && legends.first().contains(QLatin1String("\\c{1}"))
+                         && legends.first().contains(QLatin1String("\\c{2}")),
+                 "227b: the " + what + " legend lists both curves");
+        close227(ml);
+    }
+}
+
 } // namespace
 
 int runSuite227ReviewGraphRender(ApplicationWindow *mw)
@@ -132,6 +173,7 @@ int runSuite227ReviewGraphRender(ApplicationWindow *mw)
     const QVariant prevNonInteractive = qApp->property("torigraph_noninteractive");
     qApp->setProperty("torigraph_noninteractive", true);
     testBoxOnLogAxis227(mw);
+    testOneLegend227(mw);
     qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
 
     if (g227Failures == 0)
