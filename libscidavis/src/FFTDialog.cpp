@@ -244,12 +244,8 @@ void FFTDialog::activateCurve(const QString &curveName)
         if (!c)
             return;
 
-        std::vector<double> xs;
-        xs.reserve(size_t(std::max(0, int(c->dataSize()))));
-        for (int i = 0; i < int(c->dataSize()); ++i)
-            if (std::isfinite(c->y(i))) // FFT drops points with a non-finite Y as well
-                xs.push_back(c->x(i));
-        boxSampling->setText(defaultSamplingText(xs));
+        const double dt = FFT::sourceInterval(c);
+        boxSampling->setText(QString::number((std::isfinite(dt) && dt > 0.0) ? dt : 1.0, 'g', 15));
     } else if (d_table) {
         boxSampling->setText(defaultSamplingText(d_table, d_table->colIndex(curveName)));
     }

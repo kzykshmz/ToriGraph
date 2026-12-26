@@ -43,6 +43,9 @@ public:
     void setInverseFFT(bool inverse = true) { d_inverse = inverse; };
     //! Interval between neighbouring points of the source data (blank and masked ones included).
     void setSampling(double sampling) { d_sampling = sampling * d_grid_ratio; };
+    //! Mean interval between neighbouring source points of a curve as setSampling() takes it
+    //! (rows of the X column whose Y is blank count as points); 0 when it is not defined.
+    static double sourceInterval(const QwtPlotCurve *c);
     void normalizeAmplitudes(bool norm = true) { d_normalize = norm; };
     void shiftFrequencies(bool shift = true) { d_shift_order = shift; };
 
