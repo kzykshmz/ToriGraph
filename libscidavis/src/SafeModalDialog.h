@@ -273,12 +273,14 @@ inline QColor getColor(const QColor &initial = Qt::white, QWidget *parent = null
                        const QString &title = QString(),
                        QColorDialog::ColorDialogOptions options = QColorDialog::ColorDialogOptions())
 {
-    SafeWidgetGuard<QColorDialog> g{ QPointer<QColorDialog>(new QColorDialog(initial, parent)) };
+    SafeWidgetGuard<QColorDialog> g{ QPointer<QColorDialog>(new QColorDialog(parent)) };
     if (!g.ptr)
         return QColor();
     if (!title.isEmpty())
         g.ptr->setWindowTitle(title);
+    // Options first: without ShowAlphaChannel the dialog drops the opacity of the colour it gets.
     g.ptr->setOptions(options);
+    g.ptr->setCurrentColor(initial);
     const int res = g.ptr->exec();
     if (!g.ptr || res != QDialog::Accepted)
         return QColor();

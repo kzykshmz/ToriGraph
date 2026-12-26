@@ -2586,12 +2586,14 @@ QColor GraphInspectorDock::pickColorInteractive(QWidget *parent, const QColor &i
             else
                 dialogParent = win;
         }
-        SafeWidgetGuard<QColorDialog> colorGuard{ QPointer<QColorDialog>(new QColorDialog(
-                initial.isValid() ? initial : QColor(Qt::black), dialogParent)) };
+        SafeWidgetGuard<QColorDialog> colorGuard{ QPointer<QColorDialog>(
+                new QColorDialog(dialogParent)) };
         if (!colorGuard.ptr)
             return QColor();
         colorGuard.ptr->setWindowTitle(title);
+        // The option first: without it the dialog drops the opacity of the colour it gets.
         colorGuard.ptr->setOption(QColorDialog::ShowAlphaChannel, true);
+        colorGuard.ptr->setCurrentColor(initial.isValid() ? initial : QColor(Qt::black));
         const int cres = colorGuard.ptr->exec();
         if (!parentGuard || !colorGuard.ptr || cres != QDialog::Accepted)
             return QColor();
