@@ -8134,7 +8134,7 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
         if (Column *c4 = tbl->column(4)) {
             c4->setLongName(QStringLiteral("Blunting line"));
             c4->setUnits(QStringLiteral("kJ m<sup>-2</sup>"));
-            c4->setComment(QStringLiteral("Blunting line (2\u03C3_Y \u0394a)"));
+            c4->setComment(QStringLiteral("Blunting line (2\u03C3<sub>Y</sub> \u0394a)"));
         }
         if (Column *c6 = tbl->column(6)) {
             c6->setLongName(QStringLiteral("0.2 mm offset line"));
@@ -8222,8 +8222,11 @@ MultiLayer *CurveMathTools::loadSampleDataset(ApplicationWindow *app, const QStr
             c0->setLongName(QStringLiteral("True plastic strain, <i>\u03B5</i><sub>p</sub>"));
             c0->setUnits(QStringLiteral("-"));
         }
-        const char *rateLabels[3] = { "10^-3 s^-1 (Quasi-static)", "10^0 s^-1 (Intermediate)",
-                                      "10^3 s^-1 (SHPB, adiabatic)" };
+        const char *rateLabels[3] = {
+            "10<sup>-3</sup> s<sup>-1</sup> (Quasi-static)",
+            "10<sup>0</sup> s<sup>-1</sup> (Intermediate)",
+            "10<sup>3</sup> s<sup>-1</sup> (SHPB, adiabatic)"
+        };
         for (int k = 0; k < 3; ++k) {
             if (Column *ck = tbl->column(k + 1)) {
                 ck->setLongName(QStringLiteral("True flow stress, <i>\u03C3</i>"));

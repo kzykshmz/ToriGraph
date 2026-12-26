@@ -4295,7 +4295,7 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                             ? QStringLiteral("Sample Quantiles")
                             : ((colDesc.size() > 20)
                                        ? colDesc
-                                       : QStringLiteral("Sample Quantiles (%1)").arg(colDesc)));
+                                       : QStringLiteral("Sample Quantiles of %1").arg(colDesc)));
             if (Legend *leg = g->legend())
                 leg->setText(QStringLiteral("\\c{1}Sample Quantiles\n\\c{2}Normal Reference"));
             g->placeLegendAnchor(Graph::LegendTopLeft);
