@@ -1333,6 +1333,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         requireCurveMinPoints(g, curveTitle, order + 1, QStringLiteral("analysis.fit_polynomial"));
         const bool showLegend = params.value(QStringLiteral("show_legend")).toBool(false);
         RpcPolynomialFit pf(d_app, g, order, showLegend);
+        // Without show_legend the GUI preference "paste results to plot" must not add a text box.
+        pf.setProperty("_tg_skip_poly_legend", !showLegend);
         pf.setSuppressCurveOutput(!params.value(QStringLiteral("plot_curve")).toBool(true));
         if (!pf.setDataFromCurve(curveTitle, g) || pf.error())
             throwInvalidParams(

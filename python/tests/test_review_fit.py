@@ -557,3 +557,20 @@ def test_piecewise_breakpoint_error_is_the_delta_method_value(tg_app, sy):
             if j != i:
                 m[j] = [v - m[j][i] * w for v, w in zip(m[j], m[i])]
     assert res["breakpoints_x_se"][0] == pytest.approx(math.sqrt(rss / (len(x) - 4) * m[3][4]), rel=0.02)
+
+
+def test_polynomial_fit_adds_a_text_box_only_when_asked(torigraph_exe, tmp_path, monkeypatch):
+    # with the default preferences ("paste results to plot" is on), not those of this machine
+    monkeypatch.setenv("TORIGRAPH_SETTINGS_INI", str(tmp_path / "settings.ini"))
+    x = [1 + 0.5 * i for i in range(12)]
+    with tg.launch(exe_path=torigraph_exe, headless=True) as app:
+        t = _table(app, x=x, y=[3 + 2 * v + math.sin(9 * v) for v in x])
+
+        def boxes(**kw):
+            g = app.plot_xy(t, "x", ["y"]).name
+            app.fit_polynomial(2, graph=g, **kw)
+            return len(app.call("graph.inspect", graph=g)["layers"][0]["text_markers"])
+
+        assert boxes() == 0
+        assert boxes(show_legend=False) == 0
+        assert boxes(show_legend=True) == 1

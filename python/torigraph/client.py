@@ -5773,7 +5773,8 @@ class Session:
                 given: ``False`` for a weighted fit (errors from the weights alone, like
                 ``scipy.optimize.curve_fit(..., absolute_sigma=True)``). An unweighted fit is
                 always scaled, whatever this says.
-            **kwargs: further RPC parameters (``app.describe_api("analysis.fit_polynomial")``).
+            **kwargs: further RPC parameters (``app.describe_api("analysis.fit_polynomial")``),
+                e.g. ``show_legend=True`` to put a text box with the equation on the graph.
 
         Returns:
             dict with ``params`` (coefficients a0, a1, ...), ``errors``, ``param_names``,
