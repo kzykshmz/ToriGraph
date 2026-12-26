@@ -9,6 +9,7 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "Note.h"
 #include "SettingsTransfer.h"
 #include "future/lib/IntervalAttribute.h"
 
@@ -297,6 +298,29 @@ void intervalAttribute226()
     }
 }
 
+//! A note comes back with its indentation and blank lines, however often it is saved.
+void noteText226(ApplicationWindow *mw)
+{
+    for (const QString &text : { QStringLiteral("    a\tb\n    c  \n\n"),
+                                 QStringLiteral("\n\n  x"), QString(), QStringLiteral("one") }) {
+        QString now = text;
+        for (int pass = 0; pass < 2; ++pass) {
+            Note *a = mw->newNote();
+            a->setText(now);
+            const QStringList lines = a->saveToString(QStringLiteral("geometry\n"))
+                                              .split(QLatin1Char('\n'));
+            Note *b = mw->newNote();
+            // as the project reader passes them: from AutoExec to </content>
+            const int from = lines.indexOf(QStringLiteral("AutoExec\t0"));
+            b->restore(lines.mid(from, lines.indexOf(QStringLiteral("</note>")) - from));
+            now = b->text();
+            close226(a);
+            close226(b);
+        }
+        check226(now == text, "226f: note text changed by save and restore");
+    }
+}
+
 //! A formula reads the rows above it in its own column, as calculated, in any column type.
 void ownColumnFormula226(ApplicationWindow *mw)
 {
@@ -339,6 +363,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     rightAxisColor226(mw);
     restoredProjectGuard226();
     intervalAttribute226();
+    noteText226(mw);
     ownColumnFormula226(mw);
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
