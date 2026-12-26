@@ -9,16 +9,387 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "ExportDialog.h"
+#include "FFTFilter.h"
+#include "FilterDialog.h"
+#include "FirstRunGuide.h"
+#include "GraphInspectorDock.h"
+#include "InterpolationDialog.h"
+#include "ModernUiTheme.h"
+#include "OriginStyleUiManager.h"
+#include "SafeModalDialog.h"
+#include "SmoothCurveDialog.h"
+
+#include <QColorDialog>
+#include <QMenu>
+#include <QStyleOptionButton>
+#include <QToolBar>
+#include <QToolButton>
 
 namespace {
 int g228Failures = 0;
 
-[[maybe_unused]] void check228(bool ok, const char *what)
+void check228(bool ok, const char *what)
 {
     if (ok)
         return;
     ++g228Failures;
     std::cerr << "Suite 228 FAIL: " << what << std::endl;
+}
+
+void pump228(int ms = 60)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < ms)
+        QApplication::processEvents(QEventLoop::AllEvents, 20);
+}
+
+ApplicationWindow *window228(const QString &lang)
+{
+    auto *w = new ApplicationWindow();
+    w->applyUserSettings();
+    w->switchToLanguage(lang);
+    w->confirmCloseTable = false;
+    w->confirmClosePlot2D = false;
+    w->confirmCloseFolder = false;
+    w->resize(1280, 900);
+    w->show();
+    w->setUiStyle(ApplicationWindow::UiStyle::OriginPro, false);
+    pump228();
+    return w;
+}
+
+void close228(ApplicationWindow *w)
+{
+    w->savedProject();
+    w->setOleEmbeddedMode(true);
+    delete w;
+    QApplication::processEvents();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+}
+
+QString joined228(const QStringList &l)
+{
+    return l.join(QStringLiteral("; "));
+}
+
+// 228a: the entries of the Data menu work on the selected curve, not on the curve of the last
+// right click (or on none at all).
+void dataMenu228(ApplicationWindow *w)
+{
+    Table *t = w->newTable(QStringLiteral("Data228"), 6, 4);
+    for (int r = 0; r < 6; ++r)
+        for (int c = 0; c < 4; ++c)
+            t->setCell(r, c, r * (c + 1));
+    MultiLayer *ml = w->multilayerPlot(
+            t, { t->colName(1), t->colName(2), t->colName(3) }, Graph::LineSymbols);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    QMenu *data = w->findChild<QMenu *>(QStringLiteral("OriginMenu_Data"));
+    auto *hide = w->findChild<QAction *>(QStringLiteral("actionHideCurve"));
+    auto *hideOthers = w->findChild<QAction *>(QStringLiteral("actionHideOtherCurves"));
+    auto *fullRange = w->findChild<QAction *>(QStringLiteral("actionCurveFullRange"));
+    auto *editRange = w->findChild<QAction *>(QStringLiteral("actionEditCurveRange"));
+    const bool ready = g && g->curves() == 3 && data && hide && hideOthers && fullRange && editRange;
+    check228(ready, "228a: setup");
+    if (!ready)
+        return;
+    w->activateSubWindow(ml);
+    pump228();
+    auto visible = [g]() {
+        QString s;
+        for (int i = 0; i < g->curves(); ++i)
+            s += g->curve(i)->isVisible() ? QLatin1Char('1') : QLatin1Char('0');
+        return s;
+    };
+    // As from the menu bar: a disabled entry does nothing, and the menu hides before it triggers.
+    auto choose = [data](QAction *a) {
+        emit data->aboutToShow();
+        const bool enabled = a->isEnabled() && data->actions().contains(a);
+        emit data->aboutToHide();
+        if (enabled)
+            a->trigger();
+        pump228(20);
+        return enabled;
+    };
+    auto select = [g](int i) { g->setCurrentSelection({ Graph::GraphSelection::Curve, i, -1 }); };
+    QUndoStack *undo = ml->undoStack();
+
+    // No selection: nothing changes and no Undo step appears.
+    g->setCurrentSelection({ Graph::GraphSelection::None, -1, -1 });
+    const int undo0 = undo->count();
+    for (QAction *a : { hideOthers, hide, fullRange, editRange }) {
+        check228(!choose(a), "228a: a curve entry is enabled without a selected curve");
+        a->trigger(); // command palette
+    }
+    check228(visible() == QLatin1String("111"), "228a: curves hidden without a selection");
+    check228(undo->count() == undo0, "228a: Undo step without a change");
+
+    // A right click on curve 0 must not decide what the Data menu works on afterwards.
+    delete w->showCurveContextMenuImpl(g->curveKey(0));
+    select(1);
+    check228(choose(hide) && visible() == QLatin1String("101"),
+             "228a: Hide must hide the selected curve");
+    w->showAllCurves();
+    select(2);
+    check228(choose(hideOthers) && visible() == QLatin1String("001"),
+             "228a: Hide Other Curves must keep the selected curve");
+    w->showAllCurves();
+
+    auto *dc = dynamic_cast<DataCurve *>(g->curve(1));
+    select(1);
+    dc->setRowRange(1, 3);
+    check228(choose(fullRange) && dc->isFullRange(),
+             "228a: Reset to Full Range must reset the selected curve");
+    select(1);
+    check228(!choose(fullRange), "228a: the curve already has its full range");
+
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    dc->setRowRange(1, 3);
+    select(1);
+    choose(editRange);
+    auto *crd = w->findChild<CurveRangeDialog *>();
+    check228(crd != nullptr, "228a: Edit Range opened no dialog");
+    if (crd) {
+        QStringList texts;
+        for (QLabel *l : crd->findChildren<QLabel *>())
+            texts << l->text();
+        check228(texts.contains(dc->title().text()), "228a: Edit Range shows another data set");
+        crd->reject();
+    }
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+
+    // The context menu itself still works on the curve it was opened on.
+    select(1);
+    if (QMenu *menu = w->showCurveContextMenuImpl(g->curveKey(0))) {
+        check228(hide->isEnabled(), "228a: Hide disabled in the context menu");
+        hide->trigger();
+        delete menu;
+    }
+    check228(visible() == QLatin1String("011"), "228a: the context menu hid another curve");
+    ml->askOnCloseEvent(false);
+    w->showAllCurves();
+}
+
+// 228b: within a toolbar two buttons never show the same picture, whatever the language.
+void toolbarIcons228(ApplicationWindow *w, const QString &lang)
+{
+    OriginStyleUiManager *om = w->originStyleUiManager();
+    check228(om != nullptr, "228b: no Origin UI");
+    if (!om)
+        return;
+    ModernUiTheme::upgradeAllWindowIcons(w); // runs once the main window is up
+    QStringList same;
+    for (QToolBar *tb : om->originToolBars()) {
+        if (!tb)
+            continue;
+        QMap<QByteArray, QString> seen;
+        for (QToolButton *b : tb->findChildren<QToolButton *>()) {
+            if (b->objectName().startsWith(QLatin1String("qt_")) || b->icon().isNull())
+                continue;
+            // The format painter is given the "copy format" icon on purpose.
+            if (b->objectName() == QLatin1String("OriginTbFmt_FormatPainterBtn"))
+                continue;
+            const QImage img = b->icon().pixmap(QSize(20, 20)).toImage().convertToFormat(
+                    QImage::Format_ARGB32);
+            const QByteArray key(reinterpret_cast<const char *>(img.constBits()),
+                                 int(img.sizeInBytes()));
+            if (seen.contains(key))
+                same << seen.value(key) + QStringLiteral(" = ") + b->objectName();
+            else
+                seen.insert(key, b->objectName());
+        }
+    }
+    check228(same.isEmpty(),
+             qPrintable(QStringLiteral("228b (%1): same icon: ").arg(lang) + joined228(same)));
+}
+
+// 228c: the colour dialogs open with the opacity of the current colour and return it.
+void colorAlpha228(ApplicationWindow *w)
+{
+    const QColor half(255, 0, 0, 128);
+    auto acceptDialog = []() {
+        QTimer::singleShot(150, qApp, []() {
+            if (auto *d = qobject_cast<QColorDialog *>(QApplication::activeModalWidget()))
+                d->accept();
+        });
+    };
+    acceptDialog();
+    const QColor c = SafeModal::getColor(
+            half, nullptr, QString(),
+            QColorDialog::DontUseNativeDialog | QColorDialog::ShowAlphaChannel);
+    check228(c == half, "228c: SafeModal::getColor lost the opacity");
+    acceptDialog();
+    check228(SafeModal::getColor(QColor(1, 2, 3)) == QColor(1, 2, 3),
+             "228c: SafeModal::getColor changed an opaque colour");
+
+    // The inspector: open the symbol fill colour, press "Custom Color..." and accept the dialog.
+    Table *t = w->newTable(QStringLiteral("Alpha228"), 4, 2);
+    for (int r = 0; r < 4; ++r) {
+        t->setCell(r, 0, r);
+        t->setCell(r, 1, r);
+    }
+    MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::LineSymbols);
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    check228(g && g->curves() == 1 && dock, "228c: setup");
+    if (!g || g->curves() != 1 || !dock)
+        return;
+    g->curve(0)->setSymbol(QwtSymbol(QwtSymbol::Ellipse, QBrush(half), QPen(half, 1), QSize(9, 9)));
+    dock->show();
+    dock->setCollapsedRail(false);
+    dock->setTargetMultiLayer(ml, true);
+    g->setCurrentSelection({ Graph::GraphSelection::Curve, 0, -1 });
+    dock->switchToInspectorPage(GraphInspectorDock::PageTabCurve);
+    pump228();
+    QPushButton *swatch = nullptr;
+    for (QPushButton *b : dock->findChildren<QPushButton *>())
+        if (b->property("tgInspectorRole").toString() == QLatin1String("SymbolFillColor"))
+            swatch = b;
+    check228(swatch != nullptr, "228c: no symbol fill colour button");
+    if (!swatch)
+        return;
+    int ticks = 0;
+    bool clicked = false, accepted = false;
+    QTimer timer;
+    timer.setInterval(20);
+    QObject::connect(&timer, &QTimer::timeout, [&]() {
+        ++ticks;
+        if (auto *d = qobject_cast<QColorDialog *>(QApplication::activeModalWidget())) {
+            // Another hue at the same opacity, as a user would pick it.
+            QColor c = d->currentColor();
+            c.setRgb(0, 0, 255, c.alpha());
+            d->setCurrentColor(c);
+            accepted = true;
+            timer.stop();
+            d->accept();
+        } else if (auto *popup = qobject_cast<QMenu *>(QApplication::activePopupWidget())) {
+            const QList<QPushButton *> buttons = popup->findChildren<QPushButton *>();
+            if (!clicked && !buttons.isEmpty()) {
+                clicked = true;
+                buttons.first()->click();
+            } else if (ticks > 150) {
+                timer.stop();
+                popup->close();
+            }
+        }
+    });
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    qApp->setProperty("torigraph_noninteractive", false);
+    timer.start();
+    swatch->click();
+    timer.stop();
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+    check228(accepted, "228c: the Custom Color dialog did not open");
+    check228(g->curve(0)->symbol().brush().color() == QColor(0, 0, 255, 128),
+             "228c: the inspector's Custom Color dialog made the symbol fill opaque");
+}
+
+// 228d: no text of the digitizer window is cut off at its default size.
+void digitizer228(ApplicationWindow *w, const QString &lang)
+{
+    QStringList cut;
+    bool seen = false;
+    QTimer::singleShot(400, w, [&]() {
+        auto *dlg = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!dlg)
+            return;
+        seen = true;
+        for (QLabel *l : dlg->findChildren<QLabel *>()) {
+            if (!l->isVisible() || l->text().isEmpty())
+                continue;
+            const bool ok = l->wordWrap() ? l->height() >= l->heightForWidth(l->width())
+                                          : l->width() >= l->sizeHint().width();
+            if (!ok)
+                cut << l->text();
+        }
+        for (QAbstractButton *b : dlg->findChildren<QAbstractButton *>())
+            if (b->isVisible() && !b->text().isEmpty() && b->width() < b->minimumSizeHint().width())
+                cut << b->text();
+        dlg->reject();
+    });
+    GraphDigitizer::showDigitizerDialog(w);
+    check228(seen, "228d: digitizer did not open");
+    check228(cut.isEmpty(),
+             qPrintable(QStringLiteral("228d (%1): cut off: ").arg(lang) + joined228(cut)));
+}
+
+// 228e: the check box of the first-run guide shows its frame while unchecked.
+void guideCheckBox228(ApplicationWindow *w)
+{
+    MultiLayer *ml = w->newGraph(QStringLiteral("Guide228"));
+    auto *card = qobject_cast<FirstRunGuideCard *>(ToriFirstRunGuide::showOn(ml));
+    check228(card && card->dontShowAgainBox(), "228e: no guide card");
+    if (!card || !card->dontShowAgainBox())
+        return;
+    pump228();
+    QCheckBox *box = card->dontShowAgainBox();
+    QStyleOptionButton opt;
+    opt.initFrom(box);
+    const QRect r = box->style()->subElementRect(QStyle::SE_CheckBoxIndicator, &opt, box);
+    const QImage img = card->grab(QRect(box->mapTo(card, r.topLeft()), r.size())).toImage();
+    int lo = 255, hi = 0;
+    for (int y = 0; y < img.height(); ++y) {
+        for (int x = 0; x < img.width(); ++x) {
+            const int g = qGray(img.pixel(x, y));
+            lo = qMin(lo, g);
+            hi = qMax(hi, g);
+        }
+    }
+    check228(!box->isChecked() && hi - lo >= 40,
+             qPrintable(QStringLiteral("228e: the unchecked box has no visible frame (contrast %1)")
+                                .arg(hi - lo)));
+    card->closeCard();
+}
+
+QStringList labels228(QWidget *w)
+{
+    QStringList out;
+    for (QLabel *l : w->findChildren<QLabel *>())
+        out << l->text();
+    return out;
+}
+
+// 228f: dialog texts (Japanese).
+void japaneseTexts228(ApplicationWindow *w)
+{
+    // The separators must be translated in the first Export dialog of the session.
+    {
+        ExportDialog d(w);
+        QStringList items;
+        for (QComboBox *c : d.findChildren<QComboBox *>())
+            for (int i = 0; i < c->count(); ++i)
+                items << c->itemText(i);
+        check228(items.contains(QString::fromUtf8("タブ (TAB) — TSV"))
+                         && !items.contains(QStringLiteral("Tab (TAB) - TSV")),
+                 "228f: Export ASCII separators not translated the first time");
+    }
+    {
+        InterpolationDialog d(w);
+        check228(labels228(&d).contains(QString::fromUtf8("手法"))
+                         && !labels228(&d).contains(QString::fromUtf8("平滑化手法")),
+                 "228f: Interpolation 'Method' reads as a smoothing method");
+        SmoothCurveDialog s(1, w);
+        check228(labels228(&s).contains(QString::fromUtf8("平滑化手法")),
+                 "228f: Smoothing 'Method' label changed");
+    }
+    {
+        // Opening the Axes dialog must not rename the buttons that only clear check marks.
+        const QString before = ApplicationWindow::tr("Clear All");
+        check228(before == QString::fromUtf8("選択解除"), "228f: Clear All before the Axes dialog");
+        AxesDialog d;
+        check228(ApplicationWindow::tr("Clear All") == before,
+                 "228f: the Axes dialog renamed 'Clear All' of other dialogs");
+        auto *clear = d.findChild<QPushButton *>(QStringLiteral("AxesDialogClearSpecialTicksBtn"));
+        check228(clear && clear->text() == QString::fromUtf8("すべて削除"),
+                 "228f: 'Clear All' of the special ticks changed");
+    }
+    {
+        FilterDialog d(FFTFilter::BandBlock, w);
+        check228(labels228(&d).contains(QString::fromUtf8("DC オフセットを除去")),
+                 "228f: DC offset label not translated");
+    }
 }
 } // namespace
 
@@ -27,6 +398,34 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
     g228Failures = 0;
     if (!mw)
         return 1;
+
+    const QVariant previousInteractive = qApp->property("torigraph_noninteractive");
+    const bool previousQuit = QApplication::quitOnLastWindowClosed();
+    const QString previousLanguage = mw->appLanguage;
+    qApp->setProperty("torigraph_noninteractive", true);
+    QApplication::setQuitOnLastWindowClosed(false);
+
+    for (const QString &lang : { QStringLiteral("ja"), QStringLiteral("en") }) {
+        ApplicationWindow *w = window228(lang);
+        if (lang == QLatin1String("ja")) {
+            japaneseTexts228(w);
+        } else {
+            FilterDialog d(FFTFilter::BandBlock, w);
+            check228(labels228(&d).contains(QStringLiteral("Subtract DC Offset")),
+                     "228f: DC offset label misspelt");
+        }
+        toolbarIcons228(w, lang);
+        dataMenu228(w);
+        digitizer228(w, lang);
+        guideCheckBox228(w);
+        if (lang == QLatin1String("en"))
+            colorAlpha228(w);
+        close228(w);
+    }
+
+    mw->switchToLanguage(previousLanguage);
+    qApp->setProperty("torigraph_noninteractive", previousInteractive);
+    QApplication::setQuitOnLastWindowClosed(previousQuit);
 
     if (g228Failures == 0)
         std::cout << "[PASS] Suite 228 passed.\n";
