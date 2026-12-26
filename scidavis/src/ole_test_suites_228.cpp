@@ -14,6 +14,8 @@
 #include "FilterDialog.h"
 #include "FirstRunGuide.h"
 #include "GraphInspectorDock.h"
+#include "GraphMiniToolbar.h"
+#include "I18nJapanese.h"
 #include "InterpolationDialog.h"
 #include "LayerDialog.h"
 #include "Legend.h"
@@ -832,6 +834,178 @@ void japaneseMessages228(ApplicationWindow *w)
              qPrintable(QStringLiteral("228n: message for a limit that is no number: ") + reason));
     qApp->setProperty("torigraph_noninteractive", nonInteractive);
 }
+
+// Counts the deactivations the application reports on its own.
+struct DeactivationCounter228 : QObject
+{
+    int count = 0;
+    DeactivationCounter228() { qApp->installEventFilter(this); }
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        if (e->type() == QEvent::ApplicationDeactivate || e->type() == QEvent::WindowDeactivate)
+            ++count;
+        return false;
+    }
+};
+
+// 228q: the graph toolbar is not dismissed by what an earlier focus change left behind.
+void miniToolbarStaleChecks228(ApplicationWindow *w)
+{
+    const QVariant nonInteractive = qApp->property("torigraph_noninteractive");
+    const bool enabled = GraphMiniToolbar::isMiniToolbarEnabled();
+    qApp->setProperty("torigraph_noninteractive", false);
+    GraphMiniToolbar::setMiniToolbarEnabled(true);
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("MiniBar228"));
+    GraphMiniToolbar *bar = GraphMiniToolbar::instance();
+    auto show = [&]() {
+        Graph *g = ml->activeGraph();
+        bar->popupForAxis(g, QwtPlot::xBottom, g->mapToGlobal(QPoint(40, 40)), false);
+        QMetaObject::invokeMethod(bar, "onPopupTimerTimeout", Qt::DirectConnection);
+        return bar->isVisible();
+    };
+    auto pumpUntil = [](const QElapsedTimer &since, int ms) {
+        while (since.elapsed() < ms)
+            QApplication::processEvents(QEventLoop::AllEvents, 5);
+    };
+
+    // Hiding the bar withdraws the check that a deactivation asked for (no timing involved).
+    {
+        const auto *check = bar->findChild<QTimer *>(QStringLiteral("MiniToolbarBackgroundTimer"));
+        const bool entered = show() && bar->enterKeyboardFocus();
+        QEvent deactivate(QEvent::ApplicationDeactivate);
+        QApplication::sendEvent(qApp, &deactivate);
+        check228(entered && check && check->isActive(), "228q: setup (check after 400 ms)");
+        bar->leaveKeyboardFocus(true);
+        check228(check && !check->isActive(), "228q: the check outlives the toolbar it is for");
+        pump228();
+    }
+
+    // The same as the user sees it. These two parts have to act within the 400 ms; a run in which
+    // the machine was too slow for that says nothing and is repeated (a sanitizer build may never
+    // be fast enough).
+    auto tooSlow = [](const char *what) {
+        std::cout << "Suite 228 note: too slow to observe: " << what << std::endl;
+    };
+    // The end of the first Alt+F10 must not count for the second one.
+    bool looked = false, kept = false;
+    for (int attempt = 0; attempt < 20 && !looked; ++attempt) {
+        QElapsedTimer first, second;
+        first.start();
+        const bool entered = show() && bar->enterKeyboardFocus();
+        bar->leaveKeyboardFocus(true);
+        pumpUntil(first, 300);
+        second.start();
+        const bool again = show() && bar->enterKeyboardFocus();
+        pumpUntil(first, 450);
+        looked = entered && again && second.elapsed() < 350;
+        // What the main window does while the activation moves to the bar.
+        bar->cancelScheduledAndHide();
+        kept = bar->isVisible();
+        bar->leaveKeyboardFocus(true);
+        pump228();
+    }
+    if (!looked)
+        tooSlow("keyboard focus twice");
+    check228(kept || !looked, "228q: the first Alt+F10 ended the protection of the second one");
+
+#ifdef Q_OS_WIN
+    // A deactivation reported while the bar had the keyboard must not hide a later popup.
+    looked = kept = false;
+    for (int attempt = 0; attempt < 20 && !looked; ++attempt) {
+        const bool entered = show() && bar->enterKeyboardFocus();
+        QElapsedTimer reported;
+        reported.start();
+        QEvent deactivate(QEvent::ApplicationDeactivate);
+        QApplication::sendEvent(qApp, &deactivate);
+        bar->leaveKeyboardFocus(true);
+        pumpUntil(reported, 80);
+        ::SetFocus(nullptr); // no active window for a moment, as while the activation moves
+        while (QGuiApplication::applicationState() == Qt::ApplicationActive
+               && reported.elapsed() < 250)
+            QApplication::processEvents(QEventLoop::AllEvents, 5);
+        const bool shown = show() && reported.elapsed() < 390;
+        DeactivationCounter228 later; // a new deactivation may hide the bar: run says nothing
+        pumpUntil(reported, 480);
+        looked = entered && shown && later.count == 0
+                && QGuiApplication::applicationState() != Qt::ApplicationActive;
+        kept = bar->isVisible();
+        bar->cancelScheduledAndHide();
+        QApplication::setActiveWindow(w);
+        w->activateWindow();
+        pump228();
+    }
+    if (!looked)
+        tooSlow("popup without an active window");
+    check228(kept || !looked, "228q: an old deactivation hid a new toolbar");
+#endif
+    GraphMiniToolbar::setMiniToolbarEnabled(enabled);
+    qApp->setProperty("torigraph_noninteractive", nonInteractive);
+    ml->askOnCloseEvent(false);
+}
+
+// 228r: a px page that follows its window is zoomed from the size it has, and neither a zoom
+// there and back nor a page background changes that size.
+void pageZoomFollowsWindow228(ApplicationWindow *w)
+{
+    auto text = [](const char *what, const QSize &got, const QSize &want) {
+        return QStringLiteral("228r: %1: %2x%3 instead of %4x%5")
+                .arg(QLatin1String(what)).arg(got.width()).arg(got.height())
+                .arg(want.width()).arg(want.height()).toLocal8Bit();
+    };
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Zoom228"));
+    QWidget *canvas = ml->canvasWidget();
+    ml->resize(ml->width() - 60, ml->height() - 90);
+    pump228();
+    const QSize page = canvas->size();
+    const QRect layer = ml->activeGraph()->geometry();
+    check228(page != QSize(640, 640), "228r: setup (the page follows the window)");
+
+    ml->setPageBackgroundColor(QColor(255, 250, 230));
+    check228(canvas->size() == page, text("background", canvas->size(), page).constData());
+    pump228();
+    check228(canvas->size() == page && ml->activeGraph()->geometry() == layer,
+             text("background, later", canvas->size(), page).constData());
+
+    const QSize half(qRound(page.width() * 0.5), qRound(page.height() * 0.5));
+    ml->setPageZoom(0.5);
+    pump228();
+    check228(canvas->size() == half, text("zoom 50 %", canvas->size(), half).constData());
+    check228(ml->currentPageSize() == QSizeF(page), "228r: the zoom changed the page size");
+    for (double zoom : { 1.0, 1.25, 1.0, 0.75, 1.0 }) {
+        ml->setPageZoom(zoom);
+        pump228();
+    }
+    check228(canvas->size() == page, text("back to 100 %", canvas->size(), page).constData());
+
+    // "Fit page" takes its factor from the same size.
+    ml->fitPageZoomToViewport();
+    pump228();
+    const QSize fitted(qRound(page.width() * ml->pageZoom()), qRound(page.height() * ml->pageZoom()));
+    check228(qAbs(ml->pageZoom() - 1.0) > 0.01 && canvas->size() == fitted,
+             text("fit page", canvas->size(), fitted).constData());
+    ml->askOnCloseEvent(false);
+}
+
+// 228s: texts (error bar dialog, Inspector presets, t-test and ANOVA results, Undo label, update
+// error) that had no Japanese entry.
+void untranslated228()
+{
+    const QStringList sources = {
+        QStringLiteral("Unbiased Standard Deviation of entire Y column (uniform)"),
+        QStringLiteral("set numeric display options"),
+        QStringLiteral("Invalid executable name supplied for Windows staging updater script."),
+        QStringLiteral("ISIJ 1-Col (85 mm)"),
+        QStringLiteral("Large Slide (185 mm)"),
+        QStringLiteral("Journal 2-Col (175 mm)"),
+        QStringLiteral("t-Test"),
+        QStringLiteral("One-Way ANOVA")
+    };
+    for (const QString &en : sources) {
+        const QString ja = ToriGraphFullJapaneseTranslator::lookupJapanese(en);
+        check228(!ja.isEmpty() && ja != en,
+                 qPrintable(QStringLiteral("228s: no Japanese text: ") + en));
+    }
+}
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -851,6 +1025,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         if (lang == QLatin1String("ja")) {
             japaneseTexts228(w);
             japaneseMessages228(w);
+            untranslated228();
         } else {
             FilterDialog d(FFTFilter::BandBlock, w);
             check228(labels228(&d).contains(QStringLiteral("Subtract DC Offset")),
@@ -863,6 +1038,8 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         usageTabs228(w, lang);
         recalcBadge228(w, lang);
         pageSize228(w);
+        pageZoomFollowsWindow228(w);
+        miniToolbarStaleChecks228(w);
         inspectorUndo228(w);
         presetUndoZoom228(w);
         textIsNotTex228(w);

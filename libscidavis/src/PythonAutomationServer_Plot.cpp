@@ -6189,6 +6189,17 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
                             .arg(dpi));
         }
         ScopedGraphUndoGuard undoGuard(ml, QObject::tr("Page Setup"));
+        const auto applyZoom = [ml, &params]() {
+            if (params.contains(QStringLiteral("zoom")))
+                ml->setPageZoom(std::clamp(
+                        optionalJsonFiniteDouble(params, QStringLiteral("zoom"), 1.0, 20.0), 0.05,
+                        10.0));
+        };
+        // A px page at 100 % follows its window, which may limit it: zoom first, so that the
+        // requested size is the one that counts.
+        const bool pxPage = (unit == MultiLayer::UnitPx);
+        if (pxPage)
+            applyZoom();
         ml->setPageSizePhysical(w, h, unit, dpi);
         if (params.contains(QStringLiteral("background_color"))
             || params.contains(QStringLiteral("bg_color"))) {
@@ -6199,9 +6210,8 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
         }
         if (params.contains(QStringLiteral("page_view")))
             ml->setPageViewMode(optionalJsonBool(params, QStringLiteral("page_view"), true));
-        if (params.contains(QStringLiteral("zoom")))
-            ml->setPageZoom(std::clamp(optionalJsonFiniteDouble(params, QStringLiteral("zoom"), 1.0, 20.0),
-                                       0.05, 10.0));
+        if (!pxPage)
+            applyZoom();
         if (optionalJsonBool(params, QStringLiteral("fit_layers"), true))
             ml->fitLayersToPage();
         LayoutLint::pruneCrowdedLinkedHorizontalTicks(ml);

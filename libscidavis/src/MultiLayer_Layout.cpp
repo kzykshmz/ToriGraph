@@ -288,7 +288,6 @@ void syncMultiLayerPageHost(MultiLayer *ml, QWidget *mainWidget, QWidget *canvas
                             MultiLayer::PageUnit pageUnit, bool pageViewMode,
                             const QSize &basePagePx, double pageZoom, const QColor &pageBgColor)
 {
-    Q_UNUSED(ml);
     const QColor pageFill = (pageBgColor.isValid() && pageBgColor.alpha() > 0)
             ? pageBgColor
             : QColor(Qt::white);
@@ -337,10 +336,17 @@ void syncMultiLayerPageHost(MultiLayer *ml, QWidget *mainWidget, QWidget *canvas
         wpal.setColor(QPalette::Window, pageFill);
         mainWidget->setPalette(wpal);
 
+        const bool wasFixed = pageHost->minimumSize() == pageHost->maximumSize();
         pageHost->setMinimumSize(0, 0);
         pageHost->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
 
         if (QWidget *vp = canvasScroll->viewport()) {
+            // A window that is not shown is not laid out: coming from a fixed (zoomed or
+            // physical) page, the host would keep that size.
+            if (wasFixed && !canvasScroll->isVisible() && basePagePx.width() >= 80
+                && basePagePx.height() >= 80) {
+                pageHost->resize(basePagePx);
+            }
             if (canvasScroll->isVisible() && vp->width() >= 80 && vp->height() >= 80
                 && pageHost->size() != vp->size()) {
                 pageHost->resize(vp->size());
@@ -351,7 +357,7 @@ void syncMultiLayerPageHost(MultiLayer *ml, QWidget *mainWidget, QWidget *canvas
             pageHost->resize(basePagePx);
         }
         if (canvas && !pageHost->rect().isEmpty())
-            canvas->setGeometry(pageHost->rect());
+            canvas->setGeometry(ml ? ml->freeCanvasRect(pageHost->rect()) : pageHost->rect());
         pageHost->update();
     } else {
         const QSize effBase =
@@ -416,8 +422,11 @@ void resizeMultiLayerSubWindowForCanvas(MultiLayer *ml, QWidget *mainW, QFrame *
     if (isSplit || isTabbed)
         return;
     const int hostPad = freePixelMode ? (isOriginMode ? 24 : 0) : (isOriginMode ? 36 : 16);
+    // The bar's own margins are 3 + 2 px. A page that follows its window takes every pixel of it,
+    // so one too many would make the page a pixel higher each time.
+    const int barMargins = freePixelMode ? 5 : 6;
     const int topBarH = (pillFrame && !pillFrame->isHidden())
-            ? qMax(LayerButton::btnSize() + 4, pillFrame->sizeHint().height() + 6)
+            ? qMax(LayerButton::btnSize() + 4, pillFrame->sizeHint().height() + barMargins)
             : (LayerButton::btnSize() + 4);
     const int styleFrameW = ml->mdiArea()
             ? qMax(4, ml->style()->pixelMetric(QStyle::PM_MdiSubWindowFrameWidth, nullptr, ml))
@@ -1771,6 +1780,8 @@ void MultiLayer::setPageZoom(double factor)
                                qMax(80, qRound(cur.height() / d_page_zoom)));
     }
 
+    if (!d_internal_zoom_change)
+        takePageSizeFromWindow();
     const double prevZoom = d_page_zoom;
     d_page_zoom = clamped;
 
@@ -2091,6 +2102,7 @@ void MultiLayer::autoFitPageZoomToViewport()
 
 void MultiLayer::fitPageZoomToViewport()
 {
+    takePageSizeFromWindow();
     const double target = fitPageZoomFactor();
     const bool prevInternal = d_internal_zoom_change;
     d_internal_zoom_change = true;
@@ -2178,6 +2190,17 @@ void MultiLayer::setPageSizePhysical(double widthVal, double heightVal, PageUnit
     lastSize = canvas ? canvas->size() : targetCanvasSize;
     repositionCanvasStatusPill();
     emit modifiedPlot();
+}
+
+//! A px page that follows its window becomes a page of a fixed size when it is zoomed: the size
+//! it has now, not the one that was set (or the default) before the window was resized.
+void MultiLayer::takePageSizeFromWindow()
+{
+    if (d_page_unit != UnitPx || d_page_view_mode || qAbs(d_page_zoom - 1.0) > 1e-4)
+        return;
+    d_base_page_px = currentPageSize().toSize();
+    d_page_width_val = d_base_page_px.width();
+    d_page_height_val = d_base_page_px.height();
 }
 
 QSizeF MultiLayer::currentPageSize() const
