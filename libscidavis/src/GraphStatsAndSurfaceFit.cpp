@@ -10919,7 +10919,7 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
         res.n2 = int(v2.size());
         computeMeanAndSD(v1, res.mean1, res.sd1);
         computeMeanAndSD(v2, res.mean2, res.sd2);
-        res.meanDiff = res.mean1 - res.mean2;
+        res.meanDiff = res.mean1 - res.mean2 - testMean;
 
         const double n1 = double(res.n1), n2 = double(res.n2);
         res.dfStudent = n1 + n2 - 2.0;
@@ -10944,7 +10944,7 @@ GraphStatsAndSurfaceFit::TTestResult GraphStatsAndSurfaceFit::runTTest(
             if (wDenR > 0.0 && std::isfinite(dfWelchCand) && dfWelchCand > 0.0)
                 res.dfWelch = dfWelchCand;
         }
-        const double diffAdj = res.meanDiff - testMean;
+        const double diffAdj = res.meanDiff;
         const double zeroTol =
                 1e-15 * std::max({ std::abs(res.mean1), std::abs(res.mean2), std::abs(testMean) });
         const double tPoolCand = (sePool > 0.0) ? (diffAdj / sePool) : 0.0;
