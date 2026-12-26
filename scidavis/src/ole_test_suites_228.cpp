@@ -722,6 +722,24 @@ void textIsNotTex228(ApplicationWindow *w)
     check228(painter == image("actionCopyGraphFormat"), "228l: Format Painter icon");
 }
 
+// 228m: every tab label of the usage records is readable at the default size.
+void usageTabs228(ApplicationWindow *w, const QString &lang)
+{
+    UsageSummaryDialog d(w);
+    d.show();
+    pump228();
+    auto *tabs = d.findChild<QTabWidget *>();
+    QTabBar *bar = tabs ? tabs->tabBar() : nullptr;
+    check228(bar && bar->count() == 4, "228m: tabs");
+    if (!bar)
+        return;
+    for (int i = 0; i < bar->count(); ++i)
+        check228(bar->rect().contains(bar->tabRect(i))
+                         && tabs->rect().contains(QRect(bar->mapTo(tabs, bar->tabRect(i).topLeft()),
+                                                        bar->tabRect(i).size())),
+                 qPrintable(QStringLiteral("228m (%1): cut off: %2").arg(lang, bar->tabText(i))));
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -749,6 +767,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         dataMenu228(w);
         digitizer228(w, lang);
         guideCheckBox228(w);
+        usageTabs228(w, lang);
         recalcBadge228(w, lang);
         pageSize228(w);
         inspectorUndo228(w);

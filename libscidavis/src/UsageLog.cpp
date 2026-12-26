@@ -415,6 +415,8 @@ UsageSummaryDialog::UsageSummaryDialog(ApplicationWindow *app, QWidget *parent)
     d_tabs->addTab(d_undo, QString());
     d_tabs->addTab(d_unused, QString());
     d_tabs->addTab(d_other, QString());
+    // Without scroll buttons the tab bar keeps the dialog wide enough for all four labels.
+    d_tabs->setUsesScrollButtons(false);
     layout->addWidget(d_tabs, 1);
     auto *row = new QHBoxLayout();
     d_btn_clear = new QPushButton(this);
