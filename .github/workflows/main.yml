@@ -43,6 +43,9 @@ jobs:
       - name: Check C++/Qt static hygiene rules
         run: python scripts/check_static_hygiene.py
 
+      - name: Check documentation links and names
+        run: python scripts/check_docs.py
+
       - name: Run Ruff linter (Python SDK & scripts)
         run: python -m ruff check --config python/pyproject.toml python scripts/check_version.py scripts/check_ja_glossary.py scripts/check_static_hygiene.py
 
