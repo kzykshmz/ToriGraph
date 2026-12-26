@@ -609,7 +609,7 @@ static bool computePiecewiseCore(const std::vector<double> &xv, const std::vecto
     const double xMin = xv.front();
     const double xMax = xv.back();
     const double xSpan = xMax - xMin;
-    if (!(xSpan > 1e-15))
+    if (!(xSpan > 0.0))
         return false;
 
     HingeContext ctx;
@@ -983,7 +983,7 @@ static bool computeRobustOrQuantileCore(const std::vector<double> &xv,
         return false;
 
     const double xSpan = xv.back() - xv.front();
-    if (!(xSpan > 1e-15))
+    if (!(xSpan > 0.0))
         return false;
 
     if (method == PiecewiseAndRobustFit::OrdinaryLS) {
@@ -2448,7 +2448,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
             sq += d * d;
         }
         const double sd = std::sqrt(sq / double(n));
-        xScale[size_t(j)] = (std::isfinite(sd) && sd > 1e-15) ? sd : 1.0;
+        xScale[size_t(j)] = (std::isfinite(sd) && sd > 1e-15 * std::fabs(xMean[size_t(j)])) ? sd : 1.0;
     }
 
     std::vector<std::vector<double>> Z(size_t(n), std::vector<double>(size_t(p), 1.0));
@@ -2804,7 +2804,7 @@ PiecewiseAndRobustFit::runLogisticRegression(ApplicationWindow *app, Table *srcT
 
         double tMin = *std::min_element(axisCoord.begin(), axisCoord.end());
         double tMax = *std::max_element(axisCoord.begin(), axisCoord.end());
-        if (!(tMax > tMin + 1e-12)) {
+        if (!(tMax - tMin > 1e-12 * std::max(std::fabs(tMin), std::fabs(tMax)))) {
             tMin -= 1.0;
             tMax += 1.0;
         } else {

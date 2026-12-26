@@ -1045,6 +1045,11 @@ std::vector<double> computeSplineUpperEnvelope(const std::vector<double> &xs,
 
     const int minDist = std::max(1, minPeakDistPts);
 
+    double yAbsMax = 0.0;
+    for (double v : ys)
+        yAbsMax = std::isfinite(v) ? std::max(yAbsMax, std::fabs(v)) : yAbsMax;
+    const double flatScale = std::min(1.0, yAbsMax);
+
     // Detect candidate local maxima (including flat-topped crests)
     std::vector<int> candPeaks;
     int idx = 1;
@@ -1053,7 +1058,7 @@ std::vector<double> computeSplineUpperEnvelope(const std::vector<double> &xs,
             int r = idx;
             while (r + 1 < n - 1
                    && std::fabs(ys[static_cast<size_t>(r + 1)] - ys[static_cast<size_t>(idx)])
-                           <= 1e-15 * std::max(1.0, std::fabs(ys[static_cast<size_t>(idx)]))) {
+                           <= 1e-15 * std::max(flatScale, std::fabs(ys[static_cast<size_t>(idx)]))) {
                 ++r;
             }
             if (r < n - 1 && ys[static_cast<size_t>(r)] >= ys[static_cast<size_t>(r + 1)]

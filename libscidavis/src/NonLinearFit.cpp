@@ -365,7 +365,7 @@ static void linearRegression(const std::vector<double> &u, const std::vector<dou
         suu += du * du;
         suv += du * dv;
     }
-    if (suu > 1e-18) {
+    if (suu > 1e-28 * double(n) * mu * mu && suu > 0.0) {
         slope = suv / suu;
         intercept = mv - slope * mu;
     } else {
@@ -544,6 +544,8 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             key = "Boltzmann";
         else if (d_param_names.size() == 2 && d_param_names.contains("K") && d_param_names.contains("n"))
             key = "Hollomon";
+        else if (d_param_names.size() == 2 && f == QLatin1String("A+B*x"))
+            key = "Linear"; // the 'Linear' model of the global fit
         else {
             for (int i = 0; i < kNumOriginModels; ++i) {
                 if (f.compare(QString::fromLatin1(kOriginModels[i].formula).remove(' '),
@@ -636,7 +638,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
 
         std::vector<double> u, v;
         for (size_t i = 0; i < n; ++i) {
-            if (d_x[i] > 1e-12 && d_y[i] > 1e-30) {
+            if (d_x[i] > 1e-12 * xFloorScale && d_y[i] > 1e-30 * yFloorScale) {
                 u.push_back(1.0 / d_x[i]);
                 v.push_back(std::log(d_y[i]));
             }
@@ -644,12 +646,21 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         double c = 0.0, m = -1000.0;
         if (u.size() >= 2)
             linearRegression(u, v, c, m);
-        double A_guess = std::exp(std::max(-100.0, std::min(100.0, c)));
+        double A_guess = std::exp(std::max(-300.0, std::min(300.0, c)));
         double Ea_guess = -m * R_eff;
         if (!setByName("A", A_guess) && d_p >= 1)
             gsl_vector_set(d_param_init, 0, A_guess);
         if (!setByName("Ea", Ea_guess) && d_p >= 2)
             gsl_vector_set(d_param_init, 1, Ea_guess);
+        d_initial_guesses_set = true;
+        return;
+    }
+
+    if (key == QLatin1String("Linear")) {
+        double a = 0.0, b = 0.0;
+        linearRegression(d_x, d_y, a, b);
+        setByName("A", a);
+        setByName("B", b);
         d_initial_guesses_set = true;
         return;
     }
@@ -661,7 +672,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         || key.compare("Freundlich", Qt::CaseInsensitive) == 0) {
         std::vector<double> u, v;
         for (size_t i = 0; i < n; ++i) {
-            if (d_x[i] > 1e-12 && d_y[i] > 1e-30) {
+            if (d_x[i] > 1e-12 * xFloorScale && d_y[i] > 1e-30 * yFloorScale) {
                 u.push_back(std::log(d_x[i]));
                 v.push_back(std::log(d_y[i]));
             }
@@ -669,7 +680,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         double c = 0.0, m = 0.5;
         if (u.size() >= 2)
             linearRegression(u, v, c, m);
-        double K_guess = std::exp(std::max(-100.0, std::min(100.0, c)));
+        double K_guess = std::exp(std::max(-300.0, std::min(300.0, c)));
         double n_guess = (key.compare("Freundlich", Qt::CaseInsensitive) == 0)
                 ? ((std::abs(m) > 1e-6) ? (1.0 / m) : 2.0)
                 : m;
@@ -712,10 +723,10 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             return std::isfinite(rss) ? rss : std::numeric_limits<double>::infinity();
         };
 
-        const double minMargin = 1e-12 * std::max(1.0, std::abs(x_min));
-        double bestEps0 = std::max(-x_min + minMargin, 0.01 * std::max(1e-4, x_span));
+        const double minMargin = 1e-12 * std::max(xFloorScale, std::abs(x_min));
+        double bestEps0 = std::max(-x_min + minMargin, 0.01 * x_span);
         double bestN = 0.25;
-        double bestK = ySign * std::max(1e-9, std::abs(y_max));
+        double bestK = ySign * std::max(1e-9 * yFloorScale, std::abs(y_max));
         double bestRss = evalSwiftRss(bestK, bestEps0, bestN);
 
         auto tryEps0 = [&](double candEps0) {
@@ -727,7 +738,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             for (size_t i = 0; i < n; ++i) {
                 const double z = candEps0 + d_x[i];
                 const double ys = ySign * d_y[i];
-                if (z > 1e-30 && ys > 1e-30) {
+                if (z > 1e-30 * xFloorScale && ys > 1e-30 * yFloorScale) {
                     u.push_back(std::log(z));
                     v.push_back(std::log(ys));
                 }
@@ -762,7 +773,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             if (u.size() >= 2) {
                 double c = 0.0, m = 0.25;
                 linearRegression(u, v, c, m);
-                const double kLog = ySign * std::exp(std::max(-80.0, std::min(80.0, c)));
+                const double kLog = ySign * std::exp(std::max(-300.0, std::min(300.0, c)));
                 const double mClamp = std::max(-12.0, std::min(12.0, m));
                 const double rssLog = evalSwiftRss(kLog, candEps0, mClamp);
                 if (rssLog < bestRss) {
@@ -779,8 +790,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             }
         };
 
-        const double scale = std::max(std::max(1e-9, x_span),
-                                      std::max(std::abs(x_min), std::abs(x_max)));
+        const double scale = std::max(x_span, std::max(std::abs(x_min), std::abs(x_max)));
         const double logLo = std::log(1e-7 * scale);
         const double logHi = std::log(50.0 * scale);
         for (int g = 0; g < 96; ++g) {
@@ -820,20 +830,20 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         std::vector<double> u, v;
         for (size_t i = 0; i < n; ++i) {
             double dy = d_y[i] - y0_g;
-            if (d_x[i] > 1e-9 && dy > 1e-9) {
+            if (d_x[i] > 1e-9 * xFloorScale && dy > 1e-9 * yFloorScale) {
                 u.push_back(std::log(d_x[i]));
                 v.push_back(std::log(dy));
             }
         }
-        double c = std::log(std::max(1.0, y_span)), m = 0.4;
+        double c = std::log(y_span), m = 0.4;
         if (u.size() >= 2)
             linearRegression(u, v, c, m);
-        double K_g = std::exp(std::max(-50.0, std::min(50.0, c)));
+        double K_g = std::exp(std::max(-300.0, std::min(300.0, c)));
         setByName("sigma0", y0_g);
         setByName("y0", y0_g);
         setByName("K", K_g);
         setByName("a", K_g);
-        setByName("eps0", 0.01 * std::max(1e-4, x_span));
+        setByName("eps0", 0.01 * x_span);
         setByName("n", std::max(0.05, m));
         setByName("b", m);
         d_initial_guesses_set = true;
@@ -855,7 +865,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         for (size_t i = 0; i + 1 < n; ++i) {
             if ((d_y[i] - y_half) * (d_y[i + 1] - y_half) <= 0.0) {
                 double dy = d_y[i + 1] - d_y[i];
-                double f = (std::abs(dy) > 1e-15) ? ((y_half - d_y[i]) / dy) : 0.5;
+                double f = (dy != 0.0) ? ((y_half - d_y[i]) / dy) : 0.5;
                 x0_g = d_x[i] + std::max(0.0, std::min(1.0, f)) * (d_x[i + 1] - d_x[i]);
                 break;
             }
@@ -869,7 +879,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             if ((d_y[i] - y75) * (d_y[i + 1] - y75) <= 0.0)
                 x75 = 0.5 * (d_x[i] + d_x[i + 1]);
         }
-        double dx_g = std::max(1e-6, std::abs(x25 - x75) / (2.0 * std::log(3.0)));
+        double dx_g = std::max(1e-6 * xFloorScale, std::abs(x25 - x75) / (2.0 * std::log(3.0)));
         if (dx_g > 0.5 * x_span || dx_g < 1e-6 * x_span)
             dx_g = 0.08 * x_span;
 
@@ -878,7 +888,14 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         setByName("x0", x0_g);
         setByName("logx0", x0_g);
         setByName("dx", dx_g);
-        setByName("p", (y_back >= y_front) ? 2.0 : 2.0);
+        // DoseResp: 10^((logx0 - x) * p), so p goes with 1/x; 2 suits x = log10(dose).
+        double p_g = 2.0;
+        if (key.startsWith("DoseResp", Qt::CaseInsensitive)) {
+            const double pEst = 1.0 / (dx_g * M_LN10);
+            if (pEst < 0.02 || pEst > 200.0)
+                p_g = pEst;
+        }
+        setByName("p", p_g);
         d_initial_guesses_set = true;
         return;
     }
@@ -892,13 +909,13 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             c_g = (y_back >= y_front) ? y_max : y_min;
         }
         double y_half = 0.5 * (a_g + c_g);
-        double x50 = std::max(1e-6, (x_mid > 0.0) ? x_mid : (0.5 * std::max(1e-6, x_max)));
+        double x50 = std::max(1e-6 * xFloorScale, (x_mid > 0.0) ? x_mid : (0.5 * x_max));
         for (size_t i = 0; i + 1 < n; ++i) {
             if ((d_y[i] - y_half) * (d_y[i + 1] - y_half) <= 0.0) {
                 double dy = d_y[i + 1] - d_y[i];
-                double frac = (std::abs(dy) > 1e-15) ? ((y_half - d_y[i]) / dy) : 0.5;
+                double frac = (dy != 0.0) ? ((y_half - d_y[i]) / dy) : 0.5;
                 double xc_cand = d_x[i] + std::max(0.0, std::min(1.0, frac)) * (d_x[i + 1] - d_x[i]);
-                if (xc_cand > 1e-12) {
+                if (xc_cand > 1e-12 * xFloorScale) {
                     x50 = xc_cand;
                     break;
                 }
@@ -909,9 +926,9 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         double c_reg = c_g + 0.06 * (c_g - a_g);
         double denom = c_reg - a_reg;
         std::vector<double> u, v;
-        if (std::abs(denom) > 1e-12) {
+        if (std::abs(denom) > 1e-12 * yFloorScale) {
             for (size_t i = 0; i < n; ++i) {
-                if (d_x[i] <= 1e-12)
+                if (d_x[i] <= 1e-12 * xFloorScale)
                     continue;
                 double frac = (d_y[i] - a_reg) / denom;
                 if (frac > 0.04 && frac < 0.96) {
@@ -922,7 +939,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         }
 
         auto evalMmfRss = [&](double pa, double pb, double pc, double pd) -> double {
-            if (!std::isfinite(pb) || pb <= 1e-30 || !std::isfinite(pd) || pd <= 0.05)
+            if (!std::isfinite(pb) || pb <= 0.0 || !std::isfinite(pd) || pd <= 0.05)
                 return std::numeric_limits<double>::infinity();
             double rss = 0.0;
             for (size_t i = 0; i < n; ++i) {
@@ -939,7 +956,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
 
         double bestA = a_g;
         double bestD = 2.0;
-        double bestB = std::max(1e-12, std::pow(x50, bestD));
+        double bestB = std::pow(x50, bestD);
         double bestC = c_g;
         double bestRss = evalMmfRss(bestA, bestB, bestC, bestD);
 
@@ -958,13 +975,13 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             double intercept = 0.0, slope = 2.0;
             linearRegression(u, v, intercept, slope);
             double d_est = std::max(0.25, std::min(8.0, slope));
-            double b_est = std::exp(std::max(-40.0, std::min(40.0, -intercept)));
+            double b_est = std::exp(std::max(-300.0, std::min(300.0, -intercept)));
             tryCandidate(a_reg, b_est, c_reg, d_est);
             tryCandidate(a_g, b_est, c_g, d_est);
         }
         const double dGrid[] = { 0.75, 1.25, 2.0, 3.0, 4.0 };
         for (double dc : dGrid) {
-            double bc = std::max(1e-12, std::pow(x50, dc));
+            double bc = std::pow(x50, dc);
             tryCandidate(a_g, bc, c_g, dc);
             tryCandidate(a_reg, bc, c_reg, dc);
         }
@@ -983,7 +1000,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         || key.compare("WeibullGrowth", Qt::CaseInsensitive) == 0
         || key.compare("Hill", Qt::CaseInsensitive) == 0) {
         double y_half = 0.5 * (y_min + y_max);
-        double x50 = std::max(1e-6, x_mid);
+        double x50 = std::max(1e-6 * xFloorScale, x_mid);
         for (size_t i = 0; i + 1 < n; ++i) {
             if ((d_y[i] - y_half) * (d_y[i + 1] - y_half) <= 0.0) {
                 x50 = 0.5 * (d_x[i] + d_x[i + 1]);
@@ -995,7 +1012,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         setByName("c", y_max);
         setByName("d", 2.0);
         setByName("xc", x50);
-        setByName("k", (key.compare("Hill", Qt::CaseInsensitive) == 0) ? std::max(1e-6, x50) : (4.0 / x_span));
+        setByName("k", (key.compare("Hill", Qt::CaseInsensitive) == 0) ? std::max(1e-6 * xFloorScale, x50) : (4.0 / x_span));
         setByName("Vmax", y_max * 1.05);
         setByName("n", 2.0);
         d_initial_guesses_set = true;
@@ -1006,7 +1023,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
     if (key.compare("HallPetch", Qt::CaseInsensitive) == 0) {
         std::vector<double> u, v;
         for (size_t i = 0; i < n; ++i) {
-            if (d_x[i] > 1e-12) {
+            if (d_x[i] > 1e-12 * xFloorScale) {
                 u.push_back(1.0 / std::sqrt(d_x[i]));
                 v.push_back(d_y[i]);
             }
@@ -1025,7 +1042,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         double T0_g = x_min - 0.15 * x_span;
         std::vector<double> u, v;
         for (size_t i = 0; i < n; ++i) {
-            if (d_x[i] > T0_g + 1e-6 && d_y[i] > 1e-30) {
+            if (d_x[i] > T0_g + 1e-6 * xFloorScale && d_y[i] > 1e-30 * yFloorScale) {
                 u.push_back(1.0 / (d_x[i] - T0_g));
                 v.push_back(std::log(d_y[i]));
             }
@@ -1033,7 +1050,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         double c = 0.0, B_g = 100.0;
         if (u.size() >= 2)
             linearRegression(u, v, c, B_g);
-        setByName("A", std::exp(std::max(-80.0, std::min(80.0, c))));
+        setByName("A", std::exp(std::max(-300.0, std::min(300.0, c))));
         setByName("B", B_g);
         setByName("T0", T0_g);
         d_initial_guesses_set = true;
@@ -1044,7 +1061,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
     if (key.compare("Avrami (JMAK)", Qt::CaseInsensitive) == 0) {
         std::vector<double> u, v;
         for (size_t i = 0; i < n; ++i) {
-            if (d_x[i] > 1e-9 && d_y[i] > 0.01 && d_y[i] < 0.99) {
+            if (d_x[i] > 1e-9 * xFloorScale && d_y[i] > 0.01 && d_y[i] < 0.99) {
                 u.push_back(std::log(d_x[i]));
                 v.push_back(std::log(-std::log(1.0 - d_y[i])));
             }
@@ -1052,7 +1069,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         double c = -1.0, n_g = 2.0;
         if (u.size() >= 2)
             linearRegression(u, v, c, n_g);
-        setByName("k", std::exp(std::max(-50.0, std::min(50.0, c))));
+        setByName("k", std::exp(std::max(-300.0, std::min(300.0, c))));
         setByName("n", std::max(0.2, n_g));
         d_initial_guesses_set = true;
         return;
@@ -1072,10 +1089,10 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         || key.compare("MichaelisMenten", Qt::CaseInsensitive) == 0
         || key.compare("Hyperbl", Qt::CaseInsensitive) == 0) {
         double ymax_g = y_max * 1.1;
-        double x_half = std::max(1e-6, 0.3 * x_max);
+        double x_half = std::max(1e-6 * xFloorScale, 0.3 * x_max);
         for (size_t i = 0; i + 1 < n; ++i) {
             if ((d_y[i] - 0.5 * y_max) * (d_y[i + 1] - 0.5 * y_max) <= 0.0) {
-                x_half = std::max(1e-6, 0.5 * (d_x[i] + d_x[i + 1]));
+                x_half = std::max(1e-6 * xFloorScale, 0.5 * (d_x[i] + d_x[i + 1]));
                 break;
             }
         }
@@ -1123,12 +1140,12 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
     if (key.compare("Logarithm", Qt::CaseInsensitive) == 0) {
         std::vector<double> u, v;
         for (size_t i = 0; i < n; ++i) {
-            if (d_x[i] > 1e-12) {
+            if (d_x[i] > 1e-12 * xFloorScale) {
                 u.push_back(std::log(d_x[i]));
                 v.push_back(d_y[i]);
             }
         }
-        double a_g = y_front, b_g = y_span / std::max(1.0, std::log(std::max(2.0, x_max / std::max(1e-6, x_min))));
+        double a_g = y_front, b_g = y_span / std::max(1.0, std::log(std::max(2.0, x_max / std::max(1e-6 * xFloorScale, x_min))));
         if (u.size() >= 2)
             linearRegression(u, v, a_g, b_g);
         setByName("a", a_g);
@@ -1149,11 +1166,11 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
         double w_cross = (crossings >= 1) ? (2.0 * x_span / double(crossings)) : x_span;
         double bestY0 = y_min;
         double bestA = y_span;
-        double bestW = std::max(1e-9, w_cross);
+        double bestW = w_cross;
         double bestXc = xc_peak - 0.5 * bestW;
 
         auto evalSineSqRss = [&](double py0, double pA, double pxc, double pw) -> double {
-            if (!std::isfinite(pw) || std::abs(pw) <= 1e-12)
+            if (!std::isfinite(pw) || pw == 0.0)
                 return std::numeric_limits<double>::infinity();
             double rss = 0.0;
             for (size_t i = 0; i < n; ++i) {
@@ -1175,7 +1192,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
 
         const double refX = (x_min <= 0.0 && x_max >= 0.0) ? 0.0 : x_min;
         for (double wc : wCands) {
-            if (!std::isfinite(wc) || wc <= 1e-12)
+            if (!std::isfinite(wc) || wc <= 0.0)
                 continue;
             const double omega = (2.0 * M_PI) / wc;
             double mCos = 0.0, mSin = 0.0;
@@ -1204,7 +1221,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
             double c2 = (-scs * scy + scc * ssy) / det;
             double c0 = mean_y - c1 * mCos - c2 * mSin;
             double ampHalf = std::hypot(c1, c2);
-            double Ac = std::max(1e-9, 2.0 * ampHalf);
+            double Ac = std::max(1e-9 * yFloorScale, 2.0 * ampHalf);
             double y0c = c0 - ampHalf;
             double phi = std::atan2(-c2, -c1);
             double xcc = (phi / (2.0 * M_PI)) * wc;
@@ -1302,7 +1319,15 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
     setByName("xc", (key.compare("LogNormal", Qt::CaseInsensitive) == 0)
                     ? std::max(1e-6 * xFloorScale, xc_peak)
                     : xc_peak);
-    setByName("A", ampSign * (isAreaPeak ? area_g : y_span));
+    double A_g = isAreaPeak ? area_g : y_span;
+    double wLog_g = 0.0;
+    if (key.compare("LogNormal", Qt::CaseInsensitive) == 0) {
+        // height at xc is A / (sqrt(2 pi) w xc): A goes with x * y
+        const double xc_g = std::max(1e-6 * xFloorScale, xc_peak);
+        wLog_g = std::max(0.05, fwhm / (2.0 * std::max(1e-3 * xFloorScale, xc_peak)));
+        A_g = y_span * std::sqrt(2.0 * M_PI) * wLog_g * xc_g;
+    }
+    setByName("A", ampSign * A_g);
     if (key.compare("GaussAmp", Qt::CaseInsensitive) == 0
         || key.compare("EMG", Qt::CaseInsensitive) == 0
         || key.compare("GramCharlier", Qt::CaseInsensitive) == 0)
@@ -1310,7 +1335,7 @@ void NonLinearFit::guessBuiltInParameters(const QString &modelName)
     else if (key.compare("Gauss", Qt::CaseInsensitive) == 0)
         setByName("w", 2.0 * sigma_g);
     else if (key.compare("LogNormal", Qt::CaseInsensitive) == 0)
-        setByName("w", std::max(0.05, fwhm / (2.0 * std::max(1e-3 * xFloorScale, xc_peak))));
+        setByName("w", wLog_g);
     else
         setByName("w", fwhm);
     setByName("wG", fwhm);
@@ -1389,6 +1414,12 @@ struct GlobalFitSlot
         return u;
     }
 
+    //! u goes with the square root of the parameter
+    double minSlope() const
+    {
+        return 1e-10 * ((refScale > 0.0) ? std::min(1.0, std::sqrt(refScale)) : 1.0);
+    }
+
     double dPdU(double u) const
     {
         switch (mode) {
@@ -1397,12 +1428,12 @@ struct GlobalFitSlot
         case GBoundBoth:
             return Fit::boxedParameterSlope(u, lo, hi);
         case GBoundLower: {
-            double d = 2.0 * u;
-            return (std::abs(d) < 1e-10) ? (u >= 0.0 ? 1e-10 : -1e-10) : d;
+            const double d = 2.0 * u, m = minSlope();
+            return (std::abs(d) < m) ? (u >= 0.0 ? m : -m) : d;
         }
         case GBoundUpper: {
-            double d = -2.0 * u;
-            return (std::abs(d) < 1e-10) ? (u >= 0.0 ? -1e-10 : 1e-10) : d;
+            const double d = -2.0 * u, m = minSlope();
+            return (std::abs(d) < m) ? (u >= 0.0 ? -m : m) : d;
         }
         }
         return 1.0;
@@ -1608,6 +1639,8 @@ struct ImplicitODRContext
     int P = 0;
     const std::vector<double> *X = nullptr;
     const std::vector<double> *Y = nullptr;
+    double extentX = 1.0; // size of the data: the difference steps follow it
+    double extentY = 1.0;
     std::vector<double> baseP;
     std::vector<GlobalFitSlot> freeSlots;
     MyParser *parser = nullptr;
@@ -1623,6 +1656,7 @@ struct ImplicitODRContext
     std::vector<double> workR;
     std::vector<double> workRPlus;
     std::vector<double> workRMinus;
+    mutable std::vector<double> workGrad2;
 
     bool checkTimedOut()
     {
@@ -1661,12 +1695,33 @@ struct ImplicitODRContext
         for (int j = 0; j < P; ++j)
             (*var_p)[size_t(j)] = pVec[size_t(j)];
         resOut.resize(n);
+        workGrad2.assign(n, 0.0);
+        double maxGrad2 = 0.0;
+        // dF/dx or dF/dy at a data point. Far from the solution F can be so large (a*x with a = 1
+        // on y of 1e-20) that a step of the size of the data is lost in its rounding: then 1e-7.
+        auto slope = [this](double &var, double value, double h) {
+            double result = 0.0;
+            for (;; h = 1e-7) {
+                var = value + h;
+                const double Fp = parser->Eval();
+                var = value - h;
+                const double Fm = parser->Eval();
+                var = value;
+                if (!std::isfinite(Fp) || !std::isfinite(Fm))
+                    return result;
+                result = (Fp - Fm) / (2.0 * h);
+                if (h >= 1e-7
+                    || std::abs(Fp - Fm) > 1e4 * std::numeric_limits<double>::epsilon()
+                                    * std::max(std::abs(Fp), std::abs(Fm)))
+                    return result;
+            }
+        };
         try {
             for (size_t i = 0; i < n; ++i) {
                 double xi = (*X)[i];
                 double yi = (*Y)[i];
-                double hx = std::max(1e-7, 1e-6 * std::abs(xi));
-                double hy = std::max(1e-7, 1e-6 * std::abs(yi));
+                double hx = std::max(1e-7 * extentX, 1e-6 * std::abs(xi));
+                double hy = std::max(1e-7 * extentY, 1e-6 * std::abs(yi));
 
                 *var_x = xi;
                 *var_y = yi;
@@ -1676,25 +1731,20 @@ struct ImplicitODRContext
                     continue;
                 }
 
-                *var_x = xi + hx;
-                double Fxp = parser->Eval();
-                *var_x = xi - hx;
-                double Fxm = parser->Eval();
-                double Fx = (std::isfinite(Fxp) && std::isfinite(Fxm))
-                        ? ((Fxp - Fxm) / (2.0 * hx))
-                        : 0.0;
+                const double Fx = slope(*var_x, xi, hx);
+                const double Fy = slope(*var_y, yi, hy);
 
-                *var_x = xi;
-                *var_y = yi + hy;
-                double Fyp = parser->Eval();
-                *var_y = yi - hy;
-                double Fym = parser->Eval();
-                double Fy = (std::isfinite(Fyp) && std::isfinite(Fym))
-                        ? ((Fyp - Fym) / (2.0 * hy))
-                        : 0.0;
-
-                double gradNorm = std::sqrt(Fx * Fx + Fy * Fy + 1e-16);
-                double r = F0 / gradNorm;
+                resOut[i] = F0;
+                workGrad2[i] = Fx * Fx + Fy * Fy;
+                maxGrad2 = std::max(maxGrad2, workGrad2[i]);
+            }
+            // The small term keeps points with a vanishing gradient finite; it is measured
+            // against the gradients of F, which go with the units of the data.
+            const double tiny = 1e-16 * std::min(1.0, maxGrad2);
+            for (size_t i = 0; i < n; ++i) {
+                if (resOut[i] == 1e25)
+                    continue;
+                const double r = resOut[i] / std::sqrt(workGrad2[i] + tiny);
                 resOut[i] = std::isfinite(r) ? r : 1e25;
             }
         } catch (...) {
@@ -1731,12 +1781,27 @@ struct ImplicitODRContext
             double uk = gsl_vector_get(u, k);
             double pk = sl.mapUtoP(uk);
             double dpdu = sl.dPdU(uk);
-            double h = std::max(1e-12, 1e-5 * std::abs(pk));
             const size_t pIdx = size_t(sl.paramIdx);
-            ctx->workPPlus[pIdx] = pk + h;
-            ctx->workPMinus[pIdx] = pk - h;
-            const bool okEval = ctx->evalResiduals(ctx->workPPlus, ctx->workRPlus)
-                    && ctx->evalResiduals(ctx->workPMinus, ctx->workRMinus);
+            // the shorter axis: distances to the curve are of that size when the axes differ
+            const double extent = std::min(ctx->extentX, ctx->extentY);
+            double h = 1e-5 * std::max(std::abs(pk), 0.01 * sl.refScale);
+            if (!(h > 0.0))
+                h = 1e-5 * std::min(1.0, extent);
+            bool okEval = false;
+            for (int tries = 0;; ++tries) {
+                ctx->workPPlus[pIdx] = pk + h;
+                ctx->workPMinus[pIdx] = pk - h;
+                okEval = ctx->evalResiduals(ctx->workPPlus, ctx->workRPlus)
+                        && ctx->evalResiduals(ctx->workPMinus, ctx->workRMinus);
+                // The residuals are distances: a change near the rounding of the data (a centre
+                // at 1e-17) needs a longer step.
+                double change = 0.0;
+                for (size_t i = 0; okEval && i < ctx->n; ++i)
+                    change = std::max(change, std::abs(ctx->workRPlus[i] - ctx->workRMinus[i]));
+                if (!okEval || change >= 1e-12 * extent || tries >= 12)
+                    break;
+                h *= (change > 1e-14 * extent) ? 1e-10 * extent / change : 1e4;
+            }
             ctx->workPPlus[pIdx] = ctx->workP[pIdx];
             ctx->workPMinus[pIdx] = ctx->workP[pIdx];
             if (!okEval)
@@ -2426,8 +2491,13 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
     const auto yMM = std::minmax_element(d_y.begin(), d_y.end());
     const double midX = 0.5 * (*xMM.first + *xMM.second);
     const double midY = 0.5 * (*yMM.first + *yMM.second);
-    const double halfSpanX = std::max(1e-3, 0.5 * (*xMM.second - *xMM.first));
-    const double halfSpanY = std::max(1e-3, 0.5 * (*yMM.second - *yMM.first));
+    const double spanX = *xMM.second - *xMM.first;
+    const double spanY = *yMM.second - *yMM.first;
+    const double anySpan = (std::max(spanX, spanY) > 0.0) ? std::max(spanX, spanY) : 1.0;
+    ctx.extentX = (spanX > 0.0) ? spanX : anySpan;
+    ctx.extentY = (spanY > 0.0) ? spanY : anySpan;
+    const double halfSpanX = std::max(1e-3 * std::min(1.0, anySpan), 0.5 * spanX);
+    const double halfSpanY = std::max(1e-3 * std::min(1.0, anySpan), 0.5 * spanY);
 
     for (int j = 0; j < P; ++j) {
         double v = 1.0;
@@ -2729,7 +2799,8 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
                     double ssrTest = 0.0;
                     for (double rv : rTest)
                         ssrTest += rv * rv;
-                    if (std::abs(ssrTest - ssr) <= 1e-11 * (1.0 + ssr))
+                    if (std::abs(ssrTest - ssr)
+                        <= 1e-11 * (std::min(1.0, double(n) * anySpan * anySpan) + ssr))
                         pOpt[size_t(j)] = flipped;
                 }
             }
@@ -2755,7 +2826,7 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
         geomTss += dx * dx + dy * dy;
     }
     d_has_custom_r2 = true;
-    d_custom_r2 = (geomTss > 1e-30) ? std::max(0.0, 1.0 - ssr / geomTss) : 1.0;
+    d_custom_r2 = (geomTss > 0.0) ? std::max(0.0, 1.0 - ssr / geomTss) : 1.0;
 
     // Trace implicit zero-contour F(x, y; pOpt) = 0 via Marching Squares and plot onto d_graph
     if (!d_suppress_curve_output && d_graph) {
@@ -2763,8 +2834,8 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
         double xMax = *std::max_element(d_x.begin(), d_x.end());
         double yMin = *std::min_element(d_y.begin(), d_y.end());
         double yMax = *std::max_element(d_y.begin(), d_y.end());
-        double xPad = std::max(1e-3, 0.35 * (xMax - xMin));
-        double yPad = std::max(1e-3, 0.35 * (yMax - yMin));
+        double xPad = std::max(1e-3 * std::min(1.0, anySpan), 0.35 * (xMax - xMin));
+        double yPad = std::max(1e-3 * std::min(1.0, anySpan), 0.35 * (yMax - yMin));
         xMin -= xPad;
         xMax += xPad;
         yMin -= yPad;
@@ -2785,7 +2856,7 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
         auto interpEdge = [&](double x1, double y1, double f1, double x2, double y2,
                               double f2) -> QPointF {
             double denom = f1 - f2;
-            double t = (std::abs(denom) > 1e-30) ? (f1 / denom) : 0.5;
+            double t = (denom != 0.0) ? (f1 / denom) : 0.5;
             t = std::max(0.0, std::min(1.0, t));
             // Two secant/bisection refinement steps along the edge
             double ta = 0.0, tb = 1.0, fa = f1, fb = f2;
@@ -2801,7 +2872,7 @@ bool NonLinearFit::fitImplicitODR(const QString &implicitExprFxy, const QStringL
                     fa = fm;
                 }
                 double df = fa - fb;
-                t = (std::abs(df) > 1e-30) ? (ta + (tb - ta) * (fa / df)) : (0.5 * (ta + tb));
+                t = (df != 0.0) ? (ta + (tb - ta) * (fa / df)) : (0.5 * (ta + tb));
                 t = std::max(ta, std::min(tb, t));
             }
             return QPointF(x1 + t * (x2 - x1), y1 + t * (y2 - y1));

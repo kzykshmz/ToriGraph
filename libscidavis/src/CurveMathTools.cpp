@@ -3794,6 +3794,19 @@ static CurveMathTools::EISResult analyzeEISImpl(
     };
 
     if (fitCircuit) {
+        // The seeds and limits below suit |Z| of 0.01 to 1e9 ohm. Data outside (micro-ohm
+        // conductors, other units) is fitted in a unit that is a power of 2, i.e. without rounding.
+        double maxAbsZ = 0.0;
+        for (const EisSample &s : pts)
+            maxAbsZ = std::max(maxAbsZ, std::hypot(s.zRe, s.negZIm));
+        double zUnit = 1.0;
+        if (maxAbsZ > 0.0 && (maxAbsZ < 1e-2 || maxAbsZ > 1e9))
+            zUnit = std::exp2(std::round(std::log2(maxAbsZ / 100.0)));
+        for (EisSample &s : pts) {
+            s.zRe /= zUnit;
+            s.negZIm /= zUnit;
+        }
+
         // Step 1: Taubin (1991) algebraic circle fit on (x = Z', y = -Z'')
         double meanX = 0.0, meanY = 0.0;
         double minRe = pts.front().zRe, maxRe = pts.front().zRe;
@@ -4172,7 +4185,15 @@ static CurveMathTools::EISResult analyzeEISImpl(
                            1.0 / std::max(0.05, res.nCpe));
         res.fPeakHz = 1.0 / (2.0 * M_PI * std::pow(std::max(1e-300, res.rct * res.qCpe),
                                                    1.0 / std::max(0.05, res.nCpe)));
-        res.rmse = std::sqrt(std::max(0.0, bestRss / static_cast<double>(2 * N)));
+        res.rmse = std::sqrt(std::max(0.0, bestRss / static_cast<double>(2 * N))) * zUnit;
+        res.rs *= zUnit;
+        res.rct *= zUnit;
+        res.qCpe /= zUnit;
+        res.cEff /= zUnit;
+        for (EisSample &s : pts) {
+            s.zRe *= zUnit;
+            s.negZIm *= zUnit;
+        }
     } else {
         const double qNaN = std::numeric_limits<double>::quiet_NaN();
         res.rs = qNaN;
@@ -4340,7 +4361,8 @@ static CurveMathTools::EISResult analyzeEISImpl(
                     yHi = std::max(yHi, static_cast<double>(arcNegZIm[k]));
                 }
             }
-            const double rawSpan = std::max({ 1e-6, xHi - xLo, yHi - yLo });
+            const double rawSpan = std::max({ 1e-6 * std::min(1.0, std::max(std::fabs(xLo), std::fabs(xHi))),
+                                              xHi - xLo, yHi - yLo });
             const double isoSpan = rawSpan * 1.16;
             const double xMid = 0.5 * (xLo + xHi);
             const double isoXStart = xMid - 0.5 * isoSpan;
@@ -5706,7 +5728,7 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
         if ((seenAboveOffsetLine || d0 >= 0.0) && d0 >= 0.0 && d1 <= 0.0
             && pts[k + 1].x >= xFoot) {
             const double denom = d0 - d1;
-            const double t = (std::fabs(denom) > 1e-30) ? std::clamp(d0 / denom, 0.0, 1.0) : 0.0;
+            const double t = (denom != 0.0) ? std::clamp(d0 / denom, 0.0, 1.0) : 0.0;
             res.offsetYieldX = pts[k].x + t * (pts[k + 1].x - pts[k].x);
             res.offsetYieldY = pts[k].y + t * (pts[k + 1].y - pts[k].y);
             if (res.offsetYieldY > 0.02 * res.utsY)
@@ -5743,7 +5765,7 @@ CurveMathTools::TensileResult CurveMathTools::analyzeTensile(
                 continue;
             const double epsT = std::log1p(eFrac);
             const double sigT = p.y * (1.0 + eFrac);
-            const double epsP = std::max(0.0, epsT - (sigT / std::max(1e-12, res.youngsModulus)));
+            const double epsP = std::max(0.0, epsT - (sigT / res.youngsModulus));
             trueEps.push_back(epsT);
             trueSig.push_back(sigT);
             plasticEps.push_back(epsP);
@@ -9679,7 +9701,7 @@ void CurveMathTools::showKissingerDialog(ApplicationWindow *app)
                         && readMatSciCell(cF, bestIdx - 1, y0)
                         && readMatSciCell(cF, bestIdx + 1, y2)) {
                         const double denom = 2.0 * (y0 - 2.0 * y1 + y2);
-                        if (std::fabs(denom) > 1e-30 && y0 <= y1 && y2 <= y1) {
+                        if (denom != 0.0 && y0 <= y1 && y2 <= y1) {
                             const double delta = std::clamp((y0 - y2) / denom, -0.5, 0.5);
                             tp = t1 + delta * 0.5 * (t2 - t0);
                         }
@@ -10030,7 +10052,7 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
             gMedian = gAhead[mid];
         }
         const double denom = g0 - g1;
-        const double t = (std::fabs(denom) > 1e-30) ? std::clamp(g0 / denom, 0.0, 1.0) : 0.0;
+        const double t = (denom != 0.0) ? std::clamp(g0 / denom, 0.0, 1.0) : 0.0;
         const double sigEngCross = samples[size_t(i)].sigEng
                 + t * (samples[size_t(i + 1)].sigEng - samples[size_t(i)].sigEng);
         const bool persistent = !gAhead.empty() && gMedian <= 0.0;
@@ -10133,7 +10155,7 @@ CurveMathTools::WorkHardeningResult CurveMathTools::analyzeWorkHardening(
                 sst += (sVec[k] - ms) * (thVec[k] - mt);
             }
             double slopeKM = qNaN, theta0 = qNaN;
-            if (sss > 1e-18) {
+            if (sss > 1e-24 * double(sVec.size()) * ms * ms) {
                 slopeKM = sst / sss;
                 theta0 = mt - slopeKM * ms;
                 if (slopeKM < 0.0 && theta0 > 0.0) {
@@ -11684,9 +11706,10 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
             const double x0 = ttGrid[size_t(pkIdx - 1)];
             const double x1 = ttGrid[size_t(pkIdx)];
             const double x2 = ttGrid[size_t(pkIdx + 1)];
-            const double l0 = std::log(std::max(1e-9, yNet[size_t(pkIdx - 1)]));
-            const double l1 = std::log(std::max(1e-9, yNet[size_t(pkIdx)]));
-            const double l2 = std::log(std::max(1e-9, yNet[size_t(pkIdx + 1)]));
+            const double logFloor = 1e-9 * std::min(1.0, hApex);
+            const double l0 = std::log(std::max(logFloor, yNet[size_t(pkIdx - 1)]));
+            const double l1 = std::log(std::max(logFloor, yNet[size_t(pkIdx)]));
+            const double l2 = std::log(std::max(logFloor, yNet[size_t(pkIdx + 1)]));
             const double denom = (x0 - x1) * (x0 - x2) * (x1 - x2);
             if (std::fabs(denom) > 1e-20) {
                 const double A = (x2 * (l1 - l0) + x1 * (l0 - l2) + x0 * (l2 - l1)) / denom;
@@ -11717,7 +11740,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         for (int k = pkIdx; k > 0; --k) {
             if (yNet[size_t(k - 1)] <= halfH && yNet[size_t(k)] >= halfH) {
                 const double dy = yNet[size_t(k)] - yNet[size_t(k - 1)];
-                const double frac = (dy > 1e-12) ? ((halfH - yNet[size_t(k - 1)]) / dy) : 0.5;
+                const double frac = (dy > 0.0) ? ((halfH - yNet[size_t(k - 1)]) / dy) : 0.5;
                 xLeft = ttGrid[size_t(k - 1)] + frac * (ttGrid[size_t(k)] - ttGrid[size_t(k - 1)]);
                 hasLeft = true;
                 break;
@@ -11730,7 +11753,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
         for (int k = pkIdx; k + 1 < N; ++k) {
             if (yNet[size_t(k + 1)] <= halfH && yNet[size_t(k)] >= halfH) {
                 const double dy = yNet[size_t(k)] - yNet[size_t(k + 1)];
-                const double frac = (dy > 1e-12) ? ((yNet[size_t(k)] - halfH) / dy) : 0.5;
+                const double frac = (dy > 0.0) ? ((yNet[size_t(k)] - halfH) / dy) : 0.5;
                 xRight = ttGrid[size_t(k)] + frac * (ttGrid[size_t(k + 1)] - ttGrid[size_t(k)]);
                 hasRight = true;
                 break;
@@ -11794,7 +11817,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
             const double halfR = hasRight ? xRight - xApex : fwhm0;
             const double shiftWidth = std::max(0.0, std::min(fwhm0, 2.0 * std::min(halfL, halfR)));
             const double maxShift = shiftWidth
-                    * std::min(0.3, 15.0 * localNoiseSigma(pkIdx) / std::max(hApex, 1e-12));
+                    * std::min(0.3, 15.0 * localNoiseSigma(pkIdx)
+                                       / std::max(hApex, std::numeric_limits<double>::min()));
             double stepX = std::min(0.10 * fwhm0, maxShift);
             const double xLo = (halfL > 3.0 * halfR) ? xApex : xApex - maxShift;
             const double xHi = (halfR > 3.0 * halfL) ? xApex : xApex + maxShift;
@@ -11911,7 +11935,7 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
                     const double p1 = prof(k1);
                     if (p1 <= halfP && p0 >= halfP) {
                         const double dy = p0 - p1;
-                        const double frac = (dy > 1e-12) ? ((p0 - halfP) / dy) : 0.5;
+                        const double frac = (dy > 0.0) ? ((p0 - halfP) / dy) : 0.5;
                         xOut = ttGrid[size_t(k0)] + frac * (ttGrid[size_t(k1)] - ttGrid[size_t(k0)]);
                         return true;
                     }
@@ -12002,7 +12026,8 @@ CurveMathTools::XRDAnalysisResult CurveMathTools::analyzeXRD(
             const double halfR = hasR ? xR - xApex3 : w0;
             const double shiftWidth = std::max(0.0, std::min(w0, 2.0 * std::min(halfL, halfR)));
             const double maxShift =
-                    shiftWidth * std::min(0.3, 15.0 * sigmaPk / std::max(hApex3, 1e-12));
+                    shiftWidth * std::min(0.3, 15.0 * sigmaPk
+                                                      / std::max(hApex3, std::numeric_limits<double>::min()));
             const double xLo = (halfL > 3.0 * halfR) ? xApex3 : xApex3 - maxShift;
             const double xHi = (halfR > 3.0 * halfL) ? xApex3 : xApex3 + maxShift;
             const double wLo = std::max(0.5 * avgStep, 0.4 * w0);
@@ -13653,7 +13678,7 @@ static CurveMathTools::VaspPlotResult plotVaspDosImpl(
             num += eMid * rhoMid * de;
             den += rhoMid * de;
         }
-        if (den > 1e-12)
+        if (den > 0.0)
             res.dBandCenterEV = num / den;
     }
 

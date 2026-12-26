@@ -1162,16 +1162,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
                 throwInvalidParams(
                         QStringLiteral("Insufficient data for linear fit on '%1'.").arg(curveTitle));
             }
-            double xMean = 0.0;
-            for (double v : xv)
-                xMean += v;
-            xMean /= double(xv.size());
-            double sxx = 0.0;
-            for (double v : xv) {
-                const double dx = v - xMean;
-                sxx += dx * dx;
-            }
-            if (!std::isfinite(sxx) || sxx <= 1e-30) {
+            const auto xMinMax = std::minmax_element(xv.begin(), xv.end());
+            if (!(*xMinMax.first < *xMinMax.second)) {
                 throwInvalidParams(
                         QStringLiteral("Linear fit requires at least 2 distinct X values (collinear X = const on '%1').")
                                 .arg(curveTitle));
@@ -2386,8 +2378,13 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         double yMean = std::accumulate(yv.begin(), yv.end(), 0.0) / double(yv.size());
         auto [xMinIt, xMaxIt] = std::minmax_element(xv.begin(), xv.end());
         auto [yMinIt, yMaxIt] = std::minmax_element(yv.begin(), yv.end());
-        double rxGuess = std::max(1e-6, 0.5 * (*xMaxIt - *xMinIt));
-        double ryGuess = std::max(1e-6, 0.5 * (*yMaxIt - *yMinIt));
+        double rxGuess = 0.5 * (*xMaxIt - *xMinIt);
+        double ryGuess = 0.5 * (*yMaxIt - *yMinIt);
+        const double minGuess = (std::max(rxGuess, ryGuess) > 0.0)
+                ? 1e-6 * std::min(1.0, std::max(rxGuess, ryGuess))
+                : 1e-6;
+        rxGuess = std::max(minGuess, rxGuess);
+        ryGuess = std::max(minGuess, ryGuess);
         double rGuess = 0.5 * (rxGuess + ryGuess);
 
         const QString rawModelStr = params.contains(QStringLiteral("model"))
@@ -2481,7 +2478,7 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (resolvedModel == QStringLiteral("circle") && resVec.size() >= 3) {
                 const double xc = resVec[0];
                 const double yc = resVec[1];
-                const double rAbs = std::max(1e-12, std::abs(resVec[2]));
+                const double rAbs = std::abs(resVec[2]);
                 paramFormulas << QStringLiteral("(%1)+(%2)*cos(t)")
                                          .arg(xc, 0, 'g', 15)
                                          .arg(rAbs, 0, 'g', 15)
@@ -2492,8 +2489,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             } else if (resolvedModel == QStringLiteral("ellipse") && resVec.size() >= 5) {
                 const double xc = resVec[0];
                 const double yc = resVec[1];
-                const double aAbs = std::max(1e-12, std::abs(resVec[2]));
-                const double bAbs = std::max(1e-12, std::abs(resVec[3]));
+                const double aAbs = std::abs(resVec[2]);
+                const double bAbs = std::abs(resVec[3]);
                 const double th = resVec[4];
                 const double ct = std::cos(th);
                 const double st = std::sin(th);

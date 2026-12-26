@@ -15,8 +15,13 @@
 #include "Legend.h"
 #include "MultiLayer.h"
 #include "NonLinearFit.h"
+#include "OriginGadgets.h"
 #include "Table.h"
 #include "core/column/Column.h"
+
+#include <QCoreApplication>
+#include <QFile>
+#include <QLibrary>
 
 #include <cmath>
 #include <limits>
@@ -229,6 +234,108 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
                  "223d: the curve leaves out the blank rows");
         check223(g && std::abs(FFT::sourceInterval(g->curve(0)) - 0.01) < 1e-9,
                  "223d: the source interval is the row spacing");
+    }
+
+    // 223e: the Quick Fit gadget finds the same model whatever the units of X and Y are (its lower
+    //       limits for widths, decay times and heights were absolute: 1e-9, 1e-12).
+    {
+        struct ModelCase {
+            RoiGadgetTool::QuickFitModel model;
+            const char *name;
+            double x0; // position or decay time in units of the X scale
+            double (*y)(double);
+        };
+        const ModelCase cases[] = {
+            { RoiGadgetTool::FitGauss, "Gauss", 8.0,
+              [](double x) { return 2.0 + 10.0 * std::exp(-(x - 8.0) * (x - 8.0) / 2.42); } },
+            { RoiGadgetTool::FitLorentz, "Lorentz", 8.0,
+              [](double x) { return 2.0 + 10.0 / (1.0 + (x - 8.0) * (x - 8.0) / 1.3); } },
+            { RoiGadgetTool::FitExpDec1, "ExpDec1", 3.0,
+              [](double x) { return 1.0 + 20.0 * std::exp(-x / 3.0); } },
+            { RoiGadgetTool::FitBoltzmann, "Boltzmann", 9.0,
+              [](double x) { return 10.0 - 9.0 / (1.0 + std::exp((x - 9.0) / 1.1)); } },
+        };
+        const double scales[][2] = { { 1.0, 1.0 },     { 1e-15, 1.0 }, { 1e-9, 1.0 },
+                                     { 1e9, 1.0 },     { 1.0, 1e-15 }, { 1.0, 1e-9 },
+                                     { 1.0, 1e12 },    { 1e-9, 1e-12 } };
+        const int n = 121;
+        int serial = 0;
+        for (const auto &s : scales) {
+            for (const ModelCase &mc : cases) {
+                Table *t = mw->newTable(QStringLiteral("T223e%1").arg(++serial), n, 2);
+                double yMax = 0.0;
+                for (int i = 0; i < n; ++i) {
+                    const double x = 0.125 * i;
+                    // a small ripple instead of noise: an exact fit would hide a wrong error
+                    const double y = mc.y(x) + 0.02 * std::sin(37.0 * x);
+                    yMax = std::max(yMax, y);
+                    t->setCell(i, 0, x * s[0]);
+                    t->setCell(i, 1, y * s[1]);
+                }
+                MultiLayer *ml =
+                        mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+                Graph *g = ml ? ml->activeGraph() : nullptr;
+                RoiGadgetTool *roi =
+                        g ? RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickFit) : nullptr;
+                check223(roi != nullptr, "223e: quick fit gadget attached");
+                if (!roi)
+                    continue;
+                roi->setTargetCurve(t->colName(1));
+                roi->setQuickFitModel(mc.model);
+                roi->setRoiRect(QRectF(0.0, 0.0, 15.0 * s[0], 1.1 * yMax * s[1]));
+                const double r2 = roi->primaryMetric();
+                const double x0 = roi->secondaryMetric() / s[0];
+                if (!(r2 > 0.999) || !(std::abs(x0 - mc.x0) < 0.02)) {
+                    std::cout << "[INFO] 223e " << mc.name << " x*" << s[0] << " y*" << s[1]
+                              << ": R2 " << r2 << ", x0 or t " << x0 << "\n";
+                    check223(false, "223e: the quick fit must not depend on the units");
+                }
+                RoiGadgetTool::clearGadget(g);
+            }
+        }
+        // constant data: a height of 0 leaves the other parameters free
+        for (const ModelCase &mc : cases) {
+            Table *t = mw->newTable(QStringLiteral("T223e%1").arg(++serial), n, 2);
+            for (int i = 0; i < n; ++i) {
+                t->setCell(i, 0, 0.125 * i);
+                t->setCell(i, 1, 5.0);
+            }
+            MultiLayer *ml =
+                    mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Scatter);
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            RoiGadgetTool *roi =
+                    g ? RoiGadgetTool::attachGadget(mw, g, RoiGadgetTool::QuickFit) : nullptr;
+            check223(roi != nullptr, "223e: quick fit gadget attached to constant data");
+            if (!roi)
+                continue;
+            roi->setTargetCurve(t->colName(1));
+            roi->setQuickFitModel(mc.model);
+            roi->setRoiRect(QRectF(0.0, 0.0, 15.0, 6.0));
+            check223(std::isfinite(roi->primaryMetric()) && std::isfinite(roi->secondaryMetric()),
+                     "223e: finite results for constant data");
+            RoiGadgetTool::clearGadget(g);
+        }
+    }
+
+    // 223f: the Exp/Lin plugin accepts values above 1e15 (1/y is then below 1e-15); only a zero
+    //       denominator has no value.
+    {
+        const QString path = QCoreApplication::applicationDirPath()
+                + QStringLiteral("/../fitPlugins/explin/explin");
+        QLibrary lib(path);
+        if (QFile::exists(path + QStringLiteral(".dll")) && lib.load()) {
+            using EvalFn = double (*)(double, double *);
+            auto eval = reinterpret_cast<EvalFn>(lib.resolve("function_eval"));
+            check223(eval != nullptr, "223f: function_eval found");
+            double params[3] = { 0.5, 2e-18, 1e-18 };
+            const double want = std::exp(-0.5) / 3e-18;
+            check223(eval && std::abs(eval(1.0, params) / want - 1.0) < 1e-12,
+                     "223f: the plugin has a value for a small denominator");
+            double zero[3] = { 0.5, 0.0, 1.0 };
+            check223(eval && std::isnan(eval(0.0, zero)), "223f: no value at the pole");
+        } else {
+            std::cout << "[INFO] 223f: explin plugin not built, not checked\n";
+        }
     }
 
     if (g223Failures == 0)
