@@ -839,13 +839,12 @@ bool hasSameAxisTickCollision(Graph *g, Plot *plt, int ax)
     const QwtScaleWidget *sw = plt->axisWidget(ax);
     const QFont axFont = sw ? sw->font() : plt->displayFont(g->axisFont(ax));
     const int rotDeg = g->labelsRotation(ax);
-    const double rotRad = std::abs(double(rotDeg)) * 3.14159265358979323846 / 180.0;
     const bool horizAxis = (ax == QwtPlot::xBottom || ax == QwtPlot::xTop);
 
     struct TickBox
     {
         double posPx = 0.0;
-        double halfSpanPx = 0.0;
+        QSizeF size;
     };
     QVector<TickBox> boxes;
     for (double tv : sdiv->ticks(QwtScaleDiv::MajorTick)) {
@@ -864,19 +863,16 @@ bool hasSameAxisTickCollision(Graph *g, Plot *plt, int ax)
         const double th = (isRichLbl && rotDeg == 0)
                 ? std::max(1.0, lsz.height() - 8.0)
                 : lsz.height();
-        const double spanAlongAxis = horizAxis
-                ? (tw * std::cos(rotRad) + th * std::sin(rotRad))
-                : (th * std::cos(rotRad) + tw * std::sin(rotRad));
-        boxes.append({ px, 0.5 * spanAlongAxis });
+        boxes.append({ px, QSizeF(tw, th) });
     }
     if (boxes.size() < 2)
         return false;
     std::sort(boxes.begin(), boxes.end(),
               [](const TickBox &a, const TickBox &b) { return a.posPx < b.posPx; });
     for (int i = 0; i + 1 < boxes.size(); ++i) {
-        const double gap = (boxes[i + 1].posPx - boxes[i + 1].halfSpanPx)
-                - (boxes[i].posPx + boxes[i].halfSpanPx);
-        if (gap < -1.5)
+        if (tickLabelGapPx(boxes[i + 1].posPx - boxes[i].posPx, boxes[i].size, boxes[i + 1].size,
+                           rotDeg, horizAxis)
+            < -1.5)
             return true;
     }
     return false;
@@ -1525,6 +1521,24 @@ bool safeScaleMapTransform(const QwtScaleMap &map, double val, int &outPx)
 } // namespace
 
 namespace rpc_internal {
+
+double tickLabelGapPx(double distPx, const QSizeF &a, const QSizeF &b, int rotationDeg,
+                      bool horizontalAxis)
+{
+    const double rot = std::abs(double(rotationDeg)) * 3.14159265358979323846 / 180.0;
+    if (rotationDeg == 0)
+        return distPx
+                - 0.5 * (horizontalAxis ? a.width() + b.width() : a.height() + b.height());
+    // shares of the distance across and along the text
+    const double across = std::abs(horizontalAxis ? std::sin(rot) : std::cos(rot));
+    const double along = std::abs(horizontalAxis ? std::cos(rot) : std::sin(rot));
+    double gap = -std::numeric_limits<double>::max();
+    if (across > 1e-6)
+        gap = std::max(gap, distPx - 0.5 * (a.height() + b.height()) / across);
+    if (along > 1e-6)
+        gap = std::max(gap, distPx - std::max(a.width(), b.width()) / along);
+    return gap;
+}
 
 QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJsonObject &params)
 {
@@ -2345,7 +2359,14 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                         }
                         const int maxIntervals =
                                 std::max(2, int(std::floor(axisLenPx / double(maxLblPx + 12))));
-                        const double curStep = g->axisStep(ax);
+                        // Automatic day ticks of a date axis stay automatic (local midnight, see
+                        // Graph::ticksOnLocalDays()): they are thinned by the number of ticks.
+                        const QwtValueList curTicks = sdiv->ticks(QwtScaleDiv::MajorTick);
+                        const bool dayTicks = g->ticksOnLocalDays(ax) && curTicks.size() >= 2
+                                && std::abs(curTicks[1] - curTicks[0]) >= 0.9;
+                        const double curStep = dayTicks
+                                ? std::round(std::abs(curTicks[1] - curTicks[0]))
+                                : g->axisStep(ax);
                         const double minStep = span / double(maxIntervals);
                         const double nextStep = niceCeilAxisStep(
                                 (curStep > 0.0 && minStep <= curStep) ? (curStep * 1.6) : minStep);
@@ -2384,8 +2405,13 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                                 }
                             }
                             if (chosenStep > 0.0 && countMajorTicksForStep(chosenStep) >= 2) {
-                                g->setScale(ax, lo, hi, chosenStep, std::max(2, maxIntervals), 1,
-                                            0, inv);
+                                if (dayTicks)
+                                    g->setScale(ax, lo, hi, 0.0,
+                                                std::max(1, int(std::ceil(span / chosenStep - 1e-6))),
+                                                1, 0, inv);
+                                else
+                                    g->setScale(ax, lo, hi, chosenStep, std::max(2, maxIntervals),
+                                                1, 0, inv);
                                 g->replot();
                                 sdiv = plt->axisScaleDiv(ax);
                                 actionsTaken.append(
@@ -2454,6 +2480,20 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
             for (int li = 0; li < layers.size(); ++li) {
                 Graph *g = layers[li];
                 Plot *plt = g ? g->plotWidget() : nullptr;
+                if (g && plt && g->isPiePlot()) {
+                    for (const QJsonValue &wv : legWarnings) {
+                        const QJsonObject wo = wv.toObject();
+                        if (wo.value(QStringLiteral("layer")).toInt(-1) != li
+                            || wo.value(QStringLiteral("code")).toString()
+                                    != QStringLiteral("LEGEND_CLIPPED"))
+                            continue;
+                        g->placeLegendAnchor(Graph::LegendTopCenter);
+                        actionsTaken.append(
+                                QStringLiteral("Fitted the pie legend of layer %1 to its canvas")
+                                        .arg(li));
+                        break;
+                    }
+                }
                 if (!g || !plt || invokeGraphIsPolarPlot(g) || g->isTernaryPlot() || g->isPiePlot())
                     continue;
 

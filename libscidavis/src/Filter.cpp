@@ -137,7 +137,7 @@ void Filter::setInterval(double from, double to)
                                 tr("Please assign a curve first!"));
         return;
     }
-    setDataFromCurve(d_curve->title().text(), from, to);
+    setDataCurve(d_graph ? d_graph->curveIndex(d_curve) : -1, from, to);
 }
 
 void Filter::setDataCurve(int curve, double start, double end)

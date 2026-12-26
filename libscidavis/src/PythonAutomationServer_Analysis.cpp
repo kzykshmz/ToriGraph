@@ -890,11 +890,13 @@ void requireKnownParamNames(const QStringList &names, const QStringList &pNames,
 
 QStringList defaultDataCurveTitles(Graph *g)
 {
-    QStringList titles = g ? g->dataCurvesList() : QStringList();
+    QStringList titles;
+    const QStringList names = g ? g->dataCurvesList() : QStringList();
     for (int i = 0; g && i < g->curves(); ++i) {
         QwtPlotCurve *c = g->curve(i);
-        if (!c || !titles.contains(c->title().text()))
+        if (!c || !names.contains(g->curveName(i)))
             continue;
+        titles << c->title().text();
         const int first = g->curveIndex(c->title().text());
         if (first != i && !plotsSameData(c, g->curve(first))) {
             throwInvalidParams(

@@ -157,7 +157,20 @@ bool rewriteTitleRef(Graph *g, QString &title,
 {
     if (title.isEmpty())
         return false;
-    const QString cand = mapper(title);
+    QString cand = mapper(title);
+    const QString name = cand.isEmpty() ? title : cand;
+    const int bracket = name.lastIndexOf(QLatin1String(" ["));
+    if (bracket > 0 && name.endsWith(QLatin1Char(']'))) { // "Y column [X column]", see curveName()
+        auto mapped = [&](const QString &col) {
+            const QString m = mapper(col);
+            return m.isEmpty() ? col : m;
+        };
+        QStringList x =
+                name.mid(bracket + 2, name.size() - bracket - 3).split(QStringLiteral(", "));
+        x[0] = mapped(x[0]);
+        cand = (cand.isEmpty() ? mapped(name.left(bracket)) : name.left(bracket))
+                + QStringLiteral(" [") + x.join(QStringLiteral(", ")) + QLatin1Char(']');
+    }
     if (cand.isEmpty() || cand == title)
         return false;
     if (g) {
@@ -3063,8 +3076,12 @@ void RecalcManager::restoreLinksXmlInternal(ApplicationWindow *app, Graph *g, co
             if (oldTbl.isEmpty() || newTbl.isEmpty() || oldTbl == newTbl)
                 return;
             const QString oldPrefix = oldTbl + QLatin1Char('_');
-            if (title.startsWith(oldPrefix))
+            if (title.startsWith(oldPrefix)) {
                 title = newTbl + QLatin1Char('_') + title.mid(oldPrefix.size());
+                const int bracket = title.lastIndexOf(QLatin1String(" [") + oldPrefix);
+                if (bracket > 0 && title.endsWith(QLatin1Char(']'))) // see Graph::curveName()
+                    title.replace(bracket + 2, oldTbl.size(), newTbl);
+            }
         };
 
         const QString origSrcCurveTitle = link.srcCurveTitle;

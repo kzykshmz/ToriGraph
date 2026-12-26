@@ -2879,6 +2879,19 @@ QString Graph::placeLegendAnchor(LegendAnchor anchor, double *outOverlapScore, i
     int cw = d_plot->canvas()->width();
     int ch = d_plot->canvas()->height();
 
+    // The legend of a pie carries the slice names; one wider than the canvas was cut off at the
+    // right edge, so its font is made smaller until it fits.
+    if (isPiePlot() && cw >= 20) {
+        const int blankRight = (leg->frameStyle() == Legend::None && leg->numColumns() <= 1)
+                ? qRound(15.0 * qMax(0.25, d_plot->displayFontScale()))
+                : 0;
+        QFont f = leg->font();
+        while (leg->rect().width() - blankRight > cw && f.pointSizeF() > 6.5) {
+            f.setPointSizeF(f.pointSizeF() - 0.5);
+            leg->setFont(f);
+        }
+    }
+
     const int majLen = d_plot->majorTickLength();
     bool framelessSingleCol =
             (leg->frameStyle() == Legend::None && leg->numColumns() <= 1);

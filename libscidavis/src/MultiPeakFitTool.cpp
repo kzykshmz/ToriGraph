@@ -234,7 +234,7 @@ void MultiPeakFitTool::finalize()
     }
 
     if (graphGuard && d_curve && graphGuard->curveIndex(d_curve) >= 0 && fitGuard) {
-        const QString curveTitle = d_curve->title().text();
+        const QString curveTitle = graphGuard->curveName(graphGuard->curveIndex(d_curve));
         const bool dataOk = fitGuard->setDataFromCurve(curveTitle);
         if (!self)
             return;

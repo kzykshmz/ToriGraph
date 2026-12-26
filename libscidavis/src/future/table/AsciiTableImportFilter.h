@@ -162,11 +162,15 @@ public:
         bool knownUnits = false; //!< Units, and every one of them is in the unit dictionary
         bool anyKnownUnit = false; //!< at least one text above the numbers is in it
         bool labelled = false; //!< Text / Units with a non-unit text above a column of texts
+        bool record = false; //!< Text whose label reads like the labels below ("A1" above "A2")
         bool inlineUnit = false; //!< a cell reads "name (unit)"
     };
     static RowBelowNames classifyRowBelowNames(const QStringList &cells,
                                                const QVector<bool> &isNumber,
-                                               const QVector<ColumnContent> &below);
+                                               const QVector<ColumnContent> &below,
+                                               const QVector<QStringList> &labelsBelow = {});
+    //! Rows of the data that are enough for `labelsBelow`, the cells of each column.
+    static constexpr int kLabelRows = 64;
     //! Shared missing / Excel-error sentinel test ("", "-", "--", "---", "—", "nan", "na",
     //! "n/a", "n.d.", "nd", "null", "#n/a", "#div/0!", "#value!", "#ref!", "#name?", "#num!",
     //! "#null!", "#getting_data", "#spill!", "#calc!", case-insensitive).

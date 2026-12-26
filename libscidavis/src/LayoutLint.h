@@ -46,6 +46,7 @@ struct TextElement
     int axis = -1; //!< QwtPlot axis of an axis title / tick label, else -1
     int markerId = -1; //!< marker key of a legend / annotation, else -1
     QRect rect; //!< box of the drawn text, page px
+    QPolygonF turned; //!< the text itself if it is a tick label at an angle (rect is around it)
     QRect clip; //!< part of the page the widget drawing it can show (page px)
     QString text; //!< the text (shortened), for messages and logs
 };

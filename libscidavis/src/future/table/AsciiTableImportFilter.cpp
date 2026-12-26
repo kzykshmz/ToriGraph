@@ -3575,9 +3575,11 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
 
             // What the columns hold from the block on, for the rule of classifyRowBelowNames()
             QVector<AsciiTableImportFilter::ColumnContent> contentBelow;
+            QVector<QStringList> labelsBelow;
             auto scanContentBelow = [&]() {
                 const int n = std::max(bestFields, bestRawFields);
                 QVector<int> nums(n, 0), texts(n, 0);
+                labelsBelow = QVector<QStringList>(n);
                 int scanned = 0;
                 for (int k = bestStart; k < lines.size() && scanned < 64; ++k) {
                     if (isCommentLineForSep(k, bestSep, true)
@@ -3589,6 +3591,8 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                         rowStats({ sr.rawParts[c] }, num, txt);
                         nums[c] += num;
                         texts[c] += txt;
+                        if (txt > 0)
+                            labelsBelow[c] << sr.rawParts[c];
                     }
                     ++scanned;
                 }
@@ -3607,15 +3611,17 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     cells << f;
                     isNumber << (num == 1);
                 }
-                return AsciiTableImportFilter::classifyRowBelowNames(cells, isNumber, contentBelow);
+                return AsciiTableImportFilter::classifyRowBelowNames(cells, isNumber, contentBelow,
+                                                                     labelsBelow);
             };
 
             // Rows above the block that are data rows by the rule of classifyRowBelowNames() are
             // its first rows when the header is above them: rows without a value ("disp,load /
             // nan,nan / 1,2", written by pandas rolling() / diff()), with their label only ("A1,,",
-            // ",,pause") and the rows with numbers above such a row. At the top of the file, or
-            // under a line of another width, only rows with numbers or "nan" words are data ("Na",
-            // "NA", "null" or a label can be a name). A row of separators only may as well divide
+            // ",,pause"), a label like those below ("A1,broken / A2,300") and the rows with
+            // numbers above such a row. At the top of the file, or under a line of another width,
+            // only rows with numbers or "nan" words are data ("Na", "NA", "null" or a label can be
+            // a name). A row of separators only may as well divide
             // a metadata block from the table: it belongs to the data only under a header at the
             // top of the file.
             {
@@ -3635,7 +3641,7 @@ future::Table *importLabTextDataInternal(const QByteArray &rawBytes, const QStri
                     rowStats(cells, num, txt);
                     // (a row "-,-" is looked at again below the names: it can hold the units)
                     if (num + txt > 0 && row.kind != AsciiTableImportFilter::RowBelowNames::Data
-                        && !isOutlierDataRow(up))
+                        && !row.record && !isOutlierDataRow(up))
                         break;
                     for (const QString &cell : cells) {
                         const QString tok = cell.trimmed();
@@ -5428,9 +5434,36 @@ bool AsciiTableImportFilter::looksLikeUnitCell(const QString &cell, QString *out
     return !cleaned.isEmpty() && isLikelyScientificUnit(cleaned);
 }
 
+namespace {
+//! Same text as one of the labels below, or a text with a number at the same place ("A1" / "A12",
+//! "2024-01-05" / "2024-01-06"). A name above its column ("Alloy" / "A") does not read like that.
+bool readsLikeLabel(const QString &cell, const QStringList &labels)
+{
+    auto shape = [](const QString &s) {
+        QString out;
+        for (const QChar ch : s.trimmed()) {
+            if (ch.isLetter())
+                out += QLatin1Char(ch.isUpper() ? 'A' : 'a');
+            else if (!ch.isDigit())
+                out += ch;
+            else if (!out.endsWith(QLatin1Char('0')))
+                out += QLatin1Char('0');
+        }
+        return out;
+    };
+    const QString cellShape = shape(cell);
+    const bool numbered = cellShape.contains(QLatin1Char('0'));
+    for (const QString &label : labels) {
+        if (label.trimmed() == cell || (numbered && shape(label) == cellShape))
+            return true;
+    }
+    return false;
+}
+} // namespace
+
 AsciiTableImportFilter::RowBelowNames AsciiTableImportFilter::classifyRowBelowNames(
         const QStringList &cells, const QVector<bool> &isNumber,
-        const QVector<ColumnContent> &below)
+        const QVector<ColumnContent> &below, const QVector<QStringList> &labelsBelow)
 {
     static const QRegularExpression dashes(QStringLiteral("^[-\u2013\u2014]+$"));
     RowBelowNames row;
@@ -5459,6 +5492,8 @@ AsciiTableImportFilter::RowBelowNames AsciiTableImportFilter::classifyRowBelowNa
         if (content != ColumnContent::Numbers) {
             anyLabel = true;
             row.labelled = row.labelled || (content == ColumnContent::Texts && !known);
+            row.record = row.record
+                    || (content == ColumnContent::Texts && readsLikeLabel(cell, labelsBelow.value(c)));
             continue;
         }
         ++texts;
@@ -5482,6 +5517,7 @@ AsciiTableImportFilter::RowBelowNames AsciiTableImportFilter::classifyRowBelowNa
         row.kind = anyDash && !anyLabel ? RowBelowNames::Units : RowBelowNames::Data;
         row.knownUnits = row.kind == RowBelowNames::Units;
     }
+    row.record = row.record && row.kind == RowBelowNames::Text;
     return row;
 }
 

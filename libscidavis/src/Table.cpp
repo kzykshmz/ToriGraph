@@ -4275,11 +4275,26 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                     isNumber << (!isMissingToken(cell.trimmed()) && tryParseDouble(cell, dv)
                                  && !std::isnan(dv));
                 }
-                return !isNumber.contains(true)
-                        && AsciiTableImportFilter::classifyRowBelowNames(grid[rIdx], isNumber,
-                                                                         contentBelow)
-                                        .kind
-                        == AsciiTableImportFilter::RowBelowNames::Data;
+                if (isNumber.contains(true))
+                    return false;
+                using Row = AsciiTableImportFilter::RowBelowNames;
+                const auto kind = AsciiTableImportFilter::classifyRowBelowNames(
+                                          grid[rIdx], isNumber, contentBelow)
+                                          .kind;
+                if (kind != Row::Text)
+                    return kind == Row::Data;
+                QVector<QStringList> labels(pastedCols); // the texts in the rows after this one
+                for (int r = rIdx + 1;
+                     r < pastedRows && r <= rIdx + AsciiTableImportFilter::kLabelRows; ++r) {
+                    for (int c = 0; c < pastedCols && c < grid[r].size(); ++c) {
+                        double dv = 0.0;
+                        if (!grid[r][c].trimmed().isEmpty() && !tryParseDouble(grid[r][c], dv))
+                            labels[c] << grid[r][c];
+                    }
+                }
+                return AsciiTableImportFilter::classifyRowBelowNames(grid[rIdx], isNumber,
+                                                                     contentBelow, labels)
+                        .record;
             };
             int headerRows = 0;
             if (row1AnyNum || isRecordWithoutValue(1)) {

@@ -601,6 +601,15 @@ QVector<TextElement> collectElements(MultiLayer *ml, QRect *pageOut)
                 e.axis = a;
                 e.rect = br.translated(swOrigin);
                 e.clip = swRect.intersected(plotRect);
+                if (std::fmod(std::abs(sd->labelRotation()), 90.0) > 1e-3) {
+                    const QSizeF s = QSizeF(lbl.textSize(sw->font())) - QSizeF(2.0, 2.0);
+                    QTransform m;
+                    m.translate(e.rect.x() + 0.5 * e.rect.width(),
+                                e.rect.y() + 0.5 * e.rect.height());
+                    m.rotate(sd->labelRotation());
+                    e.turned = m.map(QPolygonF(
+                            QRectF(-0.5 * s.width(), -0.5 * s.height(), s.width(), s.height())));
+                }
                 e.text = shortText(lbl.text());
                 out.append(e);
             }
@@ -930,6 +939,14 @@ Report check(MultiLayer *ml)
             const QRect inter = visible[i].intersected(visible[j]);
             if (inter.width() < 2 || inter.height() < 2)
                 continue;
+            if (!a.turned.isEmpty() || !b.turned.isEmpty()) {
+                // the boxes around slanted labels overlap long before the labels do
+                auto outline = [](const TextElement &e, const QRect &box) {
+                    return e.turned.isEmpty() ? QPolygonF(QRectF(box)) : e.turned;
+                };
+                if (!outline(a, visible[i]).intersects(outline(b, visible[j])))
+                    continue;
+            }
             const bool aFloat = isFloatingText(a.kind);
             const bool bFloat = isFloatingText(b.kind);
             if (aFloat != bFloat && (isOuterText(a.kind) || isOuterText(b.kind))) {

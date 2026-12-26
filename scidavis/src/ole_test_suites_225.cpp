@@ -11,8 +11,12 @@
 #include "ApplicationWindow.h"
 #include "future/table/AsciiTableImportFilter.h"
 #include "XlsxImport.h"
+#include "DataSetDialog.h"
+#include "IntDialog.h"
 
+#include <QComboBox>
 #include <QDialog>
+#include <QLineEdit>
 #include <QMenu>
 #include <QTimer>
 
@@ -493,6 +497,8 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
             { "date\tdiff\n2024-01-01\tN/A\n2024-01-02\t0.5\n2024-01-03\t1", "[][] 2024-01-01 2024-01-02 2024-01-03" },
             { "試料\tYS\tUTS\nA1\t\t\nA2\t\t\nA3\t310\t355\nA4\t320\t365", "[][][] A1 A2 A3 A4" },
             { "試料\tYS\tUTS\n\tMPa\tMPa\nA1\t\t\nA2\t300\t350\nA3\t310\t355", "[][MPa][MPa] A1 A2 A3" },
+            { "試料\tYS\nA1\t破断\nA2\t300\nA3\t310", "[][] A1 A2 A3" },
+            { "試料\tYS\n\tMPa\nA1\t破断\nA2\t300\nA3\t310", "[][MPa] A1 A2 A3" },
             { "Time\tLoad\ns\tN\n0\t1\n1\t2", "[s][N] 0 1" },
             { "Time\tLoad\n秒\t重さ\n0\t1\n1\t2", "[秒][重さ] 0 1" },
         };
@@ -519,6 +525,282 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
             t->askOnCloseEvent(false);
             app.closeWindow(t);
         }
+        app.saved = true;
+    }
+
+    // 225i: two curves of the same Y column with different X columns stay apart in the analysis
+    // dialogs, in recalculation and in "Add Error Bars"
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        Table *t = table225(app, "Dup225", { "X1", "Y", "X2", "Err" }, { 0, 1, 2, 3, 4 });
+        t->column(2)->setPlotDesignation(SciDAVis::X);
+        for (int r = 0; r < 5; ++r) {
+            t->setCell(r, 1, 2.0 * r);
+            t->setCell(r, 2, 10.0 * r);
+            t->setCell(r, 3, 0.5);
+        }
+        MultiLayer *ml = app.multilayerPlot(t, QStringList() << QStringLiteral("Dup225_Y"),
+                                            Graph::Scatter, 0, -1, QStringLiteral("Dup225_X1"));
+        Graph *g = ml->activeGraph();
+        g->insertCurve(t, QStringLiteral("Dup225_X2"), QStringLiteral("Dup225_Y"), Graph::Scatter);
+        app.activateSubWindow(ml);
+        check225(g->curves() == 2, "225i: two curves on the graph");
+        auto comboWithTwo = [](QWidget *dlg) -> QComboBox * {
+            for (QComboBox *b : dlg->findChildren<QComboBox *>()) {
+                if (b->count() == 2 && b->itemText(0) == QLatin1String("Dup225_Y"))
+                    return b;
+            }
+            return nullptr;
+        };
+        auto lastSlope = [g]() {
+            const QwtPlotCurve *f = g->curve(g->curves() - 1);
+            const int n = f ? int(f->dataSize()) : 0;
+            return n < 2 ? 0.0 : (f->y(n - 1) - f->y(0)) / (f->x(n - 1) - f->x(0));
+        };
+        auto isClose = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+
+        { // the integration limits follow the chosen curve
+            IntDialog dlg(&app);
+            dlg.setGraph(g);
+            QComboBox *box = comboWithTwo(&dlg);
+            check225(box && box->itemText(0) != box->itemText(1),
+                     "225i: the two curves have different names in the dialog");
+            if (box) {
+                box->setCurrentIndex(1);
+                emit box->activated(box->currentText());
+                const QList<QLineEdit *> edits = dlg.findChildren<QLineEdit *>();
+                bool found = false;
+                for (QLineEdit *e : edits)
+                    found = found || isClose(QLocale().toDouble(e->text()), 40.0);
+                check225(found, "225i: the upper limit is that of the second curve");
+            }
+        }
+        { // the fit runs on the chosen curve and its link recalculates the same curve
+            DataSetDialog dlg(QStringLiteral("Curve"), &app);
+            dlg.setGraph(g);
+            dlg.setOperationType(QStringLiteral("fitLinear"));
+            QComboBox *box = comboWithTwo(&dlg);
+            if (box)
+                box->setCurrentIndex(1);
+            dlg.accept();
+            check225(g->curves() == 3 && isClose(lastSlope(), 0.2),
+                     "225i: the linear fit must use the second curve");
+            RecalcManager *mgr = RecalcManager::instance(&app);
+            t->setColName(2, QStringLiteral("X9"));
+            for (int r = 0; r < 5; ++r)
+                t->setCell(r, 1, 4.0 * r);
+            g->updateCurvesData(t, QStringLiteral("Dup225_Y"));
+            mgr->recalculateAll(g);
+            check225(isClose(lastSlope(), 0.4),
+                     "225i: the recalculation must stay on the second curve");
+            const QString xml = mgr->saveLinksXmlForGraph(g);
+            check225(xml.contains(QLatin1String("Dup225_X9")),
+                     "225i: the link names the second curve after a rename");
+        }
+        { // Filter::setInterval() keeps the curve
+            LinearFit fit(&app, g, g->analysableCurvesList().value(1));
+            fit.setInterval(0.0, 20.0);
+            fit.fit();
+            check225(fit.results().size() == 2 && isClose(fit.results()[1], 0.4),
+                     "225i: a new interval must not switch the curve");
+        }
+        { // the error bars go to the chosen curve
+            const int before = g->curves();
+            app.defineErrorBars(g->analysableCurvesList().value(1), QStringLiteral("Dup225_Err"),
+                                QwtErrorPlotCurve::Vertical);
+            auto *er = dynamic_cast<QwtErrorPlotCurve *>(g->curve(g->curves() - 1));
+            check225(g->curves() == before + 1 && er && er->masterCurve() == g->curve(1),
+                     "225i: error bars must belong to the second curve");
+        }
+        { // one curve per Y column: the name is the column, as before
+            check225(g->analysableCurvesList().value(0) == QLatin1String("Dup225_Y"),
+                     "225i: the first curve keeps its plain name");
+            g->removeCurve(0);
+            check225(g->analysableCurvesList().value(0) == QLatin1String("Dup225_Y"),
+                     "225i: a single curve has its plain name");
+        }
+        app.saved = true;
+    }
+
+    // 225j: a first record with a word instead of a number ("A1 | broken") is data, not a name /
+    // comment row; metadata and group headers above the names stay above them
+    {
+        const char *const cases[][2] = {
+            { "Name\tYS\nA1\tbroken\nA2\t310\nA3\t305", "Name: A1 A2 A3; YS: broken 310 305" },
+            { "Name\tYS\tUTS\nA1\tbroken\t\nA2\t310\t350\nA3\t305\t345",
+              "Name: A1 A2 A3; YS: broken 310 305; UTS: - 350 345" },
+            { "Name\tYS\tUTS\nA1\tbroken\tbroken\nA2\tbroken\tOVER\nA3\t305\t345\nA4\t306\t346",
+              "Name: A1 A2 A3 A4; YS: broken broken 305 306; UTS: broken OVER 345 346" },
+            { "Name\tTemper\tYS\nA1\tT6\tbroken\nA2\tT6\t310\nA3\tT7\t305",
+              "Name: A1 A2 A3; Temper: T6 T6 T7; YS: broken 310 305" },
+            { "試料\t強度\n\tMPa\nA1\t破断\nA2\t300\nA3\t310",
+              "試料: A1 A2 A3; 強度[MPa]: 破断 300 310" },
+            { "Column1\tColumn2\nA1\t300\nA2\t310\nA3\t320",
+              "Column1: A1 A2 A3; Column2: 300 310 320" },
+            { "Operator\tTanaka\nAlloy\tYS\nA\t300\nB\t310\nC\t320",
+              "Alloy: A B C; YS: 300 310 320" },
+            { "Operator\tTanaka\nSample\tAl7075\nAlloy\tYS\nA\t300\nB\t310\nC\t320",
+              "Alloy: A B C; YS: 300 310 320" },
+            { "Tensile\tTensile\tTensile\nAlloy\tYS\tUTS\nA\t300\t2\nB\t310\t3",
+              "Alloy: A B; YS: 300 310; UTS: 2 3" },
+        };
+        for (const auto &c : cases) {
+            XlsxImport::Sheet sheet;
+            for (const QString &line : QString::fromUtf8(c[0]).split(QLatin1Char('\n'))) {
+                QVector<XlsxImport::Cell> row;
+                for (const QString &f : line.split(QLatin1Char('\t'))) {
+                    XlsxImport::Cell cell;
+                    bool num = false;
+                    cell.number = f.toDouble(&num);
+                    cell.type = num ? XlsxImport::Cell::Number
+                                    : (f.isEmpty() ? XlsxImport::Cell::Empty
+                                                   : XlsxImport::Cell::Text);
+                    if (!num)
+                        cell.text = f;
+                    row << cell;
+                }
+                sheet.columnCount = std::max(sheet.columnCount, int(row.size()));
+                sheet.rows << row;
+            }
+            QList<Column *> cols = XlsxImport::sheetToColumns(sheet, false, nullptr, 0);
+            const QString xlsx = dumpCols225(cols);
+            qDeleteAll(cols);
+            cols.clear();
+            std::unique_ptr<future::Table> t(AsciiTableImportFilter::importLabTextData(
+                    QByteArray(c[0]) + '\n', QStringLiteral("Rec"), QStringLiteral("a.tsv"),
+                    QString(), QString(), -1, 0));
+            for (int i = 0; t && i < t->columnCount(); ++i)
+                cols << t->column(i);
+            const QString text = dumpCols225(cols);
+            const QString want = QString::fromUtf8(c[1]);
+            if (xlsx != want || (text != want && !want.startsWith(QLatin1String("Alloy"))))
+                std::cerr << "  [225j] " << c[0] << "\n    want " << c[1] << "\n    xlsx "
+                          << xlsx.toStdString() << "\n    text " << text.toStdString() << std::endl;
+            check225(xlsx == want, "225j: records of a worksheet");
+            // (the text filter reads these metadata / group rows as the names)
+            const bool metadata = want.startsWith(QLatin1String("Alloy"));
+            check225(metadata || text == want, "225j: records of a text file");
+        }
+    }
+
+    // 225k: automatic ticks of a date axis stand on local midnight when its labels hide the time
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        const int n = 12;
+        Table *t = app.newTable(QStringLiteral("Dates225"), n, 2);
+        const QDate first(2026, 12, 20);
+        auto *days = new Column(QStringLiteral("day"), SciDAVis::ColumnMode::DateTime);
+        for (int r = 0; r < n; ++r)
+            days->setDateTimeAt(r, QDateTime(first.addDays(r), QTime(0, 0)));
+        days->setPlotDesignation(SciDAVis::X);
+        t->d_future_table->removeColumns(0, 1);
+        t->d_future_table->insertColumns(0, QList<Column *>() << days);
+        t->setColName(1, QStringLiteral("y"));
+        for (int r = 0; r < n; ++r)
+            t->setCell(r, 1, r);
+        MultiLayer *ml = app.multilayerPlot(t, QStringList() << QStringLiteral("Dates225_y"),
+                                            Graph::Line);
+        Graph *g = ml->activeGraph();
+        const int ax = QwtPlot::xBottom;
+        auto setFormat = [&](const char *format) {
+            g->setLabelsDateTimeFormat(ax, Graph::AxisType::DateTime,
+                                       QStringLiteral("2026-12-20T00:00:00;")
+                                               + QLatin1String(format));
+            g->replot();
+        };
+        auto ticks = [&]() { return g->plotWidget()->axisScaleDiv(ax)->ticks(QwtScaleDiv::MajorTick); };
+        auto localTime = [](double jd) {
+            return QDateTime::fromMSecsSinceEpoch(std::llround((jd - 2440587.5) * 86400000.0));
+        };
+        auto allAtMidnight = [&]() {
+            const QwtValueList v = ticks();
+            bool ok = v.size() >= 2;
+            for (double x : v)
+                ok = ok && localTime(x).time() == QTime(0, 0);
+            if (!ok) {
+                std::cerr << "  [225k]";
+                for (double x : v)
+                    std::cerr << ' ' << localTime(x).toString(Qt::ISODate).toStdString();
+                std::cerr << std::endl;
+            }
+            return ok;
+        };
+        const double lo = 2440587.5
+                + QDateTime(first.addDays(1), QTime(6, 0)).toMSecsSinceEpoch() / 86400000.0;
+
+        setFormat("yyyy-MM-dd");
+        check225(allAtMidnight(), "225k: ticks of an autoscaled axis");
+        check225(g->plotWidget()->axisScaleDraw(ax)->label(g->curve(0)->x(5)).text()
+                         == QLatin1String("2026-12-25"),
+                 "225k: labels");
+        const QwtValueList top = g->plotWidget()->axisScaleDiv(QwtPlot::xTop)->ticks(
+                QwtScaleDiv::MajorTick);
+        check225(top == ticks(), "225k: the opposite axis has the same ticks");
+        g->setScale(ax, lo, lo + 7.0, 0.0, 8, 1);
+        const QwtScaleDiv fixedDiv = *g->plotWidget()->axisScaleDiv(ax);
+        check225(allAtMidnight() && ticks().size() == 7, "225k: automatic ticks in a fixed range");
+        check225(fixedDiv.lowerBound() == lo && fixedDiv.upperBound() == lo + 7.0,
+                 "225k: the range stays as set");
+        check225(g->effectiveMajorStep(ax) == 0.0, "225k: automatic ticks are not saved as a step");
+        MultiLayer *copy = qobject_cast<MultiLayer *>(app.clone(ml));
+        check225(copy && copy->activeGraph()
+                         && copy->activeGraph()->plotWidget()->axisScaleDiv(ax)->ticks(
+                                    QwtScaleDiv::MajorTick) == ticks(),
+                 "225k: a copy of the graph has the same ticks");
+        g->setScale(ax, lo + 7.0, lo, 0.0, 8, 1, 0, true);
+        check225(allAtMidnight(), "225k: reversed axis");
+        // the coarser ticks of auto_layout, and the project read back
+        g->setScale(ax, lo, lo + 60.0, 0.0, 30, 1);
+        const int fine = ticks().size();
+        auto rpc = [&app](const char *method, const QJsonObject &params) {
+            QJsonObject request;
+            request[QStringLiteral("jsonrpc")] = QStringLiteral("2.0");
+            request[QStringLiteral("id")] = 1;
+            request[QStringLiteral("method")] = QLatin1String(method);
+            request[QStringLiteral("params")] = params;
+            const QJsonObject reply = app.pythonAutomationServer()->handleRpcRequest(request);
+            QCoreApplication::processEvents();
+            check225(!reply.contains(QStringLiteral("error")), method);
+        };
+        rpc("graph.auto_layout",
+            QJsonObject{ { QStringLiteral("graph"), ml->name() },
+                         { QStringLiteral("allow_page_resize"), false } });
+        check225(ticks().size() < fine && allAtMidnight(), "225k: ticks after auto_layout");
+        g->setScale(ax, lo, lo + 0.5, 0.0, 8, 1);
+        const QwtValueList hours = ticks();
+        check225(hours.size() >= 3 && std::abs(hours[1] - hours[0]) < 0.2,
+                 "225k: ticks shorter than a day are unchanged");
+        // a step the user has set and labels with the time stay as they are
+        g->setScale(ax, lo, lo + 7.0, 1.0, 8, 1);
+        g->replot();
+        check225(ticks().value(0) == std::ceil(lo), "225k: ticks with a step of the user");
+        setFormat("yyyy-MM-dd hh:mm");
+        g->setScale(ax, lo, lo + 7.0, 0.0, 8, 1);
+        g->replot();
+        check225(ticks().value(0) == std::ceil(lo), "225k: ticks with the time in the labels");
+        setFormat("yyyy-MM-dd");
+        check225(allAtMidnight(), "225k: ticks after the time is taken out of the labels");
+        const QwtValueList saved = ticks();
+        QTemporaryDir dir;
+        const QJsonObject path{ { QStringLiteral("path"),
+                                  dir.filePath(QStringLiteral("dates.sciprj")) },
+                                { QStringLiteral("force"), true } };
+        rpc("app.save_project", path);
+        rpc("app.open_project", path); // deletes ml and g
+        ml = nullptr;
+        for (MyWidget *w : app.windowsList()) {
+            if (auto *plot = qobject_cast<MultiLayer *>(w); plot && plot->activeGraph()
+                && plot->activeGraph()->curves() > 0)
+                ml = plot;
+        }
+        g = ml ? ml->activeGraph() : nullptr;
+        if (g)
+            g->replot();
+        check225(g && ticks() == saved, "225k: the same ticks after reopening");
         app.saved = true;
     }
 
