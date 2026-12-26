@@ -3651,18 +3651,22 @@ bool computeFsdSpectrum(const std::vector<double> &xs, const std::vector<double>
     yLeft /= static_cast<double>(nEdge);
     xRight /= static_cast<double>(nEdge);
     yRight /= static_cast<double>(nEdge);
-    const double baseSlope = (std::fabs(xRight - xLeft) > 1e-30)
+    const double baseSlope = (xRight != xLeft)
             ? ((yRight - yLeft) / (xRight - xLeft))
             : 0.0;
     auto evalBase = [&](double xv) { return yLeft + baseSlope * (xv - xLeft); };
 
     std::vector<double> detrended(static_cast<size_t>(n), 0.0);
     double origNetArea = 0.0;
+    double absArea = 0.0;
     for (int i = 0; i < n; ++i)
         detrended[static_cast<size_t>(i)] = ys[static_cast<size_t>(i)] - evalBase(xs[static_cast<size_t>(i)]);
     for (int i = 0; i + 1 < n; ++i) {
-        origNetArea += 0.5 * (detrended[static_cast<size_t>(i)] + detrended[static_cast<size_t>(i + 1)])
+        const double strip = 0.5
+                * (detrended[static_cast<size_t>(i)] + detrended[static_cast<size_t>(i + 1)])
                 * (xs[static_cast<size_t>(i + 1)] - xs[static_cast<size_t>(i)]);
+        origNetArea += strip;
+        absArea += std::fabs(strip);
     }
 
     const int pad = std::max(32, n / 2);
@@ -3721,7 +3725,7 @@ bool computeFsdSpectrum(const std::vector<double> &xs, const std::vector<double>
         fsdArea += 0.5 * (fsdNet[static_cast<size_t>(i)] + fsdNet[static_cast<size_t>(i + 1)])
                 * (xs[static_cast<size_t>(i + 1)] - xs[static_cast<size_t>(i)]);
     }
-    if (std::fabs(origNetArea) > 1e-12 && std::fabs(fsdArea) > 1e-12
+    if (std::fabs(origNetArea) > 1e-12 * absArea && std::fabs(fsdArea) > 1e-12 * absArea
         && (origNetArea * fsdArea > 0.0)) {
         const double ratio = origNetArea / fsdArea;
         if (ratio >= 0.80 && ratio <= 1.25) {
@@ -4281,6 +4285,10 @@ void AdvancedSignalProc::showFourierSelfDeconvolveDialog(ApplicationWindow *app,
     QComboBox *cbCurve = new QComboBox(dlgGuard.ptr.data());
     cbCurve->addItems(curves);
 
+    QDoubleSpinBox *sbGamma = new QDoubleSpinBox(dlgGuard.ptr.data());
+    sbGamma->setRange(1e-9, 1e12);
+    sbGamma->setDecimals(6);
+
     auto estimateDefaultGamma = [&](const QString &cname) {
         if (!gSafe)
             return 10.0;
@@ -4290,12 +4298,15 @@ void AdvancedSignalProc::showFourierSelfDeconvolveDialog(ApplicationWindow *app,
             return 10.0;
         const double span = std::fabs(xs.back() - xs.front());
         const double dx = span / static_cast<double>(xs.size() - 1);
+        // Three digits below the point spacing: gamma ~ 1e-8 (X in m or s) must not become 0.
+        if (dx > 0.0 && std::isfinite(dx)) {
+            const int decimals = std::clamp(3 - static_cast<int>(std::floor(std::log10(dx))), 6, 60);
+            sbGamma->setDecimals(decimals);
+            sbGamma->setRange(std::min(1e-9, 1e-3 * dx), std::max(1e12, 10.0 * span));
+        }
         return std::max(4.0 * dx, 0.04 * span);
     };
 
-    QDoubleSpinBox *sbGamma = new QDoubleSpinBox(dlgGuard.ptr.data());
-    sbGamma->setRange(1e-9, 1e12);
-    sbGamma->setDecimals(6);
     sbGamma->setValue(estimateDefaultGamma(curves.first()));
 
     QDoubleSpinBox *sbK = new QDoubleSpinBox(dlgGuard.ptr.data());

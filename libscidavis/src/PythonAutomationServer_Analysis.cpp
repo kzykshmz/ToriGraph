@@ -4203,18 +4203,26 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         QString curveTitle;
         resolveGraphAndCurveOrAutoPlot(d_app, params, ml, g, curveTitle);
         requireCurveMinPoints(g, curveTitle, 4, QStringLiteral("signal.fsd"));
-        const double gamma = params.contains(QStringLiteral("fwhm"))
-                ? std::max(1e-6, optionalJsonFiniteDouble(params, QStringLiteral("fwhm"), 5.0, 1e6))
-                : std::max(1e-6, optionalJsonFiniteDouble(params, QStringLiteral("gamma"), 5.0, 1e6));
+        const QString gammaKey = params.contains(QStringLiteral("fwhm")) ? QStringLiteral("fwhm")
+                                                                         : QStringLiteral("gamma");
+        const double gamma = optionalJsonFiniteDouble(params, gammaKey, 5.0);
+        if (!(gamma > 0.0)) {
+            throwInvalidParams(QStringLiteral("signal.fsd: '%1' must be > 0 (in units of X).")
+                                       .arg(gammaKey));
+        }
         double kSharp = 1.8;
         if (params.contains(QStringLiteral("k")) && !params.value(QStringLiteral("k")).isNull()) {
-            kSharp = std::max(1.01, optionalJsonFiniteDouble(params, QStringLiteral("k"), 1.8, 100.0));
+            kSharp = optionalJsonFiniteDouble(params, QStringLiteral("k"), 1.8);
+            if (kSharp < 1.0 || kSharp > 4.0) {
+                throwInvalidParams(
+                        QStringLiteral("signal.fsd: 'k' must be between 1 and 4 (got %1).").arg(kSharp));
+            }
         } else if (params.contains(QStringLiteral("smoothing"))
                    && !params.value(QStringLiteral("smoothing")).isNull()) {
             const double smVal =
                     optionalJsonFiniteDouble(params, QStringLiteral("smoothing"), 0.2, 100.0);
-            kSharp = (smVal > 0.0 && smVal < 1.0) ? std::clamp(1.0 / smVal, 1.05, 8.0)
-                                                  : std::max(1.01, smVal);
+            kSharp = (smVal > 0.0 && smVal < 1.0) ? std::clamp(1.0 / smVal, 1.05, 4.0)
+                                                  : std::clamp(smVal, 1.01, 4.0);
         }
         const QString apodStr =
                 optionalJsonString(params, QStringLiteral("apodization"), QStringLiteral("bessel"))
@@ -4229,6 +4237,8 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
         if (outC)
             undoGuard.commit();
         outResult[QStringLiteral("ok")] = (outC != nullptr);
+        outResult[QStringLiteral("gamma")] = gamma;
+        outResult[QStringLiteral("k")] = kSharp;
         if (outC)
             outResult[QStringLiteral("output_curve")] = outC->title().text();
         return true;

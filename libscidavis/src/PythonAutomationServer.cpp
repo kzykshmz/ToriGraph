@@ -1982,7 +1982,7 @@ extern const ApiMethodCatalogRow kApiCatalogSpecs[] = {
       "Anti-aliased signal downsampling/decimation by an integer factor.",
       "factor:int=4; graph:str=''", "app.decimate(graph=g, factor=5)" },
     { "signal.fsd", "signal", "Session.fsd(*, gamma=5.0, k=1.8, smoothing=None, graph=None)",
-      "Resolution-enhancing Fourier Self-Deconvolution for overlapping IR/Raman bands. k is the narrowing factor; smoothing (0 to 1) sets it as k = 1 / smoothing instead.",
+      "Resolution-enhancing Fourier Self-Deconvolution for overlapping IR/Raman bands. gamma is the Lorentzian FWHM to remove, > 0, in units of X; k is the narrowing factor, 1 to 4; smoothing (0 to 1) sets it as k = 1 / smoothing (at most 4) instead. The result returns the gamma and k that were used.",
       "gamma:float=5.0; k:float=1.8; smoothing:float=null; graph:str=''",
       "app.fsd(graph=g, gamma=2.5)" },
 

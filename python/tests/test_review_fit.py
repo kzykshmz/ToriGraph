@@ -524,3 +524,13 @@ def test_residuals_and_gadget_tables_are_written_in_one_go(tg_app):
     d = tg_app.table(res["table"]).get_data_dict()
     assert len(next(iter(d.values()))) == n
     assert took < 6
+
+
+def test_fsd_refuses_parameters_it_would_change(tg_app):
+    x, y = _unit_data("peaks")
+    g = tg_app.plot_xy(_table(tg_app, x=x, y=y), "x", ["y"]).name
+    res = tg_app.fsd(graph=g, curve=0, gamma=0.4, k=1.5)
+    assert (res["gamma"], res["k"]) == (0.4, 1.5)
+    for bad in ({"gamma": 0.4, "k": 8}, {"gamma": 0.4, "k": 0.5}, {"gamma": -1}, {"gamma": 0}):
+        with pytest.raises(tg.ToriGraphError):
+            tg_app.fsd(graph=g, curve=0, **bad)
