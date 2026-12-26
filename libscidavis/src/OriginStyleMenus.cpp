@@ -636,6 +636,18 @@ void OriginStyleUiManager::buildOriginMenus()
                                                           && d_app->d_graph_inspector_dock->isVisible());
         }
     });
+    connect(d_menu_data, &QMenu::aboutToShow, this, [this]() {
+        if (d_app)
+            d_app->syncDataMenuCurveActions();
+    });
+    connect(d_menu_data, &QMenu::aboutToHide, this, [this]() {
+        if (!d_app)
+            return;
+        // The curve context menu and the command palette share these actions.
+        for (QAction *a : { d_app->actionEditCurveRange, d_app->actionCurveFullRange,
+                            d_app->actionHideCurve, d_app->actionHideOtherCurves })
+            a->setEnabled(true);
+    });
     connect(d_menu_format, &QMenu::aboutToShow, this, [this]() {
         if (d_app)
             d_app->syncGraphPageAndToolbarMenuState();

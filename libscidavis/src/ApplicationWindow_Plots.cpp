@@ -3673,7 +3673,8 @@ void ApplicationWindow::showPlotDialog(int curveKey)
 
 void ApplicationWindow::showCurvePlotDialog()
 {
-    showPlotDialog(actionShowCurvePlotDialog->data().toInt());
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    showPlotDialog(curveActionKey(ml ? ml->activeGraph() : nullptr, actionShowCurvePlotDialog));
 }
 
 void ApplicationWindow::showAllCurves()
@@ -3694,6 +3695,36 @@ void ApplicationWindow::showAllCurves()
     emit modified();
 }
 
+int ApplicationWindow::curveActionKey(Graph *g, const QAction *action) const
+{
+    if (action && action->data().isValid())
+        return action->data().toInt();
+    return g ? g->selectedCurveID() : -1;
+}
+
+void ApplicationWindow::clearCurveActionTargets()
+{
+    for (QAction *a : { actionHideCurve, actionHideOtherCurves, actionRemoveCurve,
+                        actionCurveFullRange, actionEditCurveRange, actionEditFunction,
+                        actionShowCurveWorksheet, actionShowCurvePlotDialog })
+        a->setData(QVariant());
+}
+
+void ApplicationWindow::syncDataMenuCurveActions()
+{
+    clearCurveActionTargets();
+    MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
+    Graph *g = ml ? ml->activeGraph() : nullptr;
+    const int idx = g ? g->selectedCurveIndex() : -1;
+    QwtPlotItem *it = idx >= 0 ? g->plotItem(idx) : nullptr;
+    auto *dc = dynamic_cast<DataCurve *>(it);
+    const bool hasRange = dc && dc->type() != Graph::Function && dc->type() != Graph::ErrorBars;
+    actionHideCurve->setEnabled(it && it->isVisible());
+    actionHideOtherCurves->setEnabled(it != nullptr);
+    actionEditCurveRange->setEnabled(hasRange);
+    actionCurveFullRange->setEnabled(hasRange && !dc->isFullRange());
+}
+
 void ApplicationWindow::hideOtherCurves()
 {
     if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
@@ -3704,12 +3735,15 @@ void ApplicationWindow::hideOtherCurves()
     if (!g)
         return;
 
+    const int keep = g->curveIndex(curveActionKey(g, actionHideOtherCurves));
+    if (keep < 0)
+        return;
+
     const QString before = ml->captureUndoSnapshot();
-    int curveKey = actionHideOtherCurves->data().toInt();
     for (int i = 0; i < g->curves(); i++)
         g->showCurve(i, false);
 
-    g->showCurve(g->curveIndex(curveKey));
+    g->showCurve(keep);
     g->replot();
     ml->pushUndoSnapshot(tr("Hide Other Curves"), before);
     emit modified();
@@ -3725,9 +3759,12 @@ void ApplicationWindow::hideCurve()
     if (!g)
         return;
 
+    const int curve = g->curveIndex(curveActionKey(g, actionHideCurve));
+    if (curve < 0)
+        return;
+
     const QString before = ml->captureUndoSnapshot();
-    int curveKey = actionHideCurve->data().toInt();
-    g->showCurve(g->curveIndex(curveKey), false);
+    g->showCurve(curve, false);
     ml->pushUndoSnapshot(tr("Hide Curve"), before);
     emit modified();
 }
@@ -3742,9 +3779,12 @@ void ApplicationWindow::removeCurve()
     if (!g)
         return;
 
+    const int curve = g->curveIndex(curveActionKey(g, actionRemoveCurve));
+    if (curve < 0)
+        return;
+
     const QString before = ml->captureUndoSnapshot();
-    int curveKey = actionRemoveCurve->data().toInt();
-    g->removeCurve(g->curveIndex(curveKey));
+    g->removeCurve(curve);
     g->updatePlot();
     for (QDialog *dlg : findChildren<QDialog *>()) {
         if (!dlg || dlg->isModal())
@@ -3828,8 +3868,7 @@ void ApplicationWindow::showCurveWorksheet()
     if (!g)
         return;
 
-    int curveKey = actionShowCurveWorksheet->data().toInt();
-    showCurveWorksheet(g, g->curveIndex(curveKey));
+    showCurveWorksheet(g, g->curveIndex(curveActionKey(g, actionShowCurveWorksheet)));
 }
 
 void ApplicationWindow::zoomIn()
@@ -4506,9 +4545,12 @@ void ApplicationWindow::setCurveFullRange()
     if (!g)
         return;
 
+    const int curve = g->curveIndex(curveActionKey(g, actionCurveFullRange));
+    if (curve < 0)
+        return;
+
     const QString before = ml->captureUndoSnapshot();
-    int curveKey = actionCurveFullRange->data().toInt();
-    g->setCurveFullRange(g->curveIndex(curveKey));
+    g->setCurveFullRange(curve);
     ml->pushUndoSnapshot(tr("Change Curve Range"), before);
     emit modified();
 }
@@ -4526,8 +4568,9 @@ void ApplicationWindow::showCurveRangeDialog()
     if (!g)
         return;
 
-    int curveKey = actionEditCurveRange->data().toInt();
-    showCurveRangeDialog(g, g->curveIndex(curveKey));
+    const int curve = g->curveIndex(curveActionKey(g, actionEditCurveRange));
+    if (curve >= 0)
+        showCurveRangeDialog(g, curve);
 }
 
 CurveRangeDialog *ApplicationWindow::showCurveRangeDialog(Graph *g, int curve)
@@ -4557,8 +4600,7 @@ void ApplicationWindow::showFunctionDialog()
     if (!g)
         return;
 
-    int curveKey = actionEditFunction->data().toInt();
-    showFunctionDialog(g, g->curveIndex(curveKey));
+    showFunctionDialog(g, g->curveIndex(curveActionKey(g, actionEditFunction)));
 }
 
 void ApplicationWindow::showFunctionDialog(Graph *g, int curve)

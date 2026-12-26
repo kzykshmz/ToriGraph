@@ -1122,6 +1122,13 @@ public slots:
     void translateCurveHor();
     void translateCurveVert();
 
+    //! Key of the curve a curve action works on: the curve whose context menu is open (stored
+    //! in the action's data()), else the selected curve; -1 without one.
+    int curveActionKey(Graph *g, const QAction *action) const;
+    //! Forget the curve of the last context menu, so that curveActionKey() uses the selection.
+    void clearCurveActionTargets();
+    //! Enable the curve entries of the Data menu for the selected curve.
+    void syncDataMenuCurveActions();
     //! Removes the curve identified by a key stored in the data() of actionRemoveCurve.
     void removeCurve();
     void hideCurve();

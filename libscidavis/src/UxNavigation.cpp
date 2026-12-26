@@ -2523,6 +2523,7 @@ void ApplicationWindow::buildGraphContextMenu(QMenu &cm, MultiLayer *plot, bool 
                                  return;
                              actionRemoveCurve->setData(int(safeG->curveKey(primary)));
                              removeCurve();
+                             actionRemoveCurve->setData(QVariant());
                          });
             cm.addSeparator();
         } else if (markerSel) {
