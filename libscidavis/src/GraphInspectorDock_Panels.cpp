@@ -664,6 +664,9 @@ QWidget *GraphInspectorDock::buildPageLayerInspector()
                     return;
                 applyPageSize();
             });
+    // A half-typed size ("80" on the way to "800") must not resize the page.
+    d_spin_page_w_mm->setKeyboardTracking(false);
+    d_spin_page_h_mm->setKeyboardTracking(false);
     connect(d_spin_page_w_mm, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,
             [applyPageSize](double) { applyPageSize(); });
     connect(d_spin_page_h_mm, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this,

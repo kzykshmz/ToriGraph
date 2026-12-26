@@ -676,8 +676,8 @@ QJsonObject inspectGraphDetailed(MultiLayer *ml, bool includeTicks, bool diagnos
     }
 
     QJsonObject pageObj;
-    pageObj[QStringLiteral("width")] = safeJsonDouble(ml->pageWidthPhysical());
-    pageObj[QStringLiteral("height")] = safeJsonDouble(ml->pageHeightPhysical());
+    pageObj[QStringLiteral("width")] = safeJsonDouble(ml->currentPageSize().width());
+    pageObj[QStringLiteral("height")] = safeJsonDouble(ml->currentPageSize().height());
     pageObj[QStringLiteral("unit")] = pageUnitToString(ml->pageUnit());
     pageObj[QStringLiteral("dpi")] = ml->pageDpi();
     const QWidget *canvasContainer = ml->canvasWidget() ? ml->canvasWidget() : ml;
@@ -6181,9 +6181,9 @@ bool dispatchPlotAndLayerMethod(ApplicationWindow *d_app, const QString &method,
     if (method == QStringLiteral("graph.set_page_size")) {
         MultiLayer *ml = resolveMultiLayer(d_app, params);
         const double w = optionalJsonFiniteDouble(params, QStringLiteral("width"),
-                                                  ml->pageWidthPhysical(), 10000.0);
+                                                  ml->currentPageSize().width(), 10000.0);
         const double h = optionalJsonFiniteDouble(params, QStringLiteral("height"),
-                                                  ml->pageHeightPhysical(), 10000.0);
+                                                  ml->currentPageSize().height(), 10000.0);
         if (w <= 0.0 || h <= 0.0)
             throwInvalidParams(QStringLiteral("Page 'width' and 'height' must be > 0."));
         const MultiLayer::PageUnit unit = params.contains(QStringLiteral("unit"))

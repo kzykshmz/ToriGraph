@@ -206,6 +206,9 @@ public:
     PageUnit pageUnit() const;
     double pageWidthPhysical() const { return d_page_width_val; }
     double pageHeightPhysical() const { return d_page_height_val; }
+    //! The page as it is now, in pageUnit(). A px page follows its window (which may also limit
+    //! it), so its size can differ from the one last set with setPageSizePhysical().
+    QSizeF currentPageSize() const;
     QColor pageBackgroundColor() const { return d_page_bg_color; }
     void setPageBackgroundColor(const QColor &color);
     void fitPageToLayers(int marginPx = 14);

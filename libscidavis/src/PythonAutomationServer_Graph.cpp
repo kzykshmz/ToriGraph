@@ -4500,8 +4500,8 @@ QJsonObject serializeGraphInfo(MultiLayer *ml)
     info[QStringLiteral("cols")] = ml->getCols();
     info[QStringLiteral("page_view_mode")] = ml->pageViewMode();
     info[QStringLiteral("page_zoom")] = safeJsonDouble(ml->pageZoom());
-    info[QStringLiteral("page_width")] = safeJsonDouble(ml->pageWidthPhysical());
-    info[QStringLiteral("page_height")] = safeJsonDouble(ml->pageHeightPhysical());
+    info[QStringLiteral("page_width")] = safeJsonDouble(ml->currentPageSize().width());
+    info[QStringLiteral("page_height")] = safeJsonDouble(ml->currentPageSize().height());
     info[QStringLiteral("page_unit")] = pageUnitToString(ml->pageUnit());
     info[QStringLiteral("page_dpi")] = ml->pageDpi();
     info[QStringLiteral("keep_aspect_ratio")] = ml->keepAspectRatio();

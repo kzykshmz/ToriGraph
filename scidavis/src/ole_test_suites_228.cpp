@@ -463,6 +463,86 @@ void tallDialogs228(ApplicationWindow *w)
     }
 }
 
+// 228h: Page Setup, the Plot Details page tab and the inspector show the page as it is; OK without
+// a change leaves it alone, and a px size that the window does not allow is shown as achieved.
+void pageSize228(ApplicationWindow *w)
+{
+    MultiLayer *ml = samplePlot228(w, QStringLiteral("Page228"));
+    QWidget *canvas = ml->canvasWidget();
+    const QSize before = canvas->size();
+    check228(before != QSize(640, 640), "228h: setup (the page follows the window)");
+    auto shown = [](QDialog *d) {
+        const QList<QDoubleSpinBox *> s = d->findChildren<QDoubleSpinBox *>();
+        return QSizeF(s.value(0)->value(), s.value(1)->value());
+    };
+    auto button = [](QDialog *d, const QString &text) {
+        for (QPushButton *b : d->findChildren<QPushButton *>())
+            if (b->text() == text)
+                return b;
+        return static_cast<QPushButton *>(nullptr);
+    };
+    QSizeF first, typed;
+    QTimer::singleShot(150, w, [&]() {
+        auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!d)
+            return;
+        first = shown(d);
+        if (QPushButton *ok = button(d, MultiLayer::tr("&OK")))
+            ok->click();
+        else
+            d->reject();
+    });
+    ml->showPageSetupDialog();
+    pump228();
+    check228(first == QSizeF(before), "228h: Page Setup does not show the real page size");
+    check228(canvas->size() == before, "228h: OK without a change resized the page");
+
+    PythonAutomationServer srv(w);
+    const QJsonObject page =
+            srv.handleRpcRequest(
+                       QJsonObject{ { "jsonrpc", "2.0" },
+                                    { "id", 1 },
+                                    { "method", "graph.get_info" },
+                                    { "params", QJsonObject{ { "graph", ml->name() } } } })
+                    .value(QStringLiteral("result"))
+                    .toObject();
+    check228(page.value(QStringLiteral("page_width")).toDouble() == before.width()
+                     && page.value(QStringLiteral("page_height")).toDouble() == before.height(),
+             "228h: graph.get_info does not report the real page size");
+
+    GraphInspectorDock *dock = w->graphInspectorDock();
+    auto *pw = dock->findChild<QDoubleSpinBox *>(QStringLiteral("InspectorPageWidth"));
+    auto *ph = dock->findChild<QDoubleSpinBox *>(QStringLiteral("InspectorPageHeight"));
+    dock->setTargetMultiLayer(ml, true);
+    pump228();
+    check228(pw && ph && pw->value() == before.width() && ph->value() == before.height(),
+             "228h: the inspector does not show the real page size");
+
+    QTimer::singleShot(150, w, [&]() {
+        auto *d = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+        if (!d)
+            return;
+        const QList<QDoubleSpinBox *> s = d->findChildren<QDoubleSpinBox *>();
+        s.at(0)->setValue(5000.0);
+        s.at(1)->setValue(400.0);
+        if (QPushButton *apply = button(d, MultiLayer::tr("&Apply")))
+            apply->click();
+        typed = shown(d);
+        d->reject();
+    });
+    ml->showPageSetupDialog();
+    pump228();
+    check228(typed.width() < 5000.0 && typed == QSizeF(canvas->size()),
+             "228h: a size the window limited stays in Page Setup as typed");
+
+    // Page view fixes the page at the size it has.
+    const QSize now = canvas->size();
+    ml->setPageViewMode(true);
+    check228(ml->pageWidthPhysical() == now.width() && ml->pageHeightPhysical() == now.height(),
+             "228h: Page View Mode took another page size");
+    ml->askOnCloseEvent(false);
+}
+
 } // namespace
 
 int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
@@ -490,6 +570,7 @@ int runSuite228ReviewGuiWidgets(ApplicationWindow *mw)
         dataMenu228(w);
         digitizer228(w, lang);
         guideCheckBox228(w);
+        pageSize228(w);
         tallDialogs228(w);
         if (lang == QLatin1String("en"))
             colorAlpha228(w);

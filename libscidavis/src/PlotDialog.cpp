@@ -5264,8 +5264,8 @@ void PlotDialog::syncPageTabFromMultiLayer()
     }
     if (labelPageSize)
         labelPageSize->setText(QStringLiteral("%1 x %2 %3, %4 dpi")
-                                       .arg(d_ml->pageWidthPhysical(), 0, 'f', 2)
-                                       .arg(d_ml->pageHeightPhysical(), 0, 'f', 2)
+                                       .arg(d_ml->currentPageSize().width(), 0, 'f', 2)
+                                       .arg(d_ml->currentPageSize().height(), 0, 'f', 2)
                                        .arg(unitName)
                                        .arg(d_ml->pageDpi()));
     if (labelPageZoom)
