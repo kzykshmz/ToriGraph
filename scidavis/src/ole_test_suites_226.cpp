@@ -881,6 +881,33 @@ void uxdCounts226()
              "226n: _2THETACOUNTS");
 }
 
+//! Saving a preset next to a damaged presets file does not destroy what is in that file.
+void damagedPresets226()
+{
+    QTemporaryDir dir;
+    SettingsIni226 ini;
+    ini.use(dir.filePath("damaged.ini"));
+    const QByteArray framePart = "{\"presets\": [{\"id\": \"a\", \"name\": \"Frame A226\"}, {\"id";
+    const QByteArray stylePart = "{\"presets\": [{\"id\": \"b\", \"name\": \"Style B226\"}, {\"id";
+    check226(writeAll226(Graph::userFramePresetsFilePath(), framePart)
+                     && writeAll226(MultiLayer::userStylePresetsFilePath(), stylePart),
+             "226o: write the damaged files");
+    Graph::UserFramePreset frame;
+    frame.name = QStringLiteral("New 226");
+    MultiLayer::GraphStylePresetSpec style;
+    style.id = QStringLiteral("new226");
+    style.name = QStringLiteral("New 226");
+    check226(Graph::saveUserFramePreset(frame) && MultiLayer::saveStylePreset(style),
+             "226o: save next to a damaged file");
+    check226(framePresets226() == QStringList("New 226") && MultiLayer::findStylePreset("new226", nullptr),
+             "226o: the new presets are not readable");
+    QByteArray all;
+    for (const QFileInfo &fi : QDir(dir.path()).entryInfoList(QDir::Files))
+        all += readAll226(fi.absoluteFilePath());
+    check226(all.contains(framePart), "226o: the damaged frame presets are gone");
+    check226(all.contains(stylePart), "226o: the damaged style presets are gone");
+}
+
 } // namespace
 
 int runSuite226ReviewProjectIo(ApplicationWindow *mw)
@@ -904,6 +931,7 @@ int runSuite226ReviewProjectIo(ApplicationWindow *mw)
     framePresetsTransfer226();
     labDefaultsAfterFirstRun226();
     uxdCounts226();
+    damagedPresets226();
     if (g226Failures == 0)
         std::cout << "[PASS] Suite 226 passed.\n";
     return g226Failures == 0 ? 0 : 1;
