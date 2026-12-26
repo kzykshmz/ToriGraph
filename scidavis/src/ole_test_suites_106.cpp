@@ -725,7 +725,7 @@ int runSuite106NumericsRound3(ApplicationWindow *mw)
         const QJsonObject gr = result(rpc(QStringLiteral("analysis.fit_global"),
                                           QJsonObject{ { "graph", ml2->name() },
                                                        { "model", "ExpDec1" },
-                                                       { "shared", QJsonArray{ "t1" } } }));
+                                                       { "shared", QJsonArray{ "t" } } }));
         std::cout << "[INFO] 106e fit_global ExpDec1: ok " << gr.value("ok").toBool()
                   << ", converged " << gr.value("converged").toBool() << ", message '"
                   << gr.value("convergence_message").toString().toStdString() << "'\n";

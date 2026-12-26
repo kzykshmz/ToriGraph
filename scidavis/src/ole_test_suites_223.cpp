@@ -9,7 +9,10 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "CurveMathTools.h"
+#include "FFT.h"
 #include "Graph.h"
+#include "Legend.h"
 #include "MultiLayer.h"
 #include "NonLinearFit.h"
 #include "Table.h"
@@ -130,6 +133,102 @@ int runSuite223ReviewFitting(ApplicationWindow *mw)
             check223(ok && near223(res, ref, 1e-3),
                      "223a: bounded implicit fit must find the solution inside the box");
         }
+    }
+
+    // 223b: the global fit in very wide or very narrow boxes and on very small parameters: in
+    //       0..1e15 no value below 13 could be reached, 0..1e-14 counted as a fixed parameter, and
+    //       the difference step 1e-12 was longer than a decay time of 2.5 fs.
+    {
+        const int n = 41;
+        Table *t = mw->newTable(QStringLiteral("T223b"), n, 3);
+        const double inf = std::numeric_limits<double>::infinity();
+        const double cases[][3] = { { 1.0, 0.0, 1e15 },    { 1.0, -1e16, 1e16 },
+                                    { 1e-15, -inf, inf },  { 1e-15, 0.0, 1e-14 } };
+        for (const auto &c : cases) {
+            const double unit = c[0];
+            for (int i = 0; i < n; ++i) {
+                const double x = 0.2 * i;
+                t->setCell(i, 0, x * unit);
+                t->setCell(i, 1, 1.0 + 5.0 * std::exp(-x / 2.5));
+                t->setCell(i, 2, 2.0 + 3.0 * std::exp(-x / 2.5));
+            }
+            MultiLayer *ml = mw->multilayerPlot(
+                    t, QStringList() << t->colName(1) << t->colName(2), Graph::Scatter);
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            check223(g && g->curves() == 2, "223b: two-curve graph created");
+            if (!g || g->curves() != 2)
+                return 1;
+            NonLinearFit nlf(mw, g);
+            nlf.setSilent(true);
+            nlf.setParametersList(QStringList{ "y0", "A", "t" });
+            nlf.setFormula(QStringLiteral("y0+A*exp(-x/t)"));
+            nlf.setInitialGuess(0, 0.5);
+            nlf.setInitialGuess(1, 4.0);
+            nlf.setInitialGuess(2, 1.5 * unit);
+            if (std::isfinite(c[1]))
+                nlf.setParameterBounds(2, c[1], c[2]);
+            const bool ok = nlf.fitGlobal(
+                    QStringList{ g->curve(0)->title().text(), g->curve(1)->title().text() },
+                    QVector<bool>{ false, false, true });
+            const std::vector<double> res = nlf.results();
+            const double got = res.size() == 3 ? res[2] / unit : -1.0;
+            std::cout << "[INFO] 223b global t (unit " << unit << ") in [" << c[1] << ", " << c[2]
+                      << "]: ok " << ok << ", t " << got << "\n";
+            check223(ok && nlf.converged() && std::abs(got - 2.5) < 1e-4,
+                     "223b: the global fit must find t = 2.5 units");
+        }
+    }
+
+    // 223c: the result box of the tensile analysis keeps significant digits for stress in GPa
+    //       (0.3 GPa for 0.323 GPa), and the figures in MPa stay as they were.
+    {
+        const int n = 200;
+        Table *t = mw->newTable(QStringLiteral("T223c"), n, 2);
+        for (const double perMPa : { 1.0, 1e-3 }) {
+            t->column(0)->setUnits(QStringLiteral("%"));
+            t->column(1)->setUnits(perMPa == 1.0 ? QStringLiteral("MPa") : QStringLiteral("GPa"));
+            for (int i = 0; i < n; ++i) {
+                const double e = 12.0 * i * i / double((n - 1) * (n - 1)); // %
+                const double s = 456.0 * std::tanh(700.0 * e / 456.0);     // E = 70 GPa
+                t->setCell(i, 0, e);
+                t->setCell(i, 1, s * perMPa);
+            }
+            MultiLayer *ml =
+                    mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+            Graph *g = ml ? ml->activeGraph() : nullptr;
+            if (!g)
+                return 1;
+            const auto res = CurveMathTools::analyzeTensile(mw, g, QString());
+            check223(res.valid, "223c: tensile analysis succeeded");
+            QString text;
+            for (int id : g->textMarkerKeys()) {
+                if (Legend *l = g->textMarker(id))
+                    text += l->text();
+            }
+            const QString want = perMPa == 1.0 ? QStringLiteral("UTS = 456.0 MPa")
+                                               : QStringLiteral("UTS = 0.456 GPa");
+            check223(text.contains(want), "223c: UTS digits in the result box");
+        }
+    }
+
+    // 223d: the interval the FFT dialog proposes for a curve is the spacing of the table rows,
+    //       also when some Y cells are blank (it is what FFT::setSampling() expects).
+    {
+        const int n = 60;
+        Table *t = mw->newTable(QStringLiteral("T223d"), n, 2);
+        for (int i = 0; i < n; ++i) {
+            t->setCell(i, 0, 0.01 * i);
+            if (i != 5 && i != 17 && i != 40)
+                t->setCell(i, 1, std::sin(0.6 * i));
+        }
+        for (int row : { 5, 17, 40 })
+            t->column(1)->setInvalid(row, true);
+        MultiLayer *ml = mw->multilayerPlot(t, QStringList() << t->colName(1), Graph::Line);
+        Graph *g = ml ? ml->activeGraph() : nullptr;
+        check223(g && g->curve(0) && g->curve(0)->dataSize() == n - 3,
+                 "223d: the curve leaves out the blank rows");
+        check223(g && std::abs(FFT::sourceInterval(g->curve(0)) - 0.01) < 1e-9,
+                 "223d: the source interval is the row spacing");
     }
 
     if (g223Failures == 0)
