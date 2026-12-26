@@ -686,6 +686,7 @@ GraphMiniToolbar::GraphMiniToolbar(QWidget *parent)
     d_activation_timer->setInterval(400);
     connect(d_activation_timer, &QTimer::timeout, this, [this]() { d_activating = false; });
     d_background_timer = new QTimer(this);
+    d_background_timer->setObjectName(QStringLiteral("MiniToolbarBackgroundTimer"));
     d_background_timer->setSingleShot(true);
     d_background_timer->setInterval(400);
     connect(d_background_timer, &QTimer::timeout, this, [this]() {

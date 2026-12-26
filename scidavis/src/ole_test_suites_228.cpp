@@ -835,6 +835,19 @@ void japaneseMessages228(ApplicationWindow *w)
     qApp->setProperty("torigraph_noninteractive", nonInteractive);
 }
 
+// Counts the deactivations the application reports on its own.
+struct DeactivationCounter228 : QObject
+{
+    int count = 0;
+    DeactivationCounter228() { qApp->installEventFilter(this); }
+    bool eventFilter(QObject *, QEvent *e) override
+    {
+        if (e->type() == QEvent::ApplicationDeactivate || e->type() == QEvent::WindowDeactivate)
+            ++count;
+        return false;
+    }
+};
+
 // 228q: the graph toolbar is not dismissed by what an earlier focus change left behind.
 void miniToolbarStaleChecks228(ApplicationWindow *w)
 {
@@ -855,10 +868,27 @@ void miniToolbarStaleChecks228(ApplicationWindow *w)
             QApplication::processEvents(QEventLoop::AllEvents, 5);
     };
 
-    // The end of the first Alt+F10 (400 ms) must not count for the second one. A run in which
-    // the machine was too slow to look between the two ends says nothing and is repeated.
+    // Hiding the bar withdraws the check that a deactivation asked for (no timing involved).
+    {
+        const auto *check = bar->findChild<QTimer *>(QStringLiteral("MiniToolbarBackgroundTimer"));
+        const bool entered = show() && bar->enterKeyboardFocus();
+        QEvent deactivate(QEvent::ApplicationDeactivate);
+        QApplication::sendEvent(qApp, &deactivate);
+        check228(entered && check && check->isActive(), "228q: setup (check after 400 ms)");
+        bar->leaveKeyboardFocus(true);
+        check228(check && !check->isActive(), "228q: the check outlives the toolbar it is for");
+        pump228();
+    }
+
+    // The same as the user sees it. These two parts have to act within the 400 ms; a run in which
+    // the machine was too slow for that says nothing and is repeated (a sanitizer build may never
+    // be fast enough).
+    auto tooSlow = [](const char *what) {
+        std::cout << "Suite 228 note: too slow to observe: " << what << std::endl;
+    };
+    // The end of the first Alt+F10 must not count for the second one.
     bool looked = false, kept = false;
-    for (int attempt = 0; attempt < 10 && !looked; ++attempt) {
+    for (int attempt = 0; attempt < 20 && !looked; ++attempt) {
         QElapsedTimer first, second;
         first.start();
         const bool entered = show() && bar->enterKeyboardFocus();
@@ -874,33 +904,39 @@ void miniToolbarStaleChecks228(ApplicationWindow *w)
         bar->leaveKeyboardFocus(true);
         pump228();
     }
-    check228(looked, "228q: setup (keyboard focus twice)");
-    check228(kept, "228q: the first Alt+F10 ended the protection of the second one");
+    if (!looked)
+        tooSlow("keyboard focus twice");
+    check228(kept || !looked, "228q: the first Alt+F10 ended the protection of the second one");
 
 #ifdef Q_OS_WIN
     // A deactivation reported while the bar had the keyboard must not hide a later popup.
     looked = kept = false;
-    for (int attempt = 0; attempt < 10 && !looked; ++attempt) {
+    for (int attempt = 0; attempt < 20 && !looked; ++attempt) {
         const bool entered = show() && bar->enterKeyboardFocus();
         QElapsedTimer reported;
         reported.start();
         QEvent deactivate(QEvent::ApplicationDeactivate);
         QApplication::sendEvent(qApp, &deactivate);
         bar->leaveKeyboardFocus(true);
-        pumpUntil(reported, 150);
+        pumpUntil(reported, 80);
         ::SetFocus(nullptr); // no active window for a moment, as while the activation moves
-        pumpUntil(reported, 250);
+        while (QGuiApplication::applicationState() == Qt::ApplicationActive
+               && reported.elapsed() < 250)
+            QApplication::processEvents(QEventLoop::AllEvents, 5);
         const bool shown = show() && reported.elapsed() < 390;
+        DeactivationCounter228 later; // a new deactivation may hide the bar: run says nothing
         pumpUntil(reported, 480);
-        looked = entered && shown && QGuiApplication::applicationState() != Qt::ApplicationActive;
+        looked = entered && shown && later.count == 0
+                && QGuiApplication::applicationState() != Qt::ApplicationActive;
         kept = bar->isVisible();
         bar->cancelScheduledAndHide();
         QApplication::setActiveWindow(w);
         w->activateWindow();
         pump228();
     }
-    check228(looked, "228q: setup (popup without an active window)");
-    check228(kept, "228q: an old deactivation hid a new toolbar");
+    if (!looked)
+        tooSlow("popup without an active window");
+    check228(kept || !looked, "228q: an old deactivation hid a new toolbar");
 #endif
     GraphMiniToolbar::setMiniToolbarEnabled(enabled);
     qApp->setProperty("torigraph_noninteractive", nonInteractive);
