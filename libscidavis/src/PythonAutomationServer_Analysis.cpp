@@ -2564,17 +2564,23 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             if (pm.hasMatch()) {
                 bool okOrd = false;
                 const qint64 ord = pm.captured(1).toLongLong(&okOrd);
-                if (!okOrd || ord < 0 || ord > 99) {
+                if (!okOrd || ord < 1 || ord > 99) {
                     throwInvalidParams(QStringLiteral(
-                            "Polynomial model '%1' order must be in [0, 99].").arg(m));
+                            "Polynomial model '%1' order must be in [1, 99].").arg(m));
                 }
             }
             models << m;
         }
-        if (models.size() < 2)
+        if (models.isEmpty())
             models = QStringList{ QStringLiteral("ExpDec1"), QStringLiteral("ExpDec2") };
 
-        Table *cmpTbl = Fit::compareModels(d_app, g, curveTitle, models);
+        QStringList unknownModels;
+        Table *cmpTbl = Fit::compareModels(d_app, g, curveTitle, models, 0, &unknownModels);
+        if (!unknownModels.isEmpty())
+            throwInvalidParamsWithAvailable(
+                    QStringLiteral("Unknown model(s) in 'models': %1.")
+                            .arg(unknownModels.join(QStringLiteral(", "))),
+                    NonLinearFit::builtInModelNames());
         if (!cmpTbl)
             throwRpcRuntime(QStringLiteral("Model comparison failed."));
 

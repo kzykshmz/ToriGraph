@@ -159,8 +159,11 @@ public:
     //! Fits every model and ranks the converged fits by AIC. Non-converged fits are listed after
     //! them with no ΔAIC / weight / rank and a note in the "Convergence" column.
     //! maxIterations > 0 caps the iterations of each fit (default: each fitter's own limit).
+    //! Names that are no known model are left out; when unknownModels is given they are listed
+    //! there instead and no table is made.
     static Table *compareModels(ApplicationWindow *app, Graph *g, const QString &curveTitle,
-                                const QStringList &modelNames, int maxIterations = 0);
+                                const QStringList &modelNames, int maxIterations = 0,
+                                QStringList *unknownModels = nullptr);
 
     virtual void guessInitialValues() {};
 

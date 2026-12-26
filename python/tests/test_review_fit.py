@@ -185,3 +185,16 @@ def test_surface_fit_errors_do_not_depend_on_the_units(tg_app):
         if ref is None:
             ref = se
         assert se == pytest.approx(ref, rel=1e-4), scale
+
+
+def test_compare_models_never_drops_a_requested_model(tg_app):
+    x, y = _line()
+    t = _table(tg_app, X=x, Y=y)
+    kw = dict(table=t, x_col="X", y_col="Y")
+    for models in (["Poly0", "Linear"], ["NoSuchModel", "Linear"], ["Poly-3", "Linear"]):
+        with pytest.raises(tg.ToriGraphError) as err:
+            tg_app.compare_models(models=models, **kw)
+        assert models[0] in str(err.value)
+    for models in (["Linear"], ["Linear", "Poly2"]):
+        res = tg_app.compare_models(models=models, **kw)
+        assert sorted(r["Model"] for r in res["comparison"]["data"]) == sorted(models)

@@ -5834,7 +5834,8 @@ MultiLayer *Fit::createResidualPlotWindow()
 }
 
 Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curveTitle,
-                          const QStringList &modelNames, int maxIterations)
+                          const QStringList &modelNames, int maxIterations,
+                          QStringList *unknownModels)
 {
     if (!app || !g || curveTitle.isEmpty() || modelNames.isEmpty())
         return nullptr;
@@ -5881,8 +5882,11 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
         } else if (polyRx.exactMatch(mName)) {
             bool ok = false;
             int ord = polyRx.cap(1).toInt(&ok);
-            if (!ok || ord < 1 || ord > 99)
+            if (!ok || ord < 1 || ord > 99) {
+                if (unknownModels)
+                    *unknownModels << rawName;
                 continue;
+            }
             if (ord == 1)
                 fitter.reset(new LinearFit(app, g));
             else
@@ -5926,6 +5930,8 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
             } else if (mName.compare("ExpGrowth", Qt::CaseInsensitive) == 0) {
                 fitter.reset(new ExponentialFit(app, g, true));
             } else {
+                if (unknownModels)
+                    *unknownModels << rawName;
                 continue;
             }
         }
@@ -5955,7 +5961,7 @@ Table *Fit::compareModels(ApplicationWindow *app, Graph *g, const QString &curve
         evalRows.push_back(row);
     }
 
-    if (evalRows.empty())
+    if (evalRows.empty() || (unknownModels && !unknownModels->isEmpty()))
         return nullptr;
 
     // A non-converged fit is the last iterate, not a minimum: its AIC says nothing about the
