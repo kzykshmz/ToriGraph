@@ -44,6 +44,9 @@ public:
                                    IirDesign design, PassType pass, int order,
                                    double cutoffLowHz, double cutoffHighHz = 0.0,
                                    bool zeroPhase = true, double rippleDb = 1.0);
+    //! Cutoff frequencies iirFilter() accepts for this curve (1e-6 of the sampling rate up to just
+    //! below Nyquist); iirFilter() returns nullptr outside. False: no usable sampling rate.
+    static bool iirCutoffRange(Graph *g, const QString &curveTitle, double &minHz, double &maxHz);
     static Matrix *computeSTFT(ApplicationWindow *app, Graph *g, const QString &curveTitle,
                                int windowSize = 64, int hopSize = 16,
                                bool plotSpectrogram = true);

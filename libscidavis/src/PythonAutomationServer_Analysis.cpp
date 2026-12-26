@@ -3819,6 +3819,22 @@ bool dispatchAnalysisAndSignalMethod(ApplicationWindow *d_app, const QString &me
             throwInvalidParams(
                     QStringLiteral("signal.iir_filter bandpass/bandstop requires 'cutoff_high' (or 'high_cutoff') > 'cutoff'."));
         }
+        double minHz = 0.0, maxHz = 0.0;
+        if (AdvancedSignalProc::iirCutoffRange(g, curveTitle, minHz, maxHz)) {
+            const bool isBand =
+                    (pass == AdvancedSignalProc::BandPass || pass == AdvancedSignalProc::BandStop);
+            const auto outside = [&](double f) { return f < minHz || f > maxHz; };
+            if (outside(fLow) || (isBand && outside(fHigh))) {
+                throwInvalidParams(
+                        QStringLiteral("signal.iir_filter cutoff %1 Hz is outside the range %2 to %3 Hz that "
+                                       "can be filtered at the sampling rate of curve '%4' (upper end: "
+                                       "Nyquist frequency).")
+                                .arg(outside(fLow) ? fLow : fHigh, 0, 'g', 6)
+                                .arg(minHz, 0, 'g', 6)
+                                .arg(maxHz, 0, 'g', 6)
+                                .arg(curveTitle));
+            }
+        }
         const bool zeroPhase = params.contains(QStringLiteral("zero_phase"))
                 ? params.value(QStringLiteral("zero_phase")).toBool(true)
                 : true;
