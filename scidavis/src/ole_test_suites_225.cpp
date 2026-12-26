@@ -481,6 +481,47 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         }
     }
 
+    // 225h: the same for a paste into an empty worksheet
+    {
+        struct Case
+        {
+            const char *text;
+            const char *want; // rows and units, then the first cells of the first column
+        };
+        const Case cases[] = {
+            { "試料\tYS\tUTS\nA1\t\t\nA2\t300\t350\nA3\t310\t355", "[][][] A1 A2 A3" },
+            { "date\tdiff\n2024-01-01\tN/A\n2024-01-02\t0.5\n2024-01-03\t1", "[][] 2024-01-01 2024-01-02 2024-01-03" },
+            { "試料\tYS\tUTS\nA1\t\t\nA2\t\t\nA3\t310\t355\nA4\t320\t365", "[][][] A1 A2 A3 A4" },
+            { "試料\tYS\tUTS\n\tMPa\tMPa\nA1\t\t\nA2\t300\t350\nA3\t310\t355", "[][MPa][MPa] A1 A2 A3" },
+            { "Time\tLoad\ns\tN\n0\t1\n1\t2", "[s][N] 0 1" },
+            { "Time\tLoad\n秒\t重さ\n0\t1\n1\t2", "[秒][重さ] 0 1" },
+        };
+        ApplicationWindow app;
+        app.setAttribute(Qt::WA_DeleteOnClose, false);
+        for (const Case &c : cases) {
+            Table *t = app.newTable(QStringLiteral("Paste225"), 2, 3);
+            t->setCellsSelected(0, 0, 0, 0, true);
+            t->pasteText(QString::fromUtf8(c.text));
+            QCoreApplication::processEvents();
+            const int cols = QString::fromUtf8(c.text).section(QLatin1Char('\n'), 0, 0)
+                                     .count(QLatin1Char('\t')) + 1;
+            QString got;
+            for (int i = 0; i < cols; ++i)
+                got += QLatin1Char('[') + t->column(i)->units() + QLatin1Char(']');
+            for (int r = 0; r < t->numRows(); ++r) {
+                if (!t->text(r, 0).isEmpty())
+                    got += QLatin1Char(' ') + t->text(r, 0);
+            }
+            if (got != QString::fromUtf8(c.want))
+                std::cerr << "  [225h] " << c.text << "\n    want " << c.want << "\n    got  "
+                          << got.toStdString() << std::endl;
+            check225(got == QString::fromUtf8(c.want), "225h: units and rows of a paste");
+            t->askOnCloseEvent(false);
+            app.closeWindow(t);
+        }
+        app.saved = true;
+    }
+
     if (g225Failures == 0)
         std::cout << "[PASS] Suite 225 passed.\n";
     return g225Failures == 0 ? 0 : 1;

@@ -4171,8 +4171,39 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 }
                 return res;
             };
+            // A row with a label but without a value ("A1,,", "2024-01-01,N/A") is a record, not a
+            // unit or comment row, by the rule all imports share
+            // (AsciiTableImportFilter::classifyRowBelowNames).
+            QVector<AsciiTableImportFilter::ColumnContent> contentBelow;
+            for (int c = 0; c < pastedCols; ++c) {
+                int nums = 0, texts = 0;
+                for (int r = 2; r < pastedRows && r < 202; ++r) {
+                    const QString tk = (c < grid[r].size()) ? grid[r][c].trimmed() : QString();
+                    double dv = 0.0;
+                    if (!tk.isEmpty() && !isMissingToken(tk))
+                        ++(tryParseDouble(tk, dv) && !std::isnan(dv) ? nums : texts);
+                }
+                contentBelow << AsciiTableImportFilter::columnContent(nums, texts);
+            }
+            const bool numbersBelow =
+                    contentBelow.contains(AsciiTableImportFilter::ColumnContent::Numbers);
+            auto isRecordWithoutValue = [&](int rIdx) -> bool {
+                if (!numbersBelow || rIdx >= pastedRows)
+                    return false;
+                QVector<bool> isNumber;
+                for (const QString &cell : grid[rIdx]) {
+                    double dv = 0.0;
+                    isNumber << (!isMissingToken(cell.trimmed()) && tryParseDouble(cell, dv)
+                                 && !std::isnan(dv));
+                }
+                return !isNumber.contains(true)
+                        && AsciiTableImportFilter::classifyRowBelowNames(grid[rIdx], isNumber,
+                                                                         contentBelow)
+                                        .kind
+                        == AsciiTableImportFilter::RowBelowNames::Data;
+            };
             int headerRows = 0;
-            if (row1AnyNum) {
+            if (row1AnyNum || isRecordWithoutValue(1)) {
                 headerRows = 1;
             } else if (pastedRows >= 3 && !row1AnyNum) {
                 bool row1HasUnitToken = row1AnyNonNum;
@@ -4186,11 +4217,14 @@ bool Table::pasteText(const QString &rawText, bool transposed)
                 }
                 bool row2AnyNum = false;
                 bool row2AnyNonNum = false;
-                rowNumericStatsOnNumCols(2, row2AnyNum, row2AnyNonNum);
+                int firstData = 2;
+                while (isRecordWithoutValue(firstData))
+                    ++firstData;
+                rowNumericStatsOnNumCols(firstData, row2AnyNum, row2AnyNonNum);
 
                 // Check 3-row Origin-style header (Long Name + Units + Comments) when row 2 is
                 // also non-numeric text and row 3+ contains sufficient numeric data.
-                if (pastedRows >= 4 && !row2AnyNum && row2AnyNonNum) {
+                if (pastedRows >= 4 && firstData == 2 && !row2AnyNum && row2AnyNonNum) {
                     int numFrom3 = 0;
                     int txtFrom3 = 0;
                     for (int r = 3; r < pastedRows; ++r) {
