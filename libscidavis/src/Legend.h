@@ -106,15 +106,22 @@ public:
     bool isAutoCallout() const { return d_auto_callout == AutoCalloutMark::Auto; }
     void setAutoCallout(bool on)
     {
+        if (!on && d_auto_callout == AutoCalloutMark::Cell)
+            return; // a cell number moved by hand is still drawn around its point
         d_auto_callout = on ? AutoCalloutMark::Auto : AutoCalloutMark::User;
     }
 
     //! Whether the box was placed by the program, by the user, or is not known: a box read from
     //! a project written before the mark was saved. Only an unknown box may be judged by its
     //! text (fit / stats results) when a style preset decides what to re-place.
-    enum class AutoCalloutMark { User = 0, Auto = 1, Unknown = 2 };
+    //! Cell: the number of one heat-map cell (1 x 1 axis units, e.g. a correlation matrix). Its
+    //! origin is the cell centre; the text is centred there and drawn no larger than the cell.
+    enum class AutoCalloutMark { User = 0, Auto = 1, Unknown = 2, Cell = 3 };
     AutoCalloutMark autoCalloutMark() const { return d_auto_callout; }
     void setAutoCalloutMark(AutoCalloutMark m) { d_auto_callout = m; }
+    bool isCellLabel() const { return d_auto_callout == AutoCalloutMark::Cell; }
+    //! The font a cell label is drawn with at 100 % page zoom.
+    QFont cellLabelFont() const;
 
     void draw(QPainter *p, const QwtScaleMap &xMap, const QwtScaleMap &yMap, const QRect &r) const;
 
@@ -130,6 +137,8 @@ private:
     DrawGeometry drawGeometry(const QwtScaleMap &xMap, const QwtScaleMap &yMap,
                               const QRect &canvasRect) const;
     QRect screenCanvasRect() const;
+    //! The text of a cell label (isCellLabel()) with the font that fits its cell.
+    QwtText cellLabelText(const QwtScaleMap &xMap, const QwtScaleMap &yMap) const;
 
     void computeCellsLayout(int baseX, int baseY, int symbolLineLength, QVector<int> &cellX,
                             QVector<int> &cellCenterY, int &totalWidth, int &totalHeight) const;

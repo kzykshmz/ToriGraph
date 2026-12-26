@@ -2772,7 +2772,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
                     for (int tid : g->textMarkerKeys()) {
                         Legend *tm = g->textMarker(tid);
                         if (!tm || tm == legAfter || !tm->isVisible()
-                            || tm->text().trimmed().isEmpty()) {
+                            || tm->text().trimmed().isEmpty() || tm->isCellLabel()
+                            || ExtraPlotTypes::isPoleFigureSummary(g, tm)) {
                             continue;
                         }
                         const QRect r = tm->rect();
@@ -2820,7 +2821,8 @@ QJsonObject runAutoLayoutSolver(ApplicationWindow *app, MultiLayer *ml, const QJ
 
                     for (int tid : g->textMarkerKeys()) {
                         Legend *tm = g->textMarker(tid);
-                        if (!tm || tm == leg || !tm->isVisible() || tm->text().trimmed().isEmpty())
+                        if (!tm || tm == leg || !tm->isVisible() || tm->text().trimmed().isEmpty()
+                            || tm->isCellLabel() || ExtraPlotTypes::isPoleFigureSummary(g, tm))
                             continue;
                         QRect curRect = tm->rect();
                         const bool isOutsideBadge =

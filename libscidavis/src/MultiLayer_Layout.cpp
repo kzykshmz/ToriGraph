@@ -477,7 +477,8 @@ void clampGraphCalloutMarkersInCanvas(Graph *gr)
 
     for (int key : txtKeys) {
         Legend *mrk = gr->textMarker(key);
-        if (!mrk || !mrk->isVisible() || mrk == mainLeg)
+        if (!mrk || !mrk->isVisible() || mrk == mainLeg || mrk->isCellLabel()
+            || ExtraPlotTypes::isPoleFigureSummary(gr, mrk))
             continue;
         const QString rawTxt = mrk->text();
         if (rawTxt.trimmed().isEmpty()
@@ -1443,6 +1444,7 @@ void MultiLayer::syncChildOverlayAndInsetGeometries()
         Graph *gr = (Graph *)graphsList.at(i);
         if (!gr)
             continue;
+        ExtraPlotTypes::syncPoleFigureLayout(gr);
         if (Graph *parentLayer = gr->linkedParentLayer()) {
             Plot *pPlot = parentLayer->plotWidget();
             Plot *cPlot = gr->plotWidget();
@@ -4313,3 +4315,4 @@ void MultiLayer::applySquareCanvasFrame70Percent()
     repositionCanvasStatusPill();
     emit modifiedPlot();
 }
+        ExtraPlotTypes::syncPoleFigureLayout(gr);

@@ -4383,12 +4383,20 @@ QString generatePythonScriptInternal(ApplicationWindow *app, MyWidget *window, b
                 continue;
             lines << QStringLiteral(
                              "g.add_text(%1, %2, %3, font_size=%4, color=%5, frame=%6, angle=%7%8)")
-                             .arg(pyEscapeStr(tm->text()), pyFormatNum(tm->xValue()),
-                                  pyFormatNum(tm->yValue()))
-                             .arg(fontPtPy(tm->font(), 6.0))
+                             .arg(pyEscapeStr(tm->text()), pyFormatNum(textX), pyFormatNum(textY))
+                             .arg(fontPtPy(textFont, 6.0))
                              .arg(pyEscapeStr(tm->textColor().name(QColor::HexRgb)))
                              .arg(tm->frameStyle())
                              .arg(tm->angle())
+            double textX = tm->xValue(), textY = tm->yValue();
+            QFont textFont = tm->font();
+            if (tm->isCellLabel() && lg->plotWidget()) {
+                // add_text() places the frame of the text, 9 x 6 px outside it, by its top left.
+                const QPoint p = tm->rect().topLeft() - QPoint(9, 6);
+                textX = lg->plotWidget()->invTransform(tm->xAxis(), p.x());
+                textY = lg->plotWidget()->invTransform(tm->yAxis(), p.y());
+                textFont = tm->cellLabelFont();
+            }
                              .arg(layerKw);
         }
         for (int aid : lg->lineMarkerKeys()) {

@@ -1164,6 +1164,7 @@ void Graph::resizeEvent(QResizeEvent *e)
     // The canvas has its new size: the markers' pixel caches follow (no data change).
     d_plot->updateLayout();
     refreshMarkerPixelCaches();
+    ExtraPlotTypes::syncPoleFigureLayout(this);
 }
 
 void Graph::scaleFonts(double factor)

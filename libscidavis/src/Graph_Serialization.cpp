@@ -2284,6 +2284,8 @@ bool Graph::restorePhase5Tag(const QString &line)
                     tm->setAutoCalloutMark(Legend::AutoCalloutMark::Auto);
                 else if (m == static_cast<int>(Legend::AutoCalloutMark::Unknown))
                     tm->setAutoCalloutMark(Legend::AutoCalloutMark::Unknown);
+                else if (m == static_cast<int>(Legend::AutoCalloutMark::Cell))
+                    tm->setAutoCalloutMark(Legend::AutoCalloutMark::Cell);
             }
         }
         const QString textPts = attrs.value("textPts");
