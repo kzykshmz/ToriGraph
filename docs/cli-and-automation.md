@@ -45,7 +45,7 @@ app = tg.connect()
 | `--rpc-pipe <name>` | accept connections on a named pipe |
 | `--rpc-port <number>` | accept connections on TCP (`127.0.0.1` only); 0 uses a free port |
 | `--rpc-port-file <path>` | write the address (`pipe://...` or `tcp://...`) to a file; on its own it selects TCP |
-| `-x`, `--execute` | run the file as a script |
+| `-x`, `--execute` | run the file given after it as a script: a `.py` file like `--run-python`, any other file as a muParser script |
 | `-m`, `--manual` | open the Quick Guide |
 | `-v`, `--version` | show the version and exit |
 | `-h`, `--help` | show the usage and exit |

@@ -6603,11 +6603,19 @@ ApplicationWindow *ApplicationWindow::loadScript(const QString &fn, const QStrin
     if (execute) {
         // we need to disable the redirect of stdio, as this is batch processing
         Script *script = nullptr;
+        QString error;
+        QObject errorScope; // ends the connection below together with `error`
         if (auto scriptEdit = script_note->findChild<ScriptEdit *>())
-            if ((script = scriptEdit->findChild<Script *>()))
+            if ((script = scriptEdit->findChild<Script *>())) {
                 script->batchMode = true;
-        if (!script_note->executeAll())
+                connect(script, &Script::error, &errorScope,
+                        [&error](const QString &message) { error = message; });
+            }
+        if (!script_note->executeAll()) {
+            std::cerr << "ToriGraph: the script '" << fn.toStdString() << "' failed. "
+                      << error.toStdString() << std::endl;
             exit(1);
+        }
         if (script)
             script->batchMode = false;
     }

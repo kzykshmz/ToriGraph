@@ -630,3 +630,26 @@ def test_to_pptx_refuses_another_file_type(name: str, tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- command line
+
+
+@pytest.mark.parametrize(
+    "options", [["--headless", "-x"], ["--execute", "--headless"], ["--headless", "-x", "--"]]
+)
+def test_execute_option_runs_a_python_script(
+    torigraph_exe: Path, tmp_path: Path, options: List[str]
+) -> None:
+    script = tmp_path / "日本 語.py"
+    script.write_text("import sys\nprint('ran', sys.argv[1:])\nsys.exit(7)\n", encoding="utf-8")
+    res = subprocess.run(
+        [str(torigraph_exe), *options, str(script), "a", "b c"], capture_output=True, timeout=60
+    )
+    assert b"ran ['a', 'b c']" in res.stdout and res.returncode == 7
+
+
+def test_execute_option_reports_a_failing_script(torigraph_exe: Path, tmp_path: Path) -> None:
+    script = tmp_path / "bad.txt"
+    script.write_text("nosuchfunction(((\n", encoding="utf-8")
+    res = subprocess.run(
+        [str(torigraph_exe), "--headless", "-x", str(script)], capture_output=True, timeout=60
+    )
+    assert res.returncode == 1 and b"bad.txt" in res.stderr
