@@ -234,6 +234,7 @@ int main(int argc, char **argv)
     QStringList runPythonExtraArgs;
     QStringList filteredArgs;
     bool afterRunPython = false;
+    bool wantExecute = false; // -x / --execute: the next file name is the script
 
     QString cmdLineError;
 
@@ -256,7 +257,11 @@ int main(int argc, char **argv)
         const QString &arg = args[i];
         if (arg == QStringLiteral("--")) {
             for (int j = i + 1; j < args.count(); ++j) {
-                if (afterRunPython || !runPythonScript.isEmpty())
+                if (wantExecute && j == i + 1
+                    && args[j].endsWith(QLatin1String(".py"), Qt::CaseInsensitive)) {
+                    runPythonScript = args[j];
+                    afterRunPython = true;
+                } else if (afterRunPython || !runPythonScript.isEmpty())
                     runPythonExtraArgs.append(args[j]);
                 else
                     filteredArgs.append(args[j]);
@@ -336,9 +341,24 @@ int main(int argc, char **argv)
             // Everything after the script path belongs to the script (including -h/--help,
             // -a, -l=..., -m, -x ...); only --headless/--rpc-* above are taken by ToriGraph.
             runPythonExtraArgs.append(arg);
+        } else if (wantExecute && !arg.startsWith(QLatin1Char('-'))) {
+            // Python scripts run like --run-python; other files are muParser scripts (loadScript()).
+            wantExecute = false;
+            if (arg.endsWith(QLatin1String(".py"), Qt::CaseInsensitive)) {
+                runPythonScript = arg;
+                afterRunPython = true;
+            } else {
+                filteredArgs.append(arg);
+            }
         } else {
+            if (arg == QLatin1String("-x") || arg == QLatin1String("--execute"))
+                wantExecute = true;
             filteredArgs.append(arg);
         }
+    }
+    if (afterRunPython) {
+        filteredArgs.removeAll(QStringLiteral("-x"));
+        filteredArgs.removeAll(QStringLiteral("--execute"));
     }
 
     // Option values that would otherwise be ignored without a word.

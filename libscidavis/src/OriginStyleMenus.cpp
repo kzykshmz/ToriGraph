@@ -2488,6 +2488,8 @@ void OriginStyleUiManager::syncOriginShortcutsForWindow(WindowKind kind)
     }
 #endif
     if (d_app->actionToggleGraphInspector) {
+        // the panel is titled "Object Manager" in this style
+        d_app->actionToggleGraphInspector->setText(tr("Object Manager (&Z)"));
         const QString tip = cleanOriginActionTextForTip(d_app->actionToggleGraphInspector);
         recordClassicBaseTip(d_app->actionToggleGraphInspector, tip);
         d_app->actionToggleGraphInspector->setShortcuts(
@@ -2623,9 +2625,11 @@ void OriginStyleUiManager::restoreClassicShortcuts()
         d_app->actionShowCurvesDialog->setText(ApplicationWindow::tr("Add/Remove &Curve..."));
         d_app->actionShowCurvesDialog->setShortcut(ApplicationWindow::tr("Ctrl+Shift+D"));
     }
-    if (d_app->actionToggleGraphInspector)
+    if (d_app->actionToggleGraphInspector) {
+        d_app->actionToggleGraphInspector->setText(ApplicationWindow::tr("Graph Inspector Dock (&Z)"));
         d_app->actionToggleGraphInspector->setShortcut(
                 QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_I));
+    }
     if (d_app->btnPicker)
         d_app->btnPicker->setShortcut(QKeySequence());
     if (d_app->btnCursor)

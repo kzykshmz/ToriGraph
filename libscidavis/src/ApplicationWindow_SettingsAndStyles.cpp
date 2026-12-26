@@ -6208,8 +6208,13 @@ bool applyAlignmentOnWindow(ApplicationWindow *app, QWidget *activeSubWindow,
                             SelectionMoveResizer::AlignMode mode)
 {
     SelectionMoveResizer *smr = activeSelectionResizer(activeSubWindow);
-    if (!smr || !smr->alignTargets(mode))
+    if (!smr || !smr->alignTargets(mode)) {
+        if (app)
+            app->showUxHint(ApplicationWindow::tr(
+                    "Select the layers, texts or images to arrange first (two or more to match "
+                    "sizes, three or more to distribute)."));
         return false;
+    }
     if (app) {
         app->updateUndoRedoActionsForActiveWindow();
         emit app->modified();
@@ -6221,8 +6226,13 @@ bool applyZOrderOnWindow(ApplicationWindow *app, QWidget *activeSubWindow, bool 
 {
     SelectionMoveResizer *smr = activeSelectionResizer(activeSubWindow);
     const bool ok = smr && (bringToFront ? smr->bringTargetsToFront() : smr->sendTargetsToBack());
-    if (!ok)
+    if (!ok) {
+        if (app)
+            app->showUxHint(ApplicationWindow::tr(
+                    "Select the layers, texts or images to arrange first (two or more to match "
+                    "sizes, three or more to distribute)."));
         return false;
+    }
     if (app) {
         app->updateUndoRedoActionsForActiveWindow();
         emit app->modified();

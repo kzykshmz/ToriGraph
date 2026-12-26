@@ -2397,8 +2397,10 @@ void ModernRibbonBar::applyWorksheetColumnRole(int roleCode)
     if (d_shutting_down || !d_app)
         return;
     Table *tbl = resolvedWorksheetTarget();
-    if (!tbl || !tbl->d_future_table || tbl->numCols() <= 0)
+    if (!tbl || !tbl->d_future_table || tbl->numCols() <= 0) {
+        d_app->showUxHint(tr("Please open or select a worksheet first."));
         return;
+    }
 
     QList<int> colIndices;
     const QStringList selNames = tbl->selectedColumns();

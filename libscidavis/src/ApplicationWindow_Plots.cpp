@@ -437,8 +437,10 @@ void ApplicationWindow::plotPie()
 
 void ApplicationWindow::plotVectXYXY()
 {
-    if (!activeWindow() || !activeWindow()->inherits("Table"))
+    if (!activeWindow() || !activeWindow()->inherits("Table")) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     Table *table = static_cast<Table *>(activeWindow());
 
@@ -456,8 +458,10 @@ void ApplicationWindow::plotVectXYXY()
 
 void ApplicationWindow::plotVectXYAM()
 {
-    if (!activeWindow() || !activeWindow()->inherits("Table"))
+    if (!activeWindow() || !activeWindow()->inherits("Table")) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     Table *table = static_cast<Table *>(activeWindow());
 
@@ -528,6 +532,8 @@ void ApplicationWindow::plotDoubleY()
         createdNewMl = (ml != nullptr);
     } else if (w->inherits("MultiLayer")) {
         ml = static_cast<MultiLayer *>(w);
+    } else {
+        showUxHint(tr("Click a worksheet or a graph window first."));
     }
 
     if (!ml)
@@ -691,8 +697,10 @@ void ApplicationWindow::plotDoubleY()
 void ApplicationWindow::plotYOffsetStack()
 {
     MyWidget *w = qobject_cast<MyWidget *>(activeWindow());
-    if (!w)
+    if (!w) {
+        showUxHint(tr("Click a worksheet or a graph window first."));
         return;
+    }
 
     if (w->inherits("Table")) {
         Table *t = static_cast<Table *>(w);
@@ -739,14 +747,18 @@ void ApplicationWindow::plotYOffsetStack()
 
     if (w->inherits("MultiLayer")) {
         showStackOffsetsDialog();
+    } else {
+        showUxHint(tr("Click a worksheet or a graph window first."));
     }
 }
 
 void ApplicationWindow::plotViolin()
 {
     MyWidget *w = qobject_cast<MyWidget *>(activeWindow());
-    if (!w)
+    if (!w) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return;
+    }
 
     MultiLayer *ml = nullptr;
     if (w->inherits("Table")) {
@@ -775,6 +787,8 @@ void ApplicationWindow::plotViolin()
         ml = multilayerPlot(t, cols, Graph::Box, startRow, endRow);
     } else if (w->inherits("MultiLayer")) {
         ml = static_cast<MultiLayer *>(w);
+    } else {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
     }
 
     if (!ml)
@@ -783,14 +797,24 @@ void ApplicationWindow::plotViolin()
     if (!g)
         return;
 
+    // (a graph made here from a worksheet needs no undo step)
+    ModalMultiLayerUndoHelper undo(w == ml ? ml : nullptr, tr("Violin Plot"));
+    bool found = false;
     for (int i = 0; i < g->curves(); ++i) {
         BoxCurve *bc = dynamic_cast<BoxCurve *>(g->curve(i));
         if (bc) {
             bc->setViolinMode(true);
             bc->setShowDataPoints(true);
+            found = true;
         }
     }
+    if (!found) {
+        showUxHint(tr("A violin plot is made from worksheet columns or an existing box plot. "
+                      "Click a worksheet or a box plot first."));
+        return;
+    }
     g->replot();
+    undo.commitIfChanged();
     emit modified();
 }
 
@@ -2045,8 +2069,10 @@ MultiLayer *ApplicationWindow::multilayerPlot(int c, int r, int style)
     Table *w = qobject_cast<Table *>(activeWindow());
     if (!w)
         w = qobject_cast<Table *>(d_workspace.activeSubWindow());
-    if (!w)
+    if (!w) {
+        showUxHint(tr("Please open or select a worksheet before creating a plot."));
         return 0;
+    }
     if (!validFor2DPlot(w, style))
         return 0;
 
@@ -2394,8 +2420,10 @@ void ApplicationWindow::addErrorBars()
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer")) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
@@ -3182,8 +3210,10 @@ void ApplicationWindow::showCurvesDialog()
     if (isNonInteractiveContext(this))
         return;
     MultiLayer *ml = qobject_cast<MultiLayer *>(activeWindow());
-    if (!ml)
+    if (!ml) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     if (ml->isEmpty()) {
         SafeModal::warning(this, tr("Error"),
@@ -4190,8 +4220,10 @@ void ApplicationWindow::showCursor()
 
 void ApplicationWindow::newLegend()
 {
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer")) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
@@ -4291,8 +4323,10 @@ void ApplicationWindow::addImage()
 {
     if (isNonInteractiveContext(this))
         return;
-    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer"))
+    if (!d_workspace.activeSubWindow() || !d_workspace.activeSubWindow()->inherits("MultiLayer")) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     MultiLayer *plot = (MultiLayer *)d_workspace.activeSubWindow();
     if (plot->isEmpty()) {
@@ -4601,8 +4635,10 @@ void ApplicationWindow::showFunctionDialog()
         return;
 
     MultiLayer *ml = qobject_cast<MultiLayer *>(d_workspace.activeSubWindow());
-    if (!ml)
+    if (!ml) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     Graph *g = ml->activeGraph();
     if (!g)
@@ -5270,8 +5306,10 @@ void ApplicationWindow::pickDataTool(QAction *action)
         return;
 
     MultiLayer *m = qobject_cast<MultiLayer *>(activeWindow());
-    if (!m || m->isHidden())
+    if (!m || m->isHidden()) {
+        showUxHint(tr("Click or activate a 2D graph window first."));
         return;
+    }
 
     Graph *g = m->activeGraph();
     if (!g)

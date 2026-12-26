@@ -4597,8 +4597,10 @@ void GraphStatsAndSurfaceFit::showGroupComparisonDialog(ApplicationWindow *app, 
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     QPointer<Graph> safeG(resolveActiveGraph(app, g));
@@ -4814,8 +4816,10 @@ void GraphStatsAndSurfaceFit::showROCDialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -4883,8 +4887,10 @@ void GraphStatsAndSurfaceFit::showKaplanMeierDialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -4960,8 +4966,10 @@ void GraphStatsAndSurfaceFit::showPCADialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -5799,8 +5807,10 @@ void GraphStatsAndSurfaceFit::showNormalityDialog(ApplicationWindow *app, Graph 
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     QPointer<Graph> safeG(resolveActiveGraph(app, g));
@@ -5874,8 +5884,10 @@ void GraphStatsAndSurfaceFit::showBlandAltmanDialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -5952,8 +5964,10 @@ void GraphStatsAndSurfaceFit::showTwoWayANOVADialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -10142,8 +10156,10 @@ void GraphStatsAndSurfaceFit::showWeibullDialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -10267,8 +10283,10 @@ void GraphStatsAndSurfaceFit::showPassingBablokDemingDialog(ApplicationWindow *a
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -10359,8 +10377,10 @@ void GraphStatsAndSurfaceFit::showOutlierTestDialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -10453,8 +10473,10 @@ void GraphStatsAndSurfaceFit::showNonparametricDialog(ApplicationWindow *app, Gr
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     QPointer<Graph> safeG(resolveActiveGraph(app, g));
@@ -10595,8 +10617,10 @@ void GraphStatsAndSurfaceFit::showPairedComparisonDialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -10679,8 +10703,10 @@ void GraphStatsAndSurfaceFit::showCorrelationMatrixDialog(ApplicationWindow *app
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };
@@ -10757,8 +10783,10 @@ void GraphStatsAndSurfaceFit::showClusteringDialog(ApplicationWindow *app)
     QList<QPointer<Table>> tables;
     for (Table *t : allProjectTables(app))
         tables.append(QPointer<Table>(t));
-    if (tables.isEmpty())
+    if (tables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
 
     QPointer<ApplicationWindow> appGuard(app);
     DialogGuard dlgGuard{ QPointer<QDialog>(new QDialog(appGuard.data())) };

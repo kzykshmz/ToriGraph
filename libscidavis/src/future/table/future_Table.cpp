@@ -1299,9 +1299,20 @@ void Table::addColumn()
     RESET_CURSOR;
 }
 
-void Table::addColumns()
+bool Table::hasColumnSelection()
 {
     if (!d_view)
+        return false;
+    if (d_view->selectedColumnCount() >= 1)
+        return true;
+    if (ApplicationWindow *app = qobject_cast<ApplicationWindow *>(d_view->window()))
+        app->showUxHint(app->tr("Select a column in worksheet %1 first.").arg(name()));
+    return false;
+}
+
+void Table::addColumns()
+{
+    if (!hasColumnSelection())
         return;
     WAIT_CURSOR;
     int count = d_view->selectedColumnCount(false);
@@ -1737,9 +1748,7 @@ void Table::recalculateSelectedCells()
 
 void Table::fillSelectedCellsWithRowNumbers()
 {
-    if (!d_view)
-        return;
-    if (d_view->selectedColumnCount() < 1)
+    if (!hasColumnSelection())
         return;
     int first = d_view->firstSelectedRow();
     int last = d_view->lastSelectedRow();
@@ -1805,9 +1814,7 @@ void Table::fillSelectedCellsWithRowNumbers()
 
 void Table::fillSelectedCellsWithRandomNumbers()
 {
-    if (!d_view)
-        return;
-    if (d_view->selectedColumnCount() < 1)
+    if (!hasColumnSelection())
         return;
     int first = d_view->firstSelectedRow();
     int last = d_view->lastSelectedRow();
@@ -1934,7 +1941,7 @@ void Table::sortTable()
 
 void Table::insertEmptyColumns()
 {
-    if (!d_view)
+    if (!hasColumnSelection())
         return;
     int first = d_view->firstSelectedColumn();
     int last = d_view->lastSelectedColumn();
@@ -1970,7 +1977,7 @@ void Table::insertEmptyColumns()
 
 void Table::removeSelectedColumns()
 {
-    if (!d_view)
+    if (!hasColumnSelection())
         return;
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: remove selected column(s)").arg(name()));
@@ -1985,7 +1992,7 @@ void Table::removeSelectedColumns()
 
 void Table::clearSelectedColumns()
 {
-    if (!d_view)
+    if (!hasColumnSelection())
         return;
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: clear selected column(s)").arg(name()));
@@ -2005,7 +2012,7 @@ void Table::clearSelectedColumns()
 
 void Table::setSelectionAs(SciDAVis::PlotDesignation pd)
 {
-    if (!d_view)
+    if (!hasColumnSelection())
         return;
     WAIT_CURSOR;
     beginMacro(QObject::tr("%1: set plot designation(s)").arg(name()));
@@ -2117,7 +2124,7 @@ void Table::normalizeColumns(QList<Column *> cols)
 
 void Table::normalizeSelectedColumns()
 {
-    if (!d_view)
+    if (!hasColumnSelection())
         return;
     normalizeColumns(d_view->selectedColumns());
 }
@@ -2175,7 +2182,7 @@ void Table::normalizeSelection()
 
 void Table::sortSelectedColumns()
 {
-    if (!d_view)
+    if (!hasColumnSelection())
         return;
     QList<Column *> cols = d_view->selectedColumns();
     sortDialog(cols);

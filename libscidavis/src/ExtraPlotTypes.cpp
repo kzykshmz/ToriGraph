@@ -846,8 +846,10 @@ void ExtraPlotTypes::showColorScatterDialog(ApplicationWindow *app)
     registerE11Translations();
     QPointer<ApplicationWindow> appGuard(app);
     const QList<Table *> rawTables = projectTables(appGuard.data());
-    if (rawTables.isEmpty())
+    if (rawTables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
     QList<QPointer<Table>> tables;
     tables.reserve(rawTables.size());
     for (Table *rt : rawTables)
@@ -1121,8 +1123,10 @@ void ExtraPlotTypes::showHistogramCumulativeDialog(ApplicationWindow *app)
     registerE11Translations();
     QPointer<ApplicationWindow> appGuard(app);
     const QList<Table *> rawTables = projectTables(appGuard.data());
-    if (rawTables.isEmpty())
+    if (rawTables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
     QList<QPointer<Table>> tables;
     tables.reserve(rawTables.size());
     for (Table *rt : rawTables)
@@ -1476,8 +1480,10 @@ void ExtraPlotTypes::showProbabilityPlotDialog(ApplicationWindow *app,
     registerE11Translations();
     QPointer<ApplicationWindow> appGuard(app);
     const QList<Table *> rawTables = projectTables(appGuard.data());
-    if (rawTables.isEmpty())
+    if (rawTables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
     QList<QPointer<Table>> tables;
     tables.reserve(rawTables.size());
     for (Table *rt : rawTables)
@@ -3019,8 +3025,10 @@ void ExtraPlotTypes::showDensity2DDialog(ApplicationWindow *app)
     registerE11Translations();
     QPointer<ApplicationWindow> appGuard(app);
     const QList<Table *> rawTables = projectTables(appGuard.data());
-    if (rawTables.isEmpty())
+    if (rawTables.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
     QList<QPointer<Table>> tables;
     tables.reserve(rawTables.size());
     for (Table *rt : rawTables)
@@ -3219,8 +3227,10 @@ void ExtraPlotTypes::showPoleFigureDialog(ApplicationWindow *app)
     for (MyWidget *w : appGuard->windowsList())
         if (w && w->inherits("Matrix"))
             matrices << static_cast<Matrix *>(w);
-    if (tables.isEmpty() && matrices.isEmpty())
+    if (tables.isEmpty() && matrices.isEmpty()) {
+        app->showUxHint(ApplicationWindow::tr("Please open or select a worksheet first."));
         return;
+    }
     Table *act = activeTable(appGuard.data());
     Matrix *actMatrix = nullptr;
     if (QMdiSubWindow *sub = appGuard->d_workspace.activeSubWindow()) {

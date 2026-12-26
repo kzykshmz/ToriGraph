@@ -1931,6 +1931,8 @@ def export_graphs_to_pptx(
     per_slide_int = int(per_slide)
 
     out_path = Path(_abs_path(path))
+    if out_path.suffix.lower() != ".pptx":
+        raise ValueError(f"The output file must end in '.pptx', got '{out_path.name}'.")
     deck_path: Optional[Path] = Path(_abs_path(deck)) if deck is not None else None
 
     if deck_path is not None:

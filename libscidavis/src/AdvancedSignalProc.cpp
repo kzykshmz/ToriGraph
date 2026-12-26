@@ -3093,6 +3093,8 @@ void AdvancedSignalProc::showPsdCoherenceDialog(ApplicationWindow *app, Graph *g
     dlgGuard.ptr->setWindowTitle(trSig("Welch PSD & Cross-Coherence"));
     QVBoxLayout *vbox = new QVBoxLayout(dlgGuard.ptr.data());
     QTabWidget *tabs = new QTabWidget(dlgGuard.ptr.data());
+    // Without scroll buttons the tab bar keeps the dialog wide enough for both labels.
+    tabs->setUsesScrollButtons(false);
 
     QWidget *tabPsd = new QWidget(dlgGuard.ptr.data());
     QFormLayout *fPsd = new QFormLayout(tabPsd);

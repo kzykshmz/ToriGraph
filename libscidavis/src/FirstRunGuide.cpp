@@ -218,7 +218,10 @@ void FirstRunGuideCard::retranslateUi()
         tr("<b>Click</b> any frame, tick number, label, legend or curve to edit it directly "
            "(double-click or F2 for text editor)."),
         tr("<b>Drag</b> to move; drag the frame handles to resize (Ctrl+drag scales all text)."),
-        tr("<b>Ctrl+Wheel</b> zooms the page; Ctrl+0 returns to 100%."),
+        d_graph && d_graph->isOriginProStyle()
+                ? tr("<b>Ctrl+Wheel</b> inside the frame zooms the axes (Ctrl+R shows all data); "
+                     "outside the frame it zooms the page (Ctrl+0: 100%).")
+                : tr("<b>Ctrl+Wheel</b> zooms the page; Ctrl+0 returns to 100%."),
         tr("<b>Right-click</b> any graph element for full context actions and Details."),
         tr("<b>[</b> and <b>]</b> select the previous / next curve."),
     };

@@ -9,20 +9,38 @@
 #include "ole_test_common.h"
 
 #include "ApplicationWindow.h"
+#include "BoxCurve.h"
+#include "FirstRunGuide.h"
+#include "Graph.h"
 #include "I18nJapanese.h"
+#include "Matrix.h"
+#include "ModernRibbonAndHud.h"
+#include "MultiLayer.h"
 #include "PptxExport.h"
 #include "PythonAutomationServer.h"
+#include "ShortcutManager.h"
+#include "SmoothCurveDialog.h"
 #include "Table.h"
 
+#include <QElapsedTimer>
+#include <QHeaderView>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QLabel>
 #include <QLockFile>
+#include <QMenu>
 #include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
+#include <QStatusBar>
+#include <QTabBar>
+#include <QTableView>
 #include <QTemporaryDir>
 #include <QThread>
 #include <QTimer>
+#include <QtMath>
+#include <QToolButton>
+#include <QUndoStack>
 
 #include <cmath>
 
@@ -32,6 +50,15 @@
 //        as it was: modified state, project file lock and read-only state (opened while another
 //        process holds the lock).
 //   229b Every message of the PowerPoint export has a Japanese translation.
+//   229c "Violin Plot" on a box plot is one undo step; on a line graph it says what it needs.
+//   229d Ribbon and menu commands that do not suit the active window leave a message.
+//   229e Ribbon "Savitzky-Golay Smooth" opens the smoothing dialog, "Savitzky-Golay Derivative"
+//        the derivative dialog.
+//   229f The row numbers of a matrix fit into its rows in both interface styles.
+//   229g The tabs of the Welch PSD dialog are not cut off.
+//   229h graph.set_axis unit_format also rewrites an axis title that was typed in.
+//   229i The in-app texts about Ctrl+Wheel, and the name of the Object Manager in the View menu,
+//        follow the interface style.
 // =============================================================================
 
 namespace {
@@ -243,6 +270,356 @@ void pptxMessagesTranslated229()
     }
 }
 
+// A visible (never on screen), interactive main window; dialogs are closed by the caller's timer.
+struct InteractiveApp229
+{
+    ApplicationWindow *win = nullptr;
+    QVariant prevNonInteractive;
+    QString prevLanguage;
+    explicit InteractiveApp229(const char *style)
+        : prevNonInteractive(qApp->property("torigraph_noninteractive"))
+    {
+        qApp->setProperty("torigraph_noninteractive", false);
+        win = new ApplicationWindow;
+        win->setAttribute(Qt::WA_DontShowOnScreen, true);
+        win->applyUserSettings();
+        prevLanguage = win->appLanguage;
+        win->setUiStyleByName(QString::fromLatin1(style), false);
+        win->confirmCloseTable = win->confirmCloseMatrix = win->confirmClosePlot2D = false;
+        win->confirmClosePlot3D = win->confirmCloseFolder = win->confirmCloseNotes = false;
+        win->resize(1600, 900);
+        win->show();
+        pump(60);
+    }
+    ~InteractiveApp229()
+    {
+        if (win->appLanguage != prevLanguage)
+            win->switchToLanguage(prevLanguage);
+        win->savedProject();
+        win->setOleEmbeddedMode(true);
+        delete win;
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        qApp->setProperty("torigraph_noninteractive", prevNonInteractive);
+    }
+    InteractiveApp229(const InteractiveApp229 &) = delete;
+    InteractiveApp229 &operator=(const InteractiveApp229 &) = delete;
+
+    static void pump(int ms)
+    {
+        QElapsedTimer t;
+        t.start();
+        do {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        } while (t.elapsed() < ms);
+    }
+    void activate(MyWidget *w)
+    {
+        win->d_workspace.setActiveSubWindow(w);
+        pump(30);
+    }
+    // Clicks the ribbon button or ribbon menu entry with this (English) text.
+    bool ribbon(const char *text)
+    {
+        ModernRibbonBar *bar = win->modernRibbonBar();
+        const QString wanted = QString::fromUtf8(text);
+        QList<QAction *> entries;
+        for (QMenu *m : bar->findChildren<QMenu *>())
+            entries += m->actions();
+        for (QAction *a : entries) {
+            if (a->text().remove(QLatin1Char('&')) == wanted && !a->menu()) {
+                a->trigger();
+                return true;
+            }
+        }
+        for (QToolButton *b : bar->findChildren<QToolButton *>()) {
+            if (b->text().remove(QLatin1Char('&')) == wanted && !b->menu()) {
+                b->click();
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+Table *data229(ApplicationWindow *app)
+{
+    Table *t = app->newTable(QStringLiteral("D229"), 30, 3);
+    for (int i = 0; i < 30; ++i) {
+        t->setCell(i, 0, i + 1);
+        t->setCell(i, 1, 5.0 + std::sin(i * 0.4));
+        t->setCell(i, 2, 2.0 + 0.3 * i);
+    }
+    return t;
+}
+
+int violins229(Graph *g)
+{
+    int n = 0;
+    for (int i = 0; i < g->curves(); ++i) {
+        if (auto *bc = dynamic_cast<BoxCurve *>(g->curve(i)))
+            n += bc->violinMode() ? 1 : 0;
+    }
+    return n;
+}
+
+void violinUndo229()
+{
+    AppWinGuard229 app;
+    Table *t = data229(app.win);
+    const QStringList cols { t->colName(1), t->colName(2) };
+    MultiLayer *box = app.win->multilayerPlot(t, cols, Graph::Box);
+    check229(box && box->activeGraph() && box->activeGraph()->curves() == 2, "229c: box plot");
+    if (!box)
+        return;
+    app.win->d_workspace.setActiveSubWindow(box);
+    const int before = box->undoStack()->count();
+    app.win->plotViolin();
+    check229(violins229(box->activeGraph()) == 2, "229c: both boxes became violins");
+    check229(box->undoStack()->count() == before + 1, "229c: one undo step");
+    box->undoStack()->undo();
+    check229(violins229(box->activeGraph()) == 0, "229c: undo restores the box plot");
+    box->undoStack()->redo();
+    check229(violins229(box->activeGraph()) == 2, "229c: redo");
+
+    MultiLayer *line = app.win->multilayerPlot(t, cols, Graph::Line);
+    app.win->d_workspace.setActiveSubWindow(line);
+    app.win->statusBar()->clearMessage();
+    const int lineBefore = line->undoStack()->count();
+    app.win->plotViolin();
+    check229(!app.win->statusBar()->currentMessage().isEmpty(), "229c: line graph: message");
+    check229(line->undoStack()->count() == lineBefore, "229c: line graph: no undo step");
+}
+
+void commandsLeaveMessage229()
+{
+    InteractiveApp229 app("torigraph");
+    ApplicationWindow *w = app.win;
+    w->switchToEnglish();
+    QStringList dialogs;
+    QTimer closer;
+    QObject::connect(&closer, &QTimer::timeout, [&dialogs]() {
+        if (QWidget *m = QApplication::activeModalWidget()) {
+            dialogs << m->windowTitle();
+            m->close();
+        }
+    });
+    closer.start(20);
+    const auto expectMessage = [&](const char *context, const std::vector<const char *> &commands) {
+        for (const char *cmd : commands) {
+            const std::string what = std::string("229d: ") + context + ": " + cmd;
+            w->statusBar()->clearMessage();
+            dialogs.clear();
+            const int windows = w->windowsList().size();
+            check229(app.ribbon(cmd), (what + " (command not found)").c_str());
+            check229(!w->statusBar()->currentMessage().isEmpty(), what.c_str());
+            check229(dialogs.isEmpty() && w->windowsList().size() == windows,
+                     (what + " (only a message)").c_str());
+        }
+    };
+    const std::vector<const char *> graphTools {
+        "Pointer", "Zoom", "Text", "Arrow", "Legend", "Add/Remove Curve", "Add Image",
+        "Add Error Bars...", "Polar / Function Plot..."
+    };
+    expectMessage("no window", graphTools);
+    expectMessage("no window",
+                  { "Savitzky-Golay Smooth", "FFT Spectrum", "Group ANOVA (Parametric)",
+                    "Nonparametric (Mann-Whitney / Kruskal-Wallis)", "Two-Way ANOVA",
+                    "Normality Test", "Outlier Test", "Paired Plot", "PCA Biplot", "Correlation",
+                    "Clustering", "Set Z", "Clear Role", "Weibull", "Pole Figure", "Violin Plot",
+                    "Histogram + Cumulative %", "Color-Mapped Scatter (Z)", "Waterfall / Y-Stack",
+                    "Vector Field (XYXY)", "2D Density (2D Histogram)", "Vertical 2 Layers",
+                    "4 Layers", "Export PDF" });
+    Table *t = data229(w);
+    app.activate(t);
+    expectMessage("worksheet", graphTools);
+    expectMessage("worksheet", { "Fill Down" });
+
+    // commands of the GUI 1.0.0 menus
+    const auto expectSlotMessage = [&](QObject *target, const std::vector<const char *> &slots_) {
+        for (const char *slot : slots_) {
+            w->statusBar()->clearMessage();
+            dialogs.clear();
+            check229(QMetaObject::invokeMethod(target, slot, Qt::DirectConnection), slot);
+            check229(!w->statusBar()->currentMessage().isEmpty() && dialogs.isEmpty(),
+                     (std::string("229d: slot ") + slot).c_str());
+        }
+    };
+    const int columns = t->numCols();
+    const int undoCount = t->d_future_table->undoStack()->count();
+    expectSlotMessage(t->d_future_table,
+                      { "setSelectedColumnsAsY", "addColumns", "insertEmptyColumns",
+                        "removeSelectedColumns", "clearSelectedColumns", "normalizeSelectedColumns",
+                        "sortSelectedColumns", "fillSelectedCellsWithRowNumbers" });
+    check229(t->numCols() == columns && t->d_future_table->undoStack()->count() == undoCount,
+             "229d: no undo step without a selected column");
+    expectSlotMessage(w, { "translateCurveVert", "translateCurveHor", "fitAutoPeakGauss" });
+
+    MultiLayer *line = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    app.activate(line);
+    expectSlotMessage(w, { "alignObjectsLeft", "bringSelectedObjectToFront" });
+    expectMessage("line graph", { "Violin Plot", "Vector Field (XYXY)", "Vertical 2 Layers",
+                                  "4 Layers", "Set Z", "Clear Role" });
+
+    app.activate(w->newMatrix(QStringLiteral("M229"), 5, 5));
+    expectMessage("matrix", graphTools);
+    expectMessage("matrix", { "Violin Plot", "Vector Field (XYXY)", "Double-Y", "FFT Spectrum",
+                              "Waterfall / Y-Stack", "4 Layers" });
+}
+
+void savGolEntries229()
+{
+    InteractiveApp229 app("torigraph");
+    ApplicationWindow *w = app.win;
+    w->switchToEnglish();
+    Table *t = data229(w);
+    app.activate(w->multilayerPlot(t, { t->colName(1) }, Graph::Line));
+    bool smooth = false;
+    QString title;
+    QTimer closer;
+    QObject::connect(&closer, &QTimer::timeout, [&]() {
+        if (QWidget *m = QApplication::activeModalWidget()) {
+            smooth = qobject_cast<SmoothCurveDialog *>(m) != nullptr;
+            title = m->windowTitle();
+            m->close();
+        }
+    });
+    closer.start(20);
+    check229(app.ribbon("Savitzky-Golay Smooth") && smooth, "229e: smoothing dialog");
+    title.clear();
+    check229(app.ribbon("Savitzky-Golay Derivative")
+                     && title == QLatin1String("Savitzky-Golay Derivative"),
+             "229e: derivative dialog");
+}
+
+// Height in pixels of the text drawn in one section of a vertical header.
+int inkRows229(QHeaderView *h, int section)
+{
+    const QRect r(0, h->sectionViewportPosition(section), h->viewport()->width(),
+                  h->sectionSize(section));
+    const QImage img = h->viewport()->grab(r).toImage().convertToFormat(QImage::Format_RGB32);
+    const qreal dpr = img.devicePixelRatio();
+    const int border = qCeil(2 * dpr);
+    int rows = 0;
+    for (int y = border; y < img.height() - border; ++y) {
+        bool ink = false;
+        for (int x = border; x < img.width() - border && !ink; ++x)
+            ink = qGray(img.pixel(x, y)) < 140;
+        rows += ink ? 1 : 0;
+    }
+    return rows;
+}
+
+void matrixRowHeader229(const char *style)
+{
+    InteractiveApp229 app(style);
+    Matrix *m = app.win->newMatrix(QStringLiteral("M229"), 12, 6);
+    app.activate(m);
+    bool found = false;
+    for (QTableView *v : m->findChildren<QTableView *>()) {
+        QHeaderView *h = v->verticalHeader();
+        if (!h || h->count() < 12)
+            continue;
+        found = true;
+        // the row number is drawn as tall as in a row with plenty of room
+        const int drawn = inkRows229(h, 7);
+        h->resizeSection(7, 48);
+        const int full = inkRows229(h, 7);
+        check229(full > 4 && drawn == full,
+                 (std::string("229f: row number cut off (") + style + "): "
+                  + std::to_string(drawn) + " of " + std::to_string(full) + " px")
+                         .c_str());
+    }
+    check229(found, "229f: matrix view");
+}
+
+void welchTabs229(bool japanese)
+{
+    InteractiveApp229 app("torigraph");
+    ApplicationWindow *w = app.win;
+    if (japanese)
+        w->switchToJapanese();
+    else
+        w->switchToEnglish();
+    Table *t = data229(w);
+    app.activate(w->multilayerPlot(t, { t->colName(1), t->colName(2) }, Graph::Line));
+    int bars = 0;
+    QTimer closer;
+    QObject::connect(&closer, &QTimer::timeout, [&]() {
+        QWidget *m = QApplication::activeModalWidget();
+        if (!m)
+            return;
+        for (QTabBar *b : m->findChildren<QTabBar *>()) {
+            ++bars;
+            check229(b->tabRect(b->count() - 1).right() < b->width(),
+                     japanese ? "229g: last tab is cut off (ja)" : "229g: last tab is cut off (en)");
+        }
+        m->close();
+    });
+    closer.start(100);
+    w->showWelchPsdCoherenceDialog();
+    check229(bars > 0, "229g: dialog with tabs opened");
+}
+
+void unitFormatOfTypedTitle229()
+{
+    AppWinGuard229 app;
+    PythonAutomationServer srv(app.win);
+    Table *t = data229(app.win);
+    t->setColName(1, QStringLiteral("Stress"));
+    MultiLayer *ml = app.win->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+    Graph *g = ml->activeGraph();
+    const auto set = [&](QJsonObject p) {
+        p.insert(QStringLiteral("graph"), ml->name());
+        p.insert(QStringLiteral("axis"), QStringLiteral("left"));
+        const QJsonObject res = call229(srv, QStringLiteral("graph.set_axis"), p);
+        check229(!res.contains(QStringLiteral("error")), "229h: set_axis accepted");
+        return g->axisTitle(QwtPlot::yLeft);
+    };
+    set({ { "title", "Stress (MPa)" } });
+    check229(set({ { "unit_format", "slash" } }) == QLatin1String("Stress / MPa"), "229h: slash");
+    check229(set({ { "unit_format", "bracket" } }) == QLatin1String("Stress [MPa]"),
+             "229h: bracket");
+    check229(set({ { "unit_format", "paren" } }) == QLatin1String("Stress (MPa)"), "229h: paren");
+    check229(set({ { "title", "Strain (%)" }, { "unit_format", "slash" } })
+                     == QLatin1String("Strain / %"),
+             "229h: title and unit_format in one call");
+    check229(set({ { "title", "Count" }, { "unit_format", "slash" } }) == QLatin1String("Count"),
+             "229h: a title without a unit stays");
+}
+
+void wheelTextsFollowStyle229()
+{
+    for (const char *style : { "originpro", "torigraph" }) {
+        const bool origin = qstrcmp(style, "originpro") == 0;
+        InteractiveApp229 app(style);
+        ApplicationWindow *w = app.win;
+        w->switchToEnglish();
+        Table *t = data229(w);
+        MultiLayer *ml = w->multilayerPlot(t, { t->colName(1) }, Graph::Line);
+        app.activate(ml);
+        FirstRunGuideCard card(ml);
+        QString text;
+        for (QLabel *l : card.findChildren<QLabel *>())
+            text += l->text();
+        check229(text.contains(QLatin1String("Ctrl+Wheel")), "229i: tip about Ctrl+Wheel");
+        check229(text.contains(QLatin1String("zooms the axes")) == origin,
+                 "229i: Ctrl+Wheel inside the frame zooms the axes only in GUI 1.0.0");
+        const QString action = w->findChild<QAction *>(QStringLiteral("actionToggleGraphInspector"))->text().remove(QLatin1Char('&'));
+        check229(action.startsWith(QLatin1String("Object Manager")) == origin,
+                 "229i: View menu names the panel like its title");
+    }
+    AppWinGuard229 app;
+    int wheelRows = 0;
+    for (const ToriShortcuts::Entry &e : ToriShortcuts::collectEntries(app.win)) {
+        wheelRows += e.shortcut.contains(QLatin1String("Ctrl+Wheel"))
+                        || e.shortcut.contains(QStringLiteral("Ctrl+\u30db\u30a4\u30fc\u30eb"))
+                ? 1
+                : 0;
+    }
+    check229(wheelRows == 2, "229i: shortcut list: Ctrl+Wheel outside and inside the frame");
+}
+
 } // namespace
 
 int runSuite229ReviewOleRpc(ApplicationWindow *mw)
@@ -253,6 +630,15 @@ int runSuite229ReviewOleRpc(ApplicationWindow *mw)
 
     rollbackKeepsProjectState229();
     pptxMessagesTranslated229();
+    violinUndo229();
+    commandsLeaveMessage229();
+    savGolEntries229();
+    matrixRowHeader229("torigraph");
+    matrixRowHeader229("originpro");
+    welchTabs229(true);
+    welchTabs229(false);
+    unitFormatOfTypedTitle229();
+    wheelTextsFollowStyle229();
 
     if (g229Failures == 0)
         std::cout << "[PASS] Suite 229 passed.\n";

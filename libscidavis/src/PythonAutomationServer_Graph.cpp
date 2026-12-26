@@ -5424,8 +5424,10 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                 g->setAxisRangeUserFixed(ax, true);
         }
 
-        if (params.contains(QStringLiteral("unit_format"))
-            && !params.value(QStringLiteral("unit_format")).isNull()) {
+        const bool hasUnitFormat = params.contains(QStringLiteral("unit_format"))
+                && !params.value(QStringLiteral("unit_format")).isNull();
+        Column::UnitFormat unitFormat = Column::UnitFormat::Paren;
+        if (hasUnitFormat) {
             const QString uf =
                     params.value(QStringLiteral("unit_format")).toString().trimmed().toLower();
             if (uf == QStringLiteral("paren") || uf == QStringLiteral("parentheses")
@@ -5437,12 +5439,14 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
                        || uf == QStringLiteral("isij_slash")) {
                 if (plt)
                     plt->setProperty("_toriAxisUnitFormatStr", QStringLiteral("slash"));
-                g->setAxisUnitFormat(Column::UnitFormat::ISIJSlash);
+                unitFormat = Column::UnitFormat::ISIJSlash;
+                g->setAxisUnitFormat(unitFormat);
             } else if (uf == QStringLiteral("bracket") || uf == QStringLiteral("brackets")
                        || uf == QStringLiteral("square")) {
                 if (plt)
                     plt->setProperty("_toriAxisUnitFormatStr", QStringLiteral("bracket"));
-                for (int ci = 0; ci < g->curves(); ++ci) {
+                unitFormat = Column::UnitFormat::Bracket;
+                for (int ci = 0; ci < g->curves() && g->isAxisTitleAuto(ax); ++ci) {
                     auto *dc = dynamic_cast<DataCurve *>(g->curve(ci));
                     if (!dc || !dc->table())
                         continue;
@@ -5473,6 +5477,13 @@ bool dispatchGraphDetailAndExportMethod(ApplicationWindow *d_app, const QString 
             && !params.value(QStringLiteral("title")).isNull()) {
             g->setAxisTitleAuto(ax, false);
             g->setAxisTitle(ax, params.value(QStringLiteral("title")).toString());
+        }
+        // A title that was typed in is rewritten as well (like the Unit Format box of the GUI).
+        if (hasUnitFormat && !g->isAxisTitleAuto(ax)) {
+            const QString cur = g->axisTitle(ax);
+            const QString rewritten = Graph::rewriteTitleUnitFormat(cur, unitFormat);
+            if (rewritten != cur)
+                g->setAxisTitle(ax, rewritten);
         }
 
         QFont tf = g->axisTitleFont(ax);

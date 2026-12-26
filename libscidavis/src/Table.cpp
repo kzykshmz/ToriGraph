@@ -4757,12 +4757,20 @@ void Table::fillSelectionDown()
         firstRow = lastRow = r;
         firstCol = lastCol = c;
     }
-    if (firstRow < 0 || firstCol < 0)
+    const auto hintSelection = [this]() {
+        if (ApplicationWindow *app = owningApplicationWindowForTable(this))
+            app->showUxHint(app->tr("Select the cell to copy and the cells below it first."));
+    };
+    if (firstRow < 0 || firstCol < 0) {
+        hintSelection();
         return;
+    }
     // Like Excel: with a single row selected, copy the row above into it.
     const bool rowAbove = (lastRow == firstRow);
-    if (rowAbove && firstRow == 0)
+    if (rowAbove && firstRow == 0) {
+        hintSelection();
         return;
+    }
     // The cells to fill: the selected ones only (a Ctrl selection has gaps). Each column takes
     // its own first selected cell.
     struct ColumnFill
@@ -4787,8 +4795,10 @@ void Table::fillSelectionDown()
         if (!fill.runs.isEmpty() && column(c))
             fills << fill;
     }
-    if (fills.isEmpty())
+    if (fills.isEmpty()) {
+        hintSelection();
         return;
+    }
 
     d_future_table->beginMacro(tr("%1: fill down").arg(name()));
     for (const ColumnFill &fill : fills) {

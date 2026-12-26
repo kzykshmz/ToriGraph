@@ -2827,8 +2827,10 @@ void ApplicationWindow::exportPDF()
     if (isNonInteractiveContext(this))
         return;
     QPointer<QWidget> w = d_workspace.activeSubWindow();
-    if (!w)
+    if (!w) {
+        showUxHint(tr("Please open or select a Graph, Worksheet, or Matrix window first."));
         return;
+    }
 
     if (w->inherits("MultiLayer") && ((MultiLayer *)w.data())->isEmpty()) {
         SafeModal::warning(this, tr("Warning"),

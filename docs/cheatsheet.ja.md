@@ -67,7 +67,7 @@ GUI はインスペクタの **軸** タブ、または **書式 → 軸と目�
 | 軸タイトル pt | 軸題の大きさ | `title_font_size` | —（プリセットの値） | `title_font_size=11` |
 | 目盛り数字 pt | 目盛りの数字の大きさ | `numbers_font_size` | —（プリセットの値） | `numbers_font_size=10` |
 | 数値表記 | 目盛りの数字の書式 | `tick_format` | `"auto"`, `"f"`（小数）, `"e"`（指数）, `"superscript"`（10ⁿ） | `tick_format="superscript"` |
-| 桁数 | 小数点以下の桁数など | `precision` | — | `precision=2` |
+| 桁数 | 小数点以下の桁数など。数値表記が `"auto"` のときは自動で決まる | `precision` | — | `tick_format="f", precision=2` |
 | 目盛りラベル | 数字を出すかどうか | `show_labels` | — | `show_labels=False` |
 | 目盛りの向き | 内向きにするか | `ticks_inward` | — | `ticks_inward=True` |
 | 角度（ダイアログ） | 数字の傾き（度） | `label_rotation` | — | `label_rotation=45` |
