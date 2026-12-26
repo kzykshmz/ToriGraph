@@ -858,6 +858,12 @@ void Column::Private::setPlotDesignation(SciDAVis::PlotDesignation pd)
     emit d_owner->plotDesignationChanged(d_owner);
 }
 
+void Column::Private::setLabelRole(const QVariant &role)
+{
+    d_owner->setProperty("_tg_label_role", role);
+    emit d_owner->plotDesignationChanged(d_owner); // the header shows the role
+}
+
 void Column::Private::setLongName(const QString &s)
 {
     if (d_long_name == s)

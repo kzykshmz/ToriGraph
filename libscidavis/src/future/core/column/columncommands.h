@@ -289,6 +289,21 @@ private:
 // end of class ColumnSetPlotDesignationCmd
 ///////////////////////////////////////////////////////////////////////////
 
+//! Sets or clears a column's label role (undoable)
+class ColumnSetLabelRoleCmd : public QUndoCommand
+{
+public:
+    ColumnSetLabelRoleCmd(Column::Private *col, const QVariant &old_role, const QVariant &new_role,
+                          QUndoCommand *parent = 0);
+    virtual void redo();
+    virtual void undo();
+
+private:
+    Column::Private *d_col;
+    QVariant d_old_role;
+    QVariant d_new_role;
+};
+
 ///////////////////////////////////////////////////////////////////////////
 // class ColumnSetLongNameCmd / ColumnSetUnitsCmd
 ///////////////////////////////////////////////////////////////////////////

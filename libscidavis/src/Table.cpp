@@ -3566,7 +3566,7 @@ bool Table::reimportFromSource()
         dst->setLongName(src->longName());
         dst->setUnits(src->units());
         dst->setComment(src->comment());
-        dst->setProperty("_tg_label_role", src->property("_tg_label_role"));
+        dst->setLabelRole(src->property("_tg_label_role"));
         delete src;
     }
 
@@ -6509,7 +6509,7 @@ void Table::showColumnPropertiesDialog(int col)
         if (commentChanged)
             cp->setComment(newComment);
         if (roleChanged)
-            cp->setProperty("_tg_label_role", wantLabel);
+            cp->setLabelRole(wantLabel);
         if (newPd != cp->plotDesignation())
             cp->setPlotDesignation(newPd);
         if (modeChanged)

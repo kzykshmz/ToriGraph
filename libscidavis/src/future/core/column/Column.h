@@ -153,6 +153,9 @@ public:
     SciDAVis::PlotDesignation plotDesignation() const override;
     //! Set the column plot designation
     void setPlotDesignation(SciDAVis::PlotDesignation pd);
+    //! Marks the column as a label column (true) or not (false), with Undo. An invalid value
+    //! leaves it open: a text column without plot designation is a label column then.
+    void setLabelRole(const QVariant &role);
 
     //! OriginPro-style Worksheet Column Metadata (Long Name & Units) -> Auto Axis Title
     enum class UnitFormat { Paren = 0, ISIJSlash = 1, Bracket = 2 };

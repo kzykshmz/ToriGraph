@@ -140,6 +140,7 @@ public:
     SciDAVis::PlotDesignation plotDesignation() const { return d_plot_designation; };
     //! Set the column plot designation
     void setPlotDesignation(SciDAVis::PlotDesignation pd);
+    void setLabelRole(const QVariant &role);
     //! OriginPro column long name & units
     QString longName() const { return d_long_name; }
     void setLongName(const QString &s);

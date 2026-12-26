@@ -13,12 +13,18 @@
 #include "XlsxImport.h"
 #include "DataSetDialog.h"
 #include "IntDialog.h"
+#include "TableStatistics.h"
+#include "matrix/MatrixView.h"
+#include "Spectrogram.h"
+#include "Matrix.h"
 
 #include <QComboBox>
 #include <QDialog>
 #include <QLineEdit>
 #include <QMenu>
+#include <QTextEdit>
 #include <QTimer>
+#include <QToolButton>
 
 #include <memory>
 
@@ -801,6 +807,88 @@ int runSuite225ReviewTableFormula(ApplicationWindow *mw)
         if (g)
             g->replot();
         check225(g && ticks() == saved, "225k: the same ticks after reopening");
+        app.saved = true;
+    }
+
+    // 225p: Undo and Redo restore the Label role
+    {
+        ApplicationWindow app;
+        app.setHeadlessMode(true);
+        app.applyUserSettings();
+        enum { Quick, Ribbon, OriginBar };
+        for (int where : { Quick, Ribbon, OriginBar }) {
+            app.setUiStyle(where == OriginBar ? ApplicationWindow::UiStyle::OriginPro
+                                              : ApplicationWindow::UiStyle::ToriGraph,
+                           false);
+            QCoreApplication::processEvents();
+            Table *t = table225(app, ("Role" + QByteArray::number(where)).constData(),
+                                { "A", "Y1", "H" }, { 1, 2, 3 });
+            for (int r = 0; r < 3; ++r) {
+                t->setCell(r, 1, r + 1);
+                t->setCell(r, 2, r + 5);
+            }
+            t->setColPlotDesignation(2, SciDAVis::Z);
+            t->d_future_table->undoStack()->clear();
+            app.activateSubWindow(t);
+            QCoreApplication::processEvents();
+            QToolButton *btn = nullptr;
+            if (where == Quick)
+                btn = t->findChild<QToolButton *>(QStringLiteral("WorksheetRoleLabelBtn"));
+            else
+                btn = app.findChild<QToolButton *>(where == Ribbon
+                                                           ? QStringLiteral("RibbonWorksheetSetLabelBtn")
+                                                           : QStringLiteral("OriginTbCol_SetLabelBtn"));
+            check225(btn != nullptr, "225p: the Label button");
+            if (!btn)
+                continue;
+            auto role = [&](int col) {
+                const Column *c = t->column(col);
+                return QStringLiteral("%1/%2/%3")
+                        .arg(int(c->plotDesignation()))
+                        .arg(int(c->columnMode()))
+                        .arg(c->property("_tg_label_role").toBool());
+            };
+            auto roles = [&]() { return role(1) + QLatin1Char(' ') + role(2); };
+            QStringList history{ roles() };
+            for (int col : { 2, 1 }) {
+                t->deselectAll();
+                t->setCellsSelected(0, col, 2, col);
+                t->d_future_table->setCurrentColumn(col);
+                QCoreApplication::processEvents();
+                btn->click();
+                QCoreApplication::processEvents();
+                check225(t->column(col)->property("_tg_label_role").toBool()
+                                 && t->colPlotDesignation(col) == SciDAVis::noDesignation,
+                         "225p: the column is a label column");
+                history << roles();
+                t->d_future_table->setSelectedColumnsAsY();
+                check225(!t->column(col)->property("_tg_label_role").toBool(),
+                         "225p: Set as Y ends the label role");
+                history << roles();
+            }
+            app.activateSubWindow(t);
+            bool ok = t->d_future_table->undoStack()->index() == history.size() - 1;
+            for (int i = history.size() - 2; ok && i >= 0; --i) {
+                app.undo();
+                ok = roles() == history.at(i);
+                if (!ok)
+                    std::cerr << "  [225p] " << where << " undo " << i << ": " << roles().toStdString()
+                              << " want " << history.at(i).toStdString() << std::endl;
+            }
+            check225(ok, "225p: Undo restores the role");
+            for (int i = 1; ok && i < history.size(); ++i) {
+                app.redo();
+                ok = roles() == history.at(i);
+            }
+            check225(ok, "225p: Redo restores the role");
+            // "Disregard" of the menu on a label column
+            t->deselectAll();
+            t->setCellsSelected(0, 2, 2, 2);
+            btn->click();
+            t->d_future_table->setSelectedColumnsAsNone();
+            check225(!t->column(2)->property("_tg_label_role").toBool(),
+                     "225p: Disregard ends the label role");
+        }
         app.saved = true;
     }
 

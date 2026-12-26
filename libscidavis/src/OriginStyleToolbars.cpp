@@ -2175,13 +2175,13 @@ void OriginStyleUiManager::applyColumnRoleToActiveTable(int roleCode)
         if (!c)
             continue;
         if (roleCode == -100) {
-            c->setProperty("_tg_label_role", true);
+            c->setLabelRole(true);
             // the texts left in empty numeric cells become the cell text, with Undo (R2A-01)
             if (c->columnMode() != SciDAVis::ColumnMode::Text)
                 future::Table::convertColumnToTextKeepingMixed(c);
             c->setPlotDesignation(SciDAVis::noDesignation);
         } else {
-            c->setProperty("_tg_label_role", false);
+            c->setLabelRole(false);
             c->setPlotDesignation(static_cast<SciDAVis::PlotDesignation>(roleCode));
         }
     }

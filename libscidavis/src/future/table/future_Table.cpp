@@ -2011,8 +2011,11 @@ void Table::setSelectionAs(SciDAVis::PlotDesignation pd)
     beginMacro(QObject::tr("%1: set plot designation(s)").arg(name()));
 
     QList<Column *> list = d_view->selectedColumns();
-    foreach (Column *ptr, list)
+    foreach (Column *ptr, list) {
+        if (ptr->property("_tg_label_role").toBool())
+            ptr->setLabelRole(false);
         ptr->setPlotDesignation(pd);
+    }
 
     endMacro();
     RESET_CURSOR;
